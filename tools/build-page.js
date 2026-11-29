@@ -339,6 +339,19 @@ var exporter = __req('core/export.js'), save = exporter.save;
 var playMod = __req('core/play.js');
 var sound = __req('core/sound.js'), rand = __req('core/rand.js');
 var EXAMPLES = __req('examples/index.js');
+var bundledExamples = Object.assign({}, EXAMPLES), workerBundle = null;
+function bundleSource() {
+  if (!workerBundle) {
+    workerBundle = 'var __mods = {}, __cache = {};\\n'
+      + 'var __def = ' + __def.toString() + ';\\n'
+      + 'var __resolve = ' + __resolve.toString() + ';\\n'
+      + 'var __require = ' + __require.toString() + ';\\n'
+      + Object.keys(__mods).map(function (k) {
+        return '__def(' + JSON.stringify(k) + ', ' + __mods[k].toString() + ');';
+      }).join('\\n');
+  }
+  return workerBundle;
+}
 
 var names = Object.keys(EXAMPLES);
 // base is the piece as declared; current is base at the box chosen for it.
@@ -1142,7 +1155,9 @@ async function exportVideo() {
 async function exportFilm(opts) {
   var p = current, s = solved, name = currentName;
   if (!s) throw new Error(err.textContent || 'the piece has no successful build to export');
-  var r = await exporter.mp4(p, s, name, opts);
+  var callOpts = Object.assign({}, opts);
+  if (callOpts.bundle === undefined && !declared[name] && EXAMPLES[name] === bundledExamples[name]) callOpts.bundle = bundleSource();
+  var r = await exporter.mp4(p, s, name, callOpts);
   // The exported solve's shot list, so npm run film marks its cuts without building the piece again:
   // plain copies, so the report always serialises, and null unless every shot lies within the film's frames.
   var list = s.state && s.state.cues && s.state.cues.shots;
