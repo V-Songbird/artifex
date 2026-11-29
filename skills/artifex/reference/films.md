@@ -4318,6 +4318,14 @@ const take = keys([
   its end has already slowed, and reads as a push or a tap. Its
   follow-through carries past a target that gives; on a hard one it recoils,
   as above.
+- **An impact keeps its place.** The hit gets its force from the dropped
+  contact frame, the squash, the shake and the sound, never from a frame
+  that empties the setting around the figures. A light bright enough to
+  whiten the place also lights the figures, from a source the frames show.
+  At the [frame middles](#look-at-a-film) from the frame before the hit to
+  the end of its recoil, each frame shows the surface that takes the force
+  and the setting around it, and the area outside the figures is not one
+  flat value.
 - **A struck body turns most where it is hit.** Its feet stay planted, and the
   turn falls off along the chain away from the hit. On a painted figure each
   outline point of the struck key takes a share of the turn that falls with
