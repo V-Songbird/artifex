@@ -63,6 +63,40 @@ The expected result is piece source and rendered artwork for review; the skill i
 
 The repository contains manifests for these hosts. Installation and skill discovery depend on the installed client; manifest consistency alone does not establish host compatibility.
 
+## Use the engine from npm or a CDN
+
+The engine (`core/` and `skills/artifex/styles/kit.js`) is published on npm as `artifex-engine`. Browser pages and chat artifacts can load its modules from an ES module CDN with no install step:
+
+```html
+<canvas id="art" width="400" height="300"></canvas>
+<script type="module">
+  import { validate, solve } from 'https://esm.sh/artifex-engine@0.1.0/core/piece.js';
+  import { drawFrame } from 'https://esm.sh/artifex-engine@0.1.0/core/render.js';
+
+  const piece = validate({
+    name: 'first',
+    size: { w: 400, h: 300 },
+    draw(g) {
+      g.fillStyle = '#f5efe1';
+      g.fillRect(0, 0, 400, 300);
+      g.fillStyle = '#295c7b';
+      g.fillRect(50, 60, 300, 180);
+    },
+  });
+  drawFrame(document.getElementById('art').getContext('2d'), piece, solve(piece, 1), 0);
+</script>
+```
+
+Opening the HTML file draws a blue rectangle on a cream 400-by-300 canvas.
+
+To install the engine in a Node.js 22 or later project:
+
+```shell
+npm install artifex-engine
+```
+
+Import modules as `artifex-engine/core/<file>.js` or `artifex-engine/styles/kit.js`. Command-line tools (`page`, `seeds`, `still`, `film`, `replay`) ship in this Git repository and the agent plugin, not in `artifex-engine`.
+
 ## Render and compare
 
 From the checkout root, render all registered vector examples:
