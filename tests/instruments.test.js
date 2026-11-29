@@ -10,13 +10,23 @@ const { fakeAudio } = require('./fake-media.js');
 const RATE = 48000;
 
 test('every instrument plays through the sound module, at any velocity, and gives a stereo output', () => {
-  assert.deepEqual([...INSTRUMENTS], ['celesta', 'vibraphone', 'marimba', 'strings', 'flute', 'brush', 'cajon', 'cymbal', 'pluck']);
+  assert.deepEqual([...INSTRUMENTS], [
+    'celesta', 'vibraphone', 'marimba', 'strings', 'flute', 'brush', 'cajon', 'cymbal',
+    'pluck', 'choir', 'bowed', 'reed',
+  ]);
   for (const kind of INSTRUMENTS) {
     for (const velocity of [0.2, 0.8, 1]) {
       const { Context } = fakeAudio(), ctx = new Context(2, RATE * 8, RATE);
       const out = play(ctx, rng(1), `${kind} note`, 0.5, kind, { pitch: 330, length: 1.5, velocity, pan: 0.2 });
       assert.ok(out && typeof out.connect === 'function', `${kind} at velocity ${velocity} returns a node`);
+      assert.equal(out.kind, 'stereoPanner', `${kind} with non-zero pan returns a stereo panner`);
     }
+  }
+  // Unpanned physical models return their mono buffer source directly, as pluck always did.
+  for (const kind of ['pluck', 'choir', 'bowed', 'reed']) {
+    const { Context } = fakeAudio(), ctx = new Context(2, RATE * 4, RATE);
+    const out = play(ctx, rng(1), `${kind} center`, 0.25, kind, { pitch: 220, length: 0.8 });
+    assert.equal(out.kind, 'bufferSource', `${kind} at pan 0 returns its bufferSource`);
   }
 });
 
@@ -37,14 +47,22 @@ test('each recipe carries the partials of what it models, and changes with lengt
   assert.ok(recipe('flute', { pitch: 440 }).tail.level > 0, 'a flute is heard with its breath');
   assert.equal(recipe('cymbal', { length: 2 }).tail.rise, 1.4, 'a cymbal swells before it washes out');
   assert.deepEqual(recipe('pluck', { pitch: 196, length: 2, velocity: 0.5 }), { pitch: 196, decay: 3.2, level: 0.5 });
+  assert.equal(recipe('choir', { pitch: 220, vowel: 'o', to: 'u' }).formants, 'o');
+  assert.equal(recipe('choir', { pitch: 220, vowel: 'o', to: 'u' }).to, 'u');
+  assert.ok(recipe('bowed', { pitch: 220, velocity: 0.9 }).pressure > recipe('bowed', { pitch: 220, velocity: 0.2 }).pressure, 'harder bowing presses harder');
+  assert.equal(recipe('reed', { pitch: 330, stiffness: 0.7 }).stiffness, 0.7);
   const soft = recipe('celesta', { pitch: 880, velocity: 0.3, level: 0.5, pan: -0.4, vary: 0 });
   assert.deepEqual([soft.velocity, soft.level, soft.pan, soft.vary], [0.3, 0.5, -0.4, 0]);
   assert.deepEqual(recipe('cajon'), recipe('cajon'), 'the same call gives the same recipe');
 });
 
 test('recipe refuses a name it does not hold and a note it cannot play', () => {
-  assert.throws(() => recipe('tuba', { pitch: 100 }), /recipe: kind must be one of celesta, vibraphone, marimba, strings, flute, brush, cajon, cymbal, pluck, got "tuba"/);
-  assert.throws(() => recipe('flute'), /recipe: flute needs a pitch in hertz over 0, got undefined/);
+  assert.throws(() => recipe('tuba', { pitch: 100 }), /recipe: kind must be one of celesta, vibraphone, marimba, strings, flute, brush, cajon, cymbal, pluck, choir, bowed, reed, got "tuba"/);
+  for (const kind of ['flute', 'choir', 'bowed', 'reed']) {
+    assert.throws(() => recipe(kind), new RegExp(`recipe: ${kind} needs a pitch in hertz over 0, got undefined`));
+  }
   assert.throws(() => recipe('cajon', { length: 0 }), /recipe: length must be seconds over 0, got 0/);
   assert.throws(() => recipe('cajon', { velocity: 2 }), /recipe: velocity must be from 0 to 1, got 2/);
+  const { Context } = fakeAudio(), ctx = new Context(2, RATE * 2, RATE);
+  assert.throws(() => play(ctx, rng(1), 'bad pan', 0, 'bowed', { pitch: 220, pan: 2 }), /play: pan must be from -1 to 1, got 2/);
 });

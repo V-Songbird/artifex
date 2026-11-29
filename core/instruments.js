@@ -1,12 +1,13 @@
 // Acoustic voices a score calls by name, each built from how the thing makes
 // its sound: which partials a bar, a string or a pipe has, how it is started,
-// how it dies, what moves while it sounds. Each is a recipe for `voice` or
-// `pluck` of core/sound.js, so a piece can take one and change it.
+// how it dies, what moves while it sounds. Each is a recipe for `voice`,
+// `pluck`, `formant`, `bowed` or `reed` of core/sound.js, so a piece can take
+// one and change it.
 //
 // Nothing here knows what kind of art a piece makes.
 'use strict';
 
-const { voice, pluck } = require('./sound.js');
+const { voice, pluck, formant, bowed, reed } = require('./sound.js');
 
 // Cents between two partials that beat `hz` times a second at `pitch`.
 const beat = (pitch, hz) => 1200 * Math.log2(1 + hz / pitch);
@@ -48,16 +49,51 @@ const RECIPES = {
   cymbal: ({ length }) => ({ partials: [[1, 0]], strike: { level: 0 }, tail: { level: 1, colour: 7000, rise: 0.7 * length, length: 0.9 * length + 0.4 } }),
 };
 
+const PHYSICAL = {
+  pluck: ({ pitch, length, velocity, level }) => ({ pitch, decay: 1.6 * length, level: level * velocity }),
+  // A sung vowel: fixed vocal-tract formants over a vibrato-inflected glottal fundamental.
+  choir: ({ pitch, length, velocity, level, vary, vowel = 'a', to, mode = 'paf' }) => {
+    const attack = Math.min(0.14, 0.3 * length);
+    return {
+      pitch, formants: vowel, ...(to !== undefined ? { to } : {}), mode,
+      attack, hold: Math.max(0, length - attack - 0.15), decay: 0.32,
+      vibrato: { depth: 12, rate: 5.2, delay: 0.2, rise: 0.35 }, breath: 0.03, jitter: 0.005,
+      level, velocity, vary,
+    };
+  },
+  // One bowed string on its waveguide: stick-slip bow contact near the bridge and a wooden box.
+  bowed: ({ pitch, length, velocity, level, vary, position = 0.13 }) => {
+    const attack = Math.min(0.1, 0.25 * length);
+    return {
+      pitch, attack, hold: Math.max(0, length - attack - 0.12), decay: 0.28,
+      position, pressure: 0.35 + 0.45 * velocity, vibrato: { depth: 11, rate: 5.3, delay: 0.22, rise: 0.35 },
+      body: true, level, velocity, vary,
+    };
+  },
+  // A cylindrical pipe driven by a single reed: odd harmonics, quick tongue start, warm breath.
+  reed: ({ pitch, length, velocity, level, vary, stiffness = 0.5 }) => {
+    const attack = Math.min(0.05, 0.2 * length);
+    return {
+      pitch, attack, hold: Math.max(0, length - attack - 0.1), decay: 0.18,
+      stiffness, breath: 0.04, vibrato: { depth: 8, rate: 5, delay: 0.28, rise: 0.35 },
+      level, velocity, vary,
+    };
+  },
+};
+
+const SYNTHS = { pluck, choir: formant, bowed, reed };
+
 /** The names `recipe` and `play` take. */
-const INSTRUMENTS = Object.freeze([...Object.keys(RECIPES), 'pluck']);
+const INSTRUMENTS = Object.freeze([...Object.keys(RECIPES), ...Object.keys(PHYSICAL)]);
 
 /**
  * The spec for one note of the instrument `kind`, to hand to `voice` (or to
- * `pluck` for 'pluck') of core/sound.js, or to change first. `opt.pitch` is
- * in hertz, needed by the pitched ones; `opt.length` (default 1) is how long
- * the note is held or rings, in seconds; `opt.velocity` (default 0.8, from 0
- * to 1) is how hard it is started, softer being darker; `opt.level`, `opt.pan`
- * and `opt.vary` (default 0.3) pass through.
+ * `pluck`, `formant`, `bowed` or `reed` for those physical models) of
+ * core/sound.js, or to change first. `opt.pitch` is in hertz, needed by the
+ * pitched ones; `opt.length` (default 1) is how long the note is held or rings,
+ * in seconds; `opt.velocity` (default 0.8, from 0 to 1) is how hard it is
+ * started, softer being darker; `opt.level`, `opt.pan` and `opt.vary` (default
+ * 0.3) pass through.
  */
 function recipe(kind, opt = {}) {
   if (!INSTRUMENTS.includes(kind)) throw new RangeError(`recipe: kind must be one of ${INSTRUMENTS.join(', ')}, got ${JSON.stringify(kind)}`);
@@ -66,15 +102,24 @@ function recipe(kind, opt = {}) {
   if (pitched && !(pitch > 0 && Number.isFinite(pitch))) throw new RangeError(`recipe: ${kind} needs a pitch in hertz over 0, got ${pitch}`);
   if (!(length > 0 && Number.isFinite(length))) throw new RangeError(`recipe: length must be seconds over 0, got ${length}`);
   if (!(velocity >= 0 && velocity <= 1)) throw new RangeError(`recipe: velocity must be from 0 to 1, got ${velocity}`);
-  // A plucked string is the string itself: a loop of noise that averages away.
-  if (kind === 'pluck') return { pitch, decay: 1.6 * length, level: level * velocity };
+  if (PHYSICAL[kind]) return PHYSICAL[kind]({ ...opt, pitch, length, velocity, level, vary });
   return { ...RECIPES[kind]({ pitch, length }), level, pan, velocity, vary };
 }
 
-/** One note of `kind` started at `at` seconds: `recipe(kind, opt)` played through `voice` or `pluck`. Returns the output node, to sum with `sumInto`. */
-function play(ctx, R, name, at, kind, opt) {
+/** One note of `kind` started at `at` seconds: `recipe(kind, opt)` played through its synthesiser in `core/sound.js` (panned when `opt.pan` is non-zero on a mono model). Returns the output node, to sum with `sumInto`. */
+function play(ctx, R, name, at, kind, opt = {}) {
   const spec = recipe(kind, opt);
-  return kind === 'pluck' ? pluck(ctx, R, name, at, spec) : voice(ctx, R, name, at, spec);
+  const synth = SYNTHS[kind];
+  if (!synth) return voice(ctx, R, name, at, spec);
+  const src = synth(ctx, R, name, at, spec);
+  if (opt.pan) {
+    if (!(typeof opt.pan === 'number' && opt.pan >= -1 && opt.pan <= 1)) throw new RangeError(`play: pan must be from -1 to 1, got ${opt.pan}`);
+    const place = ctx.createStereoPanner();
+    place.pan.value = opt.pan;
+    src.connect(place);
+    return place;
+  }
+  return src;
 }
 
 module.exports = { recipe, play, INSTRUMENTS };

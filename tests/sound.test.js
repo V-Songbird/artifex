@@ -2950,3 +2950,378 @@ test('duck is one gain that follows the dip on the clock, and the film scaffold 
   const plain = await built({ SOUNDS: `[${hit}, ${quiet}]` });
   assert.equal(dipsOf(plain.nodes).length, 0);
 });
+
+// ---------------------------------------------------------------------------
+// Formant vocal synthesis (PAF & FOF), bowed/reed waveguides, stick-slip &
+// Minnaert bubble foley, and depth-z 8-channel Hadamard FDN + velvet reverb.
+// Validated against pre-stated predictions, harmonic/pluck/shaker controls,
+// planted mixes, and blind acoustic classifiers.
+// ---------------------------------------------------------------------------
+
+const { formant, bowed, reed, friction, bubble, reverb, impact } = require('../core/sound.js');
+const crypto = require('node:crypto');
+
+const hashSamples = (a) => crypto.createHash('sha256').update(Buffer.from(a.buffer, a.byteOffset, a.byteLength)).digest('hex');
+
+// Welch Hann-windowed band power (25 ms frames, 50% overlap, 40 Hz mainlobe) so no harmonic hides between grid bins.
+const bandPower = (x, fromSec, toSec, loHz, hiHz) => {
+  const i0 = Math.max(0, Math.round(fromSec * RATE));
+  const i1 = Math.min(x.length, Math.round(toSec * RATE));
+  const frameLen = Math.min(Math.max(32, i1 - i0), Math.round(0.025 * RATE));
+  const hop = Math.max(16, frameLen >> 1);
+  const stepHz = Math.max(25, RATE / frameLen);
+  let total = 0, frames = 0;
+  for (let start = i0; start + frameLen <= i1 || (frames === 0 && start < i1); start += hop) {
+    const len = Math.min(frameLen, i1 - start);
+    let binSum = 0, bins = 0;
+    for (let hz = loHz; hz <= hiHz; hz += stepHz) {
+      let re = 0, im = 0;
+      const w = (2 * Math.PI * hz) / RATE;
+      for (let k = 0; k < len; k++) {
+        const win = 0.5 - 0.5 * Math.cos((2 * Math.PI * k) / len);
+        const s = x[start + k] * win;
+        re += s * Math.cos(w * k);
+        im += s * Math.sin(w * k);
+      }
+      binSum += (re * re + im * im) / (len * len);
+      bins++;
+    }
+    if (bins > 0) { total += binSum / bins; frames++; }
+  }
+  return frames > 0 ? total / frames : 0;
+};
+
+const toneAmp = (x, fromSec, toSec, hz) => {
+  const i0 = Math.max(0, Math.round(fromSec * RATE));
+  const i1 = Math.min(x.length, Math.round(toSec * RATE));
+  const len = Math.max(1, i1 - i0);
+  let re = 0, im = 0;
+  const w = (2 * Math.PI * hz) / RATE;
+  for (let i = i0; i < i1; i++) {
+    re += x[i] * Math.cos(w * i);
+    im += x[i] * Math.sin(w * i);
+  }
+  return (2 * Math.hypot(re, im)) / len;
+};
+
+// Blind vowel classifier reading ONLY raw mono samples in [0.15, 0.55] s:
+// separates 'a' (high F1 ~730, mid F2 ~1090), 'i' (low F1 ~270, high F2 ~2290),
+// and 'u' (low F1 ~300, low F2 ~870) from band-energy ratios alone.
+const blindVowel = (x) => {
+  const lowF1 = bandPower(x, 0.15, 0.55, 220, 420, 20);
+  const highF1 = bandPower(x, 0.15, 0.55, 620, 860, 20);
+  const midF2 = bandPower(x, 0.15, 0.55, 780, 1220, 25);
+  const highF2 = bandPower(x, 0.15, 0.55, 1950, 2650, 35);
+  if (highF1 > 1.3 * lowF1) return 'a';
+  return highF2 > 0.35 * midF2 ? 'i' : 'u';
+};
+
+test('formant (PAF and FOF) anchors vowel spectral peaks across octave pitch shifts, morphs diphthongs, and passes blind planted-mix classification', () => {
+  const renderFormant = (spec, seed = 1, name = 'vox', at = 0) => {
+    const { Context } = fakeAudio();
+    const src = formant(new Context(1, RATE * 2, RATE), rng(seed), name, at, spec);
+    assert.equal(src.kind, 'bufferSource');
+    assert.equal(src.at, at);
+    return src.buffer.getChannelData(0);
+  };
+
+  // Control: fixed harmonic partials shift their spectral centroid 2x when pitch doubles.
+  const harmonicControl = (f0) => {
+    const n = Math.round(0.6 * RATE), out = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      for (const [r, a] of [[1, 0.2], [5, 1], [9, 0.4]]) out[i] += a * Math.sin((2 * Math.PI * f0 * r * i) / RATE);
+    }
+    return out;
+  };
+  const centroid = (x) => {
+    let num = 0, den = 0;
+    for (let hz = 150; hz <= 3600; hz += 30) {
+      const p = bandPower(x, 0.1, 0.5, hz, hz, 50);
+      num += hz * p;
+      den += p;
+    }
+    return num / den;
+  };
+  const ctrlShift = centroid(harmonicControl(220)) / centroid(harmonicControl(110));
+  assert.ok(ctrlShift > 1.85, `harmonic control shifts centroid with pitch (${ctrlShift.toFixed(2)}x)`);
+
+  for (const mode of ['paf', 'fof']) {
+    const aLow = renderFormant({ pitch: 110, formants: 'a', mode, hold: 0.5, breath: 0, jitter: 0 });
+    const aHigh = renderFormant({ pitch: 220, formants: 'a', mode, hold: 0.5, breath: 0, jitter: 0 });
+    const fShift = centroid(aHigh) / centroid(aLow);
+    assert.ok(fShift > 0.8 && fShift < 1.25, `${mode}: formant centroid stays anchored when pitch doubles (${fShift.toFixed(2)}x vs control ${ctrlShift.toFixed(2)}x)`);
+
+    // Zero DC drift, finite samples, exact peak level, and 80 ms fade to silence.
+    const mean = aLow.reduce((s, v) => s + v, 0) / aLow.length;
+    assert.ok(Math.abs(mean) < 1e-3, `${mode}: DC mean ${mean}`);
+    assert.ok(aLow.every(Number.isFinite));
+    assert.equal(aLow[aLow.length - 1], 0);
+
+    // Blind classification across planted shuffled (vowel, pitch) pairs.
+    const planted = [];
+    for (const v of ['a', 'i', 'u']) {
+      for (const pitch of [110, 155, 220]) {
+        const pcm = renderFormant({ pitch, formants: v, mode, hold: 0.55, jitter: 0.004, breath: 0.02 }, 7, `${v}-${pitch}`);
+        planted.push({ truth: v, pitch, got: blindVowel(pcm) });
+      }
+    }
+    const misses = planted.filter(({ truth, got }) => got !== truth).map((m) => `${m.truth}@${m.pitch}->${m.got}`);
+    assert.deepEqual(misses, [], `${mode}: blind vowel classifier misses`);
+  }
+
+  // Planted 2-voice simultaneous choir mix: low 'u' (110 Hz) + high 'i' (247 Hz) vs solo 'u'.
+  const lowU = renderFormant({ pitch: 110, formants: 'u', mode: 'paf', hold: 0.55, level: 0.5 });
+  const highI = renderFormant({ pitch: 247, formants: 'i', mode: 'fof', hold: 0.55, level: 0.5 });
+  const duet = Float32Array.from({ length: lowU.length }, (_, i) => lowU[i] + (highI[i] || 0));
+  assert.ok(bandPower(duet, 0.15, 0.5, 2100, 2500, 25) > 8 * bandPower(lowU, 0.15, 0.5, 2100, 2500, 25),
+    'planted choir duet carries the second voice F2 peak at ~2290 Hz');
+
+  // Diphthong morph 'a' -> 'i' shifts upper formant energy over time.
+  const morph = renderFormant({ pitch: 140, formants: 'a', to: 'i', mode: 'paf', attack: 0.03, hold: 0.7, breath: 0 });
+  const hiRatio = (t0, t1) => bandPower(morph, t0, t1, 2050, 2550, 25) / bandPower(morph, t0, t1, 650, 1150, 25);
+  assert.ok(hiRatio(0.55, 0.72) > 8 * hiRatio(0.05, 0.22), 'a -> i diphthong opens F2 and lowers F1');
+
+  // Determinism, silent shortcut, and validation refusals.
+  assert.equal(hashSamples(renderFormant({ pitch: 180, formants: 'e' }, 3, 'v1')), hashSamples(renderFormant({ pitch: 180, formants: 'e' }, 3, 'v1')));
+  assert.notEqual(hashSamples(renderFormant({ pitch: 180, formants: 'e' }, 3, 'v1')), hashSamples(renderFormant({ pitch: 180, formants: 'e' }, 4, 'v1')));
+  assert.equal(renderFormant({ pitch: 180, velocity: 0 }).reduce((m, v) => Math.max(m, Math.abs(v)), 0), 0);
+  for (const [spec, msg] of [
+    [null, /formant x: spec must be an object/],
+    [{ pitch: 220, mode: 'lpc' }, /formant x: mode must be 'paf' or 'fof'/],
+    [{ pitch: 220, formants: 'y' }, /formant x: formants must be one of a, e, i, o, u/],
+    [{ pitch: 220, formants: [] }, /formant x: formants must be/],
+    [{ pitch: 220, formants: [[600, 80, 1]], to: 'a' }, /formant x: to must have 1 formants/],
+    [{ pitch: 220, breath: 2 }, /formant x: breath must be from 0 to 1/],
+  ]) assert.throws(() => renderFormant(spec, 1, 'x'), msg);
+});
+
+test('bowed and reed waveguides sustain pitched oscillation, obey bow-position and odd-harmonic physics, and separate cleanly from pluck in blind classification', () => {
+  const run = (fn, spec, seed = 2, name = 'wg') => {
+    const { Context } = fakeAudio();
+    return fn(new Context(1, RATE * 3, RATE), rng(seed), name, 0, spec).buffer.getChannelData(0);
+  };
+  const winRms = (x, t0, t1) => {
+    const i0 = Math.round(t0 * RATE), i1 = Math.round(t1 * RATE);
+    let s = 0;
+    for (let i = i0; i < i1; i++) s += x[i] * x[i];
+    return Math.sqrt(s / (i1 - i0));
+  };
+
+  // Blind articulation & harmonic-parity classifier (reads raw PCM + f0 only):
+  // - pluck falls > 8 dB between [0.2, 0.35] s and [0.65, 0.85] s;
+  // - sustained reed suppresses even harmonics relative to odd (even/odd < 0.22);
+  // - sustained bowed excites strong even + odd harmonics.
+  const blindKind = (x, f0) => {
+    const sustainDb = 20 * Math.log10(winRms(x, 0.65, 0.85) / Math.max(1e-9, winRms(x, 0.2, 0.35)));
+    if (sustainDb < -8) return 'pluck';
+    const odd = toneAmp(x, 0.3, 0.8, f0) + toneAmp(x, 0.3, 0.8, 3 * f0) + toneAmp(x, 0.3, 0.8, 5 * f0);
+    const even = toneAmp(x, 0.3, 0.8, 2 * f0) + toneAmp(x, 0.3, 0.8, 4 * f0);
+    return even / odd < 0.22 ? 'reed' : 'bowed';
+  };
+
+  for (const pitch of [110, 220, 440]) {
+    const b = run(bowed, { pitch, attack: 0.08, hold: 0.85, decay: 0.25, body: false });
+    const r = run(reed, { pitch, attack: 0.05, hold: 0.88, decay: 0.2 });
+    const p = plucked({ pitch, decay: 0.9 }, 2, 'wg').buffer.getChannelData(0);
+
+    for (const [label, x] of [['bowed', b], ['reed', r]]) {
+      const cents = 1200 * Math.log2(fundamental(x, Math.round(0.35 * RATE), 4096, pitch) / pitch);
+      assert.ok(Math.abs(cents) < 12, `${label} ${pitch} Hz pitch error ${cents.toFixed(2)} cents`);
+      const holdDrift = Math.abs(20 * Math.log10(winRms(x, 0.65, 0.85) / winRms(x, 0.25, 0.45)));
+      assert.ok(holdDrift < 2.5, `${label} ${pitch} Hz sustains flat during hold (drift ${holdDrift.toFixed(2)} dB)`);
+      const tailDrop = 20 * Math.log10(winRms(x, 1.12, 1.18) / winRms(x, 0.65, 0.85));
+      assert.ok(tailDrop < -25, `${label} ${pitch} Hz decays cleanly on release (${tailDrop.toFixed(1)} dB)`);
+      const mean = x.reduce((s, v) => s + v, 0) / x.length;
+      assert.ok(Math.abs(mean) < 1e-3, `${label} DC mean ${mean}`);
+      assert.equal(x[x.length - 1], 0);
+    }
+
+    assert.equal(blindKind(b, pitch), 'bowed', `blind classifier on bowed ${pitch} Hz`);
+    assert.equal(blindKind(r, pitch), 'reed', `blind classifier on reed ${pitch} Hz`);
+    assert.equal(blindKind(p, pitch), 'pluck', `blind classifier on pluck ${pitch} Hz`);
+  }
+
+  // Bowed string node law: bowing at beta = 1/5 suppresses the 5th harmonic relative to beta = 0.12.
+  const bNear = run(bowed, { pitch: 200, hold: 0.7, position: 0.12, body: false });
+  const bFifth = run(bowed, { pitch: 200, hold: 0.7, position: 0.2, body: false });
+  const h5Share = (x) => toneAmp(x, 0.25, 0.65, 1000) / toneAmp(x, 0.25, 0.65, 200);
+  assert.ok(h5Share(bNear) > 2.5 * h5Share(bFifth), `beta=0.2 suppresses H5: ${h5Share(bFifth).toFixed(4)} vs ${h5Share(bNear).toFixed(4)}`);
+
+  assert.equal(hashSamples(run(bowed, { pitch: 220 }, 5, 's')), hashSamples(run(bowed, { pitch: 220 }, 5, 's')));
+  assert.equal(hashSamples(run(reed, { pitch: 220 }, 5, 's')), hashSamples(run(reed, { pitch: 220 }, 5, 's')));
+  assert.throws(() => run(bowed, { pitch: 220, position: 0.8 }), /bowed wg: position must be/);
+  assert.throws(() => run(bowed, { pitch: 220, body: 'wood' }), /bowed wg: body must be true or false/);
+  assert.throws(() => run(reed, { pitch: 220, stiffness: 2 }), /reed wg: stiffness must be from 0 to 1/);
+});
+
+test('friction stick-slip cadence tracks speed, bubble obeys Minnaert 3260/r and upward chirp, and blind detectors recover planted foley mixes', () => {
+  const make = (fn, spec, seed = 3, name = 'fx') => {
+    const { Context } = fakeAudio();
+    return fn(new Context(1, RATE * 3, RATE), rng(seed), name, 0, spec).buffer.getChannelData(0);
+  };
+
+  // Stick-slip: zero speed produces silence; higher speed produces proportionally denser slip peaks.
+  assert.equal(make(friction, { length: 0.5, speed: 0 }).reduce((m, v) => Math.max(m, Math.abs(v)), 0), 0);
+  const countEnvelopePeaks = (x, t0, t1) => {
+    const win = Math.round(0.002 * RATE);
+    const env = [];
+    for (let i = Math.round(t0 * RATE); i + win <= Math.round(t1 * RATE); i += win) {
+      let p = 0;
+      for (let k = 0; k < win; k++) p = Math.max(p, Math.abs(x[i + k]));
+      env.push(p);
+    }
+    const maxP = Math.max(...env, 1e-9);
+    let peaks = 0;
+    for (let i = 1; i < env.length - 1; i++) {
+      if (env[i] > 0.2 * maxP && env[i] > env[i - 1] && env[i] >= env[i + 1]) peaks++;
+    }
+    return peaks;
+  };
+  const slowCreak = make(friction, { length: 1.5, speed: 0.12, rough: 0.05, stiffness: 60, modes: [[1100, 0.006, 1]] });
+  const fastCreak = make(friction, { length: 1.5, speed: 0.75, rough: 0.05, stiffness: 60, modes: [[1100, 0.006, 1]] });
+  assert.ok(countEnvelopePeaks(fastCreak, 0.1, 1.3) > 3 * countEnvelopePeaks(slowCreak, 0.1, 1.3),
+    `stick-slip rate grows with speed: ${countEnvelopePeaks(fastCreak, 0.1, 1.3)} vs ${countEnvelopePeaks(slowCreak, 0.1, 1.3)}`);
+  assert.ok(bandPower(slowCreak, 0.1, 1.3, 1000, 1200, 25) > 15 * bandPower(slowCreak, 0.1, 1.3, 2400, 2800, 25),
+    'stick-slip rings at its declared modal frequencies');
+
+  // Minnaert law: f0 = 3260 / radius_mm, faster damping on smaller bubbles, upward Laplace chirp.
+  const decaySpan = (x) => {
+    let peak = 0;
+    for (const v of x) peak = Math.max(peak, Math.abs(v));
+    let last = 0;
+    for (let i = 0; i < x.length; i++) if (Math.abs(x[i]) > peak * 0.01) last = i;
+    return last / RATE;
+  };
+  for (const rMm of [1, 2, 4]) {
+    const b = make(bubble, { radius: rMm, rise: 0 });
+    const expectedHz = 3260 / rMm;
+    const estHz = fundamental(b, Math.round(0.001 * RATE), Math.min(512, Math.floor(b.length / 3)), expectedHz);
+    assert.ok(Math.abs(estHz - expectedHz) / expectedHz < 0.03, `r=${rMm} mm: ${estHz.toFixed(1)} Hz vs Minnaert ${expectedHz} Hz`);
+  }
+  assert.ok(decaySpan(make(bubble, { radius: 1, rise: 0 })) < 0.4 * decaySpan(make(bubble, { radius: 4, rise: 0 })),
+    'smaller bubbles damp faster than larger ones');
+
+  const chirped = make(bubble, { radius: 3, rise: 0.3 });
+  const fEarly = fundamental(chirped, Math.round(0.001 * RATE), 256, 1087);
+  const fLate = fundamental(chirped, Math.round(0.018 * RATE), 256, 1300);
+  assert.ok(fLate > 1.08 * fEarly, `rising bubble chirps upward: ${fEarly.toFixed(1)} -> ${fLate.toFixed(1)} Hz`);
+
+  // Planted foley scene: friction [0.1..0.6 s], silent pause [0.65..0.95 s], planted 2 mm bubble at 1.05 s.
+  const sceneFriction = make(friction, {
+    length: 1.5, speed: [[0, 0.6], [0.55, 0.6], [0.56, 0], [1.5, 0]],
+    modes: [[650, 0.01, 1]], level: 0.6,
+  });
+  const pop = make(bubble, { radius: 2, rise: 0.2, level: 0.8 });
+  const foleyMix = new Float32Array(Math.round(1.5 * RATE));
+  foleyMix.set(sceneFriction.subarray(0, foleyMix.length));
+  const popStart = Math.round(1.05 * RATE);
+  for (let i = 0; i < pop.length && popStart + i < foleyMix.length; i++) foleyMix[popStart + i] += pop[i];
+  assert.ok(bandPower(foleyMix, 0.1, 0.5, 580, 720, 20) > 50 * bandPower(foleyMix, 0.7, 0.95, 580, 720, 20),
+    'friction stops cleanly when speed reaches 0');
+  assert.ok(bandPower(foleyMix, 1.05, 1.1, 1550, 1950, 25) > 50 * bandPower(foleyMix, 0.7, 0.95, 1550, 1950, 25),
+    'blind band detector locates the planted 2 mm bubble onset in the mix');
+
+  // Stream mode with rate curve.
+  const stream = make(bubble, { length: 1.6, rate: [[0, 5], [1.6, 120]], radius: [1, 4], level: 0.5 });
+  assert.equal(stream[stream.length - 1], 0);
+  assert.throws(() => make(bubble, { length: 1 }), /bubble fx: rate is required when length is given/);
+  assert.throws(() => make(bubble, { radius: 0.05 }), /bubble fx: radius must be millimetres/);
+  assert.throws(() => make(friction, { length: 1, speed: 2 }), /friction fx: speed must be from 0 to 1/);
+});
+
+test('reverb combines 8-channel unitary Hadamard FDN and filtered velvet noise, and couples depth z monotonically for blind depth ranking', () => {
+  const makeRev = (opts, seed = 1, name = 'hall') => {
+    const { Context } = fakeAudio();
+    const conv = reverb(new Context(2, RATE * 4, RATE), rng(seed), name, opts);
+    assert.equal(conv.kind, 'convolver');
+    assert.equal(conv.normalize, false, 'physical calibration keeps normalize off');
+    return conv.buffer;
+  };
+
+  const ir = makeRev({ size: 1.6, predelay: 0.024, bright: 7500, dark: 900, z: 0 });
+  const [left, right] = [ir.getChannelData(0), ir.getChannelData(1)];
+  assert.ok(left.subarray(0, Math.round(0.024 * RATE)).every((v) => v === 0), 'silent before predelay at z=0');
+  assert.equal(left[left.length - 1], 0);
+  assert.equal(hashSamples(left), hashSamples(makeRev({ size: 1.6, predelay: 0.024, bright: 7500, dark: 900, z: 0 }).getChannelData(0)));
+  assert.notEqual(hashSamples(left), hashSamples(makeRev({ size: 1.6, predelay: 0.024, bright: 7500, dark: 900, z: 0 }, 2).getChannelData(0)));
+
+  // Stereo decorrelation & Jot RT60 decay slope (~ -15 dB per quarter of `size` in late FDN tail).
+  let lr = 0, ll = 0, rr = 0;
+  for (let i = Math.round(0.12 * RATE); i < left.length - Math.round(0.1 * RATE); i++) {
+    lr += left[i] * right[i]; ll += left[i] * left[i]; rr += right[i] * right[i];
+  }
+  assert.ok(Math.abs(lr / Math.sqrt(ll * rr)) < 0.2, 'Hadamard stereo readout is decorrelated');
+  const tailSlopeDb = 20 * Math.log10(rmsAt(left, 1.2) / rmsAt(left, 0.8));
+  assert.ok(Math.abs(tailSlopeDb + 15) < 3, `late FDN decays ~15 dB per quarter of size, got ${tailSlopeDb.toFixed(2)} dB`);
+
+  // Late FDN echo density is far smoother (lower kurtosis) than the sparse early velvet cluster.
+  const kurtosis = (a, t0, t1) => {
+    const sub = a.subarray(Math.round(t0 * RATE), Math.round(t1 * RATE));
+    const m2 = sub.reduce((s, v) => s + v * v, 0) / sub.length;
+    const m4 = sub.reduce((s, v) => s + v ** 4, 0) / sub.length;
+    return m4 / (m2 * m2);
+  };
+  assert.ok(kurtosis(left, 0.5, 1.0) < kurtosis(left, 0.025, 0.075), 'FDN densifies sparse early velvet reflections into a smooth diffuse tail');
+
+  // Convolve a short dry transient-plus-formant source with depth-staged IRs at z = [0, 0.35, 0.7, 1.0].
+  const dryLen = Math.round(0.08 * RATE);
+  const drySrc = new Float64Array(dryLen);
+  const { Context: DryCtx } = fakeAudio();
+  const dryVox = impact(new DryCtx(1, RATE, RATE), rng(9), 'clue', 0, {
+    modes: [[500, 0.035, 1], [1500, 0.03, 0.9], [4500, 0.025, 0.9]], contact: 0.0002, rough: 0.2,
+  }).buffer.getChannelData(0);
+  for (let i = 0; i < Math.min(dryLen, dryVox.length); i++) drySrc[i] = dryVox[i];
+
+  const convolveShort = (src, h, outLen) => {
+    const out = new Float64Array(outLen);
+    for (let i = 0; i < src.length; i++) {
+      const s = src[i];
+      if (s === 0) continue;
+      const lim = Math.min(h.length, outLen - i);
+      for (let m = 0; m < lim; m++) out[i + m] += s * h[m];
+    }
+    return out;
+  };
+
+  const depths = [0, 0.35, 0.7, 1];
+  const renders = depths.map((z) => {
+    const wetBuf = makeRev({ size: 1.4, predelay: 0.032, z, dry: false });
+    const stagedBuf = makeRev({ size: 1.4, predelay: 0.032, z, dry: true });
+    const wetL = wetBuf.getChannelData(0);
+    const firstNonZero = wetL.findIndex((v) => Math.abs(v) > 0);
+    const pcm = convolveShort(drySrc, stagedBuf.getChannelData(0), Math.round(0.9 * RATE));
+    // Measure DRR (0..8 ms pre-reflection direct arrival vs 40..700 ms reverberant field) and direct air brightness.
+    let eDir = 0, eRev = 0;
+    for (let i = 0; i < Math.round(0.008 * RATE); i++) eDir += pcm[i] * pcm[i];
+    for (let i = Math.round(0.04 * RATE); i < Math.round(0.7 * RATE); i++) eRev += pcm[i] * pcm[i];
+    const drrDb = 10 * Math.log10(eDir / eRev);
+    const airBright = bandPower(pcm, 0, 0.007, 3800, 5200) / bandPower(pcm, 0, 0.007, 400, 700);
+    return { z, firstNonZero, drrDb, airBright, pcm };
+  });
+
+  for (let k = 1; k < renders.length; k++) {
+    assert.ok(renders[k].firstNonZero < renders[k - 1].firstNonZero,
+      `ITDG predelay shrinks monotonically with depth z (${renders[k - 1].firstNonZero} -> ${renders[k].firstNonZero})`);
+    assert.ok(renders[k].drrDb < renders[k - 1].drrDb,
+      `DRR falls monotonically with depth z (${renders[k - 1].drrDb.toFixed(2)} -> ${renders[k].drrDb.toFixed(2)} dB)`);
+    assert.ok(renders[k].airBright < renders[k - 1].airBright,
+      `direct air brightness darkens monotonically with depth z (${renders[k - 1].airBright.toFixed(4)} -> ${renders[k].airBright.toFixed(4)})`);
+  }
+  assert.ok(renders[0].drrDb - renders[3].drrDb > 14, `DRR spans ${(renders[0].drrDb - renders[3].drrDb).toFixed(1)} dB across z=0..1`);
+
+  // Blind depth ranking on shuffled convolved waveforms alone.
+  const shuffled = [renders[2], renders[0], renders[3], renders[1]].map(({ z, pcm }) => ({ z, pcm }));
+  const blindScore = (pcm) => {
+    let eEarly = 0, eLate = 0;
+    for (let i = 0; i < Math.round(0.008 * RATE); i++) eEarly += pcm[i] * pcm[i];
+    for (let i = 0; i < Math.round(0.7 * RATE); i++) if (i >= Math.round(0.04 * RATE)) eLate += pcm[i] * pcm[i];
+    return eLate / eEarly;
+  };
+  const recovered = [...shuffled].sort((a, b) => blindScore(a.pcm) - blindScore(b.pcm)).map((r) => r.z);
+  assert.deepEqual(recovered, [0, 0.35, 0.7, 1], 'blind listener recovers exact depth order from waveform alone');
+
+  assert.throws(() => makeRev({ z: -0.1 }), /reverb hall: z must be depth from 0 to 1/);
+  assert.throws(() => makeRev({ z: 1.2 }), /reverb hall: z must be depth from 0 to 1/);
+  assert.throws(() => makeRev({ dry: 1 }), /reverb hall: dry must be true or false/);
+  assert.throws(() => makeRev({ density: 50 }), /reverb hall: density must be pulses a second from 200 to 10000/);
+});
