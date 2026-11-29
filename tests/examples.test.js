@@ -4413,6 +4413,26 @@ test('a bundle of a module list holds what the list reaches, and refuses a list 
   assert.match(grab(() => bundle(null, reach(['core/nope.js']))).message, /core\/nope\.js is asked for, but it is not a module/);
 });
 
+test('a bundled module carries the licence kept beside it, and a licence that would end its comment is refused', () => {
+  // MIT, ISC and BSD notices, and the Hershey font terms, must travel with every copy.
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { wrap } = require('../tools/build-page.js');
+  const notice = fs.readFileSync(path.join(__dirname, '..', 'core', 'planck.LICENSE'), 'utf8').trim();
+  assert.ok(wrap('core/planck.js').startsWith(`__def("core/planck.js", function (module, exports, require) {\n/* core/planck.js: ${notice}\n*/\n`));
+  assert.ok(!wrap('core/rand.js').includes('/* core/rand.js:'), 'a module with no licence beside it gets no notice');
+  const out = path.join(__dirname, '..', 'out');
+  fs.mkdirSync(out, { recursive: true });
+  const name = `licence-probe-${process.pid}`;
+  try {
+    fs.writeFileSync(path.join(out, name + '.js'), 'module.exports = 1;\n');
+    fs.writeFileSync(path.join(out, name + '.LICENSE'), 'Ends early */ here.\n');
+    assert.equal(grab(() => wrap(`out/${name}.js`)).message, `build: out/${name}.LICENSE contains */, which would end its comment in the bundle`);
+  } finally {
+    for (const ext of ['.js', '.LICENSE']) fs.rmSync(path.join(out, name + ext), { force: true });
+  }
+});
+
 test('the page builder reads a module\'s requires as code, not as text', () => {
   // A single-quote regex missed require("…"), so a style module required that
   // way was never bundled and the page threw on load, and it read a require in

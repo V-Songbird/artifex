@@ -113,7 +113,18 @@ function wrap(rel) {
   // A module containing a literal </script would end the tag early and the page
   // would be silently truncated. Refuse rather than ship half a file.
   if (/<\/script/i.test(src)) throw new Error(`build: ${rel} contains a literal </script`);
-  return `__def(${JSON.stringify(rel)}, function (module, exports, require) {\n${src}\n});`;
+  // A module with a licence beside it carries that notice in every copy it is bundled into.
+  const notice = licence(rel);
+  return `__def(${JSON.stringify(rel)}, function (module, exports, require) {\n${notice ? `/* ${rel}: ${notice.trim()}\n*/\n` : ''}${src}\n});`;
+}
+
+/** The licence a module keeps beside it, `<name>.LICENSE`, or null; one that would end a block comment is refused. */
+function licence(rel) {
+  const file = path.join(ROOT, rel.replace(/\.[cm]?js$/, '.LICENSE'));
+  if (!fs.existsSync(file)) return null;
+  const text = fs.readFileSync(file, 'utf8');
+  if (text.includes('*/')) throw new Error(`build: ${rel.replace(/\.[cm]?js$/, '.LICENSE')} contains */, which would end its comment in the bundle`);
+  return text;
 }
 
 const RUNTIME = `

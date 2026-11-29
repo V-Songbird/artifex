@@ -1166,6 +1166,20 @@ const MUTATIONS = [
     expect: 'the page builder refuses to write a bundle with a hole in it',
   },
   {
+    why: 'the page bundles a vendored module without the licence kept beside it',
+    file: 'tools/build-page.js',
+    from: '  const notice = licence(rel);',
+    to: '  const notice = null;',
+    expect: 'a bundled module carries the licence kept beside it, and a licence that would end its comment is refused',
+  },
+  {
+    why: 'a licence holding */ ends its comment early and the bundle breaks',
+    file: 'tools/build-page.js',
+    from: "  if (text.includes('*/')) throw",
+    to: "  if (false) throw",
+    expect: 'a bundled module carries the licence kept beside it, and a licence that would end its comment is refused',
+  },
+  {
     why: 'the page builder goes back to a hand-maintained module list',
     file: 'tools/build-page.js',
     from: "  const examples = files('examples').filter((f) => f !== 'examples/index.js');",
