@@ -32,11 +32,12 @@
 
 'use strict';
 
-const { rng, noise2 } = require('./rand.js');
+const { rng, noise2, blueTile } = require('./rand.js');
 const { rgb, hex, toLinear, toSRGB } = require('./colour.js');
 const { sibling } = require('./layer.js');
+const { coc, variableBlur } = require('./maps.js');
 
-const PARTS = ['grain', 'grainSize', 'weave', 'flicker', 'vignette', 'grade', 'bloom', 'halation', 'linear'];
+const PARTS = ['grain', 'grainSize', 'weave', 'flicker', 'vignette', 'grade', 'bloom', 'halation', 'linear', 'dither'];
 const GRADE = ['black', 'white', 'tone', 'toning', 'red', 'green', 'blue', 'shadows', 'highlights'];
 const CHANNELS = ['red', 'green', 'blue'];
 const CURVE = ['toe', 'mid', 'shoulder'];
@@ -116,6 +117,7 @@ function check(v) {
   for (const k of ['grain', 'vignette', 'bloom', 'halation']) {
     if (k in v && !unit(v[k])) return `finish.${k} must be a number in [0, 1]`;
   }
+  if ('dither' in v && !unit(v.dither)) return 'finish.dither must be a number in [0, 1]';
   if ('grainSize' in v && !(Number.isFinite(v.grainSize) && v.grainSize >= GRAIN[0] && v.grainSize <= GRAIN[1])) {
     return `finish.grainSize must be a number in [${GRAIN[0]}, ${GRAIN[1]}]: how many times the stock's own grain`;
   }
@@ -217,6 +219,8 @@ function develop(g, piece, solved, frame, scale) {
   };
   g.save();
   try {
+    s.frame = frame;
+    s.dither = f.dither || 0;
     g.scale(scale, scale);
     if (f.bloom || f.halation) bloom(g, f, s, w, h);
     if (f.grain) {
@@ -243,12 +247,18 @@ function develop(g, piece, solved, frame, scale) {
     if (f.flicker) pass('source-over', f.flicker * s.R('finish flicker', 'dip', frame), '#000000');
     if (f.vignette) {
       // An ellipse the frame's shape: clear inside half its size, darkest in the corners.
+      g.save();
       g.translate(w / 2, h / 2);
       g.scale(w / 2, h / 2);
       const v = g.createRadialGradient(0, 0, 0.5, 0, 0, Math.SQRT2);
       v.addColorStop(0, 'rgba(0,0,0,0)');
       v.addColorStop(1, '#000000');
       pass('source-over', f.vignette, v, -1, -1, 2, 2);
+      g.restore();
+    }
+    if (f.dither && (f.vignette || (!f.linear && !(d && [...CHANNELS, ...TONES].some((k) => k in d))))) {
+      const blue = blueAt(s, frame);
+      print(g, null, s, w, h, 'dither', (px, pw, ph) => ditherBytes(px, pw, ph, blue, f.dither));
     }
   } finally {
     g.restore();
@@ -263,7 +273,9 @@ function develop(g, piece, solved, frame, scale) {
  * divide the design size, w x h covers the canvas's last row and column only
  * in part, and a 'copy' drawn back in design units would half clear them.
  */
-function print(g, d, s, w, h, part = 'grade', map = (px) => graded(px, s.tables)) {
+function print(g, d, s, w, h, part = 'grade', map = (px, pw, ph) => (s.dither
+  ? gradedDither(px, pw, ph, s.tables, blueAt(s, s.frame || 0), s.dither)
+  : graded(px, s.tables))) {
   const m = g.getTransform();
   const x = Math.round(m.e), y = Math.round(m.f);
   const pw = Math.max(1, Math.round(w * m.a));
@@ -308,10 +320,14 @@ function tables(d) {
   };
   const shadow = tint('shadows', (L) => (1 - L) * (1 - L));
   const highlight = tint('highlights', (L) => L * L);
+  const rawCurves = CHANNELS.map((k) => curve(d[k]));
+  const rawOffsets = [0, 1, 2].map((q) => Float64Array.from({ length: 256 }, (_, l) => shadow(l, q) + highlight(l, q)));
   // Whole levels, so the pass over every pixel is integer arithmetic.
   return {
-    curves: CHANNELS.map((k) => Uint8ClampedArray.from(curve(d[k]))),
-    offsets: [0, 1, 2].map((q) => Int16Array.from({ length: 256 }, (_, l) => Math.round(shadow(l, q) + highlight(l, q)))),
+    curves: rawCurves.map((c) => Uint8ClampedArray.from(c)),
+    offsets: rawOffsets.map((o) => Int16Array.from(o, Math.round)),
+    rawCurves,
+    rawOffsets,
   };
 }
 
@@ -342,6 +358,43 @@ function graded(px, { curves: [R, G, B], offsets: [or, og, ob] }) {
     px[i] = r + or[l];
     px[i + 1] = gr + og[l];
     px[i + 2] = b + ob[l];
+  }
+}
+
+function blueAt(s, frame) {
+  if (!s.blue) s.blue = blueTile(s.R, 'finish dither');
+  return {
+    tile: s.blue,
+    ox: Math.floor(s.R('finish dither', 'x', frame) * 64),
+    oy: Math.floor(s.R('finish dither', 'y', frame) * 64),
+  };
+}
+
+function gradedDither(px, pw, ph, { rawCurves: [R, G, B], rawOffsets: [or, og, ob] }, { tile, ox, oy }, amount) {
+  for (let y = 0, i = 0; y < ph; y++) {
+    const row = ((y + oy) & 63) << 6;
+    for (let x = 0; x < pw; x++, i += 4) {
+      const r = R[px[i]], gr = G[px[i + 1]], b = B[px[i + 2]];
+      const l = Math.min(255, Math.max(0, Math.round((54 * r + 183 * gr + 19 * b) / 256)));
+      const n = amount * (tile[row | ((x + ox) & 63)] - 0.5);
+      px[i] = Math.min(255, Math.max(0, Math.round(r + or[l] + n)));
+      px[i + 1] = Math.min(255, Math.max(0, Math.round(gr + og[l] + n)));
+      px[i + 2] = Math.min(255, Math.max(0, Math.round(b + ob[l] + n)));
+    }
+  }
+}
+
+function ditherBytes(px, pw, ph, { tile, ox, oy }, amount) {
+  for (let y = 0, i = 0; y < ph; y++) {
+    const r0 = ((y + oy) & 63) << 6, r1 = ((y + oy + 23) & 63) << 6;
+    for (let x = 0; x < pw; x++, i += 4) {
+      if (px[i + 3] === 0) continue;
+      const tri = amount * (tile[r0 | ((x + ox) & 63)] + tile[r1 | ((x + ox + 37) & 63)] - 1);
+      for (let q = 0; q < 3; q++) {
+        const v = px[i + q];
+        if (v > 0 && v < 255) px[i + q] = Math.min(255, Math.max(0, Math.round(v + tri)));
+      }
+    }
   }
 }
 
@@ -412,6 +465,7 @@ function addLinear(g, f, s, w, h, lit, cw, ch) {
       for (let q = 0; q < 3; q++) light[3 * i + q] += gain * f.halation * rise * tint[q];
     }
   }
+  const blue = f.dither ? blueAt(s, s.frame || 0) : null;
   const cell = (at, n, of) => Math.min(of - 1, Math.max(0, ((at + 0.5) * of) / n - 0.5));
   print(g, null, s, w, h, f.bloom ? 'bloom' : 'halation', (px, pw, ph) => {
     const X = new Int32Array(pw), F = new Float64Array(pw);
@@ -436,13 +490,21 @@ function addLinear(g, f, s, w, h, lit, cw, ch) {
         across(y1, low);
         at = y0;
       }
+      const row = blue ? ((py + blue.oy) & 63) << 6 : 0;
       for (let ix = 0, o = 0; ix < pw; ix++, i += 4, o += 3) {
         const k = px[i + 3] / 255;
+        const n = blue ? f.dither * (blue.tile[row | ((ix + blue.ox) & 63)] - 0.5) : 0;
         for (let q = 0; q < 3; q++) {
           const add = (top[o + q] + fy * (low[o + q] - top[o + q])) * k;
           if (add <= 0) continue;
-          const r = (Math.sqrt(add) * ROOT + 0.5) | 0;
-          px[i + q] = shoulder[(px[i + q] << 10) | (r < ROOTS ? r : ROOTS - 1)];
+          if (blue) {
+            const base = decoded[px[i + q]], room = 1 - base;
+            const out = room > 0 ? 255 * toSRGB(base + room * (1 - Math.exp(-Math.min(4, add) / room))) : px[i + q];
+            px[i + q] = Math.min(255, Math.max(0, Math.round(out + n)));
+          } else {
+            const r = (Math.sqrt(add) * ROOT + 0.5) | 0;
+            px[i + q] = shoulder[(px[i + q] << 10) | (r < ROOTS ? r : ROOTS - 1)];
+          }
         }
       }
     }
@@ -567,4 +629,115 @@ function tile(g, R) {
   return c;
 }
 
-module.exports = { check, weave, develop, gate, glow, halo, curve, FLICKER };
+/**
+ * Quantise a float [0, 1] buffer `src` (1, 3 or 4 channels) or de-band an RGBA
+ * byte buffer into `Uint8ClampedArray` using the 64 x 64 Void-and-Cluster
+ * blue-noise tile of `R`, offset per `opt.frame` (default 0).
+ */
+function dither(src, w, h, R, opt = {}) {
+  if (!(Number.isInteger(w) && w >= 1 && Number.isInteger(h) && h >= 1)) {
+    throw new RangeError(`dither: w and h must be whole numbers of pixels, 1 or more, got ${w} x ${h}`);
+  }
+  if (typeof R !== 'function') throw new TypeError('dither: takes an addressed source R from rng(seed)');
+  const { amount = 1, frame = 0, linear = false, name = 'finish dither', out } = opt;
+  if (!unit(amount)) throw new RangeError(`dither: amount must be a number in [0, 1], got ${amount}`);
+  if (!Number.isInteger(frame)) throw new RangeError(`dither: frame must be an integer, got ${frame}`);
+  if (typeof linear !== 'boolean') throw new TypeError('dither: linear must be true or false');
+  if (typeof name !== 'string') throw new TypeError(`dither: name must be a string, got ${typeof name}`);
+  const blue = blueTile(R, name);
+  const ox = Math.floor(R(name, 'x', frame) * 64), oy = Math.floor(R(name, 'y', frame) * 64);
+  if (src instanceof Uint8Array || src instanceof Uint8ClampedArray) {
+    if (src.length !== w * h * 4) throw new RangeError(`dither: RGBA byte src must have length ${w * h * 4}, got ${src.length}`);
+    const dst = out || new Uint8ClampedArray(src.length);
+    dst.set(src);
+    if (amount > 0) ditherBytes(dst, w, h, { tile: blue, ox, oy }, amount);
+    return dst;
+  }
+  if (!(src instanceof Float32Array || src instanceof Float64Array)) {
+    throw new TypeError('dither: src must be a Float32Array, Float64Array, Uint8Array or Uint8ClampedArray');
+  }
+  const ch = src.length / (w * h);
+  if (![1, 3, 4].includes(ch)) throw new RangeError(`dither: float src length must be 1, 3 or 4 channels per pixel, got ${src.length} for ${w} x ${h}`);
+  const dst = out || new Uint8ClampedArray(src.length);
+  const colorCh = ch === 4 ? 3 : ch;
+  for (let y = 0, i = 0; y < h; y++) {
+    const row = ((y + oy) & 63) << 6;
+    for (let x = 0; x < w; x++, i += ch) {
+      const n = amount * (blue[row | ((x + ox) & 63)] - 0.5);
+      for (let q = 0; q < colorCh; q++) {
+        const raw = Math.min(1, Math.max(0, src[i + q]));
+        const srgb = linear ? toSRGB(raw) : raw;
+        dst[i + q] = Math.min(255, Math.max(0, Math.round(255 * srgb + n)));
+      }
+      if (ch === 4) dst[i + 3] = Math.min(255, Math.max(0, Math.round(255 * Math.min(1, Math.max(0, src[i + 3])))));
+    }
+  }
+  return dst;
+}
+
+/**
+ * Variable-radius depth-of-field blur of RGBA `src` (w x h) in linear light via
+ * Float64Array summed-area tables and thin-lens CoC(z) = min(max, aperture * |z - focus| / z).
+ * Optional `opt.R` blue-noise dithers the sRGB writeback at `opt.dither` (default 1).
+ */
+function dof(src, w, h, depth, opt = {}) {
+  if (!(Number.isInteger(w) && w >= 1 && Number.isInteger(h) && h >= 1)) {
+    throw new RangeError(`dof: w and h must be whole numbers of pixels, 1 or more, got ${w} x ${h}`);
+  }
+  if (!(src instanceof Uint8Array || src instanceof Uint8ClampedArray) || src.length !== w * h * 4) {
+    throw new TypeError(`dof: src must be a w x h RGBA byte buffer of length ${w * h * 4}`);
+  }
+  const zMap = depth && depth.data instanceof Float32Array && depth.w === w && depth.h === h
+    ? depth
+    : (depth && typeof depth.length === 'number' && depth.length === w * h ? { w, h, data: Float32Array.from(depth) } : null);
+  if (!zMap) throw new TypeError(`dof: depth must be a ${w} x ${h} map or numeric buffer of length ${w * h}`);
+  const { focus = 1, aperture = 8, max = 64, passes = 2, R = null, dither: ditherAmt = 1, frame = 0, out } = opt;
+  if (!unit(ditherAmt)) throw new RangeError(`dof: dither must be a number in [0, 1], got ${ditherAmt}`);
+  if (R !== null && typeof R !== 'function') throw new TypeError('dof: R must be null or an addressed source from rng(seed)');
+  if (!Number.isInteger(frame)) throw new RangeError(`dof: frame must be an integer, got ${frame}`);
+  let radii;
+  try {
+    radii = coc(zMap, { focus, aperture, max });
+  } catch (e) {
+    throw new RangeError(e.message.replace(/^coc:/, 'dof:'));
+  }
+  if (!decoded) linearTables();
+  const n = w * h;
+  const chans = [new Float32Array(n), new Float32Array(n), new Float32Array(n), new Float32Array(n)];
+  for (let p = 0, i = 0; p < n; p++, i += 4) {
+    const a = src[i + 3] / 255;
+    chans[0][p] = decoded[src[i]] * a;
+    chans[1][p] = decoded[src[i + 1]] * a;
+    chans[2][p] = decoded[src[i + 2]] * a;
+    chans[3][p] = a;
+  }
+  let blurred;
+  try {
+    blurred = chans.map((data) => variableBlur({ w, h, data }, radii, { passes }).data);
+  } catch (e) {
+    throw new RangeError(e.message.replace(/^variableBlur:/, 'dof:'));
+  }
+  const dst = out || new Uint8ClampedArray(n * 4);
+  const blue = R && ditherAmt > 0 ? blueTile(R, 'finish dof') : null;
+  const ox = blue ? Math.floor(R('finish dof', 'x', frame) * 64) : 0;
+  const oy = blue ? Math.floor(R('finish dof', 'y', frame) * 64) : 0;
+  for (let y = 0, p = 0, i = 0; y < h; y++) {
+    const row = blue ? ((y + oy) & 63) << 6 : 0;
+    for (let x = 0; x < w; x++, p++, i += 4) {
+      if (radii.data[p] === 0 && !blue) {
+        dst[i] = src[i]; dst[i + 1] = src[i + 1]; dst[i + 2] = src[i + 2]; dst[i + 3] = src[i + 3];
+        continue;
+      }
+      const a = blurred[3][p];
+      if (a <= 0) { dst[i] = dst[i + 1] = dst[i + 2] = dst[i + 3] = 0; continue; }
+      const noise = blue ? ditherAmt * (blue[row | ((x + ox) & 63)] - 0.5) : 0;
+      for (let q = 0; q < 3; q++) {
+        dst[i + q] = Math.min(255, Math.max(0, Math.round(255 * toSRGB(Math.min(1, Math.max(0, blurred[q][p] / a))) + noise)));
+      }
+      dst[i + 3] = Math.min(255, Math.max(0, Math.round(255 * Math.min(1, a))));
+    }
+  }
+  return dst;
+}
+
+module.exports = { check, weave, develop, gate, glow, halo, curve, dither, dof, FLICKER };

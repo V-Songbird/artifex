@@ -372,4 +372,97 @@ function worley2(R, x, y, name = 'field') {
   return { f1: Math.sqrt(d1), f2: Math.sqrt(d2), id };
 }
 
-module.exports = { rng, noise2, gradient2, periodic2, fbm, turbulence, worley2 };
+// A 64 x 64 toroidal Void-and-Cluster blue-noise tile (Ulichney 1993, sigma = 1.5).
+// Past 9 texels exp(-d^2 / (2 * 1.5^2)) is under 1.6e-8, while every cell on the
+// torus sees the same 253 neighbours, so removing the tightest cluster of zeros
+// in Phase III is identical to filling the largest void of ones.
+const BLUE = 64;
+const BLUE_CELLS = BLUE * BLUE;
+const BLUE_SEEDS = 410;
+const BLUE_TAPS = [];
+for (let dy = -9; dy <= 9; dy++) {
+  for (let dx = -9; dx <= 9; dx++) {
+    if (dx * dx + dy * dy <= 81) BLUE_TAPS.push([dx, dy, Math.exp(-(dx * dx + dy * dy) / 4.5)]);
+  }
+}
+const BLUE_DX = Int8Array.from(BLUE_TAPS, (t) => t[0]);
+const BLUE_DY = Int8Array.from(BLUE_TAPS, (t) => t[1]);
+const BLUE_W = Float64Array.from(BLUE_TAPS, (t) => t[2]);
+const BLUE_MEMO = new WeakMap();
+
+function splatBlue(energy, p, sign) {
+  const px = p & 63, py = p >> 6;
+  for (let t = 0; t < BLUE_W.length; t++) {
+    energy[(((py + BLUE_DY[t]) & 63) << 6) | ((px + BLUE_DX[t]) & 63)] += sign * BLUE_W[t];
+  }
+}
+
+function pickBlue(ones, energy, bit, dir) {
+  let best = 0, lim = -dir * Infinity;
+  for (let p = 0; p < BLUE_CELLS; p++) {
+    if (ones[p] === bit && dir * energy[p] > dir * lim) { lim = energy[p]; best = p; }
+  }
+  return best;
+}
+
+function makeBlueTile(R, name) {
+  const ones = new Uint8Array(BLUE_CELLS), base = new Float64Array(BLUE_CELLS);
+  for (let p = 0; p < BLUE_CELLS; p++) base[p] = 1e-10 * R(name, 'tie', p);
+  const energy = Float64Array.from(base);
+  for (let placed = 0, step = 0; placed < BLUE_SEEDS; step++) {
+    const p = Math.floor(R(name, 'init', step) * BLUE_CELLS);
+    if (!ones[p]) { ones[p] = 1; splatBlue(energy, p, 1); placed++; }
+  }
+  for (let swap = 0; swap < 512; swap++) {
+    const cluster = pickBlue(ones, energy, 1, 1);
+    ones[cluster] = 0; splatBlue(energy, cluster, -1);
+    const voidCell = pickBlue(ones, energy, 0, -1);
+    ones[voidCell] = 1; splatBlue(energy, voidCell, 1);
+    if (voidCell === cluster) break;
+  }
+  const savedOnes = Uint8Array.from(ones), savedEnergy = Float64Array.from(base);
+  for (let p = 0; p < BLUE_CELLS; p++) if (savedOnes[p]) splatBlue(savedEnergy, p, 1);
+  energy.set(savedEnergy);
+  const rank = new Uint16Array(BLUE_CELLS);
+  for (let r = BLUE_SEEDS - 1; r >= 0; r--) {
+    const p = pickBlue(ones, energy, 1, 1);
+    ones[p] = 0; rank[p] = r; splatBlue(energy, p, -1);
+  }
+  ones.set(savedOnes); energy.set(savedEnergy);
+  for (let r = BLUE_SEEDS; r < BLUE_CELLS; r++) {
+    const p = pickBlue(ones, energy, 0, -1);
+    ones[p] = 1; rank[p] = r; splatBlue(energy, p, 1);
+  }
+  return Float32Array.from(rank, (r) => (r + 0.5) / BLUE_CELLS);
+}
+
+function cachedBlueTile(R, name, who) {
+  if (typeof R !== 'function') throw new TypeError(`${who}: takes an addressed source R from rng(seed)`);
+  if (typeof name !== 'string') throw new TypeError(`${who}: name must be a string, got ${shown(name)}`);
+  let byName = BLUE_MEMO.get(R);
+  let tile = byName === undefined ? undefined : byName.get(name);
+  if (tile === undefined) {
+    tile = makeBlueTile(R, name);
+    if (byName === undefined) { byName = new Map(); BLUE_MEMO.set(R, byName); }
+    if (byName.size < MEMO_MAX) byName.set(name, tile);
+  }
+  return tile;
+}
+
+/**
+ * A deterministic 64 x 64 toroidal Void-and-Cluster blue-noise tile, row by row,
+ * holding every (k + 0.5) / 4096 once in (0, 1) with mean 0.5 and suppressed
+ * low-frequency energy, so quantising a ramp with `v + b - 0.5` breaks 8-bit
+ * contour bands into fine grain without shifting black, white or flat colours.
+ */
+function blueTile(R, name = 'blue') {
+  return cachedBlueTile(R, name, 'blueTile').slice();
+}
+
+/** Sample the 64 x 64 Void-and-Cluster blue-noise tile toroidally at cell (floor(x), floor(y)). */
+function blue2(R, x, y, name = 'blue') {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) throw new RangeError(`blue2: x and y must be finite numbers, got ${x}, ${y}`);
+  return cachedBlueTile(R, name, 'blue2')[((Math.floor(y) & 63) << 6) | (Math.floor(x) & 63)];
+}
+
+module.exports = { rng, noise2, gradient2, periodic2, fbm, turbulence, worley2, blueTile, blue2 };

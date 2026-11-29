@@ -180,17 +180,14 @@ parts is refused.
 
 ```js
 require('artifex/core/rand.js')    // rng(seed) -> R(entity, property, index), noise2, gradient2, fbm,
-  // periodic2 (seamless tiles), turbulence, worley2 (cells, cracks)
+  // periodic2 (seamless), turbulence, worley2 (cells), blueTile, blue2 (blue noise)
 require('artifex/core/num.js')     // clamp, clamp01, lerp, unlerp, remap, smoothstep,
   // turn, pick, chance, centred
 require('artifex/core/colour.js')  // rgb, hex, mix, mixOklch, mixPigment, mixSpectral, oklch,
   // oklabOfLinear, luma, contrast, readableOn, toLinear, toSRGB, reinhard, toneMap
 require('artifex/core/path.js')    // poly, stroke, fill, outline (variable-width
-  // stroke to fill), broadNib, pointedNib, skeletal, crossContours (arcs
-  // round a projected segment's sections),
-  // clipPolyline, clipSegment, clipPolygon (a ring
-  // cut to a box, to fill), grow (a path drawn
-  // up to a length, with its tip and heading), boxOf
+  // stroke to fill), broadNib, pointedNib, skeletal, crossContours,
+  // clipPolyline, clipSegment, clipPolygon, grow (partial path + tip), boxOf
 require('artifex/core/geom.js')    // lengthOf, bbox, centroid, pointInPoly, resample,
   // chaikin, catmullRom, chain, ring, ribbon,
   // bezier, spline (sampled curves),
@@ -221,9 +218,8 @@ require('artifex/core/solid.js')   // box, prism, cylinder, loft, place, camera,
   // ellipsoid, hullOutline (the exact outline
   // of rounded parts and the hull of several), bvh
 require('artifex/core/maps.js')    // fill, noise, cells, warp, levels, steps, blur,
-  // slopeBlur, combine, shade, relief, toImage, over
-  // (a material built as maps: height, then light,
-  // then colour)
+  // slopeBlur, combine, shade, relief, distance, summedArea, coc, variableBlur,
+  // toImage, over (height, light and colour maps)
 require('artifex/core/image.js')   // sample, tone, toneField, fit, show (read and show
   // state.images.<name>), palette, values,
   // structureField, regions (read it whole), check,
@@ -313,7 +309,7 @@ contract fields.
   preview: null,                  // optional explicit webgpu-pixels descriptor
   boxes: null,                    // or { w: [min, max], h: [min, max] }: it recomposes to its box
   reframe: null,                  // or [{ t, w, h }, ...]: a box timeline; needs boxes and time, size is the largest box
-  finish: null,                   // or a film's finish: grain, weave, flicker (<= 0.025), vignette, grade (ends, tone, per-channel toe/mid/shoulder curves, shadow and highlight tints), bloom, halation, linear (light on dark); never flash large-area brightness or saturated red more than 3 times a second (the film export warns, report `flashes`)
+  finish: null,                   // or a film's finish: grain, weave, flicker (<= 0.025), vignette, grade (ends, tone, per-channel toe/mid/shoulder curves, shadow and highlight tints), bloom, halation, linear (light on dark), dither; never flash large-area brightness or saturated red more than 3 times a second (the film export warns, report `flashes`)
   images: null,                   // or { name: require('./photo.image.js') }: decoded pixels with source and rights (see images in)
   play: null,                     // or { hz, inputs, step(state, inputs, tick, R), describe }: interactive, no time
 }
