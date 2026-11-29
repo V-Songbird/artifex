@@ -297,8 +297,12 @@ beside `pts`, and you add whatever end a nib, brush or cut edge needs.
 - **`worley2` and `turbulence` have creases by design.** `f1`, `f2` and each
   folded octave change slope abruptly along cell edges and fold lines, so
   `gradient`, `curl` or `streamline` read off them turn sharply there. Feed a
-  flow field from `gradient2`, and keep the creased noises for values: cells,
-  cracks, veins, masks.
+  flow field from `gradient2`, keep the creased noises for values (cells,
+  cracks, veins, masks), and reach for `gabor(R, { frequency, bandwidth,
+  orientation, anisotropy, octaves })` in `core/field.js` when a surface needs
+  local streak direction and spatial spacing controlled together (crossing two
+  orientations for a weave, following a flow or `structureField` for grain, or
+  setting `anisotropy: 0` for narrowband ripples).
 - **A seamless tile is a whole number of lattice cells.** `periodic2` repeats
   over `px` and `py` lattice units, not design units. For a tile `T` units wide
   with `n` features across, sample at `x * n / T` with period `n`; a tile whose

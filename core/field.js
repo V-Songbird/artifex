@@ -351,4 +351,285 @@ function lattice([x0, y0, x1, y1], cols, rows) {
   return points.sort((a, b) => far(a) - far(b));
 }
 
-module.exports = { sampleGrid, gradient, curl, warp, threshold, isolines, streamline, streamlines, evenStreamlines };
+// Truncation radius multiple c = r * a = 1 (Lagae et al. 2009: sqrt(-ln(0.05)/pi) ≈ 0.98)
+// and matched Padé-Gaussian decay kappa = pi * c^2 - 2 so (1 - t)^2 / (1 + k1*t + k2*t^2 + k3*t^3)
+// matches exp(-pi * a^2 * d^2) to O(d^4) near 0 and reaches 0 with zero slope at d = r.
+const GABOR_CUTOFF = 1;
+const GABOR_K1 = Math.PI * GABOR_CUTOFF * GABOR_CUTOFF - 2;
+const GABOR_K2 = 0.5 * GABOR_K1 * GABOR_K1;
+const GABOR_K3 = (GABOR_K1 * GABOR_K2) / 3;
+const GABOR_BW_SCALE = Math.sqrt(Math.PI / Math.LN2);
+// Odd Hermite-Taylor polynomial for sin(pi/2 * s) on [-1, 1] with exact P(1) = 1 and P'(1) = 0,
+// giving C1-smooth periodic cos(2 * pi * cyc) via s = 1 - 4 * |cyc - round(cyc)| with error < 2e-7.
+const HALF_PI = Math.PI / 2;
+const COS_A0 = HALF_PI;
+const COS_A1 = -(HALF_PI ** 3) / 6;
+const COS_A2 = (HALF_PI ** 5) / 120;
+const COS_S = COS_A0 + COS_A1 + COS_A2;
+const COS_D = COS_A0 + 3 * COS_A1 + 5 * COS_A2;
+const COS_A4 = (7 * COS_S - 7 - COS_D) / 2;
+const COS_A3 = 1 - COS_S - COS_A4;
+// 64 columns x 16 rows = 1024 toroidal cache slots: zero collisions in any 64x16 cell block.
+const GABOR_COLS_MASK = 63;
+const GABOR_ROWS_MASK = 15;
+const GABOR_SLOTS = 1024;
+
+function cos2pi(cyc) {
+  const u = cyc - Math.round(cyc);
+  const s = 1 - 4 * (u < 0 ? -u : u);
+  const s2 = s * s;
+  return s * (COS_A0 + s2 * (COS_A1 + s2 * (COS_A2 + s2 * (COS_A3 + s2 * COS_A4))));
+}
+
+function hashGaborCell(i, j) {
+  const il = i | 0, jl = j | 0;
+  if (il === i && jl === j) return (Math.imul(il, 0x8da6b343) ^ Math.imul(jl, 0xd8163841)) | 0;
+  const ih = Math.floor(i / 4294967296) | 0, jh = Math.floor(j / 4294967296) | 0;
+  return (Math.imul(il, 0x8da6b343) ^ Math.imul(ih, 0x27d4eb2d) ^ Math.imul(jl, 0xd8163841) ^ Math.imul(jh, 0x165667b1)) | 0;
+}
+
+function gaborUnitEnergy(fr) {
+  const n = 24, step = 1 / n;
+  let integral = 0;
+  for (let iu = 0; iu < n; iu++) {
+    const u = (iu + 0.5) * step, u2 = u * u;
+    const c = cos2pi(fr * u), c2 = c * c;
+    for (let iv = 0; iv < n; iv++) {
+      const v = (iv + 0.5) * step, t = u2 + v * v;
+      if (t >= 1) continue;
+      const q = 1 - t;
+      const env = (q * q) / (1 + t * (GABOR_K1 + t * (GABOR_K2 + t * GABOR_K3)));
+      integral += env * env * c2;
+    }
+  }
+  return 4 * integral * step * step;
+}
+
+function poissonCdf(mu) {
+  const kMax = Math.min(96, Math.max(16, Math.ceil(mu + 6 * Math.sqrt(mu) + 10)));
+  const cdf = new Float64Array(kMax + 1);
+  let p = Math.exp(-mu), sum = p;
+  cdf[0] = sum;
+  for (let k = 1; k < kMax; k++) {
+    p *= mu / k;
+    sum += p;
+    cdf[k] = sum > 1 ? 1 : sum;
+  }
+  cdf[kMax] = 1;
+  return cdf;
+}
+
+/**
+ * Deterministic Sparse Gabor Noise (Lagae et al. 2009), addressed via `R = rng(seed)`.
+ * Returns a pure scalar field `(x, y) => value` with zero mean and 3-sigma scale ~[-1, 1].
+ * `orientation` (angle in radians, `[dx, dy]` vector, or `(x, y) => angle | [dx, dy]`)
+ * sets the streak/crest direction; the harmonic carrier oscillates across it at
+ * `frequency` cycles per unit with octave `bandwidth`. `anisotropy` in `[0, 1]` (number
+ * or `(x, y) => number`) steers from narrowband isotropic (`0`) to aligned (`1`).
+ */
+function gabor(R, opt = {}) {
+  if (typeof R !== 'function') throw new TypeError('gabor: R must be an addressed random source from rng(seed)');
+  if (opt === null || typeof opt !== 'object' || Array.isArray(opt)) throw new TypeError('gabor: options must be an object');
+  const {
+    frequency = 1,
+    bandwidth = 1,
+    orientation = 0,
+    anisotropy = 1,
+    impulses = 16,
+    octaves = 1,
+    lacunarity = 2,
+    gain = 0.5,
+    name = 'gabor',
+  } = opt;
+  if (!Number.isFinite(frequency) || frequency <= 0) throw new RangeError(`gabor: frequency must be positive and finite, got ${frequency}`);
+  if (!Number.isFinite(bandwidth) || bandwidth <= 0 || bandwidth > 8) throw new RangeError(`gabor: bandwidth must be in (0, 8], got ${bandwidth}`);
+  if (!Number.isFinite(impulses) || impulses < 1 || impulses > 128) throw new RangeError(`gabor: impulses must be in [1, 128], got ${impulses}`);
+  if (!Number.isInteger(octaves) || octaves < 1 || octaves > 12) throw new RangeError(`gabor: octaves must be an integer in [1, 12], got ${octaves}`);
+  if (!Number.isFinite(lacunarity) || lacunarity <= 1) throw new RangeError(`gabor: lacunarity must be finite and above 1, got ${lacunarity}`);
+  if (!Number.isFinite(gain) || gain <= 0 || gain > 1) throw new RangeError(`gabor: gain must be in (0, 1], got ${gain}`);
+  if (typeof name !== 'string') throw new TypeError(`gabor: name must be a string, got ${typeof name}`);
+
+  const orientFn = typeof orientation === 'function' ? orientation : null;
+  let constNx = 0, constNy = 1, constZeroVec = false;
+  if (!orientFn) {
+    if (typeof orientation === 'number') {
+      finiteScalar(orientation);
+      constNx = -Math.sin(orientation);
+      constNy = Math.cos(orientation);
+    } else if (Array.isArray(orientation)) {
+      const [vx, vy] = finiteVector(orientation);
+      const len = Math.hypot(vx, vy);
+      if (len === 0) constZeroVec = true;
+      else { constNx = -vy / len; constNy = vx / len; }
+    } else {
+      throw new TypeError('gabor: orientation must be a finite angle, a finite [x, y] vector, or a field function');
+    }
+  }
+
+  const anisoFn = typeof anisotropy === 'function' ? anisotropy : null;
+  let constAniso = 1;
+  if (!anisoFn) {
+    if (typeof anisotropy !== 'number') throw new TypeError('gabor: anisotropy must be a number in [0, 1] or a field function');
+    if (!Number.isFinite(anisotropy) || anisotropy < 0 || anisotropy > 1) throw new RangeError(`gabor: anisotropy must be in [0, 1], got ${anisotropy}`);
+    constAniso = constZeroVec ? 0 : anisotropy;
+  }
+
+  // Only skip per-impulse jitter storage when anisotropy is guaranteed 1 everywhere (no dynamic [0, 0] fallback).
+  const fixedSpread = !anisoFn && !orientFn ? (1 - constAniso) * (Math.PI / 2)
+    : (!anisoFn && constAniso < 1 ? (1 - constAniso) * (Math.PI / 2) : null);
+  const storeJitter = !(fixedSpread === 0);
+  const precompTrig = fixedSpread !== null && fixedSpread > 0;
+  const stride = precompTrig ? 6 : (storeJitter ? 4 : 3);
+
+  const twoPowB = 2 ** bandwidth;
+  const aOverF = GABOR_BW_SCALE * (twoPowB - 1) / (twoPowB + 1);
+  const mu = impulses / Math.PI;
+  const cdf = poissonCdf(mu);
+  const kMax = cdf.length - 1;
+  const cellStride = kMax * stride;
+  const sigmaOctave = Math.sqrt((mu * gaborUnitEnergy(GABOR_CUTOFF / aOverF)) / 3);
+
+  const layers = [];
+  let ampSqSum = 0;
+  for (let o = 0; o < octaves; o++) {
+    const freq = frequency * (lacunarity ** o);
+    if (!Number.isFinite(freq)) throw new RangeError('gabor: octave frequency overflowed finite range');
+    const a = freq * aOverF;
+    const r = GABOR_CUTOFF / a, r2 = r * r, invR = 1 / r, invR2 = 1 / r2;
+    if (!Number.isFinite(r) || r <= 0 || r2 <= 0 || !Number.isFinite(invR) || !Number.isFinite(invR2)) {
+      throw new RangeError('gabor: kernel radius out of representable finite range');
+    }
+    const amp = gain ** o;
+    ampSqSum += amp * amp;
+    const octName = octaves === 1 ? name : `${name}/${o}`;
+    layers.push({
+      amp, r, invR, r2, invR2, freq,
+      octName,
+      valid: new Uint8Array(GABOR_SLOTS),
+      tagI: new Float64Array(GABOR_SLOTS),
+      tagJ: new Float64Array(GABOR_SLOTS),
+      counts: new Uint8Array(GABOR_SLOTS),
+      imp: new Float64Array(GABOR_SLOTS * cellStride),
+    });
+  }
+  const norm = 1 / (3 * sigmaOctave * Math.sqrt(ampSqSum));
+
+  return function sampleGabor(x, y) {
+    finiteScalar(x); finiteScalar(y);
+    let nx = constNx, ny = constNy, zeroVec = constZeroVec;
+    if (orientFn) {
+      const val = orientFn(x, y);
+      if (Array.isArray(val)) {
+        const [vx, vy] = finiteVector(val);
+        const len = Math.hypot(vx, vy);
+        if (len === 0) { zeroVec = true; nx = 0; ny = 1; }
+        else { zeroVec = false; nx = -vy / len; ny = vx / len; }
+      } else {
+        const ang = finiteScalar(val);
+        zeroVec = false;
+        nx = -Math.sin(ang);
+        ny = Math.cos(ang);
+      }
+    }
+    let aLocal = constAniso;
+    if (anisoFn) {
+      aLocal = anisoFn(x, y);
+      if (typeof aLocal !== 'number' || !Number.isFinite(aLocal) || aLocal < 0 || aLocal > 1) {
+        throw new RangeError(`gabor: anisotropy must be in [0, 1], got ${aLocal}`);
+      }
+    }
+    if (zeroVec) aLocal = 0;
+    const spread = (1 - aLocal) * (Math.PI / 2);
+    const usePrecompTrig = precompTrig && !zeroVec;
+
+    let total = 0;
+    for (let o = 0; o < layers.length; o++) {
+      const L = layers[o];
+      const u = x * L.invR, v = y * L.invR;
+      const i0 = Math.floor(u), j0 = Math.floor(v);
+      if (!Number.isSafeInteger(i0 - 1) || !Number.isSafeInteger(i0 + 1)
+          || !Number.isSafeInteger(j0 - 1) || !Number.isSafeInteger(j0 + 1)) {
+        throw new RangeError('gabor: coordinates exceed safe cell index range at this frequency');
+      }
+      const fx = (u - i0) * L.r, fy = (v - j0) * L.r;
+      const { valid, tagI, tagJ, counts, imp, r, r2, invR2, freq } = L;
+      let octSum = 0;
+      for (let rj = -1; rj <= 1; rj++) {
+        const cj = j0 + rj, baseDy = fy - rj * r;
+        const rowBits = (cj & GABOR_ROWS_MASK) << 6;
+        for (let ri = -1; ri <= 1; ri++) {
+          const ci = i0 + ri, baseDx = fx - ri * r;
+          const slot = rowBits | (ci & GABOR_COLS_MASK);
+          if (!valid[slot] || tagI[slot] !== ci || tagJ[slot] !== cj) {
+            valid[slot] = 1;
+            tagI[slot] = ci;
+            tagJ[slot] = cj;
+            const h = hashGaborCell(ci, cj);
+            const ru = R(L.octName, 'n', h);
+            let lo = 0, hi = kMax;
+            while (lo < hi) {
+              const mid = (lo + hi) >> 1;
+              if (ru < cdf[mid]) hi = mid;
+              else lo = mid + 1;
+            }
+            counts[slot] = lo;
+            const stem = Math.imul(h, 97);
+            let p = slot * cellStride;
+            for (let k = 0; k < lo; k++, p += stride) {
+              const id = (stem + k) | 0;
+              imp[p] = R(L.octName, 'x', id) * r;
+              imp[p + 1] = R(L.octName, 'y', id) * r;
+              imp[p + 2] = 2 * R(L.octName, 'w', id) - 1;
+              if (storeJitter) {
+                const jitter = 2 * R(L.octName, 'a', id) - 1;
+                imp[p + 3] = jitter;
+                if (precompTrig) {
+                  const delta = fixedSpread * jitter;
+                  imp[p + 4] = Math.cos(delta);
+                  imp[p + 5] = Math.sin(delta);
+                }
+              }
+            }
+          }
+          const count = counts[slot];
+          let p = slot * cellStride;
+          if (spread === 0) {
+            for (let k = 0; k < count; k++, p += stride) {
+              const dx = baseDx - imp[p], dy = baseDy - imp[p + 1];
+              const d2 = dx * dx + dy * dy;
+              if (d2 >= r2) continue;
+              const t = d2 * invR2, q = 1 - t;
+              const env = (q * q) / (1 + t * (GABOR_K1 + t * (GABOR_K2 + t * GABOR_K3)));
+              octSum += imp[p + 2] * env * cos2pi(freq * (dx * nx + dy * ny));
+            }
+          } else if (usePrecompTrig) {
+            for (let k = 0; k < count; k++, p += stride) {
+              const dx = baseDx - imp[p], dy = baseDy - imp[p + 1];
+              const d2 = dx * dx + dy * dy;
+              if (d2 >= r2) continue;
+              const t = d2 * invR2, q = 1 - t;
+              const env = (q * q) / (1 + t * (GABOR_K1 + t * (GABOR_K2 + t * GABOR_K3)));
+              const cd = imp[p + 4], sd = imp[p + 5];
+              octSum += imp[p + 2] * env * cos2pi(freq * (dx * (nx * cd - ny * sd) + dy * (nx * sd + ny * cd)));
+            }
+          } else {
+            for (let k = 0; k < count; k++, p += stride) {
+              const dx = baseDx - imp[p], dy = baseDy - imp[p + 1];
+              const d2 = dx * dx + dy * dy;
+              if (d2 >= r2) continue;
+              const t = d2 * invR2, q = 1 - t;
+              const env = (q * q) / (1 + t * (GABOR_K1 + t * (GABOR_K2 + t * GABOR_K3)));
+              const delta = spread * imp[p + 3];
+              const cd = Math.cos(delta), sd = Math.sin(delta);
+              octSum += imp[p + 2] * env * cos2pi(freq * (dx * (nx * cd - ny * sd) + dy * (nx * sd + ny * cd)));
+            }
+          }
+        }
+      }
+      total += L.amp * octSum;
+    }
+    return total * norm;
+  };
+}
+
+module.exports = { sampleGrid, gradient, curl, warp, threshold, isolines, streamline, streamlines, evenStreamlines, gabor };

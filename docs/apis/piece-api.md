@@ -109,6 +109,8 @@ The noise functions in [`core/rand.js`](../../core/rand.js) take the addressed s
 
 Only `noise2` and `fbm` fill `[0, 1)`. To map any value to another range, use `remap(v, inLo, inHi, outLo, outHi)` from [`core/num.js`](../../core/num.js).
 
+For directional and narrowband surface noise whose local orientation, spatial frequency and frequency bandwidth are controlled together, use `gabor(R, options)` from [`core/field.js`](../../core/field.js): it returns a seeded Sparse Gabor field `(x, y) => value` centred on `0` (about `[-1, 1]`), steered by an angle, `[dx, dy]` vector or `(x, y)` orientation field, with `anisotropy` from `0` (isotropic narrowband) to `1` (aligned) and optional `octaves`; see [Sparse Gabor noise](fields.md#sparse-gabor-noise).
+
 ## Responsive boxes
 
 `size` is the design box a piece draws at. A piece that declares `boxes: { w: [min, max], h: [min, max] }`, in design units, accepts any box in those ranges and lays itself out for it; `size` must lie in them and is the box used when nobody chooses one. `boxes` defaults to `null`: such a piece draws only at `size`, as before, and its state gets no box.

@@ -2,8 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { sampleGrid, gradient, curl, warp, threshold, isolines, streamline, streamlines, evenStreamlines } = require('../core/field.js');
-const { rng, gradient2 } = require('../core/rand.js');
+const { sampleGrid, gradient, curl, warp, threshold, isolines, streamline, streamlines, evenStreamlines, gabor } = require('../core/field.js');
+const { rng, gradient2, fbm } = require('../core/rand.js');
 const { lengthOf } = require('../core/geom.js');
 
 const near = (a, b, epsilon = 1e-9) => assert.ok(Math.abs(a - b) < epsilon, `${a} differs from ${b}`);
@@ -346,4 +346,185 @@ test('field primitives refuse invalid dimensions, samples and unbounded walks', 
   for (const turn of [-0.1, 1.1, NaN]) assert.throws(() => streamline(() => 0, [0, 0], { turn }), /turn/);
   assert.throws(() => streamline(() => [1, NaN], [0, 0]), /vector/);
   assert.throws(() => streamline(() => Infinity, [0, 0]), /scalar/);
+});
+
+test('gabor is deterministic, cache-order independent, axial-invariant and independent across names', () => {
+  const opt = { frequency: 2.5, bandwidth: 1, orientation: 0.37, anisotropy: 0.85, octaves: 2, name: 'weave' };
+  const f1 = gabor(rng(91), opt);
+  const coords = [];
+  for (let j = 0; j < 24; j++) for (let i = 0; i < 24; i++) coords.push([i * 0.17 - 1.3, j * 0.19 - 0.9]);
+  const forward = coords.map(([x, y]) => f1(x, y));
+
+  // Evict every toroidal cache slot with distant cells, then query in reverse order.
+  for (let m = 0; m < 1200; m++) f1(m * 13.7 + 500, m * 9.3 - 400);
+  const backward = [...coords].reverse().map(([x, y]) => f1(x, y)).reverse();
+  const fresh = coords.map(([x, y]) => gabor(rng(91), opt)(x, y));
+  let cacheDiff = 0, freshDiff = 0;
+  for (let k = 0; k < coords.length; k++) {
+    if (backward[k] !== forward[k]) cacheDiff++;
+    if (fresh[k] !== forward[k]) freshDiff++;
+  }
+  assert.equal(cacheDiff, 0, 'cache eviction or reverse traversal never alters a bit');
+  assert.equal(freshDiff, 0, 'fresh field instance matches cached evaluation bit for bit');
+
+  // Large safe-integer cell indices use full high/low word hashing deterministically.
+  near(f1(1e9 + 0.25, -1e9 + 0.5), gabor(rng(91), opt)(1e9 + 0.25, -1e9 + 0.5), 1e-15);
+
+  // Even cosine carrier makes orientation pi-periodic, so sign flips in axial fields leave no seam.
+  const angleA = gabor(rng(12), { frequency: 2, orientation: 0.6 });
+  const angleB = gabor(rng(12), { frequency: 2, orientation: 0.6 + Math.PI });
+  const vecA = gabor(rng(12), { frequency: 2, orientation: [3, 4] });
+  const vecFlip = gabor(rng(12), { frequency: 2, orientation: (x) => (x < 0 ? [-3, -4] : [3, 4]) });
+  const zeroVecField = gabor(rng(12), { frequency: 2, orientation: [0, 0], anisotropy: 1 });
+  const isoField = gabor(rng(12), { frequency: 2, orientation: 0, anisotropy: 0 });
+  for (const [x, y] of [[-0.7, 0.3], [0, 0], [0.4, -1.1], [2.3, 1.7]]) {
+    near(angleA(x, y), angleB(x, y), 1e-14);
+    assert.equal(vecA(x, y), vecFlip(x, y));
+    assert.equal(zeroVecField(x, y), isoField(x, y));
+  }
+
+  // Independent names and seeds remain uncorrelated.
+  const gA = gabor(rng(5), { frequency: 2, name: 'warp' });
+  const gB = gabor(rng(5), { frequency: 2, name: 'weft' });
+  const gC = gabor(rng(6), { frequency: 2, name: 'warp' });
+  let ab = 0, ac = 0, aa = 0, bb = 0, cc = 0;
+  for (const [x, y] of coords) {
+    const a = gA(x, y), b = gB(x, y), c = gC(x, y);
+    ab += a * b; ac += a * c; aa += a * a; bb += b * b; cc += c * c;
+  }
+  assert.ok(Math.abs(ab / Math.sqrt(aa * bb)) < 0.12, 'distinct names at one seed are uncorrelated');
+  assert.ok(Math.abs(ac / Math.sqrt(aa * cc)) < 0.12, 'distinct seeds at one name are uncorrelated');
+});
+
+test('gabor steers directional and multi-scale surface energy against isotropic fbm control', () => {
+  const R = rng(42);
+  const measure = (field, orientAt, n = 96, span = 6) => {
+    const grad = gradient(field, 1e-4);
+    let ePerp = 0, ePara = 0, sum = 0, sum2 = 0, g2 = 0;
+    const count = (n + 1) * (n + 1);
+    for (let j = 0; j <= n; j++) {
+      const y = (j / n) * span;
+      for (let i = 0; i <= n; i++) {
+        const x = (i / n) * span;
+        const v = field(x, y);
+        sum += v; sum2 += v * v;
+        const [gx, gy] = grad(x, y);
+        g2 += gx * gx + gy * gy;
+        const th = orientAt(x, y);
+        const tx = Math.cos(th), ty = Math.sin(th);
+        const gp = -gx * ty + gy * tx, gt = gx * tx + gy * ty;
+        ePerp += gp * gp; ePara += gt * gt;
+      }
+    }
+    const mean = sum / count;
+    return { ratio: ePerp / ePara, mean, std: Math.sqrt(sum2 / count - mean * mean), gradRms: Math.sqrt(g2 / count) };
+  };
+
+  const fbmCtrl = (x, y) => fbm(R, x * 2, y * 2, 3, 'ctrl');
+  for (const angle of [0, Math.PI / 6, Math.PI / 2]) {
+    const ctrl = measure(fbmCtrl, () => angle);
+    assert.ok(ctrl.ratio > 0.75 && ctrl.ratio < 1.35, `isotropic fbm stays unoriented (${ctrl.ratio})`);
+    const dir3 = measure(gabor(R, { frequency: 2, bandwidth: 1, orientation: angle, anisotropy: 1, octaves: 3 }), () => angle);
+    assert.ok(dir3.ratio > 12, `directional multi-scale gabor concentrates transverse energy (${dir3.ratio})`);
+    assert.ok(Math.abs(dir3.mean) < 0.04 && dir3.std > 0.25 && dir3.std < 0.42, `zero mean and ~1/3 std (${dir3.mean}, ${dir3.std})`);
+  }
+
+  const curved = (x, y) => 0.7 * Math.sin(0.6 * x) + 0.4 * Math.cos(0.5 * y);
+  const curvedRes = measure(gabor(R, { frequency: 2, bandwidth: 1, orientation: curved, anisotropy: 1, octaves: 3 }), curved);
+  assert.ok(curvedRes.ratio > 12, `curved orientation field steers streaks locally (${curvedRes.ratio})`);
+
+  const r0 = measure(gabor(R, { frequency: 2, orientation: 0.5, anisotropy: 0 }), () => 0.5);
+  const rHalf = measure(gabor(R, { frequency: 2, orientation: 0.5, anisotropy: 0.5 }), () => 0.5);
+  const r1 = measure(gabor(R, { frequency: 2, orientation: 0.5, anisotropy: 1 }), () => 0.5);
+  assert.ok(r0.ratio > 0.75 && r0.ratio < 1.35, `anisotropy 0 is isotropic (${r0.ratio})`);
+  assert.ok(r0.ratio < rHalf.ratio && rHalf.ratio < r1.ratio, 'anisotropy increases directional concentration monotonically');
+
+  // Spatially varying anisotropy field transitions from isotropic to aligned (equal x/y scale preserves isotropy).
+  const splitAniso = gabor(R, { frequency: 2, orientation: 0, anisotropy: (x) => (x < 3 ? 0 : 1) });
+  const leftIso = measure((x, y) => splitAniso(x * 0.4, y * 0.4), () => 0, 64, 6);
+  const rightDir = measure((x, y) => splitAniso(3.5 + x * 0.4, y * 0.4), () => 0, 64, 6);
+  assert.ok(leftIso.ratio < 1.5 && rightDir.ratio > 12, `spatial anisotropy steers local alignment (${leftIso.ratio} vs ${rightDir.ratio})`);
+
+  // Multi-scale octaves preserve variance while raising fine-detail gradient RMS > 1.5x.
+  const oct1 = measure(gabor(R, { frequency: 2, orientation: 0, octaves: 1 }), () => 0);
+  const oct3 = measure(gabor(R, { frequency: 2, orientation: 0, octaves: 3 }), () => 0);
+  assert.ok(oct3.gradRms / oct1.gradRms > 1.5, `3-octave gabor adds fine detail (${oct3.gradRms / oct1.gradRms}x gradient RMS)`);
+});
+
+test('gabor controls spatial frequency and bandwidth and crosses cell boundaries smoothly', () => {
+  const R = rng(17);
+  const gLow = gabor(R, { frequency: 1.5, bandwidth: 1, orientation: 0 });
+  const gHigh = gabor(R, { frequency: 3.0, bandwidth: 1, orientation: 0 });
+  const dLow = gradient(gLow, 1e-4), dHigh = gradient(gHigh, 1e-4);
+  let rmsLow = 0, rmsHigh = 0;
+  for (let j = 0; j < 48; j++) {
+    for (let i = 0; i < 48; i++) {
+      const x = i * 0.12, y = j * 0.12;
+      const [lx, ly] = dLow(x, y), [hx, hy] = dHigh(x, y);
+      rmsLow += lx * lx + ly * ly;
+      rmsHigh += hx * hx + hy * hy;
+    }
+  }
+  const freqRatio = Math.sqrt(rmsHigh / rmsLow);
+  assert.ok(freqRatio > 1.75 && freqRatio < 2.25, `doubling frequency doubles gradient scale (${freqRatio})`);
+
+  // Narrower octave bandwidth yields stronger 1-wavelength periodicity along the wavevector normal (+y for orientation 0).
+  const autocorrOneWave = (bw) => {
+    const f = gabor(R, { frequency: 2, bandwidth: bw, orientation: 0, anisotropy: 1 });
+    let num = 0, denA = 0, denB = 0;
+    for (let j = 0; j < 60; j++) {
+      for (let i = 0; i < 60; i++) {
+        const x = i * 0.1, y = j * 0.1;
+        const a = f(x, y), b = f(x, y + 0.5); // 1 wavelength = 1 / 2 = 0.5
+        num += a * b; denA += a * a; denB += b * b;
+      }
+    }
+    return num / Math.sqrt(denA * denB);
+  };
+  const corrNarrow = autocorrOneWave(0.4);
+  const corrWide = autocorrOneWave(2.2);
+  assert.ok(corrNarrow > corrWide + 0.35, `narrow bandwidth sustains multi-cycle coherence (${corrNarrow} vs ${corrWide})`);
+
+  // C1 continuity across Poisson cell boundaries and composition with curl / isolines.
+  const gCont = gabor(R, { frequency: 2, bandwidth: 1, orientation: (x, y) => [1, 0.3 * Math.sin(y)] });
+  const gradCont = gradient(gCont, 1e-5);
+  let maxStep = 0, maxSlopeJump = 0;
+  let prevV = gCont(0, 0.37), prevG = gradCont(0, 0.37);
+  for (let k = 1; k <= 600; k++) {
+    const x = k * 0.005, y = 0.37 + k * 0.003;
+    const v = gCont(x, y), g = gradCont(x, y);
+    maxStep = Math.max(maxStep, Math.abs(v - prevV));
+    maxSlopeJump = Math.max(maxSlopeJump, Math.hypot(g[0] - prevG[0], g[1] - prevG[1]));
+    prevV = v; prevG = g;
+  }
+  assert.ok(maxStep < 0.12, `smooth value step across cell edges (${maxStep})`);
+  assert.ok(maxSlopeJump < 1.2, `no gradient spike across cell or kernel support edges (${maxSlopeJump})`);
+
+  const samples = sampleGrid(gCont, 24, 24, [0, 0, 2, 2]);
+  const { paths } = isolines(samples, 24, 24, 0);
+  assert.ok(paths.length > 0 && curl(gCont)(0.5, 0.5).every(Number.isFinite));
+});
+
+test('gabor refuses invalid sources, options and non-finite or overflowing coordinates', () => {
+  const R = rng(3);
+  assert.throws(() => gabor(null), /addressed random source/);
+  for (const badOpt of [null, [], 'opt', 4]) assert.throws(() => gabor(R, badOpt), /options must be an object/);
+  for (const frequency of [0, -1, NaN, Infinity]) assert.throws(() => gabor(R, { frequency }), /frequency/);
+  for (const bandwidth of [0, -0.5, 8.1, NaN, Infinity]) assert.throws(() => gabor(R, { bandwidth }), /bandwidth/);
+  for (const impulses of [0, 0.5, 129, NaN, Infinity]) assert.throws(() => gabor(R, { impulses }), /impulses/);
+  for (const octaves of [0, 1.5, 13, NaN]) assert.throws(() => gabor(R, { octaves }), /octaves/);
+  for (const lacunarity of [1, 0.5, NaN, Infinity]) assert.throws(() => gabor(R, { lacunarity }), /lacunarity/);
+  for (const gain of [0, -0.2, 1.1, NaN]) assert.throws(() => gabor(R, { gain }), /gain/);
+  assert.throws(() => gabor(R, { name: 7 }), /name must be a string/);
+  for (const orientation of ['up', {}, [1], [1, NaN]]) assert.throws(() => gabor(R, { orientation }), /orientation|vector|scalar/);
+  for (const anisotropy of [-0.1, 1.1, NaN, '1']) assert.throws(() => gabor(R, { anisotropy }), /anisotropy/);
+  assert.throws(() => gabor(R, { frequency: 1e307, octaves: 3, lacunarity: 4 }), /overflowed|radius/);
+
+  const f = gabor(R);
+  assert.throws(() => f(NaN, 0), /scalar/);
+  assert.throws(() => f(0, Infinity), /scalar/);
+  assert.throws(() => f(1e20, 0), /safe cell index/);
+  assert.throws(() => gabor(R, { orientation: () => NaN })(0, 0), /scalar/);
+  assert.throws(() => gabor(R, { orientation: () => [1, Infinity] })(0, 0), /vector/);
+  assert.throws(() => gabor(R, { anisotropy: () => 1.5 })(0, 0), /anisotropy/);
 });
