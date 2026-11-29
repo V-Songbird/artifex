@@ -3,7 +3,11 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { box, prism, cylinder, loft, place, camera, outlines, ellipsoid, hullOutline, bvh } = require('../core/solid.js');
+const {
+  box, prism, cylinder, loft, place, camera, outlines, ellipsoid, hullOutline, bvh,
+  sdfSphere, sdfBox, sdfCapsule, sdfTorus, sdfPlace, sdfSmooth, marchSdf, sdfOutlines,
+} = require('../core/solid.js');
+const { pose, project } = require('../core/armature.js');
 const { rng } = require('../core/rand.js');
 const { lengthOf } = require('../core/geom.js');
 
@@ -280,4 +284,145 @@ test('bvh refuses what it cannot use', () => {
   assert.throws(() => tree.ao([0, 0, 0], [0, 0, 1], 7),/ao: R must be the piece's random source/);
   assert.throws(() => tree.ao([0, 0, 0], [0, 0, 1], R, -1), /ao: id must be a whole number from 0 to 2\^25 - 1, got -1/);
   assert.throws(() => tree.softShadow([0, 0, 0], [0, 0, 1], [0, 0, 1], R, 0, { samples: 65 }), /softShadow: samples must be a whole number from 1 to 64, got 65/);
+});
+
+// --- Signed distance solids, interval pruning, and smooth-SDF 2D contours ---
+
+test('SDF primitives, transforms and smooth booleans keep sound interval bounds and bit-exact subtree pruning', () => {
+  const R = rng(41);
+  const parts = [
+    sdfSphere(1.1, [-2.2, 0.3, 0.5]),
+    sdfBox([1.4, 1.2, 1.6], [1.2, -0.6, -0.4], { round: 0.2 }),
+    sdfCapsule([-0.6, -1.5, -0.5], [0.8, 1.4, 1.1], 0.45, 0.2),
+    sdfTorus(1.1, 0.3, [0, 0, 1.8]),
+    sdfPlace(sdfBox([1, 1, 1], [-0.5, -0.5, -0.5]), { turn: 0.7, move: [2.4, 1.5, 0.3], scale: 0.8 }),
+  ];
+  const fields = [
+    ...parts,
+    sdfSmooth(parts, 0),
+    sdfSmooth(parts, 0.25),
+    sdfSmooth([sdfSphere(1.5, [0, 0, 0]), sdfBox([2, 2, 2], [-1, -1, -1])], { k: 0.15, op: 'intersect' }),
+    sdfSmooth([sdfBox([2.4, 2.4, 2.4], [-1.2, -1.2, -1.2], { round: 0.1 }), sdfSphere(1.1, [0.4, 0, 0.2])], { k: 0.2, op: 'subtract' }),
+  ];
+  let badBound = 0, badPrune = 0;
+  for (let b = 0; b < 60; b++) {
+    const cx = R('box', 'x', b) * 8 - 4, cy = R('box', 'y', b) * 8 - 4, cz = R('box', 'z', b) * 6 - 2;
+    const hw = 0.2 + R('box', 'w', b) * 0.9, hd = 0.2 + R('box', 'd', b) * 0.9, hh = 0.2 + R('box', 'h', b) * 0.9;
+    const x0 = cx - hw, x1 = cx + hw, y0 = cy - hd, y1 = cy + hd, z0 = cz - hh, z1 = cz + hh;
+    for (const f of fields) {
+      const [lo, hi] = f.interval(x0, x1, y0, y1, z0, z1);
+      const pruned = f.prune(x0, x1, y0, y1, z0, z1);
+      for (let k = 0; k < 8; k++) {
+        const idx = b * 8 + k;
+        const px = x0 + R('pt', 'x', idx) * (x1 - x0);
+        const py = y0 + R('pt', 'y', idx) * (y1 - y0);
+        const pz = z0 + R('pt', 'z', idx) * (z1 - z0);
+        const d = f(px, py, pz);
+        if (!(d >= lo - 1e-9 && d <= hi + 1e-9)) badBound++;
+        if (Math.abs(pruned(px, py, pz) - d) > 1e-12) badPrune++;
+      }
+    }
+  }
+  assert.equal(badBound, 0, `${badBound} interval bound violations`);
+  assert.equal(badPrune, 0, `${badPrune} pruned evaluation mismatches`);
+  // On a box tight around the first sphere, distant smooth-union parts must prune away.
+  const union = sdfSmooth(parts, 0.25);
+  const local = union.prune(-2.6, -1.8, -0.1, 0.7, 0.1, 0.9);
+  assert.ok(local.size < union.size, `expected pruned size < ${union.size}, got ${local.size}`);
+});
+
+test('marchSdf with hierarchical Keeter pruning matches unpruned sphere tracing while cutting evaluations', () => {
+  const c = camera({ eye: [8, -10, 4.5], target: [0, 0, 0.8], lens: 50, frame: [0, 0, 160, 120] });
+  const sceneSdf = sdfSmooth([
+    sdfSphere(1.2, [-1.8, 0, 0.8]),
+    sdfBox([1.6, 1.4, 1.8], [0.6, -0.7, 0], { round: 0.18 }),
+    sdfCapsule([-0.8, 0.4, 0.4], [0.9, -0.3, 1.6], 0.42, 0.2),
+    sdfTorus(1.0, 0.28, [0, 0.5, 2.2]),
+    sdfSphere(0.7, [2.6, 1.1, 0.6]),
+    sdfSphere(0.6, [-2.5, -1.2, 1.8]),
+  ], 0.22);
+  const base = marchSdf(sceneSdf, c, { w: 120, h: 90, near: 0.1, far: 30, eps: 1e-3, maxSteps: 96, prune: false });
+  const fast = marchSdf(sceneSdf, c, { w: 120, h: 90, near: 0.1, far: 30, eps: 1e-3, maxSteps: 96, prune: true });
+  let hitDiff = 0, maxDepthDiff = 0, hits = 0;
+  for (let i = 0; i < base.hit.length; i++) {
+    if (base.hit[i] !== fast.hit[i]) hitDiff++;
+    else if (base.hit[i]) {
+      hits++;
+      const err = Math.abs(base.depth[i] - fast.depth[i]);
+      if (err > maxDepthDiff) maxDepthDiff = err;
+    }
+  }
+  assert.ok(hits > 1000, `expected > 1000 hit pixels, got ${hits}`);
+  assert.ok(hitDiff / base.hit.length < 0.002, `too many hit/miss differences: ${hitDiff} of ${base.hit.length}`);
+  assert.ok(maxDepthDiff <= 3e-3, `max hit depth difference ${maxDepthDiff} exceeds tolerance`);
+  assert.ok(fast.stats.culledTiles > 0, 'empty tiles must be culled');
+  assert.ok(fast.stats.evals < base.stats.evals * 0.35, `expected >= 65% eval reduction: ${fast.stats.evals} vs ${base.stats.evals}`);
+  // Custom plain Lipschitz-1 SDF function without .interval also works.
+  const custom = marchSdf((x, y, z) => Math.hypot(x, y, z - 1) - 1.2, c, { w: 40, h: 30, near: 0.1, far: 30 });
+  assert.ok(custom.hit.some((v) => v === 1));
+});
+
+test('sdfOutlines matches analytic sphere silhouette, clips occluded forms, extracts suggestive contours and hatches shaded curvature', () => {
+  const c = camera({ eye: [0, -10, 0], target: [0, 0, 0], lens: 50, frame: [0, 0, 400, 300] });
+  const sphere = sdfSphere(2.2, [0.3, 0, 0.2]);
+  const spherePaths = sdfOutlines(sphere, c, { step: 3 });
+  const sils = spherePaths.filter((p) => p.kind === 'silhouette');
+  assert.equal(sils.length, 1, 'a single sphere yields one closed silhouette loop');
+  assert.equal(spherePaths.filter((p) => p.kind === 'suggestive').length, 0, 'a convex sphere emits zero suggestive contours');
+  const analytic = hullOutline([ellipsoid([0.3, 0, 0.2], [2.2, 2.2, 2.2])], c, { step: 1 });
+  const silPts = sils.flatMap((p) => p.points);
+  sameReach(silPts, analytic, 0.8);
+
+  // Occlusion: a foreground SDF slab hides a sphere wholly behind it, and clips a half-covered one.
+  const wall = sdfBox([4, 0.4, 4], [-2, -1.2, -2], { round: 0.08 });
+  const hiddenBall = sdfSphere(0.7, [0, 2.2, 0]);
+  const sideBall = sdfSphere(1.0, [2.4, 2.2, 0]);
+  const [wx0, wy0] = c.project([-2, -1.2, 2]), [wx1, wy1] = c.project([2, -1.2, -2]);
+  const insideWall = ([x, y]) => x > wx0 + 4 && x < wx1 - 4 && y > wy0 + 4 && y < wy1 - 4;
+  const wallOnly = sdfOutlines(wall, c, { step: 4, suggestive: false });
+  const occluded = sdfOutlines(sdfSmooth([wall, hiddenBall], 0), c, { step: 4, suggestive: false });
+  assert.equal(occluded.length, wallOnly.length, 'a sphere wholly behind the wall adds no silhouette');
+  const partial = sdfOutlines(sdfSmooth([wall, sideBall], 0), c, { step: 4, suggestive: false });
+  const sidePts = partial.flatMap((p) => p.points).filter(([x]) => x > wx1 + 4);
+  assert.ok(sidePts.length > 5, 'the exposed side of the far sphere shows');
+  for (const p of partial) {
+    if (p.depth > 10) for (const q of p.points) assert.ok(!insideWall(q), `far silhouette leaked behind wall at ${q}`);
+  }
+
+  // DeCarlo suggestive contours on an oblique torus and curvature hatching on its shaded side.
+  const tc = camera({ eye: [0, -7.5, 3.6], target: [0, 0, 0], lens: 50, frame: [0, 0, 320, 240] });
+  const torus = sdfTorus(1.8, 0.65, [0, 0, 0]);
+  const withSc = sdfOutlines(torus, tc, { step: 3, suggestive: true, hatch: { spacing: 10, light: [-0.4, -0.6, 0.7], maxTone: 0.55, crossTone: 0.2 } });
+  assert.ok(withSc.some((p) => p.kind === 'silhouette'), 'torus has silhouettes');
+  assert.ok(withSc.some((p) => p.kind === 'suggestive'), 'oblique torus emits DeCarlo suggestive contours');
+  assert.ok(withSc.some((p) => p.kind === 'hatch'), 'curvature hatching emits strokes on shaded surface');
+  const noSc = sdfOutlines(torus, tc, { step: 3, suggestive: false });
+  assert.equal(noSc.filter((p) => p.kind === 'suggestive').length, 0, 'suggestive: false omits suggestive contours');
+
+  // Armature + SDF capsule integration: posed limb segments drop straight into sdfCapsule.
+  const limb = pose([0, 0, 0], { forward: [0, 0, 1], side: [1, 0, 0] }, [
+    { length: 2, radius: [0.45, 0.35], bend: 0.3 },
+    { length: 1.8, radius: [0.35, 0.2], bend: 0.5 },
+  ]);
+  const proj = project(limb, { view: [0, 1, 0], up: [0, 0, 1], focal: 12, perspective: 'joint' });
+  assert.ok(proj.segments[1].scale[1] !== proj.segments[0].scale[0], 'armature per-joint perspective scales by depth');
+  const limbSdf = sdfSmooth(limb.map((s) => sdfCapsule(s.start, s.end, s.radius[0], s.radius[1])), 0.15);
+  const limbOut = sdfOutlines(limbSdf, camera({ eye: [0, -9, 1.8], target: [0, 0, 1.8], frame: [0, 0, 240, 240] }), { step: 4, suggestive: false });
+  assert.ok(limbOut.some((p) => p.kind === 'silhouette'), 'posed armature capsules produce smooth silhouettes');
+});
+
+test('SDF helpers refuse invalid arguments by name', () => {
+  const c = cam([0, -8, 2]);
+  const s = sdfSphere(1);
+  assert.throws(() => sdfSphere(0), /sdfSphere: r must be over 0/);
+  assert.throws(() => sdfBox([1, 1, 1], [0, 0, 0], { round: 0.6 }), /sdfBox: round must be from 0 to 0\.5/);
+  assert.throws(() => sdfCapsule([0, 0, 0], [1, 0, 0], 0, 0), /sdfCapsule: radii must be finite, not below 0, and not both 0/);
+  assert.throws(() => sdfTorus(1, 0), /sdfTorus: major and minor must be over 0/);
+  assert.throws(() => sdfPlace(s, { scale: 0 }), /sdfPlace: scale must be over 0/);
+  assert.throws(() => sdfSmooth([]), /sdfSmooth: takes a non-empty list of signed distance functions/);
+  assert.throws(() => sdfSmooth([s], { op: 'xor' }), /sdfSmooth: op must be 'union', 'intersect' or 'subtract'/);
+  assert.throws(() => marchSdf(s, {}), /marchSdf: takes a camera made by camera\(\)/);
+  assert.throws(() => marchSdf(s, c, { w: 0 }), /marchSdf: w and h must be whole numbers/);
+  assert.throws(() => sdfOutlines(s, c, { step: 0 }), /sdfOutlines: step must be a spacing over 0/);
+  assert.throws(() => sdfOutlines(s, c, { hatch: { direction: 'both' } }), /sdfOutlines: hatch\.direction must be 'max' or 'min'/);
 });
