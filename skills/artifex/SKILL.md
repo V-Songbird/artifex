@@ -237,7 +237,8 @@ require('artifex/core/sim.js')     // simulate, chain, ring, grid, fluid
 require('artifex/core/medium.js')  // medium, pigment (a sheet that watercolour and
   // body paint act on over time: wash, stroke,
   // tilt, dry, paint, knife; raster only)
-require('artifex/core/sound.js')   // sumInto, voice, ambience, room, pluck, impact, shaker, ducking, duck, hertz, scoreCurves
+require('artifex/core/sound.js')   // sumInto, voice, ambience, room, reverb, pluck, formant,
+  // bowed, reed, impact, shaker, friction, bubble, ducking, duck, hertz, scoreCurves
 require('artifex/core/play.js')    // session, rerun, checkSession, digest, film,
   // cueNode, renderCues, MAX_EVENTS, MAX_TICKS (sessions of play)
 require('artifex/core/stroke-font.js') // text, width, display, metrics, glyph, missing,

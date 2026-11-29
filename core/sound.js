@@ -893,6 +893,19 @@ function impact(ctx, R, name, at, spec) {
  * (default 1), and the end fades out over 80 ms. The collisions are
  * `R(name, 'hit', sample)` and the noise `R(name, 'grit', sample)`.
  */
+// A number, or points read linearly and held outside them.
+function curveOf(who, what, v, top, said) {
+  if (!Array.isArray(v)) { need(who, what, v, (k) => k >= 0 && k <= top, said); return () => v; }
+  points(who, what, v, (k) => k >= 0 && k <= top, said);
+  return (t) => {
+    const j = v.findIndex(([s]) => s > t);
+    if (j === 0) return v[0][1];
+    if (j < 0) return v[v.length - 1][1];
+    const [[t0, v0], [t1, v1]] = [v[j - 1], v[j]];
+    return v0 + ((v1 - v0) * (t - t0)) / (t1 - t0);
+  };
+}
+
 function shaker(ctx, R, name, at, spec) {
   const who = `shaker ${name}`;
   group(who, 'spec', spec);
@@ -903,20 +916,8 @@ function shaker(ctx, R, name, at, spec) {
   need(who, 'ring', ring, (v) => v > 0 && v <= 2, 'seconds above 0, at most 2');
   need(who, 'level', level, (v) => v >= 0, 'a linear level, 0 or more');
   const list = modeList(who, 'modes', modes, sr / 2);
-  // A number, or points read linearly and held outside them.
-  const curve = (what, v, top, said) => {
-    if (!Array.isArray(v)) { need(who, what, v, (k) => k >= 0 && k <= top, said); return () => v; }
-    points(who, what, v, (k) => k >= 0 && k <= top, said);
-    return (t) => {
-      const j = v.findIndex(([s]) => s > t);
-      if (j === 0) return v[0][1];
-      if (j < 0) return v[v.length - 1][1];
-      const [[t0, v0], [t1, v1]] = [v[j - 1], v[j]];
-      return v0 + ((v1 - v0) * (t - t0)) / (t1 - t0);
-    };
-  };
-  const often = curve('rate', rate, 20000, 'collisions a second from 0 to 20000');
-  const moves = curve('energy', energy, 1, 'from 0 to 1');
+  const often = curveOf(who, 'rate', rate, 20000, 'collisions a second from 0 to 20000');
+  const moves = curveOf(who, 'energy', energy, 1, 'from 0 to 1');
   const n = Math.ceil(length * sr);
   const x = new Float64Array(n);
   const dies = Math.exp(-FALL / (ring * sr));
@@ -1012,4 +1013,668 @@ function scoreCurves(R, notes, opt = {}) {
   return { beats, onsets, energy };
 }
 
-module.exports = { sumInto, voice, ambience, room, pluck, hertz, ducking, duck, impact, shaker, scoreCurves };
+// One-pole 20 Hz high-pass in place, removing steady glottal or waveguide DC offset.
+function dcBlock(y, sr) {
+  const r = Math.exp((-2 * Math.PI * 20) / sr);
+  let x1 = 0, y1 = 0;
+  for (let i = 0; i < y.length; i++) {
+    const x = y[i];
+    y1 = x - x1 + r * y1;
+    x1 = x;
+    y[i] = y1;
+  }
+  return y;
+}
+
+// 4-point 3rd-order Lagrange fractional delay read from a power-of-two ring buffer `buf`
+// whose next write sits at `w` (`(w - 1) & mask` is 1 sample ago). Exact delay `d >= 2`.
+function readLagrange(buf, mask, w, d) {
+  const k = Math.max(2, Math.floor(d)), f = Math.max(0, d - k);
+  const y0 = buf[(w - k + 1) & mask], y1 = buf[(w - k) & mask];
+  const y2 = buf[(w - k - 1) & mask], y3 = buf[(w - k - 2) & mask];
+  const f1 = f - 1, f2 = f - 2, fp1 = f + 1;
+  return (-f * f1 * f2 * y0) / 6 + (fp1 * f1 * f2 * y1) / 2 - (fp1 * f * f2 * y2) / 2 + (fp1 * f * f1 * y3) / 6;
+}
+
+// Shared timing, pitch modulation (`bend`, `vibrato`, `vary`) and validation for sustained offline voices.
+function sustained(who, R, name, at, sr, spec, defs) {
+  const {
+    pitch, attack = defs.attack, hold = defs.hold, decay = defs.decay,
+    level = 1, velocity = 1, vary = 0, bend, vibrato,
+  } = spec;
+  need(who, 'at', at, (v) => v >= 0, 'a time in seconds, 0 or later');
+  need(who, 'pitch', pitch, (v) => v >= 20 && v <= sr / 8, 'a frequency in hertz from 20 to an eighth of the sample rate');
+  need(who, 'attack', attack, (v) => v > 0 && v <= 10, 'seconds above 0, at most 10');
+  need(who, 'hold', hold, (v) => v >= 0 && v <= 600, 'seconds from 0 to 600');
+  need(who, 'decay', decay, (v) => v > 0 && v <= 30, 'seconds above 0, at most 30');
+  need(who, 'level', level, (v) => v >= 0, 'a linear level, 0 or more');
+  need(who, 'velocity', velocity, (v) => v >= 0 && v <= 1, 'from 0 to 1');
+  need(who, 'vary', vary, (v) => v >= 0 && v <= 1, 'from 0 to 1');
+  if (bend !== undefined) points(who, 'bend', bend, () => true, 'cents');
+  let vibDepth = 0, vibRate = 5, vibDelay = 0, vibRise = 0.3;
+  if (vibrato !== undefined) {
+    group(who, 'vibrato', vibrato);
+    ({ depth: vibDepth, rate: vibRate = 5, delay: vibDelay = 0, rise: vibRise = 0.3 } = vibrato);
+    need(who, 'vibrato.depth', vibDepth, (v) => v >= 0 && v <= 1200, 'cents from 0 to 1200');
+    need(who, 'vibrato.rate', vibRate, (v) => v > 0 && v <= 20, 'hertz above 0, at most 20');
+    need(who, 'vibrato.delay', vibDelay, (v) => v >= 0, 'seconds, 0 or more');
+    need(who, 'vibrato.rise', vibRise, (v) => v > 0, 'seconds above 0');
+    vibRate *= 1 + 0.1 * vary * (2 * R(name, 'vibrato', 0) - 1);
+  }
+  const varyAt = (k) => (R(name, 'vary', k) * 2 - 1) * vary;
+  const baseCents = 12 * varyAt(0);
+  const amp = level * velocity * 10 ** (0.15 * varyAt(1));
+  const dec = decay * (1 + 0.15 * varyAt(2));
+  const attackN = Math.max(1, Math.round(attack * sr));
+  const topN = attackN + Math.round(hold * sr);
+  const goneN = topN + Math.max(1, Math.round(dec * sr));
+  const n = goneN + Math.ceil(FADE * sr);
+  const bendAt = bend ? (t) => {
+    const j = bend.findIndex(([s]) => s > t);
+    if (j === 0) return bend[0][1];
+    if (j < 0) return bend[bend.length - 1][1];
+    const [[t0, c0], [t1, c1]] = [bend[j - 1], bend[j]];
+    return c0 + ((c1 - c0) * (t - t0)) / (t1 - t0);
+  } : () => 0;
+  const hzAt = (i) => {
+    const t = i / sr;
+    const vib = vibDepth > 0 && t > vibDelay
+      ? vibDepth * Math.min(1, (t - vibDelay) / vibRise) * Math.sin(2 * Math.PI * vibRate * (t - vibDelay)) : 0;
+    return Math.min(sr / 8, Math.max(20, pitch * 2 ** ((baseCents + bendAt(t) + vib) / 1200)));
+  };
+  return { attack, hold, decay: dec, attackN, topN, goneN, n, amp, velocity, hzAt };
+}
+
+const VOWELS = {
+  a: [[730, 80, 1], [1090, 90, 0.5], [2440, 120, 0.22], [3400, 150, 0.1]],
+  e: [[530, 70, 1], [1840, 100, 0.45], [2480, 120, 0.2], [3500, 150, 0.08]],
+  i: [[270, 60, 1], [2290, 100, 0.38], [3010, 120, 0.2], [3600, 150, 0.08]],
+  o: [[570, 75, 1], [840, 85, 0.48], [2410, 120, 0.16], [3300, 150, 0.07]],
+  u: [[300, 65, 1], [870, 80, 0.35], [2240, 110, 0.12], [3200, 140, 0.05]],
+};
+
+function formantSpec(who, key, v, sr) {
+  if (typeof v === 'string') {
+    if (!Object.hasOwn(VOWELS, v)) throw new RangeError(`${who}: ${key} must be one of a, e, i, o, u or a list of [hertz, bandwidth, level] triples, got ${JSON.stringify(v)}`);
+    return VOWELS[v];
+  }
+  if (!Array.isArray(v) || v.length === 0) throw new RangeError(`${who}: ${key} must be one of a, e, i, o, u or a list of [hertz, bandwidth, level] triples`);
+  return v.map((f, i) => {
+    if (!Array.isArray(f)) throw new RangeError(`${who}: ${key} ${i} must be a [hertz, bandwidth, level] triple`);
+    need(who, `${key} ${i} frequency`, f[0], (x) => x >= 50 && x < 0.45 * sr, 'hertz from 50 to 0.45 of the sample rate');
+    need(who, `${key} ${i} bandwidth`, f[1], (x) => x >= 10 && x <= 4000, 'hertz from 10 to 4000');
+    need(who, `${key} ${i} level`, f[2] === undefined ? 1 : f[2], (x) => x >= 0, 'a linear level, 0 or more');
+    return [f[0], f[1], f[2] === undefined ? 1 : f[2]];
+  });
+}
+
+/**
+ * A resonant voice whose spectral peaks sit at fixed formant frequencies while
+ * its fundamental `pitch` moves underneath: Phase-Aligned Formant (`mode: 'paf'`,
+ * Puckette 1995, the default) or Fonction d'Onde Formantique (`mode: 'fof'`,
+ * Rodet 1984), rendered offline into a mono buffer started at `at` seconds.
+ *
+ * `formants` is a vowel preset (`'a'`, `'e'`, `'i'`, `'o'`, `'u'`) or a list of
+ * `[hertz, bandwidth, level]` triples; optional `to` glides them across
+ * `attack + hold` to a second vowel or list of matching length. `jitter` (0 to
+ * 0.05, default 0.004) perturbs each glottal period from `R(name, 'jitter', k)`
+ * and `breath` (0 to 1, default 0.03) mixes formant-shaped aspiration from
+ * `R(name, 'breath', sample)`.
+ */
+function formant(ctx, R, name, at, spec) {
+  const who = `formant ${name}`;
+  group(who, 'spec', spec);
+  const sr = ctx.sampleRate;
+  const s = sustained(who, R, name, at, sr, spec, { attack: 0.05, hold: 0.45, decay: 0.25 });
+  const { formants = 'a', to, mode = 'paf', skirt = 0.001, jitter = 0.004, breath = 0.03 } = spec;
+  if (mode !== 'paf' && mode !== 'fof') throw new RangeError(`${who}: mode must be 'paf' or 'fof', got ${String(mode)}`);
+  need(who, 'skirt', skirt, (v) => v >= 0.0002 && v <= 0.02, 'seconds from 0.0002 to 0.02');
+  need(who, 'jitter', jitter, (v) => v >= 0 && v <= 0.05, 'from 0 to 0.05');
+  need(who, 'breath', breath, (v) => v >= 0 && v <= 1, 'from 0 to 1');
+  const fromF = formantSpec(who, 'formants', formants, sr);
+  const toF = to === undefined ? null : formantSpec(who, 'to', to, sr);
+  if (toF && toF.length !== fromF.length) throw new RangeError(`${who}: to must have ${fromF.length} formants to match formants, got ${toF.length}`);
+  if (s.amp === 0) return rendered(ctx, new Float64Array(s.n), at, 0);
+
+  const y = new Float64Array(s.n);
+  const envAt = (i) => (i < s.attackN ? 0.5 - 0.5 * Math.cos((Math.PI * i) / s.attackN)
+    : i <= s.topN ? 1
+      : i < s.goneN ? Math.exp((-FALL * (i - s.topN)) / (s.goneN - s.topN))
+        : QUIET * Math.max(0, 1 - (i - s.goneN) / (s.n - 1 - s.goneN)));
+  const bandsAt = (i) => {
+    const u = toF ? Math.min(1, i / Math.max(1, s.topN)) : 0;
+    return fromF.map(([f0, b0, a0], k) => {
+      const tilt = s.velocity ** (0.35 * k);
+      if (!toF) return [f0, b0, a0 * tilt];
+      const [f1, b1, a1] = toF[k];
+      return [f0 * (f1 / f0) ** u, b0 * (b1 / b0) ** u, (a0 + (a1 - a0) * u) * tilt];
+    });
+  };
+
+  if (mode === 'paf') {
+    // Poisson-kernel Phase-Aligned Formant: latching k, q at phi = 0 (where cos(2*pi*k*0) = 1
+    // and slope = 0 for every integer k) gives exact formant peak A_m and -3 dB width bw.
+    let phi = 0, pulse = 0, jit = 1 + jitter * (2 * R(name, 'jitter', 0) - 1);
+    let latched = bandsAt(0).map(([fc, bw, a]) => {
+      const f0 = s.hzAt(0) * jit, k = Math.max(0, Math.floor(fc / f0));
+      return { k, q: fc / f0 - k, bw, a, f0 };
+    });
+    for (let i = 0; i < s.n; i++) {
+      const f0 = Math.min(sr / 8, s.hzAt(i) * jit);
+      if (phi >= 1) {
+        phi -= 1;
+        pulse++;
+        jit = 1 + jitter * (2 * R(name, 'jitter', pulse) - 1);
+        const fNext = Math.min(sr / 8, s.hzAt(i) * jit);
+        latched = bandsAt(i).map(([fc, bw, a]) => {
+          const k = Math.max(0, Math.floor(fc / fNext));
+          return { k, q: fc / fNext - k, bw, a, f0: fNext };
+        });
+      }
+      const c1 = Math.cos(2 * Math.PI * phi);
+      let sum = 0;
+      for (const { k, q, bw, a, f0: fRef } of latched) {
+        if (a === 0) continue;
+        const r = 2 ** (-fRef / bw);
+        const bell = (1 - r * r) / (1 - 2 * r * c1 + r * r);
+        const carrier = (1 - q) * Math.cos(2 * Math.PI * k * phi) + q * Math.cos(2 * Math.PI * (k + 1) * phi);
+        sum += a * bell * carrier;
+      }
+      y[i] += sum * envAt(i);
+      phi += f0 / sr;
+    }
+  } else {
+    let theta = 1, pulse = 0, jit = 1 + jitter * (2 * R(name, 'jitter', 0) - 1);
+    for (let i = 0; i < s.n; i++) {
+      const f0 = Math.min(sr / 8, s.hzAt(i) * jit);
+      const step = f0 / sr;
+      if (theta >= 1) {
+        const delta = Math.min(0.999, Math.max(0, (theta - 1) / step));
+        theta -= 1;
+        const bands = bandsAt(i);
+        const skirtN = Math.max(1, Math.min(0.5 * (sr / f0), skirt * sr));
+        for (const [fc, bw, a] of bands) {
+          if (a === 0) continue;
+          const len = Math.min(s.n - i, Math.ceil((FALL * sr) / (Math.PI * bw)));
+          const rStep = Math.exp((-Math.PI * bw) / sr);
+          const w = (2 * Math.PI * fc) / sr;
+          const cStep = rStep * Math.cos(w), sStep = rStep * Math.sin(w);
+          const r0 = Math.exp((-Math.PI * bw * delta) / sr);
+          let re = r0 * Math.cos(w * delta), im = r0 * Math.sin(w * delta);
+          const scale = a * ((Math.PI * bw) / sr);
+          for (let m = 0; m < len; m++) {
+            const u = m + delta;
+            const sk = u < skirtN ? 0.5 - 0.5 * Math.cos((Math.PI * u) / skirtN) : 1;
+            y[i + m] += scale * sk * im * envAt(i + m);
+            [re, im] = [re * cStep - im * sStep, re * sStep + im * cStep];
+          }
+        }
+        pulse++;
+        jit = 1 + jitter * (2 * R(name, 'jitter', pulse) - 1);
+      }
+      theta += step;
+    }
+  }
+
+  if (breath > 0) {
+    const air = new Float64Array(s.n);
+    for (let i = 0; i < s.n; i++) air[i] = (2 * R(name, 'breath', i) - 1) * envAt(i);
+    const shaped = ringing(air, sr, fromF.slice(0, 2).map(([fc, bw, a]) => [fc, FALL / (Math.PI * bw), a]));
+    let airPeak = 0, sigPeak = 0;
+    for (let i = 0; i < s.n; i++) { airPeak = Math.max(airPeak, Math.abs(shaped[i])); sigPeak = Math.max(sigPeak, Math.abs(y[i])); }
+    const g = airPeak > 0 && sigPeak > 0 ? (breath * sigPeak) / airPeak : 0;
+    for (let i = 0; i < s.n; i++) y[i] += g * shaped[i];
+  }
+
+  return rendered(ctx, dcBlock(y, sr), at, s.amp);
+}
+
+/**
+ * A sustained bowed-string digital waveguide (Smith 1986; McIntyre, Schumacher &
+ * Woodhouse 1983), rendered offline into a mono buffer started at `at` seconds:
+ * two fractional-delay string segments meet at fractional bridge distance
+ * `position` (default 0.13, from 0.05 sul ponticello to 0.48 sul tasto) under a
+ * nonlinear stick-slip bow reflection curve driven by `pressure` (default 0.5).
+ * When the bow lifts after `attack + hold`, the two segments join into one free
+ * loop that decays to -60 dB over `decay` seconds.
+ */
+function bowed(ctx, R, name, at, spec) {
+  const who = `bowed ${name}`;
+  group(who, 'spec', spec);
+  const sr = ctx.sampleRate;
+  const s = sustained(who, R, name, at, sr, spec, { attack: 0.08, hold: 0.5, decay: 0.28 });
+  const { position = 0.13, pressure = 0.5, rosin = 0.008, body = true } = spec;
+  need(who, 'position', position, (v) => v >= 0.05 && v <= 0.48, 'a bridge fraction from 0.05 to 0.48');
+  need(who, 'pressure', pressure, (v) => v >= 0.05 && v <= 1, 'from 0.05 to 1');
+  need(who, 'rosin', rosin, (v) => v >= 0 && v <= 0.2, 'from 0 to 0.2');
+  if (typeof body !== 'boolean') throw new RangeError(`${who}: body must be true or false, got ${String(body)}`);
+  if (s.amp === 0) return rendered(ctx, new Float64Array(s.n), at, 0);
+
+  let size = 16;
+  const maxDelay = Math.ceil(sr / 18) + 8;
+  while (size < maxDelay) size *= 2;
+  const mask = size - 1;
+  const bridgeLine = new Float64Array(size), nutLine = new Float64Array(size);
+  const y = new Float64Array(s.n);
+  const cutoff = Math.min(0.42 * sr, Math.max(2200, spec.pitch * (6 + 10 * s.velocity)));
+  const aLp = Math.exp((-2 * Math.PI * cutoff) / sr);
+  const slope = 5.2 - 2.8 * pressure, offset = 0.03 + 0.07 * (1 - pressure);
+  const liftN = Math.max(1, Math.min(Math.round(0.035 * sr), Math.round(0.3 * (s.goneN - s.topN))));
+  let w = 0, lp = 0;
+
+  for (let i = 0; i < s.n; i++) {
+    const f0 = s.hzAt(i), w0 = (2 * Math.PI * f0) / sr;
+    const tauLp = Math.atan2(aLp * Math.sin(w0), 1 - aLp * Math.cos(w0)) / w0;
+    const hMag = (1 - aLp) / Math.sqrt(1 - 2 * aLp * Math.cos(w0) + aLp * aLp);
+    const period = Math.max(5, sr / f0 - tauLp);
+    const dBridge = Math.max(2, position * period), dNut = Math.max(2, period - dBridge);
+    const rawB = readLagrange(bridgeLine, mask, w, dBridge);
+    const rawN = readLagrange(nutLine, mask, w, dNut);
+    lp = (1 - aLp) * rawB + aLp * lp;
+
+    const freeLoss = Math.min(0.9995, QUIET ** (1 / (f0 * s.decay)) / hMag);
+    const bowContact = i <= s.topN ? 1 : Math.max(0, 1 - (i - s.topN) / liftN);
+    const gLoop = bowContact > 0 ? Math.min(0.994, freeLoss) : freeLoss;
+    const vbIn = -gLoop * lp, vnIn = -0.999 * rawN;
+
+    const bowRise = i < s.attackN ? 0.5 - 0.5 * Math.cos((Math.PI * i) / s.attackN) : 1;
+    const vBow = bowContact * bowRise * (0.18 + 0.32 * s.velocity) * (1 + rosin * (2 * R(name, 'rosin', i) - 1));
+    const vDiff = vBow - (vbIn + vnIn);
+    const rho = bowContact * Math.min(0.96, (Math.abs(slope * vDiff) + offset) ** -4);
+    const dv = rho * vDiff;
+
+    bridgeLine[w] = vnIn + dv;
+    nutLine[w] = vbIn + dv;
+    w = (w + 1) & mask;
+    y[i] = lp;
+  }
+
+  dcBlock(y, sr);
+  if (body) {
+    const box = ringing(y, sr, [[275, 0.014, 0.35], [530, 0.011, 0.25], [1180, 0.008, 0.18]]);
+    let yPeak = 0, bPeak = 0;
+    for (let i = 0; i < s.n; i++) { yPeak = Math.max(yPeak, Math.abs(y[i])); bPeak = Math.max(bPeak, Math.abs(box[i])); }
+    const mix = bPeak > 0 && yPeak > 0 ? (0.35 * yPeak) / bPeak : 0;
+    for (let i = 0; i < s.n; i++) y[i] = 0.72 * y[i] + mix * box[i];
+  }
+  return rendered(ctx, y, at, s.amp);
+}
+
+/**
+ * A sustained single-reed cylindrical-bore digital waveguide (Smith 1986),
+ * rendered offline into a mono buffer started at `at` seconds: a half-period
+ * bore delay line reflects with sign inversion and low-pass bell loss at its
+ * open end and meets a pressure-controlled reed valve at its mouthpiece, so odd
+ * harmonics dominate as in a clarinet or chalumeau.
+ */
+function reed(ctx, R, name, at, spec) {
+  const who = `reed ${name}`;
+  group(who, 'spec', spec);
+  const sr = ctx.sampleRate;
+  const s = sustained(who, R, name, at, sr, spec, { attack: 0.04, hold: 0.5, decay: 0.18 });
+  const { stiffness = 0.5, breath = 0.04 } = spec;
+  need(who, 'stiffness', stiffness, (v) => v >= 0 && v <= 1, 'from 0 to 1');
+  need(who, 'breath', breath, (v) => v >= 0 && v <= 0.5, 'from 0 to 0.5');
+  if (s.amp === 0) return rendered(ctx, new Float64Array(s.n), at, 0);
+
+  let size = 16;
+  const maxDelay = Math.ceil(sr / 36) + 8;
+  while (size < maxDelay) size *= 2;
+  const mask = size - 1;
+  const bore = new Float64Array(size);
+  const y = new Float64Array(s.n);
+  const cutoff = Math.min(0.42 * sr, Math.max(1800, spec.pitch * (5 + 9 * s.velocity)));
+  const aLp = Math.exp((-2 * Math.PI * cutoff) / sr);
+  const r0 = 0.35 + 0.15 * stiffness, slope = 0.75 + 0.35 * (1 - stiffness);
+  const stopN = Math.max(1, Math.min(Math.round(0.03 * sr), Math.round(0.25 * (s.goneN - s.topN))));
+  let w = 0, lp = 0;
+
+  for (let i = 0; i < s.n; i++) {
+    const f0 = s.hzAt(i), w0 = (2 * Math.PI * f0) / sr;
+    const tauLp = Math.atan2(aLp * Math.sin(w0), 1 - aLp * Math.cos(w0)) / w0;
+    const hMag = (1 - aLp) / Math.sqrt(1 - 2 * aLp * Math.cos(w0) + aLp * aLp);
+    const blow = i <= s.topN ? (i < s.attackN ? 0.5 - 0.5 * Math.cos((Math.PI * i) / s.attackN) : 1)
+      : Math.max(0, 1 - (i - s.topN) / stopN);
+    // Nonlinear reed regeneration steepens the rounded bell wavefront, recovering ~half of tauLp while blown.
+    const halfPeriod = Math.max(2, sr / (2 * f0) - (1 - 0.52 * blow) * tauLp);
+    const raw = readLagrange(bore, mask, w, halfPeriod);
+    lp = (1 - aLp) * raw + aLp * lp;
+
+    const halfLoss = Math.min(0.999, QUIET ** (1 / (2 * f0 * s.decay)) / hMag);
+    const gBell = blow > 0 ? Math.min(0.985, halfLoss) : halfLoss;
+    const pIn = -gBell * lp;
+
+    let pOut;
+    if (blow > 0) {
+      const pMouth = blow * (0.62 + 0.3 * s.velocity) * (1 + breath * (2 * R(name, 'breath', i) - 1));
+      const dp = pIn - pMouth;
+      const rho = Math.min(0.98, Math.max(-0.35, r0 - slope * dp));
+      pOut = pMouth + rho * dp;
+    } else {
+      pOut = pIn;
+    }
+    bore[w] = pOut;
+    w = (w + 1) & mask;
+    y[i] = raw - 0.5 * lp;
+  }
+
+  return rendered(ctx, dcBlock(y, sr), at, s.amp);
+}
+
+/**
+ * Continuous dry stick-slip friction (Burridge-Knopoff spring-slider), started
+ * at `at` seconds and lasting `length`, rendered offline into a mono buffer:
+ * elastic deflection builds at `speed * stiffness` until it crosses a seeded
+ * static-friction threshold scaled by `pressure` and `rough`, then snaps back
+ * through `modes` (as `impact` takes them), turning discrete creaks at low
+ * speed into a tonal squeak or scrape as `speed` rises, and falling silent
+ * wherever `speed` or `pressure` is 0.
+ */
+function friction(ctx, R, name, at, spec) {
+  const who = `friction ${name}`;
+  group(who, 'spec', spec);
+  const {
+    length, speed, pressure = 0.5, rough = 0.25, stiffness = 220,
+    modes = [[900, 0.018, 1], [2100, 0.009, 0.5]], level = 1,
+  } = spec;
+  const sr = ctx.sampleRate;
+  need(who, 'at', at, (v) => v >= 0, 'a time in seconds, 0 or later');
+  need(who, 'length', length, (v) => v >= FADE && v <= 600, `seconds from ${FADE} to 600`);
+  need(who, 'rough', rough, (v) => v >= 0 && v <= 1, 'from 0 to 1');
+  need(who, 'stiffness', stiffness, (v) => v >= 5 && v <= 5000, 'from 5 to 5000');
+  need(who, 'level', level, (v) => v >= 0, 'a linear level, 0 or more');
+  const list = modeList(who, 'modes', modes, sr / 2);
+  const speedAt = curveOf(who, 'speed', speed, 1, 'from 0 to 1');
+  const pressAt = curveOf(who, 'pressure', pressure, 1, 'from 0 to 1');
+
+  const n = Math.ceil(length * sr);
+  const x = new Float64Array(n);
+  let strain = 0, slips = 0;
+  let asperity = Math.max(0.15, 1 + rough * 1.4 * (R(name, 'stick', 0) - 0.5));
+
+  for (let i = 0; i < n; i++) {
+    const t = i / sr, v = speedAt(t), p = pressAt(t);
+    if (v <= 0 || p <= 0) continue;
+    strain += (v * stiffness) / sr;
+    const thresh = (0.3 + 0.7 * p) * asperity;
+    if (strain >= thresh) {
+      const drop = strain * (0.65 + 0.25 / (1 + 2 * v));
+      strain -= drop;
+      slips++;
+      asperity = Math.max(0.15, 1 + rough * 1.4 * (R(name, 'stick', slips) - 0.5));
+      const pulseN = Math.max(2, Math.min(n - i, Math.round(sr * (0.0004 + 0.001 * p))));
+      for (let k = 0; k < pulseN; k++) {
+        x[i + k] += (drop * (0.5 - 0.5 * Math.cos((2 * Math.PI * k) / pulseN))) / pulseN * 16;
+      }
+    }
+    if (rough > 0) x[i] += 0.04 * rough * v * p * (2 * R(name, 'grit', i) - 1);
+  }
+  return rendered(ctx, ringing(x, sr, list), at, level);
+}
+
+/**
+ * Minnaert acoustic bubble foley (Minnaert 1933; van den Doel 2005), rendered
+ * offline into a mono buffer started at `at` seconds: a bubble of `radius`
+ * millimetres (0.2 to 25, default 2.5) rings at `3260 / radius` hertz, damps at
+ * radiation-plus-thermal rate `d0 = pi * f0 * (0.013 + 0.00045 * sqrt(f0))`, and
+ * chirps upward as `f0 * (1 + rise * d0 * t)` while closing (`rise` 0 to 1,
+ * default 0.15). With `length` and `rate` given, scatters a seeded stream of
+ * bubbles whose radii follow a power law across `radius` (`[minMm, maxMm]` or a
+ * fixed mm) and whose `rate` may be a number or `[[seconds, rate], ...]`.
+ */
+function bubble(ctx, R, name, at, spec) {
+  const who = `bubble ${name}`;
+  group(who, 'spec', spec);
+  const { radius = spec.rate === undefined ? 2.5 : [0.8, 5], rise = 0.15, length, rate, level = 1 } = spec;
+  const sr = ctx.sampleRate;
+  need(who, 'at', at, (v) => v >= 0, 'a time in seconds, 0 or later');
+  need(who, 'rise', rise, (v) => v >= 0 && v <= 1, 'from 0 to 1');
+  need(who, 'level', level, (v) => v >= 0, 'a linear level, 0 or more');
+
+  const addOne = (dst, start, rMm, amp) => {
+    const f0 = Math.min(0.45 * sr, 3260 / rMm);
+    const d0 = Math.PI * f0 * (0.013 + 0.00045 * Math.sqrt(f0));
+    const ringN = Math.ceil((FALL / d0) * sr);
+    const fadeN = Math.ceil(GRAIN_FADE * sr);
+    const end = Math.min(dst.length - start, ringN + fadeN);
+    const attackN = Math.max(1, Math.round(0.0008 * sr));
+    let phase = 0;
+    for (let i = 0; i < end; i++) {
+      const t = i / sr;
+      const hz = Math.min(0.45 * sr, f0 * (1 + rise * d0 * t));
+      const up = i < attackN ? i / attackN : 1;
+      const down = Math.exp(-d0 * t);
+      const tail = i <= ringN ? 1 : 1 - (i - ringN) / fadeN;
+      dst[start + i] += amp * up * down * tail * Math.sin(phase);
+      phase += (2 * Math.PI * hz) / sr;
+    }
+  };
+
+  if (rate === undefined) {
+    if (length !== undefined) throw new RangeError(`${who}: rate is required when length is given`);
+    need(who, 'radius', radius, (v) => v >= 0.2 && v <= 25 && 3260 / v < 0.48 * sr, 'millimetres from 0.2 to 25 under Nyquist');
+    const f0 = 3260 / radius;
+    const d0 = Math.PI * f0 * (0.013 + 0.00045 * Math.sqrt(f0));
+    const n = Math.ceil((FALL / d0 + FADE) * sr);
+    const y = new Float64Array(n);
+    addOne(y, 0, radius, 1);
+    return rendered(ctx, y, at, level);
+  }
+
+  need(who, 'length', length, (v) => v >= FADE && v <= 600, `seconds from ${FADE} to 600`);
+  const curve = Array.isArray(rate);
+  if (curve) points(who, 'rate', rate, (v) => v >= 0 && v <= 2000, 'events a second from 0 to 2000');
+  else need(who, 'rate', rate, (v) => v >= 0 && v <= 2000, 'events a second from 0 to 2000');
+  let rMin, rMax;
+  if (Array.isArray(radius)) {
+    if (radius.length !== 2) throw new RangeError(`${who}: radius range must be [minMm, maxMm]`);
+    need(who, 'radius min', radius[0], (v) => v >= 0.2 && v <= 25, 'millimetres from 0.2 to 25');
+    need(who, 'radius max', radius[1], (v) => v >= radius[0] && v <= 25, 'millimetres from radius min to 25');
+    [rMin, rMax] = radius;
+  } else {
+    need(who, 'radius', radius, (v) => v >= 0.2 && v <= 25, 'millimetres from 0.2 to 25');
+    rMin = rMax = radius;
+  }
+
+  const n = Math.ceil(length * sr);
+  const y = new Float64Array(n);
+  const count = Math.round(curve ? density(rate, length).total : rate * length);
+  const maxRing = Math.min(n - 2, Math.ceil((FALL / (Math.PI * (3260 / rMax) * 0.013) + GRAIN_FADE) * sr));
+  const place = curve && n > maxRing ? density(rate, (n - maxRing) / sr).at : null;
+  for (let e = 0; e < count; e++) {
+    const u0 = R(name, 'bubble', 3 * e);
+    const u1 = R(name, 'bubble', 3 * e + 1);
+    const u2 = R(name, 'bubble', 3 * e + 2);
+    const start = place ? Math.min(n - 2, Math.floor(place(u0) * sr)) : Math.floor(u0 * Math.max(1, n - maxRing));
+    const rMm = rMin === rMax ? rMin : rMin * (rMax / rMin) ** (u1 ** 1.6);
+    const amp = (rMm / rMax) ** 1.1 * (0.35 + 0.65 * u2);
+    addOne(y, start, rMm, amp);
+  }
+  return rendered(ctx, y, at, level);
+}
+
+function nextPrime(n) {
+  let k = Math.max(2, Math.round(n));
+  if (k > 2 && k % 2 === 0) k++;
+  for (;; k += 2) {
+    let ok = true;
+    for (let d = 3; d * d <= k; d += 2) if (k % d === 0) { ok = false; break; }
+    if (ok) return k;
+  }
+}
+
+/**
+ * Depth-coupled stereo room reverberator combining a seeded Filtered Velvet
+ * Noise early reflection cluster with an 8-channel unitary Walsh-Hadamard
+ * Feedback Delay Network (Jot & Chaigne 1991; Välimäki et al. 2013), returned
+ * as an unnormalized `ConvolverNode` (`conv.normalize = false`).
+ *
+ * `z` (0 near to 1 far, default 0) couples scene depth to room acoustics: as `z`
+ * grows, the initial time-delay gap (`predelay`, default 0.024 s) contracts by
+ * `1 - 0.75 * z`, early velvet reflections darken and step back relative to the
+ * constant diffuse FDN tail, and with `dry: true` (default `false`) the impulse
+ * includes the distance-attenuated (`-15 * z` dB) and air-absorbed (`16000 / 8^z`
+ * Hz) direct arrival at sample 0 so Direct-to-Reverberant Ratio falls
+ * monotonically with depth.
+ */
+function reverb(ctx, R, name, opts = {}) {
+  const who = `reverb ${name}`;
+  group(who, 'opts', opts);
+  const {
+    size = 1.8, predelay = 0.024, bright = 7500, dark = 900,
+    density: velvetRate = 2000, z = 0, dry = false, level = 1,
+  } = opts;
+  const sr = ctx.sampleRate;
+  need(who, 'size', size, (v) => v > 0 && v <= 10, 'seconds above 0, at most 10');
+  need(who, 'predelay', predelay, (v) => v >= 0 && v <= 0.2, 'seconds from 0 to 0.2');
+  need(who, 'bright', bright, (v) => v > 0 && v < sr / 2, 'a frequency in hertz under half the sample rate');
+  need(who, 'dark', dark, (v) => v > 0 && v <= bright, 'a frequency in hertz above 0, at most bright');
+  need(who, 'density', velvetRate, (v) => v >= 200 && v <= 10000, 'pulses a second from 200 to 10000');
+  need(who, 'z', z, (v) => v >= 0 && v <= 1, 'depth from 0 to 1');
+  need(who, 'level', level, (v) => v >= 0, 'a linear level, 0 or more');
+  if (typeof dry !== 'boolean') throw new RangeError(`${who}: dry must be true or false, got ${String(dry)}`);
+
+  const start = Math.round(predelay * (1 - 0.75 * z) * sr);
+  const fadeN = Math.ceil(FADE * sr);
+  const tailN = Math.ceil(size * sr) + fadeN;
+  const n = start + tailN;
+  const buf = ctx.createBuffer(2, n, sr);
+  const [outL, outR] = [buf.getChannelData(0), buf.getChannelData(1)];
+
+  // 1. 8-channel unitary Walsh-Hadamard FDN with mutually coprime prime delays
+  // and Jot one-pole absorbent loop filters, excited by a 25 ms velvet diffuser.
+  const baseMs = [19.1, 22.9, 27.3, 32.1, 37.7, 44.1, 51.3, 59.9];
+  const roomScale = 0.75 + 0.25 * Math.min(2, size);
+  const delays = [];
+  for (let k = 0; k < 8; k++) {
+    const target = ((baseMs[k] * roomScale) / 1000) * sr + (R(name, 'fdn delay', k) - 0.5) * 0.0012 * sr;
+    let p = nextPrime(Math.max(17, target));
+    while (delays.includes(p)) p = nextPrime(p + 2);
+    delays.push(p);
+  }
+  const lines = delays.map((len) => new Float64Array(len));
+  const ptrs = new Int32Array(8);
+  const filtState = new Float64Array(8);
+  const rtRatio = Math.min(1, Math.max(0.08, Math.sqrt(dark / bright)));
+  const bGain = new Float64Array(8), pPole = new Float64Array(8);
+  for (let k = 0; k < 8; k++) {
+    const g0 = QUIET ** (delays[k] / (sr * size));
+    const gPi = QUIET ** (delays[k] / (sr * size * rtRatio));
+    const p = (g0 - gPi) / (g0 + gPi);
+    pPole[k] = p;
+    bGain[k] = g0 * (1 - p);
+  }
+
+  // Velvet-noise diffuser burst (25 ms) into the 8 FDN lines, low-passed at `bright`.
+  const diffN = Math.min(tailN, Math.max(8, Math.round(0.025 * sr)));
+  const cell = Math.max(2, Math.round(sr / velvetRate));
+  const excite = Array.from({ length: 8 }, () => new Float64Array(diffN));
+  const aBright = Math.exp((-2 * Math.PI * bright) / sr);
+  for (let k = 0; k < 8; k++) {
+    let lp = 0;
+    const raw = new Float64Array(diffN);
+    for (let m = 0; m * cell < diffN; m++) {
+      const span = Math.min(cell, diffN - m * cell);
+      const idx = m * cell + Math.floor(R(name, `fdn velvet ${k}`, 2 * m) * span);
+      raw[idx] = R(name, `fdn velvet ${k}`, 2 * m + 1) < 0.5 ? -1 : 1;
+    }
+    for (let i = 0; i < diffN; i++) {
+      lp = (1 - aBright) * raw[i] + aBright * lp;
+      excite[k][i] = lp * Math.exp((-2 * i) / diffN);
+    }
+  }
+
+  const fdnL = new Float64Array(tailN), fdnR = new Float64Array(tailN);
+  const d = new Float64Array(8), f = new Float64Array(8);
+  const s8 = 1 / Math.sqrt(8);
+  let fdnEnergy = 0;
+  const riseTau = 0.012 * sr;
+  for (let i = 0; i < tailN; i++) {
+    for (let k = 0; k < 8; k++) {
+      const v = lines[k][ptrs[k]];
+      d[k] = v;
+      filtState[k] = bGain[k] * v + pPole[k] * filtState[k];
+      f[k] = filtState[k];
+    }
+    // Fast 8-point Walsh-Hadamard butterfly (unitary 1/sqrt(8) scaling).
+    const a0 = f[0] + f[1], a1 = f[0] - f[1], a2 = f[2] + f[3], a3 = f[2] - f[3];
+    const a4 = f[4] + f[5], a5 = f[4] - f[5], a6 = f[6] + f[7], a7 = f[6] - f[7];
+    const c0 = a0 + a2, c1 = a1 + a3, c2 = a0 - a2, c3 = a1 - a3;
+    const c4 = a4 + a6, c5 = a5 + a7, c6 = a4 - a6, c7 = a5 - a7;
+    const m0 = (c0 + c4) * s8, m1 = (c1 + c5) * s8, m2 = (c2 + c6) * s8, m3 = (c3 + c7) * s8;
+    const m4 = (c0 - c4) * s8, m5 = (c1 - c5) * s8, m6 = (c2 - c6) * s8, m7 = (c3 - c7) * s8;
+    const mixed = [m0, m1, m2, m3, m4, m5, m6, m7];
+    for (let k = 0; k < 8; k++) {
+      lines[k][ptrs[k]] = mixed[k] + (i < diffN ? excite[k][i] : 0);
+      ptrs[k] = ptrs[k] + 1 === delays[k] ? 0 : ptrs[k] + 1;
+    }
+    const swell = 1 - Math.exp(-i / riseTau);
+    const l = 0.5 * swell * (d[0] + d[2] + d[4] + d[6]);
+    const r = 0.5 * swell * (d[1] - d[3] + d[5] - d[7]);
+    fdnL[i] = l;
+    fdnR[i] = r;
+    fdnEnergy += 0.5 * (l * l + r * r);
+  }
+  const fdnScale = fdnEnergy > 0 ? (level * 0.4) / Math.sqrt(fdnEnergy) : 0;
+
+  // 2. Stereo Filtered Velvet Noise early reflection cluster (first 80 ms),
+  // progressively low-passed and coupled to depth `z`.
+  const earlyN = Math.min(tailN, Math.round(0.08 * sr));
+  const earlyL = new Float64Array(earlyN), earlyR = new Float64Array(earlyN);
+  const earlyTop = Math.min(0.45 * sr, bright * 0.35 ** z);
+  const earlyFloor = Math.min(earlyTop, dark);
+  let earlyRefEnergy = 0;
+  [earlyL, earlyR].forEach((arr, c) => {
+    const raw = new Float64Array(earlyN);
+    const key = c === 0 ? 'velvet left' : 'velvet right';
+    for (let m = 0; m * cell < earlyN; m++) {
+      const span = Math.min(cell, earlyN - m * cell);
+      const idx = m * cell + Math.floor(R(name, key, 2 * m) * span);
+      raw[idx] = (R(name, key, 2 * m + 1) < 0.5 ? -1 : 1) * Math.exp((-2.2 * idx) / earlyN);
+    }
+    // Reference z=0 energy uses `bright -> dark` so `z` genuinely darkens and attenuates early energy.
+    let lpZ = 0, lp0 = 0;
+    for (let i = 0; i < earlyN; i++) {
+      const u = i / earlyN;
+      const aZ = Math.exp((-2 * Math.PI * earlyTop * (earlyFloor / earlyTop) ** u) / sr);
+      const a0 = Math.exp((-2 * Math.PI * bright * (dark / bright) ** u) / sr);
+      lpZ = (1 - aZ) * raw[i] + aZ * lpZ;
+      lp0 = (1 - a0) * raw[i] + a0 * lp0;
+      arr[i] = lpZ;
+      earlyRefEnergy += 0.5 * lp0 * lp0;
+    }
+  });
+  const earlyScale = earlyRefEnergy > 0 ? (level * 0.3 * (1 - 0.55 * z)) / Math.sqrt(earlyRefEnergy) : 0;
+
+  const fadeStart = tailN - fadeN;
+  for (let i = 0; i < tailN; i++) {
+    const endFade = i <= fadeStart ? 1 : 1 - (i - fadeStart) / Math.max(1, fadeN - 1);
+    outL[start + i] = (fdnScale * fdnL[i] + (i < earlyN ? earlyScale * earlyL[i] : 0)) * endFade;
+    outR[start + i] = (fdnScale * fdnR[i] + (i < earlyN ? earlyScale * earlyR[i] : 0)) * endFade;
+  }
+
+  // 3. Optional depth-staged direct path at sample 0: inverse-distance gain and air low-pass.
+  if (dry && level > 0) {
+    const gDry = level * 10 ** (-0.75 * z);
+    const fAir = Math.min(0.45 * sr, 16000 * (1 / 8) ** z);
+    const aAir = z === 0 ? 0 : Math.exp((-2 * Math.PI * fAir) / sr);
+    const airN = aAir === 0 ? 1 : Math.min(n, Math.ceil(Math.log(1e-7) / Math.log(aAir)));
+    let p = 1 - aAir;
+    for (let i = 0; i < airN; i++) {
+      const v = gDry * p;
+      outL[i] += v;
+      outR[i] += v;
+      p *= aAir;
+    }
+  }
+
+  const conv = ctx.createConvolver();
+  conv.normalize = false;
+  conv.buffer = buf;
+  return conv;
+}
+
+module.exports = {
+  sumInto, voice, ambience, room, reverb, pluck, formant, bowed, reed,
+  hertz, ducking, duck, impact, shaker, friction, bubble, scoreCurves,
+};
