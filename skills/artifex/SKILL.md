@@ -186,15 +186,15 @@ require('artifex/core/num.js')     // clamp, clamp01, lerp, unlerp, remap, smoot
 require('artifex/core/colour.js')  // rgb, hex, mix, mixOklch, mixPigment, mixSpectral, oklch,
   // oklabOfLinear, luma, contrast, readableOn, toLinear, toSRGB, reinhard, toneMap
 require('artifex/core/path.js')    // poly, stroke, fill, outline (variable-width
-  // stroke as a shape to fill), crossContours (arcs
+  // stroke to fill), broadNib, pointedNib, skeletal, crossContours (arcs
   // round a projected segment's sections),
   // clipPolyline, clipSegment, clipPolygon (a ring
   // cut to a box, to fill), grow (a path drawn
   // up to a length, with its tip and heading), boxOf
 require('artifex/core/geom.js')    // lengthOf, bbox, centroid, pointInPoly, resample,
   // chaikin, catmullRom, chain, ring, ribbon,
-  // bezier, spline (curves sampled at a spacing),
-  // fitBezier (a sampled stroke as few clean curves),
+  // bezier, spline (sampled curves),
+  // fitBezier (samples as few clean curves), hobby,
   // closestPointOnSegment, segmentIntersection,
   // offsetPolyline, keyOutline, keyFaults
   // (step through key outlines)

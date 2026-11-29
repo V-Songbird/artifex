@@ -194,6 +194,26 @@ beside `pts`, and you add whatever end a nib, brush or cut edge needs.
   fill(g, outline(pts, () => 3, { closed: true })); // inked ring, inside empty
   // Alternative to the ring: fill(g, pts) draws a solid region instead.
   ```
+- **Draw an even curve through placed points with `hobby`.** `spline` takes
+  each point's direction from its two neighbours, so its bend jumps at every
+  point and four points on a circle give a flattened ring. `hobby(pts, {
+  close })` in `core/geom.js` solves every direction together, so the bend
+  runs evenly and circle points give a circle. It returns a path for
+  `bezier`, so `bezier(hobby(pts), spacing)` gives points for `outline` and
+  `fill`. Moving one point moves the whole line a little, most near it.
+- **Let the pen make thick and thin.** `core/path.js` has two nib strokes
+  that set the width from the way the line runs, with no width function:
+  - `broadNib(pts, width, angle)` drags a flat nib held at `angle`. The line
+    is thick across the nib and a hairline along it. It returns several
+    rings, wound one way; fill them all.
+  - `pointedNib(pts, width, { pull, thin })` swells where the line runs
+    along `pull`, a downstroke by default, and stays `thin` elsewhere. Up and
+    down strokes on one line differ, which a broad nib cannot do.
+- **Bend a drawn shape along a line with `skeletal`.** Draw the shape once
+  straight, as `[u, v]` points with u from 0 to 1 along the line and v from
+  -1 to 1 across it. `skeletal(shape, pts, width)` in `core/path.js` lays it
+  on any line, so one serif, leaf or band pattern fits every stroke. A bend
+  tighter than the shape's reach folds its inside over itself.
 - **Clean a sampled stroke with `fitBezier`, not by dropping points.** A
   stroke that was traced, recorded or simulated carries the jitter of its
   samples. Dropping points leaves straight runs with a bend at each kept
