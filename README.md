@@ -154,4 +154,4 @@ This runs lint and the Node test suite. See [contributing](docs/CONTRIBUTING.md)
 
 [Functional Source License 1.1, Apache 2.0 future license](LICENSE) (FSL-1.1-ALv2). You may use, change and share Artifex for any purpose except offering it to others in a commercial product or service that competes with it. The pictures and films you make with it are yours to use, and to sell. Two years after each version is published, that version is also available under the Apache License 2.0.
 
-Files under their own licence say so beside them: [`core/planck.LICENSE`](core/planck.LICENSE), [`core/poisson-disk.LICENSE`](core/poisson-disk.LICENSE) and the Hershey font notice in [`core/stroke-font.js`](core/stroke-font.js).
+Files under their own licence say so beside them: [`core/planck.LICENSE`](core/planck.LICENSE), [`core/poisson-disk.LICENSE`](core/poisson-disk.LICENSE) and the Hershey font terms in [`core/stroke-font.LICENSE`](core/stroke-font.LICENSE).
