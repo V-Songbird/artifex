@@ -22,9 +22,10 @@ function stated(root = ROOT) {
   const take = (where, object, fields) => {
     for (const field of fields) if (object[field] !== undefined) rows[field].push([where, object[field]]);
   };
-  for (const file of ['plugin.json', '.claude-plugin/plugin.json', '.codex-plugin/plugin.json', 'package.json']) {
+  for (const file of ['plugin.json', '.claude-plugin/plugin.json', '.codex-plugin/plugin.json']) {
     if (has(file)) take(file, json(file), ['name', 'version', 'description']);
   }
+  if (has('package.json')) take('package.json', json('package.json'), ['version', 'description']);
   for (const file of ['.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json']) {
     const catalog = json(file);
     take(file, catalog, ['name', 'description']);
@@ -85,4 +86,17 @@ test('Codex presentation lives in the root manifest, so no second Codex manifest
   assert.strictEqual(read('plugin.json').extensions['com.openai'].interface.displayName, 'Artifex');
   assert.strictEqual(exists('.codex-plugin/plugin.json'), false, '.codex-plugin/plugin.json is back: Codex reads it only when extensions.com.openai is absent');
   assert.strictEqual(exists('gemini-extension.json'), false, 'no Gemini manifest: that host is out of scope');
+});
+
+test('package.json ships only the open engine under FSL-1.1-ALv2 as artifex-engine', () => {
+  const pkg = read('package.json');
+  assert.strictEqual(pkg.name, 'artifex-engine');
+  assert.strictEqual(pkg.license, 'FSL-1.1-ALv2');
+  assert.strictEqual(pkg.private, undefined);
+  assert.deepStrictEqual(pkg.files, ['core/', 'skills/artifex/styles/kit.js']);
+  for (const entry of pkg.files) assert.ok(exists(entry), `package.json files lists ${entry}, which is missing`);
+  for (const target of Object.values(pkg.exports)) {
+    const check = target.includes('*') ? path.dirname(target) : target;
+    assert.ok(exists(check), `package.json exports targets ${target}, which is missing`);
+  }
 });
