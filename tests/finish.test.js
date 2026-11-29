@@ -11,7 +11,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { validate, solve } = require('../core/piece.js');
 const { drawFrame, renderVector } = require('../core/render.js');
-const { check: finishCheck, gate, glow, halo, curve, FLICKER } = require('../core/finish.js');
+const { check: finishCheck, gate, glow, halo, curve, dither, dof, FLICKER } = require('../core/finish.js');
 const { rgb, toLinear } = require('../core/colour.js');
 
 // Each block of a w x h grid over n samples: its first and one past its last.
@@ -615,4 +615,89 @@ test('the halation adds its fringe after the bloom, from the same read, leaving 
   assert.deepEqual(alone.map((x) => x.op), ['source-over', 'lighter']);
   assert.ok(alone[1].bytes.equals(both[2].bytes), 'the fringe is the same with or without a bloom');
   assert.ok(alone[1].bytes.some((v, i) => i % 4 === 0 && v > 0), 'the fringe is lit');
+});
+
+test('finish.dither validates in [0, 1], boils per frame, keeps unlit pixels clean, and reduces curve/bloom banding', () => {
+  assert.equal(finishCheck({ dither: 0 }), null);
+  assert.equal(finishCheck({ dither: 1 }), null);
+  for (const bad of [-0.1, 1.2, true, '1']) assert.match(finishCheck({ dither: bad }), /finish\.dither must be a number in \[0, 1\]/);
+
+  // Grade curve over a grey ramp: blue-noise dither smooths sub-LSB curve quantization and shifts per frame.
+  const rampBytes = () => pixels(W, H, (x) => { const v = 20 + Math.floor((x / (W - 1)) * 20); return [v, v, v]; });
+  const runGrade = (ditherAmt, f = 0, seed = 3) => {
+    const p = piece({ grade: { red: { mid: 0.56 } }, ...(ditherAmt === null ? {} : { dither: ditherAmt }) });
+    const g = new Surface(W, H);
+    g.canvas.bytes = rampBytes();
+    return frame(p, solve(p, seed), f, 1, g).find((x) => x.op === 'copy').bytes;
+  };
+  const plain = runGrade(0), d0 = runGrade(1, 0), d1 = runGrade(1, 1), d0Again = runGrade(1, 0);
+  assert.equal(d0.findIndex((v, i) => v !== d0Again[i]), -1, 'deterministic for (seed, frame)');
+  assert.notEqual(d0.findIndex((v, i) => v !== d1[i]), -1, 'a new dither offset on the next frame');
+  const c = curve({ mid: 0.56 });
+  let errPlain = 0, errDither = 0;
+  for (let x = 0; x < W; x++) {
+    const inLevel = 20 + Math.floor((x / (W - 1)) * 20), want = c[inLevel];
+    let sp = 0, sd = 0;
+    for (let y = 0; y < H; y++) { sp += plain[4 * (y * W + x)]; sd += d0[4 * (y * W + x)]; }
+    errPlain += (sp / H - want) ** 2;
+    errDither += (sd / H - want) ** 2;
+  }
+  assert.ok(Math.sqrt(errDither / W) * 3 < Math.sqrt(errPlain / W), 'dithered grade tracks continuous curve >3x closer');
+
+  // Linear bloom with dither leaves unreached dark corners byte-for-byte untouched while dithering the glow.
+  const spot = () => pixels(W, H, (x, y) => (Math.hypot(x - W / 2, y - H / 2) < 10 ? [255, 250, 240] : DARK));
+  const litPlain = backOf({ bloom: 0.6 }, spot()).find((x) => x.op === 'copy').bytes;
+  const litDither = backOf({ bloom: 0.6, dither: 1 }, spot()).find((x) => x.op === 'copy').bytes;
+  assert.deepEqual([...litDither.slice(0, 4)], [...DARK, 255], 'unreached dark corner keeps its exact bytes');
+  assert.notEqual(litDither.findIndex((v, i) => v !== litPlain[i]), -1, 'glow skirt is blue-noise dithered');
+
+  // Standalone finish.dither runs a de-band pass while keeping pure black and white fixed.
+  const bw = pixels(W, H, (x) => (x === 0 ? [0, 0, 0] : x === W - 1 ? [255, 255, 255] : [64, 64, 64]));
+  const g = new Surface(W, H);
+  g.canvas.bytes = bw;
+  const only = frame(piece({ dither: 1 }), solve(piece({ dither: 1 }), 2), 0, 1, g).find((x) => x.op === 'copy').bytes;
+  assert.deepEqual([...only.slice(0, 3)], [0, 0, 0], 'pure black stays 0');
+  assert.deepEqual([...only.slice(4 * (W - 1), 4 * (W - 1) + 3)], [255, 255, 255], 'pure white stays 255');
+  assert.notEqual(only.findIndex((v, i) => v !== bw[i]), -1, 'midtones receive blue-noise debanding');
+});
+
+test('dither and dof quantise float ramps and blur RGBA depth-of-field in linear light with CoC(z)', () => {
+  const { rng } = require('../core/rand.js');
+  const R = rng(5), rw = 128, rh = 64;
+  const linRamp = new Float64Array(rw * rh);
+  for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) linRamp[y * rw + x] = x === 0 ? 0 : x === rw - 1 ? 1 : 0.01 + 0.02 * (x / (rw - 1));
+  const q = dither(linRamp, rw, rh, R, { linear: true, amount: 1 });
+  assert.equal(q[0], 0);
+  assert.equal(q[rw - 1], 255);
+  let errD = 0, errRound = 0;
+  for (let x = 1; x < rw - 1; x++) {
+    const ideal = 255 * (linRamp[x] <= 0.0031308 ? 12.92 * linRamp[x] : 1.055 * linRamp[x] ** (1 / 2.4) - 0.055);
+    let s = 0;
+    for (let y = 0; y < rh; y++) s += q[y * rw + x];
+    errD += (s / rh - ideal) ** 2;
+    errRound += (Math.round(ideal) - ideal) ** 2;
+  }
+  assert.ok(Math.sqrt(errD / (rw - 2)) * 4 < Math.sqrt(errRound / (rw - 2)), 'float ramp quantization error drops >4x');
+  assert.throws(() => dither(linRamp, rw, rh, null), /dither: takes an addressed source R/);
+  assert.throws(() => dither(new Uint8Array(10), 2, 2, R), /dither: RGBA byte src must have length 16/);
+
+  // Depth-of-field: sharp on focal plane, blurred off-plane in linear light, and transparent pixels do not bleed dark RGB.
+  const dw = 64, dh = 32;
+  const img = pixels(dw, dh, (x) => ((x & 1) ? [255, 255, 255] : [0, 0, 0]));
+  const depth = Float32Array.from({ length: dw * dh }, (_, i) => ((i % dw) < 32 ? 2 : 8));
+  const out = dof(img, dw, dh, depth, { focus: 2, aperture: 8, max: 16, passes: 2 });
+  // Left half (z = 2 = focus) keeps full stripe contrast; right half (z = 8) averages in linear light (~half light = sRGB ~188, not 128!).
+  assert.equal(out[4 * (16 * dw + 8)], 0, 'in-focus dark stripe stays 0');
+  assert.equal(out[4 * (16 * dw + 9)], 255, 'in-focus bright stripe stays 255');
+  const blurredMid = out[4 * (16 * dw + 48)];
+  assert.ok(blurredMid > 175 && blurredMid < 200, `out-of-focus stripes average in linear light (~188), got ${blurredMid}`);
+
+  // Premultiplied alpha: transparent black next to opaque red does not darken the red's hue when blurred.
+  const cutout = new Uint8ClampedArray(16 * 16 * 4);
+  for (let i = 0; i < 16 * 16; i++) if ((i % 16) >= 8) cutout.set([220, 40, 30, 255], i * 4);
+  const softCut = dof(cutout, 16, 16, new Float32Array(256).fill(5), { focus: 1, aperture: 4, passes: 1 });
+  const edge = 4 * (8 * 16 + 7);
+  assert.ok(softCut[edge + 3] > 0 && softCut[edge + 3] < 255 && Math.abs(softCut[edge] - 220) <= 2, `alpha blurs cleanly without black fringe: ${[...softCut.slice(edge, edge + 4)]}`);
+  assert.throws(() => dof(img, dw, dh, new Float32Array(dw * dh), { focus: 2 }), /dof: depth must be positive/);
+  assert.throws(() => dof(img, dw, dh, depth, { focus: -1 }), /dof: focus must be a positive/);
 });

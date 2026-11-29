@@ -5,6 +5,7 @@
 'use strict';
 
 const { rgb, toLinear, toSRGB } = require('./colour.js');
+const { blue2 } = require('./rand.js');
 
 // The most cells one map may hold: 4096 x 4096.
 const MAX_CELLS = 2 ** 24;
@@ -324,20 +325,247 @@ function relief(height, sigma) {
   return soft;
 }
 
+// Exact 1D squared Euclidean distance transform (Felzenszwalb and Huttenlocher 2012) over n samples.
+function edt1d(f, n, out, v, z) {
+  let k = -1;
+  for (let q = 0; q < n; q++) {
+    const fq = f[q];
+    if (fq === Infinity) continue;
+    if (k < 0) {
+      k = 0; v[0] = q; z[0] = -Infinity; z[1] = Infinity;
+      continue;
+    }
+    let s = ((fq + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * (q - v[k]));
+    while (s <= z[k]) {
+      k--;
+      s = ((fq + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * (q - v[k]));
+    }
+    k++;
+    v[k] = q;
+    z[k] = s;
+    z[k + 1] = Infinity;
+  }
+  if (k < 0) { out.fill(Infinity, 0, n); return; }
+  for (let q = 0, i = 0; q < n; q++) {
+    while (z[i + 1] < q) i++;
+    const d = q - v[i];
+    out[q] = d * d + f[v[i]];
+  }
+}
+
+function edt2d(w, h, pred) {
+  const max = Math.max(w, h);
+  const f = new Float64Array(max), row = new Float64Array(max), v = new Int32Array(max), z = new Float64Array(max + 1);
+  const grid = new Float64Array(w * h), out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const base = y * w;
+    for (let x = 0; x < w; x++) f[x] = pred(base + x) ? 0 : Infinity;
+    edt1d(f, w, row, v, z);
+    for (let x = 0; x < w; x++) grid[base + x] = row[x];
+  }
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) f[y] = grid[y * w + x];
+    edt1d(f, h, row, v, z);
+    for (let y = 0; y < h; y++) out[y * w + x] = Math.sqrt(row[y]);
+  }
+  return out;
+}
+
+/**
+ * Exact 2D Euclidean distance in cells from every cell of `m` to the nearest
+ * cell at or above `opt.threshold` (default 0.5), in linear O(w * h) time
+ * (Felzenszwalb and Huttenlocher 2012). With `opt.signed: true`, returns signed
+ * distance to the mask's cell-edge boundary: positive outside, negative inside.
+ */
+function distance(m, opt = {}) {
+  mapOf(m, 'distance');
+  const { threshold = 0.5, signed = false } = opt;
+  amount(threshold, 'distance', 'threshold');
+  if (typeof signed !== 'boolean') throw new TypeError(`distance: signed must be true or false, got ${typeof signed}`);
+  const { w, h, data } = m;
+  const outside = edt2d(w, h, (p) => data[p] >= threshold);
+  if (!signed) return { w, h, data: outside };
+  const inside = edt2d(w, h, (p) => data[p] < threshold);
+  for (let p = 0; p < outside.length; p++) {
+    outside[p] = outside[p] > 0 ? outside[p] - 0.5 : inside[p] > 0 ? 0.5 - inside[p] : -Infinity;
+  }
+  return { w, h, data: outside };
+}
+
+function buildSat(data, w, h, who) {
+  const stride = w + 1, table = new Float64Array(stride * (h + 1));
+  for (let y = 0, p = 0; y < h; y++) {
+    let row = 0;
+    const prev = y * stride, cur = prev + stride;
+    for (let x = 0; x < w; x++, p++) {
+      const v = data[p];
+      if (!Number.isFinite(v)) throw new RangeError(`${who}: cell (${x}, ${y}) must be finite, got ${v}`);
+      row += v;
+      table[cur + x + 1] = table[prev + x + 1] + row;
+    }
+  }
+  return table;
+}
+
+function satRead(table, w, h, u, v) {
+  const stride = w + 1;
+  const cx = u <= 0 ? 0 : u >= w ? w : u;
+  const cy = v <= 0 ? 0 : v >= h ? h : v;
+  const x0 = Math.floor(cx), y0 = Math.floor(cy);
+  const fx = cx - x0, fy = cy - y0;
+  if (fx === 0 && fy === 0) return table[y0 * stride + x0];
+  const x1 = x0 < w ? x0 + 1 : w, y1 = y0 < h ? y0 + 1 : h;
+  const a = y0 * stride, b = y1 * stride;
+  const top = table[a + x0] + (table[a + x1] - table[a + x0]) * fx;
+  const low = table[b + x0] + (table[b + x1] - table[b + x0]) * fx;
+  return top + (low - top) * fy;
+}
+
+/**
+ * A Float64Array summed-area table over `m`, { w, h, table, sum, mean }:
+ * `sum(x0, y0, x1, y1)` integrates [x0, x1] x [y0, y1] clamped to the map in
+ * O(1), and `mean(x, y, r)` averages the continuous (2r + 1) x (2r + 1) box
+ * round cell (x, y) without Float32 cancellation on full-frame grids.
+ */
+function summedArea(m) {
+  mapOf(m, 'summedArea');
+  const { w, h, data } = m, table = buildSat(data, w, h, 'summedArea');
+  const sum = (x0, y0, x1, y1) => {
+    if (![x0, y0, x1, y1].every(Number.isFinite)) throw new RangeError(`summedArea.sum: bounds must be finite numbers, got ${x0}, ${y0}, ${x1}, ${y1}`);
+    const ax = Math.max(0, Math.min(w, x0)), bx = Math.max(0, Math.min(w, x1));
+    const ay = Math.max(0, Math.min(h, y0)), by = Math.max(0, Math.min(h, y1));
+    if (bx <= ax || by <= ay) return 0;
+    return satRead(table, w, h, bx, by) - satRead(table, w, h, ax, by) - satRead(table, w, h, bx, ay) + satRead(table, w, h, ax, ay);
+  };
+  const mean = (x, y, r = 0) => {
+    if (!(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(r) && r >= 0)) {
+      throw new RangeError(`summedArea.mean: x, y and non-negative r must be finite, got ${x}, ${y}, ${r}`);
+    }
+    const ax = Math.max(0, Math.min(w, x - r)), bx = Math.max(0, Math.min(w, x + 1 + r));
+    const ay = Math.max(0, Math.min(h, y - r)), by = Math.max(0, Math.min(h, y + 1 + r));
+    const area = (bx - ax) * (by - ay);
+    return area > 0 ? (satRead(table, w, h, bx, by) - satRead(table, w, h, ax, by) - satRead(table, w, h, bx, ay) + satRead(table, w, h, ax, ay)) / area : 0;
+  };
+  return { w, h, table, sum, mean };
+}
+
+/**
+ * Thin-lens Circle of Confusion radius in cells for a positive `depth` map:
+ * `min(max, aperture * |z - focus| / z)`, 0 at `focus` (default 1) and capped
+ * at `max` (default 64) for `aperture` (default 8).
+ */
+function coc(depth, opt = {}) {
+  mapOf(depth, 'coc');
+  const { focus = 1, aperture = 8, max = 64 } = opt;
+  if (!(Number.isFinite(focus) && focus > 0)) throw new RangeError(`coc: focus must be a positive finite depth, got ${focus}`);
+  if (!(Number.isFinite(aperture) && aperture >= 0)) throw new RangeError(`coc: aperture must be a finite number, 0 or more, got ${aperture}`);
+  if (!(Number.isFinite(max) && max >= 0)) throw new RangeError(`coc: max must be a finite number of cells, 0 or more, got ${max}`);
+  const { w, h, data } = depth, out = new Float32Array(w * h);
+  for (let p = 0; p < out.length; p++) {
+    const z = data[p];
+    if (!(Number.isFinite(z) && z > 0)) throw new RangeError(`coc: depth must be positive and finite at every cell, got ${z}`);
+    out[p] = Math.min(max, aperture * Math.abs(z - focus) / z);
+  }
+  return { w, h, data: out };
+}
+
+/**
+ * `m` blurred at each cell by `radius` — a non-negative number, `(x, y) => r`
+ * or a map of radii such as `coc(depth)` or scaled `distance(mask)` — in O(1)
+ * per cell and pass via Float64 summed-area tables (`opt.passes` 1 to 4, default 1).
+ */
+function variableBlur(m, radius, opt = {}) {
+  mapOf(m, 'variableBlur');
+  const { passes = 1 } = opt;
+  if (!(Number.isInteger(passes) && passes >= 1 && passes <= 4)) {
+    throw new RangeError(`variableBlur: passes must be a whole number from 1 to 4, got ${passes}`);
+  }
+  const { w, h } = m, n = w * h, radii = new Float32Array(n), scale = 1 / Math.sqrt(passes);
+  if (typeof radius === 'number') {
+    if (!(Number.isFinite(radius) && radius >= 0)) throw new RangeError(`variableBlur: radius must be a finite number of cells, 0 or more, got ${radius}`);
+    radii.fill(radius * scale);
+  } else if (typeof radius === 'function') {
+    for (let y = 0, p = 0; y < h; y++) {
+      for (let x = 0; x < w; x++, p++) {
+        const r = radius(x, y);
+        if (!(Number.isFinite(r) && r >= 0)) throw new RangeError(`variableBlur: radius at (${x}, ${y}) must be 0 or more, got ${r}`);
+        radii[p] = r * scale;
+      }
+    }
+  } else {
+    alike(m, radius, 'variableBlur');
+    for (let p = 0; p < n; p++) {
+      const r = radius.data[p];
+      if (!(Number.isFinite(r) && r >= 0)) throw new RangeError(`variableBlur: radius must be 0 or more at every cell, got ${r}`);
+      radii[p] = r * scale;
+    }
+  }
+  const cur = Float32Array.from(m.data), next = new Float32Array(n), stride = w + 1;
+  for (let pass = 0; pass < passes; pass++) {
+    const table = buildSat(cur, w, h, 'variableBlur');
+    for (let y = 0, p = 0; y < h; y++) {
+      for (let x = 0; x < w; x++, p++) {
+        const r = radii[p];
+        if (r === 0) { next[p] = cur[p]; continue; }
+        const ax = x > r ? x - r : 0, bx = x + 1 + r < w ? x + 1 + r : w;
+        const ay = y > r ? y - r : 0, by = y + 1 + r < h ? y + 1 + r : h;
+        const ax0 = ax | 0, bx0 = bx | 0, ay0 = ay | 0, by0 = by | 0;
+        const afx = ax - ax0, bfx = bx - bx0, afy = ay - ay0, bfy = by - by0;
+        const ax1 = ax0 < w ? ax0 + 1 : w, bx1 = bx0 < w ? bx0 + 1 : w;
+        const rA0 = ay0 * stride, rA1 = (ay0 < h ? ay0 + 1 : h) * stride;
+        const rB0 = by0 * stride, rB1 = (by0 < h ? by0 + 1 : h) * stride;
+        const c00 = table[rA0 + ax0] + (table[rA0 + ax1] - table[rA0 + ax0]) * afx + (table[rA1 + ax0] + (table[rA1 + ax1] - table[rA1 + ax0]) * afx - (table[rA0 + ax0] + (table[rA0 + ax1] - table[rA0 + ax0]) * afx)) * afy;
+        const c10 = table[rA0 + bx0] + (table[rA0 + bx1] - table[rA0 + bx0]) * bfx + (table[rA1 + bx0] + (table[rA1 + bx1] - table[rA1 + bx0]) * bfx - (table[rA0 + bx0] + (table[rA0 + bx1] - table[rA0 + bx0]) * bfx)) * afy;
+        const c01 = table[rB0 + ax0] + (table[rB0 + ax1] - table[rB0 + ax0]) * afx + (table[rB1 + ax0] + (table[rB1 + ax1] - table[rB1 + ax0]) * afx - (table[rB0 + ax0] + (table[rB0 + ax1] - table[rB0 + ax0]) * afx)) * bfy;
+        const c11 = table[rB0 + bx0] + (table[rB0 + bx1] - table[rB0 + bx0]) * bfx + (table[rB1 + bx0] + (table[rB1 + bx1] - table[rB1 + bx0]) * bfx - (table[rB0 + bx0] + (table[rB0 + bx1] - table[rB0 + bx0]) * bfx)) * bfy;
+        next[p] = (c11 - c01 - c10 + c00) / ((bx - ax) * (by - ay));
+      }
+    }
+    cur.set(next);
+  }
+  return { w, h, data: cur };
+}
+
 // Display bytes to linear light, and linear light in 4096 steps back to bytes.
 const LINEAR = Float32Array.from({ length: 256 }, (_, v) => toLinear(v / 255));
 const BYTE = Uint8Array.from({ length: 4097 }, (_, v) => Math.round(toSRGB(v / 4096) * 255));
 const byte = (linear) => BYTE[Math.round(Math.min(1, Math.max(0, linear)) * 4096)];
 
+function ditherOpt(opt, who) {
+  if (!opt || typeof opt !== 'object' || Array.isArray(opt)) throw new TypeError(`${who}: opt must be an options object`);
+  const { R, dither = 1, name = 'dither' } = opt;
+  if (!(Number.isFinite(dither) && dither >= 0 && dither <= 1)) throw new RangeError(`${who}: dither must be a number in [0, 1], got ${dither}`);
+  if (dither > 0 && typeof R !== 'function') throw new TypeError(`${who}: dither requires an addressed source R from rng(seed)`);
+  if (typeof name !== 'string') throw new TypeError(`${who}: name must be a string, got ${typeof name}`);
+  return { R, dither, name };
+}
+
 /**
  * The map as an image `show` draws, { w, h, channels: 3, data }: each cell's
  * value, held to 0..1, read through `stops`, colours from the one at 0 to the
- * one at 1, evenly spaced and mixed in linear light.
+ * one at 1, evenly spaced and mixed in linear light. Pass `{ R, dither, name }`
+ * to blue-noise dither continuous sRGB tones before 8-bit rounding.
  */
-function toImage(m, stops) {
+function toImage(m, stops, opt) {
   mapOf(m, 'toImage');
   if (!(Array.isArray(stops) && stops.length >= 1)) throw new TypeError('toImage: stops must be a list of one colour or more, such as [\'#2b2b2b\', \'#d8d2c4\']');
-  const colours = stops.map((s) => rgb(s).slice(0, 3).map(toLinear)), STEPS = 1024, table = new Uint8Array((STEPS + 1) * 3);
+  const colours = stops.map((s) => rgb(s).slice(0, 3).map(toLinear));
+  if (opt !== undefined) {
+    const { R, dither, name } = ditherOpt(opt, 'toImage');
+    const { w, h } = m, last = colours.length - 1, data = new Uint8Array(w * h * 3);
+    for (let y = 0, p = 0; y < h; y++) {
+      for (let x = 0; x < w; x++, p++) {
+        const u = Math.min(1, Math.max(0, m.data[p])) * last, i = last ? Math.min(last - 1, Math.floor(u)) : 0;
+        const a = colours[i], b = colours[i + 1] || a, f = u - i;
+        const n = dither > 0 ? dither * (blue2(R, x, y, name) - 0.5) : 0;
+        for (let c = 0; c < 3; c++) {
+          data[p * 3 + c] = Math.min(255, Math.max(0, Math.round(255 * toSRGB(a[c] + (b[c] - a[c]) * f) + n)));
+        }
+      }
+    }
+    return { w, h, channels: 3, data };
+  }
+  const STEPS = 1024, table = new Uint8Array((STEPS + 1) * 3);
   for (let k = 0; k <= STEPS; k++) {
     const u = k / STEPS * (colours.length - 1), i = Math.min(colours.length - 2, Math.floor(u)), a = colours[Math.max(0, i)], b = colours[i + 1] || a;
     for (let c = 0; c < 3; c++) table[k * 3 + c] = byte(a[c] + (b[c] - a[c]) * (u - i));
@@ -350,11 +578,25 @@ function toImage(m, stops) {
   return { w: m.w, h: m.h, channels: 3, data };
 }
 
-/** The RGB image `img` with `colour` laid over it by `mask`: 0 leaves a pixel, 1 replaces it, mixed in linear light. A new image. */
-function over(img, colour, mask) {
+/** The RGB image `img` with `colour` laid over it by `mask`: 0 leaves a pixel, 1 replaces it, mixed in linear light. Pass `{ R, dither, name }` to blue-noise dither the mix. */
+function over(img, colour, mask, opt) {
   mapOf(mask, 'over');
   if (!(img && img.data instanceof Uint8Array && img.channels === 3 && img.w === mask.w && img.h === mask.h)) throw new TypeError('over: takes an RGB image from toImage and a mask of its size');
   const tint = rgb(colour).slice(0, 3).map(toLinear), data = new Uint8Array(img.data.length);
+  if (opt !== undefined) {
+    const { R, dither, name } = ditherOpt(opt, 'over');
+    for (let y = 0, p = 0; y < img.h; y++) {
+      for (let x = 0; x < img.w; x++, p++) {
+        const k = Math.min(1, Math.max(0, mask.data[p]));
+        const n = k > 0 && dither > 0 ? dither * (blue2(R, x, y, name) - 0.5) : 0;
+        for (let c = 0; c < 3; c++) {
+          const v = LINEAR[img.data[p * 3 + c]];
+          data[p * 3 + c] = k === 0 ? img.data[p * 3 + c] : Math.min(255, Math.max(0, Math.round(255 * toSRGB(v + (tint[c] - v) * k) + n)));
+        }
+      }
+    }
+    return { w: img.w, h: img.h, channels: 3, data };
+  }
   for (let p = 0; p < mask.data.length; p++) {
     const k = Math.min(1, Math.max(0, mask.data[p]));
     for (let c = 0; c < 3; c++) { const v = LINEAR[img.data[p * 3 + c]]; data[p * 3 + c] = k === 0 ? img.data[p * 3 + c] : byte(v + (tint[c] - v) * k); }
@@ -362,4 +604,4 @@ function over(img, colour, mask) {
   return { w: img.w, h: img.h, channels: 3, data };
 }
 
-module.exports = { fill, noise, cells, warp, levels, steps, blur, slopeBlur, combine, shade, relief, toImage, over };
+module.exports = { fill, noise, cells, warp, levels, steps, blur, slopeBlur, combine, shade, relief, distance, summedArea, coc, variableBlur, toImage, over };

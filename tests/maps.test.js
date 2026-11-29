@@ -3,8 +3,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { fill, noise, cells, warp, levels, steps, blur, slopeBlur, combine, shade, relief, toImage, over } = require('../core/maps.js');
+const { fill, noise, cells, warp, levels, steps, blur, slopeBlur, combine, shade, relief, distance, summedArea, coc, variableBlur, toImage, over } = require('../core/maps.js');
 const { rng } = require('../core/rand.js');
+const { toLinear, toSRGB } = require('../core/colour.js');
 
 const near = (a, b, eps = 1e-5) => assert.ok(Math.abs(a - b) <= eps, `${a} is not within ${eps} of ${b}`);
 const range = (m) => [Math.min(...m.data), Math.max(...m.data)];
@@ -185,4 +186,92 @@ test('toImage reads a map through colour stops in linear light, and over lays a 
   assert.deepEqual([...img.data.slice(3, 6)], [188, 188, 188], 'the image given is not changed');
   assert.throws(() => toImage(fill(2, 2), []), /toImage: stops must be a list of one colour or more/);
   assert.throws(() => over(img, '#fff', fill(2, 2)), /over: takes an RGB image from toImage and a mask of its size/);
+});
+
+test('distance computes exact linear-time 2D Euclidean and signed distances, including empty and full masks', () => {
+  const R = rng(9), w = 48, h = 36;
+  const mask = fill(w, h, (x, y) => (R('m', 's', y * w + x) < 0.04 ? 1 : 0));
+  const got = distance(mask);
+  const pts = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (mask.data[y * w + x] >= 0.5) pts.push([x, y]);
+  let wrong = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let want = Infinity;
+      for (const [px, py] of pts) want = Math.min(want, Math.hypot(x - px, y - py));
+      if (Math.abs(got.data[y * w + x] - want) > 1e-5) wrong++;
+    }
+  }
+  assert.equal(wrong, 0, `${wrong} cells disagreed with exact Euclidean distance`);
+  assert.ok(distance(fill(4, 3, 0)).data.every((v) => v === Infinity), 'an empty mask has infinite distance');
+  assert.ok(distance(fill(4, 3, 1)).data.every((v) => v === 0), 'a full mask has zero distance');
+  assert.ok(distance(fill(4, 3, 1), { signed: true }).data.every((v) => v === -Infinity), 'a full signed mask has -Infinity');
+  const half = distance(fill(20, 6, (x) => (x >= 10 ? 0.8 : 0.2)), { threshold: 0.5, signed: true });
+  assert.deepEqual([8, 9, 10, 11].map((x) => half.data[3 * 20 + x]), [1.5, 0.5, -0.5, -1.5], 'unit slope across cell edge');
+  assert.throws(() => distance(mask, { threshold: NaN }), /distance: threshold must be a finite number/);
+  assert.throws(() => distance(mask, { signed: 1 }), /distance: signed must be true or false/);
+});
+
+test('summedArea, coc and variableBlur integrate in Float64 without cancellation and blur smoothly by radius', () => {
+  const big = fill(1024, 1024, (x, y) => 1000 + 0.25 * ((x + y) & 1));
+  const sat = summedArea(big);
+  let bad = 0;
+  for (let y = 1000; y < 1016; y++) {
+    for (let x = 1000; x < 1016; x++) {
+      let exact = 0;
+      for (let yy = y - 1; yy <= y + 1; yy++) for (let xx = x - 1; xx <= x + 1; xx++) exact += big.data[yy * 1024 + xx];
+      if (Math.abs(sat.mean(x, y, 1) - exact / 9) > 1e-9) bad++;
+    }
+  }
+  assert.equal(bad, 0, `${bad} corner windows suffered cancellation`);
+  near(sat.sum(10, 10, 12, 12), 4000.5, 1e-9);
+  near(sat.sum(0.5, 0, 1.5, 1), 0.5 * big.data[0] + 0.5 * big.data[1], 1e-9);
+  assert.equal(sat.sum(5, 5, 5, 9), 0);
+  assert.throws(() => summedArea(fill(2, 2, () => NaN)), /summedArea: cell \(0, 0\) must be finite/);
+  assert.throws(() => sat.mean(1, 1, -0.5), /summedArea\.mean/);
+
+  const z = fill(5, 1, (x) => x + 1);
+  const c = coc(z, { focus: 2, aperture: 10, max: 6 });
+  assert.equal(c.data[1], 0, 'zero on focal plane');
+  near(c.data[3], 5, 1e-6);
+  assert.equal(c.data[0], 6, 'capped by max');
+  assert.throws(() => coc(fill(2, 2, 0)), /coc: depth must be positive/);
+  assert.throws(() => coc(z, { focus: 0 }), /coc: focus must be a positive/);
+
+  assert.deepEqual(variableBlur(fill(12, 12, 0.65), 3, { passes: 2 }), fill(12, 12, 0.65), 'flat stays flat to corners');
+  const dot = fill(41, 41, (x, y) => (x === 20 && y === 20 ? 1 : 0));
+  assert.equal(variableBlur(dot, 0).data[20 * 41 + 20], 1, 'radius 0 keeps impulses sharp');
+  const peaks = [0, 0.4, 0.9, 1.6].map((r) => variableBlur(dot, () => r).data[20 * 41 + 20]);
+  assert.ok(peaks.every((v, i) => i === 0 || v < peaks[i - 1]), `continuous radius softens smoothly: ${peaks}`);
+  const depthBlur = variableBlur(dot, coc(fill(41, 41, (x) => 1 + x / 10), { focus: 3, aperture: 6 }), { passes: 2 });
+  assert.equal(depthBlur.data[20 * 41 + 20], 1, 'focal column stays sharp while off-focus columns soften');
+  assert.throws(() => variableBlur(dot, -1), /variableBlur: radius must be a finite number/);
+  assert.throws(() => variableBlur(dot, 1, { passes: 5 }), /variableBlur: passes must be a whole number from 1 to 4/);
+});
+
+test('toImage and over with blue-noise dither dissolve 8-bit ramp banding while keeping black, white and untouched pixels exact', () => {
+  const R = rng(11), w = 256, h = 64, stops = ['#141820', '#242b38'];
+  const ramp = fill(w, h, (x) => x / (w - 1));
+  const plain = toImage(ramp, stops), dithered = toImage(ramp, stops, { R, dither: 1 });
+  // Row-averaged profiles: blue-noise dithering tracks the continuous ramp far closer than 8-bit steps.
+  const c0 = toLinear(0x20 / 255), c1 = toLinear(0x38 / 255);
+  let errPlain = 0, errDither = 0;
+  for (let x = 0; x < w; x++) {
+    const ideal = 255 * toSRGB(c0 + (c1 - c0) * (x / (w - 1)));
+    let sp = 0, sd = 0;
+    for (let y = 0; y < h; y++) { sp += plain.data[(y * w + x) * 3 + 2]; sd += dithered.data[(y * w + x) * 3 + 2]; }
+    errPlain += (sp / h - ideal) ** 2;
+    errDither += (sd / h - ideal) ** 2;
+  }
+  assert.ok(Math.sqrt(errDither / w) * 4 < Math.sqrt(errPlain / w), 'row-mean ramp error drops over 4x');
+  const ends = toImage(fill(2, 4, (x) => x), ['#000000', '#ffffff'], { R, dither: 1 });
+  for (let y = 0; y < 4; y++) {
+    assert.deepEqual([...ends.data.slice(y * 6, y * 6 + 3)], [0, 0, 0], 'pure black stays 0');
+    assert.deepEqual([...ends.data.slice(y * 6 + 3, y * 6 + 6)], [255, 255, 255], 'pure white stays 255');
+  }
+  const laid = over(plain, '#304050', fill(w, h, (x) => (x === 0 ? 0 : x === w - 1 ? 1 : 0.35)), { R, dither: 1 });
+  assert.deepEqual([...laid.data.slice(0, 3)], [...plain.data.slice(0, 3)], 'mask 0 leaves pixels exact');
+  assert.deepEqual([...laid.data.slice((w - 1) * 3, w * 3)], [0x30, 0x40, 0x50], 'mask 1 lands exact tint');
+  assert.throws(() => toImage(ramp, stops, { dither: 1 }), /toImage: dither requires an addressed source R/);
+  assert.throws(() => over(plain, '#ffffff', ramp, { R, dither: 2 }), /over: dither must be a number in \[0, 1\]/);
 });

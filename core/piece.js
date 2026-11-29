@@ -235,7 +235,7 @@ const FIELDS = {
     default: () => null,
     check: finish.check,
     doc: 'null, or a film finish drawFrame applies to every raster frame: '
-       + '{ grain, grainSize, weave, flicker, vignette, grade, bloom, halation, linear }, each off unless declared; '
+       + '{ grain, grainSize, weave, flicker, vignette, grade, bloom, halation, linear, dither }, each off unless declared; '
        + 'grade takes { black, white, tone, toning, red, green, blue, shadows, highlights }. '
        + 'Pure in (seed, frame), so replay reproduces it. Films only: a still '
        + 'keeps its texture on its marks, and an SVG has no pixels to finish.',

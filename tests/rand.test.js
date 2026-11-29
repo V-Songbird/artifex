@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { rng, noise2, gradient2, periodic2, fbm, turbulence, worley2 } = require('../core/rand.js');
+const { rng, noise2, gradient2, periodic2, fbm, turbulence, worley2, blueTile, blue2 } = require('../core/rand.js');
 
 function grab(fn) {
   try { fn(); } catch (e) { return e; }
@@ -489,4 +489,81 @@ test('worley2 is a pure function of its arguments, and named fields are independ
   const r = corr(2000, (i) => worley2(R, i * 0.53, i * 0.29, 'flow').f1,
     (i) => worley2(R, i * 0.53, i * 0.29, 'grain').f1);
   assert.ok(Math.abs(r) < 0.1, `two named fields correlate at r = ${r.toFixed(4)}`);
+});
+
+test('blueTile is a 64x64 Void-and-Cluster permutation in (0, 1) with suppressed low frequencies and toroidal wrap', () => {
+  const R = rng(7);
+  const tile = blueTile(R, 'dither');
+  assert.ok(tile instanceof Float32Array && tile.length === 4096);
+  const ranks = new Set();
+  let sum = 0;
+  for (let i = 0; i < 4096; i++) {
+    assert.ok(tile[i] > 0 && tile[i] < 1, `out of (0, 1): ${tile[i]}`);
+    ranks.add(Math.round(tile[i] * 4096 - 0.5));
+    sum += tile[i];
+  }
+  assert.equal(ranks.size, 4096, 'every rank 0..4095 appears once');
+  assert.ok(Math.abs(sum / 4096 - 0.5) < 1e-6, `mean ${sum / 4096}`);
+
+  // Returned tile is a copy, so mutating it never spoils the cached tile.
+  const first0 = tile[0];
+  tile[0] = 99;
+  assert.equal(blueTile(R, 'dither')[0], first0);
+
+  const again = blueTile(rng(7), 'dither');
+  assert.equal(again.findIndex((v, i) => v !== blueTile(R, 'dither')[i]), -1, 'deterministic for (seed, name)');
+  const otherSeed = blueTile(rng(8), 'dither');
+  assert.notEqual(otherSeed.findIndex((v, i) => v !== again[i]), -1);
+  const otherName = blueTile(R, 'other');
+  assert.ok(Math.abs(corr(4096, (i) => again[i], (i) => otherName[i])) < 0.08, 'named tiles are independent');
+
+  // Neighbours are anti-correlated both inside the tile and across the 63 -> 0 seam.
+  const horiz = corr(4096, (i) => again[i], (i) => again[(i & ~63) | ((i + 1) & 63)]);
+  const seamX = corr(64, (y) => again[y * 64 + 63], (y) => again[y * 64]);
+  const seamY = corr(64, (x) => again[63 * 64 + x], (x) => again[x]);
+  assert.ok(horiz < -0.15, `horizontal neighbour corr ${horiz.toFixed(4)}`);
+  assert.ok(seamX < -0.1 && seamY < -0.1, `toroidal seam corr x=${seamX.toFixed(4)}, y=${seamY.toFixed(4)}`);
+
+  // Low-frequency radial 2D DFT energy is suppressed far below high-frequency energy.
+  const tmpRe = new Float64Array(4096), tmpIm = new Float64Array(4096);
+  for (let y = 0; y < 64; y++) {
+    for (let u = 0; u < 64; u++) {
+      let sr = 0, si = 0;
+      for (let x = 0; x < 64; x++) {
+        const a = -2 * Math.PI * u * x / 64, v = again[y * 64 + x] - 0.5;
+        sr += v * Math.cos(a); si += v * Math.sin(a);
+      }
+      tmpRe[y * 64 + u] = sr; tmpIm[y * 64 + u] = si;
+    }
+  }
+  let low = 0, lowN = 0, high = 0, highN = 0;
+  for (let u = 0; u < 64; u++) {
+    for (let v = 0; v < 64; v++) {
+      const fu = u <= 32 ? u : u - 64, fv = v <= 32 ? v : v - 64, f = Math.hypot(fu, fv);
+      if (f === 0 || (f > 6 && f < 16)) continue;
+      let sr = 0, si = 0;
+      for (let y = 0; y < 64; y++) {
+        const a = -2 * Math.PI * v * y / 64, c = Math.cos(a), s = Math.sin(a);
+        sr += tmpRe[y * 64 + u] * c - tmpIm[y * 64 + u] * s;
+        si += tmpRe[y * 64 + u] * s + tmpIm[y * 64 + u] * c;
+      }
+      const p = sr * sr + si * si;
+      if (f <= 6) { low += p; lowN++; } else { high += p; highN++; }
+    }
+  }
+  const ratio = (low / lowN) / (high / highN);
+  assert.ok(ratio < 0.05, `low/high DFT power ratio ${ratio.toFixed(5)} exceeded 0.05`);
+});
+
+test('blue2 samples blueTile toroidally across negative and fractional coordinates and refuses bad inputs', () => {
+  const R = rng(12);
+  const tile = blueTile(R);
+  for (const [x, y] of [[0, 0], [63.9, 12.2], [-1, -1], [-65.3, 130.7], [511, -256]]) {
+    const ix = ((Math.floor(x) % 64) + 64) % 64, iy = ((Math.floor(y) % 64) + 64) % 64;
+    assert.equal(blue2(R, x, y), tile[iy * 64 + ix], `at (${x}, ${y})`);
+  }
+  assert.match(grab(() => blueTile(null)).message, /blueTile: takes an addressed source R/);
+  assert.match(grab(() => blueTile(R, 3)).message, /blueTile: name must be a string/);
+  assert.match(grab(() => blue2(R, NaN, 0)).message, /blue2: x and y must be finite numbers/);
+  assert.match(grab(() => blue2(R, 0, Infinity)).message, /blue2: x and y must be finite numbers/);
 });
