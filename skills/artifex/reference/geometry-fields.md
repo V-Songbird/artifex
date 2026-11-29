@@ -287,6 +287,10 @@ beside `pts`, and you add whatever end a nib, brush or cut edge needs.
   left out for what is hidden. A rounded form is built from `ellipsoid`
   parts instead: `hullOutline` gives the exact outline of one, or of the
   smooth hull round several, as a ring that `union` merges with the rest.
+  Blended, hollowed or self-occluding curved forms use `sdfSphere`, `sdfBox`,
+  `sdfCapsule`, `sdfTorus`, `sdfPlace` and `sdfSmooth`, rendered via
+  interval-pruned `marchSdf` or drawn as smooth 2D silhouettes, suggestive
+  contours and curvature hatching with `sdfOutlines`.
   To tone or shadow the same solids, `bvh` casts rays at them: the face a
   ray meets, whether a light reaches a point, how open the sky is above it.
   See [solids drawn as lines](../../../docs/apis/solids.md).

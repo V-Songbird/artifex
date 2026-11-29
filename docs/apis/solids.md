@@ -1,7 +1,7 @@
 ---
 type: api_spec
-summary: "Defines core/solid.js: solids modelled once, a camera, the outline, crease and boundary lines a drawing shows with hidden parts cut away, and the exact outline of ellipsoids and their convex hulls, and rays cast at the solids for shadows and occlusion; read when a piece must draw an object from a chosen angle."
-related_files: ["core/solid.js", "core/mesh.js", "core/geom.js", "core/clip.js", "core/delaunator.js", "tests/solid.test.js", "skills/artifex/reference/geometry-fields.md"]
+summary: "Defines core/solid.js: solids modelled once, a camera, the outline, crease and boundary lines a drawing shows with hidden parts cut away, the exact outline of ellipsoids and their convex hulls, rays cast at solids for shadows and occlusion, and signed distance solids with hierarchical interval pruning and smooth 2D contours, suggestive contours and curvature hatching; read when a piece must draw an object from a chosen angle."
+related_files: ["core/solid.js", "core/mesh.js", "core/geom.js", "core/field.js", "core/clip.js", "core/delaunator.js", "tests/solid.test.js", "skills/artifex/reference/geometry-fields.md"]
 ---
 
 # Solids drawn as lines
@@ -98,4 +98,28 @@ const tone = (p, i) => 0.3 + 0.7 * rays.softShadow(p, [0, 0, 1], sun, R, i) * ra
 
 Limits: everything here is a test of whole rays against flat faces; nothing is lit, coloured or drawn. The tones come from samples, so they are noisy at a few samples and smooth only at many: average neighbouring points or take more samples for a still.
 
-Run `node --test tests/solid.test.js` for the camera, the edge kinds, hiding, the smooth outlines against analytic circles and ellipses and against sampled surfaces, rays against a test of every face, open sky against an open floor, a wall and a closed box, and the refusals. The tests do not establish that a drawing reads well.
+## Signed distance solids
+
+Curved forms that blend, hollow out or occlude each other are modelled as signed distance functions (SDFs): `(x, y, z) => d`, where `d < 0` is inside, `d = 0` is the surface and `d > 0` is outside. Every built-in SDF helper returns a callable function carrying `.interval(x0, x1, y0, y1, z0, z1)` and `.prune(...)` for hierarchical bounds pruning; plain custom `(x, y, z) => d` functions also work with Lipschitz bounds (`opt.lipschitz`, default `1`).
+
+| Function | Returns |
+| --- | --- |
+| `sdfSphere(r, at)` | A sphere SDF of radius `r` centred at `at` (default the origin). |
+| `sdfBox(size, at, opt)` | A box SDF of `size` `[w, d, h]` with low corner `at` (default the origin) and optional edge radius `opt.round` (default `0`). |
+| `sdfCapsule(a, b, r0, r1)` | A capsule or tapered round-cone SDF from `[x, y, z]` point `a` to `b` with end radii `r0` and `r1` (default `r0`). Accepts posed `core/armature.js` segment endpoints and radii directly. |
+| `sdfTorus(major, minor, at)` | A torus SDF in the xy plane centred at `at` (default the origin), with ring radius `major` and tube radius `minor`. |
+| `sdfPlace(field, opt)` | `field` turned by `opt.turn` radians about z through `opt.about`, uniformly scaled by `opt.scale` (default `1`), and moved by `opt.move`, preserving signed distance and interval bounds. |
+| `sdfSmooth(parts, opt)` | Combines `parts` with hard (`k = 0`) or polynomial C1 smooth (`k > 0`) boolean `op`: `'union'` (default), `'intersect'`, or `'subtract'` (first minus rest). `opt` may be a number `k` or `{ k, op, lipschitz }`. Prunes inactive branches over any 3D box. |
+| `marchSdf(field, cam, opt)` | Sphere-traces `field` from `cam` over `opt.w` × `opt.h` (default `cam`'s frame size) between `opt.near` (`1e-3`) and `opt.far` (`100`), with hit tolerance `opt.eps` (`1e-3`), `opt.maxSteps` (`96`), `opt.lipschitz` (`1`), coarse tile size `opt.tile` (`32`), and `opt.prune` (default `true`, hierarchical frustum-tile and depth-interval pruning). Returns `{ w, h, hit, depth, normal, stats }`. |
+| `sdfOutlines(field, cam, opt)` | Extracts smooth-SDF 2D paths `{ kind, points, depth, hidden: false }` from `cam` at grid spacing `opt.step` (default `2`): occluded silhouettes refined by ray-grazing bisection (`'silhouette'`), DeCarlo suggestive contours (`'suggestive'`, enabled by default; `false` disables or pass a non-negative derivative threshold, default `0.08`), and optional principal-curvature hatching (`'hatch'`, when `opt.hatch` is `true` or `{ spacing, light, maxTone, crossTone, direction, minLength }`). |
+
+```js
+const { sdfSphere, sdfTorus, sdfSmooth, camera, sdfOutlines } = require('artifex/core/solid.js');
+const form = sdfSmooth([sdfTorus(1.8, 0.55, [0, 0, 1]), sdfSphere(0.9, [0, 0, 1.3])], 0.3);
+const cam = camera({ eye: [6, -8, 4.5], target: [0, 0, 1], frame: [0, 0, 1200, 800] });
+const paths = sdfOutlines(form, cam, { step: 3, hatch: { spacing: 10, light: [-0.4, -0.6, 0.7] } });
+```
+
+Limits: `marchSdf` and `sdfOutlines` assume a valid `lipschitz`-bounded SDF (exact SDFs have `lipschitz = 1`). Sharp creases smaller than `step` or features narrower than the sampling grid can be missed until `step` is reduced.
+
+Run `node --test tests/solid.test.js` for the camera, the edge kinds, hiding, the smooth outlines against analytic circles and ellipses and against sampled surfaces, rays against a test of every face, open sky against an open floor, a wall and a closed box, SDF interval pruning, smooth-SDF silhouettes, suggestive contours, curvature hatching, and the refusals. The tests do not establish that a drawing reads well.

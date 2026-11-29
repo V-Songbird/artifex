@@ -212,11 +212,9 @@ require('artifex/core/diagram.js') // radar, timeline, layered, sankey (diagrams
   // out as geometry for the piece to draw)
 require('artifex/core/deform.js')  // shapeMesh, deformer, riders, squashStretch (a filled outline
   // bent by a few pins; marks that ride it)
-require('artifex/core/solid.js')   // box, prism, cylinder, loft, place, camera,
-  // outlines (model once, draw its lines from
-  // any angle, hidden parts cut away),
-  // ellipsoid, hullOutline (the exact outline
-  // of rounded parts and the hull of several), bvh
+require('artifex/core/solid.js')   // box, prism, cylinder, loft, place, camera, outlines,
+  // ellipsoid, hullOutline, bvh, sdfSphere, sdfBox, sdfCapsule, sdfTorus,
+  // sdfPlace, sdfSmooth, marchSdf, sdfOutlines (3D meshes, rays, smooth SDFs & contours)
 require('artifex/core/maps.js')    // fill, noise, cells, warp, levels, steps, blur,
   // slopeBlur, combine, shade, relief, distance, summedArea, coc, variableBlur,
   // toImage, over (height, light and colour maps)
