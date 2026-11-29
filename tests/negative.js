@@ -2052,7 +2052,7 @@ const MUTATIONS = [
   {
     why: 'the export stops reading its frames for flashes, so a film that flashes reports none',
     file: 'core/film.js',
-    from: '        flashes.read(canvas);\n',
+    from: '          flashes.read(canvas);\n',
     to: '',
     expect: 'the film report counts the flashes in the frames it encodes',
   },
@@ -2640,8 +2640,8 @@ const MUTATIONS = [
   {
     why: 'frames are stamped by the wall clock instead of their place on the frame grid',
     file: 'core/film.js',
-    from: '        const frame = frameAt(shift + stamp(i));',
-    to: '        const frame = frameAt(shift + Math.round(now() * 1000));',
+    from: '        const frame = frameAt(shift + stamp(i), item);',
+    to: '        const frame = frameAt(shift + Math.round(now() * 1000), item);',
     expect: 'every drawn frame is encoded once, at its own timestamp, however slowly it draws',
   },
   {

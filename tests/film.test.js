@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
 const { validate, solve, VERSION } = require('../core/piece.js');
 const { playheads, drawFrame } = require('../core/render.js');
 const {
-  exportFilm, filmConfig, filmScale, muxMp4, readMp4, filmCheck, avcCodecs, aacConfig, rgbaToNV12, dither, kWeighting, measureLoudness, normalizeLoudness,
+  exportFilm, shareState, workerMain, filmConfig, filmScale, muxMp4, readMp4, filmCheck, avcCodecs, aacConfig, rgbaToNV12, dither, kWeighting, measureLoudness, normalizeLoudness,
   soundMarks,
 } = require('../core/film.js');
 const { filmSaved } = require('../core/export.js');
@@ -2421,4 +2421,357 @@ test('exportFilm honours piece.finish.shutter by default and records custom shut
   assert.equal(report.frames, 3);
   assert.equal(draws, 3 * 4, 'each exported MP4 frame evaluates draw() across all S=4 shutter samples');
   assert.deepEqual(readMp4(bytes).manifest.film.shutter, { samples: 4, angle: 270 });
+});
+
+test('shareState packs typed arrays and DataViews into one 8-byte-aligned SharedArrayBuffer and rejects non-cloneable state', () => {
+  const buf1 = new ArrayBuffer(12);
+  const f32 = new Float32Array(buf1, 4, 2);
+  f32[0] = 1.5;
+  f32[1] = -3.25;
+  const u8 = new Uint8Array([9, 8, 7]);
+  const dvBuf = new ArrayBuffer(8);
+  const dv = new DataView(dvBuf);
+  dv.setFloat64(0, Math.PI, true);
+  const sharedArr = [u8, f32];
+  const state = {
+    seed: 7,
+    params: { amp: 0.5 },
+    a: f32,
+    b: sharedArr,
+    again: sharedArr,
+    view: dv,
+    map: new Map([['k', u8]]),
+    set: new Set([f32]),
+  };
+  const shared = shareState(state, SharedArrayBuffer);
+  assert.ok(shared && shared !== state, 'rebuilt wrapper returned');
+  assert.ok(shared.a.buffer instanceof SharedArrayBuffer, 'Float32Array backed by SharedArrayBuffer');
+  assert.equal(shared.a.buffer, shared.b[0].buffer, 'all typed arrays share one SharedArrayBuffer');
+  assert.equal(shared.a.buffer, shared.view.buffer, 'DataView shares the same SharedArrayBuffer');
+  assert.equal(shared.a.byteOffset % 4, 0, 'Float32Array offset aligned');
+  assert.equal(shared.view.byteOffset % 8, 0, '8-byte alignment between packed buffers');
+  assert.equal(shared.a[0], 1.5);
+  assert.equal(shared.a[1], -3.25);
+  assert.equal(shared.view.getFloat64(0, true), Math.PI);
+  assert.equal(shared.b, shared.again, 'DAG references preserved');
+  assert.ok(!(state.a.buffer instanceof SharedArrayBuffer), 'caller state left untouched');
+  // Without SharedArrayBuffer, structured-cloneable state returns as-is.
+  assert.equal(shareState(state, undefined), state);
+  // Non-cloneable state (functions, symbols, DOM/class instances) returns null so export falls back cleanly.
+  assert.equal(shareState({ step() {} }, SharedArrayBuffer), null);
+  assert.equal(shareState({ [Symbol('s')]: 1 }, SharedArrayBuffer), null);
+  class Custom {}
+  assert.equal(shareState({ node: new Custom() }, SharedArrayBuffer), null);
+});
+
+test('worker pool proof (prediction first): out-of-order OffscreenCanvas workers produce bit-identical MP4 bytes and ordered frames on CPU and encoder routes', async () => {
+  // PREDICTION (written before execution):
+  // Given 4 workers whose batch completions are deliberately delayed in reverse worker order
+  // ((3 - workerId) * 4 ms) so later frame batches finish ahead of earlier ones:
+  //   1. Every frame 0..N-1 reaches VideoEncoder in strict chronological order with identical
+  //      timestamps, keyframe flags, onProgress sequence and flash count as workers: 1 control.
+  //   2. The muxed MP4 byte stream is bit-for-bit identical to single-thread workers: 1 control
+  //      on both the CPU NV12 route and the encoder WebGL2 copy + ImageBitmap route, as well as
+  //      when drawing a responsive piece at another declared box.
+  //   3. Every transferred ImageBitmap, worker and object URL is closed/terminated/revoked.
+  // REFUTATION CRITERION:
+  // Refuted if any byte of `bytes` differs from `workers: 1` control, any frame timestamp or
+  // progress step arrives out of order, or any bitmap/worker/URL remains open after exportFilm.
+  const { resolveObjectURL } = require('node:buffer');
+  const vm = require('node:vm');
+  const { bundle } = require('../tools/build-page.js');
+  const { atBox } = require('../core/piece.js');
+  const bundleCode = bundle();
+
+  function makeWorkerHarness(workerDelays = [12, 8, 4, 0]) {
+    const stats = { created: 0, terminated: 0, urlsCreated: 0, urlsRevoked: 0, bitmaps: [], workerFrames: [] };
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    const urlwrap = {
+      createObjectURL(blob) { stats.urlsCreated++; return origCreate.call(URL, blob); },
+      revokeObjectURL(u) { stats.urlsRevoked++; return origRevoke.call(URL, u); },
+    };
+    class OffscreenStandIn {
+      constructor(w, h) {
+        this.width = w;
+        this.height = h;
+        fakeCanvas(this, nullSurface);
+      }
+    }
+    const makeBitmap = async (src) => {
+      const bmp = {
+        width: src.width,
+        height: src.height,
+        pixels: new Uint8ClampedArray(src.pixels),
+        closed: false,
+        close() { this.closed = true; },
+      };
+      stats.bitmaps.push(bmp);
+      return bmp;
+    };
+    class FakePoolWorker {
+      constructor(url) {
+        const id = stats.created++;
+        const delayMs = workerDelays[id % workerDelays.length];
+        this._dead = false;
+        this.onmessage = null;
+        this.onerror = null;
+        const blob = resolveObjectURL(url);
+        if (!blob) throw new Error('missing blob URL');
+        this._ready = blob.text().then((code) => {
+          const scope = {
+            OffscreenCanvas: OffscreenStandIn,
+            createImageBitmap: makeBitmap,
+            onmessage: null,
+            postMessage: (data) => {
+              if (this._dead) return;
+              const wait = data && data.kind === 'batchDone' ? delayMs : 0;
+              setTimeout(() => {
+                if (!this._dead && this.onmessage) this.onmessage({ data });
+              }, wait);
+            },
+          };
+          scope.self = scope;
+          vm.runInNewContext(code, scope);
+          this._scope = scope;
+        });
+      }
+
+      postMessage(msg) {
+        if (msg && msg.kind === 'batch') stats.workerFrames.push([msg.start, msg.count]);
+        this._ready.then(() => {
+          if (this._dead) return;
+          this._scope.onmessage({ data: structuredClone(msg) });
+        }).catch((err) => {
+          if (!this._dead && this.onerror) this.onerror({ message: err.message, preventDefault() {} });
+        });
+      }
+
+      terminate() {
+        this._dead = true;
+        stats.terminated++;
+      }
+    }
+    return { stats, urlwrap, OffscreenStandIn, makeBitmap, FakePoolWorker };
+  }
+
+  // Test 1: readout (48 frames with flashes/marks) on both CPU route and encoder WebGL2 route.
+  const readout = validate(require('../examples/readout.js'));
+  const readoutSolved = solve(readout, 5);
+  for (const routeOpts of [{}, { webgl: true, decode: true }]) {
+    const ctrlEnv = env(routeOpts);
+    const ctrlProgress = [];
+    const control = await exportFilm(readout, readoutSolved, ctrlEnv.env, {
+      scale: 0.25,
+      workers: 1,
+      bundle: bundleCode,
+      onProgress: (d, tot, r) => ctrlProgress.push([d, tot, r]),
+    });
+    assert.equal(control.report.workers, 1);
+
+    const h = makeWorkerHarness([12, 8, 4, 0]);
+    const parEnv = env(routeOpts);
+    Object.assign(parEnv.env, {
+      Worker: h.FakePoolWorker,
+      OffscreenCanvas: h.OffscreenStandIn,
+      createImageBitmap: h.makeBitmap,
+      SharedArrayBuffer,
+      URL: h.urlwrap,
+      Blob,
+      hardwareConcurrency: 4,
+    });
+    const parProgress = [];
+    const parallel = await exportFilm(readout, readoutSolved, parEnv.env, {
+      scale: 0.25,
+      workers: 4,
+      bundle: bundleCode,
+      onProgress: (d, tot, r) => parProgress.push([d, tot, r]),
+    });
+    assert.equal(parallel.report.workers, 4, `route ${parallel.report.conversion} used 4 workers`);
+    assert.equal(parallel.report.conversion, control.report.conversion);
+    assert.equal(h.stats.created, 4);
+    assert.equal(h.stats.terminated, 4, 'every worker terminated');
+    assert.equal(h.stats.urlsCreated, h.stats.urlsRevoked, 'every Blob URL revoked');
+    assert.ok(h.stats.bitmaps.every((b) => b.closed), 'every ImageBitmap closed');
+    assert.deepEqual(parProgress, ctrlProgress, 'onProgress fired in strict 1..N order');
+    assert.deepEqual(
+      parEnv.codecs.log.frames.map((f) => [f.timestamp, f.keyFrame]),
+      ctrlEnv.codecs.log.frames.map((f) => [f.timestamp, f.keyFrame]),
+      'VideoEncoder received frames in exact chronological timestamp and keyframe order',
+    );
+    assert.deepEqual(parallel.report.flashes, control.report.flashes, 'flash counts match single-thread control');
+    assert.equal(parallel.bytes.length, control.bytes.length, 'MP4 byte length matches');
+    assert.equal(parallel.bytes.findIndex((b, i) => b !== control.bytes[i]), -1, `first differing MP4 byte on ${parallel.report.conversion} route`);
+  }
+
+  // Test 2: responsive box piece (`atBox` at 80x40 vs declared 64x48) matches single-thread control bit-for-bit.
+  const boxRaw = {
+    name: 'readout',
+    size: { w: 64, h: 48 },
+    boxes: { w: [40, 120], h: [40, 120] },
+    time: { duration: 0.5, hz: 12, loop: false },
+    draw(g, s, t) {
+      g.fillStyle = '#112233';
+      g.fillRect(0, 0, s.box.w, s.box.h);
+      g.fillStyle = '#eeaa44';
+      g.fillRect(Math.round(t * (s.box.w - 12)), 8, 12, s.box.h - 16);
+    },
+  };
+  const boxed = atBox(validate(boxRaw), { w: 80, h: 40 });
+  const boxedSolved = solve(boxed, 2);
+  const customBundle = bundleCode + `\n__def("examples/index.js", function (module) { module.exports = { readout: {
+    name: 'readout',
+    size: { w: 64, h: 48 },
+    boxes: { w: [40, 120], h: [40, 120] },
+    time: { duration: 0.5, hz: 12, loop: false },
+    draw(g, s, t) {
+      g.fillStyle = '#112233';
+      g.fillRect(0, 0, s.box.w, s.box.h);
+      g.fillStyle = '#eeaa44';
+      g.fillRect(Math.round(t * (s.box.w - 12)), 8, 12, s.box.h - 16);
+    },
+  } }; });\n`;
+  const refitCtrl = await exportFilm(boxed, boxedSolved, env().env, { scale: 1, workers: 1, bundle: customBundle });
+  const hBox = makeWorkerHarness([9, 3, 6, 0]);
+  const refitParEnv = env();
+  Object.assign(refitParEnv.env, {
+    Worker: hBox.FakePoolWorker,
+    OffscreenCanvas: hBox.OffscreenStandIn,
+    createImageBitmap: hBox.makeBitmap,
+    SharedArrayBuffer,
+    URL: hBox.urlwrap,
+    Blob,
+  });
+  const refitPar = await exportFilm(boxed, boxedSolved, refitParEnv.env, { scale: 1, workers: 4, bundle: customBundle });
+  assert.equal(refitPar.report.workers, 4);
+  assert.equal(refitPar.bytes.length, refitCtrl.bytes.length);
+  assert.equal(refitPar.bytes.findIndex((b, i) => b !== refitCtrl.bytes[i]), -1, 'atBox MP4 bytes match control');
+});
+
+test('exportFilm validates workers, falls back cleanly when state or Worker is unavailable, and orders worker errors deterministically', async () => {
+  const { p, solved } = piece();
+  for (const bad of [0, -1, 33, 1.5, '4', NaN]) {
+    await assert.rejects(exportFilm(p, solved, env().env, { workers: bad }), /film: workers must be a whole number from 1 to 32/);
+  }
+
+  // Fallback 1: non-cloneable function in solved.state falls back to single-thread without spawning workers.
+  let spawned = 0;
+  const fnPiece = piece({
+    state: () => ({ helper: () => 1 }),
+    draw(g, s) { g.fillRect(0, 0, 10 * s.helper(), 10); },
+  });
+  const e1 = env().env;
+  Object.assign(e1, {
+    Worker: class { constructor() { spawned++; } },
+    OffscreenCanvas: class {},
+    createImageBitmap: async () => ({ close() {} }),
+  });
+  const r1 = await exportFilm(fnPiece.p, fnPiece.solved, e1, { workers: 4, bundle: '/* unused */' });
+  assert.equal(r1.report.workers, 1);
+  assert.equal(spawned, 0, 'no frame workers spawned when state holds a function');
+
+  // Fallback 2: CSP / Worker constructor refusal cleans up URL and falls back to single-thread.
+  let revoked = 0;
+  const e2 = env().env;
+  Object.assign(e2, {
+    Worker: class { constructor() { throw new Error('SecurityError: blocked by CSP'); } },
+    OffscreenCanvas: class {},
+    createImageBitmap: async () => ({ close() {} }),
+    Blob,
+    URL: { createObjectURL: () => 'blob:csp-test', revokeObjectURL: () => { revoked++; } },
+  });
+  const r2 = await exportFilm(p, solved, e2, { workers: 4, bundle: '/* csp */' });
+  assert.equal(r2.report.workers, 1);
+  assert.equal(revoked, 1, 'blob URL revoked when Worker constructor throws');
+
+  // Deterministic earliest-frame error + guaranteed cleanup when a later worker fails before an earlier one.
+  let stopped = 0, urlsRevoked = 0;
+  const e3 = env().env;
+  let wid = 0;
+  Object.assign(e3, {
+    Blob,
+    URL: { createObjectURL: () => 'blob:err-test', revokeObjectURL: () => { urlsRevoked++; } },
+    OffscreenCanvas: class {},
+    Worker: class {
+      constructor() { this.id = wid++; }
+      postMessage(msg) {
+        if (msg.kind === 'init') { setImmediate(() => this.onmessage({ data: { kind: 'ready' } })); return; }
+        if (msg.kind === 'batch') {
+          // Worker 1 (frame 1) fails immediately; Worker 0 (frame 0) fails 10 ms later.
+          // Ordered consumer must report frame 0's error, never frame 1's!
+          const delay = msg.start === 0 ? 10 : 1;
+          setTimeout(() => {
+            if (this.onmessage) this.onmessage({ data: { kind: 'frameError', frame: msg.start, items: [], message: `boom at frame ${msg.start}` } });
+          }, delay);
+        }
+      }
+      terminate() { stopped++; }
+    },
+  });
+  await assert.rejects(exportFilm(p, solved, e3, { workers: 2, bundle: '/* err */' }), /^Error: boom at frame 0$/);
+  assert.equal(stopped, 2, 'all workers terminated after frame error');
+  assert.equal(urlsRevoked, 1, 'blob URL revoked after frame error');
+
+  // Worker GPU context loss on watched CPU route triggers clean redraw in memory.
+  const readout = validate(require('../examples/readout.js'));
+  const readoutSolved = solve(readout, 1);
+  const { bundle } = require('../tools/build-page.js');
+  const bundleCode = bundle();
+  let passAttempt = 0;
+  const e4 = env().env;
+  Object.assign(e4, {
+    Blob,
+    URL: { createObjectURL: () => 'blob:lost', revokeObjectURL: () => {} },
+    OffscreenCanvas: class { constructor(w, h) { this.width = w; this.height = h; fakeCanvas(this, nullSurface); } },
+    Worker: class {
+      postMessage(msg) {
+        if (msg.kind === 'init') {
+          this.memory = msg.memory;
+          this.w = msg.width;
+          this.h = msg.height;
+          this.fw = msg.fw;
+          this.fh = msg.fh;
+          if (!msg.memory) {
+            passAttempt++;
+            setImmediate(() => this.onmessage({ data: { kind: 'ready' } }));
+          } else {
+            this.scope = {
+              OffscreenCanvas: e4.OffscreenCanvas,
+              onmessage: null,
+              postMessage: (data) => setImmediate(() => this.onmessage({ data })),
+            };
+            workerMain(this.scope, require('../core/piece.js'), require('../core/render.js'), require('../examples/index.js'), rgbaToNV12);
+            setImmediate(() => this.scope.onmessage({ data: msg }));
+          }
+          return;
+        }
+        if (msg.kind === 'batch') {
+          if (!this.memory && msg.start >= 4) {
+            setImmediate(() => this.onmessage({ data: { kind: 'lost' } }));
+            return;
+          }
+          if (!this.memory) {
+            const items = Array.from({ length: msg.count }, (_, k) => ({
+              i: msg.start + k,
+              nv12: new Uint8Array(this.w * this.h * 1.5),
+              flash: new Uint8Array(this.fw * this.fh * 4),
+            }));
+            setImmediate(() => this.onmessage({ data: { kind: 'batchDone', items } }));
+            return;
+          }
+          setImmediate(() => this.scope.onmessage({ data: msg }));
+          return;
+        }
+        if (msg.kind === 'checkLost') {
+          if (this.scope) setImmediate(() => this.scope.onmessage({ data: msg }));
+          else setImmediate(() => this.onmessage({ data: { kind: 'lostState', lost: false } }));
+        }
+      }
+      terminate() {}
+    },
+  });
+  const r4 = await exportFilm(readout, readoutSolved, e4, { scale: 0.25, workers: 2, bundle: bundleCode });
+  assert.ok(passAttempt >= 1);
+  assert.equal(r4.report.contextLost, true, 'worker context loss triggers memory redraw');
+  assert.equal(r4.report.frames, playheads(readout).length);
 });
