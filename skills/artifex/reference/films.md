@@ -2973,7 +2973,9 @@ the figure bends, with no seam where two parts of one material meet.
   each key pose of the figure. It shows on a judging overlay, not in the film.
   `pose` and `reach` from `artifex/core/armature.js`
   ([depth armature](../../../docs/apis/piece-api.md#depth-armature)) pose its
-  limbs in depth, and the outline is traced from their projected joints. The
+  limbs in depth, and the outline is traced from their projected joints. To
+  bend one painted outline with them, each bone carries pins inside its length
+  ([pins carried by bones](../../../docs/apis/deform.md#pins-carried-by-bones)). The
   body is posed in its own frame, facing `-z`, and `project`'s `view` turns
   for a three-quarter view. With a short `focal` and a part aimed at the
   camera, `project`'s `perspective: 'joint'` divides each joint by its own
