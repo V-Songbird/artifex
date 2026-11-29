@@ -1,12 +1,12 @@
 ---
 type: api_spec
-summary: "Defines field sampling, derivative and composition helpers, isoline topology, and fixed-step flow paths; read when turning scalar or vector fields into drawing geometry."
+summary: "Defines field sampling, derivative and composition helpers, Sparse Gabor directional surface noise, isoline topology, and fixed-step flow paths; read when turning scalar or vector fields into drawing geometry."
 related_files: ["core/field.js", "core/rand.js", "core/geom.js", "examples/contours.js", "examples/drift.js", "tests/field.test.js", "tests/negative.js"]
 ---
 
 # Fields and paths
 
-Import helpers from `core/field.js`. The samples below require `artifex/core/...`, which the Artifex tools resolve for a piece they load; a plain Node `require` does not, so load such a piece with `loadExternal` ([external pieces](../knowledge/command-line-tools.md#external-pieces)). A scalar field is a pure function `(x, y) => number`; a vector field returns a finite two-element `[dx, dy]` array. Coordinates and finite-difference distances use the field's own units. No helper chooses a noise source, seed, palette, or drawing surface.
+Import helpers from `core/field.js`. The samples below require `artifex/core/...`, which the Artifex tools resolve for a piece they load; a plain Node `require` does not, so load such a piece with `loadExternal` ([external pieces](../knowledge/command-line-tools.md#external-pieces)). A scalar field is a pure function `(x, y) => number`; a vector field returns a finite two-element `[dx, dy]` array. Coordinates and finite-difference distances use the field's own units. Derivative and tracing helpers choose no noise source; `gabor(R, options)` takes the caller's addressed `R = rng(seed)`. No helper chooses a seed, palette, or drawing surface.
 
 ## Grid sampling
 
@@ -115,4 +115,38 @@ const { evenStreamlines } = require('artifex/core/field.js');
 const lines = evenStreamlines(flow, [-1, -1, 1, 1], { separation: 0.05, minLength: 0.12 });
 ```
 
-Run `node --test tests/field.test.js` for analytic derivatives, saddle topology, chaining, bounded walks, steering, streamline spacing, seed order, the seed cap, `minLength`, lines that fill a region, and numerical-input checks. These tests do not establish visual quality or cross-engine byte identity.
+## Sparse Gabor noise
+
+`gabor(R, options)` builds deterministic Sparse Gabor Noise after Lagae et al. (2009), seeded through `R = rng(seed)` from `core/rand.js`, and returns a pure scalar field `(x, y) => value` with zero mean and standard deviation `1 / 3` (about `[-1, 1]`, unclamped). Unlike isotropic lattice noise, it sets spatial frequency, frequency bandwidth and local feature orientation at the same time.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `frequency` | `1` | Positive finite spatial frequency in cycles per coordinate unit. |
+| `bandwidth` | `1` | Octave half-magnitude bandwidth in `(0, 8]`. Smaller values give purer narrowband waves; larger values give tighter, rougher packets. |
+| `orientation` | `0` | Streak and crest direction: a finite radian angle, a finite `[dx, dy]` vector, or a field `(x, y) => angle \| [dx, dy]` (as in `streamline` and `structureField`). The harmonic carrier oscillates perpendicular to this direction. A `[0, 0]` vector makes that sample locally isotropic. |
+| `anisotropy` | `1` | Directional alignment in `[0, 1]`, or `(x, y) => number` in `[0, 1]`: `1` aligns every impulse with `orientation`, `0` spreads impulse angles uniformly for narrowband isotropic noise. |
+| `impulses` | `16` | Expected impulses per kernel disk, in `[1, 128]`. Variance is normalised across densities. |
+| `octaves` | `1` | Whole number of summed independent Gabor octaves, from `1` to `12`, variance-normalised so overall RMS contrast stays near `1 / 3`. |
+| `lacunarity` | `2` | Frequency multiplier per octave, finite and above `1`. |
+| `gain` | `0.5` | Amplitude multiplier per octave, in `(0, 1]`. |
+| `name` | `'gabor'` | String key passed to `R` so separate Gabor fields at one seed stay independent. |
+
+Each impulse uses an even cosine carrier and a compactly supported `C1` radial envelope that reaches zero with zero slope at the kernel radius, so values and finite-difference `gradient` / `curl` reads cross Poisson cell boundaries without seams, and flipping an axial vector `[vx, vy]` to `[-vx, -vy]` leaves every sample unchanged. Evaluations cache recent Poisson cells internally without changing any output bit: repeated or out-of-order calls return identical numbers. Extreme coordinates whose cell indices leave safe integers throw `RangeError`.
+
+```js
+const { rng } = require('artifex/core/rand.js');
+const { gabor, sampleGrid } = require('artifex/core/field.js');
+
+const R = rng(7);
+const surface = gabor(R, {
+  frequency: 0.08,
+  bandwidth: 0.9,
+  orientation: (x, y) => 0.5 * Math.sin(x * 0.02),
+  anisotropy: 0.92,
+  octaves: 3,
+  name: 'surface',
+});
+const grid = sampleGrid((x, y) => 0.5 + 0.5 * surface(x, y), 120, 90, [0, 0, 240, 180]);
+```
+
+Run `node --test tests/field.test.js` for analytic derivatives, saddle topology, chaining, bounded walks, steering, streamline spacing, seed order, the seed cap, `minLength`, lines that fill a region, Sparse Gabor determinism, directional concentration, bandwidth, anisotropy, cell continuity, and numerical-input checks. These tests do not establish visual quality or cross-engine byte identity.

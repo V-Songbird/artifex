@@ -205,7 +205,8 @@ require('artifex/core/armature.js') // pose, reach, project, fabrik (jointed
   // segments in depth, foreshortened to the picture)
 require('artifex/core/field.js')   // sampleGrid, gradient, curl, warp, threshold,
   // isolines, streamline, streamlines,
-  // evenStreamlines (long lines that fill a box)
+  // evenStreamlines (long lines that fill a box),
+  // gabor (directional & narrowband surface noise)
 require('artifex/core/grow.js')    // stipple (tone as dots), colonise (lines that
   // branch towards attractors)
 require('artifex/core/diagram.js') // radar, timeline, layered, sankey (diagrams laid
