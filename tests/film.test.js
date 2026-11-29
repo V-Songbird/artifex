@@ -2090,8 +2090,8 @@ test('shutter: sub-frames span half the frame interval and keep the frame number
   assert.equal(drawFrame(g, piece, { state: {} }, 1 / 3, { shutter: 4 }), 1 / 3);
   assert.equal(calls.length, 4);
   calls.forEach((c, k) => {
-    assert.ok(Math.abs(c.t - (1 / 3 + (k / 4) * 0.5 / 3)) < 1e-12, `sub-frame ${k} playhead`);
-    assert.ok(Math.abs(c.seconds - (0.25 + (k / 4) * 0.5 / 4)) < 1e-12, `sub-frame ${k} seconds`);
+    assert.ok(Math.abs(c.t - (1 / 3 + ((k + 0.5) / 4) * 0.5 / 3)) < 1e-12, `sub-frame ${k} playhead`);
+    assert.ok(Math.abs(c.seconds - (0.25 + ((k + 0.5) / 4) * 0.5 / 4)) < 1e-12, `sub-frame ${k} seconds`);
     assert.equal(c.frame, 1);
   });
   assert.equal(g.px[0], 90, 'identical sub-frames average to their own level');
@@ -2125,4 +2125,300 @@ test('shutter: an export refuses a count outside 2 to 16', async () => {
   for (const shutter of [1, 17, 2.5]) {
     await assert.rejects(exportFilm(piece, {}, env, { shutter }), { message: `film: shutter must be a whole number of sub-frames from 2 to 16, got ${shutter}` });
   }
+  await assert.rejects(exportFilm(piece, {}, env, { shutter: { samples: 4, angle: 400 } }), /film: shutter\.angle must be a shutter angle in degrees from 0 to 360/);
+});
+
+// Stand-in 2D raster surface that honours affine CTM (translate + scale) with
+// pixel-centre box coverage so temporal strobe and sub-pixel thin-line aliasing
+// can be measured deterministically against analytical ground truth in Node.
+function rasterSurface(W, H) {
+  const make = (cw = W, ch = H) => {
+    const px = new Uint8ClampedArray(cw * ch * 4);
+    let m = [1, 0, 0, 1, 0, 0];
+    const stack = [];
+    let fill = [0, 0, 0, 255];
+    const parseColor = (s) => {
+      if (s === '#000' || s === '#000000') return [0, 0, 0, 255];
+      if (s === '#fff' || s === '#ffffff') return [255, 255, 255, 255];
+      const hex = String(s).replace(/^#/, '');
+      return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16), 255];
+    };
+    const ctx = {
+      canvas: null,
+      px,
+      set fillStyle(v) { fill = parseColor(v); },
+      get fillStyle() { return '#000000'; },
+      save() { stack.push([m.slice(), fill.slice()]); },
+      restore() { const s = stack.pop(); if (s) [m, fill] = s; },
+      setTransform(a, b, c, d, e, f) { m = [a, b, c, d, e, f]; },
+      getTransform() { return { a: m[0], b: m[1], c: m[2], d: m[3], e: m[4], f: m[5] }; },
+      translate(tx, ty) { m = [m[0], m[1], m[2], m[3], m[0] * tx + m[2] * ty + m[4], m[1] * tx + m[3] * ty + m[5]]; },
+      scale(sx, sy) { m = [m[0] * sx, m[1] * sx, m[2] * sy, m[3] * sy, m[4], m[5]]; },
+      clearRect() { px.fill(0); },
+      // Point-sampled pixel-centre rasterisation of an axis-aligned or tilted band:
+      // fillRect(x, y, w, h) tests pixel overlap on X/Y so opaque borders match Canvas2D,
+      // while drawBand(yAtX, halfWidth) point-samples pixel centres (x + 0.5, y + 0.5)
+      // to expose raw aliasing at S=1 and Halton supersampling at S>1.
+      fillRect(rx, ry, rw, rh) {
+        const x0 = m[0] * rx + m[4], x1 = m[0] * (rx + rw) + m[4];
+        const y0 = m[3] * ry + m[5], y1 = m[3] * (ry + rh) + m[5];
+        for (let py = 0; py < ch; py++) {
+          const wy = Math.max(0, Math.min(py + 1, y1) - Math.max(py, y0));
+          if (wy <= 0) continue;
+          for (let px0 = 0; px0 < cw; px0++) {
+            const wx = Math.max(0, Math.min(px0 + 1, x1) - Math.max(px0, x0));
+            if (wx <= 0) continue;
+            const cov = wx * wy, i = (py * cw + px0) * 4;
+            const dstA = px[i + 3] / 255, outA = cov + dstA * (1 - cov);
+            for (let c = 0; c < 3; c++) px[i + c] = Math.round((fill[c] * cov + px[i + c] * dstA * (1 - cov)) / outA);
+            px[i + 3] = Math.round(outA * 255);
+          }
+        }
+      },
+      drawBand(slope, intercept, halfWidth) {
+        for (let py = 0; py < ch; py++) {
+          const uy = (py + 0.5 - m[5]) / m[3];
+          for (let px0 = 0; px0 < cw; px0++) {
+            const ux = (px0 + 0.5 - m[4]) / m[0];
+            if (Math.abs(uy - (slope * ux + intercept)) <= halfWidth) {
+              const i = (py * cw + px0) * 4;
+              px[i] = fill[0]; px[i + 1] = fill[1]; px[i + 2] = fill[2]; px[i + 3] = 255;
+            }
+          }
+        }
+      },
+      getImageData: () => ({ width: cw, height: ch, data: px.slice() }),
+      createImageData: (iw, ih) => ({ width: iw, height: ih, data: new Uint8ClampedArray(iw * ih * 4) }),
+      putImageData(img) { px.set(img.data); },
+      drawImage(src) { px.set(src.context.px); },
+    };
+    const canvas = {
+      width: cw, height: ch, context: ctx,
+      ownerDocument: { createElement: () => make(cw, ch).canvas },
+      getContext: () => ctx,
+    };
+    ctx.canvas = canvas;
+    return ctx;
+  };
+  return make(W, H);
+}
+
+test('shutter: live preview stays at S=1 while export integrates configurable shutter angle and preserves opaque borders', () => {
+  const { toLinear } = require('../core/colour.js');
+  const { exportShutter } = require('../core/render.js');
+
+  let calls = 0;
+  const seenSeconds = [];
+  const piece = validate({
+    name: 'shutter-live-vs-export',
+    size: { w: 24, h: 12 },
+    time: { duration: 1, hz: 24, loop: true },
+    finish: { shutter: { samples: 8, angle: 270 } },
+    draw(g, _s, _t, clock) {
+      calls++;
+      seenSeconds.push(clock.seconds);
+      g.fillStyle = '#ffffff';
+      g.fillRect(0, 0, 24, 12);
+    },
+  });
+  const solved = { state: {}, seed: 1, manifest: {} };
+  const live = rasterSurface(24, 12);
+  drawFrame(live, piece, solved, 0);
+  assert.equal(calls, 1, 'live preview without export/shutter stays strictly at S=1');
+
+  calls = 0;
+  seenSeconds.length = 0;
+  const exported = rasterSurface(24, 12);
+  drawFrame(exported, piece, solved, 0, { export: true });
+  assert.equal(calls, 8, 'export evaluates draw() across all S=8 samples');
+  // Stratified midpoints across 270 deg (duty = 0.75 of 1/24 s):
+  for (let k = 0; k < 8; k++) {
+    const want = (((k + 0.5) / 8) * 0.75) / 24;
+    assert.ok(Math.abs(seenSeconds[k] - want) < 1e-12, `sample ${k} stratified across 270-deg shutter`);
+  }
+  // Every pixel including all 4 borders stays opaque white (alpha = 255, RGB = 255) despite Halton sub-pixel shifts:
+  for (let i = 0; i < exported.px.length; i += 4) {
+    if (exported.px[i] !== 255 || exported.px[i + 3] !== 255) {
+      assert.fail(`border/interior pixel ${i / 4} lost opacity or brightness: [${exported.px.slice(i, i + 4)}]`);
+    }
+  }
+  assert.deepEqual(exportShutter(piece), { samples: 8, angle: 270 });
+
+  // 0-degree shutter on a still (`time: null`) still runs S Halton sub-pixel samples in linear light:
+  let stillCalls = 0;
+  const stillPiece = validate({
+    name: 'still-aa',
+    size: { w: 16, h: 16 },
+    draw(g) {
+      stillCalls++;
+      g.fillStyle = '#000000';
+      g.fillRect(0, 0, 16, 16);
+      g.fillStyle = '#ffffff';
+      g.drawBand(0.25, 6, 0.25);
+    },
+  });
+  const stillOut = rasterSurface(16, 16);
+  drawFrame(stillOut, stillPiece, { state: {}, seed: 1 }, 0, { shutter: { samples: 8, angle: 0 } });
+  assert.equal(stillCalls, 8, 'still piece with explicit shutter runs S=8 spatial Halton samples');
+  // Mid-coverage pixels encode in linear light (> 0), not binary 0/255 only:
+  let greyCount = 0;
+  for (let i = 0; i < stillOut.px.length; i += 4) {
+    const lin = toLinear(stillOut.px[i] / 255);
+    if (lin > 0.05 && lin < 0.95) greyCount++;
+  }
+  assert.ok(greyCount >= 8, `expected antialiased intermediate linear-light pixels on still, got ${greyCount}`);
+});
+
+test('shutter proof 1 (prediction first): S=8 180-deg linear-light shutter cuts 24 fps fast-motion strobe error >5x vs S=1 control', () => {
+  // PREDICTION (written before measurement):
+  // A 4-px bright bar (#ffffff, linear 1.0) on #000000 moving at v = 16 px/frame at 24 fps
+  // jumps 4x its width per frame, leaving a 12-px dead strobe gap at S=1 (0-deg instant).
+  // Over a continuous 180-deg shutter (duty = 0.5 -> 8-px sweep from x0 to x0 + 8), the
+  // analytical linear luminance profile I_exact(x) spans [x0, x0 + 12] with plateau 0.5
+  // (sRGB 188). We predict:
+  //   1. Linear-light RMSE vs I_exact drops >= 5x under S=8 (180 deg) compared to S=1 control.
+  //   2. Every swept interior column [x0 + 2 .. x0 + 9] is lit (> 0) under S=8 (0 strobe holes),
+  //      whereas S=1 leaves >= 6 of those 8 columns completely black (0).
+  //   3. The plateau mid-sweep column x0 + 6 encodes near linear half-light sRGB 188 (not sRGB 128).
+  // REFUTATION CRITERION:
+  // Refuted if RMSE_S1 / RMSE_S8 < 5, if any swept column in [x0 + 2 .. x0 + 9] is dark (0) at S=8,
+  // or if plateau sRGB falls <= 150 (gamma-space averaging bug).
+  const { toLinear } = require('../core/colour.js');
+  const W = 48, H = 8, x0 = 8, barW = 4, speedPerFrame = 16;
+  const piece = validate({
+    name: 'fast-strobe-bar',
+    size: { w: W, h: H },
+    time: { duration: 1, hz: 24, loop: true },
+    finish: { shutter: { samples: 8, angle: 180 } },
+    draw(g, _s, _t, clock) {
+      g.fillStyle = '#000000';
+      g.fillRect(0, 0, W, H);
+      g.fillStyle = '#ffffff';
+      const x = x0 + clock.seconds * 24 * speedPerFrame;
+      g.fillRect(x, 0, barW, H);
+    },
+  });
+  const solved = { state: {}, seed: 1 };
+
+  // Analytical continuous 180-deg shutter linear luminance for column px (pixel [px, px + 1]):
+  // Bar occupies [x0 + 8*u, x0 + 8*u + 4] for u in [0, 1].
+  const exactLinear = (px) => {
+    const steps = 2000;
+    let acc = 0;
+    for (let i = 0; i < steps; i++) {
+      const u = (i + 0.5) / steps;
+      const a = x0 + 8 * u, b = a + barW;
+      acc += Math.max(0, Math.min(px + 1, b) - Math.max(px, a));
+    }
+    return acc / steps;
+  };
+
+  // Control: S = 1 (live preview / 0-degree instant)
+  const control = rasterSurface(W, H);
+  drawFrame(control, piece, solved, 0);
+
+  // Treatment: S = 8 (180-degree stratified shutter + Halton sub-pixel in linear light)
+  const treatment = rasterSurface(W, H);
+  drawFrame(treatment, piece, solved, 0, { export: true });
+
+  const row = 4;
+  let se1 = 0, se8 = 0, holes1 = 0, holes8 = 0;
+  for (let px = x0; px < x0 + 12; px++) {
+    const want = exactLinear(px);
+    const got1 = toLinear(control.px[(row * W + px) * 4] / 255);
+    const got8 = toLinear(treatment.px[(row * W + px) * 4] / 255);
+    se1 += (got1 - want) ** 2;
+    se8 += (got8 - want) ** 2;
+    if (px >= x0 + 2 && px <= x0 + 9) {
+      if (got1 === 0) holes1++;
+      if (got8 === 0) holes8++;
+    }
+  }
+  const rmse1 = Math.sqrt(se1 / 12);
+  const rmse8 = Math.sqrt(se8 / 12);
+  assert.ok(holes1 >= 4, `S=1 control exhibits strobe holes (${holes1})`);
+  assert.equal(holes8, 0, 'S=8 eliminates all strobe holes across swept span');
+  assert.ok(rmse1 / rmse8 >= 5, `expected >= 5x strobe RMSE reduction, got rmse1=${rmse1.toFixed(4)} vs rmse8=${rmse8.toFixed(4)} (${(rmse1 / rmse8).toFixed(2)}x)`);
+  const plateauByte = treatment.px[(row * W + (x0 + 6)) * 4];
+  assert.ok(plateauByte >= 175 && plateauByte <= 195, `expected linear half-light plateau (~177..188, far above gamma ~124), got ${plateauByte}`);
+});
+
+test('shutter proof 2 (prediction first): S=8 Halton sub-pixel supersampling cuts slow-pan thin-line shimmer >3x vs S=1 control', () => {
+  // PREDICTION (written before measurement):
+  // A 0.5-px tilted bright line (slope 0.25) pans vertically by 0.13 px/frame across 16 frames
+  // at 24 fps (slow camera move: 3.12 px/s). At S=1 (pixel-centre sampling), total frame linear
+  // luminance oscillates strongly between frames as the thin line crosses pixel centres, and
+  // column-to-column energy along the tilted line stair-steps violently. Under S=8 stratified
+  // (sub-time, Halton base-2/base-3 sub-pixel) linear-light integration, we predict:
+  //   1. Frame-to-frame linear-luminance shimmer (std dev across 16 frames) drops >= 3x vs S=1.
+  //   2. Column-to-column linear-energy std dev along the tilted line drops >= 2.5x vs S=1.
+  // REFUTATION CRITERION:
+  // Refuted if shimmerStd1 / shimmerStd8 < 3 or colStd1 / colStd8 < 2.5.
+  const { toLinear } = require('../core/colour.js');
+  const W = 32, H = 16, frames = 16;
+  const piece = validate({
+    name: 'slow-pan-thin-line',
+    size: { w: W, h: H },
+    time: { duration: frames / 24, hz: 24, loop: true },
+    finish: { shutter: { samples: 8, angle: 180 } },
+    draw(g, _s, _t, clock) {
+      g.fillStyle = '#000000';
+      g.fillRect(0, 0, W, H);
+      g.fillStyle = '#ffffff';
+      const panY = 3.1 + clock.seconds * 24 * 0.13;
+      g.drawBand(0.22, panY, 0.24);
+    },
+  });
+  const solved = { state: {}, seed: 1 };
+  const std = (arr) => {
+    const mean = arr.reduce((a, b) => a + b, 0) / arr.length;
+    return Math.sqrt(arr.reduce((s, v) => s + (v - mean) ** 2, 0) / arr.length);
+  };
+  const measure = (exportMode) => {
+    const totals = [];
+    let frame0Cols = null;
+    for (let f = 0; f < frames; f++) {
+      const g = rasterSurface(W, H);
+      drawFrame(g, piece, solved, f / frames, exportMode ? { export: true } : {});
+      let sum = 0;
+      const cols = new Float64Array(W - 4);
+      for (let x = 2; x < W - 2; x++) {
+        let col = 0;
+        for (let y = 1; y < H - 1; y++) col += toLinear(g.px[(y * W + x) * 4] / 255);
+        cols[x - 2] = col;
+        sum += col;
+      }
+      totals.push(sum);
+      if (f === 0) frame0Cols = Array.from(cols);
+    }
+    return { shimmerStd: std(totals), colStd: std(frame0Cols) };
+  };
+
+  const control = measure(false);
+  const treatment = measure(true);
+  assert.ok(control.shimmerStd / treatment.shimmerStd >= 3,
+    `expected >= 3x shimmer reduction, got S=1 ${control.shimmerStd.toFixed(4)} vs S=8 ${treatment.shimmerStd.toFixed(4)}`);
+  assert.ok(control.colStd / treatment.colStd >= 2.5,
+    `expected >= 2.5x staircase column-variance reduction, got S=1 ${control.colStd.toFixed(4)} vs S=8 ${treatment.colStd.toFixed(4)}`);
+});
+
+test('exportFilm honours piece.finish.shutter by default and records custom shutter specs in the MP4 manifest', async () => {
+  let draws = 0;
+  const piece = validate({
+    name: 'shutter-mp4',
+    size: { w: 64, h: 48 },
+    time: { duration: 0.25, hz: 12, loop: true },
+    finish: { shutter: { samples: 4, angle: 270 } },
+    draw(g) {
+      draws++;
+      g.fillStyle = '#204060';
+      g.fillRect(0, 0, 64, 48);
+    },
+  });
+  const solved = solve(piece, 3);
+  const { env: e } = env();
+  const { bytes, report } = await exportFilm(piece, solved, e, { scale: 1 });
+  assert.equal(report.frames, 3);
+  assert.equal(draws, 3 * 4, 'each exported MP4 frame evaluates draw() across all S=4 shutter samples');
+  assert.deepEqual(readMp4(bytes).manifest.film.shutter, { samples: 4, angle: 270 });
 });

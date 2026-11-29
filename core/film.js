@@ -32,6 +32,7 @@
 
 const { drawFrame, playheads, renderSound } = require('./render.js');
 const { solve } = require('./piece.js');
+const { shutterSpec, shutterValue } = require('./finish.js');
 const { flashReader } = require('./flash.js');
 
 // ---------------------------------------------------------------------------
@@ -1670,10 +1671,10 @@ async function exportFilm(piece, solved, env, opt = {}) {
   if (opt.bitrate !== undefined && !(Number.isSafeInteger(opt.bitrate) && opt.bitrate > 0)) {
     throw new Error(`film: bitrate must be a whole number of bits per second above zero, got ${opt.bitrate}`);
   }
-  const shutter = opt.shutter;
-  if (shutter !== undefined && !(Number.isInteger(shutter) && shutter >= 2 && shutter <= 16)) {
-    throw new Error(`film: shutter must be a whole number of sub-frames from 2 to 16, got ${shutter}`);
-  }
+  const chosenShutter = opt.shutter !== undefined ? opt.shutter : (piece.finish && piece.finish.shutter);
+  const shutter = chosenShutter !== undefined && chosenShutter !== null
+    ? shutterValue(shutterSpec(chosenShutter, 'film: shutter'))
+    : undefined;
   const started = now();
 
   const config = await filmConfig(piece, env.VideoEncoder, { scale, bitrate: opt.bitrate });
@@ -1828,7 +1829,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
         if (copy && !spaces.every(limited709)) return { dropped: UNLIMITED };
         const a = now();
         g.clearRect(0, 0, width, height);
-        drawFrame(g, piece, from, heads[i], { scale, shutter });
+        drawFrame(g, piece, from, heads[i], { scale, shutter, createCanvas: env.createCanvas });
         const c = now();
         flashes.read(canvas);
         const d = now();
@@ -1869,7 +1870,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
       counted = await flashes.result(piece.size, async (read) => {
         for (let i = 0; i < heads.length; i++) {
           g.clearRect(0, 0, width, height);
-          drawFrame(g, piece, from, heads[i], { scale, shutter });
+          drawFrame(g, piece, from, heads[i], { scale, shutter, createCanvas: env.createCanvas });
           read(canvas);
         }
       });

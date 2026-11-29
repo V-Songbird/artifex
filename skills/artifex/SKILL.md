@@ -33,9 +33,9 @@ re-renderable at any size, and a plotter file trustworthy.
 
 Everything else here is negotiable. This is not.
 
-Reproducibility is scoped to the same JavaScript engine and rendering backend.
-Functions such as `sin`, `cos`, `exp` and `hypot`, Canvas rasterization, and
-encoding do not establish byte-identical results across engines or devices.
+Reproducibility holds on one JS engine and rendering backend; `sin`, `cos`,
+`exp`, `hypot`, Canvas rasterization and encoding are not byte-identical across
+engines or devices.
 Read [verification limits](../../docs/knowledge/verification-culture.md) before
 claiming portable output equality.
 
@@ -85,8 +85,8 @@ root**: the nearest folder above this file that holds
 `core/piece.js`. If no folder above this file holds `core/piece.js`, this skill
 was copied without its library and nothing here can run: stop and install the
 whole plugin from `https://github.com/V-Songbird/artifex`, whose README gives
-each host's command. In a clone the library root is the repository root. In an installed plugin
-it is the plugin's own folder, a full copy of the library: `require` it by
+each host's command. In a clone it is the repository root; in an installed plugin,
+the plugin's folder, a full copy of the library: `require` it by
 absolute path, and run a script from anywhere with
 `npm --prefix "<library root>" run check`. Every relative file path you pass to
 an npm script (a piece, a replay PNG or film, `--out`, `--compare`,
@@ -122,10 +122,9 @@ fs.writeFileSync('out/first.svg', r.svg);
 ```
 
 Then run `npm --prefix "<library root>" run check` (lint, then the tests).
-When a check or a contract key changes, run
-`npm --prefix "<library root>" run negative`: it deliberately mutates the
-library and verifies that the intended check rejects each mutation. Runtime
-depends on the machine.
+When a check or contract key changes, run
+`npm --prefix "<library root>" run negative` to mutate the library and prove
+the intended check rejects each mutation.
 
 `npm --prefix "<library root>" run page` builds `out/index.html` in the folder
 you run it from — every example, a seed field, a transport, PNG at 1x/4x/8x and SVG
@@ -244,7 +243,7 @@ require('artifex/core/play.js')    // session, rerun, checkSession, digest, film
 require('artifex/core/stroke-font.js') // text, width, display, metrics, glyph, missing,
   // runCount, faces, KERN, GLYPHS, ascent, descent, leading
   // (polyline lettering in seven faces)
-require('<library root>/core/render.js') // drawFrame, renderVector, playheads, renderSound
+require('<library root>/core/render.js') // drawFrame, renderVector, playheads, renderSound, exportShutter
   // (draw or hear a piece from a script or test,
   // with piece.js's validate and solve)
 ```
@@ -309,7 +308,7 @@ contract fields.
   preview: null,                  // optional explicit webgpu-pixels descriptor
   boxes: null,                    // or { w: [min, max], h: [min, max] }: it recomposes to its box
   reframe: null,                  // or [{ t, w, h }, ...]: a box timeline; needs boxes and time, size is the largest box
-  finish: null,                   // or a film's finish: grain, weave, flicker (<= 0.025), vignette, grade (ends, tone, per-channel toe/mid/shoulder curves, shadow and highlight tints), bloom, halation, linear (light on dark), dither; never flash large-area brightness or saturated red more than 3 times a second (the film export warns, report `flashes`)
+  finish: null,                   // or a film's finish: grain, weave, flicker (<= 0.025), vignette, grade (ends, tone, per-channel toe/mid/shoulder curves, shadow and highlight tints), bloom, halation, linear (light on dark), dither, shutter (export linear-light shutter + Halton AA); never flash large-area brightness or saturated red more than 3 times a second (the film export warns, report `flashes`)
   images: null,                   // or { name: require('./photo.image.js') }: decoded pixels with source and rights (see images in)
   play: null,                     // or { hz, inputs, step(state, inputs, tick, R), describe }: interactive, no time
 }
