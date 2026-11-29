@@ -1,7 +1,7 @@
 ---
 type: api_spec
 summary: "Defines core/deform.js: a filled outline meshed once and bent each frame by a few pins, every small piece keeping its form; read when a drawn shape must bend, sway or squash without bones."
-related_files: ["core/deform.js", "core/mesh.js", "core/geom.js", "tests/deform.test.js", "skills/artifex/reference/geometry-fields.md"]
+related_files: ["core/deform.js", "core/mesh.js", "core/geom.js", "core/armature.js", "tests/deform.test.js", "skills/artifex/reference/geometry-fields.md"]
 ---
 
 # Shapes bent by pins
@@ -37,5 +37,51 @@ Marks painted on the shape ride it through `riders`: place each mark once on the
 Pick a pin's index as the mesh point nearest a place on the rest shape. Two pins close together hold a direction as well as a place, as a foot planted on the ground does. A single pin dragged far crumples the mesh beside it; pin a second point near it, or spread the pull over two pins.
 
 The cost of one bend grows with the points times `rounds`. A smaller `spacing` bends more smoothly and costs more.
+
+## Pins carried by bones
+
+A painted outline can follow a [depth armature](piece-api.md#depth-armature) without bone weights. Each bone carries a few pins inside its own length, and the bend fills the rest. That makes the bones rigid and lets the outline bend at the joints. The same split works in skinning tools, where a handle's points take the handle's motion and an energy shapes the rest (Jacobson, *Skinning*, SIGGRAPH course 2014), and in puppet tools that leave a gap between rigid sticks so the shape bends there.
+
+- **Pins sit inside the bone, never on the joint.** Leave a gap at each end of a bone, so the mesh around the joint is free to fold. A gap of about the limb's width over the bone's length is a starting value, judged on a proof. Pins on the joint itself pinch the inner side of the bend.
+- **Carry each pin in its bone's frame.** Store each pin's place on the rest pose as a share along the bone and an offset across it. Each frame, put it at the same share along the posed bone, and scale the offset by the bone's projected width. A bone turned toward the viewer then shortens, and the outline shortens with it.
+- **Pins on the joints alone do not hold the bones.** Three pins at the root, the joint and the end bend each bone like a hose, since nothing holds it straight between them.
+- **A tight bend folds the inner side.** Past about 100°, the inside of the joint must overlap itself in any rig. Paint that side as a crease or as one part over the other, as [hinged figures](../../skills/artifex/reference/films.md#hinged-figures) and [paint over a hidden mannequin](../../skills/artifex/reference/films.md#paint-over-a-hidden-mannequin) describe. Do not stretch it.
+
+```js
+const { pose, project } = require('artifex/core/armature.js');
+const { shapeMesh, deformer } = require('artifex/core/deform.js');
+
+// A bone in the picture: its start, its direction, its side and its length.
+function frame(g) {
+  const dx = g.b[0] - g.a[0], dy = g.b[1] - g.a[1], len = Math.hypot(dx, dy);
+  return { a: g.a, u: [dx / len, dy / len], n: [-dy / len, dx / len], len, k: (g.scale[0] + g.scale[1]) / 2 };
+}
+
+// in a build stage: the outline is drawn around the rest pose's projected bones
+s.mesh = shapeMesh(outline, 6);
+s.bend = deformer(s.mesh);
+const rest = project(pose(root, base, restSegments)).segments;
+s.carried = [];
+rest.forEach((g, bone) => {
+  const f = frame(g), gap = 0.3;
+  for (let t = gap; t <= 1 - gap + 1e-9; t += 0.1) {
+    const q = [f.a[0] + f.u[0] * t * f.len, f.a[1] + f.u[1] * t * f.len];
+    let i = 0;
+    s.mesh.points.forEach((p, j) => { if (Math.hypot(p[0] - q[0], p[1] - q[1]) < Math.hypot(s.mesh.points[i][0] - q[0], s.mesh.points[i][1] - q[1])) i = j; });
+    const rx = s.mesh.points[i][0] - f.a[0], ry = s.mesh.points[i][1] - f.a[1];
+    s.carried.push({ i, bone, t: (rx * f.u[0] + ry * f.u[1]) / f.len, d: (rx * f.n[0] + ry * f.n[1]) / f.k });
+  }
+});
+
+// in draw: the same chain posed by the playhead
+const now = project(pose(root, base, segmentsAt(t))).segments;
+const pins = s.carried.map(({ i, bone, t, d }) => {
+  const f = frame(now[bone]);
+  return [i, [f.a[0] + f.u[0] * t * f.len + f.n[0] * d * f.k, f.a[1] + f.u[1] * t * f.len + f.n[1] * d * f.k]];
+});
+const bent = s.bend(pins, { rounds: 24 });
+```
+
+Keep the view, `focal` and `centre` the same for the rest pose and every frame, so the rest pose's picture matches the outline. On a mesh of about 240 points, with 10 pins and 24 rounds, one bend took about 9 ms in Node.
 
 Run `node --test tests/deform.test.js` for the mesh, rest, whole moves, turns, bends and refusals.
