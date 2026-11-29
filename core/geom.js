@@ -21,9 +21,10 @@ function orient(a, b, c) {
   return orient2d(a[0] / k, a[1] / k, b[0] / k, b[1] / k, c[0] / k, c[1] / k);
 }
 
-function finitePoint(p) {
+// `forEach(finitePoint)` passes an index second, so only a string names the caller.
+function finitePoint(p, who) {
   if (!Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) {
-    throw new TypeError('geometry: expected a finite [x, y] point');
+    throw new TypeError(`${typeof who === 'string' ? who : 'geometry'}: expected a finite [x, y] point`);
   }
 }
 
@@ -656,6 +657,120 @@ function fitBezier(pts, tolerance, { corners = [] } = {}) {
 }
 
 /**
+ * The smooth curve through every point that Hobby's method draws (Hobby 1986,
+ * the curves of METAFONT), as a path `bezier` takes: a start point, then one
+ * `[control1, control2, end]` per span.
+ *
+ * Why this and not `spline`: each point's direction is solved for the whole
+ * line at once, so the bend changes about as little as it can from one span to
+ * the next, and points on a circle give a circle. A Catmull-Rom spline takes
+ * each direction from two neighbours alone, so its bend jumps at every point;
+ * through four points on a circle the uniform one misses the circle by over
+ * one percent of the radius, this one by under 0.03 percent. Curvature is
+ * matched in the method's linear estimate of it, not exactly. The price is a
+ * global solve: moving one point moves every span a little, most near it.
+ *
+ * An OPEN line ends with spans shaped as circular arcs; `close: true` joins the
+ * last point back to the first with one more span, and a first point repeated
+ * at the end is dropped. Consecutive repeated points collapse. Every point is
+ * copied exactly as a span end. Two points give a straight span; one point
+ * comes back as a path of that point, and no points as an empty path.
+ * `bezier(hobby(pts), spacing)` samples it for `outline` and `fill`.
+ */
+function hobby(pts, { close = false } = {}) {
+  const z = [];
+  for (const p of pts) {
+    finitePoint(p, 'hobby');
+    const q = z[z.length - 1];
+    if (!q || q[0] !== p[0] || q[1] !== p[1]) z.push([p[0], p[1]]);
+  }
+  if (close && z.length > 1 && z[0][0] === z[z.length - 1][0] && z[0][1] === z[z.length - 1][1]) z.pop();
+  const cyclic = close && z.length > 2;
+  const n = z.length;
+  if (n < 2) return z;
+  const spans = cyclic ? n : n - 1;
+  const chord = []; const len = [];
+  for (let k = 0; k < spans; k++) {
+    const d = difference(z[(k + 1) % n], z[k]);
+    chord.push(d);
+    len.push(Math.hypot(d[0], d[1]));
+  }
+  // The turn from the chord arriving at point k to the one leaving it.
+  const turn = (k) => {
+    const a = chord[(k - 1 + spans) % spans]; const b = chord[k % spans];
+    return Math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]);
+  };
+  // theta[k] turns the leaving direction off chord k, and the arriving one at
+  // k + 1 is chord k turned by -phi. Smooth points make phi[k + 1] = -turn - theta
+  // of the next span, and matching the linear curvature estimate,
+  // (2 theta - 4 phi) / len at a span's end and (2 phi - 4 theta) / len at its
+  // start, gives one tridiagonal row per point. An open line's end spans are arcs.
+  const theta = new Array(spans).fill(0);
+  if (spans > 1) {
+    const A = []; const B = []; const C = []; const D = [];
+    const row = (k) => {
+      const a = 1 / len[k - 1]; const c = 1 / len[k % spans];
+      A.push(a); B.push(2 * (a + c)); C.push(c);
+      D.push(-2 * turn(k) * a - turn((k + 1) % n) * c);
+    };
+    if (cyclic) {
+      // Row 0 is point 0, whose arriving span is the last.
+      for (let k = 0; k < n; k++) row(k === 0 ? n : k);
+      theta.splice(0, spans, ...cyclicSolve(A, B, C, D));
+    } else {
+      A.push(0); B.push(1); C.push(1); D.push(-turn(1));
+      for (let k = 1; k < spans - 1; k++) row(k);
+      const a = 1 / len[spans - 2];
+      A.push(a); B.push(2 * a + 1 / len[spans - 1]); C.push(0); D.push(-2 * turn(spans - 1) * a);
+      theta.splice(0, spans, ...cyclicSolve(A, B, C, D));
+    }
+  }
+  const phi = (k) => (cyclic || k + 1 < spans ? -turn(k + 1) - theta[(k + 1) % spans] : spans > 1 ? theta[k] : 0);
+  // Hobby's velocity: how far each control sits along its direction, in thirds of the chord.
+  const S5 = Math.sqrt(5);
+  const speed = (t, f) => (2 + Math.SQRT2 * (Math.sin(t) - Math.sin(f) / 16) * (Math.sin(f) - Math.sin(t) / 16) * (Math.cos(t) - Math.cos(f)))
+    / (1 + ((S5 - 1) / 2) * Math.cos(t) + ((3 - S5) / 2) * Math.cos(f));
+  const path = [[z[0][0], z[0][1]]];
+  for (let k = 0; k < spans; k++) {
+    const t = theta[k]; const f = phi(k);
+    const [dx, dy] = chord[k];
+    const a = speed(t, f) / 3; const b = speed(f, t) / 3;
+    const end = z[(k + 1) % n];
+    path.push([
+      [z[k][0] + a * (dx * Math.cos(t) - dy * Math.sin(t)), z[k][1] + a * (dx * Math.sin(t) + dy * Math.cos(t))],
+      [end[0] - b * (dx * Math.cos(f) + dy * Math.sin(f)), end[1] - b * (-dx * Math.sin(f) + dy * Math.cos(f))],
+      [end[0], end[1]],
+    ]);
+  }
+  return path;
+}
+
+// Solves the tridiagonal rows A[k] x[k-1] + B[k] x[k] + C[k] x[k+1] = D[k],
+// where A[0] and C[last] wrap round (Sherman and Morrison); zero there is the
+// plain open system. The rows here are diagonally dominant, so no pivoting.
+function cyclicSolve(A, B, C, D) {
+  const n = B.length;
+  const thomas = (b, d) => {
+    const c = new Array(n); const x = new Array(n);
+    c[0] = C[0] / b[0]; x[0] = d[0] / b[0];
+    for (let k = 1; k < n; k++) {
+      const m = b[k] - A[k] * c[k - 1];
+      c[k] = C[k] / m; x[k] = (d[k] - A[k] * x[k - 1]) / m;
+    }
+    for (let k = n - 2; k >= 0; k--) x[k] -= c[k] * x[k + 1];
+    return x;
+  };
+  const alpha = C[n - 1]; const beta = A[0];
+  if (alpha === 0 && beta === 0) return thomas(B, D);
+  const g = -B[0];
+  const b = B.slice(); b[0] -= g; b[n - 1] -= (alpha * beta) / g;
+  const u = new Array(n).fill(0); u[0] = g; u[n - 1] = alpha;
+  const x = thomas(b, D); const q = thomas(b, u);
+  const k = (x[0] + (beta * x[n - 1]) / g) / (1 + q[0] + (beta * q[n - 1]) / g);
+  return x.map((v, i) => v - k * q[i]);
+}
+
+/**
  * Join loose segments end to end into as few polylines as possible.
  *
  * THIS IS WHAT A PLOTTER PAYS FOR. Lifting the pen, travelling and putting it
@@ -909,6 +1024,6 @@ function keyFaults(keys, { ratio, steps = 2, close = true } = {}) {
 module.exports = {
   closestPointOnSegment, segmentIntersection, offsetPolyline,
   lengthOf, bbox, centroid, pointInPoly,
-  resample, chaikin, catmullRom, bezier, spline, fitBezier, chain,
+  resample, chaikin, catmullRom, bezier, spline, fitBezier, hobby, chain,
   ring, ribbon, keyOutline, keyFaults,
 };

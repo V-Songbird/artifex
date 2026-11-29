@@ -260,6 +260,155 @@ function outline(pts, width, { cap = 'round', miterLimit = 4, closed = false } =
   ];
 }
 
+// The line's distinct points, each a finite [x, y]; throws with fewer than two.
+function distinct(who, pts) {
+  const src = [];
+  for (const p of pts) {
+    if (!Array.isArray(p) || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) throw new TypeError(`${who}: expected finite [x, y] points`);
+    const q = src[src.length - 1];
+    if (!q || q[0] !== p[0] || q[1] !== p[1]) src.push(p);
+  }
+  if (src.length < 2) throw new RangeError(`${who}: needs two distinct points in the line`);
+  return src;
+}
+
+/**
+ * The shape a broad nib leaves when it is pulled along a line without turning:
+ * Noordzij's translation. The nib is a straight edge `width` long held at
+ * `angle` (radians from the x axis, canvas y down), so the stroke is as thick
+ * as the nib's reach across the way the line runs, width * |sin(heading -
+ * angle)|: full across the nib, nothing along it. Thick and thin come from
+ * the direction alone, as in a broad-pen hand, with no width to choose.
+ *
+ * Returns closed rings to fill, all turning the same way. One ring would not
+ * do: where the line's heading passes the nib's angle the edges swap sides,
+ * and a single envelope there cancels itself under the nonzero rule and leaves
+ * holes. Each ring is one run between such crossings. Filling each in turn
+ * paints the stroke in opaque ink; for translucent ink, add them all to one
+ * path and fill it once, so overlaps are painted once. A span running along
+ * the nib has no area and gives no ring, so a hairline drawn that way is
+ * missing: stroke `pts` thinly under the rings to keep it. The ends are the
+ * nib's own edge, with no cap. A loop given with its first point repeated at
+ * the end closes. Consecutive repeated points collapse, and fewer than two
+ * distinct points throw.
+ */
+function broadNib(pts, width, angle) {
+  if (!Number.isFinite(width) || width <= 0) throw new RangeError(`broadNib: width must be a finite number above 0, got ${width}`);
+  if (!Number.isFinite(angle)) throw new TypeError(`broadNib: angle must be a finite number of radians, got ${angle}`);
+  const src = distinct('broadNib', pts);
+  const hx = (Math.cos(angle) * width) / 2; const hy = (Math.sin(angle) * width) / 2;
+  const side = (i) => Math.sign((src[i + 1][0] - src[i][0]) * hy - (src[i + 1][1] - src[i][1]) * hx);
+  const rings = [];
+  for (let i = 0; i < src.length - 1;) {
+    const s = side(i);
+    let j = i + 1;
+    while (j < src.length - 1 && side(j) === s) j++;
+    if (s !== 0) {
+      // The run's spans as nib-swept parallelograms whose shared edges cancel.
+      const run = src.slice(i, j + 1);
+      const ring = [...run.map((p) => [p[0] + hx, p[1] + hy]), ...run.reverse().map((p) => [p[0] - hx, p[1] - hy])];
+      rings.push(s > 0 ? ring : ring.reverse());
+    }
+    i = j;
+  }
+  return rings;
+}
+
+/**
+ * A pointed pen's stroke: Noordzij's expansion. The nib spreads as it is
+ * pressed, so the stroke is thick where the line runs the way the pen is
+ * pulled, `pull` (canvas y down, so [0, 1] is a downstroke), and `thin` where
+ * it runs across or against it: the width is thin + (width - thin) * the
+ * cosine of the heading against `pull`, where that is positive. Unlike a
+ * broad nib, an up stroke and a down stroke along one line differ.
+ *
+ * Returns one outline to `fill`, from `outline` with the width set at each
+ * point by the heading through it; `cap` and `miterLimit` go to `outline`.
+ * Resample a sparse line first, since the width runs straight between points.
+ */
+function pointedNib(pts, width, { pull = [0, 1], thin = 0, cap = 'round', miterLimit = 4 } = {}) {
+  if (!Number.isFinite(width) || width <= 0) throw new RangeError(`pointedNib: width must be a finite number above 0, got ${width}`);
+  if (!Number.isFinite(thin) || thin < 0 || thin > width) throw new RangeError(`pointedNib: thin must be from 0 to the width, got ${thin}`);
+  const pl = Array.isArray(pull) ? Math.hypot(pull[0], pull[1]) : NaN;
+  if (!(pl > 0) || !Number.isFinite(pl)) throw new RangeError(`pointedNib: pull must be a finite [x, y] with a length above 0, got ${pull}`);
+  const src = distinct('pointedNib', pts);
+  const widths = src.map((p, i) => {
+    const a = src[Math.max(0, i - 1)]; const b = src[Math.min(src.length - 1, i + 1)];
+    const dx = b[0] - a[0]; const dy = b[1] - a[1];
+    const d = Math.hypot(dx, dy);
+    const press = d > 0 ? Math.max(0, (dx * pull[0] + dy * pull[1]) / (d * pl)) : 0;
+    return thin + (width - thin) * press;
+  });
+  return outline(src, widths, { cap, miterLimit });
+}
+
+/**
+ * A shape bent along a line, as a skeletal stroke bends its picture (Hsu and
+ * Lee 1994): a serif, a leaf of a stroke, a decorated band or any filled form
+ * drawn once straight, then laid on every line that needs it.
+ *
+ * `shape` is a closed ring of [u, v] points: u from 0 at the line's first
+ * point to 1 at its last, measured along its length, and v from -1 to 1
+ * across it, -1 on the right, 1 on the left (the left normal, as
+ * `offsetPolyline`'s), scaled by `width` / 2. A u outside 0 to 1 runs on
+ * straight past that end. Each edge of the shape is cut into steps no longer
+ * than `spacing` (a quarter of the width by default) before it is bent, so a
+ * long straight edge follows the line's curve. The direction across the line
+ * turns smoothly from one point to the next, so the shape has no gaps or
+ * seams at the line's corners; where the line bends tighter than the shape's
+ * reach to its inside, that side folds back over itself, which the nonzero
+ * fill still covers. Returns the bent ring, to `fill`. Consecutive repeated
+ * points in the line collapse, and fewer than two distinct points throw.
+ */
+function skeletal(shape, pts, width, { spacing = width / 4 } = {}) {
+  if (!Number.isFinite(width) || width <= 0) throw new RangeError(`skeletal: width must be a finite number above 0, got ${width}`);
+  if (!Number.isFinite(spacing) || spacing <= 0) throw new RangeError(`skeletal: spacing must be a finite number above 0, got ${spacing}`);
+  if (!Array.isArray(shape) || shape.length < 3) throw new RangeError('skeletal: shape must be a ring of at least three [u, v] points');
+  shape.forEach((p) => {
+    if (!Array.isArray(p) || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) throw new TypeError('skeletal: expected finite [u, v] points in the shape');
+  });
+  const src = distinct('skeletal', pts);
+  const n = src.length;
+  const run = [0]; const dir = [];
+  for (let i = 1; i < n; i++) {
+    const dx = src[i][0] - src[i - 1][0]; const dy = src[i][1] - src[i - 1][1];
+    const d = Math.hypot(dx, dy);
+    dir.push([dx / d, dy / d]);
+    run.push(run[i - 1] + d);
+  }
+  const total = run[n - 1];
+  if (!Number.isFinite(total)) throw new RangeError('skeletal: length overflow');
+  // Each point's direction is the mean of its two spans', or one span's at an
+  // end or where the line turns straight back.
+  const tangent = src.map((_, i) => {
+    const a = dir[Math.max(0, i - 1)]; const b = dir[Math.min(n - 2, i)];
+    const x = a[0] + b[0]; const y = a[1] + b[1]; const l = Math.hypot(x, y);
+    return l > 1e-12 ? [x / l, y / l] : b;
+  });
+  let seg = 0;
+  const place = ([u, v]) => {
+    const s = u * total;
+    while (seg > 0 && run[seg] > s) seg--;
+    while (seg < n - 2 && run[seg + 1] < s) seg++;
+    const t = (s - run[seg]) / (run[seg + 1] - run[seg]);
+    const c = Math.min(1, Math.max(0, t));
+    const a = tangent[seg]; const b = tangent[seg + 1];
+    let tx = a[0] + (b[0] - a[0]) * c; let ty = a[1] + (b[1] - a[1]) * c;
+    const l = Math.hypot(tx, ty);
+    [tx, ty] = l > 1e-12 ? [tx / l, ty / l] : dir[seg];
+    const p = src[seg]; const q = src[seg + 1];
+    const h = (v * width) / 2;
+    return [p[0] + (q[0] - p[0]) * t - ty * h, p[1] + (q[1] - p[1]) * t + tx * h];
+  };
+  const out = [];
+  shape.forEach((a, i) => {
+    const b = shape[(i + 1) % shape.length];
+    const steps = Math.max(1, Math.ceil(Math.max(Math.abs(b[0] - a[0]) * total, (Math.abs(b[1] - a[1]) * width) / 2) / spacing));
+    for (let k = 0; k < steps; k++) out.push(place([a[0] + ((b[0] - a[0]) * k) / steps, a[1] + ((b[1] - a[1]) * k) / steps]));
+  });
+  return out;
+}
+
 /**
  * Cross-contour marks round a projected segment: arcs of its section ellipses
  * that wrap any tube or limb-like form, the way a painter models a round.
@@ -743,4 +892,4 @@ function clipPolygon(pts, box) {
   return ring.length < 3 ? [] : [ring];
 }
 
-module.exports = { poly, stroke, fill, outline, crossContours, clipSegment, clipPolyline, clipPolygon, grow, boxOf };
+module.exports = { poly, stroke, fill, outline, broadNib, pointedNib, skeletal, crossContours, clipSegment, clipPolyline, clipPolygon, grow, boxOf };

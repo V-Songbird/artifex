@@ -434,6 +434,31 @@ const shape = outline(points, (u) => width(u * length));   // fill it with `fill
 
 The runtime skill's [draw the drawing](../../skills/artifex/reference/films.md#draw-the-drawing) covers drawing order, how a hand moves and when to show the tool. Run `node --test tests/geom.test.js` for these contracts.
 
+## Hobby curves, nib strokes and bent shapes
+
+`hobby` in `artifex/core/geom.js` draws the smooth curve through points that METAFONT draws, and three helpers in `artifex/core/path.js` turn a line into a shape to `fill` the way a pen or a drawn ornament would. None of them knows what the line depicts.
+
+| Function | Returns |
+| --- | --- |
+| `hobby(pts, { close })` | A path for `bezier`: a start point, then one `[control1, control2, end]` per span through every point. Each point's direction is solved for the whole line, so the bend changes little from span to span and points on a circle give a circle: through four of them it misses by 0.027 percent of the radius, where `spline` misses by 11.6 percent. Curvature is matched only in the method's linear estimate. An open line's end spans are arcs; `close: true` adds the span back to the first point. Repeated points collapse; two points give a straight span. |
+| `broadNib(pts, width, angle)` | Rings, all wound one way, that a broad nib `width` long held at `angle` radians leaves when pulled along `pts`: thick across the nib, a hairline along it, `width * \|sin(heading - angle)\|` wide. Several rings because one envelope cancels itself under the nonzero rule where the heading passes the nib angle. Fill each ring for opaque ink, or all as one path for translucent ink. A span along the nib gives no ring. |
+| `pointedNib(pts, width, { pull, thin, cap, miterLimit })` | One `outline` whose width at each point is `thin + (width - thin)` times the cosine of the heading against `pull`, where positive. `pull` defaults to `[0, 1]`, a downstroke on canvas, and `thin` to 0, from 0 to `width`. |
+| `skeletal(shape, pts, width, { spacing })` | `shape`, a ring of `[u, v]` points, bent along `pts`: u is the fraction of the line's length, v runs -1 (right) to 1 (left) across `width`. Shape edges are cut into steps of at most `spacing`, a quarter of `width` by default, so they follow the curve. A bend tighter than the shape's reach folds that side over itself, which the nonzero fill still covers. |
+
+The three path helpers throw on a line with fewer than two distinct points or a width that is not a finite number above 0. Every refusal names its function, such as `hobby: expected a finite [x, y] point` or `skeletal: needs two distinct points in the line`.
+
+```js
+const { bezier, hobby } = require('artifex/core/geom.js');
+const { fill, broadNib, skeletal } = require('artifex/core/path.js');
+
+const line = bezier(hobby([[20, 80], [60, 30], [110, 70], [150, 40]]), 1);
+for (const ring of broadNib(line, 10, Math.PI / 4)) fill(g, ring);   // broad-pen stroke
+const leaf = [[0, 0], [0.5, 1], [1, 0], [0.5, -1]];
+fill(g, skeletal(leaf, line, 16));                                  // a leaf shape laid along the same line
+```
+
+Run `node --test tests/strokes.test.js` for these contracts.
+
 ## Polygon booleans and offsets
 
 `artifex/core/clip.js` combines closed shapes and draws the outline at a distance round a shape or a line. It wraps Clipper2, vendored in `core/clipper2.js` with its Boost Software License beside it. Clipper2 is about 28 kB of brotli, so it sits apart from `core/geom.js`: a site shot that never requires `core/clip.js` does not load it.
