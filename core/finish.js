@@ -37,7 +37,8 @@ const { rgb, hex, toLinear, toSRGB } = require('./colour.js');
 const { sibling } = require('./layer.js');
 const { coc, variableBlur } = require('./maps.js');
 
-const PARTS = ['grain', 'grainSize', 'weave', 'flicker', 'vignette', 'grade', 'bloom', 'halation', 'linear', 'dither'];
+const PARTS = ['grain', 'grainSize', 'weave', 'flicker', 'vignette', 'grade', 'bloom', 'halation', 'linear', 'dither', 'shutter'];
+const SHUTTER_KEYS = ['samples', 'angle', 'jitter'];
 const GRADE = ['black', 'white', 'tone', 'toning', 'red', 'green', 'blue', 'shadows', 'highlights'];
 const CHANNELS = ['red', 'green', 'blue'];
 const CURVE = ['toe', 'mid', 'shoulder'];
@@ -118,6 +119,10 @@ function check(v) {
     if (k in v && !unit(v[k])) return `finish.${k} must be a number in [0, 1]`;
   }
   if ('dither' in v && !unit(v.dither)) return 'finish.dither must be a number in [0, 1]';
+  if ('shutter' in v) {
+    const why = checkShutter(v.shutter);
+    if (why) return why;
+  }
   if ('grainSize' in v && !(Number.isFinite(v.grainSize) && v.grainSize >= GRAIN[0] && v.grainSize <= GRAIN[1])) {
     return `finish.grainSize must be a number in [${GRAIN[0]}, ${GRAIN[1]}]: how many times the stock's own grain`;
   }
@@ -740,4 +745,46 @@ function dof(src, w, h, depth, opt = {}) {
   return dst;
 }
 
-module.exports = { check, weave, develop, gate, glow, halo, curve, dither, dof, FLICKER };
+/** Why `v`, declared at `where`, is not a valid shutter spec, or null. */
+function checkShutter(v, where = 'finish.shutter', allowOne = false) {
+  const min = allowOne ? 1 : 2;
+  if (typeof v === 'number' || v === null || v === undefined || typeof v !== 'object' || Array.isArray(v)) {
+    return Number.isInteger(v) && v >= min && v <= 16
+      ? null
+      : `${where} must be a whole number of sub-frames from 2 to 16, got ${v}`;
+  }
+  const why = shape(v, SHUTTER_KEYS, where);
+  if (why) return why;
+  if (!(Number.isInteger(v.samples) && v.samples >= min && v.samples <= 16)) {
+    return `${where}.samples must be a whole number of sub-frames from 2 to 16, got ${v.samples}`;
+  }
+  if ('angle' in v && !(Number.isFinite(v.angle) && v.angle >= 0 && v.angle <= 360)) {
+    return `${where}.angle must be a shutter angle in degrees from 0 to 360, got ${v.angle}`;
+  }
+  if ('jitter' in v && typeof v.jitter !== 'boolean' && !unit(v.jitter)) {
+    return `${where}.jitter must be true, false or a number in [0, 1], got ${v.jitter}`;
+  }
+  return null;
+}
+
+/** Normalise a shutter count or `{ samples, angle, jitter }` to `{ samples, angle, jitter }`, or `null` at S=1. */
+function shutterSpec(v, where = 'shutter', allowOne = false) {
+  const why = checkShutter(v, where, allowOne);
+  if (why) throw new Error(why);
+  if (typeof v === 'number') return v === 1 ? null : { samples: v, angle: 180, jitter: 1 };
+  if (v.samples === 1) return null;
+  const angle = 'angle' in v ? v.angle : 180;
+  const jitter = !('jitter' in v) ? 1 : typeof v.jitter === 'boolean' ? Number(v.jitter) : v.jitter;
+  return { samples: v.samples, angle, jitter };
+}
+
+/** Compact manifest encoding of a normalised shutter spec, or undefined at S=1. */
+function shutterValue(spec) {
+  if (!spec) return undefined;
+  if (spec.angle === 180 && spec.jitter === 1) return spec.samples;
+  return spec.jitter === 1
+    ? { samples: spec.samples, angle: spec.angle }
+    : { samples: spec.samples, angle: spec.angle, jitter: spec.jitter };
+}
+
+module.exports = { check, weave, develop, gate, glow, halo, curve, dither, dof, shutterSpec, shutterValue, FLICKER };

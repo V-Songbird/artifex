@@ -14,7 +14,7 @@
 
 const { validate, frameT, frameCount, frameDen, clockAt, solve } = require('./piece.js');
 const { VectorSurface } = require('./surface-vector.js');
-const { weave, develop } = require('./finish.js');
+const { weave, develop, shutterSpec, shutterValue } = require('./finish.js');
 const { toLinear } = require('./colour.js');
 const { sibling } = require('./layer.js');
 
@@ -36,33 +36,62 @@ const encoded = (v) => {
 // One scratch canvas and sum per solve and size, as the finish keeps its tile.
 const EXPOSURES = new WeakMap();
 
+/** Radical-inverse Halton coordinate in (0, 1) for 1-based sample index `i` in `base`. */
+function halton(i, base) {
+  let f = 1, r = 0;
+  for (let n = i; n > 0; n = Math.floor(n / base)) {
+    f /= base;
+    r += f * (n % base);
+  }
+  return r;
+}
+
+/** Compact manifest encoding of the shutter used when exporting `piece`, or undefined at S=1. */
+function exportShutter(piece, override) {
+  const raw = override !== undefined ? override : (piece && piece.finish && piece.finish.shutter);
+  return raw !== undefined && raw !== null ? shutterValue(shutterSpec(raw, 'render: shutter', true)) : undefined;
+}
+
 /**
- * Draw `n` instants across the first half of the frame interval, a 180 degree
- * shutter, and lay their average in linear light on `g`. Only the time moves:
+ * Evaluate `draw` across `spec.samples` stratified (sub-time, Halton sub-pixel)
+ * samples over `spec.angle` degrees and lay their average in linear light on `g`.
  * `clock.frame`, the weave and a box timeline's box stay the frame's own, so a
- * piece stepped by frame holds still and shows no blur.
+ * piece stepped by frame holds temporally still while still gaining spatial AA.
  */
-function expose(g, piece, solved, tt, clock, scale, n) {
+function expose(g, piece, solved, tt, clock, scale, spec, createCanvas) {
   const { width: W, height: H } = g.canvas;
   let x = EXPOSURES.get(solved);
-  if (!x || x.W !== W || x.H !== H) {
-    const canvas = sibling(g.canvas, W, H);
+  if (!x || x.W !== W || x.H !== H || x.doc !== (createCanvas || g.canvas.ownerDocument)) {
+    const canvas = createCanvas ? createCanvas(W, H) : sibling(g.canvas, W, H);
     if (!canvas) throw new Error('render: this environment has no canvas to expose a shutter on');
-    x = { W, H, canvas, g: canvas.getContext('2d', { willReadFrequently: true }), sum: new Float32Array(W * H * 4) };
+    x = { W, H, doc: createCanvas || g.canvas.ownerDocument, canvas, g: canvas.getContext('2d', { willReadFrequently: true }), sum: new Float32Array(W * H * 4) };
     EXPOSURES.set(solved, x);
   }
   const { sum } = x;
   sum.fill(0);
-  const den = frameDen(piece), last = piece.time.loop ? Infinity : (clock.frames - 1) / clock.hz;
+  const n = spec.samples, duty = spec.angle / 360;
+  const timed = !!(piece.time && duty > 0 && (piece.time.loop || clock.frames > 1));
+  const den = timed ? frameDen(piece) : 1;
+  const last = piece.time && !piece.time.loop ? (clock.frames - 1) / clock.hz : Infinity;
+  const canJitter = spec.jitter > 0 && typeof x.g.translate === 'function';
+  const den9 = new Float64Array(9);
   for (let k = 0; k < n; k++) {
-    const open = (k / n) * 0.5;
+    const open = timed ? ((k + 0.5) / n) * duty : 0;
+    const sx = canJitter ? spec.jitter * (halton(k + 1, 2) - 0.5) : 0;
+    const sy = canJitter ? spec.jitter * (halton(k + 1, 3) - 0.5) : 0;
+    const wx = [Math.max(0, Math.min(1, W + sx) - Math.max(0, sx)), 1, Math.max(0, Math.min(W, W + sx) - Math.max(W - 1, sx))];
+    const wy = [Math.max(0, Math.min(1, H + sy) - Math.max(0, sy)), 1, Math.max(0, Math.min(H, H + sy) - Math.max(H - 1, sy))];
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) den9[r * 3 + c] += wx[c] * wy[r];
     x.g.setTransform(1, 0, 0, 1, 0, 0);
     x.g.clearRect(0, 0, W, H);
     x.g.save();
+    if (sx !== 0 || sy !== 0) x.g.translate(sx, sy);
     x.g.scale(scale, scale);
     try {
       if (piece.finish) weave(x.g, piece, solved, clock.frame);
-      piece.draw(x.g, solved.state, Math.min(1, tt + open / den), { ...clock, seconds: Math.min(last, clock.seconds + open / clock.hz) });
+      const subT = timed ? Math.min(1, tt + open / den) : tt;
+      const subClock = timed ? { ...clock, seconds: Math.min(last, clock.seconds + open / clock.hz) } : clock;
+      piece.draw(x.g, solved.state, subT, subClock);
     } finally {
       x.g.restore();
     }
@@ -76,13 +105,16 @@ function expose(g, piece, solved, tt, clock, scale, n) {
     }
   }
   const out = x.g.createImageData(W, H), o = out.data;
-  for (let i = 0; i < o.length; i += 4) {
-    const a = sum[i + 3];
-    if (a <= 0) continue;
-    o[i] = encoded(sum[i] / a);
-    o[i + 1] = encoded(sum[i + 1] / a);
-    o[i + 2] = encoded(sum[i + 2] / a);
-    o[i + 3] = Math.round((a / n) * 255);
+  for (let py = 0, i = 0; py < H; py++) {
+    const ry = (py === 0 ? 0 : py === H - 1 ? 2 : 1) * 3;
+    for (let px = 0; px < W; px++, i += 4) {
+      const a = sum[i + 3];
+      if (a <= 0) continue;
+      o[i] = encoded(sum[i] / a);
+      o[i + 1] = encoded(sum[i + 1] / a);
+      o[i + 2] = encoded(sum[i + 2] / a);
+      o[i + 3] = Math.min(255, Math.round((a / den9[ry + (px === 0 ? 0 : px === W - 1 ? 2 : 1)]) * 255));
+    }
   }
   x.g.setTransform(1, 0, 0, 1, 0, 0);
   x.g.putImageData(out, 0, 0);
@@ -111,9 +143,11 @@ function drawFrame(surface, piece, solved, t, opt = {}) {
   const clock = clockAt(piece, t, opt);
   // A declared finish needs pixels; a surface without a canvas gets the marks.
   const film = !!(piece.finish && surface.canvas);
-  // `opt.shutter`, a film export's sub-frames per frame; absent, one instant.
-  if (opt.shutter > 1 && surface.canvas && piece.time && !piece.play) {
-    expose(surface, piece, solved, tt, clock, scale, opt.shutter);
+  // Export supersampling (`opt.shutter`, or `piece.finish.shutter` under `opt.export`); live preview stays at S=1.
+  const rawShutter = opt.shutter !== undefined ? opt.shutter : (opt.export && piece.finish ? piece.finish.shutter : null);
+  const shutter = rawShutter !== null && rawShutter !== undefined ? shutterSpec(rawShutter, 'render: shutter', true) : null;
+  if (shutter && surface.canvas && !piece.play) {
+    expose(surface, piece, solved, tt, clock, scale, shutter, opt.createCanvas);
     if (film) develop(surface, piece, solved, clock.frame, scale);
     return tt;
   }
@@ -226,4 +260,4 @@ async function renderSound(piece, solved, opt = {}) {
 // start, in seconds; never more than the film's own length.
 const LOOP_TAIL = 6;
 
-module.exports = { drawFrame, renderVector, playheads, renderSound };
+module.exports = { drawFrame, renderVector, playheads, renderSound, exportShutter };

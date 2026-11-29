@@ -135,9 +135,7 @@ finish: {
   choice per element; a stepped simulation cannot be re-read between frames.
   A strip shows whether each smear is as long as the mark's on-screen move
   over the shutter.
-- **`npm --prefix "<library root>" run film -- <piece> --shutter n` blurs the whole frame instead.** It
-  draws `n` sub-frames (2 to 16) across half of each frame and averages them in
-  linear light before the finish, and replay redraws them the same way. It
+- **`finish.shutter` or `npm --prefix "<library root>" run film -- <piece> --shutter n` integrates the whole frame in linear light.** Declare `finish: { shutter: { samples: 8, angle: 180 } }` (or `shutter: n`, `2` to `16`, `angle` `0` to `360` degrees, `jitter` `0` to `1`) so still and MP4 exports evaluate `draw` across `samples` stratified `(sub-time, Halton sub-pixel)` offsets over `angle / 360` of each frame and average them in linear light before the finish while live preview stays at `S = 1`, and replay redraws them the same way. It
   needs a `draw` that reads `t` or `clock.seconds`: a piece stepped by
   `clock.frame` draws the same picture `n` times and gains nothing. On the
   fastest marks a low `n` shows separate copies rather than a smooth smear, so

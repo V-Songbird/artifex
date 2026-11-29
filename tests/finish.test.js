@@ -11,7 +11,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { validate, solve } = require('../core/piece.js');
 const { drawFrame, renderVector } = require('../core/render.js');
-const { check: finishCheck, gate, glow, halo, curve, dither, dof, FLICKER } = require('../core/finish.js');
+const { check: finishCheck, gate, glow, halo, curve, dither, dof, shutterSpec, shutterValue, FLICKER } = require('../core/finish.js');
 const { rgb, toLinear } = require('../core/colour.js');
 
 // Each block of a w x h grid over n samples: its first and one past its last.
@@ -700,4 +700,22 @@ test('dither and dof quantise float ramps and blur RGBA depth-of-field in linear
   assert.ok(softCut[edge + 3] > 0 && softCut[edge + 3] < 255 && Math.abs(softCut[edge] - 220) <= 2, `alpha blurs cleanly without black fringe: ${[...softCut.slice(edge, edge + 4)]}`);
   assert.throws(() => dof(img, dw, dh, new Float32Array(dw * dh), { focus: 2 }), /dof: depth must be positive/);
   assert.throws(() => dof(img, dw, dh, depth, { focus: -1 }), /dof: focus must be a positive/);
+});
+
+test('finish.shutter validates sample counts, shutter angles and sub-pixel jitter, and normalises compact manifest values', () => {
+  const timed = { name: 'shuttered', size: { w: 100, h: 60 }, time: { duration: 1, hz: 24 }, draw() {} };
+  assert.equal(validate({ ...timed, finish: { shutter: 8 } }).finish.shutter, 8);
+  assert.deepEqual(validate({ ...timed, finish: { shutter: { samples: 8, angle: 270, jitter: 0.5 } } }).finish.shutter, { samples: 8, angle: 270, jitter: 0.5 });
+  assert.deepEqual(shutterSpec(4), { samples: 4, angle: 180, jitter: 1 });
+  assert.equal(shutterSpec(1, 'shutter', true), null);
+  assert.equal(shutterSpec({ samples: 1, angle: 90 }, 'shutter', true), null);
+  assert.deepEqual(shutterSpec({ samples: 6, angle: 0, jitter: false }), { samples: 6, angle: 0, jitter: 0 });
+  assert.equal(shutterValue(shutterSpec(6)), 6);
+  assert.deepEqual(shutterValue(shutterSpec({ samples: 6, angle: 270 })), { samples: 6, angle: 270 });
+  assert.deepEqual(shutterValue(shutterSpec({ samples: 6, angle: 180, jitter: 0 })), { samples: 6, angle: 180, jitter: 0 });
+
+  for (const bad of [1, 0, 17, 2.5, null, [], '8', {}, { samples: 1 }, { samples: 17 }, { samples: 4, angle: -1 }, { samples: 4, angle: 361 }, { samples: 4, jitter: 2 }, { samples: 4, extra: 1 }]) {
+    assert.throws(() => validate({ ...timed, finish: { shutter: bad } }), /shutter/);
+  }
+  assert.equal(finishCheck({ shutter: { samples: 4, angle: 0, jitter: true } }), null);
 });

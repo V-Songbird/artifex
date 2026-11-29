@@ -672,7 +672,7 @@ async function drawPng(name, seed, t, width, box, tool = 'styles') {
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(p.size.w * scale);
   canvas.height = Math.round(p.size.h * scale);
-  try { drawn = api.render.drawFrame(canvas.getContext('2d'), p, solved, t, { scale: scale }); } catch (e) { throw failed(e); }
+  try { drawn = api.render.drawFrame(canvas.getContext('2d'), p, solved, t, { scale: scale, export: true }); } catch (e) { throw failed(e); }
   const blob = await new Promise((resolve) => canvas.toBlob(resolve));
   if (!blob) throw refuse('the browser could not encode a ' + canvas.width + ' x ' + canvas.height + ' PNG of ' + name);
   const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -680,7 +680,8 @@ async function drawPng(name, seed, t, width, box, tool = 'styles') {
   for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(at, at + 0x8000));
   // Each painting-medium sheet the build made, when STROKE_LOG logged them: its monotony report.
   const sheets = window.__artifexStrokeLog || [];
-  return { manifest: Object.assign({}, solved.manifest, { t: drawn, scale: scale }), png: btoa(text), monotony: sheets.map(function (s) { return s.monotony(); }) };
+  const shutter = api.render.exportShutter ? api.render.exportShutter(p) : undefined;
+  return { manifest: Object.assign({}, solved.manifest, { t: drawn, scale: scale }, shutter ? { shutter: shutter } : null), png: btoa(text), monotony: sheets.map(function (s) { return s.monotony(); }) };
 }
 
 // Appended to a bundle, before any module runs: every sheet core/medium.js

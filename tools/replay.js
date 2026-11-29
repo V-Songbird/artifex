@@ -1067,7 +1067,7 @@ async function comparePng(bytes, recipe, heads, frames) {
   let before = null;
   return frames.map((i) => {
     const g = canvas();
-    api.render.drawFrame(g, p, solved, heads[i], { scale: recipe.scale });
+    api.render.drawFrame(g, p, solved, heads[i], { scale: recipe.scale, shutter: recipe.shutter });
     const drawn = g.getImageData(0, 0, W, H).data;
     let se = 0, max = 0, pixels = 0, stepPixels = 0, stepMax = 0;
     for (let q = 0; q < saved.length; q += 4) {

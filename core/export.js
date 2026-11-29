@@ -706,12 +706,14 @@ function fileName(kind, name, seed, extra) {
  * offscreen canvas at any scale, not capped. Drawn when called; a promise of
  * the Blob.
  */
-function png(p, s, t, k) {
+function png(p, s, t, k, opts) {
   var manifest = Object.assign(recipe(p, s, t), { scale: k });
+  var shutter = render.exportShutter(p, opts && opts.shutter);
+  if (shutter) manifest.shutter = shutter;
   var o = document.createElement('canvas');
   o.width = Math.round(p.size.w * k);
   o.height = Math.round(p.size.h * k);
-  render.drawFrame(o.getContext('2d'), p, s, t, { scale: k });
+  render.drawFrame(o.getContext('2d'), p, s, t, { scale: k, shutter: shutter });
   return new Promise(function (resolve, reject) {
     o.toBlob(function (blob) { if (blob) resolve(blob); else reject(new Error('the browser could not encode a ' + o.width + ' x ' + o.height + ' PNG')); });
   }).then(function (blob) { return blob.arrayBuffer(); }).then(function (buf) {
