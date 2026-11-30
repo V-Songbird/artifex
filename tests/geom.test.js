@@ -14,7 +14,7 @@ const {
   closestPointOnSegment, segmentIntersection, offsetPolyline,
   lengthOf, bbox, centroid, pointInPoly,
   resample, chaikin, catmullRom, bezier, spline, fitBezier, hobby, chain,
-  ring, ribbon, keyOutline, keyFaults,
+  ring, ribbon, keyOutline, keyFaults, matchOutlines, morphOutline,
   restOnCurve, within, above, clearOf, distribute,
 } = require('../core/geom.js');
 const { fill, outline, crossContours, grow } = require('../core/path.js');
@@ -2022,4 +2022,102 @@ test('restOnCurve and relational helpers refuse malformed inputs by name', () =>
     [() => distribute([[0, 0, 5, 5]], { w: 20, h: 20 }, { axis: 'z' }), /^distribute: axis/],
     [() => distribute(-1, [0, 10]), /^distribute: count/],
   ]) assert.throws(fn, (e) => re.test(e.message));
+});
+
+// ---------------------------------------------------------------------------
+// intrinsic unequal-vertex shape morphing (matchOutlines & morphOutline)
+// ---------------------------------------------------------------------------
+
+test('morphOutline preserves area and perimeter under large rotations where linear keyOutline shrinks toward zero', () => {
+  const sq = [[-20, -20], [20, -20], [20, 20], [-20, 20]];
+  const rot = (pts, th) => pts.map(([x, y]) => [x * Math.cos(th) - y * Math.sin(th), x * Math.sin(th) + y * Math.cos(th)]);
+  const sq150 = rot(sq, (5 * Math.PI) / 6);
+  const sq180 = rot(sq, Math.PI);
+
+  const lin150 = keyOutline([sq, sq150], 0.5);
+  const int150 = morphOutline(sq, sq150, 0.5);
+  const lin180 = keyOutline([sq, sq180], 0.5);
+  const int180 = morphOutline(sq, sq180, 0.5);
+
+  assert.ok(Math.abs(areaOf(lin150)) < Math.abs(areaOf(sq)) * 0.1, 'linear keyOutline loses over 90% of area at 150 degrees');
+  assert.ok(Math.abs(areaOf(lin180)) < 1e-12, 'linear keyOutline collapses to zero area at 180 degrees');
+  assert.ok(near(Math.abs(areaOf(int150)), Math.abs(areaOf(sq)), 1e-6), `intrinsic 150 deg area ${Math.abs(areaOf(int150))}`);
+  assert.ok(near(Math.abs(areaOf(int180)), Math.abs(areaOf(sq)), 1e-6), `intrinsic 180 deg area ${Math.abs(areaOf(int180))}`);
+  assert.ok(near(lengthOf(int150, true), lengthOf(sq, true), 1e-6));
+});
+
+test('matchOutlines and morphOutline align unequal-vertex, rotated, seam-shifted and landmarked shapes', () => {
+  const rot = (pts, th) => pts.map(([x, y]) => [x * Math.cos(th) - y * Math.sin(th), x * Math.sin(th) + y * Math.cos(th)]);
+
+  // 3-vertex triangle into 10-vertex star, then into 6-vertex hexagon via multi-key track.
+  const tri = [[0, -30], [26, 15], [-26, 15]];
+  const star = Array.from({ length: 10 }, (_, i) => {
+    const r = i % 2 === 0 ? 35 : 15;
+    const a = -Math.PI / 2 + (i * Math.PI) / 5;
+    return [Math.cos(a) * r, Math.sin(a) * r];
+  });
+  const hex = Array.from({ length: 6 }, (_, i) => {
+    const a = (i * Math.PI) / 3;
+    return [Math.cos(a) * 28, Math.sin(a) * 28];
+  });
+  assert.throws(() => keyOutline([tri, star], 0.5), { message: /^keyOutline: key 1 has 10 points, key 0 has 3/ });
+
+  const m0 = morphOutline(tri, star, 0);
+  const mHalf = morphOutline(tri, star, 0.5);
+  const m1 = morphOutline(tri, star, 1);
+  assert.equal(m0.length, mHalf.length);
+  assert.equal(mHalf.length, m1.length);
+  assert.ok(near(Math.abs(areaOf(m0)), Math.abs(areaOf(tri)), 1e-6));
+  assert.ok(near(Math.abs(areaOf(m1)), Math.abs(areaOf(star)), 1e-6));
+  assert.equal(keyFaults([m0, mHalf, m1], { ratio: 100 }).filter((f) => f.type === 'cross').length, 0, 'closed morph does not self-cross');
+
+  // Multi-key track value stepping across three unequal-vertex keys.
+  const kMid = morphOutline([tri, star, hex], 1.5);
+  assert.deepStrictEqual(kMid, morphOutline(star, hex, 0.5));
+  assert.deepStrictEqual(morphOutline([tri, star, hex], -2), morphOutline(tri, star, 0));
+  assert.deepStrictEqual(morphOutline([tri, star, hex], 9), morphOutline(star, hex, 1));
+
+  // Unaligned 6-vertex L-shape vs cyclically shifted, rotated, opposite-winding 12-vertex L-shape.
+  const L1 = [[0, 0], [60, 0], [60, 20], [20, 20], [20, 60], [0, 60]];
+  const L2dense = rot([
+    [0, 0], [30, 0], [60, 0], [60, 10], [60, 20], [40, 20],
+    [20, 20], [20, 40], [20, 60], [10, 60], [0, 60], [0, 30],
+  ], 1.15);
+  const L2shiftedRev = [...L2dense.slice(5), ...L2dense.slice(0, 5)].reverse();
+  const lBlend = morphOutline(L1, L2shiftedRev, 0.5);
+  assert.ok(near(Math.abs(areaOf(lBlend)), Math.abs(areaOf(L1)), 1e-4), `DP corner lock keeps exact area ${Math.abs(areaOf(lBlend))}`);
+
+  // Explicit landmarks and pre-aligned fast path (align: false), plus open polylines (close: false).
+  const pinned = matchOutlines(tri, star, { landmarks: [[0, 0], [1, 4], [2, 6]] });
+  assert.ok(pinned.pairs.some(([ia, ib]) => ia === 0 && ib === 0));
+  assert.ok(pinned.pairs.some(([ia, ib]) => ia === 1 && ib === 4));
+  assert.ok(pinned.pairs.some(([ia, ib]) => ia === 2 && ib === 6));
+  const fast = morphOutline(pinned.a, pinned.b, 0.35, { align: false });
+  assert.equal(fast.length, pinned.a.length);
+
+  const reedA = [[0, 0], [0, -40]];
+  const reedB = [[0, 0], [20, -28], [40, -40]];
+  const reedMid = morphOutline(reedA, reedB, 0.5, { close: false });
+  assert.deepStrictEqual(reedMid[0], [0, 0], 'open outline anchors at its start point by default');
+  assert.ok(near(lengthOf(reedMid, false), (lengthOf(reedA, false) + lengthOf(reedB, false)) / 2, 1e-6));
+});
+
+test('matchOutlines and morphOutline refuse invalid outlines, landmarks and options by name', async (t) => {
+  const sq = [[0, 0], [10, 0], [10, 10], [0, 10]];
+  const tri = [[0, 0], [10, 0], [5, 10]];
+  const cases = [
+    ['too few closed points', () => matchOutlines([[0, 0], [1, 1]], sq), /^matchOutlines: needs at least 3 distinct points/],
+    ['too few open points', () => matchOutlines([[0, 0]], [[0, 0], [1, 1]], { close: false }), /^matchOutlines: needs at least 2 distinct points/],
+    ['empty landmarks', () => matchOutlines(tri, sq, { landmarks: [] }), /^matchOutlines: landmarks must be a non-empty array/],
+    ['out-of-range landmark', () => matchOutlines(tri, sq, { landmarks: [[3, 0]] }), /^matchOutlines: landmark 0 \[3, 0\] is out of bounds/],
+    ['non-monotonic open landmarks', () => matchOutlines(tri, sq, { close: false, landmarks: [[1, 2], [2, 1]] }), /^matchOutlines: open-outline landmarks must increase strictly/],
+    ['non-monotonic closed landmarks', () => matchOutlines(sq, sq, { landmarks: [[0, 0], [2, 3], [3, 1]] }), /^matchOutlines: closed-outline landmarks must advance monotonically/],
+    ['align false unequal counts', () => morphOutline(tri, sq, 0.5, { align: false }), /^morphOutline: align: false requires equal vertex counts/],
+    ['bad anchor', () => morphOutline(sq, sq, 0.5, { anchor: 'top' }), /^morphOutline: anchor must be/],
+    ['non-finite u', () => morphOutline(sq, sq, NaN), /^morphOutline: u must be a finite number/],
+    ['single key list', () => morphOutline([sq], 0.5), /^morphOutline: needs at least two key outlines/],
+  ];
+  for (const [name, fn, re] of cases) {
+    await t.test(name, () => assert.throws(fn, { message: re }));
+  }
 });

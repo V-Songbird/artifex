@@ -113,3 +113,81 @@ test('squashStretch preserves area in 2D and volume in 3D along any axis', () =>
   const pivotStays = squashStretch([[3, 4]], { pivot: [3, 4], axis: [1, 0], stretch: 3 });
   assert.deepEqual(pivotStays, [[3, 4]]);
 });
+
+test('shapeMesh supports interior hole rings without bridging hole interiors or clipping corners', () => {
+  const outer = [[0, 0], [120, 0], [120, 100], [0, 100]];
+  const holeA = [[20, 20], [50, 20], [50, 80], [20, 80]];
+  const holeB = [[75, 30], [100, 30], [100, 70], [75, 70]];
+  const mesh = shapeMesh(outer, 10, { holes: [holeA, holeB] });
+  assert.deepEqual(shapeMesh(outer, 10, [holeA, holeB]), mesh, 'array shorthand matches options object');
+  assert.equal(mesh.holes.length, 2);
+
+  let area = 0;
+  let insideHole = 0;
+  for (const [a, b, c] of mesh.triangles) {
+    const [p, q, r] = [mesh.points[a], mesh.points[b], mesh.points[c]];
+    area += Math.abs((q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1])) / 2;
+    const cx = (p[0] + q[0] + r[0]) / 3, cy = (p[1] + q[1] + r[1]) / 3;
+    if ((cx > 20 && cx < 50 && cy > 20 && cy < 80) || (cx > 75 && cx < 100 && cy > 30 && cy < 70)) insideHole++;
+  }
+  assert.equal(insideHole, 0, 'no triangle centroid lies inside an interior hole');
+  assert.ok(Math.abs(area - (12000 - 1800 - 1000)) < 1e-6, `exact holed area 9200, got ${area}`);
+
+  const bend = deformer(mesh);
+  const leftPin = nearest(mesh, 0, 50), rightPin = nearest(mesh, 120, 50);
+  const bent = bend([[leftPin, [0, 50]], [rightPin, [120, 75]]], { rounds: 16 });
+  const bentHole0 = mesh.holes[0].map((i) => bent[i]);
+  assert.equal(bentHole0.length, mesh.holes[0].length);
+  assert.ok(bentHole0.every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])));
+});
+
+test('triangle-graph geodesic pin falloff isolates opposite lips across narrow concave air gaps where Euclidean ARAP pulls them together', () => {
+  // Open jaws separated by a 2-unit air gap (y = 20..22) while mesh spacing is 8.
+  const jaw = [
+    [0, 0], [100, 0], [100, 20], [25, 20],
+    [25, 22], [100, 22], [100, 42], [0, 42],
+  ];
+  const mesh = shapeMesh(jaw, 8);
+  let area = 0;
+  let gapCrossings = 0;
+  for (const [a, b, c] of mesh.triangles) {
+    const [p, q, r] = [mesh.points[a], mesh.points[b], mesh.points[c]];
+    area += Math.abs((q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1])) / 2;
+    for (const [u, v] of [[p, q], [q, r], [r, p]]) {
+      if (Math.min(u[0], v[0]) > 25.1 && ((u[1] <= 20 && v[1] >= 22) || (v[1] <= 20 && u[1] >= 22))) gapCrossings++;
+    }
+  }
+  assert.equal(gapCrossings, 0, 'constrained triangulation never bridges the 2-unit concave air gap');
+  assert.ok(Math.abs(area - (100 * 42 - 75 * 2)) < 1e-6, `exact jaw area 4050, got ${area}`);
+
+  const upperTip = nearest(mesh, 100, 18);
+  const upperMid = nearest(mesh, 75, 10);
+  const lowerTip = nearest(mesh, 100, 24);
+  const bend = deformer(mesh);
+
+  const geoBent = bend([[upperTip, [100, -12]]], { falloff: 55, rounds: 16 });
+  const eucBent = bend([[upperTip, [100, -12]]], { falloff: 55, distance: 'euclidean', rounds: 16 });
+
+  const upperLift = mesh.points[upperMid][1] - geoBent[upperMid][1];
+  const geoLowerSlip = Math.hypot(geoBent[lowerTip][0] - mesh.points[lowerTip][0], geoBent[lowerTip][1] - mesh.points[lowerTip][1]);
+  const eucLowerSlip = Math.hypot(eucBent[lowerTip][0] - mesh.points[lowerTip][0], eucBent[lowerTip][1] - mesh.points[lowerTip][1]);
+
+  assert.ok(upperLift > 8, `upper lip lifts smoothly under geodesic falloff (${upperLift})`);
+  assert.equal(geoLowerSlip, 0, 'lower lip stays completely motionless across the air gap under geodesic falloff');
+  assert.ok(eucLowerSlip > 20, `Euclidean ARAP drags the lower lip across the air gap (${eucLowerSlip})`);
+});
+
+test('shapeMesh and deformer refuse malformed holes, falloff and distance options by name', async (t) => {
+  const mesh = shapeMesh(bar, 20), bend = deformer(mesh);
+  const cases = [
+    ['non-array holes', () => shapeMesh(bar, 10, { holes: 'bad' }), /^shapeMesh: holes must be an array/],
+    ['short hole ring', () => shapeMesh(bar, 10, [[[0, 0], [1, 1]]]), /^shapeMesh: takes a closed outline of at least 3/],
+    ['bad options type', () => shapeMesh(bar, 10, 'bad'), /^shapeMesh: options must be an object/],
+    ['zero falloff', () => bend([[0, [0, 0]]], { falloff: 0 }), /^deformer: falloff must be a distance over 0, got 0/],
+    ['negative pin falloff', () => bend([[0, [0, 0], -5]]), /^deformer: pin falloff must be a distance over 0, got -5/],
+    ['unknown distance metric', () => bend([[0, [0, 0]]], { distance: 'manhattan' }), /^deformer: distance must be 'geodesic' or 'euclidean'/],
+  ];
+  for (const [name, fn, re] of cases) {
+    await t.test(name, () => assert.throws(fn, { message: re }));
+  }
+});

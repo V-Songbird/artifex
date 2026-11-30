@@ -1021,6 +1021,504 @@ function keyFaults(keys, { ratio, steps = 2, close = true } = {}) {
   return crosses.concat(stretches);
 }
 
+function cleanOutline(who, pts, close) {
+  if (!Array.isArray(pts)) throw new TypeError(`${who}: expected an outline array of [x, y] points`);
+  const out = [];
+  const rawToClean = new Int32Array(pts.length);
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    if (!Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) {
+      throw new TypeError(`${who}: point ${i} must be a finite [x, y]`);
+    }
+    const prev = out[out.length - 1];
+    if (!prev || prev[0] !== p[0] || prev[1] !== p[1]) out.push([p[0], p[1]]);
+    rawToClean[i] = out.length - 1;
+  }
+  if (close && out.length > 1 && out[0][0] === out[out.length - 1][0] && out[0][1] === out[out.length - 1][1]) {
+    out.pop();
+    for (let i = rawToClean.length - 1; i >= 0 && rawToClean[i] === out.length; i--) rawToClean[i] = 0;
+  }
+  const least = close ? 3 : 2;
+  if (out.length < least) throw new RangeError(`${who}: needs at least ${least} distinct points, got ${out.length}`);
+  return { pts: out, rawToClean };
+}
+
+function wrapAngle(a) {
+  let r = (a + Math.PI) % (2 * Math.PI);
+  if (r <= 0) r += 2 * Math.PI;
+  return r - Math.PI;
+}
+
+function signedArea2(pts) {
+  let a = 0;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    a += pts[j][0] * pts[i][1] - pts[i][0] * pts[j][1];
+  }
+  return a;
+}
+
+function outlineIntrinsic(pts, close) {
+  const n = pts.length;
+  const edgeCount = close ? n : n - 1;
+  const len = new Float64Array(edgeCount);
+  const ang = new Float64Array(edgeCount);
+  let total = 0;
+  for (let i = 0; i < edgeCount; i++) {
+    const a = pts[i]; const b = pts[(i + 1) % n];
+    const dx = b[0] - a[0]; const dy = b[1] - a[1];
+    len[i] = Math.hypot(dx, dy);
+    ang[i] = Math.atan2(dy, dx);
+    total += len[i];
+  }
+  const arc = new Float64Array(edgeCount + 1);
+  let run = 0;
+  for (let i = 0; i < edgeCount; i++) {
+    run += len[i];
+    arc[i + 1] = total > 0 ? run / total : (i + 1) / edgeCount;
+  }
+  const turns = new Float64Array(n);
+  if (close) {
+    for (let i = 0; i < n; i++) turns[i] = wrapAngle(ang[i] - ang[(i + n - 1) % n]);
+  } else {
+    for (let i = 1; i < n - 1; i++) turns[i] = wrapAngle(ang[i] - ang[i - 1]);
+  }
+  return { len, ang, arc, turns, total };
+}
+
+function dpSpanAnchors(tA, sA, tB, sB) {
+  const n = tA.length; const m = tB.length;
+  if (n === 0 || m === 0) return { matched: [], cost: 0 };
+  const W = m + 1;
+  const dp = new Float64Array((n + 1) * W).fill(Infinity);
+  const bt = new Uint8Array((n + 1) * W);
+  const skipEps = 1e-3;
+  dp[0] = 0;
+  for (let i = 1; i <= n; i++) {
+    dp[i * W] = dp[(i - 1) * W] + tA[i - 1] * tA[i - 1] + skipEps;
+    bt[i * W] = 2;
+  }
+  for (let j = 1; j <= m; j++) {
+    dp[j] = dp[j - 1] + tB[j - 1] * tB[j - 1] + skipEps;
+    bt[j] = 3;
+  }
+  for (let i = 1; i <= n; i++) {
+    const ta = tA[i - 1]; const sa = sA[i - 1];
+    const skipA = ta * ta + skipEps;
+    for (let j = 1; j <= m; j++) {
+      const tb = tB[j - 1]; const sb = sB[j - 1];
+      const dt = ta - tb; const ds = sa - sb;
+      const cMatch = dp[(i - 1) * W + (j - 1)] + dt * dt + 0.5 * ds * ds;
+      const cA = dp[(i - 1) * W + j] + skipA;
+      const cB = dp[i * W + (j - 1)] + tb * tb + skipEps;
+      const idx = i * W + j;
+      if (cMatch <= cA && cMatch <= cB) { dp[idx] = cMatch; bt[idx] = 1; }
+      else if (cA <= cB) { dp[idx] = cA; bt[idx] = 2; }
+      else { dp[idx] = cB; bt[idx] = 3; }
+    }
+  }
+  const matched = [];
+  let i = n; let j = m;
+  while (i > 0 || j > 0) {
+    const move = bt[i * W + j];
+    if (move === 1) { matched.push([i - 1, j - 1]); i--; j--; }
+    else if (move === 2) i--;
+    else j--;
+  }
+  matched.reverse();
+  return { matched, cost: dp[n * W + m] };
+}
+
+function sampleChainAt(chain, cum, u) {
+  const total = cum[cum.length - 1];
+  if (!(total > 0) || u <= 0) return [chain[0][0], chain[0][1]];
+  if (u >= 1) return [chain[chain.length - 1][0], chain[chain.length - 1][1]];
+  const d = u * total;
+  let k = 0;
+  while (k < chain.length - 2 && cum[k + 1] < d) k++;
+  const seg = cum[k + 1] - cum[k];
+  const t = seg > 0 ? (d - cum[k]) / seg : 0;
+  return [
+    chain[k][0] + (chain[k + 1][0] - chain[k][0]) * t,
+    chain[k][1] + (chain[k + 1][1] - chain[k][1]) * t,
+  ];
+}
+
+function refineSpan(chainA, chainB) {
+  const cumOf = (ch) => {
+    const c = new Float64Array(ch.length);
+    for (let i = 1; i < ch.length; i++) {
+      c[i] = c[i - 1] + Math.hypot(ch[i][0] - ch[i - 1][0], ch[i][1] - ch[i - 1][1]);
+    }
+    return c;
+  };
+  const cumA = cumOf(chainA); const cumB = cumOf(chainB);
+  const totA = cumA[cumA.length - 1] || 1;
+  const totB = cumB[cumB.length - 1] || 1;
+  const knots = [];
+  for (let i = 1; i < chainA.length - 1; i++) knots.push({ u: cumA[i] / totA, ia: i, jb: -1 });
+  for (let j = 1; j < chainB.length - 1; j++) knots.push({ u: cumB[j] / totB, ia: -1, jb: j });
+  knots.sort((p, q) => p.u - q.u);
+  const merged = [];
+  for (const k of knots) {
+    if (k.u <= 1e-7 || k.u >= 1 - 1e-7) continue;
+    const prev = merged[merged.length - 1];
+    if (prev && Math.abs(k.u - prev.u) <= 1e-7 && ((prev.ia < 0 && k.ia >= 0) || (prev.jb < 0 && k.jb >= 0))) {
+      if (k.ia >= 0) prev.ia = k.ia;
+      if (k.jb >= 0) prev.jb = k.jb;
+      prev.u = (prev.u + k.u) / 2;
+    } else if (!prev || k.u - prev.u > 1e-7) {
+      merged.push({ ...k });
+    }
+  }
+  const outA = [[chainA[0][0], chainA[0][1]]];
+  const outB = [[chainB[0][0], chainB[0][1]]];
+  for (const m of merged) {
+    outA.push(m.ia >= 0 ? [chainA[m.ia][0], chainA[m.ia][1]] : sampleChainAt(chainA, cumA, m.u));
+    outB.push(m.jb >= 0 ? [chainB[m.jb][0], chainB[m.jb][1]] : sampleChainAt(chainB, cumB, m.u));
+  }
+  return { outA, outB };
+}
+
+/**
+ * Align two outlines (possibly with different vertex counts) via dynamic-programming
+ * turning-angle and arc-length correspondence, preserving explicit `landmarks`
+ * (`[[indexA, indexB], ...]`) when given. Returns `{ a, b, pairs }` where `a` and `b`
+ * have identical vertex counts and preserve every vertex of both input outlines.
+ */
+function matchOutlines(a, b, opts = {}) {
+  if (!opts || typeof opts !== 'object' || Array.isArray(opts)) {
+    throw new TypeError('matchOutlines: options must be an object');
+  }
+  const { close = true, landmarks = null, cyclic = true, orient: orientOpt = null } = opts;
+  if (typeof close !== 'boolean') throw new TypeError('matchOutlines: close must be true or false');
+  if (typeof cyclic !== 'boolean') throw new TypeError('matchOutlines: cyclic must be true or false');
+  if (orientOpt !== null && typeof orientOpt !== 'boolean') {
+    throw new TypeError('matchOutlines: orient must be true, false or null');
+  }
+  const ca = cleanOutline('matchOutlines', a, close);
+  const cbRaw = cleanOutline('matchOutlines', b, close);
+  const A = ca.pts;
+  let B = cbRaw.pts;
+  const n = A.length; const m = B.length;
+  const autoOrient = orientOpt === null ? (close && landmarks === null) : orientOpt;
+  let reversedB = false;
+  if (close && autoOrient) {
+    const areaA = signedArea2(A); const areaB = signedArea2(B);
+    if (areaA !== 0 && areaB !== 0 && Math.sign(areaA) !== Math.sign(areaB)) {
+      B = [B[0], ...B.slice(1).reverse()];
+      reversedB = true;
+    }
+  }
+  const mapRawB = (rawJ) => {
+    const cj = cbRaw.rawToClean[rawJ];
+    return reversedB && cj > 0 ? m - cj : cj;
+  };
+  const unmapCleanB = (cj) => (reversedB && cj > 0 ? m - cj : cj);
+
+  let parsedLandmarks = null;
+  if (landmarks !== null && landmarks !== undefined) {
+    if (!Array.isArray(landmarks) || landmarks.length === 0) {
+      throw new TypeError('matchOutlines: landmarks must be a non-empty array of [indexA, indexB] pairs');
+    }
+    parsedLandmarks = landmarks.map((pair, k) => {
+      if (!Array.isArray(pair) || pair.length !== 2 || !Number.isInteger(pair[0]) || !Number.isInteger(pair[1])) {
+        throw new TypeError(`matchOutlines: landmark ${k} must be an integer [indexA, indexB] pair`);
+      }
+      if (pair[0] < 0 || pair[0] >= a.length || pair[1] < 0 || pair[1] >= b.length) {
+        throw new RangeError(`matchOutlines: landmark ${k} [${pair[0]}, ${pair[1]}] is out of bounds for lengths ${a.length} and ${b.length}`);
+      }
+      return [ca.rawToClean[pair[0]], mapRawB(pair[1])];
+    });
+  }
+
+  const solveBetween = (seqA, seqB, fixedPairs) => {
+    const iA = outlineIntrinsic(seqA, false);
+    const iB = outlineIntrinsic(seqB, false);
+    const anchors = [];
+    let totalCost = 0;
+    for (let s = 0; s < fixedPairs.length - 1; s++) {
+      const [a0, b0] = fixedPairs[s];
+      const [a1, b1] = fixedPairs[s + 1];
+      anchors.push([a0, b0]);
+      const inA = a1 - a0 - 1; const inB = b1 - b0 - 1;
+      if (inA > 0 && inB > 0) {
+        const lenA = (iA.arc[a1] - iA.arc[a0]) || 1;
+        const lenB = (iB.arc[b1] - iB.arc[b0]) || 1;
+        const tSubA = new Float64Array(inA); const sSubA = new Float64Array(inA);
+        for (let i = 0; i < inA; i++) {
+          tSubA[i] = iA.turns[a0 + 1 + i];
+          sSubA[i] = (iA.arc[a0 + 1 + i] - iA.arc[a0]) / lenA;
+        }
+        const tSubB = new Float64Array(inB); const sSubB = new Float64Array(inB);
+        for (let j = 0; j < inB; j++) {
+          tSubB[j] = iB.turns[b0 + 1 + j];
+          sSubB[j] = (iB.arc[b0 + 1 + j] - iB.arc[b0]) / lenB;
+        }
+        const sub = dpSpanAnchors(tSubA, sSubA, tSubB, sSubB);
+        totalCost += sub.cost;
+        for (const [mi, mj] of sub.matched) anchors.push([a0 + 1 + mi, b0 + 1 + mj]);
+      } else if (inA > 0) {
+        for (let i = 0; i < inA; i++) totalCost += iA.turns[a0 + 1 + i] ** 2 + 1e-3;
+      } else if (inB > 0) {
+        for (let j = 0; j < inB; j++) totalCost += iB.turns[b0 + 1 + j] ** 2 + 1e-3;
+      }
+    }
+    anchors.push(fixedPairs[fixedPairs.length - 1]);
+    return { anchors, cost: totalCost };
+  };
+
+  if (!close) {
+    const fixed = parsedLandmarks ? [...parsedLandmarks] : [[0, 0], [n - 1, m - 1]];
+    for (let k = 1; k < fixed.length; k++) {
+      if (fixed[k][0] <= fixed[k - 1][0] || fixed[k][1] <= fixed[k - 1][1]) {
+        throw new RangeError('matchOutlines: open-outline landmarks must increase strictly on both outlines');
+      }
+    }
+    if (fixed[0][0] !== 0 || fixed[0][1] !== 0) {
+      if (fixed[0][0] === 0 || fixed[0][1] === 0) {
+        throw new RangeError('matchOutlines: open-outline endpoint landmark 0 must pair index 0 with index 0');
+      }
+      fixed.unshift([0, 0]);
+    }
+    const tail = fixed[fixed.length - 1];
+    if (tail[0] !== n - 1 || tail[1] !== m - 1) {
+      if (tail[0] === n - 1 || tail[1] === m - 1) {
+        throw new RangeError('matchOutlines: open-outline end landmark must pair the final vertices together');
+      }
+      fixed.push([n - 1, m - 1]);
+    }
+    const { anchors } = solveBetween(A, B, fixed);
+    const alignedA = []; const alignedB = [];
+    for (let k = 0; k < anchors.length - 1; k++) {
+      const [a0, b0] = anchors[k]; const [a1, b1] = anchors[k + 1];
+      const { outA, outB } = refineSpan(A.slice(a0, a1 + 1), B.slice(b0, b1 + 1));
+      for (let q = 0; q < outA.length; q++) { alignedA.push(outA[q]); alignedB.push(outB[q]); }
+    }
+    alignedA.push([A[n - 1][0], A[n - 1][1]]);
+    alignedB.push([B[m - 1][0], B[m - 1][1]]);
+    return { a: alignedA, b: alignedB, pairs: anchors };
+  }
+
+  const rotRing = (pts, start) => {
+    const out = [];
+    for (let i = 0; i < pts.length; i++) out.push(pts[(start + i) % pts.length]);
+    out.push(pts[start]);
+    return out;
+  };
+
+  let startA = 0; let startB = 0; let cycAnchors = null;
+  if (parsedLandmarks) {
+    [startA, startB] = parsedLandmarks[0];
+    const fixed = [[0, 0]];
+    for (let k = 1; k < parsedLandmarks.length; k++) {
+      const da = (parsedLandmarks[k][0] - startA + n) % n;
+      const db = (parsedLandmarks[k][1] - startB + m) % m;
+      if (da <= fixed[fixed.length - 1][0] || db <= fixed[fixed.length - 1][1]) {
+        throw new RangeError('matchOutlines: closed-outline landmarks must advance monotonically around both rings');
+      }
+      fixed.push([da, db]);
+    }
+    fixed.push([n, m]);
+    const rA = rotRing(A, startA); const rB = rotRing(B, startB);
+    cycAnchors = solveBetween(rA, rB, fixed).anchors;
+  } else {
+    const intA = outlineIntrinsic(A, true);
+    const intB = outlineIntrinsic(B, true);
+    if (!cyclic) {
+      const rA = rotRing(A, 0); const rB = rotRing(B, 0);
+      cycAnchors = solveBetween(rA, rB, [[0, 0], [n, m]]).anchors;
+    } else {
+      let bestI = 0;
+      for (let i = 1; i < n; i++) {
+        if (Math.abs(intA.turns[i]) > Math.abs(intA.turns[bestI]) + 1e-9) bestI = i;
+      }
+      startA = bestI;
+      const rA = rotRing(A, startA);
+      const cands = [startA < m && n === m ? startA : 0];
+      const scored = [];
+      for (let j = 0; j < m; j++) {
+        if (j !== cands[0]) scored.push({ j, d: (intA.turns[startA] - intB.turns[j]) ** 2 });
+      }
+      if (m <= 48) {
+        for (const s of scored) cands.push(s.j);
+      } else {
+        scored.sort((p, q) => p.d - q.d);
+        for (let k = 0; k < Math.min(23, scored.length); k++) cands.push(scored[k].j);
+      }
+      let bestCost = Infinity;
+      for (const j0 of cands) {
+        const rB = rotRing(B, j0);
+        const solved = solveBetween(rA, rB, [[0, 0], [n, m]]);
+        const cost = (intA.turns[startA] - intB.turns[j0]) ** 2 + solved.cost;
+        if (cost < bestCost - 1e-6) {
+          bestCost = cost;
+          startB = j0;
+          cycAnchors = solved.anchors;
+        }
+      }
+    }
+  }
+
+  const rA = rotRing(A, startA);
+  const rB = rotRing(B, startB);
+  const alignedA = []; const alignedB = [];
+  let zeroIdx = -1;
+  for (let k = 0; k < cycAnchors.length - 1; k++) {
+    const [a0, b0] = cycAnchors[k]; const [a1, b1] = cycAnchors[k + 1];
+    const { outA, outB } = refineSpan(rA.slice(a0, a1 + 1), rB.slice(b0, b1 + 1));
+    for (let q = 0; q < outA.length; q++) {
+      if (zeroIdx < 0 && outA[q][0] === A[0][0] && outA[q][1] === A[0][1]) zeroIdx = alignedA.length;
+      alignedA.push(outA[q]);
+      alignedB.push(outB[q]);
+    }
+  }
+  if (zeroIdx > 0) {
+    const rotArr = (arr, s) => [...arr.slice(s), ...arr.slice(0, s)];
+    const outPairs = cycAnchors.slice(0, -1).map(([da, db]) => [(startA + da) % n, unmapCleanB((startB + db) % m)]);
+    outPairs.sort((p, q) => p[0] - q[0]);
+    return { a: rotArr(alignedA, zeroIdx), b: rotArr(alignedB, zeroIdx), pairs: outPairs };
+  }
+  const outPairs = cycAnchors.slice(0, -1).map(([da, db]) => [(startA + da) % n, unmapCleanB((startB + db) % m)]);
+  return { a: alignedA, b: alignedB, pairs: outPairs };
+}
+
+function closeEdgeLengths(baseLen, phi) {
+  const n = baseLen.length;
+  const L = Float64Array.from(baseLen);
+  const active = new Uint8Array(n).fill(1);
+  for (let pass = 0; pass < 4; pass++) {
+    let ex = 0; let ey = 0;
+    let scc = 0; let scs = 0; let sss = 0;
+    for (let i = 0; i < n; i++) {
+      const c = Math.cos(phi[i]); const s = Math.sin(phi[i]);
+      ex += L[i] * c; ey += L[i] * s;
+      if (active[i]) {
+        const w = Math.max(baseLen[i], 1e-6) ** 2;
+        scc += w * c * c; scs += w * c * s; sss += w * s * s;
+      }
+    }
+    if (Math.hypot(ex, ey) <= 1e-12) return L;
+    const det = scc * sss - scs * scs;
+    if (!(det > 1e-24)) break;
+    const lx = (sss * ex - scs * ey) / det;
+    const ly = (-scs * ex + scc * ey) / det;
+    let clamped = false;
+    for (let i = 0; i < n; i++) {
+      if (!active[i]) continue;
+      const w = Math.max(baseLen[i], 1e-6) ** 2;
+      const next = L[i] - w * (lx * Math.cos(phi[i]) + ly * Math.sin(phi[i]));
+      if (next < 0) { L[i] = 0; active[i] = 0; clamped = true; }
+      else L[i] = next;
+    }
+    if (!clamped) return L;
+  }
+  return L;
+}
+
+function morphMatched(A, B, u, close, anchor) {
+  const n = A.length;
+  if (u <= 0) return A.map((p) => [p[0], p[1]]);
+  if (u >= 1) return B.map((p) => [p[0], p[1]]);
+  const iA = outlineIntrinsic(A, close);
+  const iB = outlineIntrinsic(B, close);
+  const m = iA.len.length;
+
+  const cA = close ? centroid(A) : A[0];
+  const cB = close ? centroid(B) : B[0];
+  let dot = 0; let cross = 0;
+  for (let i = 0; i < n; i++) {
+    const ax = A[i][0] - cA[0]; const ay = A[i][1] - cA[1];
+    const bx = B[i][0] - cB[0]; const by = B[i][1] - cB[1];
+    dot += ax * bx + ay * by;
+    cross += ax * by - ay * bx;
+  }
+  const globalRot = dot === 0 && cross === 0 ? wrapAngle(iB.ang[0] - iA.ang[0]) : Math.atan2(cross, dot);
+  const phi0Target = iA.ang[0] + globalRot + wrapAngle(iB.ang[0] - (iA.ang[0] + globalRot));
+
+  const phi = new Float64Array(m);
+  const len = new Float64Array(m);
+  phi[0] = iA.ang[0] + u * (phi0Target - iA.ang[0]);
+  len[0] = iA.len[0] * (1 - u) + iB.len[0] * u;
+  for (let k = 1; k < m; k++) {
+    const turnK = iA.turns[k] * (1 - u) + iB.turns[k] * u;
+    phi[k] = phi[k - 1] + turnK;
+    len[k] = iA.len[k] * (1 - u) + iB.len[k] * u;
+  }
+  const finalLen = close ? closeEdgeLengths(len, phi) : len;
+  const raw = new Array(n);
+  raw[0] = [0, 0];
+  for (let k = 0; k < n - 1; k++) {
+    raw[k + 1] = [
+      raw[k][0] + finalLen[k] * Math.cos(phi[k]),
+      raw[k][1] + finalLen[k] * Math.sin(phi[k]),
+    ];
+  }
+  const mode = anchor === null || anchor === undefined ? (close ? 'centroid' : 'start') : anchor;
+  let refNow; let refTarget;
+  if (mode === 'centroid') {
+    refNow = centroid(raw);
+    refTarget = [cA[0] * (1 - u) + cB[0] * u, cA[1] * (1 - u) + cB[1] * u];
+  } else if (mode === 'start') {
+    refNow = raw[0];
+    refTarget = [A[0][0] * (1 - u) + B[0][0] * u, A[0][1] * (1 - u) + B[0][1] * u];
+  } else if (Number.isInteger(mode) && mode >= 0 && mode < n) {
+    refNow = raw[mode];
+    refTarget = [A[mode][0] * (1 - u) + B[mode][0] * u, A[mode][1] * (1 - u) + B[mode][1] * u];
+  } else {
+    throw new RangeError(`morphOutline: anchor must be 'centroid', 'start', or a vertex index in 0..${n - 1}, got ${mode}`);
+  }
+  const dx = refTarget[0] - refNow[0]; const dy = refTarget[1] - refNow[1];
+  return raw.map((p) => [p[0] + dx, p[1] + dy]);
+}
+
+/**
+ * Intrinsic angle and edge-length shape morphing for equal or unequal-vertex outlines.
+ *
+ * Call as `morphOutline(a, b, u, opts)` for two outlines at `u` in `[0, 1]`, or as
+ * `morphOutline(keys, v, opts)` for an array of two or more outlines at track value `v`.
+ * Unlike `keyOutline`, outlines may differ in vertex count (aligned via `matchOutlines`)
+ * and rotating shapes keep their size instead of shrinking linearly through the chord.
+ */
+function morphOutline(first, second, third, fourth) {
+  const isKeyList = Array.isArray(first) && Array.isArray(first[0]) && Array.isArray(first[0][0]);
+  let a; let b; let u; let opts;
+  if (isKeyList) {
+    const keys = first;
+    if (keys.length < 2) throw new TypeError(`morphOutline: needs at least two key outlines, got ${keys.length}`);
+    const v = second;
+    opts = third === undefined ? {} : third;
+    if (!Number.isFinite(v)) throw new TypeError(`morphOutline: v must be a finite number, got ${v}`);
+    const last = keys.length - 1;
+    const clamped = Math.max(0, Math.min(last, v));
+    const k = Math.min(Math.floor(clamped), last - 1);
+    a = keys[k]; b = keys[k + 1]; u = clamped - k;
+  } else {
+    if (Array.isArray(first) && first.length === 0 && (third === undefined || typeof third === 'object')) {
+      throw new TypeError('morphOutline: needs at least two key outlines, got 0');
+    }
+    a = first; b = second; u = third;
+    opts = fourth === undefined ? {} : fourth;
+    if (!Number.isFinite(u)) throw new TypeError(`morphOutline: u must be a finite number, got ${u}`);
+  }
+  if (!opts || typeof opts !== 'object' || Array.isArray(opts)) {
+    throw new TypeError('morphOutline: options must be an object');
+  }
+  const { close = true, align = true, landmarks = null, cyclic = true, orient = null, anchor = null } = opts;
+  if (typeof close !== 'boolean') throw new TypeError('morphOutline: close must be true or false');
+  if (typeof align !== 'boolean') throw new TypeError('morphOutline: align must be true or false');
+  const clampedU = Math.max(0, Math.min(1, u));
+  if (!align) {
+    const ca = cleanOutline('morphOutline', a, close);
+    const cb = cleanOutline('morphOutline', b, close);
+    if (ca.pts.length !== cb.pts.length) {
+      throw new RangeError(`morphOutline: align: false requires equal vertex counts, got ${ca.pts.length} and ${cb.pts.length}`);
+    }
+    return morphMatched(ca.pts, cb.pts, clampedU, close, anchor);
+  }
+  const matched = matchOutlines(a, b, { close, landmarks, cyclic, orient });
+  return morphMatched(matched.a, matched.b, clampedU, close, anchor);
+}
+
 function unitUp(who, up) {
   finitePoint(up, who);
   const len = Math.hypot(up[0], up[1]);
@@ -1786,6 +2284,6 @@ module.exports = {
   closestPointOnSegment, segmentIntersection, offsetPolyline,
   lengthOf, bbox, centroid, pointInPoly,
   resample, chaikin, catmullRom, bezier, spline, fitBezier, hobby, chain,
-  ring, ribbon, keyOutline, keyFaults,
+  ring, ribbon, keyOutline, keyFaults, matchOutlines, morphOutline,
   restOnCurve, within, above, clearOf, distribute,
 };

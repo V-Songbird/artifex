@@ -190,7 +190,8 @@ require('artifex/core/path.js')    // poly, stroke, fill, outline (variable-widt
 require('artifex/core/geom.js')    // lengthOf, bbox, centroid, pointInPoly, resample,
   // chaikin, catmullRom, chain, ring, ribbon, bezier, spline, fitBezier, hobby,
   // closestPointOnSegment, segmentIntersection, offsetPolyline,
-  // keyOutline, keyFaults, restOnCurve, within, above, clearOf, distribute
+  // keyOutline, keyFaults, matchOutlines, morphOutline,
+  // restOnCurve, within, above, clearOf, distribute
 require('artifex/core/mesh.js')    // triangulate, delaunay, voronoi (meshes
   // and cells on points)
 require('artifex/core/spatial.js') // pointIndex (points within a radius), innerCircle
@@ -207,8 +208,8 @@ require('artifex/core/grow.js')    // stipple (tone as dots), colonise (lines th
   // branch towards attractors)
 require('artifex/core/diagram.js') // radar, timeline, layered, sankey (diagrams laid
   // out as geometry for the piece to draw)
-require('artifex/core/deform.js')  // shapeMesh, deformer, riders, squashStretch (a filled outline
-  // bent by a few pins; marks that ride it)
+require('artifex/core/deform.js')  // shapeMesh (holes + gap-safe), deformer (geodesic falloff),
+  // riders, squashStretch (a filled outline bent by pins; marks that ride it)
 require('artifex/core/solid.js')   // box, prism, cylinder, loft, place, camera, outlines,
   // ellipsoid, hullOutline, bvh, sdfSphere, sdfBox, sdfCapsule, sdfTorus,
   // sdfPlace, sdfSmooth, marchSdf, sdfOutlines (3D meshes, rays, smooth SDFs & contours)
