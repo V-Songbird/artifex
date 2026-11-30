@@ -100,6 +100,8 @@ test('lead moves the voices to the next chord by the least total motion, with no
 test('barCuts makes every shot a whole number of bars, end to start, never under one', () => {
   const cuts = barCuts([3.1, 0.4, 7.9], { bpm: 120 });
   assert.deepEqual(cuts, [{ bars: 2, start: 0, end: 4 }, { bars: 1, start: 4, end: 6 }, { bars: 4, start: 6, end: 14 }]);
+  assert.deepEqual(barCuts([4.8], { bpm: 120 }), [{ bars: 2, start: 0, end: 4 }], 'under a half rounds down');
+  assert.deepEqual(barCuts([5, 3], { bpm: 120 }), [{ bars: 3, start: 0, end: 6 }, { bars: 2, start: 6, end: 10 }], 'a half goes up');
   assert.deepEqual(barCuts([2], { bpm: 90, beats: 3, start: 1 }), [{ bars: 1, start: 1, end: 3 }]);
   assert.deepEqual(barCuts([], { bpm: 100 }), []);
   assert.throws(() => barCuts([1], {}), /barCuts: bpm must be a positive number of beats a minute, got undefined/);
