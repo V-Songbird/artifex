@@ -416,12 +416,21 @@ function frameOf(keys) {
 }
 
 /**
- * Where the box stands at a quantized playhead: its size, its corner centred in
- * the frame, the boxes it moves between and how far, u from 0 to 1, linear in
- * the playhead. The box itself moves by ease.smooth(u), rest to rest.
+ * Where the active design box stands at playhead `t` in `[0, 1]`, for a
+ * validated `piece` or a solved `state`: `{ w, h, x, y, from, to, u }`.
+ * Without `reframe`, the box fills its frame at `(0, 0)` with `from`, `to` and
+ * `u` all `0`. Along `reframe`, its size moves by `ease.smooth(u)`, rest to
+ * rest, centred in the frame.
  */
-function boxAt(piece, t) {
+function boxAt(piece, t = 0) {
+  if (!piece || typeof piece !== 'object') throw new PieceError('boxAt: expected a piece or solved state with size or box');
+  if (!piece.size && piece.box) piece = { size: piece.box, reframe: piece.reframe };
+  if (!piece.size || !Number.isFinite(piece.size.w) || !Number.isFinite(piece.size.h)) {
+    throw new PieceError('boxAt: expected size or box { w, h }');
+  }
   const keys = piece.reframe;
+  if (!keys) return { w: piece.size.w, h: piece.size.h, x: 0, y: 0, from: 0, to: 0, u: 0 };
+  if (!Number.isFinite(t)) throw new PieceError(`boxAt: playhead t must be a finite number, got ${t}`);
   let from = 0;
   while (from < keys.length - 1 && t >= keys[from + 1].t) from++;
   const to = Math.min(from + 1, keys.length - 1);
@@ -705,6 +714,6 @@ function summarise(state) {
 }
 
 module.exports = {
-  FIELDS, OUTPUTS, INPUTS, SESSION, VERSION, PieceError, validate, atBox, parseReframe,
+  FIELDS, OUTPUTS, INPUTS, SESSION, VERSION, PieceError, validate, atBox, boxAt, parseReframe,
   frameT, frameCount, frameDen, frameIndex, clockAt, solve, summarise, manifest,
 };

@@ -1021,9 +1021,771 @@ function keyFaults(keys, { ratio, steps = 2, close = true } = {}) {
   return crosses.concat(stretches);
 }
 
+function unitUp(who, up) {
+  finitePoint(up, who);
+  const len = Math.hypot(up[0], up[1]);
+  if (!(len > 0) || !Number.isFinite(len)) throw new RangeError(`${who}: up must be a non-zero finite [x, y] vector`);
+  return up[0] === 0 && up[1] === -1 ? [0, -1] : [up[0] / len, up[1] / len];
+}
+
+function levelChord(src, toS, toH, level) {
+  const target = -level;
+  const hits = [];
+  for (let i = 0; i < src.length - 1; i++) {
+    const a = src[i]; const b = src[i + 1];
+    const ha = toH(a); const hb = toH(b);
+    if (ha === target && hb === target) { hits.push([a[0], a[1]], [b[0], b[1]]); continue; }
+    if ((target >= ha && target <= hb) || (target >= hb && target <= ha)) {
+      hits.push(target === ha ? [a[0], a[1]] : target === hb ? [b[0], b[1]] : lerp2(a, b, (target - ha) / (hb - ha)));
+    }
+  }
+  if (!hits.length) return null;
+  hits.sort((p, q) => toS(p) - toS(q));
+  return [[...hits[0]], [...hits[hits.length - 1]]];
+}
+
+/**
+ * Place an object in exact contact with a polyline `curve` at `x` (a number or
+ * `{ x }`), arc-length share `{ u }` in `[0, 1]`, or arc length `{ length }`.
+ *
+ * Returns `{ position, pitch, tangent, normal, contact, support, waterline }`:
+ * - `span` bridges a rigid flat base across valleys and peaks on the upper
+ *   convex support hull over `[x - span / 2, x + span / 2]`, never clipping
+ *   interior vertices.
+ * - `radius` rests a disc of that radius against segments and corners with
+ *   zero penetration.
+ * - `draft` sinks the origin into the surface and returns the `[left, right]`
+ *   `waterline` chord on `curve`; an explicit `waterline` level intersects that
+ *   plane with `curve`.
+ * - `offset` shifts `position` along the outward `normal` (`up` defaults to
+ *   `[0, -1]`, canvas up, so `pitch = 0` on level ground).
+ */
+function restOnCurve(curve, at, opts = {}) {
+  const byObj = typeof at === 'object' && at !== null && !Array.isArray(at);
+  const cfg = byObj ? { ...at, ...opts } : opts;
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) throw new TypeError('restOnCurve: options must be an object');
+  const { close = false, span = 0, radius = 0, draft = 0, offset = 0, waterline: waterLevel } = cfg;
+  if (typeof close !== 'boolean') throw new TypeError('restOnCurve: close must be true or false');
+  for (const [k, v] of [['span', span], ['radius', radius], ['draft', draft]]) {
+    if (!Number.isFinite(v) || v < 0) throw new RangeError(`restOnCurve: ${k} must be a finite number of 0 or more, got ${v}`);
+  }
+  if (!Number.isFinite(offset)) throw new RangeError(`restOnCurve: offset must be a finite number, got ${offset}`);
+  if (waterLevel !== undefined && waterLevel !== null && !Number.isFinite(waterLevel)) {
+    throw new RangeError(`restOnCurve: waterline must be a finite number or null, got ${waterLevel}`);
+  }
+  const xVal = typeof at === 'number' ? at : (byObj ? at.x : undefined);
+  const uVal = byObj ? at.u : undefined;
+  const lenVal = byObj ? at.length : undefined;
+  if ([xVal !== undefined, uVal !== undefined, lenVal !== undefined].filter(Boolean).length !== 1) {
+    throw new TypeError('restOnCurve: expected a finite x coordinate or one of { x, u, length }');
+  }
+  const coord = xVal !== undefined ? xVal : uVal !== undefined ? uVal : lenVal;
+  if (!Number.isFinite(coord)) throw new TypeError(`restOnCurve: placement coordinate must be finite, got ${coord}`);
+  if (!Array.isArray(curve)) throw new TypeError('restOnCurve: curve must be an array of [x, y] points');
+  const src = [];
+  for (const p of curve) {
+    finitePoint(p, 'restOnCurve');
+    const prev = src[src.length - 1];
+    if (!prev || prev[0] !== p[0] || prev[1] !== p[1]) src.push([p[0], p[1]]);
+  }
+  if (close && src.length > 2 && (src[0][0] !== src[src.length - 1][0] || src[0][1] !== src[src.length - 1][1])) {
+    src.push([src[0][0], src[0][1]]);
+  }
+  if (src.length < 2) throw new RangeError('restOnCurve: needs at least two distinct points');
+
+  const hasUp = xVal !== undefined || cfg.up !== undefined;
+  const up = unitUp('restOnCurve', cfg.up === undefined ? [0, -1] : cfg.up);
+  const right = [-up[1], up[0]];
+  const stdUp = up[0] === 0 && up[1] === -1;
+  const toS = stdUp ? (p) => p[0] : (p) => p[0] * right[0] + p[1] * right[1];
+  const toH = stdUp ? (p) => -p[1] : (p) => p[0] * up[0] + p[1] * up[1];
+  const fromSH = stdUp ? (s, h) => [s, -h] : (s, h) => [right[0] * s + up[0] * h, right[1] * s + up[1] * h];
+  const explicitWater = waterLevel !== undefined && waterLevel !== null ? levelChord(src, toS, toH, waterLevel) : null;
+
+  if (xVal === undefined) {
+    const run = [0];
+    for (let i = 1; i < src.length; i++) run.push(run[i - 1] + Math.hypot(src[i][0] - src[i - 1][0], src[i][1] - src[i - 1][1]));
+    const total = run[run.length - 1];
+    const atArc = (d) => {
+      const q = close ? ((d % total) + total) % total : Math.min(total, Math.max(0, d));
+      let i = 0;
+      while (i < src.length - 2 && run[i + 1] < q) i++;
+      const seg = run[i + 1] - run[i];
+      const t = seg === 0 ? 0 : (q - run[i]) / seg;
+      const point = t <= 0 ? [...src[i]] : t >= 1 ? [...src[i + 1]] : lerp2(src[i], src[i + 1], t);
+      const dirOf = (k) => {
+        const dx = src[k + 1][0] - src[k][0]; const dy = src[k + 1][1] - src[k][1];
+        const l = Math.hypot(dx, dy) || 1;
+        return [dx / l, dy / l];
+      };
+      let tangent = dirOf(i);
+      if (t >= 1 && i + 1 < src.length - 1) {
+        const next = dirOf(i + 1);
+        const sx = tangent[0] + next[0]; const sy = tangent[1] + next[1];
+        const sl = Math.hypot(sx, sy);
+        if (sl > 0) tangent = [sx / sl, sy / sl];
+      }
+      let normal = [tangent[1], -tangent[0]];
+      if (hasUp && normal[0] * up[0] + normal[1] * up[1] < 0) normal = [-normal[0], -normal[1]];
+      return { point, tangent, normal };
+    };
+    const d0 = uVal !== undefined ? Math.min(1, Math.max(0, uVal)) * total : Math.min(total, Math.max(0, lenVal));
+    const base = atArc(d0);
+    let { point: contact, tangent, normal } = base;
+    let support = [[...contact], [...contact]];
+    const halfW = draft > 0
+      ? (span > 0 ? span / 2 : radius > 0 && draft < 2 * radius ? Math.sqrt(draft * (2 * radius - draft)) : 0)
+      : span / 2;
+    if (halfW > 0) {
+      const pL = atArc(d0 - halfW).point; const pR = atArc(d0 + halfW).point;
+      const dx = pR[0] - pL[0]; const dy = pR[1] - pL[1]; const len = Math.hypot(dx, dy);
+      if (len > 0) {
+        tangent = [dx / len, dy / len];
+        normal = [tangent[1], -tangent[0]];
+        if (hasUp && normal[0] * up[0] + normal[1] * up[1] < 0) normal = [-normal[0], -normal[1]];
+        contact = lerp2(pL, pR, 0.5);
+        support = [pL, pR];
+      }
+    }
+    const waterline = explicitWater !== null ? explicitWater : (draft > 0 ? [[...support[0]], [...support[1]]] : null);
+    const shift = radius - draft + offset;
+    const position = [contact[0] + normal[0] * shift, contact[1] + normal[1] * shift];
+    return { position, pitch: Math.atan2(tangent[1], tangent[0]), tangent, normal, contact, support, waterline };
+  }
+
+  let sMin = Infinity; let sMax = -Infinity;
+  for (const p of src) { const s = toS(p); if (s < sMin) sMin = s; if (s > sMax) sMax = s; }
+  const s0 = Math.min(sMax, Math.max(sMin, xVal));
+
+  const sampleAtS = (s) => {
+    const hits = [];
+    for (let i = 0; i < src.length - 1; i++) {
+      const a = src[i]; const b = src[i + 1];
+      const as = toS(a); const bs = toS(b); const ah = toH(a); const bh = toH(b);
+      if (as === bs) {
+        if (s === as) hits.push({ point: ah >= bh ? [...a] : [...b], h: Math.max(ah, bh), vert: true, ts: 0, th: 1 });
+        continue;
+      }
+      if ((s >= as && s <= bs) || (s >= bs && s <= as)) {
+        const t = (s - as) / (bs - as);
+        const h = s === as ? ah : s === bs ? bh : ah * (1 - t) + bh * t;
+        const point = s === as ? [...a] : s === bs ? [...b] : fromSH(s, h);
+        const ds = Math.abs(bs - as); const dh = bs >= as ? bh - ah : ah - bh;
+        const len = Math.hypot(ds, dh);
+        hits.push({ point, h, vert: false, ts: ds / len, th: dh / len });
+      }
+    }
+    let maxH = -Infinity;
+    for (const r of hits) if (r.h > maxH) maxH = r.h;
+    const tol = 1e-12 * Math.max(1, Math.abs(maxH));
+    const top = hits.filter((r) => r.h >= maxH - tol);
+    const nonVert = top.filter((r) => !r.vert);
+    const chosen = nonVert.length ? nonVert : top;
+    let ts = 0; let th = 0;
+    for (const r of chosen) { ts += r.ts; th += r.th; }
+    const len = Math.hypot(ts, th) || 1;
+    return { point: chosen[0].point, s, h: chosen[0].h, ts: ts / len, th: th / len };
+  };
+
+  let contact; let support; let ts; let th; let shift = offset;
+
+  if (draft > 0) {
+    const halfW = span > 0 ? span / 2 : (radius > 0 && draft < 2 * radius ? Math.sqrt(draft * (2 * radius - draft)) : 0);
+    const sL = Math.max(sMin, s0 - halfW); const sR = Math.min(sMax, s0 + halfW);
+    if (halfW > 0 && sR > sL) {
+      const left = sampleAtS(sL); const rightPt = sampleAtS(sR);
+      const ds = rightPt.s - left.s; const dh = rightPt.h - left.h; const len = Math.hypot(ds, dh) || 1;
+      ts = ds / len; th = dh / len;
+      const u = (s0 - sL) / (sR - sL);
+      contact = u === 0 ? left.point : u === 1 ? rightPt.point : lerp2(left.point, rightPt.point, u);
+      support = [[...left.point], [...rightPt.point]];
+    } else {
+      const hit = sampleAtS(s0);
+      contact = hit.point; support = [[...contact], [...contact]]; ts = hit.ts; th = hit.th;
+    }
+    shift = (radius > 0 ? radius - draft : -draft) + offset;
+  } else if (radius > 0) {
+    const cands = [];
+    for (let i = 0; i < src.length - 1; i++) {
+      const a = src[i]; const b = src[i + 1];
+      const as = toS(a); const ah = toH(a); const bs = toS(b); const bh = toH(b);
+      for (const [es, eh, ep] of [[as, ah, a], [bs, bh, b]]) {
+        if (Math.abs(s0 - es) <= radius) {
+          cands.push({ h: eh + Math.sqrt(Math.max(0, radius * radius - (s0 - es) ** 2)), cs: es, ch: eh, pt: [...ep] });
+        }
+      }
+      if (as !== bs) {
+        const ds = bs - as; const dh = bh - ah; const len = Math.hypot(ds, dh);
+        const ux = Math.abs(ds) / len; const uy = (ds > 0 ? dh : -dh) / len;
+        const cs = s0 + uy * radius;
+        const t = (cs - as) / ds;
+        if (t > 0 && t < 1) {
+          const ch = ah + dh * t;
+          cands.push({ h: ch + ux * radius, cs, ch, pt: fromSH(cs, ch) });
+        }
+      }
+    }
+    let bestH = -Infinity;
+    for (const c of cands) if (c.h > bestH) bestH = c.h;
+    const tol = 1e-9 * Math.max(1, radius, Math.abs(bestH));
+    const touches = [];
+    for (const c of cands.filter((x) => x.h >= bestH - tol).sort((p, q) => p.cs - q.cs)) {
+      const prev = touches[touches.length - 1];
+      if (!prev || Math.hypot(c.cs - prev.cs, c.ch - prev.ch) > 1e-7 * Math.max(1, radius)) touches.push(c);
+    }
+    if (touches.length >= 2) {
+      const cL = touches[0]; const cR = touches[touches.length - 1];
+      support = [cL.pt, cR.pt];
+      contact = lerp2(cL.pt, cR.pt, 0.5);
+      const ds = cR.cs - cL.cs; const dh = cR.ch - cL.ch; const len = Math.hypot(ds, dh) || 1;
+      ts = ds / len; th = dh / len;
+    } else {
+      const c0 = touches[0];
+      support = [[...c0.pt], [...c0.pt]];
+      contact = [...c0.pt];
+      const ns = s0 - c0.cs; const nh = bestH - c0.ch; const len = Math.hypot(ns, nh) || 1;
+      ts = nh / len; th = -ns / len;
+    }
+    const centre = fromSH(s0, bestH);
+    const tangent = fromSH(ts, th);
+    const normal = fromSH(-th, ts);
+    const position = [centre[0] + normal[0] * offset, centre[1] + normal[1] * offset];
+    return { position, pitch: Math.atan2(tangent[1], tangent[0]), tangent, normal, contact, support, waterline: explicitWater };
+  } else if (span > 0 && sMax > sMin) {
+    const sL = Math.max(sMin, s0 - span / 2); const sR = Math.min(sMax, s0 + span / 2);
+    if (sR > sL) {
+      const raw = [sampleAtS(sL), sampleAtS(s0), sampleAtS(sR)];
+      for (const p of src) {
+        const s = toS(p);
+        if (s > sL && s < sR) raw.push({ s, h: toH(p), point: [...p] });
+      }
+      raw.sort((a, b) => a.s - b.s || b.h - a.h);
+      const pts = [];
+      for (const r of raw) if (!pts.length || r.s > pts[pts.length - 1].s) pts.push(r);
+      const hull = [];
+      for (const c of pts) {
+        while (hull.length >= 2) {
+          const p = hull[hull.length - 2]; const q = hull[hull.length - 1];
+          if ((q.s - p.s) * (c.h - p.h) - (q.h - p.h) * (c.s - p.s) >= 0) hull.pop();
+          else break;
+        }
+        hull.push(c);
+      }
+      const peak = hull.findIndex((p, k) => k > 0 && k < hull.length - 1 && p.s === s0);
+      if (peak > 0) {
+        const p = hull[peak - 1]; const q = hull[peak]; const r = hull[peak + 1];
+        const l1 = Math.hypot(q.s - p.s, q.h - p.h) || 1;
+        const l2 = Math.hypot(r.s - q.s, r.h - q.h) || 1;
+        const sx = (q.s - p.s) / l1 + (r.s - q.s) / l2;
+        const sy = (q.h - p.h) / l1 + (r.h - q.h) / l2;
+        const sl = Math.hypot(sx, sy) || 1;
+        ts = sx / sl; th = sy / sl;
+        contact = [...q.point];
+        support = [[...contact], [...contact]];
+      } else {
+        let k = 0;
+        while (k < hull.length - 2 && s0 > hull[k + 1].s) k++;
+        const a = hull[k]; const b = hull[Math.min(k + 1, hull.length - 1)];
+        const u = b.s === a.s ? 0 : (s0 - a.s) / (b.s - a.s);
+        contact = u === 0 ? [...a.point] : u === 1 ? [...b.point] : lerp2(a.point, b.point, u);
+        support = [[...a.point], [...b.point]];
+        const ds = b.s - a.s; const dh = b.h - a.h; const len = Math.hypot(ds, dh) || 1;
+        ts = ds / len; th = dh / len;
+      }
+    } else {
+      const hit = sampleAtS(s0);
+      contact = hit.point; support = [[...contact], [...contact]]; ts = hit.ts; th = hit.th;
+    }
+  } else {
+    const hit = sampleAtS(s0);
+    contact = hit.point; support = [[...contact], [...contact]]; ts = hit.ts; th = hit.th;
+  }
+
+  const tangent = fromSH(ts, th);
+  const normal = fromSH(-th, ts);
+  const waterline = explicitWater !== null ? explicitWater : (draft > 0 ? [[...support[0]], [...support[1]]] : null);
+  const position = [contact[0] + normal[0] * shift, contact[1] + normal[1] * shift];
+  return { position, pitch: Math.atan2(tangent[1], tangent[0]), tangent, normal, contact, support, waterline };
+}
+
+function isBox2d(v) {
+  return (Array.isArray(v) && v.length === 4)
+    || (typeof v === 'object' && v !== null && !Array.isArray(v) && 'w' in v && 'h' in v);
+}
+
+function readSpan1d(who, v) {
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v)) throw new TypeError(`${who}: expected a finite number, got ${v}`);
+    return { lo: v, hi: v, kind: 'scalar' };
+  }
+  if (!Array.isArray(v) || v.length !== 2 || !Number.isFinite(v[0]) || !Number.isFinite(v[1])) {
+    throw new TypeError(`${who}: expected a finite [lo, hi] interval`);
+  }
+  if (v[1] < v[0]) throw new RangeError(`${who}: interval [${v[0]}, ${v[1]}] has hi < lo`);
+  return { lo: v[0], hi: v[1], kind: 'span' };
+}
+
+function readBox2d(who, v, allowPoint = false) {
+  if (allowPoint && Array.isArray(v) && v.length === 2) {
+    finitePoint(v, who);
+    return { x0: v[0], y0: v[1], x1: v[0], y1: v[1], kind: 'point', raw: v };
+  }
+  if (Array.isArray(v) && v.length === 4) {
+    if (!v.every(Number.isFinite)) throw new TypeError(`${who}: box [x0, y0, x1, y1] must hold finite numbers`);
+    if (v[2] < v[0] || v[3] < v[1]) throw new RangeError(`${who}: box [${v.join(', ')}] has x1 < x0 or y1 < y0`);
+    return { x0: v[0], y0: v[1], x1: v[2], y1: v[3], kind: 'array', raw: v };
+  }
+  if (typeof v === 'object' && v !== null && !Array.isArray(v) && Number.isFinite(v.w) && Number.isFinite(v.h)) {
+    const x = v.x === undefined ? 0 : v.x;
+    const y = v.y === undefined ? 0 : v.y;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new TypeError(`${who}: box x and y must be finite numbers`);
+    if (v.w < 0 || v.h < 0) throw new RangeError(`${who}: box w and h must be 0 or more, got ${v.w} x ${v.h}`);
+    return { x0: x, y0: y, x1: x + v.w, y1: y + v.h, kind: 'object', raw: v };
+  }
+  throw new TypeError(`${who}: expected a 2D box [x0, y0, x1, y1] or { x?, y?, w, h }${allowPoint ? ', or [x, y]' : ''}`);
+}
+
+function writeBox2d(parsed, x0, y0, x1, y1) {
+  if (parsed.kind === 'point') return [x0, y0];
+  if (parsed.kind === 'array') return [x0, y0, x1, y1];
+  return { ...parsed.raw, x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+function pad1d(who, pad) {
+  const p = Array.isArray(pad) ? pad : [pad, pad];
+  if (p.length !== 2 || !p.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0)) {
+    throw new RangeError(`${who}: pad must be a finite non-negative number or [left, right]`);
+  }
+  return p;
+}
+
+function pad2d(who, pad) {
+  const p = typeof pad === 'number' ? [pad, pad, pad, pad]
+    : Array.isArray(pad) && pad.length === 2 ? [pad[0], pad[1], pad[0], pad[1]]
+      : pad;
+  if (!Array.isArray(p) || p.length !== 4 || !p.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0)) {
+    throw new RangeError(`${who}: pad must be a finite non-negative number, [px, py], or [left, top, right, bottom]`);
+  }
+  return p;
+}
+
+function inner1d(lo, hi, pL, pR) {
+  if (lo + pL <= hi - pR) return [lo + pL, hi - pR];
+  const m = (lo + pL + (hi - pR)) / 2;
+  return [m, m];
+}
+
+function inner2d(b, pad) {
+  const [ix0, ix1] = inner1d(b.x0, b.x1, pad[0], pad[2]);
+  const [iy0, iy1] = inner1d(b.y0, b.y1, pad[1], pad[3]);
+  return [ix0, iy0, ix1, iy1];
+}
+
+function alignShare(who, align) {
+  if (align === 'start') return 0;
+  if (align === 'center' || align === 'middle') return 0.5;
+  if (align === 'end') return 1;
+  if (typeof align === 'number' && Number.isFinite(align) && align >= 0 && align <= 1) return align;
+  throw new RangeError(`${who}: align must be in [0, 1] or 'start' | 'center' | 'end', got ${align}`);
+}
+
+/**
+ * Constrain a 1D scalar/interval `[lo, hi]` inside `bounds` `[lo, hi]`, or a 2D
+ * point/box (`[x0, y0, x1, y1]` or `{ x?, y?, w, h }`, including `piece.size`,
+ * `state.box` and `clock.box`) inside a 2D `bounds` box, with optional `pad`.
+ * Oversized 2D boxes shrink uniformly about their centre when `shrink` is true,
+ * preserving their `w / h` aspect ratio.
+ */
+function within(item, bounds, { pad = 0, shrink = true } = {}) {
+  if (typeof shrink !== 'boolean') throw new TypeError('within: shrink must be true or false');
+  if (isBox2d(bounds)) {
+    const b = readBox2d('within', bounds, false);
+    const a = readBox2d('within', item, true);
+    const [ix0, iy0, ix1, iy1] = inner2d(b, pad2d('within', pad));
+    if (a.kind === 'point') return [Math.min(ix1, Math.max(ix0, a.x0)), Math.min(iy1, Math.max(iy0, a.y0))];
+    const availW = ix1 - ix0; const availH = iy1 - iy0;
+    let w = a.x1 - a.x0; let h = a.y1 - a.y0;
+    let cx = (a.x0 + a.x1) / 2; let cy = (a.y0 + a.y1) / 2;
+    if (shrink && (w > availW || h > availH)) {
+      const s = Math.min(w > 0 ? availW / w : 1, h > 0 ? availH / h : 1);
+      w *= s; h *= s;
+    }
+    const clampSpan = (pos, size, lo, hi) => (size > hi - lo ? (lo + hi - size) / 2 : Math.min(hi - size, Math.max(lo, pos)));
+    const x0 = clampSpan(cx - w / 2, w, ix0, ix1);
+    const y0 = clampSpan(cy - h / 2, h, iy0, iy1);
+    return writeBox2d(a, x0, y0, x0 + w, y0 + h);
+  }
+  const b = readSpan1d('within', bounds);
+  if (b.kind !== 'span') throw new TypeError('within: bounds must be [lo, hi] or a 2D box');
+  const [pL, pR] = pad1d('within', pad);
+  const [ilo, ihi] = inner1d(b.lo, b.hi, pL, pR);
+  const a = readSpan1d('within', item);
+  if (a.kind === 'scalar') return Math.min(ihi, Math.max(ilo, a.lo));
+  const w = a.hi - a.lo;
+  if (w > ihi - ilo) return shrink ? [ilo, ihi] : [(ilo + ihi - w) / 2, (ilo + ihi + w) / 2];
+  if (a.lo < ilo) return [ilo, ilo + w];
+  if (a.hi > ihi) return [ihi - w, ihi];
+  return [a.lo, a.hi];
+}
+
+function projSpan(b, ax) {
+  const c0 = b.x0 * ax[0] + b.y0 * ax[1];
+  const c1 = b.x1 * ax[0] + b.y0 * ax[1];
+  const c2 = b.x1 * ax[0] + b.y1 * ax[1];
+  const c3 = b.x0 * ax[0] + b.y1 * ax[1];
+  return [Math.min(c0, c1, c2, c3), Math.max(c0, c1, c2, c3)];
+}
+
+/**
+ * Keep `item` at least `gap` above `reference` (or at exact `gap` when
+ * `exact: true`). In 2D (`reference` a 2D box or a polyline curve), "above"
+ * follows `up` (default `[0, -1]`, canvas up, so `item` sits at smaller `y`
+ * above a box or clears every vertex of a curve across `item`'s width). In 1D
+ * (`[lo, hi]` or numbers), `dir: 1` (default) places `item >= reference + gap`
+ * and `dir: -1` places `item <= reference - gap`.
+ */
+function above(item, reference, { gap = 0, align = null, exact = false, up = [0, -1], dir = 1 } = {}) {
+  if (!Number.isFinite(gap)) throw new RangeError(`above: gap must be finite, got ${gap}`);
+  if (typeof exact !== 'boolean') throw new TypeError('above: exact must be true or false');
+  const refCurve = Array.isArray(reference) && reference.length > 0 && Array.isArray(reference[0]);
+  if (refCurve || isBox2d(reference) || isBox2d(item)) {
+    const u = unitUp('above', up);
+    const right = [-u[1], u[0]];
+    const a = readBox2d('above', item, true);
+    let { x0, y0, x1, y1 } = a;
+    let refMaxH;
+    if (refCurve) {
+      const [sLo, sHi] = projSpan(a, right);
+      const rest = restOnCurve(reference, { x: (sLo + sHi) / 2, span: sHi - sLo, up: u });
+      refMaxH = Math.max(...rest.support.map((p) => p[0] * u[0] + p[1] * u[1]), rest.contact[0] * u[0] + rest.contact[1] * u[1]);
+    } else {
+      const r = readBox2d('above', reference, true);
+      if (align !== null && align !== undefined) {
+        const share = alignShare('above', align);
+        const [iLo, iHi] = projSpan(a, right);
+        const [rLo, rHi] = projSpan(r, right);
+        const ds = (rLo + ((rHi - rLo) - (iHi - iLo)) * share) - iLo;
+        x0 += right[0] * ds; x1 += right[0] * ds;
+        y0 += right[1] * ds; y1 += right[1] * ds;
+      }
+      refMaxH = projSpan(r, u)[1];
+    }
+    const delta = refMaxH + gap - projSpan({ x0, y0, x1, y1 }, u)[0];
+    if (exact || delta > 0) {
+      x0 += u[0] * delta; x1 += u[0] * delta;
+      y0 += u[1] * delta; y1 += u[1] * delta;
+    }
+    return writeBox2d(a, x0, y0, x1, y1);
+  }
+  if (dir !== 1 && dir !== -1) throw new RangeError(`above: dir must be 1 or -1, got ${dir}`);
+  const a = readSpan1d('above', item);
+  const r = readSpan1d('above', reference);
+  const w = a.hi - a.lo;
+  if (dir === 1) {
+    const lo = exact || a.lo < r.hi + gap ? r.hi + gap : a.lo;
+    return a.kind === 'scalar' ? lo : [lo, lo + w];
+  }
+  const hi = exact || a.hi > r.lo - gap ? r.lo - gap : a.hi;
+  return a.kind === 'scalar' ? hi : [hi - w, hi];
+}
+
+function pushLeft(limit, size, gap) {
+  let x = (limit - gap) - size;
+  for (let k = 0; k < 4 && (limit - (x + size) < gap || (gap === 0 && x + size > limit)); k++) {
+    x -= Number.EPSILON * Math.max(1, Math.abs(limit), Math.abs(x), Math.abs(size));
+  }
+  return x;
+}
+
+function pushRight(limit, gap) {
+  let x = limit + gap;
+  for (let k = 0; k < 4 && x - limit < gap; k++) x += Number.EPSILON * Math.max(1, Math.abs(limit), Math.abs(x));
+  return x;
+}
+
+/**
+ * Shift `item` by the smallest Euclidean displacement so it clears one or more
+ * `obstacles` by at least `gap` (default `0`), optionally constrained inside
+ * `bounds` (with `pad`) and locked on `'x'` or `'y'`. Works on 1D scalars and
+ * `[lo, hi]` intervals or 2D points and boxes.
+ */
+function clearOf(item, obstacles, { gap = 0, bounds = null, pad = 0, lock = null } = {}) {
+  if (!Number.isFinite(gap) || gap < 0) throw new RangeError(`clearOf: gap must be a finite number of 0 or more, got ${gap}`);
+  if (lock !== null && lock !== 'x' && lock !== 'y') throw new RangeError(`clearOf: lock must be null, 'x' or 'y', got ${lock}`);
+  const has2dBounds = bounds !== null && bounds !== undefined && isBox2d(bounds);
+  const list2d = Array.isArray(obstacles) && obstacles.length > 0 && isBox2d(obstacles[0]);
+  const single2d = isBox2d(obstacles);
+  const emptyList = Array.isArray(obstacles) && obstacles.length === 0;
+
+  if (!has2dBounds && !isBox2d(item) && !list2d && !single2d) {
+    const single1d = typeof obstacles === 'number' || (Array.isArray(obstacles) && obstacles.length === 2 && typeof obstacles[0] === 'number');
+    if (!single1d && !emptyList && !(Array.isArray(obstacles) && obstacles.every((o) => typeof o === 'number' || Array.isArray(o)))) {
+      throw new TypeError('clearOf: obstacles must be intervals or 2D boxes');
+    }
+    const orig1d = readSpan1d('clearOf', item);
+    const obs2d = (single1d ? [obstacles] : obstacles).map((o) => {
+      const s = readSpan1d('clearOf', o);
+      return [s.lo, -1e9, s.hi, 1e9];
+    });
+    const b2d = bounds === null || bounds === undefined ? null : (() => {
+      const b = readSpan1d('clearOf', bounds);
+      if (b.kind !== 'span') throw new TypeError('clearOf: 1D bounds must be [lo, hi]');
+      const [pL, pR] = pad1d('clearOf', pad);
+      const [ilo, ihi] = inner1d(b.lo, b.hi, pL, pR);
+      return [ilo, -1e9, ihi, 1e9];
+    })();
+    const solved = clearOf(orig1d.kind === 'scalar' ? [orig1d.lo, 0] : [orig1d.lo, -1, orig1d.hi, 1], obs2d, { gap, bounds: b2d, lock: 'y' });
+    return orig1d.kind === 'scalar' ? solved[0] : [solved[0], solved[2]];
+  }
+
+  if (!Array.isArray(obstacles) && !single2d) throw new TypeError('clearOf: obstacles must be a 2D box or an array of 2D boxes');
+  const obsList = (single2d ? [obstacles] : obstacles).map((o) => readBox2d('clearOf', o, true));
+  const orig = readBox2d('clearOf', item, true);
+  let a = orig;
+  let minX = -Infinity; let minY = -Infinity; let maxX = Infinity; let maxY = Infinity;
+  if (bounds !== null && bounds !== undefined) {
+    const fitted = readBox2d('clearOf', within(item, bounds, { pad }), true);
+    const [ix0, iy0, ix1, iy1] = inner2d(readBox2d('clearOf', bounds, false), pad2d('clearOf', pad));
+    a = { ...a, x0: fitted.x0, y0: fitted.y0, x1: fitted.x1, y1: fitted.y1 };
+    minX = ix0; minY = iy0; maxX = Math.max(ix0, ix1 - (a.x1 - a.x0)); maxY = Math.max(iy0, iy1 - (a.y1 - a.y0));
+  }
+  const w = a.x1 - a.x0; const h = a.y1 - a.y0;
+  const fx0 = Math.min(maxX, Math.max(minX, a.x0));
+  const fy0 = Math.min(maxY, Math.max(minY, a.y0));
+  if (!obsList.length) return writeBox2d(a, fx0, fy0, fx0 + w, fy0 + h);
+
+  const penAt = (x, y) => {
+    let worst = 0;
+    for (const o of obsList) {
+      let pen = 0;
+      if (gap === 0) {
+        if (w === 0 && h === 0) {
+          if (x > o.x0 && x < o.x1 && y > o.y0 && y < o.y1) pen = Math.min(x - o.x0, o.x1 - x, y - o.y0, o.y1 - y);
+        } else if (x < o.x1 && x + w > o.x0 && y < o.y1 && y + h > o.y0) {
+          pen = Math.min(o.x1 - x, x + w - o.x0, o.y1 - y, y + h - o.y0);
+        }
+      } else {
+        const dx = Math.max(0, o.x0 - (x + w), x - o.x1);
+        const dy = Math.max(0, o.y0 - (y + h), y - o.y1);
+        const sep = Math.hypot(dx, dy);
+        if (sep < gap) pen = (gap - sep) + (dx === 0 && dy === 0 ? Math.max(0, Math.min(o.x1 - x, x + w - o.x0, o.y1 - y, y + h - o.y0)) : 0);
+      }
+      if (pen > worst) worst = pen;
+    }
+    return worst;
+  };
+
+  if (penAt(fx0, fy0) === 0) return writeBox2d(a, fx0, fy0, fx0 + w, fy0 + h);
+
+  const clampX = (x) => (lock === 'x' ? fx0 : Math.min(maxX, Math.max(minX, x)));
+  const clampY = (y) => (lock === 'y' ? fy0 : Math.min(maxY, Math.max(minY, y)));
+  const xs = new Set([fx0]); const ys = new Set([fy0]);
+  if (Number.isFinite(minX)) { xs.add(clampX(minX)); xs.add(clampX(maxX)); }
+  if (Number.isFinite(minY)) { ys.add(clampY(minY)); ys.add(clampY(maxY)); }
+  for (const o of obsList) {
+    xs.add(clampX(pushLeft(o.x0, w, gap))); xs.add(clampX(pushRight(o.x1, gap)));
+    ys.add(clampY(pushLeft(o.y0, h, gap))); ys.add(clampY(pushRight(o.y1, gap)));
+  }
+
+  let bestX = fx0; let bestY = fy0; let bestPen = penAt(fx0, fy0); let bestDist = Math.hypot(fx0 - orig.x0, fy0 - orig.y0);
+  const consider = (cx, cy) => {
+    const pen = penAt(cx, cy); const dist = Math.hypot(cx - orig.x0, cy - orig.y0);
+    if ((bestPen > 0 && pen === 0)
+      || (pen === 0 && bestPen === 0 && (dist < bestDist - 1e-12 || (Math.abs(dist - bestDist) <= 1e-12 && (cy < bestY || (cy === bestY && cx < bestX)))))
+      || (pen > 0 && bestPen > 0 && (pen < bestPen - 1e-12 || (Math.abs(pen - bestPen) <= 1e-12 && dist < bestDist)))) {
+      bestX = cx; bestY = cy; bestPen = pen; bestDist = dist;
+    }
+  };
+  for (const cx of xs) for (const cy of ys) consider(cx, cy);
+  if (gap > 0 && lock === null) {
+    for (const o of obsList) {
+      for (const [kx, sx, ky, sy] of [[o.x0 - w, -1, o.y0 - h, -1], [o.x1, 1, o.y0 - h, -1], [o.x0 - w, -1, o.y1, 1], [o.x1, 1, o.y1, 1]]) {
+        const dx = orig.x0 - kx; const dy = orig.y0 - ky;
+        if (dx * sx > 0 && dy * sy > 0) {
+          const len = Math.hypot(dx, dy); const r = gap * (1 + 4 * Number.EPSILON);
+          consider(clampX(kx + (dx / len) * r), clampY(ky + (dy / len) * r));
+        }
+      }
+    }
+  }
+  return writeBox2d(a, bestX, bestY, bestX + w, bestY + h);
+}
+
+function distribute1d(widths, ilo, ihi, { mode, gap, minGap, align, shrink }) {
+  const n = widths.length;
+  if (n === 0) return [];
+  const span = Math.max(0, ihi - ilo);
+  const sumW = widths.reduce((s, v) => s + v, 0);
+  if (gap !== undefined) {
+    const need = sumW + gap * Math.max(0, n - 1);
+    const k = shrink && need > span && need > 0 ? span / need : 1;
+    const ws = widths.map((w) => w * k);
+    const g = gap * k;
+    const total = ws.reduce((s, v) => s + v, 0) + g * Math.max(0, n - 1);
+    let pos = ilo + (span - total) * align;
+    return ws.map((w) => { const r = [pos, pos + w]; pos += w + g; return r; });
+  }
+  const slots = mode === 'between' ? Math.max(0, n - 1) : mode === 'around' ? n : n + 1;
+  const need = sumW + minGap * slots;
+  const k = shrink && need > span && need > 0 ? span / need : 1;
+  const ws = widths.map((w) => w * k);
+  const used = ws.reduce((s, v) => s + v, 0);
+  if (n === 1 && mode === 'between') {
+    const start = ilo + (span - ws[0]) * align;
+    return [[start, start + ws[0]]];
+  }
+  const g = slots > 0 ? (span - used) / slots : 0;
+  let pos = ilo + (mode === 'between' ? 0 : mode === 'around' ? g / 2 : g);
+  return ws.map((w, i) => {
+    const end = mode === 'between' && i === n - 1 && used <= span ? ihi : pos + w;
+    const r = [pos, end];
+    pos += w + g;
+    return r;
+  });
+}
+
+/**
+ * Distribute 1D intervals/widths/counts across `[lo, hi]`, or 2D boxes across a
+ * 2D `bounds` box (`axis: 'x' | 'y' | 'grid'`, `mode: 'between' | 'around' |
+ * 'even'`, or fixed `gap`). In 2D, oversized rows, columns or grids scale items
+ * by one uniform factor when `shrink` is true, keeping every item's `w / h`
+ * aspect ratio invariant across responsive boxes and `reframe` transitions.
+ */
+function distribute(items, bounds, {
+  axis = 'x', mode = 'between', gap, minGap = 0, pad = 0, align = 0.5, cols = null, size, shrink = true,
+} = {}) {
+  if (!['between', 'around', 'even'].includes(mode)) {
+    throw new RangeError(`distribute: mode must be 'between', 'around' or 'even', got ${mode}`);
+  }
+  if (gap !== undefined && (!Number.isFinite(gap) || gap < 0)) {
+    throw new RangeError(`distribute: gap must be a finite number of 0 or more, got ${gap}`);
+  }
+  if (!Number.isFinite(minGap) || minGap < 0) {
+    throw new RangeError(`distribute: minGap must be a finite number of 0 or more, got ${minGap}`);
+  }
+  if (typeof shrink !== 'boolean') throw new TypeError('distribute: shrink must be true or false');
+  const share = alignShare('distribute', align);
+
+  if (isBox2d(bounds)) {
+    if (!['x', 'y', 'grid'].includes(axis)) {
+      throw new RangeError(`distribute: axis must be 'x', 'y' or 'grid', got ${axis}`);
+    }
+    if (cols !== null && (!Number.isInteger(cols) || cols < 1)) {
+      throw new RangeError(`distribute: cols must be a positive integer, got ${cols}`);
+    }
+    const b = readBox2d('distribute', bounds, false);
+    const [ix0, iy0, ix1, iy1] = inner2d(b, pad2d('distribute', pad));
+    const availW = ix1 - ix0; const availH = iy1 - iy0;
+
+    let parsed;
+    if (typeof items === 'number') {
+      if (!Number.isInteger(items) || items < 0) throw new RangeError(`distribute: count must be a non-negative integer, got ${items}`);
+      const cell = size === undefined ? [0, 0, 0, 0]
+        : Array.isArray(size) && size.length === 2 ? [0, 0, size[0], size[1]] : size;
+      const proto = readBox2d('distribute', cell, false);
+      parsed = Array.from({ length: items }, () => ({ ...proto }));
+    } else if (Array.isArray(items)) {
+      parsed = items.map((it) => readBox2d('distribute', it, true));
+    } else {
+      throw new TypeError('distribute: items must be a non-negative integer count or an array of boxes');
+    }
+    const n = parsed.length;
+    if (n === 0) return [];
+
+    if (axis === 'grid' || cols !== null) {
+      const baseGap = gap !== undefined ? gap : minGap;
+      const maxW = Math.max(...parsed.map((p) => p.x1 - p.x0));
+      const maxH = Math.max(...parsed.map((p) => p.y1 - p.y0));
+      const fitFor = (c) => {
+        const r = Math.ceil(n / c);
+        const needW = c * maxW + baseGap * Math.max(0, c - 1);
+        const needH = r * maxH + baseGap * Math.max(0, r - 1);
+        if (!shrink) return 1;
+        return Math.min(1, needW > 0 ? availW / needW : 1, needH > 0 ? availH / needH : 1);
+      };
+      let C = cols !== null ? cols : 1;
+      if (cols === null) {
+        let bestScale = -1; let bestWaste = Infinity;
+        for (let c = 1; c <= n; c++) {
+          const r = Math.ceil(n / c);
+          const cellW = Math.max(0, (availW - baseGap * (c - 1)) / c);
+          const cellH = Math.max(0, (availH - baseGap * (r - 1)) / r);
+          const s = maxW === 0 && maxH === 0 ? Math.min(cellW, cellH) : fitFor(c);
+          const waste = c * r - n;
+          if (s > bestScale + 1e-12 || (Math.abs(s - bestScale) <= 1e-12 && waste < bestWaste)) {
+            bestScale = s; bestWaste = waste; C = c;
+          }
+        }
+      }
+      const R = Math.ceil(n / C);
+      const scale = Math.max(0, fitFor(C));
+      const gOpt = gap !== undefined ? { mode, gap: gap * scale, minGap: 0, align: share, shrink: false }
+        : { mode, gap: undefined, minGap: minGap * scale, align: share, shrink: false };
+      const colSpans = distribute1d(new Array(C).fill(maxW * scale), ix0, ix1, gOpt);
+      const rowSpans = distribute1d(new Array(R).fill(maxH * scale), iy0, iy1, gOpt);
+      return parsed.map((p, i) => {
+        const col = colSpans[i % C]; const row = rowSpans[Math.floor(i / C)];
+        const w = (p.x1 - p.x0) * scale; const h = (p.y1 - p.y0) * scale;
+        const x0 = col[0] + ((col[1] - col[0]) - w) * share;
+        const y0 = row[0] + ((row[1] - row[0]) - h) * share;
+        return writeBox2d(p, x0, y0, x0 + w, y0 + h);
+      });
+    }
+
+    const horiz = axis === 'x';
+    const mains = parsed.map((p) => (horiz ? p.x1 - p.x0 : p.y1 - p.y0));
+    const crosses = parsed.map((p) => (horiz ? p.y1 - p.y0 : p.x1 - p.x0));
+    const availMain = horiz ? availW : availH;
+    const availCross = horiz ? availH : availW;
+    const slots = gap !== undefined || mode === 'between' ? Math.max(0, n - 1) : mode === 'around' ? n : n + 1;
+    const baseGap = gap !== undefined ? gap : minGap;
+    const needMain = mains.reduce((s, v) => s + v, 0) + baseGap * slots;
+    const maxCross = Math.max(...crosses);
+    const scale = shrink
+      ? Math.max(0, Math.min(1, needMain > 0 ? availMain / needMain : 1, maxCross > 0 ? availCross / maxCross : 1))
+      : 1;
+    const placedMain = distribute1d(
+      mains.map((m) => m * scale),
+      horiz ? ix0 : iy0,
+      horiz ? ix1 : iy1,
+      { mode, gap: gap !== undefined ? gap * scale : undefined, minGap: minGap * scale, align: share, shrink: false },
+    );
+    return parsed.map((p, i) => {
+      const [m0, m1] = placedMain[i];
+      const cSize = crosses[i] * scale;
+      const c0 = (horiz ? iy0 : ix0) + (availCross - cSize) * share;
+      return horiz ? writeBox2d(p, m0, c0, m1, c0 + cSize) : writeBox2d(p, c0, m0, c0 + cSize, m1);
+    });
+  }
+
+  const b = readSpan1d('distribute', bounds);
+  if (b.kind !== 'span') throw new TypeError('distribute: bounds must be [lo, hi] or a 2D box');
+  const [pL, pR] = pad1d('distribute', pad);
+  const [ilo, ihi] = inner1d(b.lo, b.hi, pL, pR);
+  if (typeof items === 'number') {
+    if (!Number.isInteger(items) || items < 0) throw new RangeError(`distribute: count must be a non-negative integer, got ${items}`);
+    if (size !== undefined && (!Number.isFinite(size) || size < 0)) {
+      throw new RangeError(`distribute: size must be a finite number of 0 or more, got ${size}`);
+    }
+    const spans = distribute1d(new Array(items).fill(size === undefined ? 0 : size), ilo, ihi, { mode, gap, minGap, align: share, shrink });
+    return size === undefined ? spans.map((r) => r[0]) : spans;
+  }
+  if (!Array.isArray(items)) throw new TypeError('distribute: items must be a non-negative integer count or an array');
+  const widths = items.map((it) => {
+    if (typeof it === 'number') {
+      if (!Number.isFinite(it) || it < 0) throw new RangeError(`distribute: width must be a finite number of 0 or more, got ${it}`);
+      return it;
+    }
+    const s = readSpan1d('distribute', it);
+    return s.hi - s.lo;
+  });
+  return distribute1d(widths, ilo, ihi, { mode, gap, minGap, align: share, shrink });
+}
+
 module.exports = {
   closestPointOnSegment, segmentIntersection, offsetPolyline,
   lengthOf, bbox, centroid, pointInPoly,
   resample, chaikin, catmullRom, bezier, spline, fitBezier, hobby, chain,
   ring, ribbon, keyOutline, keyFaults,
+  restOnCurve, within, above, clearOf, distribute,
 };

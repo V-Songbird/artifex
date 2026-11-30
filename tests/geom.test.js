@@ -13,8 +13,9 @@ const assert = require('node:assert');
 const {
   closestPointOnSegment, segmentIntersection, offsetPolyline,
   lengthOf, bbox, centroid, pointInPoly,
-  resample, chaikin, catmullRom, bezier, spline, fitBezier, chain,
+  resample, chaikin, catmullRom, bezier, spline, fitBezier, hobby, chain,
   ring, ribbon, keyOutline, keyFaults,
+  restOnCurve, within, above, clearOf, distribute,
 } = require('../core/geom.js');
 const { fill, outline, crossContours, grow } = require('../core/path.js');
 const { pose, project } = require('../core/armature.js');
@@ -1779,4 +1780,246 @@ test('offsetPolyline with clean drops the loop a tight bend draws and keeps both
   assert.deepEqual(offsetPolyline(line, 12, { miterLimit: 4 }), loop, 'the default is unchanged');
   assert.deepEqual(offsetPolyline(line, 12, 4), loop);
   assert.throws(() => offsetPolyline(line, 12, { clean: 1 }), /offsetPolyline: clean must be true or false/);
+});
+
+// ---------------------------------------------------------------------------
+// curve-contact placement and relational interval constraints
+// ---------------------------------------------------------------------------
+
+test('restOnCurve places points, rigid spans, rolling discs and submerged hulls with zero contact drift', () => {
+  // Reversed floor still gives level pitch 0 and canvas-up normal [0, -1].
+  const flatRev = [[200, 120], [0, 120]];
+  const onFlat = restOnCurve(flatRev, 80, { offset: 15 });
+  assert.deepEqual(onFlat.contact, [80, 120]);
+  assert.deepEqual(onFlat.position, [80, 105]);
+  assert.equal(onFlat.pitch, 0);
+  assert.deepEqual(onFlat.normal, [0, -1]);
+  assert.equal(onFlat.waterline, null);
+
+  // Smooth Hobby wave: sweep 150 positions and verify zero-drift contact, rigid bridge non-penetration, and disc tangency.
+  const wave = bezier(hobby([[0, 220], [160, 150], [320, 250], [480, 140], [640, 210]]), 4);
+  let pointDrift = 0; let bridgePenetrations = 0; let bridgeFloat = 0; let discFaults = 0;
+  for (let i = 0; i <= 150; i++) {
+    const x = (640 * i) / 150;
+    const pt = restOnCurve(wave, x);
+    if (distanceTo(pt.contact, wave, false) > 1e-11) pointDrift++;
+
+    const bridged = restOnCurve(wave, x, { span: 64 });
+    const [pL, pR] = bridged.support;
+    if (distanceTo(pL, wave, false) > 1e-11 || distanceTo(pR, wave, false) > 1e-11) bridgeFloat++;
+    // No curve vertex inside [x - 32, x + 32] may rise above (smaller y than) the support line.
+    for (const v of wave) {
+      if (v[0] >= x - 32 && v[0] <= x + 32 && pR[0] > pL[0]) {
+        const u = (v[0] - pL[0]) / (pR[0] - pL[0]);
+        const lineY = pL[1] * (1 - u) + pR[1] * u;
+        if (v[1] < lineY - 1e-9) bridgePenetrations++;
+      }
+    }
+    // Nor may the tilted base endpoints [position ± 32 * tangent] penetrate the curve.
+    for (const sgn of [-1, 1]) {
+      const corner = [bridged.position[0] + sgn * 32 * bridged.tangent[0], bridged.position[1] + sgn * 32 * bridged.tangent[1]];
+      if (corner[0] >= 0 && corner[0] <= 640) {
+        const under = restOnCurve(wave, corner[0]).contact[1];
+        if (corner[1] > under + 1e-9) bridgePenetrations++;
+      }
+    }
+
+    const r = 18;
+    const disc = restOnCurve(wave, x, { radius: r });
+    const d = distanceTo(disc.position, wave, false);
+    if (Math.abs(d - r) > 1e-9) discFaults++;
+  }
+  assert.deepEqual([pointDrift, bridgeFloat, bridgePenetrations, discFaults], [0, 0, 0, 0]);
+
+  // Symmetric V-valley wedges a disc against both slopes simultaneously.
+  const valley = [[0, 100], [50, 150], [100, 100]];
+  const wedged = restOnCurve(valley, 50, { radius: 20 });
+  assert.ok(near(distanceTo(wedged.position, valley, false), 20, 1e-9));
+  assert.ok(wedged.support[0][0] < 50 && wedged.support[1][0] > 50, 'two valley wall contacts');
+  assert.ok(near(wedged.pitch, 0, 1e-9));
+
+  // Submerged hull and buoy waterline chords, plus explicit basin waterline level.
+  const hull = restOnCurve(wave, 240, { span: 60, draft: 10 });
+  assert.ok(hull.waterline !== null);
+  assert.ok(distanceTo(hull.waterline[0], wave, false) < 1e-11 && distanceTo(hull.waterline[1], wave, false) < 1e-11);
+  assert.ok(near(Math.hypot(hull.position[0] - hull.contact[0], hull.position[1] - hull.contact[1]), 10, 1e-9));
+  assert.ok(hull.position[1] > hull.contact[1], 'draft sinks toward +y');
+
+  const buoy = restOnCurve([[0, 200], [400, 200]], 200, { radius: 25, draft: 9 });
+  // Chord width of radius 25 sunk by 9 is 2 * sqrt(9 * 41) = 2 * sqrt(369).
+  assert.ok(near(buoy.waterline[1][0] - buoy.waterline[0][0], 2 * Math.sqrt(369), 1e-9));
+  assert.deepEqual(buoy.position, [200, 184]);
+
+  const basin = restOnCurve([[0, 100], [50, 200], [100, 100]], 50, { waterline: 150 });
+  assert.deepEqual(basin.waterline, [[25, 150], [75, 150]]);
+
+  // Arc-length placement ({ u } and { length }) on open and closed rings.
+  const loop = [[0, 0], [40, 0], [40, 40], [0, 40]];
+  assert.deepEqual(restOnCurve(loop, { u: 0.25 }, { close: true }).contact, [40, 0]);
+  assert.deepEqual(restOnCurve(loop, { length: 100 }, { close: true }).contact, [20, 40]);
+});
+
+test('within, above, clearOf and distribute solve 1D and 2D relational interval constraints', () => {
+  // 1D constraints
+  assert.equal(within(120, [0, 100], { pad: 10 }), 90);
+  assert.deepEqual(within([-15, 15], [0, 100], { pad: 5 }), [5, 35]);
+  assert.deepEqual(within([0, 200], [10, 50]), [10, 50]);
+  assert.deepEqual(above([10, 25], [0, 20], { gap: 4 }), [24, 39]);
+  assert.deepEqual(above([30, 45], [0, 20], { gap: 4 }), [30, 45], 'already above stays put unless exact');
+  assert.deepEqual(above([30, 45], [0, 20], { gap: 4, exact: true }), [24, 39]);
+  assert.deepEqual(above([10, 25], [20, 40], { gap: 5, dir: -1 }), [0, 15]);
+  assert.deepEqual(clearOf([18, 38], [[10, 30], [32, 60]], { gap: 2, bounds: [0, 100] }), [62, 82]);
+  assert.deepEqual(distribute(4, [10, 70]), [10, 30, 50, 70]);
+  assert.deepEqual(distribute([10, 20, 10], [0, 100], { mode: 'between' }), [[0, 10], [40, 60], [90, 100]]);
+  assert.deepEqual(distribute([10, 10], [0, 50], { mode: 'even' }), [[10, 20], [30, 40]]);
+
+  // 2D constraints: input immutability, shape preservation, curve clearance, and Euclidean obstacle avoidance
+  const card = Object.freeze({ id: 'hero', x: -20, y: 180, w: 80, h: 40 });
+  const inside = within(card, { w: 200, h: 200 }, { pad: 10 });
+  assert.deepEqual(inside, { id: 'hero', x: 10, y: 150, w: 80, h: 40 });
+
+  const ridge = [[0, 200], [100, 120], [200, 200]];
+  const lifted = above({ x: 70, y: 150, w: 60, h: 30 }, ridge, { gap: 12 });
+  // Highest point of ridge under [70, 130] is the peak [100, 120], so bottom y + h lands at 108.
+  assert.deepEqual([lifted.x, lifted.y, lifted.w, lifted.h], [70, 78, 60, 30]);
+
+  const aligned = above([0, 200, 40, 220], [100, 150, 200, 190], { gap: 8, align: 'center', exact: true });
+  assert.deepEqual(aligned, [130, 122, 170, 142]);
+
+  // Diagonal corner clearance with gap > 0 pushes radially to exact Euclidean distance.
+  const pt = clearOf([11, 11], [0, 0, 10, 10], { gap: 5 });
+  const cornerDist = Math.hypot(pt[0] - 10, pt[1] - 10);
+  assert.ok(cornerDist >= 5 && cornerDist < 5 + 1e-9, `corner distance ${cornerDist}`);
+
+  // Multi-obstacle 2D box clearance inside bounds
+  const obstacles = [{ x: 40, y: 40, w: 80, h: 80 }, { x: 125, y: 40, w: 60, h: 80 }];
+  const moved = clearOf({ x: 60, y: 50, w: 30, h: 30 }, obstacles, { gap: 6, bounds: { w: 240, h: 200 }, pad: 4 });
+  for (const o of obstacles) {
+    const dx = Math.max(0, o.x - (moved.x + moved.w), moved.x - (o.x + o.w));
+    const dy = Math.max(0, o.y - (moved.y + moved.h), moved.y - (o.y + o.h));
+    assert.ok(Math.hypot(dx, dy) >= 6, 'clears every obstacle by gap');
+  }
+  assert.ok(moved.x >= 4 && moved.y >= 4 && moved.x + moved.w <= 236 && moved.y + moved.h <= 196);
+});
+
+test('spatial relations and restOnCurve hold zero-drift contact and aspect-ratio invariance across boxes and reframe', () => {
+  const { validate, atBox, boxAt, clockAt, solve, frameCount } = require('../core/piece.js');
+  const CARDS = [
+    { name: 'a', w: 180, h: 120 }, // 3:2
+    { name: 'b', w: 160, h: 80 },  // 2:1
+    { name: 'c', w: 120, h: 120 }, // 1:1
+    { name: 'd', w: 150, h: 100 }, // 3:2
+    { name: 'e', w: 140, h: 70 },  // 2:1
+    { name: 'f', w: 90, h: 120 },  // 3:4
+  ];
+
+  const compose = (active) => {
+    const ridge = spline([
+      [active.x, active.y + active.h * 0.78],
+      [active.x + active.w * 0.28, active.y + active.h * 0.66],
+      [active.x + active.w * 0.62, active.y + active.h * 0.82],
+      [active.x + active.w, active.y + active.h * 0.7],
+    ], 4);
+    const upper = { x: active.x, y: active.y, w: active.w, h: active.h * 0.5 };
+    const grid = distribute(CARDS, upper, { axis: 'grid', gap: 10, pad: 12 });
+    const row = distribute(CARDS.slice(0, 3), upper, { axis: 'x', minGap: 8, pad: 12 });
+    const crate = restOnCurve(ridge, active.x + active.w * 0.32, { span: 36 });
+    const wheel = restOnCurve(ridge, active.x + active.w * 0.68, { radius: 14 });
+    let callout = above({ x: crate.position[0] - 32, y: crate.position[1], w: 64, h: 24 }, ridge, { gap: 8 });
+    callout = within(callout, active, { pad: 8 });
+    callout = clearOf(callout, grid, { gap: 6, bounds: active, pad: 8 });
+    return { active, ridge, grid, row, crate, wheel, callout };
+  };
+
+  const basePiece = validate({
+    name: 'scene-layout',
+    size: { w: 1280, h: 720 },
+    boxes: { w: [260, 1280], h: [220, 960] },
+    time: { duration: 1, hz: 24 },
+    reframe: [
+      { t: 0, w: 1280, h: 720 },
+      { t: 0.5, w: 320, h: 720 },
+      { t: 1, w: 640, h: 260 },
+    ],
+    draw() {},
+  });
+
+  let aspectFaults = 0; let overlapFaults = 0; let boundsFaults = 0; let contactFaults = 0;
+  const checkScene = (sc) => {
+    const { active, ridge, grid, row, crate, wheel, callout } = sc;
+    for (const [list, src] of [[grid, CARDS], [row, CARDS.slice(0, 3)]]) {
+      list.forEach((it, i) => {
+        if (Math.abs(it.w / it.h - src[i].w / src[i].h) > 1e-11) aspectFaults++;
+        if (it.x < active.x + 12 - 1e-9 || it.y < active.y + 12 - 1e-9
+          || it.x + it.w > active.x + active.w - 12 + 1e-9 || it.y + it.h > active.y + active.h - 12 + 1e-9) {
+          boundsFaults++;
+        }
+      });
+      for (let i = 0; i < list.length; i++) {
+        for (let j = i + 1; j < list.length; j++) {
+          const a = list[i]; const b = list[j];
+          if (a.x < b.x + b.w - 1e-9 && a.x + a.w > b.x + 1e-9 && a.y < b.y + b.h - 1e-9 && a.y + a.h > b.y + 1e-9) {
+            overlapFaults++;
+          }
+        }
+      }
+    }
+    if (Math.abs(callout.w / callout.h - 64 / 24) > 1e-11) aspectFaults++;
+    if (callout.x < active.x + 8 - 1e-9 || callout.y < active.y + 8 - 1e-9
+      || callout.x + callout.w > active.x + active.w - 8 + 1e-9 || callout.y + callout.h > active.y + active.h - 8 + 1e-9) {
+      boundsFaults++;
+    }
+    for (const g of grid) {
+      const dx = Math.max(0, g.x - (callout.x + callout.w), callout.x - (g.x + g.w));
+      const dy = Math.max(0, g.y - (callout.y + callout.h), callout.y - (g.y + g.h));
+      if (Math.hypot(dx, dy) < 6 - 1e-9) overlapFaults++;
+    }
+    if (distanceTo(crate.support[0], ridge, false) > 1e-10 || distanceTo(crate.support[1], ridge, false) > 1e-10) contactFaults++;
+    if (Math.abs(distanceTo(wheel.position, ridge, false) - 14) > 1e-9) contactFaults++;
+  };
+
+  // Static responsive boxes from wide 16:9 to narrow portrait and compact miniature.
+  const wideCols = new Set(compose(boxAt(solve(atBox(basePiece, { w: 1280, h: 720 })).state)).grid.map((c) => Math.round(c.y))).size;
+  const tallCols = new Set(compose(boxAt(solve(atBox(basePiece, { w: 320, h: 960 })).state)).grid.map((c) => Math.round(c.y))).size;
+  assert.ok(tallCols > wideCols, `auto grid reflows more rows in portrait (${tallCols}) than wide (${wideCols})`);
+
+  for (const box of [{ w: 1280, h: 720 }, { w: 320, h: 960 }, { w: 720, h: 720 }, { w: 960, h: 240 }, { w: 260, h: 220 }]) {
+    const solved = solve(atBox(basePiece, box));
+    checkScene(compose(boxAt(solved.state)));
+  }
+
+  // Dynamic reframe timeline across every quantized frame, checking state-side boxAt matches draw-side clock.box.
+  const solvedReframe = solve(basePiece);
+  const n = frameCount(basePiece);
+  for (let f = 0; f < n; f++) {
+    const t = f / (n - 1);
+    const fromClock = clockAt(basePiece, t).box;
+    const fromState = boxAt(solvedReframe.state, t);
+    assert.deepEqual(fromState, fromClock);
+    checkScene(compose(fromClock));
+  }
+  assert.deepEqual([aspectFaults, overlapFaults, boundsFaults, contactFaults], [0, 0, 0, 0]);
+});
+
+test('restOnCurve and relational helpers refuse malformed inputs by name', () => {
+  const line = [[0, 0], [10, 0]];
+  for (const [fn, re] of [
+    [() => restOnCurve([[0, 0], [0, 0]], 0), /^restOnCurve: needs at least two distinct points/],
+    [() => restOnCurve(line, {}), /^restOnCurve: expected a finite x coordinate/],
+    [() => restOnCurve(line, { x: 1, u: 0.5 }), /^restOnCurve: expected a finite x coordinate/],
+    [() => restOnCurve(line, 5, { span: -1 }), /^restOnCurve: span/],
+    [() => restOnCurve(line, 5, { radius: -2 }), /^restOnCurve: radius/],
+    [() => restOnCurve(line, 5, { draft: NaN }), /^restOnCurve: draft/],
+    [() => restOnCurve(line, 5, { up: [0, 0] }), /^restOnCurve: up/],
+    [() => within([10, 5], [0, 20]), /^within: interval/],
+    [() => within([0, 5], [0, 20], { pad: -1 }), /^within: pad/],
+    [() => within([0, 0, 10, 10], { w: -5, h: 10 }), /^within: box/],
+    [() => above([0, 5], [0, 10], { dir: 0 }), /^above: dir/],
+    [() => above([0, 0, 10, 10], [0, 0, 20, 20], { align: 'diagonal' }), /^above: align/],
+    [() => clearOf([0, 5], [0, 10], { gap: -1 }), /^clearOf: gap/],
+    [() => clearOf([0, 0, 10, 10], [0, 0, 20, 20], { lock: 'z' }), /^clearOf: lock/],
+    [() => distribute(3, [0, 10], { mode: 'stretch' }), /^distribute: mode/],
+    [() => distribute([[0, 0, 5, 5]], { w: 20, h: 20 }, { axis: 'z' }), /^distribute: axis/],
+    [() => distribute(-1, [0, 10]), /^distribute: count/],
+  ]) assert.throws(fn, (e) => re.test(e.message));
 });

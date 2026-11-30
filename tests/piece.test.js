@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { validate, atBox, frameT, frameCount, clockAt, solve, summarise, PieceError } = require('../core/piece.js');
+const { validate, atBox, boxAt, frameT, frameCount, clockAt, solve, summarise, PieceError } = require('../core/piece.js');
 
 /** assert.throws() returns undefined, so catch the error to read its text. */
 function grab(fn) {
@@ -165,6 +165,12 @@ test('a box timeline moves the box rest to rest, centred in its frame, and holds
   assert.deepEqual(s.manifest.reframe, p.reframe, 'the recipe names the timeline');
   assert.equal('reframe' in solve(validate(minimal())).state, false, 'a piece without one keeps the state it always had');
   assert.equal('reframe' in solve(validate(minimal())).manifest, false, 'and the recipe it always had');
+  assert.deepEqual(boxAt(p, frameT(p, 0.5)), clockAt(p, 0.5).box, 'boxAt matches clock.box on the piece');
+  assert.deepEqual(boxAt(s.state, frameT(p, 0.5)), clockAt(p, 0.5).box, 'boxAt reads solved state { box, reframe } in build stages');
+  assert.deepEqual(boxAt(validate(minimal())), { w: 100, h: 50, x: 0, y: 0, from: 0, to: 0, u: 0 }, 'without reframe, boxAt fills the frame at the origin');
+  assert.throws(() => boxAt(null), /boxAt: expected a piece or solved state/);
+  assert.throws(() => boxAt({}), /boxAt: expected size or box/);
+  assert.throws(() => boxAt(p, NaN), /boxAt: playhead t must be a finite number/);
 });
 
 test('atBox plays a box timeline, and one box replaces a timeline, even at the piece\'s own size', () => {
