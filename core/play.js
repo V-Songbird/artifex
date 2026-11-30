@@ -14,7 +14,7 @@
 const { validate, solve, clockAt, PieceError, SESSION, VERSION } = require('./piece.js');
 const { rng } = require('./rand.js');
 const { digest: bytesDigest } = require('./image.js');
-const { sumInto, voice, pluck, impact, shaker, ambience, room } = require('./sound.js');
+const { sumInto, voice, pluck, formant, bowed, reed, impact, shaker, friction, bubble, wind, chip, ambience, room } = require('./sound.js');
 
 // A session's bounds. A log is data a person or a file hands in, so it is
 // capped; one hour at 60 ticks a second is the longest session that runs again.
@@ -65,11 +65,11 @@ function folded(rows) {
 // with `wet` from 0 to 1 sending it to the session's room. The page plays each
 // row as it arrives; an export renders them all offline. The row is data: a
 // session keeps a copy of each as it is pushed.
-const CUE_KINDS = { voice, pluck, impact, shaker, ambience };
+const CUE_KINDS = { voice, pluck, formant, bowed, reed, impact, shaker, friction, bubble, wind, chip, ambience };
 
 /** Why `row`, pushed while tick `tick` played, is not a sound cue, or null. */
 function cueShape(row, tick) {
-  if (!row || typeof row !== 'object' || Array.isArray(row)) return 'a cue is { tick, name, voice | pluck | impact | shaker | ambience }';
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return `a cue is { tick, name, ${Object.keys(CUE_KINDS).join(' | ')} }`;
   if (!(Number.isInteger(row.tick) && row.tick >= tick && row.tick <= MAX_TICKS)) return `its tick must be a whole number from the tick it was pushed in, ${tick}, to ${MAX_TICKS}, got ${row.tick}`;
   if (!(typeof row.name === 'string' && row.name.length >= 1 && row.name.length <= 64)) return 'its name must be 1 to 64 characters, the address of its seeded noise';
   const kinds = Object.keys(CUE_KINDS).filter((k) => row[k] !== undefined);

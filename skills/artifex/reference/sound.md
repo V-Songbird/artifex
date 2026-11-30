@@ -166,30 +166,55 @@ const rain = ambience(ctx, R, 'rain', 0, {       // the place: a low bed and sma
 const hall = room(ctx, R, 'room', { size: 1.6 });     // a convolver of seeded noise
 ```
 
-- **Build each sound from its three layers.** The transient is the contact, the
-  body what rings, the tail what lingers. Most of a sound's character is in its
-  partial ratios and how fast each dies, so each element with its own recipe
-  reads as its own thing, where one voice at several pitches is one
-  instrument for everything. The recipe follows the contact, not the thing:
-  a thing that meets another and then lands on a surface makes two sounds,
-  and one recipe for both says the same event happened twice.
-- **For anything taut that rings when let go, use `pluck`.**
+- **Build each sound from its layers, and keep heavy objects unpitched.** The
+  transient (2 to 20 ms) is the contact, the body (50 to 400 ms) what rings,
+  the unpitched low layer (a pitch-dropping sine or `impact` `sub` with `drive`
+  so upper harmonics survive phone speakers above 400 Hz) its weight, and the
+  tail its space. Most of a sound's character is in its partial ratios and how
+  fast each dies, so each element with its own recipe reads as its own thing,
+  where one voice at several pitches is one instrument for everything. A few
+  long partials with vibrato read as a bell or an instrument, not a heavy door,
+  gate or stone: damp the modes fast (`td` around 12 for held or loaded metal)
+  and carry mass in the unpitched low thump and `drive`. Many real actions are
+  a short sequence, not one hit — a hinge groan (`friction`, 12 dB under), the
+  slam (`impact` with `sub`), then a latch rattle — each placed at its own
+  frame. The recipe follows the contact, not the thing: a thing that meets
+  another and then lands on a surface makes two sounds, and one recipe for both
+  says the same event happened twice.
+- **For anything taut that rings when let go, use `pluck`; for held vocal,
+  string or pipe timbres, use `formant`, `bowed` or `reed`.**
   `pluck(ctx, R, name, at, { pitch, decay, level })` renders a plucked string
-  offline, its highs dying first as a real one's do. In the film scaffold, a
-  row with `pluck` in place of `voice` plays one, centred, at the room's
-  `SEND` unless the row gives `wet`.
-- **For a contact on a thing that rings, use `impact`.**
-  `impact(ctx, R, name, at, { modes, contact, velocity, level })` is one hit.
-  What is hit is its `modes`, `[hertz, seconds, level]` triples, each dying
-  over its own time: two or three close modes under 0.15 s read as wood or a
-  box, long high ones that are not whole multiples (1, 2.76, 5.4, 8.9 times
-  the lowest, 1 to 4 s) as metal or glass, one low mode under 0.2 s as a
-  thud. How it is hit is `contact`, the seconds the touch lasts: 0.0005 is a
-  hard tap that rings every mode, 0.005 a soft or padded one that leaves the
-  high modes dull. `velocity` makes a softer hit quieter and duller at once,
-  so hits at different speeds on one thing sound like one thing. A
-  simulation's contact gives `at` from its frame and `velocity` from its
-  speed. A `voice` stays the choice for a sound that is held, bent or swept.
+  offline, its highs dying first as a real one's do; `formant` keeps vowel
+  formant peaks fixed while `pitch` moves so a voice keeps its size across a
+  melody, and `bowed` and `reed` sustain on waveguides instead of turning every
+  score into guitar-like plucks. In the film scaffold, a row with `pluck` in
+  place of `voice` plays one, centred, at the room's `SEND` unless the row
+  gives `wet`.
+- **For a contact on a thing that rings, use `impact` and `modes`.**
+  `modes(pitch, { material, td, shape, hardness, detune, R, name })` derives
+  `[hertz, seconds, level]` triples where each mode falls to -60 dB as `td / f`
+  (`rubber` ~2.9, `wood` ~3.2, held metal `td: 12`, `glass` ~126, `steel` ~447;
+  `bar` `(2n+1)^2/9`, circular `membrane` Bessel zeros, or `plate`), and
+  `impact(ctx, R, name, at, { pitch, material, hardness, sub, drive, velocity })`
+  takes either `modes` or those material keys directly. Passing `hardness` (0
+  soft to 1 hard) excites modes with a Gaussian contact pulse that has no
+  spectral nulls (avoiding seed-to-seed mode dropouts) and adds 15 ms of
+  micro-collision chatter above 0.7; `sub` and `drive` add unpitched low weight
+  that still reads on small speakers. Repeated strikes with shrinking gaps and
+  one shared damping read as bouncing, while divergent dampings read as
+  breaking. A `voice` stays the choice for a sound that is held, bent or swept;
+  reserve `voice` `tremolo` at 30 to 150 Hz (auditory roughness) for alarms,
+  strain, threats or errors, never friendly cues.
+- **For liquids, sliding friction, swings and retro chip cues, match the
+  mechanism.** `bubble` rings single or power-law Minnaert bubbles (drips and
+  rain up to a few thousand a second; surf, spray and breaking foam are blended
+  high-passed noise, never sparse bubbles, which sound like drips). `friction`
+  turns slow stick-slip creaks into a tonal scrape as `speed` rises and stops
+  at `speed: 0`. `wind` models aeroacoustic obstacle wake (`u^8`) and optional
+  Strouhal whistle (`u^6`): pass `speed` as `[[seconds, u], ...]` for a sword,
+  arm or vehicle whoosh whose pitch and power peak with its speed, or a steady
+  speed with `gust` for weather. `chip` renders band-limited 8-bit pulse,
+  32-step triangle and 15-bit `long` or metallic `short` LFSR noise.
 - **For many small things striking, use `shaker`.**
   `shaker(ctx, R, name, at, { length, rate, ring, energy, modes, level })`
   places nothing by hand: `rate` collisions a second fall at seeded moments,

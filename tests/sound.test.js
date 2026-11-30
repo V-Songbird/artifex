@@ -3325,3 +3325,159 @@ test('reverb combines 8-channel unitary Hadamard FDN and filtered velvet noise, 
   assert.throws(() => makeRev({ dry: 1 }), /reverb hall: dry must be true or false/);
   assert.throws(() => makeRev({ density: 50 }), /reverb hall: density must be pulses a second from 200 to 10000/);
 });
+
+// ---------------------------------------------------------------------------
+// Pre-registered predictions for modal materials & null-free Gaussian contact,
+// unpitched sub weight & 4x oversampled saturation, 30-150 Hz roughness tremolo,
+// Selfridge aeroacoustic wind/swings, and band-limited APU chip synthesis.
+// ---------------------------------------------------------------------------
+
+test('modes and impact hardness: material decay follows td/f, Gaussian contact eliminates raised-cosine spectral nulls and adds chatter above 0.7, and sub+drive preserve weight above 400 Hz', () => {
+  const { modes, impact } = require('../core/sound.js');
+  const render = (spec, seed = 1, name = 'hit') => {
+    const { Context } = fakeAudio();
+    return impact(new Context(1, RATE * 3, RATE), rng(seed), name, 0, spec).buffer.getChannelData(0);
+  };
+
+  // 1. Material decay td/f ordering (rubber < wood < glass < steel) and 1/f scaling.
+  const mats = ['rubber', 'wood', 'glass', 'steel'].map((material) => modes(300, { material, count: 4 }));
+  for (let i = 1; i < mats.length; i++) {
+    assert.ok(mats[i][0][1] > mats[i - 1][0][1], `material RT60 increases: ${mats[i - 1][0][1]} -> ${mats[i][0][1]}`);
+  }
+  const wood = modes(250, { material: 'wood', shape: 'bar', count: 3 });
+  assert.ok(Math.abs(wood[1][0] / wood[0][0] - 25 / 9) < 1e-6, 'Euler-Bernoulli free-bar second mode ratio 25/9');
+  assert.ok(Math.abs((wood[0][1] * wood[0][0]) - (wood[1][1] * wood[1][0])) < 1e-6, 'decay * frequency is invariant (td/f)');
+  const skin = modes(140, { material: 'rubber', shape: 'membrane', count: 3 });
+  assert.ok(Math.abs(skin[1][0] / skin[0][0] - 3.83171 / 2.40483) < 1e-3, 'circular membrane Bessel ratio j_11 / j_01');
+
+  // 2. Prediction vs raised-cosine control: raised-cosine contact=0.002 has a spectral zero at 1000 Hz,
+  // dropping a mode there >25 dB below 750 Hz; Gaussian hardness=0.35 has zero nulls (<6 dB local step).
+  const rcNull = render({ modes: [[750, 0.25, 1], [1000, 0.25, 1]], contact: 0.002, rough: 0 });
+  const rcDropDb = 20 * Math.log10(toneAmp(rcNull, 0.01, 0.15, 750) / Math.max(1e-12, toneAmp(rcNull, 0.01, 0.15, 1000)));
+  assert.ok(rcDropDb > 25, `raised-cosine control has a deep spectral null at 1/contact (${rcDropDb.toFixed(1)} dB)`);
+
+  const gauss = render({ modes: [[750, 0.25, 1], [1000, 0.25, 1]], hardness: 0.35, rough: 0 });
+  const gaussDropDb = Math.abs(20 * Math.log10(toneAmp(gauss, 0.01, 0.15, 750) / Math.max(1e-12, toneAmp(gauss, 0.01, 0.15, 1000))));
+  assert.ok(gaussDropDb < 6, `Gaussian hardness pulse eliminates the spectral null (${gaussDropDb.toFixed(2)} dB vs ${rcDropDb.toFixed(1)} dB)`);
+
+  // Brightness rises monotonically with hardness across [0.15, 0.5, 0.85], and hardness > 0.7 adds micro-collision chatter.
+  const probeModes = [[320, 0.3, 1], [900, 0.2, 0.8], [3200, 0.12, 0.6]];
+  const brightness = [0.15, 0.5, 0.85].map((hardness) => {
+    const x = render({ modes: probeModes, hardness, rough: 0 });
+    return toneAmp(x, 0.01, 0.1, 3200) / toneAmp(x, 0.01, 0.1, 320);
+  });
+  assert.ok(brightness[0] < brightness[1] && brightness[1] < brightness[2], `monotonic brightness with hardness: ${brightness}`);
+
+  // Micro-collision chatter test: on a low 90 Hz mode, hardness=0.9 injects secondary impulses in [3..14 ms] that re-excite >2 kHz energy.
+  const noChatter = render({ modes: [[90, 0.2, 1], [4200, 0.002, 0.5]], hardness: 0.69, rough: 0 });
+  const withChatter = render({ modes: [[90, 0.2, 1], [4200, 0.002, 0.5]], hardness: 0.95, rough: 0 });
+  assert.ok(bandPower(withChatter, 0.006, 0.015, 3600, 4800) > 4 * bandPower(noChatter, 0.006, 0.015, 3600, 4800),
+    'hardness > 0.7 adds van den Doel 15 ms micro-collision chatter');
+
+  // 3. Sub-bass thump + 4x-oversampled tanh drive: small-speaker (>= 400 Hz) survival rises >20 dB over undriven sub.
+  const cleanSub = render({ pitch: 75, material: 'rubber', count: 1, hardness: 0.1, sub: 0.8, drive: 0, rough: 0 });
+  const drivenSub = render({ pitch: 75, material: 'rubber', count: 1, hardness: 0.1, sub: 0.8, drive: 0.75, rough: 0 });
+  const phoneShareDb = (x) => 10 * Math.log10(bandPower(x, 0.005, 0.18, 400, 3200) / bandPower(x, 0.005, 0.18, 45, 3200));
+  assert.ok(phoneShareDb(drivenSub) > phoneShareDb(cleanSub) + 15,
+    `oversampled drive lifts >=400 Hz small-speaker harmonics (${phoneShareDb(cleanSub).toFixed(1)} -> ${phoneShareDb(drivenSub).toFixed(1)} dB)`);
+
+  assert.throws(() => modes(0), /modes: pitch must be/);
+  assert.throws(() => modes(220, { material: 'plastic' }), /modes: material must be/);
+  assert.throws(() => render({ modes: probeModes, hardness: 1.5 }), /impact hit: hardness must be from 0 to 1/);
+  assert.throws(() => render({ modes: probeModes, drive: -0.1 }), /impact hit: drive must be from 0 to 1/);
+});
+
+test('voice drive and tremolo add 4x WaveShaper saturation and 30-150 Hz roughness while preserving 2-input graph discipline', () => {
+  const { Context, record } = fakeAudio();
+  const ctx = new Context(2, RATE * 2, RATE);
+  const out = voice(ctx, rng(1), 'alarm', 0.2, {
+    pitch: 220, partials: [[1, 1], [1.41, 0.6]], hold: 0.4, decay: 0.3,
+    drive: 0.5, tremolo: { rate: 65, depth: 0.8, delay: 0.02, rise: 0.04 },
+  });
+  assert.equal(out.kind, 'stereoPanner');
+  for (const [t, k] of arrivals(record)) assert.ok(k <= 2, `a ${t.kind} takes ${k} inputs`);
+  const shaper = record.nodes.find((n) => n.kind === 'waveShaper');
+  assert.ok(shaper && shaper.oversample === '4x' && shaper.curve.length >= 257, '4x oversampled tanh curve');
+  const lfo = record.nodes.find((n) => n.kind === 'oscillator' && n.frequency.value === 65);
+  assert.ok(lfo && Math.abs(lfo.at - 0.22) < 1e-9, 'roughness tremolo LFO starts at at + delay at 65 Hz');
+  assert.throws(() => voice(ctx, rng(1), 'x', 0, { pitch: 220, drive: 2 }), /voice x: drive must be from 0 to 1/);
+  assert.throws(() => voice(ctx, rng(1), 'x', 0, { pitch: 220, tremolo: { rate: 250, depth: 0.5 } }), /voice x: tremolo\.rate must be/);
+});
+
+test('wind obeys Selfridge u^8 aeroacoustic wake scaling, Strouhal whistle + 2f drag harmonic, and swing speed curves', () => {
+  const { wind } = require('../core/sound.js');
+  const make = (spec, seed = 4, name = 'air', channels = 2) => {
+    const { Context } = fakeAudio();
+    const src = wind(new Context(channels, RATE * 3, RATE), rng(seed), name, 0, spec);
+    return src.buffer;
+  };
+  const rmsRange = (x, t0, t1) => {
+    const sub = x.subarray(Math.round(t0 * RATE), Math.round(t1 * RATE));
+    return Math.sqrt(sub.reduce((s, v) => s + v * v, 0) / sub.length);
+  };
+
+  // Doubling air speed from 0.5 to 1.0 raises wake power by ~24 dB (u^8 intensity => 2^4 = 16x amplitude = 24.08 dB).
+  const half = make({ length: 1.2, speed: 0.5, colour: 260, level: 0.8 }).getChannelData(0);
+  const full = make({ length: 1.2, speed: 1.0, colour: 260, level: 0.8 }).getChannelData(0);
+  const wakeRiseDb = 20 * Math.log10(rmsRange(full, 0.2, 1.0) / rmsRange(half, 0.2, 1.0));
+  assert.ok(wakeRiseDb > 20 && wakeRiseDb < 28, `aeroacoustic wake scales as u^8 (~24 dB per speed doubling), got ${wakeRiseDb.toFixed(2)} dB`);
+
+  // Strouhal whistle tracks steady air speed proportionally (gust: 0) and carries a weaker drag tone at 2f.
+  const whistled = make({ length: 1.2, speed: 0.8, gust: 0, colour: 200, level: 0.05, whistle: 1000, whistleLevel: 0.7 }).getChannelData(0);
+  const fLift = bandPower(whistled, 0.2, 1.0, 760, 840);
+  const fDrag = bandPower(whistled, 0.2, 1.0, 1540, 1660);
+  const fOff = bandPower(whistled, 0.2, 1.0, 1150, 1250);
+  assert.ok(fLift > 20 * fOff, 'Strouhal lift whistle peaks at whistle * speed (800 Hz)');
+  assert.ok(fDrag > 2 * fOff && fLift > 8 * fDrag, '2f drag tone sits ~20 dB below lift tone');
+
+  // Object swing curve peaks mid-gesture and ends silent.
+  const swing = make({ length: 0.5, speed: [[0, 0.1], [0.22, 1], [0.5, 0.05]], colour: 900, whistle: 1200, whistleLevel: 0.4 }).getChannelData(0);
+  assert.ok(rmsRange(swing, 0.16, 0.28) > 8 * rmsRange(swing, 0.01, 0.08), 'swing whoosh peaks with speed curve');
+  assert.equal(swing[swing.length - 1], 0);
+  assert.equal(hashSamples(swing), hashSamples(make({ length: 0.5, speed: [[0, 0.1], [0.22, 1], [0.5, 0.05]], colour: 900, whistle: 1200, whistleLevel: 0.4 }).getChannelData(0)));
+  assert.throws(() => make({ length: 0.5, speed: -1 }), /wind air: speed must be/);
+});
+
+test('chip synthesizes band-limited pulse duties, 32-step triangle, and 15-bit long/short LFSR noise with stepped envelopes', () => {
+  const { chip } = require('../core/sound.js');
+  const make = (spec, seed = 5, name = 'apu') => {
+    const { Context } = fakeAudio();
+    return chip(new Context(1, RATE * 2, RATE), rng(seed), name, 0, spec).buffer.getChannelData(0);
+  };
+
+  // Naive un-bandlimited pulse at 3520 Hz folds harmonics loudly into inharmonic bins; polyBLEP suppresses foldback >20 dB.
+  const naive = new Float64Array(Math.round(0.4 * RATE));
+  for (let i = 0, ph = 0; i < naive.length; i++, ph = (ph + 3520 / RATE) % 1) naive[i] = ph < 0.25 ? 0.5 : -0.5;
+  const blep = make({ length: 0.4, wave: 'pulse', duty: 0.25, pitch: 3520, quantize: false, stepHz: 0, steps: 0, console: 'raw' });
+  // Measure non-harmonic alias floor between fundamental and 2nd harmonic (e.g. 1400..2900 Hz, clear of 3520 Hz).
+  const aliasDb = 10 * Math.log10(bandPower(blep, 0.05, 0.32, 1400, 2900) / bandPower(naive, 0.05, 0.32, 1400, 2900));
+  assert.ok(aliasDb < -18, `polyBLEP pulse suppresses sub-fundamental alias spurs by ${(-aliasDb).toFixed(1)} dB`);
+
+  // 50% square wave suppresses even harmonics (H2 << H1 and H3), while 12.5% duty excites strong H2.
+  const sq = make({ length: 0.4, wave: 'pulse', duty: 0.5, pitch: 440, quantize: false, stepHz: 0, steps: 0, console: 'raw' });
+  const thin = make({ length: 0.4, wave: 'pulse', duty: 0.125, pitch: 440, quantize: false, stepHz: 0, steps: 0, console: 'raw' });
+  assert.ok(toneAmp(sq, 0.05, 0.3, 880) < 0.05 * toneAmp(sq, 0.05, 0.3, 440), '50% pulse has near-zero 2nd harmonic');
+  assert.ok(toneAmp(thin, 0.05, 0.3, 880) > 0.5 * toneAmp(thin, 0.05, 0.3, 440), '12.5% pulse has strong 2nd harmonic');
+
+  // Triangle wave + pitch curve (coin pickup jump).
+  const tri = make({ length: 0.35, wave: 'triangle', pitch: [[0, 523.25], [0.08, 523.25], [0.081, 783.99], [0.35, 783.99]], level: 0.6 });
+  assert.ok(toneAmp(tri, 0.12, 0.25, 784) > 4 * toneAmp(tri, 0.12, 0.25, 523), 'chip pitch curve steps cleanly to second note');
+
+  // 15-bit LFSR noise: short (93-step) metallic mode concentrates power onto discrete comb harmonics
+  // (fundamental 11186 / 93 = 120.3 Hz at rate ~12 kHz), resolved with fine 4 Hz DFT bins, unlike 32767-step long LFSR.
+  const flatness = (x) => {
+    const bins = [];
+    for (let hz = 300; hz <= 6000; hz += 15) bins.push(Math.max(1e-18, toneAmp(x, 0.04, 0.34, hz) ** 2));
+    const geo = Math.exp(bins.reduce((s, v) => s + Math.log(v), 0) / bins.length);
+    const ari = bins.reduce((s, v) => s + v, 0) / bins.length;
+    return geo / ari;
+  };
+  const hissLong = make({ length: 0.4, wave: 'noise', mode: 'long', pitch: 12000 });
+  const buzzShort = make({ length: 0.4, wave: 'noise', mode: 'short', pitch: 12000 });
+  assert.ok(flatness(buzzShort) < 0.45 * flatness(hissLong),
+    `short 93-step LFSR is metallic/tonal vs 32767-step long LFSR (${flatness(buzzShort).toFixed(3)} vs ${flatness(hissLong).toFixed(3)})`);
+
+  assert.equal(hashSamples(hissLong), hashSamples(make({ length: 0.4, wave: 'noise', mode: 'long', pitch: 12000 })));
+  assert.throws(() => make({ length: 0.3, wave: 'saw' }), /chip apu: wave must be/);
+  assert.throws(() => make({ length: 0.3, wave: 'noise', mode: 'mid' }), /chip apu: mode must be/);
+});

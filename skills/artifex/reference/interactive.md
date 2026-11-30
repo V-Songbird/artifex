@@ -58,9 +58,19 @@ tick it plays at; the page plays it at once and the film renders it at that
 tick. Give each cue its own `name`, or two cues share their noise.
 
 Pick the voice from what is touched, as [sound](sound.md) says: a pen on paper
-is noise through a few high modes (`shaker`), a knock is `impact`, a phrase is
-`pluck` or `voice`. Keep repeated small sounds dry and quiet; give the moment
-that matters most, such as the end of a round, the fuller sound and a little of the room (`wet`).
+is noise through a few high modes (`shaker`) or stick-slip `friction`, a knock
+is `impact` (`material: 'wood'`, `hardness`), a swift swipe is `wind` with a
+`speed` curve, liquid is `bubble`, an arcade blip is `chip`, and a phrase is
+`pluck`, `formant`, `bowed`, `reed` or `voice`. Start every interactive cue on
+its first sample (under 1 ms onset, within the 20 to 70 ms touch-feedback
+budget), keep pitched interface earcons in 150 Hz to 5 kHz with notes at least
+30 ms long (82.5 ms in longer figures, first note slightly louder and last note
+longer), move upward for opening, starting or confirming and downward for
+closing, cancelling or going back (mirroring confirm and back on one motif),
+and reserve 30 to 150 Hz `tremolo` roughness for refused or invalid actions.
+Keep frequent small cues (`hover`, `tick`) dry and 6 to 9 dB under rare reward
+cues; give the moment that matters most, such as winning a round, the fuller
+layered sound and a little of the room (`wet`).
 
 ## The whole frame answers
 
