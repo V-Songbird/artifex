@@ -381,11 +381,21 @@ function cos2pi(cyc) {
   return s * (COS_A0 + s2 * (COS_A1 + s2 * (COS_A2 + s2 * (COS_A3 + s2 * COS_A4))));
 }
 
+// Non-separable cell hash: i * A + j, then a bijective murmur3-style finaliser. A separable
+// i * A ^ j * B gave (i, j) and (-i, -j) the same hash whenever i and j were both odd.
 function hashGaborCell(i, j) {
   const il = i | 0, jl = j | 0;
-  if (il === i && jl === j) return (Math.imul(il, 0x8da6b343) ^ Math.imul(jl, 0xd8163841)) | 0;
-  const ih = Math.floor(i / 4294967296) | 0, jh = Math.floor(j / 4294967296) | 0;
-  return (Math.imul(il, 0x8da6b343) ^ Math.imul(ih, 0x27d4eb2d) ^ Math.imul(jl, 0xd8163841) ^ Math.imul(jh, 0x165667b1)) | 0;
+  let h = (Math.imul(il, 0x8da6b343) + jl) | 0;
+  if (il !== i || jl !== j) {
+    const ih = Math.floor(i / 4294967296) | 0, jh = Math.floor(j / 4294967296) | 0;
+    h ^= Math.imul(ih, 0x27d4eb2d) ^ Math.imul(jh, 0x165667b1);
+  }
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x7feb352d);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x846ca68b);
+  h ^= h >>> 16;
+  return h | 0;
 }
 
 function gaborUnitEnergy(fr) {

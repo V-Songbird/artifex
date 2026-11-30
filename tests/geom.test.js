@@ -2121,3 +2121,69 @@ test('matchOutlines and morphOutline refuse invalid outlines, landmarks and opti
     await t.test(name, () => assert.throws(fn, { message: re }));
   }
 });
+
+// The distance from p to the nearest point of a polyline.
+const curveGap = (p, curve) => Math.min(...curve.slice(1).map((b, i) => closestPointOnSegment(p, curve[i], b).distance));
+
+test('restOnCurve by arc length faces up and rests a disc without overlapping the curve', () => {
+  // A valley: the disc at its bottom touches both sides, as at x = 0.
+  const valley = [[-10, 0], [0, 10], [10, 0]];
+  const byU = restOnCurve(valley, { u: 0.5 }, { radius: 5 });
+  const byX = restOnCurve(valley, 0, { radius: 5 });
+  assert.ok(Math.abs(curveGap(byU.position, valley) - 5) < 1e-9, `the disc touches, gap ${curveGap(byU.position, valley)}`);
+  assert.ok(Math.hypot(byU.position[0] - byX.position[0], byU.position[1] - byX.position[1]) < 1e-9, 'the same rest as by x');
+  assert.deepEqual(byU.support.map((p) => p.map((v) => Math.round(v * 1e9) / 1e9)), [[-3.535533906, 6.464466094], [3.535533906, 6.464466094]]);
+  // A floor drawn right to left: the disc sits on it, level, its normal up.
+  const floor = [[200, 120], [0, 120]];
+  for (const at of [{ u: 0.5 }, { length: 100 }]) {
+    const r = restOnCurve(floor, at, { radius: 5 });
+    assert.deepEqual(r.position, [100, 115]);
+    assert.deepEqual(r.normal, [0, -1]);
+    assert.equal(r.pitch, 0);
+  }
+  // Along a slope and over a bump the disc never cuts the curve.
+  const bump = [[-30, 10], [-10, 9], [0, 0], [10, 9], [30, 10]];
+  for (const u of [0.1, 0.3, 0.45, 0.5, 0.7, 0.95]) {
+    const r = restOnCurve(bump, { u }, { radius: 4, offset: 0 });
+    assert.ok(curveGap(r.position, bump) >= 4 - 1e-9 && curveGap(r.position, bump) <= 4 + 1e-9, `u ${u}: gap ${curveGap(r.position, bump)}`);
+    assert.ok(r.normal[1] < 0, `u ${u}: the normal faces up`);
+  }
+});
+
+test('above clears the highest point of a curve under the item, wherever it lies', () => {
+  // The peak at x = 8 is off the support edge under the item's centre.
+  const hill = [[0, 0], [5.5, -9], [8, -10], [10, 0]];
+  assert.deepEqual(above([0, 0, 10, 5], hill), [0, -15, 10, -10]);
+  // A curve crossing the item's edge counts where it crosses.
+  assert.deepEqual(above([0, 0, 4, 2], [[-4, 0], [4, -8]], { gap: 1 }), [0, -11, 4, -9]);
+});
+
+test('clearOf reads any list of obstacles as a list and refuses when nothing fits', () => {
+  assert.equal(clearOf(5.5, [[0, 1], [2, 3], [4, 6], [7, 8]]), 6);
+  const four = [[0, 0, 10, 10], [20, 0, 30, 10], [0, 20, 10, 30], [20, 20, 30, 30]];
+  assert.deepEqual(clearOf([12, 12, 18, 18], four), [12, 12, 18, 18]);
+  assert.deepEqual(clearOf([8, 2, 12, 6], four), [10, 2, 14, 6]);
+  // The piece-api example with four cards.
+  const active = { w: 800, h: 600, x: 0, y: 0, from: 0, to: 0, u: 0 };
+  const ridge = Array.from({ length: 41 }, (_, i) => [i * 20, 400 + 40 * Math.sin(i / 3)]);
+  const cards = distribute(4, active, { axis: 'grid', size: [120, 80], gap: 12, pad: 20 });
+  const { position } = restOnCurve(ridge, active.x + active.w * 0.4, { span: 36 });
+  const badge = clearOf(within(above({ x: position[0] - 30, y: position[1], w: 60, h: 24 }, ridge, { gap: 10 }), active, { pad: 12 }), cards, { gap: 8, bounds: active, pad: 12 });
+  assert.equal(badge.w, 60);
+  assert.throws(() => clearOf([0, 0, 10, 10], [[0, 0, 100, 100]], { bounds: [0, 0, 100, 100] }),
+    { message: /^clearOf: no place inside \[0, 0, 100, 100\] clears every obstacle by the gap; got a 10 x 10 item at \[0, 0\] with gap 0 among 1 obstacle\(s\)$/ });
+  assert.throws(() => clearOf(5, [[0, 10]], { gap: 1, bounds: [0, 10] }),
+    { message: /^clearOf: no place inside the bounds clears every obstacle by the gap; got 5 with gap 1 among 1 obstacle\(s\) in \[0, 10\]$/ });
+});
+
+test('morphOutline refuses rings that wind opposite ways, and matchOutlines keeps vertices however close', () => {
+  const c10 = Array.from({ length: 10 }, (_, i) => [80 * Math.cos(Math.PI * i / 5), 80 * Math.sin(Math.PI * i / 5)]);
+  assert.throws(() => morphOutline(c10, c10.slice().reverse(), 0.5, { align: false }),
+    { message: /^morphOutline: both outlines must turn the same total way round; reverse one outline's points, got 1 and -1 turns$/ });
+  const key = (p) => `${p[0]},${p[1]}`;
+  for (const eps of [1e-7, 1e-9]) {
+    const a = [[0, 0], [50, 0], [50 + eps, 0], [100, 0], [100, 100], [0, 100]];
+    const kept = new Set(matchOutlines(a, [[0, 0], [120, 0], [60, 100]]).a.map(key));
+    assert.deepEqual(a.filter((p) => !kept.has(key(p))), [], `a vertex ${eps} from its neighbour survives`);
+  }
+});

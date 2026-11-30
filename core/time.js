@@ -491,7 +491,8 @@ function follow(driver, opts) {
  * velocity kicks from `events` (`t` numbers or `{ t | at | seconds, weight | normalImpulse }`
  * in non-decreasing time order), normalized so a single unit-weight hit starts
  * at 0, peaks at 1 at `peakAt` seconds after the hit, rings when under-damped,
- * and settles within `settle` seconds. Empty `events` answers 0 everywhere.
+ * and settles within `settle` seconds: within 0.1% of rest from half of it,
+ * easing continuously to exactly 0 at it. Empty `events` answers 0 everywhere.
  */
 function recoil(events, opts) {
   if (!Array.isArray(events)) {
@@ -548,6 +549,9 @@ function recoil(events, opts) {
       else hi = mid;
     }
   }
+  // From `hi`, where a kick is within SETTLE of rest, it eases to exactly 0 by
+  // `2 * hi` (a smoothstep), so a heavy hit's tail never drops at a cut.
+  const end = 2 * hi;
   const move = (s) => {
     if (!Number.isFinite(s)) throw new TypeError(`recoil: the moment must be a finite number, got ${s}`);
     if (at.length === 0) return 0;
@@ -555,16 +559,21 @@ function recoil(events, opts) {
     let sum = 0;
     for (let j = lastAtOrBefore(at, u); j >= 0; j--) {
       const dt = u - at[j];
-      if (dt > hi) break;
+      if (dt >= end) break;
       if (dt > 0 && weight[j] !== 0) {
         carry(w, z, dt, m);
-        sum += weight[j] * (m[1] / unitPeak);
+        let k = m[1] / unitPeak;
+        if (dt > hi) {
+          const x = (end - dt) / hi;
+          k *= x * x * (3 - 2 * x);
+        }
+        sum += weight[j] * k;
       }
     }
     return sum;
   };
   move.peakAt = delay + dtPeak;
-  move.settle = delay + hi;
+  move.settle = delay + end;
   return Object.freeze(move);
 }
 

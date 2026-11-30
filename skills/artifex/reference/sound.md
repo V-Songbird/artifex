@@ -192,8 +192,8 @@ const hall = room(ctx, R, 'room', { size: 1.6 });     // a convolver of seeded n
   gives `wet`.
 - **For a contact on a thing that rings, use `impact` and `modes`.**
   `modes(pitch, { material, td, shape, hardness, detune, R, name })` derives
-  `[hertz, seconds, level]` triples where each mode falls to -60 dB as `td / f`
-  (`rubber` ~2.9, `wood` ~3.2, held metal `td: 12`, `glass` ~126, `steel` ~447;
+  `[hertz, seconds, level]` triples where each mode falls to -60 dB over
+  `ln(1000) * td / f` seconds (`rubber` ~2.9, `wood` ~3.2, held metal `td: 12`, `glass` ~126, `steel` ~447;
   `bar` `(2n+1)^2/9`, circular `membrane` Bessel zeros, or `plate`), and
   `impact(ctx, R, name, at, { pitch, material, hardness, sub, drive, velocity })`
   takes either `modes` or those material keys directly. Passing `hardness` (0
@@ -203,17 +203,19 @@ const hall = room(ctx, R, 'room', { size: 1.6 });     // a convolver of seeded n
   that still reads on small speakers. Repeated strikes with shrinking gaps and
   one shared damping read as bouncing, while divergent dampings read as
   breaking. A `voice` stays the choice for a sound that is held, bent or swept;
-  reserve `voice` `tremolo` at 30 to 150 Hz (auditory roughness) for alarms,
+  its `drive` saturates only up to ±1 and hard-clips beyond, so keep a driven
+  voice's level at 1 or under; reserve `voice` `tremolo` at 30 to 150 Hz (auditory roughness) for alarms,
   strain, threats or errors, never friendly cues.
 - **For liquids, sliding friction, swings and retro chip cues, match the
   mechanism.** `bubble` rings single or power-law Minnaert bubbles (drips and
-  rain up to a few thousand a second; surf, spray and breaking foam are blended
+  rain up to 2000 a second, spread over the whole `length`; surf, spray and breaking foam are blended
   high-passed noise, never sparse bubbles, which sound like drips). `friction`
   turns slow stick-slip creaks into a tonal scrape as `speed` rises and stops
   at `speed: 0`. `wind` models aeroacoustic obstacle wake (`u^8`) and optional
   Strouhal whistle (`u^6`): pass `speed` as `[[seconds, u], ...]` for a sword,
   arm or vehicle whoosh whose pitch and power peak with its speed, or a steady
-  speed with `gust` for weather. `chip` renders band-limited 8-bit pulse,
+  speed with `gust` for weather; above 0.5 its output passes a soft limit, so
+  fast air stays within -1..1 and still grows louder. `chip` renders band-limited 8-bit pulse,
   32-step triangle and 15-bit `long` or metallic `short` LFSR noise.
 - **For many small things striking, use `shaker`.**
   `shaker(ctx, R, name, at, { length, rate, ring, energy, modes, level })`

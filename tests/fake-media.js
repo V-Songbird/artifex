@@ -457,6 +457,16 @@ function i420(px, w, h, full) {
  * the decoder hands back what it wrote, as I420. `refuseCanvas` makes no frame
  * of a canvas at all.
  */
+/** One byte folded from an FNV-1a hash of a frame's pixels or bytes, sampled to at most about 2^20 of them; 7 for a frame with neither. */
+function pictureHash(data) {
+  const bytes = data && data.pixels ? data.pixels : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : null;
+  if (!bytes) return 7;
+  const step = Math.max(1, bytes.length >> 20);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < bytes.length; i += step) h = Math.imul(h ^ bytes[i], 0x01000193);
+  return (h ^ (h >>> 8) ^ (h >>> 16) ^ (h >>> 24)) & 255;
+}
+
 function fakeCodecs({
   supported = () => true, colorSpace, aac = true, opus = true, describe = true, failAt = -1, stall = false,
   canvasRange = 'limited', switchAt = -1, announce = true, claims, refuseCanvas = false,
@@ -503,7 +513,8 @@ function fakeCodecs({
       const tell = this.sent === 0 || (announce && JSON.stringify(said) !== JSON.stringify(this.said));
       this.said = said;
       const meta = tell ? { decoderConfig: { codec: this.config.codec, description: EDGE_AVCC, colorSpace: said } } : undefined;
-      this.output(chunk(key ? 'key' : 'delta', frame.timestamp, Uint8Array.of(this.sent & 255, (this.sent >> 8) & 255, key ? 1 : 0, 7)), meta);
+      // The last byte is a small hash of the frame's pixels (or its NV12 bytes), so a film of other pictures is other bytes.
+      this.output(chunk(key ? 'key' : 'delta', frame.timestamp, Uint8Array.of(this.sent & 255, (this.sent >> 8) & 255, key ? 1 : 0, pictureHash(frame.data))), meta);
       this.sent++;
     }
 

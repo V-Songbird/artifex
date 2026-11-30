@@ -226,6 +226,7 @@ function develop(g, piece, solved, frame, scale) {
   try {
     s.frame = frame;
     s.dither = f.dither || 0;
+    s.ditherAt = ditherAt(f);
     g.scale(scale, scale);
     if (f.bloom || f.halation) bloom(g, f, s, w, h);
     if (f.grain) {
@@ -261,7 +262,7 @@ function develop(g, piece, solved, frame, scale) {
       pass('source-over', f.vignette, v, -1, -1, 2, 2);
       g.restore();
     }
-    if (f.dither && (f.vignette || (!f.linear && !(d && [...CHANNELS, ...TONES].some((k) => k in d))))) {
+    if (s.ditherAt === 'end') {
       const blue = blueAt(s, frame);
       print(g, null, s, w, h, 'dither', (px, pw, ph) => ditherBytes(px, pw, ph, blue, f.dither));
     }
@@ -278,7 +279,7 @@ function develop(g, piece, solved, frame, scale) {
  * divide the design size, w x h covers the canvas's last row and column only
  * in part, and a 'copy' drawn back in design units would half clear them.
  */
-function print(g, d, s, w, h, part = 'grade', map = (px, pw, ph) => (s.dither
+function print(g, d, s, w, h, part = 'grade', map = (px, pw, ph) => (s.ditherAt === 'grade'
   ? gradedDither(px, pw, ph, s.tables, blueAt(s, s.frame || 0), s.dither)
   : graded(px, s.tables))) {
   const m = g.getTransform();
@@ -364,6 +365,20 @@ function graded(px, { curves: [R, G, B], offsets: [or, og, ob] }) {
     px[i + 1] = gr + og[l];
     px[i + 2] = b + ob[l];
   }
+}
+
+/**
+ * The one pass a declared `dither` runs in, so it is added exactly once: 'end'
+ * after the vignette when there is one (its gradient comes last), else 'grade'
+ * in the grade's curves and tints, else 'glow' in linear bloom or halation,
+ * else 'end'; null without a dither.
+ */
+function ditherAt(f) {
+  if (!f.dither) return null;
+  if (f.vignette) return 'end';
+  if (f.grade && [...CHANNELS, ...TONES].some((k) => k in f.grade)) return 'grade';
+  if (f.linear && (f.bloom || f.halation)) return 'glow';
+  return 'end';
 }
 
 function blueAt(s, frame) {
@@ -470,7 +485,7 @@ function addLinear(g, f, s, w, h, lit, cw, ch) {
       for (let q = 0; q < 3; q++) light[3 * i + q] += gain * f.halation * rise * tint[q];
     }
   }
-  const blue = f.dither ? blueAt(s, s.frame || 0) : null;
+  const blue = s.ditherAt === 'glow' ? blueAt(s, s.frame || 0) : null;
   const cell = (at, n, of) => Math.min(of - 1, Math.max(0, ((at + 0.5) * of) / n - 0.5));
   print(g, null, s, w, h, f.bloom ? 'bloom' : 'halation', (px, pw, ph) => {
     const X = new Int32Array(pw), F = new Float64Array(pw);
@@ -649,6 +664,10 @@ function dither(src, w, h, R, opt = {}) {
   if (!Number.isInteger(frame)) throw new RangeError(`dither: frame must be an integer, got ${frame}`);
   if (typeof linear !== 'boolean') throw new TypeError('dither: linear must be true or false');
   if (typeof name !== 'string') throw new TypeError(`dither: name must be a string, got ${typeof name}`);
+  if (!(src instanceof Uint8Array || src instanceof Uint8ClampedArray || src instanceof Float32Array || src instanceof Float64Array)) {
+    throw new TypeError('dither: src must be a Float32Array, Float64Array, Uint8Array or Uint8ClampedArray');
+  }
+  if (out !== undefined) outBuffer('dither', out, src.length);
   const blue = blueTile(R, name);
   const ox = Math.floor(R(name, 'x', frame) * 64), oy = Math.floor(R(name, 'y', frame) * 64);
   if (src instanceof Uint8Array || src instanceof Uint8ClampedArray) {
@@ -700,6 +719,7 @@ function dof(src, w, h, depth, opt = {}) {
   if (!unit(ditherAmt)) throw new RangeError(`dof: dither must be a number in [0, 1], got ${ditherAmt}`);
   if (R !== null && typeof R !== 'function') throw new TypeError('dof: R must be null or an addressed source from rng(seed)');
   if (!Number.isInteger(frame)) throw new RangeError(`dof: frame must be an integer, got ${frame}`);
+  if (out !== undefined) outBuffer('dof', out, w * h * 4);
   let radii;
   try {
     radii = coc(zMap, { focus, aperture, max });
@@ -745,18 +765,26 @@ function dof(src, w, h, depth, opt = {}) {
   return dst;
 }
 
+/** Refuse an `opt.out` that is not a Uint8ClampedArray of `length` bytes, by `tool` name. */
+function outBuffer(tool, out, length) {
+  if (!(out instanceof Uint8ClampedArray) || out.length !== length) {
+    const got = out instanceof Uint8ClampedArray ? `one of length ${out.length}` : out === null ? 'null' : (out && out.constructor && out.constructor.name) || typeof out;
+    throw new TypeError(`${tool}: out must be a Uint8ClampedArray of length ${length}, got ${got}`);
+  }
+}
+
 /** Why `v`, declared at `where`, is not a valid shutter spec, or null. */
 function checkShutter(v, where = 'finish.shutter', allowOne = false) {
   const min = allowOne ? 1 : 2;
   if (typeof v === 'number' || v === null || v === undefined || typeof v !== 'object' || Array.isArray(v)) {
     return Number.isInteger(v) && v >= min && v <= 16
       ? null
-      : `${where} must be a whole number of sub-frames from 2 to 16, got ${v}`;
+      : `${where} must be a whole number of sub-frames from ${min} to 16, or { samples, angle, jitter }, got ${v}`;
   }
   const why = shape(v, SHUTTER_KEYS, where);
   if (why) return why;
   if (!(Number.isInteger(v.samples) && v.samples >= min && v.samples <= 16)) {
-    return `${where}.samples must be a whole number of sub-frames from 2 to 16, got ${v.samples}`;
+    return `${where}.samples must be a whole number of sub-frames from ${min} to 16, got ${v.samples}`;
   }
   if ('angle' in v && !(Number.isFinite(v.angle) && v.angle >= 0 && v.angle <= 360)) {
     return `${where}.angle must be a shutter angle in degrees from 0 to 360, got ${v.angle}`;
@@ -767,21 +795,26 @@ function checkShutter(v, where = 'finish.shutter', allowOne = false) {
   return null;
 }
 
-/** Normalise a shutter count or `{ samples, angle, jitter }` to `{ samples, angle, jitter }`, or `null` at S=1. */
+/**
+ * Normalise a shutter to `{ samples, angle, jitter, legacy }`, or `null` at S=1.
+ * A bare count `n` is the 0.1.0 shutter, `legacy`: n instants at `k / n` of a
+ * half-frame, no sub-pixel jitter. Only `{ samples, angle, jitter }` takes the
+ * centred strata, the angle and the Halton jitter.
+ */
 function shutterSpec(v, where = 'shutter', allowOne = false) {
   const why = checkShutter(v, where, allowOne);
   if (why) throw new Error(why);
-  if (typeof v === 'number') return v === 1 ? null : { samples: v, angle: 180, jitter: 1 };
+  if (typeof v === 'number') return v === 1 ? null : { samples: v, angle: 180, jitter: 0, legacy: true };
   if (v.samples === 1) return null;
   const angle = 'angle' in v ? v.angle : 180;
   const jitter = !('jitter' in v) ? 1 : typeof v.jitter === 'boolean' ? Number(v.jitter) : v.jitter;
-  return { samples: v.samples, angle, jitter };
+  return { samples: v.samples, angle, jitter, legacy: false };
 }
 
-/** Compact manifest encoding of a normalised shutter spec, or undefined at S=1. */
+/** Manifest encoding of a normalised shutter spec: the bare count for the legacy shutter, the object form otherwise; undefined at S=1. */
 function shutterValue(spec) {
   if (!spec) return undefined;
-  if (spec.angle === 180 && spec.jitter === 1) return spec.samples;
+  if (spec.legacy) return spec.samples;
   return spec.jitter === 1
     ? { samples: spec.samples, angle: spec.angle }
     : { samples: spec.samples, angle: spec.angle, jitter: spec.jitter };

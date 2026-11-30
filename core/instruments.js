@@ -106,13 +106,14 @@ function recipe(kind, opt = {}) {
   return { ...RECIPES[kind]({ pitch, length }), level, pan, velocity, vary };
 }
 
-/** One note of `kind` started at `at` seconds: `recipe(kind, opt)` played through its synthesiser in `core/sound.js` (panned when `opt.pan` is non-zero on a mono model). Returns the output node, to sum with `sumInto`. */
+/** One note of `kind` started at `at` seconds: `recipe(kind, opt)` played through its synthesiser in `core/sound.js` (panned when `opt.pan` is non-zero on `choir`, `bowed` or `reed`; a pluck stays centred). Returns the output node, to sum with `sumInto`. */
 function play(ctx, R, name, at, kind, opt = {}) {
   const spec = recipe(kind, opt);
   const synth = SYNTHS[kind];
   if (!synth) return voice(ctx, R, name, at, spec);
   const src = synth(ctx, R, name, at, spec);
-  if (opt.pan) {
+  // A pluck stays centred, as in 0.1.0, so recipes saved then play the same.
+  if (opt.pan && kind !== 'pluck') {
     if (!(typeof opt.pan === 'number' && opt.pan >= -1 && opt.pan <= 1)) throw new RangeError(`play: pan must be from -1 to 1, got ${opt.pan}`);
     const place = ctx.createStereoPanner();
     place.pan.value = opt.pan;

@@ -61,7 +61,7 @@ function folded(rows) {
 }
 
 // SOUND CUES. step pushes rows onto state.cues.sounds, { tick, name, and one
-// of voice, pluck, impact, shaker or ambience with that function's spec },
+// of the CUE_KINDS below with that function's spec },
 // with `wet` from 0 to 1 sending it to the session's room. The page plays each
 // row as it arrives; an export renders them all offline. The row is data: a
 // session keeps a copy of each as it is pushed.

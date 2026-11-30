@@ -610,8 +610,9 @@ function sdfCapsule(a, b, r0, r1 = r0) {
     const gx = bx0 > x1 ? bx0 - x1 : x0 > bx1 ? x0 - bx1 : 0;
     const gy = by0 > y1 ? by0 - y1 : y0 > by1 ? y0 - by1 : 0;
     const gz = bz0 > z1 ? bz0 - z1 : z0 > bz1 ? z0 - bz1 : 0;
+    // The gap to the capsule's bounding box bounds d from below only when the box lies wholly outside it.
     const aabbLo = Math.hypot(gx, gy, gz);
-    return [Math.max(dc - rad, aabbLo), dc + rad];
+    return [aabbLo > 0 ? Math.max(dc - rad, aabbLo) : dc - rad, dc + rad];
   };
   return makeSdf(fn, interval);
 }
@@ -715,16 +716,19 @@ function buildSdfUnion(list, k) {
       los[i] = r[0]; his[i] = r[1];
       preHi[i] = i === 0 ? r[1] : smin(preHi[i - 1], r[1], k);
     }
+    // Prefix rule (any k): a child at or above everything folded before it plus k leaves the fold unchanged.
+    // Suffix rule (k = 0 only): a child at or above a later child's upper bound never wins a hard min.
+    // With k > 0 a later child does not hide an earlier blend, so no suffix rule is sound there.
     const need = new Float64Array(m + 1);
     need[m] = Infinity;
-    const pad = k * 0.25;
-    for (let i = m - 1; i >= 0; i--) {
-      const carry = los[i] >= need[i + 1] ? need[i + 1] + pad : Infinity;
-      need[i] = Math.min(his[i] + k, carry);
+    if (k === 0) {
+      for (let i = m - 1; i >= 0; i--) need[i] = Math.min(his[i], los[i] >= need[i + 1] ? need[i + 1] : Infinity);
+    } else {
+      need.fill(Infinity);
     }
     const kept = [];
     for (let i = 0; i < m; i++) {
-      if ((i === 0 || los[i] < preHi[i - 1] + k) && los[i] < need[i + 1] + pad) {
+      if ((i === 0 || los[i] < preHi[i - 1] + k) && los[i] < need[i + 1]) {
         kept.push(list[i].prune(x0, x1, y0, y1, z0, z1));
       }
     }

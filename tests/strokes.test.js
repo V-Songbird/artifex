@@ -83,6 +83,7 @@ test('hobby keeps every point exactly, and handles two points, repeats and a clo
   assert.deepStrictEqual(path.slice(1).map((s) => s[2]), [[10, 5], [20, -3], [35, 8]]);
   const line = hobby([[0, 0], [9, 0]]);
   assert.ok(line[1][0][1] === 0 && line[1][1][1] === 0, 'two points give a straight segment');
+  assert.deepStrictEqual(hobby([[0, 0], [9, 0]], { close: true }), line, 'closing two points still gives the one straight span');
   assert.deepStrictEqual(hobby([[1, 2]]), [[1, 2]]);
   assert.deepStrictEqual(hobby([]), []);
   const ring = [[1, 0], [0, 1], [-1, 0], [0, -1]];

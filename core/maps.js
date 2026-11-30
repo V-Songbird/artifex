@@ -550,8 +550,10 @@ function toImage(m, stops, opt) {
   mapOf(m, 'toImage');
   if (!(Array.isArray(stops) && stops.length >= 1)) throw new TypeError('toImage: stops must be a list of one colour or more, such as [\'#2b2b2b\', \'#d8d2c4\']');
   const colours = stops.map((s) => rgb(s).slice(0, 3).map(toLinear));
-  if (opt !== undefined) {
-    const { R, dither, name } = ditherOpt(opt, 'toImage');
+  // `dither: 0` takes the undithered path below, bit for bit the same as leaving `opt` out.
+  const dithered = opt === undefined ? null : ditherOpt(opt, 'toImage');
+  if (dithered && dithered.dither > 0) {
+    const { R, dither, name } = dithered;
     const { w, h } = m, last = colours.length - 1, data = new Uint8Array(w * h * 3);
     for (let y = 0, p = 0; y < h; y++) {
       for (let x = 0; x < w; x++, p++) {
@@ -583,8 +585,10 @@ function over(img, colour, mask, opt) {
   mapOf(mask, 'over');
   if (!(img && img.data instanceof Uint8Array && img.channels === 3 && img.w === mask.w && img.h === mask.h)) throw new TypeError('over: takes an RGB image from toImage and a mask of its size');
   const tint = rgb(colour).slice(0, 3).map(toLinear), data = new Uint8Array(img.data.length);
-  if (opt !== undefined) {
-    const { R, dither, name } = ditherOpt(opt, 'over');
+  // `dither: 0` takes the undithered path below, bit for bit the same as leaving `opt` out.
+  const dithered = opt === undefined ? null : ditherOpt(opt, 'over');
+  if (dithered && dithered.dither > 0) {
+    const { R, dither, name } = dithered;
     for (let y = 0, p = 0; y < img.h; y++) {
       for (let x = 0; x < img.w; x++, p++) {
         const k = Math.min(1, Math.max(0, mask.data[p]));

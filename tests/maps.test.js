@@ -208,6 +208,8 @@ test('distance computes exact linear-time 2D Euclidean and signed distances, inc
   assert.ok(distance(fill(4, 3, 1), { signed: true }).data.every((v) => v === -Infinity), 'a full signed mask has -Infinity');
   const half = distance(fill(20, 6, (x) => (x >= 10 ? 0.8 : 0.2)), { threshold: 0.5, signed: true });
   assert.deepEqual([8, 9, 10, 11].map((x) => half.data[3 * 20 + x]), [1.5, 0.5, -0.5, -1.5], 'unit slope across cell edge');
+  const lone = distance(fill(5, 5, (x, y) => (x === 2 && y === 2 ? 1 : 0)), { signed: true });
+  near(lone.data[3 * 5 + 3], Math.SQRT2 - 0.5, 1e-6); // centre distance minus half a cell on a diagonal, as maps.md states
   assert.throws(() => distance(mask, { threshold: NaN }), /distance: threshold must be a finite number/);
   assert.throws(() => distance(mask, { signed: 1 }), /distance: signed must be true or false/);
 });
@@ -274,4 +276,15 @@ test('toImage and over with blue-noise dither dissolve 8-bit ramp banding while 
   assert.deepEqual([...laid.data.slice((w - 1) * 3, w * 3)], [0x30, 0x40, 0x50], 'mask 1 lands exact tint');
   assert.throws(() => toImage(ramp, stops, { dither: 1 }), /toImage: dither requires an addressed source R/);
   assert.throws(() => over(plain, '#ffffff', ramp, { R, dither: 2 }), /over: dither must be a number in \[0, 1\]/);
+});
+
+test('toImage and over with dither 0 give the same bytes as leaving opt out', () => {
+  const R = rng(11), m = fill(997, 3, (x, y) => x / 996 + y * 0.01), stops = ['#102030', '#e0c0a0', '#ffffff'];
+  const firstDiff = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return i; return -1; };
+  const plain = toImage(m, stops);
+  for (const opt of [{ dither: 0 }, { R, dither: 0 }]) {
+    assert.equal(firstDiff(toImage(m, stops, opt).data, plain.data), -1, `toImage with ${JSON.stringify(Object.keys(opt))} and dither 0 matches every byte`);
+  }
+  const mask = fill(997, 3, (x) => x / 996), laid = over(plain, '#ff0000', mask);
+  assert.equal(firstDiff(over(plain, '#ff0000', mask, { dither: 0 }).data, laid.data), -1, 'over with dither 0 matches every byte');
 });

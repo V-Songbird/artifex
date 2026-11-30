@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
 const { validate, solve, VERSION } = require('../core/piece.js');
 const { playheads, drawFrame } = require('../core/render.js');
 const {
-  exportFilm, shareState, workerMain, filmConfig, filmScale, muxMp4, readMp4, filmCheck, avcCodecs, aacConfig, rgbaToNV12, dither, kWeighting, measureLoudness, normalizeLoudness,
+  exportFilm, workerMain, filmConfig, filmScale, muxMp4, readMp4, filmCheck, avcCodecs, aacConfig, rgbaToNV12, dither, kWeighting, measureLoudness, normalizeLoudness,
   soundMarks,
 } = require('../core/film.js');
 const { filmSaved } = require('../core/export.js');
@@ -2090,10 +2090,39 @@ test('shutter: sub-frames span half the frame interval and keep the frame number
   assert.equal(drawFrame(g, piece, { state: {} }, 1 / 3, { shutter: 4 }), 1 / 3);
   assert.equal(calls.length, 4);
   calls.forEach((c, k) => {
-    assert.ok(Math.abs(c.t - (1 / 3 + ((k + 0.5) / 4) * 0.5 / 3)) < 1e-12, `sub-frame ${k} playhead`);
-    assert.ok(Math.abs(c.seconds - (0.25 + ((k + 0.5) / 4) * 0.5 / 4)) < 1e-12, `sub-frame ${k} seconds`);
+    assert.ok(Math.abs(c.t - (1 / 3 + (k / 4) * 0.5 / 3)) < 1e-12, `sub-frame ${k} playhead`);
+    assert.ok(Math.abs(c.seconds - (0.25 + (k / 4) * 0.5 / 4)) < 1e-12, `sub-frame ${k} seconds`);
     assert.equal(c.frame, 1);
   });
+  assert.equal(g.px[0], 90, 'identical sub-frames average to their own level');
+});
+
+test('shutter: the object form takes centred strata over its angle, and its Halton offsets average to no shift', () => {
+  const calls = [], moves = [];
+  const piece = {
+    time: { duration: 1, hz: 4, loop: false },
+    draw: (g, _s, t, clock) => { calls.push({ t, seconds: clock.seconds }); g.paint(90); },
+  };
+  const g = pixelSurface();
+  const make = g.canvas.ownerDocument.createElement;
+  // Each exposure canvas records the sub-pixel offsets it is moved by.
+  g.canvas.ownerDocument.createElement = () => {
+    const c = make();
+    c.context.translate = (x, y) => moves.push([x, y]);
+    return c;
+  };
+  drawFrame(g, piece, { state: {} }, 1 / 3, { shutter: { samples: 4, angle: 270 } });
+  assert.equal(calls.length, 4);
+  calls.forEach((c, k) => {
+    assert.ok(Math.abs(c.t - (1 / 3 + ((k + 0.5) / 4) * 0.75 / 3)) < 1e-12, `sub-frame ${k} playhead`);
+    assert.ok(Math.abs(c.seconds - (0.25 + ((k + 0.5) / 4) * 0.75 / 4)) < 1e-12, `sub-frame ${k} seconds`);
+  });
+  assert.equal(moves.length, 4, 'every sub-frame moves by its own offset');
+  for (const q of [0, 1]) {
+    const mean = moves.reduce((a, m) => a + m[q], 0) / moves.length;
+    assert.ok(Math.abs(mean) < 1e-12, `offsets ${q ? 'down' : 'across'} average to 0, got ${mean}`);
+    assert.ok(moves.every((m) => Math.abs(m[q]) < 0.5), 'each offset stays within half a pixel');
+  }
   assert.equal(g.px[0], 90, 'identical sub-frames average to their own level');
 });
 
@@ -2119,11 +2148,66 @@ test('shutter: the last frame of a film that does not loop stays inside its time
   }
 });
 
-test('shutter: an export refuses a count outside 2 to 16', async () => {
+test('shutter: a bare count draws byte for byte what 0.1.0 (e24cff7) drew', () => {
+  // e24cff7's expose, restated: n instants at (k / n) * 0.5 of the frame interval, no
+  // sub-pixel offset, summed in linear light as float32 and encoded to the nearest level.
+  const { toLinear } = require('../core/colour.js');
+  const { frameT, frameDen, clockAt } = require('../core/piece.js');
+  const W = 32, H = 4, n = 4;
+  const piece = validate({
+    name: 'legacy-shutter',
+    size: { w: W, h: H },
+    time: { duration: 1, hz: 24, loop: false },
+    draw(g, _s, t, clock) {
+      g.fillStyle = '#000000';
+      g.fillRect(0, 0, W, H);
+      g.fillStyle = '#ffffff';
+      g.fillRect(2 + ((clock.seconds * 24 * 5) % 20) + t, 0, 3, H);
+    },
+  });
+  const solved = { state: {}, seed: 1 };
+  const LIN = Float32Array.from({ length: 256 }, (_, i) => toLinear(i / 255));
+  const level = (v) => { let b = 0; while (b < 255 && v > (LIN[b] + LIN[b + 1]) / 2) b++; return b; };
+  const reference = (t) => {
+    const tt = frameT(piece, t), clock = clockAt(piece, t, {});
+    const den = frameDen(piece), last = (clock.frames - 1) / clock.hz;
+    const sum = new Float32Array(W * H * 4);
+    for (let k = 0; k < n; k++) {
+      const open = (k / n) * 0.5;
+      const g = rasterSurface(W, H);
+      piece.draw(g, solved.state, Math.min(1, tt + open / den), { ...clock, seconds: Math.min(last, clock.seconds + open / clock.hz) });
+      for (let i = 0; i < g.px.length; i += 4) {
+        const a = g.px[i + 3] / 255;
+        for (let q = 0; q < 3; q++) sum[i + q] += LIN[g.px[i + q]] * a;
+        sum[i + 3] += a;
+      }
+    }
+    const o = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < o.length; i += 4) {
+      const a = sum[i + 3];
+      if (a <= 0) continue;
+      for (let q = 0; q < 3; q++) o[i + q] = level(sum[i + q] / a);
+      o[i + 3] = Math.round((a / n) * 255);
+    }
+    return o;
+  };
+  let blurred = 0;
+  for (const t of [0, playheads(piece)[7], 1]) {
+    const g = rasterSurface(W, H);
+    drawFrame(g, piece, solved, t, { shutter: n });
+    const want = reference(t);
+    assert.equal(g.px.findIndex((v, i) => v !== want[i]), -1, `frame at t=${t} matches e24cff7's shutter`);
+    if (want.some((v, i) => i % 4 === 0 && v > 0 && v < 255)) blurred++;
+  }
+  // The last frame holds still (every instant clamps to its end); the others are blurred, so the comparison can fail.
+  assert.equal(blurred, 2, 'the first and a middle frame are blurred');
+});
+
+test('shutter: an export refuses a count outside 1 to 16', async () => {
   const piece = validate(require('../examples/index.js').cues);
   const env = { VideoEncoder: function () {}, VideoFrame: function () {}, AudioEncoder: function () {}, AudioData: function () {} };
-  for (const shutter of [1, 17, 2.5]) {
-    await assert.rejects(exportFilm(piece, {}, env, { shutter }), { message: `film: shutter must be a whole number of sub-frames from 2 to 16, got ${shutter}` });
+  for (const shutter of [0, 17, 2.5]) {
+    await assert.rejects(exportFilm(piece, {}, env, { shutter }), { message: `film: shutter must be a whole number of sub-frames from 1 to 16, or { samples, angle, jitter }, got ${shutter}` });
   }
   await assert.rejects(exportFilm(piece, {}, env, { shutter: { samples: 4, angle: 400 } }), /film: shutter\.angle must be a shutter angle in degrees from 0 to 360/);
 });
@@ -2421,47 +2505,16 @@ test('exportFilm honours piece.finish.shutter by default and records custom shut
   assert.equal(report.frames, 3);
   assert.equal(draws, 3 * 4, 'each exported MP4 frame evaluates draw() across all S=4 shutter samples');
   assert.deepEqual(readMp4(bytes).manifest.film.shutter, { samples: 4, angle: 270 });
-});
 
-test('shareState packs typed arrays and DataViews into one 8-byte-aligned SharedArrayBuffer and rejects non-cloneable state', () => {
-  const buf1 = new ArrayBuffer(12);
-  const f32 = new Float32Array(buf1, 4, 2);
-  f32[0] = 1.5;
-  f32[1] = -3.25;
-  const u8 = new Uint8Array([9, 8, 7]);
-  const dvBuf = new ArrayBuffer(8);
-  const dv = new DataView(dvBuf);
-  dv.setFloat64(0, Math.PI, true);
-  const sharedArr = [u8, f32];
-  const state = {
-    seed: 7,
-    params: { amp: 0.5 },
-    a: f32,
-    b: sharedArr,
-    again: sharedArr,
-    view: dv,
-    map: new Map([['k', u8]]),
-    set: new Set([f32]),
-  };
-  const shared = shareState(state, SharedArrayBuffer);
-  assert.ok(shared && shared !== state, 'rebuilt wrapper returned');
-  assert.ok(shared.a.buffer instanceof SharedArrayBuffer, 'Float32Array backed by SharedArrayBuffer');
-  assert.equal(shared.a.buffer, shared.b[0].buffer, 'all typed arrays share one SharedArrayBuffer');
-  assert.equal(shared.a.buffer, shared.view.buffer, 'DataView shares the same SharedArrayBuffer');
-  assert.equal(shared.a.byteOffset % 4, 0, 'Float32Array offset aligned');
-  assert.equal(shared.view.byteOffset % 8, 0, '8-byte alignment between packed buffers');
-  assert.equal(shared.a[0], 1.5);
-  assert.equal(shared.a[1], -3.25);
-  assert.equal(shared.view.getFloat64(0, true), Math.PI);
-  assert.equal(shared.b, shared.again, 'DAG references preserved');
-  assert.ok(!(state.a.buffer instanceof SharedArrayBuffer), 'caller state left untouched');
-  // Without SharedArrayBuffer, structured-cloneable state returns as-is.
-  assert.equal(shareState(state, undefined), state);
-  // Non-cloneable state (functions, symbols, DOM/class instances) returns null so export falls back cleanly.
-  assert.equal(shareState({ step() {} }, SharedArrayBuffer), null);
-  assert.equal(shareState({ [Symbol('s')]: 1 }, SharedArrayBuffer), null);
-  class Custom {}
-  assert.equal(shareState({ node: new Custom() }, SharedArrayBuffer), null);
+  // A bare count records itself as the 0.1.0 shutter; 1 turns the declared shutter off.
+  draws = 0;
+  const legacy = await exportFilm(piece, solved, env().env, { scale: 1, shutter: 3 });
+  assert.equal(draws, 3 * 3);
+  assert.equal(readMp4(legacy.bytes).manifest.film.shutter, 3);
+  draws = 0;
+  const off = await exportFilm(piece, solved, env().env, { scale: 1, shutter: 1 });
+  assert.equal(draws, 3, 'shutter 1 draws one instant per frame');
+  assert.equal('shutter' in readMp4(off.bytes).manifest.film, false, 'and records no shutter');
 });
 
 test('worker pool proof (prediction first): out-of-order OffscreenCanvas workers produce bit-identical MP4 bytes and ordered frames on CPU and encoder routes', async () => {
@@ -2575,7 +2628,6 @@ test('worker pool proof (prediction first): out-of-order OffscreenCanvas workers
       Worker: h.FakePoolWorker,
       OffscreenCanvas: h.OffscreenStandIn,
       createImageBitmap: h.makeBitmap,
-      SharedArrayBuffer,
       URL: h.urlwrap,
       Blob,
       hardwareConcurrency: 4,
@@ -2638,7 +2690,6 @@ test('worker pool proof (prediction first): out-of-order OffscreenCanvas workers
     Worker: hBox.FakePoolWorker,
     OffscreenCanvas: hBox.OffscreenStandIn,
     createImageBitmap: hBox.makeBitmap,
-    SharedArrayBuffer,
     URL: hBox.urlwrap,
     Blob,
   });
@@ -2646,13 +2697,49 @@ test('worker pool proof (prediction first): out-of-order OffscreenCanvas workers
   assert.equal(refitPar.report.workers, 4);
   assert.equal(refitPar.bytes.length, refitCtrl.bytes.length);
   assert.equal(refitPar.bytes.findIndex((b, i) => b !== refitCtrl.bytes[i]), -1, 'atBox MP4 bytes match control');
+
+  // Test 3: a draw that throws in a worker after a scale and a save leaves that scale on the worker's
+  // canvas; its later frames are handed back and drawn here, so the film still matches one thread.
+  const dirty = `{
+    name: 'readout', size: { w: 64, h: 48 }, time: { duration: 0.5, hz: 12, loop: false },
+    draw(g, s, t) {
+      if (typeof OffscreenCanvas !== 'undefined' && t > 0.1 && t < 0.3) { g.scale(3, 3); g.save(); throw new Error('worker only'); }
+      g.fillStyle = '#112233';
+      g.fillRect(0, 0, 64, 48);
+      g.fillStyle = '#eeaa44';
+      g.fillRect(Math.round(t * 52), 8, 12, 32);
+    },
+  }`;
+  const dirtyPiece = validate(new Function(`return ${dirty};`)());
+  const dirtySolved = solve(dirtyPiece, 2);
+  const dirtyBundle = bundleCode + `\n__def("examples/index.js", function (module) { module.exports = { readout: ${dirty} }; });\n`;
+  const dirtyCtrl = await exportFilm(dirtyPiece, dirtySolved, env().env, { scale: 1, workers: 1, bundle: dirtyBundle });
+  const hDirty = makeWorkerHarness([0, 0]);
+  const dirtyEnv = env();
+  Object.assign(dirtyEnv.env, { Worker: hDirty.FakePoolWorker, OffscreenCanvas: hDirty.OffscreenStandIn, createImageBitmap: hDirty.makeBitmap, URL: hDirty.urlwrap, Blob });
+  const dirtyPar = await exportFilm(dirtyPiece, dirtySolved, dirtyEnv.env, { scale: 1, workers: 2, bundle: dirtyBundle });
+  assert.equal(dirtyPar.report.workers, 2);
+  assert.equal(dirtyPar.bytes.findIndex((b, i) => b !== dirtyCtrl.bytes[i]), -1, 'a worker that threw leaves no state on later frames');
 });
 
-test('exportFilm validates workers, falls back cleanly when state or Worker is unavailable, and orders worker errors deterministically', async () => {
+test('exportFilm validates workers, falls back cleanly when state or Worker is unavailable, and redraws here a frame a worker failed', async () => {
   const { p, solved } = piece();
   for (const bad of [0, -1, 33, 1.5, '4', NaN]) {
     await assert.rejects(exportFilm(p, solved, env().env, { workers: bad }), /film: workers must be a whole number from 1 to 32/);
   }
+
+  // The pool is asked for: with every worker capability present and a bundle, an export that names no
+  // `workers` draws on one thread, the only route measured to give the same bytes on every export.
+  let unasked = 0;
+  const e0 = env().env;
+  Object.assign(e0, {
+    Worker: class { constructor() { unasked++; } },
+    OffscreenCanvas: class {},
+    createImageBitmap: async () => ({ close() {} }),
+  });
+  const r0 = await exportFilm(p, solved, e0, { bundle: '/* unused */' });
+  assert.equal(r0.report.workers, 1);
+  assert.equal(unasked, 0, 'no frame workers spawned unless workers is given');
 
   // Fallback 1: non-cloneable function in solved.state falls back to single-thread without spawning workers.
   let spawned = 0;
@@ -2684,33 +2771,89 @@ test('exportFilm validates workers, falls back cleanly when state or Worker is u
   assert.equal(r2.report.workers, 1);
   assert.equal(revoked, 1, 'blob URL revoked when Worker constructor throws');
 
-  // Deterministic earliest-frame error + guaranteed cleanup when a later worker fails before an earlier one.
+  // A frame whose draw throws in its worker is drawn again here; only a throw here too fails the film.
   let stopped = 0, urlsRevoked = 0;
-  const e3 = env().env;
-  let wid = 0;
-  Object.assign(e3, {
-    Blob,
-    URL: { createObjectURL: () => 'blob:err-test', revokeObjectURL: () => { urlsRevoked++; } },
-    OffscreenCanvas: class {},
-    Worker: class {
-      constructor() { this.id = wid++; }
-      postMessage(msg) {
-        if (msg.kind === 'init') { setImmediate(() => this.onmessage({ data: { kind: 'ready' } })); return; }
-        if (msg.kind === 'batch') {
-          // Worker 1 (frame 1) fails immediately; Worker 0 (frame 0) fails 10 ms later.
-          // Ordered consumer must report frame 0's error, never frame 1's!
-          const delay = msg.start === 0 ? 10 : 1;
-          setTimeout(() => {
-            if (this.onmessage) this.onmessage({ data: { kind: 'frameError', frame: msg.start, items: [], message: `boom at frame ${msg.start}` } });
-          }, delay);
+  const failing = () => {
+    const e3 = env().env;
+    Object.assign(e3, {
+      Blob,
+      URL: { createObjectURL: () => 'blob:err-test', revokeObjectURL: () => { urlsRevoked++; } },
+      OffscreenCanvas: class {},
+      Worker: class {
+        postMessage(msg) {
+          if (msg.kind === 'init') { setImmediate(() => this.onmessage({ data: { kind: 'ready' } })); return; }
+          if (msg.kind === 'checkLost') { setImmediate(() => this.onmessage({ data: { kind: 'lostState', lost: false } })); return; }
+          if (msg.kind === 'batch') {
+            // Frame 0's worker answers last, so later frames fail first.
+            const items = Array.from({ length: msg.count }, (_, k) => ({ i: msg.start + k, error: `boom at frame ${msg.start + k}` }));
+            setTimeout(() => { if (this.onmessage) this.onmessage({ data: { kind: 'batchDone', items } }); }, msg.start === 0 ? 10 : 1);
+          }
         }
-      }
-      terminate() { stopped++; }
-    },
-  });
-  await assert.rejects(exportFilm(p, solved, e3, { workers: 2, bundle: '/* err */' }), /^Error: boom at frame 0$/);
-  assert.equal(stopped, 2, 'all workers terminated after frame error');
-  assert.equal(urlsRevoked, 1, 'blob URL revoked after frame error');
+        terminate() { stopped++; }
+      },
+    });
+    return e3;
+  };
+  let hereDraws = 0;
+  const redrawn = piece({ draw(g, s, t) { hereDraws++; g.fillRect(0, 0, 64 * t + 1, 48); } });
+  const control = await exportFilm(redrawn.p, redrawn.solved, env().env, { workers: 1 });
+  hereDraws = 0;
+  const recovered = await exportFilm(redrawn.p, redrawn.solved, failing(), { workers: 2, bundle: '/* err */' });
+  assert.equal(recovered.report.workers, 2);
+  assert.equal(recovered.report.frames, playheads(redrawn.p).length);
+  assert.ok(hereDraws >= recovered.report.frames, `every frame a worker failed is drawn again here (${hereDraws} draws)`);
+  assert.equal(recovered.bytes.findIndex((b, i) => b !== control.bytes[i]), -1, 'the film redrawn here matches one drawn on one thread');
+  assert.equal(stopped, 2, 'all workers terminated');
+  assert.equal(urlsRevoked, 1, 'blob URL revoked');
+  stopped = 0;
+  urlsRevoked = 0;
+  const broken = piece({ draw(g, s, t) { if (t > 0.5) throw new Error('drawn here too: boom'); g.fillRect(0, 0, 1, 1); } });
+  await assert.rejects(exportFilm(broken.p, broken.solved, failing(), { workers: 2, bundle: '/* err */' }), /^Error: drawn here too: boom$/);
+  assert.equal(stopped, 2, 'all workers terminated after the frame failed here too');
+  assert.equal(urlsRevoked, 1, 'blob URL revoked after the frame failed here too');
+
+  // A silent worker cannot hold the export open, and fails nothing: a boot that never answers drops
+  // the pool, and batches that never answer leave their frames to this thread, each once STALL_MS
+  // (30 s, on mocked timers) pass. A frame may take any time to draw, so silence is never an error.
+  const silent = (answersInit) => {
+    const e5 = env().env;
+    Object.assign(e5, {
+      Blob,
+      URL: { createObjectURL: () => 'blob:silent', revokeObjectURL: () => {} },
+      OffscreenCanvas: class {},
+      Worker: class {
+        postMessage(msg) {
+          if (answersInit && msg.kind === 'init') setImmediate(() => this.onmessage({ data: { kind: 'ready' } }));
+          if (answersInit && msg.kind === 'checkLost') setImmediate(() => this.onmessage({ data: { kind: 'lostState', lost: false } }));
+        }
+        terminate() {}
+      },
+    });
+    return e5;
+  };
+  const oneThread = await exportFilm(p, solved, env().env, { workers: 1 });
+  const ticking = async (promise) => {
+    let settled = false;
+    promise.then(() => { settled = true; }, () => { settled = true; });
+    while (!settled) {
+      await new Promise((r) => setImmediate(r));
+      tick(5000);
+    }
+    return promise;
+  };
+  let tick = () => {};
+  const { mock } = require('node:test');
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    tick = (ms) => mock.timers.tick(ms);
+    const unbooted = await ticking(exportFilm(p, solved, silent(false), { workers: 2, bundle: '/* silent */' }));
+    assert.equal(unbooted.report.workers, 1, 'workers that never start leave the film to this thread');
+    const stalled = await ticking(exportFilm(p, solved, silent(true), { workers: 2, bundle: '/* silent */' }));
+    assert.equal(stalled.report.frames, playheads(p).length, 'every frame of a film whose workers fell silent is drawn here');
+    assert.equal(stalled.bytes.findIndex((b, i) => b !== oneThread.bytes[i]), -1, 'and the film matches one drawn on one thread');
+  } finally {
+    mock.timers.reset();
+  }
 
   // Worker GPU context loss on watched CPU route triggers clean redraw in memory.
   const readout = validate(require('../examples/readout.js'));

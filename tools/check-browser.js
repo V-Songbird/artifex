@@ -629,7 +629,7 @@ async function inspectFilm(name, force, retry) {
   full.width = width; full.height = height;
   const fg = full.getContext('2d');
   const pixels = (source) => { sg.clearRect(0, 0, w, h); sg.drawImage(source, 0, 0, w, h); return sg.getImageData(0, 0, w, h).data; };
-  const drawn = (i) => { fg.clearRect(0, 0, full.width, full.height); api.render.drawFrame(fg, p, solved, heads[i], { scale: webm ? 1 : report.manifest.film.scale }); return pixels(full); };
+  const drawn = (i) => { fg.clearRect(0, 0, full.width, full.height); api.render.drawFrame(fg, p, solved, heads[i], { scale: webm ? 1 : report.manifest.film.scale, shutter: webm ? undefined : report.manifest.film.shutter }); return pixels(full); };
   const psnr = (a, b) => {
     let se = 0;
     for (let k = 0; k < a.length; k += 4) for (let c = 0; c < 3; c++) se += (a[k + c] - b[k + c]) ** 2;

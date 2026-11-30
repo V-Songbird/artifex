@@ -331,6 +331,74 @@ test('SDF primitives, transforms and smooth booleans keep sound interval bounds 
   assert.ok(local.size < union.size, `expected pruned size < ${union.size}, got ${local.size}`);
 });
 
+test('capsule intervals stay sound inside and across plain and tapered capsules, and their booleans prune exactly', () => {
+  const R = rng(17);
+  const plain = sdfCapsule([0, 0, 0], [2, 0, 0], 0.5);
+  const taper = sdfCapsule([0, 0, 0], [1, 0.5, 1], 0.6, 0.1);
+  const probe = sdfSphere(0.3, [1, 0, 0.1]);
+  const fields = [
+    plain, taper,
+    sdfSmooth([probe, plain], 0), sdfSmooth([probe, taper], 0),
+    sdfSmooth([sdfBox([4, 2, 1.3], [-1, -1, -1]), plain], { op: 'subtract' }),
+    sdfSmooth([plain, probe], { op: 'subtract' }),
+    sdfSmooth([taper, probe], { op: 'subtract', k: 0.2 }),
+  ];
+  // Box centres on each capsule's axis (inside) and at its surface (straddling), half sizes 0.01 to 0.3.
+  const centres = [];
+  for (let b = 0; b < 80; b++) {
+    const t = R('c', 't', b), up = R('c', 'up', b) < 0.5 ? 0 : 1;
+    centres.push([2 * t, up * 0.5, 0], [t, 0.5 * t, t + up * (0.6 - 0.5 * t) * 0.7]);
+  }
+  let badBound = 0, badPrune = 0, inside = 0;
+  centres.forEach(([cx, cy, cz], b) => {
+    const s = 0.01 + 0.29 * R('c', 's', b);
+    const box = [cx - s, cx + s, cy - s, cy + s, cz - s, cz + s];
+    for (const f of fields) {
+      const [lo, hi] = f.interval(...box);
+      const pruned = f.prune(...box);
+      for (let k = 0; k < 8; k++) {
+        const p = [cx + s * (2 * R('p', 'x', b * 8 + k) - 1), cy + s * (2 * R('p', 'y', b * 8 + k) - 1), cz + s * (2 * R('p', 'z', b * 8 + k) - 1)];
+        const d = f(...p);
+        if (d < 0) inside++;
+        if (!(lo <= d && d <= hi)) badBound++;
+        if (pruned(...p) !== d) badPrune++;
+      }
+    }
+  });
+  assert.ok(inside > 1000, `samples reach inside the capsules (${inside})`);
+  assert.equal(badBound, 0, `${badBound} capsule interval bound violations`);
+  assert.equal(badPrune, 0, `${badPrune} pruned capsule boolean mismatches`);
+  // The case that read lo = 0 > hi before: a box deep inside the capsule.
+  const [lo, hi] = plain.interval(0.95, 1.05, -0.05, 0.05, -0.05, 0.05);
+  assert.ok(lo <= -0.5 && -0.5 <= hi, `interval [${lo}, ${hi}] holds the true -0.5`);
+});
+
+test('smooth union, intersect and subtract prune to within float rounding of the full field', () => {
+  const R = rng(23);
+  let cases = 0, pruned = 0, worst = 0;
+  for (let t = 0; t < 600; t++) {
+    const parts = [];
+    const n = 2 + Math.floor(R('u', 'n', t) * 4);
+    for (let i = 0; i < n; i++) {
+      const at = [R('u', 'x', t * 8 + i) * 4 - 2, R('u', 'y', t * 8 + i) * 4 - 2, R('u', 'z', t * 8 + i) * 4 - 2];
+      parts.push(sdfSphere(0.2 + 0.8 * R('u', 'r', t * 8 + i), at));
+    }
+    const op = ['union', 'intersect', 'subtract'][t % 3];
+    const f = sdfSmooth(parts, { k: 0.2 + 1.5 * R('u', 'k', t), op });
+    const c = [R('b', 'x', t) * 6 - 3, R('b', 'y', t) * 6 - 3, R('b', 'z', t) * 6 - 3], s = 0.05 + 0.5 * R('b', 's', t);
+    const p = f.prune(c[0] - s, c[0] + s, c[1] - s, c[1] + s, c[2] - s, c[2] + s);
+    cases++;
+    if (p.size < f.size) pruned++;
+    for (let k = 0; k < 20; k++) {
+      const q = [c[0] + s * (2 * R('q', 'x', t * 20 + k) - 1), c[1] + s * (2 * R('q', 'y', t * 20 + k) - 1), c[2] + s * (2 * R('q', 'z', t * 20 + k) - 1)];
+      const full = f(...q);
+      worst = Math.max(worst, Math.abs(p(...q) - full) / Math.max(1, Math.abs(full)));
+    }
+  }
+  assert.ok(pruned > cases / 10, `pruning still drops parts (${pruned} of ${cases} boxes)`);
+  assert.ok(worst <= 1e-12, `pruned smooth booleans differ from the full field by ${worst} (relative)`);
+});
+
 test('marchSdf with hierarchical Keeter pruning matches unpruned sphere tracing while cutting evaluations', () => {
   const c = camera({ eye: [8, -10, 4.5], target: [0, 0, 0.8], lens: 50, frame: [0, 0, 160, 120] });
   const sceneSdf = sdfSmooth([
@@ -353,8 +421,10 @@ test('marchSdf with hierarchical Keeter pruning matches unpruned sphere tracing 
     }
   }
   assert.ok(hits > 1000, `expected > 1000 hit pixels, got ${hits}`);
-  assert.ok(hitDiff / base.hit.length < 0.002, `too many hit/miss differences: ${hitDiff} of ${base.hit.length}`);
-  assert.ok(maxDepthDiff <= 3e-3, `max hit depth difference ${maxDepthDiff} exceeds tolerance`);
+  assert.equal(hitDiff, 0, `hit/miss differences: ${hitDiff} of ${base.hit.length}`);
+  // Pruned rays start at the first slab that can hold surface, not at `near`, so they step through other
+  // points and stop at another point within the hit tolerance: depths agree to about eps, not bit for bit.
+  assert.ok(maxDepthDiff <= 1e-3, `max hit depth difference ${maxDepthDiff} exceeds eps`);
   assert.ok(fast.stats.culledTiles > 0, 'empty tiles must be culled');
   assert.ok(fast.stats.evals < base.stats.evals * 0.35, `expected >= 65% eval reduction: ${fast.stats.evals} vs ${base.stats.evals}`);
   // Custom plain Lipschitz-1 SDF function without .interval also works.

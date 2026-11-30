@@ -70,15 +70,22 @@ function expose(g, piece, solved, tt, clock, scale, spec, createCanvas) {
   const { sum } = x;
   sum.fill(0);
   const n = spec.samples, duty = spec.angle / 360;
-  const timed = !!(piece.time && duty > 0 && (piece.time.loop || clock.frames > 1));
+  // The bare count keeps 0.1.0's sampling: n instants from the frame's own, k / n of a half-frame apart.
+  const timed = spec.legacy || !!(piece.time && duty > 0 && (piece.time.loop || clock.frames > 1));
   const den = timed ? frameDen(piece) : 1;
   const last = piece.time && !piece.time.loop ? (clock.frames - 1) / clock.hz : Infinity;
-  const canJitter = spec.jitter > 0 && typeof x.g.translate === 'function';
+  const canJitter = !spec.legacy && spec.jitter > 0 && typeof x.g.translate === 'function';
+  // Halton offsets less their mean, so the picture does not shift against S=1.
+  const hx = new Float64Array(n), hy = new Float64Array(n);
+  if (canJitter) {
+    for (let k = 0; k < n; k++) { hx[k] = halton(k + 1, 2); hy[k] = halton(k + 1, 3); }
+    const mx = hx.reduce((a, v) => a + v, 0) / n, my = hy.reduce((a, v) => a + v, 0) / n;
+    for (let k = 0; k < n; k++) { hx[k] = spec.jitter * (hx[k] - mx); hy[k] = spec.jitter * (hy[k] - my); }
+  }
   const den9 = new Float64Array(9);
   for (let k = 0; k < n; k++) {
-    const open = timed ? ((k + 0.5) / n) * duty : 0;
-    const sx = canJitter ? spec.jitter * (halton(k + 1, 2) - 0.5) : 0;
-    const sy = canJitter ? spec.jitter * (halton(k + 1, 3) - 0.5) : 0;
+    const open = spec.legacy ? (k / n) * 0.5 : timed ? ((k + 0.5) / n) * duty : 0;
+    const sx = hx[k], sy = hy[k];
     const wx = [Math.max(0, Math.min(1, W + sx) - Math.max(0, sx)), 1, Math.max(0, Math.min(W, W + sx) - Math.max(W - 1, sx))];
     const wy = [Math.max(0, Math.min(1, H + sy) - Math.max(0, sy)), 1, Math.max(0, Math.min(H, H + sy) - Math.max(H - 1, sy))];
     for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) den9[r * 3 + c] += wx[c] * wy[r];
@@ -146,7 +153,8 @@ function drawFrame(surface, piece, solved, t, opt = {}) {
   // Export supersampling (`opt.shutter`, or `piece.finish.shutter` under `opt.export`); live preview stays at S=1.
   const rawShutter = opt.shutter !== undefined ? opt.shutter : (opt.export && piece.finish ? piece.finish.shutter : null);
   const shutter = rawShutter !== null && rawShutter !== undefined ? shutterSpec(rawShutter, 'render: shutter', true) : null;
-  if (shutter && surface.canvas && !piece.play) {
+  // As in 0.1.0, a bare count blurs only a piece with a timeline.
+  if (shutter && surface.canvas && !piece.play && (piece.time || !shutter.legacy)) {
     expose(surface, piece, solved, tt, clock, scale, shutter, opt.createCanvas);
     if (film) develop(surface, piece, solved, clock.frame, scale);
     return tt;
