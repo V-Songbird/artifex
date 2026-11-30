@@ -769,6 +769,16 @@ To couple rigid `bodies` two-way with a fluid grid, pass `fluid: { cols, rows, b
 | `mixSpectral(a, b, u)` | Mixes as paint across the spectrum, by single-constant Kubelka-Munk theory. Each colour becomes a reflectance curve at 36 wavelengths, lifted to 0.003 or more; the curves' absorption-to-scattering ratios are averaged, each paint weighted by its squared share times its luminance (held at 0.013 or more); the result is read back under D65. Yellow and blue make a clearer, lighter green than `mixPigment`, a colour mixed with white keeps its chroma, and black with white at one half is `#707070`. Where the mix leaves sRGB, chroma is reduced at the same lightness and hue. A call took about twice the time of `mixPigment` in sRGB and three to four times where the mix left it, measured in Node on one machine. |
 | `oklch(colour)` | `[L, C, h]`: OKLab lightness in [0, 1], chroma, and hue in radians in (-π, π]. |
 
+A canvas or SVG gradient runs straight through sRGB between two stops. `gradientStops(gradient, stops, space)` makes it follow one of these mixes instead, and returns the gradient.
+
+| Argument | Contract |
+| --- | --- |
+| `gradient` | Any object with `addColorStop`: a canvas gradient or one from the vector surface. Both receive the same stops. |
+| `stops` | One or more `[offset, colour]` pairs, each offset in [0, 1] and each colour in hex. They are sorted by offset; equal offsets keep their order and make a hard edge. |
+| `space` | `'oklch'` blends each pair of neighbours as `mixOklch`, `'pigment'` as `mixPigment`. There is no default. |
+
+Every stop given is added, and between two of them a run is halved, at most ten times, while the straight sRGB run misses the mix by more than 1.5 8-bit levels at a quarter, half or three quarters of the way. That is a check at three points, not a bound. For two stops, over 600 random pairs of opaque colours read at 4097 positions each, the largest miss in one channel was 3.5 levels, and a ramp took 7 stops on average in `'pigment'` and 12 in `'oklch'`, at most 37. Over the 56 pairs of the eight pure sRGB corners, farther than 1/400 of the ramp from either end the miss was at most 4.2 levels, and at most 2.3 from 1/32 to 31/32; nearer an end, `'oklch'` reached 48 levels, where `mixOklch` itself turns that fast. The stops of the last 64 ramps worked out are kept, so asking for one again each frame costs a lookup; a ramp whose colours change each frame is worked out each time, which took 0.5 ms or less on average in Node on one machine. Offsets, colours and `space` are checked before any stop is added.
+
 The OKLab matrices are those Björn Ottosson published with the space. Switching a piece from `mix` to `mixOklch` changes its frames, so it is an art decision made with before and after frames. [`examples/cues.js`](../../examples/cues.js) turns its palette changes with `mixOklch` and keeps `mix` for its shadows. Run `node --test tests/toolkit.test.js` for the colour contracts. `mixSpectral`'s two tables are derived by [`tests/fixtures/spectral-tables.js`](../../tests/fixtures/spectral-tables.js) from the Wyman, Sloan and Shirley fit of the CIE 1931 observer, the D65 table and Scott Burns' least-slope-squared reflectance method; `node --test tests/colour-spectral.test.js` holds the tables to that derivation.
 
 ## Tone mapping

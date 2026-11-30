@@ -28,7 +28,7 @@ const SKILL = path.join(ROOT, 'skills', 'artifex');
 const TIMEOUT = 20000;
 
 // How many samples run clean today; a sample that drops to a fragment changes it.
-const CLEAN_RUNS = 24;
+const CLEAN_RUNS = 25;
 
 // Samples that throw today: doc path (from the repository root), the nearest heading, why, and the
 // error it must throw (`message`, matched against the first line of the error), so a moved

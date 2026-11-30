@@ -161,6 +161,65 @@ function mixPigment(a, b, u) {
   return hex([0, 1, 2].map((i) => toSRGB(ch(toLinear(x[i]), toLinear(y[i])))).concat(lerp(x[3], y[3], k)));
 }
 
+const BLENDS = { oklch: mixOklch, pigment: mixPigment };
+// How far, in 8-bit levels, a straight run between two added stops may miss the
+// blend before it is halved, and the most times one is halved. A blend bends
+// sharply where it leaves the edge of sRGB, so the runs there must get short.
+const STOP_TOLERANCE = 1.5;
+const STOP_HALVINGS = 10;
+// The stops of the last ramps asked for, since a film asks for each one again
+// on every frame.
+const RAMPS_KEPT = 64;
+const ramps = new Map();
+
+/**
+ * Lay `stops`, [[offset, colour], ...] in hex, on a canvas or vector gradient so
+ * it blends along OKLCh (`'oklch'`, as `mixOklch`) or as paint (`'pigment'`, as
+ * `mixPigment`). A gradient itself only runs straight through sRGB between its
+ * stops, so more are added between yours until each straight run stays close to
+ * the blend, within a few 8-bit levels over most of a ramp; in the first few
+ * thousandths beside a pure primary, where the blend itself turns that fast, it
+ * can miss by more. Returns the gradient.
+ */
+function gradientStops(gradient, stops, space) {
+  if (!gradient || typeof gradient.addColorStop !== 'function') throw new TypeError('gradientStops: takes a gradient, such as g.createLinearGradient(0, 0, w, 0)');
+  if (!Object.hasOwn(BLENDS, space)) throw new RangeError(`gradientStops: space must be 'oklch' or 'pigment', got ${JSON.stringify(space)}`);
+  if (!(Array.isArray(stops) && stops.length && stops.every((s) => Array.isArray(s) && s.length === 2 && Number.isFinite(s[0]) && s[0] >= 0 && s[0] <= 1))) {
+    throw new RangeError(`gradientStops: stops must be a list of [offset, colour] with each offset from 0 to 1, got ${JSON.stringify(stops)}`);
+  }
+  const blend = BLENDS[space];
+  // Every colour is read before any stop is added, so a refusal leaves the
+  // gradient as it was. The sort keeps equal offsets in order, a hard edge.
+  const sorted = stops.map(([offset, colour]) => [offset, hex(rgb(colour))]).sort((p, q) => p[0] - q[0]);
+  const key = space + JSON.stringify(sorted);
+  let laid = ramps.get(key);
+  if (!laid) {
+    laid = [];
+    sorted.forEach(([end, to], i) => {
+      const [start, from] = i ? sorted[i - 1] : [end, to];
+      const split = (u0, c0, u1, c1, halvings) => {
+        if (halvings === STOP_HALVINGS) return;
+        const a = rgb(c0);
+        const b = rgb(c1);
+        const misses = [0.25, 0.5, 0.75].some((t) => rgb(blend(from, to, lerp(u0, u1, t)))
+          .some((v, k) => Math.abs(v - lerp(a[k], b[k], t)) * 255 > STOP_TOLERANCE));
+        if (!misses) return;
+        const um = (u0 + u1) / 2;
+        const cm = blend(from, to, um);
+        split(u0, c0, um, cm, halvings + 1);
+        laid.push([lerp(start, end, um), cm]);
+        split(um, cm, u1, c1, halvings + 1);
+      };
+      if (end > start && from !== to) split(0, from, 1, to, 0);
+      laid.push([end, to]);
+    });
+    if (ramps.size >= RAMPS_KEPT) ramps.delete(ramps.keys().next().value);
+    ramps.set(key, laid);
+  }
+  for (const [offset, colour] of laid) gradient.addColorStop(offset, colour);
+  return gradient;
+}
+
 // The tables of mixSpectral, sampled every 10 nm from 380 to 730 nm and written
 // by tests/fixtures/spectral-tables.js, which derives them from published
 // methods and which tests/colour-spectral.test.js holds them to.
@@ -328,4 +387,4 @@ function toneMap(values, { key = 0.5, exposure = 1, white } = {}) {
   return (v) => (v > 0 ? clamp01(reinhard(v * scale, top)) : 0);
 }
 
-module.exports = { rgb, hex, mix, mixOklch, mixPigment, mixSpectral, oklch, oklabOfLinear, luma, contrast, readableOn, toLinear, toSRGB, reinhard, toneMap };
+module.exports = { rgb, hex, mix, mixOklch, mixPigment, mixSpectral, gradientStops, oklch, oklabOfLinear, luma, contrast, readableOn, toLinear, toSRGB, reinhard, toneMap };

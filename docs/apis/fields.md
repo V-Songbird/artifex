@@ -1,6 +1,6 @@
 ---
 type: api_spec
-summary: "Defines field sampling, derivative and composition helpers, Sparse Gabor directional surface noise, isoline topology, and fixed-step flow paths; read when turning scalar or vector fields into drawing geometry."
+summary: "Defines field sampling, derivative and composition helpers, Sparse Gabor directional surface noise, isoline topology, fixed-step flow paths and tone hatching; read when turning scalar or vector fields into drawing geometry."
 related_files: ["core/field.js", "core/rand.js", "core/geom.js", "examples/contours.js", "examples/drift.js", "tests/field.test.js", "tests/negative.js"]
 ---
 
@@ -107,12 +107,43 @@ Without `separation` and `minLength`, `streamlines` returns exactly what it retu
 | `minLength` | `0` | A line shorter than this is dropped, and its space stays free. |
 | `axial` | `false` | Read the field as an orientation, as in `streamline`. |
 | `seeds` | A lattice | Points tried in order once no neighbour seed is left. By default a lattice `separation` apart over the bounds, nearest the middle first. |
+| `avoid` | None | Polylines already there. The new lines keep away from their points as from each other, and they offer seeds as laid lines do, so a second call fills between them. Only the new lines are returned. A seed may then start at `separation` less one part in a billion, so rounding does not decide a seed midway between two of them. |
 
 It returns the polylines in the order laid. It takes no random source: the same field, bounds and options give the same lines. With the default lattice, every lattice point where the field is not still has a line within `separation`, unless `minLength` dropped that line. A line that closes on itself, as round a vortex, ends where it meets its own start. The bounds may hold at most 2^22 cells of `separation`; more is refused.
 
 ```js
 const { evenStreamlines } = require('artifex/core/field.js');
 const lines = evenStreamlines(flow, [-1, -1, 1, 1], { separation: 0.05, minLength: 0.12 });
+```
+
+## Hatching a tone
+
+`hatchField(region, toneField, angleField, options)` turns a tone into polylines, so shading reaches a canvas, an SVG and a pen plotter as strokes. It draws nothing itself and takes no random source: stroke the result in a solid colour.
+
+| Argument | Contract |
+| --- | --- |
+| `region` | A closed ring of three or more finite `[x, y]` points, or a list of rings filled by the even-odd rule. |
+| `toneField` | The light, `0` darkest to `1` bare paper, clamped. A function `(x, y)`, or a map `{ w, h, data }` of `core/maps.js` laid on `options.rect`: read bilinearly between cell centres, with the edge value held outside them. A value that is not finite is refused where it is read. |
+| `angleField` | The way the lines run: an angle in radians, or a function `(x, y)` returning an angle or a vector. It is read axially, so a direction and its opposite are the same. A `[0, 0]` vector lays no line there. |
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `spacing` | `4` | Positive distance between the lines in full dark. |
+| `rect` | None | `[x, y, w, h]` where a tone map lies. Required with a map. |
+| `minLength` | `spacing` | A run shorter than this is left out. |
+
+The lines are four sets from `evenStreamlines`, each later one filling between those before. Where the darkness, `1 - light`, is over 3/4 all four are drawn, `spacing` apart. Below that they thin in turn: over 3/8 the lines lie 2 spacings apart, over 3/16 4, over 1/16 8, and at 1/16 or less the paper is bare. Those are even figures for a straight field; on a curved one the gaps vary. On concentric circles over a 200 by 200 box at spacing 4, ink length times `spacing` covered 1.00, 0.49, 0.24 and 0.12 of the area at light 0, 0.5, 0.75 and 0.875.
+
+The lines are placed without reading the tone, which only cuts them. So under a moving light, or a tone that changes over a film, each line stays where it was and only its ends move. The tone and the region are read every third of `spacing`, and each cut between a kept and a dropped reading is found by halving: a gap in the region or a spot of tone narrower than that may be drawn across or missed. Points that bend a line by less than `spacing / 40` are removed, so a straight line is its two ends.
+
+All the lines are laid over the box of the region before they are cut. A box, one `spacing` wider on each side, holding more than 2^22 cells of `spacing` is refused before any line is laid. The cost follows that box and `spacing`, whatever the tone: a 1000 by 1000 box at spacing 5 took 174 ms in Node on one machine. In a film where only the paint moves, compute the lines once in `solve`.
+
+```js
+const { hatchField } = require('artifex/core/field.js');
+const { stroke } = require('artifex/core/path.js');
+const ring = [[100, 100], [700, 100], [700, 700], [100, 700]];
+const lines = hatchField(ring, (x) => (x - 100) / 600, (x, y) => Math.atan2(y - 900, x - 400) + Math.PI / 2, { spacing: 6 });
+for (const pts of lines) stroke(g, pts);
 ```
 
 ## Sparse Gabor noise

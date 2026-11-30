@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 
 const { clamp, clamp01, lerp, unlerp, remap, smoothstep, turn, pick, chance, centred } = require('../core/num.js');
-const { rgb, hex, mix, mixOklch, mixPigment, oklch, luma, contrast, readableOn, toLinear, toSRGB, reinhard, toneMap } = require('../core/colour.js');
+const { rgb, hex, mix, mixOklch, mixPigment, gradientStops, oklch, luma, contrast, readableOn, toLinear, toSRGB, reinhard, toneMap } = require('../core/colour.js');
 const { poly, stroke, fill, outline, clipSegment, clipPolyline, boxOf } = require('../core/path.js');
 const { VectorSurface } = require('../core/surface-vector.js');
 const { rng } = require('../core/rand.js');
@@ -218,6 +218,80 @@ test('mixPigment ends are exact, it clamps, a colour mixed with itself is itself
   }
   for (const c of ['#000000', '#ffffff', '#ff0000', '#1a2350', '#12345680']) assert.equal(mixPigment(c, c, 0.37), c, c);
   assert.equal(mixPigment('#ff000080', '#0000ff', 0.5).slice(7), 'c0', 'alpha mixes as mix does');
+});
+
+const laidBy = (stops, space) => {
+  const laid = [];
+  const gradient = { addColorStop: (offset, colour) => laid.push([offset, colour]) };
+  assert.equal(gradientStops(gradient, stops, space), gradient, 'the gradient comes back');
+  return laid;
+};
+
+// The most, in 8-bit levels, that straight sRGB runs between `laid` miss
+// `blend(a, b, u)`, over the middle of the ramp.
+function worstMiss(laid, a, b, blend) {
+  let worst = 0;
+  for (let i = 32; i <= 992; i++) {
+    const u = i / 1024;
+    const k = laid.findIndex(([offset]) => offset >= u);
+    const [[o0, c0], [o1, c1]] = [laid[k - 1], laid[k]];
+    const t = (u - o0) / (o1 - o0);
+    const [p, q] = [rgb(c0), rgb(c1)];
+    rgb(blend(a, b, u)).forEach((v, c) => { worst = Math.max(worst, Math.abs(v - (p[c] + (q[c] - p[c]) * t)) * 255); });
+  }
+  return worst;
+}
+
+test('GRADIENTSTOPS FOLLOWS THE BLEND where two stops alone run straight through sRGB', () => {
+  // Pure blue to yellow bends sharply where it leaves the edge of sRGB.
+  const pairs = [['#f2c200', '#1f4fb8'], ['#ff0000', '#00ffff'], ['#0000ff', '#ffff00'], ['#ff000000', '#00ff0080']];
+  for (const [space, blend] of [['oklch', mixOklch], ['pigment', mixPigment]]) {
+    for (const [a, b] of pairs) {
+      const plain = worstMiss([[0, a], [1, b]], a, b, blend);
+      const miss = worstMiss(laidBy([[0, a], [1, b]], space), a, b, blend);
+      assert.ok(plain > 20, `${space} ${a}..${b}: two stops miss by ${plain.toFixed(1)} levels`);
+      assert.ok(miss < 4, `${space} ${a}..${b}: the stops laid miss by ${miss.toFixed(1)} levels`);
+    }
+  }
+});
+
+test('gradientStops keeps the stops given, in offset order, and lays the same list on a vector gradient', () => {
+  const given = [[1, '#fff'], [0, '#f2c200'], [0.5, '#1f4fb8'], [0.5, '#d8262e']];
+  const laid = laidBy(given, 'oklch');
+  assert.deepEqual(laid.map(([offset]) => offset), laid.map(([offset]) => offset).sort((p, q) => p - q));
+  assert.deepEqual(laid.filter(([offset]) => offset === 0.5), [[0.5, '#1f4fb8'], [0.5, '#d8262e']], 'equal offsets stay in order, a hard edge');
+  assert.deepEqual([laid[0], laid.at(-1)], [[0, '#f2c200'], [1, '#ffffff']]);
+  const g = S();
+  g.fillStyle = gradientStops(g.createLinearGradient(0, 0, 100, 0), given, 'oklch');
+  g.fillRect(0, 0, 100, 10);
+  assert.deepEqual([...g.toSVG().matchAll(/<stop offset="([^"]*)" stop-color="([^"]*)"/g)].map(([, o, c]) => [Number(o), c]),
+    laid.map(([offset, colour]) => [Number(offset.toFixed(4)), colour]));
+  assert.deepEqual(laidBy([[0.25, '#123456']], 'pigment'), [[0.25, '#123456']], 'one stop is one stop');
+  assert.deepEqual(laidBy([[0, '#808080'], [1, '#808080']], 'oklch'), [[0, '#808080'], [1, '#808080']], 'nothing to blend adds nothing');
+});
+
+test('gradientStops lays the same stops each time and keeps the two blends apart', () => {
+  const stops = [[0, '#f2c200'], [1, '#1f4fb8']];
+  const first = { oklch: laidBy(stops, 'oklch'), pigment: laidBy(stops, 'pigment') };
+  assert.notDeepEqual(first.pigment, first.oklch);
+  assert.deepEqual(laidBy(stops, 'oklch'), first.oklch);
+  // More ramps than are kept, so the first is worked out again.
+  for (let i = 0; i < 100; i++) laidBy([[0, '#000000'], [1, hex([i / 255, 0.5, 0.5])]], 'oklch');
+  assert.deepEqual(laidBy(stops, 'oklch'), first.oklch);
+  assert.deepEqual(laidBy(stops, 'pigment'), first.pigment);
+});
+
+test('gradientStops refuses what it cannot lay and adds no stop first', () => {
+  const laid = [];
+  const gradient = { addColorStop: (offset, colour) => laid.push([offset, colour]) };
+  const good = [[0, '#000'], [1, '#fff']];
+  assert.throws(() => gradientStops({}, good, 'oklch'), /^TypeError: gradientStops: takes a gradient/);
+  for (const space of [undefined, 'srgb', 'toString']) assert.throws(() => gradientStops(gradient, good, space), /^RangeError: gradientStops: space must be 'oklch' or 'pigment'/);
+  for (const stops of [[], '#000', [[0, '#000', 1]], [[-0.1, '#000']], [[1.1, '#000']], [[NaN, '#000']]]) {
+    assert.throws(() => gradientStops(gradient, stops, 'oklch'), /^RangeError: gradientStops: stops must be a list of \[offset, colour\]/);
+  }
+  assert.throws(() => gradientStops(gradient, [[0, '#000'], [1, 'red']], 'oklch'), /colour: expected #rgb/);
+  assert.deepEqual(laid, []);
 });
 
 test('a grey has no hue of its own in mixOklch, so it fades straight into the colour', () => {

@@ -183,7 +183,7 @@ require('artifex/core/rand.js')    // rng(seed) -> R(entity, property, index), n
 require('artifex/core/num.js')     // clamp, clamp01, lerp, unlerp, remap, smoothstep,
   // turn, pick, chance, centred
 require('artifex/core/colour.js')  // rgb, hex, mix, mixOklch, mixPigment, mixSpectral, oklch,
-  // oklabOfLinear, luma, contrast, readableOn, toLinear, toSRGB, reinhard, toneMap
+  // gradientStops, oklabOfLinear, luma, contrast, readableOn, toLinear, toSRGB, reinhard, toneMap
 require('artifex/core/path.js')    // poly, stroke, fill, outline (variable-width
   // stroke to fill), broadNib, pointedNib, skeletal, crossContours,
   // clipPolyline, clipSegment, clipPolygon, grow (partial path + tip), boxOf
@@ -202,7 +202,7 @@ require('artifex/core/armature.js') // pose, reach, project, fabrik, stance
   // (3D joints, limits, foreshortening, world-locked contacts)
 require('artifex/core/field.js')   // sampleGrid, gradient, curl, warp, threshold,
   // isolines, streamline, streamlines,
-  // evenStreamlines (long lines that fill a box),
+  // evenStreamlines (long lines that fill a box), hatchField,
   // gabor (directional & narrowband surface noise)
 require('artifex/core/grow.js')    // stipple, colonise, lsystem, turtle,
   // differential, grayScott (rule growth)

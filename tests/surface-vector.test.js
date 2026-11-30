@@ -7,6 +7,9 @@ const { renderVector } = require('../core/render.js');
 const registered = require('../examples/index.js');
 const { nullSurface } = require('../tools/bench.js');
 const { fakeCanvas } = require('./fake-media.js');
+const { hatchField } = require('../core/field.js');
+const { stroke } = require('../core/path.js');
+const maps = require('../core/maps.js');
 
 // ---- helpers: read the emitted path back, so geometry claims are measured ----
 
@@ -923,6 +926,18 @@ test('plotSVG keeps a closed outline closed and refuses text that is no surface 
   assert.throws(() => plotSVG('<svg></svg>'), /plotSVG: this is not an SVG/);
   const empty = S().toSVG();
   assert.equal(plotSVG(empty).svg, empty);
+});
+
+test('a shade map compiled by hatchField reaches the pen plotter stroke for stroke', () => {
+  const height = maps.fill(48, 48, (x, y) => Math.max(0, 18 - Math.hypot(x - 24, y - 24)));
+  const lines = hatchField([[5, 5], [95, 5], [95, 95], [5, 95]], maps.shade(height, { scale: 0.5 }), 0.7, { spacing: 3, rect: [0, 0, 100, 100] });
+  assert.ok(lines.length > 5, `${lines.length} lines`);
+  const g = S();
+  for (const pts of lines) stroke(g, pts);
+  const { before, after } = plotSVG(g.toSVG());
+  assert.equal(before.strokes, lines.length);
+  assert.equal(after.strokes, lines.length);
+  assert.ok(Math.abs(after.length - before.length) < 0.01, `${before.length} drawn, ${after.length} plotted`);
 });
 
 test('plotSVG loses no visible stroke and invents none on registered pieces', () => {

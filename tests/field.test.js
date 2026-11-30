@@ -2,9 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { sampleGrid, gradient, curl, warp, threshold, isolines, streamline, streamlines, evenStreamlines, gabor } = require('../core/field.js');
+const { sampleGrid, gradient, curl, warp, threshold, isolines, streamline, streamlines, evenStreamlines, hatchField, gabor } = require('../core/field.js');
 const { rng, gradient2, fbm } = require('../core/rand.js');
-const { lengthOf } = require('../core/geom.js');
+const { lengthOf, closestPointOnSegment } = require('../core/geom.js');
 
 const near = (a, b, epsilon = 1e-9) => assert.ok(Math.abs(a - b) < epsilon, `${a} differs from ${b}`);
 
@@ -289,6 +289,131 @@ test('evenStreamlines refuses a spacing it cannot keep', () => {
   assert.throws(() => evenStreamlines(field, bounds, { separation: 1, seeds: [[0, NaN]] }), /expected a finite \[x, y\] vector/);
   assert.throws(() => evenStreamlines(field, bounds, { separation: 1e-4 }), /evenStreamlines: bounds hold 40000 x 40000 cells of separation, over the 4194304 one call may lay/);
   assert.throws(() => evenStreamlines(field, [0, 0, 0, 1], { separation: 1 }), /bounds must be finite/);
+});
+
+test('evenStreamlines keeps off the lines it is told to avoid and fills between them', () => {
+  const east = () => [1, 0], bounds = [0, 0, 10, 8];
+  const laid = evenStreamlines(east, bounds, { separation: 2 });
+  const between = evenStreamlines(east, bounds, { separation: 1, avoid: laid });
+  assert.ok(between.length > 0, 'it lays lines of its own');
+  const ys = [...laid, ...between].map((pts) => pts[0][1]).sort((p, q) => p - q);
+  ys.slice(1).forEach((y, i) => near(y - ys[i], 1));
+  assert.throws(() => evenStreamlines(east, bounds, { separation: 1, avoid: 4 }), /evenStreamlines: avoid must be a list of polylines/);
+  assert.throws(() => evenStreamlines(east, bounds, { separation: 1, avoid: [[[0, NaN]]] }), /expected a finite \[x, y\] vector/);
+});
+
+const sheet = [[0, 0], [200, 0], [200, 200], [0, 200]];
+const inkOf = (lines) => lines.reduce((sum, pts) => sum + lengthOf(pts), 0);
+// The gaps between level lines, read where they cross one upright.
+const gapsAcross = (lines) => {
+  const ys = lines.filter((pts) => pts.some((p) => p[0] < 100) && pts.some((p) => p[0] > 100)).map((pts) => pts[0][1]).sort((p, q) => p - q);
+  return [...new Set(ys.slice(1).map((y, i) => Math.round((y - ys[i]) * 1000) / 1000))];
+};
+
+test('HATCHFIELD DOUBLES THE SPACING as the light rises past each step, then leaves the paper bare', () => {
+  const at = (light) => hatchField(sheet, () => light, 0, { spacing: 4 });
+  // The darkness each set of lines needs, as a light.
+  const steps = [[1 / 4, 4, 8], [5 / 8, 8, 16], [13 / 16, 16, 32]];
+  for (const [light, darker, lighter] of steps) {
+    assert.deepEqual(gapsAcross(at(light - 1e-6)), [darker], `just under light ${light}`);
+    assert.deepEqual(gapsAcross(at(light + 1e-6)), [lighter], `just over light ${light}`);
+  }
+  assert.ok(at(15 / 16 - 1e-6).length > 0);
+  assert.deepEqual(at(15 / 16 + 1e-6), []);
+  assert.deepEqual(gapsAcross(at(-3)), [4], 'light below 0 is full dark');
+  assert.deepEqual(at(3), []);
+  assert.ok(at(0).every((pts) => pts.length === 2), 'a straight line is its two ends');
+  // Length times spacing is the area one set of lines covers.
+  for (const [light, share] of [[0, 1], [0.5, 1 / 2], [0.75, 1 / 4], [0.875, 1 / 8]]) {
+    const covered = inkOf(at(light)) * 4 / 40000;
+    assert.ok(Math.abs(covered - share) < share * 0.15, `light ${light}: ink covers ${covered.toFixed(3)}`);
+  }
+});
+
+test('hatchField curves with its angle field and lays more ink where the tone is darker', () => {
+  const around = (x, y) => Math.atan2(y - 100, x - 100) + Math.PI / 2;
+  const ink = [0, 0.5, 0.75, 0.875].map((light) => inkOf(hatchField(sheet, () => light, around)));
+  ink.slice(1).forEach((v, i) => assert.ok(v < ink[i] * 0.65, `${ink.map(Math.round)}`));
+  let off = 0, steps = 0;
+  for (const pts of hatchField(sheet, () => 0, around)) {
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, ay] = pts[i - 1], [bx, by] = pts[i];
+      const mx = (ax + bx) / 2, my = (ay + by) / 2;
+      if (Math.hypot(mx - 100, my - 100) < 20) continue;
+      steps++;
+      if (Math.abs(Math.cos(Math.atan2(by - ay, bx - ax) - around(mx, my))) < 0.98) off++;
+    }
+  }
+  assert.ok(steps > 100 && off === 0, `${off} of ${steps} segments run off the field`);
+});
+
+test('hatchField reads a vector, an angle and its reverse as the same way, and [0, 0] as no line', () => {
+  const dark = () => 0;
+  const ink = inkOf(hatchField(sheet, dark, 0.7));
+  for (const way of [0.7 + Math.PI, () => 0.7, () => [Math.cos(0.7), Math.sin(0.7)], (x) => (Math.floor(x / 7) % 2 ? [Math.cos(0.7), Math.sin(0.7)] : [-Math.cos(0.7), -Math.sin(0.7)])]) {
+    assert.ok(Math.abs(inkOf(hatchField(sheet, dark, way)) - ink) < ink * 0.03);
+  }
+  assert.deepEqual(hatchField(sheet, dark, () => [0, 0]), []);
+});
+
+test('hatchField stays inside its region, holes and all, and drops the short runs', () => {
+  const hole = [[60, 60], [140, 60], [140, 140], [60, 140]];
+  const lines = hatchField([sheet, hole], () => 0, 0.4);
+  const within = (x, y, grow) => x >= -grow && x <= 200 + grow && y >= -grow && y <= 200 + grow;
+  const inHole = (x, y, shrink) => x > 60 + shrink && x < 140 - shrink && y > 60 + shrink && y < 140 - shrink;
+  let outside = 0;
+  for (const pts of lines) {
+    for (let i = 1; i < pts.length; i++) {
+      for (let t = 0; t <= 20; t++) {
+        const x = pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * t / 20, y = pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * t / 20;
+        if (!within(x, y, 0.01) || inHole(x, y, 0.2)) outside++;
+      }
+    }
+  }
+  assert.equal(outside, 0, 'points outside the region');
+  const covered = inkOf(lines) * 4 / (40000 - 6400);
+  assert.ok(covered > 0.9 && covered < 1.1, `ink covers ${covered.toFixed(3)} of the region`);
+  const long = hatchField(sheet, () => 0, 0.4, { minLength: 60 });
+  assert.ok(long.length && long.length < hatchField(sheet, () => 0, 0.4).length && long.every((pts) => lengthOf(pts) >= 60));
+});
+
+test('under a changing tone each hatch line stays where it was and only its ends move', () => {
+  const around = (x, y) => Math.atan2(y - 250, x - 40) + Math.PI / 2;
+  const full = hatchField(sheet, () => 0, around);
+  const onALine = (p) => full.some((pts) => pts.some((b, i) => i > 0 && closestPointOnSegment(p, pts[i - 1], b).distance < 0.25));
+  for (const tone of [(x) => x / 200, (x, y) => Math.hypot(x - 90, y - 120) / 150]) {
+    const lit = hatchField(sheet, tone, around);
+    assert.ok(lit.length > 10 && inkOf(lit) < inkOf(full) * 0.8);
+    const moved = lit.flat().filter((p) => !onALine(p)).length;
+    assert.equal(moved, 0, 'points off every line of the full-dark drawing');
+  }
+});
+
+test('hatchField reads a tone map on its rectangle as the light between its cells', () => {
+  const map = { w: 2, h: 1, data: Float64Array.of(0, 1) };
+  const mapped = hatchField(sheet, map, 0, { rect: [0, 0, 200, 200] });
+  const given = hatchField(sheet, (x) => Math.min(1, Math.max(0, (x - 50) / 100)), 0);
+  assert.equal(mapped.length, given.length);
+  near(inkOf(mapped), inkOf(given), 0.01);
+  assert.ok(Math.max(...mapped.flat().map((p) => p[0])) < 144.2, 'bare where the map is light');
+  assert.ok(Math.abs(inkOf(hatchField(sheet, map, 0, { rect: [100, 0, 200, 200] })) - inkOf(mapped)) > 1000, 'the rectangle places the map');
+});
+
+test('hatchField refuses what it cannot draw', () => {
+  const dark = () => 0, map = { w: 2, h: 1, data: Float64Array.of(0, 1) };
+  for (const region of [undefined, [[0, 0], [1, 1]], [[0, 0], [1, NaN], [2, 2]], []]) {
+    assert.throws(() => hatchField(region, dark, 0), /hatchField: region must be a ring of three or more finite \[x, y\] points/);
+  }
+  assert.throws(() => hatchField(sheet, map, 0), /hatchField: a tone map needs opt\.rect/);
+  assert.throws(() => hatchField(sheet, map, 0, { rect: [0, 0, 0, 5] }), /hatchField: a tone map needs opt\.rect/);
+  for (const tone of [0.5, { w: 2, h: 2, data: new Float64Array(3) }]) assert.throws(() => hatchField(sheet, tone, 0), /hatchField: toneField must be a function \(x, y\) or a map/);
+  assert.throws(() => hatchField(sheet, () => NaN, 0), /hatchField: toneField must give a finite number, got NaN at/);
+  assert.throws(() => hatchField(sheet, dark, 'north'), /hatchField: angleField must be an angle in radians or a function \(x, y\), got north/);
+  assert.throws(() => hatchField(sheet, dark, 0, { spacing: 0 }), /hatchField: spacing must be a finite number above 0, got 0/);
+  assert.throws(() => hatchField(sheet, dark, 0, { minLength: -1 }), /hatchField: minLength must be a finite number, 0 or more, got -1/);
+  const unread = () => assert.fail('an oversized box is refused before the tone or the field is read');
+  assert.throws(() => hatchField([[0, 0], [2500, 0], [2500, 2500], [0, 2500]], unread, unread, { spacing: 1 }),
+    /hatchField: the region's box holds 2502 x 2502 cells of spacing, over the 4194304 one call may lay; give a larger spacing/);
 });
 
 test('streamline steering takes the short turn across both sides of pi', () => {

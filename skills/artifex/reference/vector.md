@@ -32,6 +32,41 @@ light behind it leaves every visible face in shade, and the drawing turns into
 one even grid. A crossing layer reads best kept to the deepest shade.
 `examples/raking-light.cjs` works this through.
 
+**A tone you already have compiles to hatch lines.** A gradient or a shade map
+prints on screen, but a pen cannot draw it.
+`hatchField(region, toneField, angleField, { spacing })` in `core/field.js`
+returns polylines to stroke: `toneField` is the light, 0 darkest to 1 bare
+paper, and `angleField` the way the lines run. The same lines draw on the canvas
+and in the SVG; stroke them in one solid colour, since `plotSVG` leaves a
+translucent or gradient stroke as it is. Turn the angle with the form (along a
+contour, or across the slope of a height) so the lines model it; one angle
+everywhere reads as a flat screen. A second call at another angle, given a tone
+that is dark only in the deepest shade, crosses it.
+
+A map goes in with the rectangle it covers. `shade` of `core/maps.js` returns
+light as it is. For a solid, march it, light the normals and give the cells it
+misses bare paper. The edge is then only as sharp as the map's cells; for a
+crisp one, pass the outline as `region`.
+
+```js
+const { camera, sdfSphere, marchSdf } = require('artifex/core/solid.js');
+const { fill } = require('artifex/core/maps.js');
+const { hatchField } = require('artifex/core/field.js');
+const frame = [100, 100, 600, 600];
+const view = camera({ eye: [4, -5, 3], target: [0, 0, 0], frame });
+const m = marchSdf(sdfSphere(1), view, { w: 150, h: 150 });
+const lamp = [0.48, -0.6, 0.64]; // towards the light, one unit long
+const light = fill(m.w, m.h, (x, y) => {
+  const i = y * m.w + x;
+  return m.hit[i] ? Math.max(0, m.normal[3 * i] * lamp[0] + m.normal[3 * i + 1] * lamp[1] + m.normal[3 * i + 2] * lamp[2]) : 1;
+});
+const sheet = [[100, 100], [700, 100], [700, 700], [100, 700]];
+const lines = hatchField(sheet, light, 0.7, { spacing: 6, rect: frame });
+```
+
+How it places and cuts the lines is in
+[fields and paths](../../../docs/apis/fields.md#hatching-a-tone).
+
 A vector surface **refuses every raster operation by name** —
 `drawImage`, `putImageData`, `fillText`, `createPattern`, `clearRect` and the
 rest — and tells you what to do instead. It will never hand back a file quietly

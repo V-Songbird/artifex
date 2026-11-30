@@ -1,7 +1,7 @@
 // Fields become paths: sample, differentiate, compose, then trace.
 'use strict';
 
-const { chain, lengthOf } = require('./geom.js');
+const { chain, lengthOf, pointInPoly, closestPointOnSegment } = require('./geom.js');
 
 function gridSize(cols, rows) {
   if (!Number.isInteger(cols) || cols < 1 || !Number.isInteger(rows) || rows < 1
@@ -259,12 +259,14 @@ const MAX_CELLS = 2 ** 22;
  * neighbours lie side by side. `seeds` are tried in order once no neighbour is
  * left: by default a lattice `separation` apart, nearest the middle first.
  * `step` (default a fifth of `separation`), `steps` each way (default 1000),
- * `axial` and `minLength` read as in `streamlines`. Returns the polylines in
- * the order laid.
+ * `axial` and `minLength` read as in `streamlines`. `avoid` is polylines
+ * already there: the new lines keep away from them as from each other, and
+ * they offer seeds as laid lines do, so a second call fills between them.
+ * Returns the new polylines in the order laid.
  */
 function evenStreamlines(field, bounds, opt = {}) {
   fieldBounds(bounds);
-  const { separation, gap = separation / 2, step = separation / 5, steps = 1000, minLength = 0, axial = false } = opt;
+  const { separation, gap = separation / 2, step = separation / 5, steps = 1000, minLength = 0, axial = false, avoid } = opt;
   if (!Number.isFinite(separation) || separation <= 0) throw new RangeError('evenStreamlines: separation must be positive and finite');
   if (!Number.isFinite(gap) || gap <= 0 || gap > separation) throw new RangeError('evenStreamlines: gap must be positive and at most separation');
   if (!Number.isFinite(step) || step <= 0 || step > gap) throw new RangeError('evenStreamlines: step must be positive and at most gap');
@@ -318,17 +320,8 @@ function evenStreamlines(field, bounds, opt = {}) {
   };
 
   const lines = [], near = [];
-  for (let n = 0, k = 0; n < near.length || k < first.length;) {
-    const [sx, sy] = finiteVector(n < near.length ? near[n++] : first[k++]);
-    line = lines.length + 1; index = 0; touched = [];
-    if (!inside(sx, sy) || !clear(sx, sy, separation)) continue;
-    lay(sx, sy);
-    const forward = half(field, [sx, sy], 1), pts = [...half(back, [sx, sy], -1).slice(1).reverse(), ...forward];
-    if (pts.length < 2 || lengthOf(pts) < minLength) {
-      for (const c of touched) cells[c] = cells[c].filter((p) => p[2] !== line);
-      continue;
-    }
-    lines.push(pts);
+  // Seeds `separation` to the two sides of a line.
+  const offer = (pts) => {
     const stride = Math.max(1, Math.round(separation / step / 2));
     for (let p = 0; p < pts.length; p += stride) {
       const a = pts[Math.max(0, p - 1)], b = pts[Math.min(pts.length - 1, p + 1)];
@@ -337,8 +330,160 @@ function evenStreamlines(field, bounds, opt = {}) {
       const ox = -dy / length * separation, oy = dx / length * separation;
       near.push([pts[p][0] + ox, pts[p][1] + oy], [pts[p][0] - ox, pts[p][1] - oy]);
     }
+  };
+  if (avoid !== undefined) {
+    if (!Array.isArray(avoid) || !avoid.every(Array.isArray)) throw new TypeError('evenStreamlines: avoid must be a list of polylines');
+    // Line 0 is never the one being walked.
+    line = 0; index = 0;
+    for (const pts of avoid) {
+      for (const p of pts) if (inside(...finiteVector(p))) lay(...p);
+      offer(pts);
+    }
+  }
+  // A seed midway between two lines already there lies `separation` from each
+  // but for rounding, which must not decide whether it is taken.
+  const room = avoid === undefined ? separation : separation * (1 - 1e-9);
+  for (let n = 0, k = 0; n < near.length || k < first.length;) {
+    const [sx, sy] = finiteVector(n < near.length ? near[n++] : first[k++]);
+    line = lines.length + 1; index = 0; touched = [];
+    if (!inside(sx, sy) || !clear(sx, sy, room)) continue;
+    lay(sx, sy);
+    const forward = half(field, [sx, sy], 1), pts = [...half(back, [sx, sy], -1).slice(1).reverse(), ...forward];
+    if (pts.length < 2 || lengthOf(pts) < minLength) {
+      for (const c of touched) cells[c] = cells[c].filter((p) => p[2] !== line);
+      continue;
+    }
+    lines.push(pts);
+    offer(pts);
   }
   return lines;
+}
+
+// The line spacings of `hatchField`, in finest spacings, and the darkness over
+// which each set is drawn: each set halves the spacing left by those before.
+const HATCH_LEVELS = [[8, 1 / 16], [4, 3 / 16], [2, 3 / 8], [1, 3 / 4]];
+
+/**
+ * Compile a tone into hatch strokes: polylines to stroke on a canvas or a
+ * vector surface, so shading reaches an SVG and a pen plotter as lines.
+ *
+ * `region` is a closed ring of [x, y] points, or a list of rings filled by the
+ * even-odd rule. `toneField` is the light at each point, 0 darkest to 1 bare
+ * paper: a function (x, y), or a map of core/maps.js, such as `shade` returns,
+ * laid on `opt.rect`, [x, y, w, h]. `angleField` is the way the lines run: an
+ * angle in radians, or a function (x, y) of an angle or an [x, y] vector,
+ * where [0, 0] lays no line. A line and its reverse are the same.
+ *
+ * In full dark the lines lie `opt.spacing` apart (default 4). As the light
+ * rises, every other line leaves in turn: 2, 4 and 8 spacings apart, then
+ * none, with the changes where the darkness, 1 - light, is 3/4, 3/8, 3/16 and
+ * 1/16. The lines are placed without reading the tone, which only cuts them,
+ * so under a moving light each line stays put and only its ends move. Runs
+ * shorter than `opt.minLength` (default `spacing`) are left out. A line is read
+ * every third of `spacing`, so a gap in the region or a spot of tone narrower
+ * than that may be drawn across or missed.
+ */
+function hatchField(region, toneField, angleField, opt = {}) {
+  const { spacing = 4, rect, minLength = spacing } = opt;
+  if (!(Number.isFinite(spacing) && spacing > 0)) throw new RangeError(`hatchField: spacing must be a finite number above 0, got ${spacing}`);
+  if (!(Number.isFinite(minLength) && minLength >= 0)) throw new RangeError(`hatchField: minLength must be a finite number, 0 or more, got ${minLength}`);
+  const rings = Array.isArray(region) && Array.isArray(region[0]) && Array.isArray(region[0][0]) ? region : [region];
+  if (!rings.every((ring) => Array.isArray(ring) && ring.length >= 3 && ring.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])))) {
+    throw new TypeError('hatchField: region must be a ring of three or more finite [x, y] points, or a list of such rings');
+  }
+  const tone = toneOf(toneField, rect);
+  if (typeof angleField !== 'function' && !Number.isFinite(angleField)) throw new TypeError(`hatchField: angleField must be an angle in radians or a function (x, y), got ${angleField}`);
+  const angle = typeof angleField === 'function' ? angleField : () => angleField;
+
+  const xs = rings.flatMap((ring) => ring.map((p) => p[0])), ys = rings.flatMap((ring) => ring.map((p) => p[1]));
+  const box = [xs.reduce((a, b) => Math.min(a, b)), ys.reduce((a, b) => Math.min(a, b)), xs.reduce((a, b) => Math.max(a, b)), ys.reduce((a, b) => Math.max(a, b))];
+  // A walk stops short of the bounds, so they reach past the region.
+  const bounds = [box[0] - spacing, box[1] - spacing, box[2] + spacing, box[3] + spacing];
+  // Refused here, before the wider sets are laid for nothing.
+  const cols = Math.ceil((bounds[2] - bounds[0]) / spacing), rows = Math.ceil((bounds[3] - bounds[1]) / spacing);
+  if (!(cols * rows <= MAX_CELLS)) throw new RangeError(`hatchField: the region's box holds ${cols} x ${rows} cells of spacing, over the ${MAX_CELLS} one call may lay; give a larger spacing`);
+  const step = spacing / 3, steps = Math.ceil(2 * (bounds[2] - bounds[0] + bounds[3] - bounds[1]) / step);
+  const within = (p) => rings.reduce((inside, ring) => inside !== pointInPoly(p, ring), false);
+  const darkness = (p) => {
+    const light = tone(p[0], p[1]);
+    if (!Number.isFinite(light)) throw new TypeError(`hatchField: toneField must give a finite number, got ${light} at (${p[0]}, ${p[1]})`);
+    return 1 - Math.min(1, Math.max(0, light));
+  };
+
+  const laid = [], out = [];
+  for (const [times, over] of HATCH_LEVELS) {
+    const lines = evenStreamlines(angle, bounds, { separation: spacing * times, step, steps, axial: true, avoid: laid });
+    for (const line of lines) {
+      laid.push(line);
+      for (const run of runsWhere(line, (p) => within(p) && darkness(p) > over)) {
+        if (lengthOf(run) >= minLength) out.push(straightened(run, spacing / 40));
+      }
+    }
+  }
+  return out;
+}
+
+/** The tone as a function (x, y): given as one, or read bilinearly from a map laid on `rect`. */
+function toneOf(toneField, rect) {
+  if (typeof toneField === 'function') return toneField;
+  const m = toneField;
+  if (!(m && Number.isInteger(m.w) && Number.isInteger(m.h) && m.data && m.w > 0 && m.data.length === m.w * m.h)) {
+    throw new TypeError('hatchField: toneField must be a function (x, y) or a map { w, h, data } of core/maps.js');
+  }
+  if (!(Array.isArray(rect) && rect.length === 4 && rect.every(Number.isFinite) && rect[2] > 0 && rect[3] > 0)) {
+    throw new RangeError('hatchField: a tone map needs opt.rect, [x, y, w, h] with a positive size, where it lies');
+  }
+  const { w, h, data } = m, [rx, ry, rw, rh] = rect;
+  // Cell centres, the edge's value held outside them.
+  return (x, y) => {
+    const px = Math.min(w - 1, Math.max(0, (x - rx) / rw * w - 0.5)), py = Math.min(h - 1, Math.max(0, (y - ry) / rh * h - 0.5));
+    const x0 = Math.floor(px), y0 = Math.floor(py), x1 = Math.min(w - 1, x0 + 1), y1 = Math.min(h - 1, y0 + 1), fx = px - x0, fy = py - y0;
+    const top = data[y0 * w + x0] + (data[y0 * w + x1] - data[y0 * w + x0]) * fx;
+    const low = data[y1 * w + x0] + (data[y1 * w + x1] - data[y1 * w + x0]) * fx;
+    return top + (low - top) * fy;
+  };
+}
+
+/** The runs of a polyline where `keep` holds, each cut end found by halving. */
+function runsWhere(pts, keep) {
+  const runs = [];
+  // The point furthest from `held`, towards `other`, still kept.
+  const edge = (held, other) => {
+    let lo = 0, hi = 1, found = held;
+    for (let i = 0; i < 16; i++) {
+      const t = (lo + hi) / 2, p = [held[0] + (other[0] - held[0]) * t, held[1] + (other[1] - held[1]) * t];
+      if (keep(p)) { lo = t; found = p; } else hi = t;
+    }
+    return found;
+  };
+  let run = null;
+  for (let i = 0; i < pts.length; i++) {
+    if (keep(pts[i])) {
+      if (!run) { run = i ? [edge(pts[i], pts[i - 1])] : []; runs.push(run); }
+      run.push(pts[i]);
+    } else if (run) {
+      run.push(edge(pts[i - 1], pts[i]));
+      run = null;
+    }
+  }
+  return runs;
+}
+
+/** A polyline without the points that lie within `slack` of the line left (Douglas and Peucker 1973). */
+function straightened(pts, slack) {
+  const keep = new Uint8Array(pts.length);
+  keep[0] = keep[pts.length - 1] = 1;
+  const spans = [[0, pts.length - 1]];
+  while (spans.length) {
+    const [from, to] = spans.pop();
+    let far = slack, at = -1;
+    for (let i = from + 1; i < to; i++) {
+      const { distance } = closestPointOnSegment(pts[i], pts[from], pts[to]);
+      if (distance > far) { far = distance; at = i; }
+    }
+    if (at >= 0) { keep[at] = 1; spans.push([from, at], [at, to]); }
+  }
+  return pts.filter((_, i) => keep[i]);
 }
 
 /** The middles of a cols x rows lattice over `bounds`, nearest the middle of the bounds first. */
@@ -642,4 +787,4 @@ function gabor(R, opt = {}) {
   };
 }
 
-module.exports = { sampleGrid, gradient, curl, warp, threshold, isolines, streamline, streamlines, evenStreamlines, gabor };
+module.exports = { sampleGrid, gradient, curl, warp, threshold, isolines, streamline, streamlines, evenStreamlines, hatchField, gabor };

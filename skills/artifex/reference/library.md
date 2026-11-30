@@ -47,6 +47,23 @@ and for `mixPigment` where the mix should sink and dull. A call costs two to
 four times one of `mixPigment`, so build a ramp once instead of mixing per
 pixel.
 
+**A gradient dulls in the middle unless its stops carry the blend.** Canvas and
+SVG run straight through sRGB between two stops, so a yellow to blue gradient
+crosses grey whatever the piece mixes elsewhere.
+`gradientStops(gradient, stops, space)` lays `[[offset, colour], ...]` on a
+canvas or vector gradient with as many stops between yours as the blend needs:
+`'oklch'` blends as `mixOklch`, `'pigment'` as `mixPigment`. It returns the
+gradient, so it goes straight into `fillStyle`:
+
+```js
+const { gradientStops } = require('artifex/core/colour.js');
+g.fillStyle = gradientStops(g.createLinearGradient(0, 0, 800, 0), [[0, '#f2c200'], [1, '#1f4fb8']], 'oklch');
+```
+
+Choose the blend by eye, as with the mixes; two stops added by hand stay the
+straight run. An SVG keeps every stop. A pen plotter draws no gradient at all:
+compile that tone to [hatch lines](vector.md#vector-and-plotter-output).
+
 **To drain chroma alone, mix towards the colour's own grey.** A mid grey such as
 `#808080` also pulls lightness to the middle: `mixOklch('#ffff00', '#808080', 0.6)`
 takes yellow's OKLCh lightness from 0.968 to 0.747, so the greyed area changes
