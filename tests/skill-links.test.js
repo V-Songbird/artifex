@@ -18,7 +18,7 @@ const ROOT = path.join(__dirname, '..');
 /**
  * The Markdown the content checks read under `dir` (a folder, or one file), repo-relative with forward slashes: the tracked list
  * the root check reads, so an untracked file another agent leaves in a shared checkout is judged by neither. Without Git
- * (the mutation suite's copy) it is every Markdown file under `dir` outside dot folders, node_modules and out/, untracked or not.
+ * (the mutation suite's copy) it is every Markdown file under `dir` outside dot folders other than `.github/`, node_modules and out/, untracked or not.
  * Private folders are never listed. A `dir` that does not exist throws, and so does an empty list where Markdown exists on disk
  * (an untracked library inside another Git repo), since a check that reads nothing passes on nothing.
  */
@@ -33,13 +33,17 @@ function markdown(dir, root = ROOT) {
   return listed;
 }
 
-/** Every Markdown file under `dir` (a folder or one file) on disk, untracked or not, outside dot folders, node_modules and out/. */
+/**
+ * Every Markdown file under `dir` (a folder or one file) on disk, untracked or not, outside dot folders, node_modules and out/.
+ * `.github/` is walked, since the guard reads its pull request template: skipping it left the walk from the root without a
+ * file that the walk from that file found, and the mutation suite's control red on a tree that Git would pass.
+ */
 function diskMarkdown(root, dir) {
   const walk = (rel) => {
     if (fs.statSync(path.join(root, rel)).isFile()) return rel.endsWith('.md') ? [rel] : [];
     return fs.readdirSync(path.join(root, rel), { withFileTypes: true }).flatMap((e) => {
       const sub = rel ? rel + '/' + e.name : e.name;
-      if (e.isDirectory()) return /^\.|^node_modules$|^out$/.test(e.name) ? [] : walk(sub);
+      if (e.isDirectory()) return /^\.(?!github$)|^node_modules$|^out$/.test(e.name) ? [] : walk(sub);
       return e.name.endsWith('.md') ? [sub] : [];
     });
   };
@@ -349,7 +353,7 @@ const GUARD_SCAN = ['skills', 'docs/apis', 'docs/knowledge', 'docs/CONTRIBUTING.
 
 /**
  * Every tracked Markdown file under `root`, repo-relative; an untracked file another agent leaves in a shared checkout is not public yet.
- * Without Git (the mutation suite's copy), a walk that skips dot folders, node_modules and out/.
+ * Without Git (the mutation suite's copy), a walk that skips dot folders other than `.github/`, node_modules and out/.
  */
 function trackableMarkdown(root = ROOT) {
   try {
