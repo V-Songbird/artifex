@@ -125,7 +125,7 @@ test('a file made by another version, for another piece, box or outputs is refus
   const dir = scratch(t);
   const { svg, manifest } = renderVector(EXAMPLES.inversion);
   const saved = (m) => { const file = path.join(dir, 'x.svg'); fs.writeFileSync(file, withManifest(svg, m)); return file; };
-  await assert.rejects(replay(saved({ ...manifest, artifex: '0.0.1' })), /the file was made by artifex "0\.0\.1" and this is 0\.1\.0/);
+  await assert.rejects(replay(saved({ ...manifest, artifex: '0.0.1' })), new RegExp('the file was made by artifex "0\\.0\\.1" and this is ' + VERSION.replace(/\./g, '\\.') + ';'));
   // An empty temporary home, never the real one.
   const env = { ARTIFEX_HOME: path.join(dir, 'home') };
   await assert.rejects(replay(saved({ ...manifest, piece: 'nope' }), { env }), /no registered example is named "nope"; pass its module with --piece$/);
