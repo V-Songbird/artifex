@@ -3481,3 +3481,53 @@ test('chip synthesizes band-limited pulse duties, 32-step triangle, and 15-bit l
   assert.throws(() => make({ length: 0.3, wave: 'saw' }), /chip apu: wave must be/);
   assert.throws(() => make({ length: 0.3, wave: 'noise', mode: 'mid' }), /chip apu: mode must be/);
 });
+
+test('foley renders impact and moving-pan friction cues deterministically with at most two inputs per node', () => {
+  const { foley, reverb } = require('../core/sound.js');
+  const cues = [
+    {
+      kind: 'impact', name: 'hit-0', at: 0.12, pan: -0.45, wet: 0.25,
+      impact: { pitch: 260, material: 'wood', hardness: 0.7, sub: 0.25, velocity: 0.85, level: 0.6 },
+    },
+    {
+      kind: 'friction', name: 'slip-0', at: 0.12, pan: [[0, -0.45], [0.25, 0.35]], wet: 0.15,
+      friction: { length: 0.28, speed: [[0, 0.8], [0.2, 0.2], [0.28, 0]], pressure: [[0, 0.7], [0.28, 0]], level: 0.4 },
+    },
+    {
+      kind: 'impact', name: 'hit-1', at: 0.55, pan: 0.6, wet: 0.2,
+      impact: { pitch: 420, material: 'glass', hardness: 0.85, velocity: 0.5, level: 0.5 },
+    },
+  ];
+  const buildGraph = (seed) => {
+    const { Context, record } = fakeAudio();
+    const ctx = new Context(2, RATE * 2, RATE);
+    const R = rng(seed);
+    const rev = reverb(ctx, R, 'hall', { z: 0.3, size: 1.4 });
+    const out = foley(ctx, R, cues, { room: rev, into: ctx.destination });
+    return { record, out };
+  };
+  const a = buildGraph(7), b = buildGraph(7);
+  for (const [t, k] of arrivals(a.record)) assert.ok(k <= 2, `a ${t.kind} takes ${k} inputs`);
+  const sourcesA = a.record.nodes.filter((n) => n.kind === 'bufferSource');
+  const sourcesB = b.record.nodes.filter((n) => n.kind === 'bufferSource');
+  assert.ok(sourcesA.length >= 3, 'impact, friction and reverb impulse buffers created');
+  sourcesA.forEach((s, i) => {
+    assert.ok(Buffer.from(s.buffer.getChannelData(0).buffer).equals(Buffer.from(sourcesB[i].buffer.getChannelData(0).buffer)),
+      `buffer ${i} is deterministic across runs`);
+  });
+  const panners = a.record.nodes.filter((n) => n.kind === 'stereoPanner');
+  assert.equal(panners.length, 3);
+  assert.deepEqual(panners[1].pan.events, [
+    ['setValueAtTime', -0.45, 0.12],
+    ['linearRampToValueAtTime', -0.45, 0.12],
+    ['linearRampToValueAtTime', 0.35, 0.37],
+  ], 'sliding friction cue ramps stereo pan across its span');
+  assert.equal(a.out.duck.length, 3, 'returns ducking descriptors for music sidechain');
+
+  // Empty cue list connects cleanly without throwing.
+  const { Context } = fakeAudio();
+  const ctx0 = new Context(2, RATE, RATE);
+  const empty = foley(ctx0, rng(1), [], { into: ctx0.destination });
+  assert.deepEqual(empty.duck, []);
+  assert.throws(() => foley(ctx0, rng(1), [{ name: 'bad', at: 0 }], {}), /foley: cue 0 must hold impact or friction/);
+});

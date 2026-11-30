@@ -486,4 +486,86 @@ function follow(driver, opts) {
   };
 }
 
-module.exports = { span, ease, tween, keys, flow, gait, drawingAt, bars, shots, shotAt, spring, follow };
+/**
+ * Superposed damped-spring impulse responses: `recoil(events, opts)(s)` sums
+ * velocity kicks from `events` (`t` numbers or `{ t | at | seconds, weight | normalImpulse }`
+ * in non-decreasing time order), normalized so a single unit-weight hit starts
+ * at 0, peaks at 1 at `peakAt` seconds after the hit, rings when under-damped,
+ * and settles within `settle` seconds. Empty `events` answers 0 everywhere.
+ */
+function recoil(events, opts) {
+  if (!Array.isArray(events)) {
+    throw new TypeError('recoil: events must be a list of impulse times or { t, weight } objects');
+  }
+  const { w, z, delay } = checkSpring('recoil', opts);
+  const { scale = 1 } = opts || {};
+  if (!Number.isFinite(scale) || scale <= 0) {
+    throw new RangeError(`recoil: scale must be a positive, finite number, got ${scale}`);
+  }
+  const at = new Float64Array(events.length);
+  const weight = new Float64Array(events.length);
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i];
+    const rawT = typeof e === 'number' ? e : e && typeof e === 'object' ? (e.t ?? e.at ?? e.seconds) : Number.NaN;
+    if (!Number.isFinite(rawT)) throw new TypeError(`recoil: event ${i} needs a finite time, got ${rawT}`);
+    if (i > 0 && rawT < at[i - 1]) {
+      throw new RangeError(`recoil: event ${i} at ${rawT} comes before event ${i - 1} at ${at[i - 1]}; list events in time order`);
+    }
+    const rawW = typeof e === 'number' ? 1
+      : e.weight !== undefined ? e.weight
+        : e.normalImpulse !== undefined ? e.normalImpulse / scale : 1;
+    if (!Number.isFinite(rawW)) throw new TypeError(`recoil: event ${i} weight must be a finite number, got ${rawW}`);
+    at[i] = rawT;
+    weight[i] = rawW;
+  }
+  const m = new Float64Array(4);
+  let dtPeak;
+  if (z < 1) {
+    const d = w * Math.sqrt(1 - z * z);
+    dtPeak = Math.atan2(d, z * w) / d;
+  } else if (z === 1) {
+    dtPeak = 1 / w;
+  } else {
+    const k = z + Math.sqrt(z * z - 1);
+    const r1 = -w / k;
+    const r2 = -w * k;
+    dtPeak = Math.log(r1 / r2) / (r2 - r1);
+  }
+  carry(w, z, dtPeak, m);
+  const unitPeak = m[1];
+  let hi;
+  if (z < 1) {
+    const d = w * Math.sqrt(1 - z * z);
+    hi = Math.max(dtPeak, Math.log(1 / (SETTLE * d * unitPeak)) / (z * w));
+  } else {
+    let lo = dtPeak;
+    hi = Math.max(dtPeak * 2, 2 / w);
+    while ((carry(w, z, hi, m), m[1] / unitPeak) > SETTLE) hi *= 2;
+    for (let i = 0; i < 64; i++) {
+      const mid = 0.5 * (lo + hi);
+      carry(w, z, mid, m);
+      if (m[1] / unitPeak > SETTLE) lo = mid;
+      else hi = mid;
+    }
+  }
+  const move = (s) => {
+    if (!Number.isFinite(s)) throw new TypeError(`recoil: the moment must be a finite number, got ${s}`);
+    if (at.length === 0) return 0;
+    const u = s - delay;
+    let sum = 0;
+    for (let j = lastAtOrBefore(at, u); j >= 0; j--) {
+      const dt = u - at[j];
+      if (dt > hi) break;
+      if (dt > 0 && weight[j] !== 0) {
+        carry(w, z, dt, m);
+        sum += weight[j] * (m[1] / unitPeak);
+      }
+    }
+    return sum;
+  };
+  move.peakAt = delay + dtPeak;
+  move.settle = delay + hi;
+  return Object.freeze(move);
+}
+
+module.exports = { span, ease, tween, keys, flow, gait, drawingAt, bars, shots, shotAt, spring, follow, recoil };

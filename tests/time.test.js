@@ -9,7 +9,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { span, ease, tween, keys, flow, gait, drawingAt, bars, shots, shotAt, spring, follow } = require('../core/time.js');
+const { span, ease, tween, keys, flow, gait, drawingAt, bars, shots, shotAt, spring, follow, recoil } = require('../core/time.js');
 const { validate, clockAt } = require('../core/piece.js');
 const { playheads, renderSound } = require('../core/render.js');
 const { fakeAudio } = require('./fake-media.js');
@@ -600,4 +600,55 @@ test('a draw clock and a sound timeline resolve the same shots over every frame'
     assert.deepEqual(seen.map(([f]) => f), seen.map((_, i) => i), 'every drawn frame is visited once');
     assert.deepEqual(['open', 'hold', 'close'].map((n) => seen.filter(([, s]) => s === n).length), [30, 12, 54]);
   }
+});
+
+test('recoil superposes damped impulse kicks, peaks at weight, matches RK4 ODE integration and settles to 0', () => {
+  // Empty impulse list is legal (e.g. a calm simulation seed with no hits) and answers 0 everywhere.
+  const empty = recoil([], { stiffness: 120, damping: 0.5 });
+  assert.deepEqual([empty(-1), empty(0), empty(10)], [0, 0, 0]);
+
+  // Single unit impulse at t = 0.5 across under-damped, critical and over-damped regimes:
+  // rises continuously from 0, hits peak 1.0 at 0.5 + peakAt, matches RK4 integration, and settles to 0.
+  for (const damping of [0.35, 1, 2.2]) {
+    const r = recoil([{ t: 0.5, weight: 1 }], { stiffness: 144, damping });
+    assert.deepEqual([r(0), r(0.5)], [0, 0], `damping ${damping}: zero at and before impulse`);
+    assert.ok(Math.abs(r(0.5 + r.peakAt) - 1) < 1e-12, `damping ${damping}: peak ${r(0.5 + r.peakAt)} is not 1`);
+    assert.equal(r(0.5 + r.settle + 0.01), 0, `damping ${damping}: settles back to 0`);
+    assert.equal(r(1e9), 0, `damping ${damping}: stays finite 0 at huge time`);
+  }
+
+  // Superposition of overlapping hits matches independent RK4 integration of y'' + 2 z w y' + w^2 y = sum(g_k * delta(t - t_k)).
+  const hits = [{ t: 0.2, normalImpulse: 150 }, { t: 0.38, normalImpulse: 300 }, { t: 0.55, normalImpulse: 90 }];
+  const stiffness = 196, damping = 0.4, scale = 150;
+  const track = recoil(hits, { stiffness, damping, scale });
+  const w = Math.sqrt(stiffness), d = w * Math.sqrt(1 - damping * damping);
+  const dtPeak = Math.atan2(d, damping * w) / d;
+  const unitPeak = Math.exp(-damping * w * dtPeak) * Math.sin(d * dtPeak) / d;
+  const rk4Impulses = (T) => {
+    const h = 5e-5, n = Math.round(T / h), c = 2 * damping * w;
+    let y = 0, v = 0, k = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i * h;
+      while (k < hits.length && hits[k].t <= t + 1e-12) {
+        v += (hits[k].normalImpulse / scale) / unitPeak;
+        k++;
+      }
+      const k1y = v, k1v = -stiffness * y - c * v;
+      const k2y = v + 0.5 * h * k1v, k2v = -stiffness * (y + 0.5 * h * k1y) - c * k2y;
+      const k3y = v + 0.5 * h * k2v, k3v = -stiffness * (y + 0.5 * h * k2y) - c * k3y;
+      const k4y = v + h * k3v, k4v = -stiffness * (y + h * k3y) - c * k4y;
+      y += (h / 6) * (k1y + 2 * k2y + 2 * k3y + k4y);
+      v += (h / 6) * (k1v + 2 * k2v + 2 * k3v + k4v);
+    }
+    return y;
+  };
+  for (const t of [0.25, 0.42, 0.61, 0.85]) {
+    const got = track(t), want = rk4Impulses(t);
+    assert.ok(Math.abs(got - want) < 5e-4, `at ${t} s: recoil ${got} differs from RK4 ${want}`);
+  }
+
+  assert.throws(() => recoil('bad', { stiffness: 100, damping: 1 }), /recoil: events must be a list/);
+  assert.throws(() => recoil([{ t: 1 }, { t: 0.5 }], { stiffness: 100, damping: 1 }), /recoil: event 1 at 0\.5 comes before event 0 at 1/);
+  assert.throws(() => recoil([{ t: 0 }], { stiffness: 100, damping: 1, scale: 0 }), /recoil: scale must be a positive, finite number/);
+  assert.throws(() => track(Number.NaN), /recoil: the moment must be a finite number/);
 });

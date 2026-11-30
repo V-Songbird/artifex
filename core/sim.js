@@ -38,6 +38,165 @@ function need(name, v, ok, what) {
 
 const finite = (v) => Number.isFinite(v);
 
+function readEventOpts(raw) {
+  if (raw === undefined) return { impulse: 0, slip: undefined, hysteresis: 0.5, cooldown: 0 };
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new RangeError('simulate: events must be an object of its keys');
+  }
+  const { impulse = 0, slip, hysteresis = 0.5, cooldown = 0 } = raw;
+  need('events impulse', impulse, (v) => finite(v) && v >= 0, '0 or more');
+  if (slip !== undefined) need('events slip', slip, (v) => finite(v) && v >= 0, '0 or more');
+  need('events hysteresis', hysteresis, (v) => finite(v) && v > 0 && v < 1, 'above 0 and below 1');
+  need('events cooldown', cooldown, (v) => finite(v) && v >= 0, 'seconds, 0 or more');
+  return { impulse, slip, hysteresis, cooldown };
+}
+
+function idOrder(id) {
+  const sep = id.indexOf(':');
+  const tag = id.slice(0, sep);
+  const idx = Number(id.slice(sep + 1));
+  return [tag === 'particle' ? 0 : tag === 'body' ? 1 : 2, idx];
+}
+
+function comparePair(x, y) {
+  const [ta, ia] = idOrder(x.a), [tb, ib] = idOrder(y.a);
+  if (ta !== tb) return ta - tb;
+  if (ia !== ib) return ia - ib;
+  const [tc, ic] = idOrder(x.b), [td, id] = idOrder(y.b);
+  return tc !== td ? tc - td : ic - id;
+}
+
+/**
+ * Schmitt-trigger hysteresis filter for post-solve contact impulses and
+ * tangential slip speeds: suppresses resting support chatter and multi-substep
+ * bounce double-firing while tracking multi-frame sliding contacts.
+ */
+function makeEventTracker({ hz, S, gravity, quiet, opts }) {
+  const h = 1 / (hz * S);
+  const gravMag = Math.hypot(gravity[0], gravity[1]);
+  const vHi = Math.max(quiet, REST * gravMag * h, 1e-3);
+  const vLo = opts.hysteresis * vHi;
+  const slipHi = opts.slip !== undefined ? Math.max(1e-6, opts.slip) : Math.max(quiet, REST * gravMag * h, 1);
+  const slipLo = opts.hysteresis * slipHi;
+  const states = new Map();
+  let ordered = [];
+  let dirty = false;
+  const events = [];
+
+  const sorted = () => {
+    if (dirty) {
+      ordered = [...states.values()].sort(comparePair);
+      dirty = false;
+    }
+    return ordered;
+  };
+
+  return {
+    events,
+    sample(stepIdx, a, b, px, py, normalImpulse, slipSpeed, vClose, mEff) {
+      if (!(normalImpulse > 0)) return;
+      const key = `${a}|${b}`;
+      let st = states.get(key);
+      if (!st) {
+        st = {
+          a, b, impactArmed: true, lastImpulse: 0, lastImpactT: -Infinity, impactFrame: -1,
+          slipping: false, touchedStep: -1, stepImpulse: 0, stepClose: 0, stepSlip: 0,
+          stepPx: 0, stepPy: 0, stepWeight: 0, stepMass: mEff,
+          slipSubsteps: 0, frameImpulse: 0, frameSlip: 0, framePx: 0, framePy: 0,
+        };
+        states.set(key, st);
+        dirty = true;
+      }
+      if (st.touchedStep !== stepIdx) {
+        st.touchedStep = stepIdx;
+        st.stepImpulse = 0;
+        st.stepClose = 0;
+        st.stepSlip = 0;
+        st.stepPx = 0;
+        st.stepPy = 0;
+        st.stepWeight = 0;
+        st.stepMass = mEff;
+      }
+      st.stepImpulse += normalImpulse;
+      st.stepClose = Math.max(st.stepClose, vClose);
+      st.stepSlip = Math.max(st.stepSlip, slipSpeed);
+      st.stepPx += px * normalImpulse;
+      st.stepPy += py * normalImpulse;
+      st.stepWeight += normalImpulse;
+    },
+    endStep(stepIdx, frame, sec) {
+      if (states.size === 0) return;
+      for (const st of sorted()) {
+        if (st.touchedStep !== stepIdx) {
+          st.impactArmed = true;
+          st.lastImpulse = 0;
+          st.slipping = false;
+          continue;
+        }
+        const px = st.stepPx / st.stepWeight;
+        const py = st.stepPy / st.stepWeight;
+        const restImpulse = st.stepMass * gravMag * h;
+        if (st.impactArmed) {
+          if (st.stepClose >= vHi && st.stepImpulse >= opts.impulse
+              && st.stepImpulse > 1.5 * restImpulse && sec - st.lastImpactT >= opts.cooldown) {
+            events.push(Object.freeze({
+              t: sec, frame, a: st.a, b: st.b, point: Object.freeze([px, py]),
+              normalImpulse: st.stepImpulse, slipSpeed: st.stepSlip, kind: 'impact',
+            }));
+            st.impactArmed = false;
+            st.lastImpulse = st.stepImpulse;
+            st.lastImpactT = sec;
+            st.impactFrame = frame;
+          }
+        } else if (st.stepClose <= vLo && st.stepImpulse <= Math.max(1.25 * restImpulse, opts.hysteresis * st.lastImpulse)) {
+          st.impactArmed = true;
+        }
+        if (!st.slipping && st.stepSlip >= slipHi) st.slipping = true;
+        else if (st.slipping && st.stepSlip <= slipLo) st.slipping = false;
+        if (st.slipping) {
+          st.slipSubsteps++;
+          st.frameImpulse += st.stepImpulse;
+          st.frameSlip = st.stepSlip;
+          st.framePx = px;
+          st.framePy = py;
+        }
+      }
+    },
+    endFrame(frame) {
+      if (states.size === 0) return;
+      for (const st of sorted()) {
+        if (st.slipSubsteps > 0 && st.impactFrame !== frame) {
+          events.push(Object.freeze({
+            t: frame / hz, frame, a: st.a, b: st.b, point: Object.freeze([st.framePx, st.framePy]),
+            normalImpulse: st.frameImpulse, slipSpeed: st.frameSlip, kind: 'slip',
+          }));
+        }
+        st.slipSubsteps = 0;
+        st.frameImpulse = 0;
+        st.frameSlip = 0;
+      }
+    },
+  };
+}
+
+function convexSignedDist(wx, wy, poly, orient) {
+  let minSq = Infinity;
+  let outside = false;
+  const m = poly.length;
+  for (let i = 0; i < m; i++) {
+    const [ax, ay] = poly[i];
+    const [bx, by] = poly[(i + 1) % m];
+    const ex = bx - ax, ey = by - ay;
+    const lenSq = ex * ex + ey * ey;
+    const u = lenSq > 0 ? Math.max(0, Math.min(1, ((wx - ax) * ex + (wy - ay) * ey) / lenSq)) : 0;
+    const dx = wx - (ax + u * ex), dy = wy - (ay + u * ey);
+    const dSq = dx * dx + dy * dy;
+    if (dSq < minSq) minSq = dSq;
+    if (orient * (ex * (wy - ay) - ey * (wx - ax)) < 0) outside = true;
+  }
+  return (outside ? 1 : -1) * Math.sqrt(minSq);
+}
+
 /**
  * The `bodies` of a spec, checked, each with its corners relative to its
  * origin and its area: a box `width` by `height` centred on (x, y), or the
@@ -118,12 +277,16 @@ function readBodies(list, h) {
  * and spin are not scaled. A body far smaller or larger than U, beyond about
  * 50 times, gets planck's tolerances in its own size.
  */
-function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, friction, quiet }) {
+function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, friction, quiet, eventOpts, fluidCoupling }) {
   const nb = list.length;
   const poses = new Float64Array(frames * nb * 3);
   const motions = new Float64Array(frames * nb * 3);
   const log = [];
-  if (nb === 0) return { poses, motions, log };
+  const tracker = makeEventTracker({ hz, S, gravity, quiet, opts: eventOpts });
+  if (nb === 0) {
+    if (fluidCoupling) for (let f = 0; f < frames; f++) fluidCoupling.stepper.step(f, null);
+    return { poses, motions, log, events: tracker.events };
+  }
   const planck = require('./planck.js');
   // planck would slow a body to 2 units a step, twice U; the sweep against
   // the walls catches a faster one, so a body keeps the speed it is given.
@@ -150,6 +313,7 @@ function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, fr
   });
   let f = 0;
   let sec = 0;
+  let curStep = 0;
   // planck reports a touch the last step's solve made as this step opens,
   // before it moves anything, and a touch its sweep finds
   // after this step's solve. The first is stamped with the last step, whose
@@ -171,6 +335,12 @@ function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, fr
   // go rebuilds every contact it has, and those that were resting, or that
   // only gravity's first step closes, begin again below this.
   const landing = Math.max(quiet, REST * Math.hypot(gravity[0], gravity[1]) * h);
+  const preClose = new WeakMap();
+  const recordPreClose = (c, ends, m) => {
+    let best = 0;
+    for (let i = 0; i < m.pointCount; i++) best = Math.max(best, closing(ends, m, m.points[i]));
+    preClose.set(c, best);
+  };
   // An impact at manifold points `at`: logged at their middle when the two
   // close there at `landing` or faster.
   const note = (c, m, at) => {
@@ -195,11 +365,13 @@ function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, fr
   const fast = new WeakMap();
   world.on('begin-contact', (c) => {
     fast.delete(c);
-    const by = endsOf(c).find((e) => e.wall !== undefined);
+    const ends = endsOf(c);
+    const by = ends.find((e) => e.wall !== undefined);
     c.setRestitution(by ? wall[by.wall].e : restitution);
     c.setFriction(by ? wall[by.wall].mu : friction);
     const m = c.getWorldManifold(null);
     if (!m || m.pointCount === 0) return;
+    recordPreClose(c, ends, m);
     note(c, m, Array.from({ length: m.pointCount }, (_, i) => i));
   });
   // A body already touching lands again when a corner or face it pivoted
@@ -210,6 +382,7 @@ function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, fr
     const m = c.getWorldManifold(null);
     if (!m) return;
     const ends = endsOf(c);
+    recordPreClose(c, ends, m);
     const ids = c.getManifold().points;
     const before = fast.get(c);
     const now = new Set();
@@ -222,6 +395,95 @@ function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, fr
     fast.set(c, now);
     if (at.length > 0) note(c, m, at);
   });
+  world.on('post-solve', (c, impulse) => {
+    const m = c.getWorldManifold(null);
+    if (!m || m.pointCount === 0) return;
+    const normals = impulse.normalImpulses;
+    let totalJn = 0, wPx = 0, wPy = 0;
+    for (let i = 0; i < m.pointCount; i++) {
+      const jn = Math.max(0, normals[i] || 0) * U;
+      totalJn += jn;
+      wPx += m.points[i].x * U * jn;
+      wPy += m.points[i].y * U * jn;
+    }
+    if (!(totalJn > 0)) return;
+    const px = wPx / totalJn, py = wPy / totalJn;
+    const ends = endsOf(c);
+    const worldPt = new planck.Vec2(px / U, py / U);
+    const v0 = ends[0].body ? ends[0].body.getLinearVelocityFromWorldPoint(worldPt) : { x: 0, y: 0 };
+    const v1 = ends[1].body ? ends[1].body.getLinearVelocityFromWorldPoint(worldPt) : { x: 0, y: 0 };
+    const rvx = (v1.x - v0.x) * U, rvy = (v1.y - v0.y) * U;
+    const slipSpeed = Math.abs(-rvx * m.normal.y + rvy * m.normal.x);
+    const by = ends.find((e) => e.wall !== undefined);
+    let a, b, mEff;
+    if (by) {
+      const bBody = ends[0].body || ends[1].body;
+      const bi = bBody.getUserData();
+      a = `body:${bi}`;
+      b = `wall:${by.wall}`;
+      mEff = list[bi].mass;
+    } else {
+      const k0 = ends[0].body.getUserData(), k1 = ends[1].body.getUserData();
+      const i0 = Math.min(k0, k1), i1 = Math.max(k0, k1);
+      a = `body:${i0}`;
+      b = `body:${i1}`;
+      const inv0 = solids[i0].isStatic() ? 0 : 1 / list[i0].mass;
+      const inv1 = solids[i1].isStatic() ? 0 : 1 / list[i1].mass;
+      mEff = inv0 + inv1 > 0 ? 1 / (inv0 + inv1) : Math.min(list[i0].mass, list[i1].mass);
+    }
+    tracker.sample(curStep, a, b, px, py, totalJn, slipSpeed, preClose.get(c) || 0, mEff);
+  });
+
+  const orients = list.map((b) => {
+    let signed = 0;
+    for (let i = 0; i < b.corners.length; i++) {
+      const [ax, ay] = b.corners[i], [bx, by] = b.corners[(i + 1) % b.corners.length];
+      signed += ax * by - bx * ay;
+    }
+    return signed >= 0 ? 1 : -1;
+  });
+  const stampBodies = fluidCoupling && fluidCoupling.displace > 0 ? (fu, fv) => {
+    const { cols, rows, bounds: [x0, y0, x1, y1], displace } = fluidCoupling;
+    const bw = x1 - x0, bh = y1 - y0, cellW = bw / cols, cellH = bh / rows;
+    const feather = Math.max(cellW, cellH);
+    const nx = cols + 1, ny = rows + 1;
+    for (let j = 0; j < nb; j++) {
+      const it = solids[j];
+      const pos = it.getPosition(), bx = pos.x * U, by = pos.y * U, ang = it.getAngle();
+      const vel = it.getLinearVelocityFromWorldPoint(pos), bvx = vel.x * U, bvy = vel.y * U;
+      const bspin = it.getAngularVelocity();
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      const worldPoly = list[j].corners.map(([lx, ly]) => {
+        const wx = bx + lx * ca - ly * sa, wy = by + lx * sa + ly * ca;
+        if (wx < minX) minX = wx;
+        if (wx > maxX) maxX = wx;
+        if (wy < minY) minY = wy;
+        if (wy > maxY) maxY = wy;
+        return [wx, wy];
+      });
+      const i0 = Math.max(1, Math.floor(((minX - feather - x0) / bw) * cols));
+      const i1 = Math.min(cols - 1, Math.ceil(((maxX + feather - x0) / bw) * cols));
+      const j0 = Math.max(1, Math.floor(((minY - feather - y0) / bh) * rows));
+      const j1 = Math.min(rows - 1, Math.ceil(((maxY + feather - y0) / bh) * rows));
+      for (let gj = j0; gj <= j1; gj++) {
+        const wy = y0 + (gj / rows) * bh;
+        for (let gi = i0; gi <= i1; gi++) {
+          const wx = x0 + (gi / cols) * bw;
+          const sd = convexSignedDist(wx, wy, worldPoly, orients[j]);
+          if (sd >= feather) continue;
+          const w = sd <= 0 ? 1 : 1 - sd / feather;
+          const uBody = (bvx - bspin * (wy - by)) / cellW;
+          const vBody = (bvy + bspin * (wx - bx)) / cellH;
+          const p = gi + nx * gj;
+          const blend = displace * w;
+          fu[p] += blend * (uBody - fu[p]);
+          fv[p] += blend * (vBody - fv[p]);
+        }
+      }
+    }
+  } : null;
+
   const snap = (frame) => solids.forEach((it, k) => {
     const p = it.getPosition();
     const v = it.getLinearVelocityFromWorldPoint(p);
@@ -230,11 +492,45 @@ function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, fr
     motions[o] = v.x * U; motions[o + 1] = v.y * U; motions[o + 2] = it.getAngularVelocity();
   });
   snap(0);
+  if (fluidCoupling) fluidCoupling.stepper.step(0, stampBodies);
   for (f = 1; f < frames; f++) {
+    const fluidVel = fluidCoupling && fluidCoupling.drag > 0 ? fluidCoupling.stepper.velocity(f - 1) : null;
     for (let k = 0; k < S; k++) {
-      const t = ((f - 1) * S + k) * h;
-      sec = ((f - 1) * S + k + 1) * h;
+      curStep = (f - 1) * S + k;
+      const t = curStep * h;
+      sec = (curStep + 1) * h;
       solids.forEach((it, j) => { if (it.isStatic() && t >= list[j].hold) it.setDynamic(); });
+      if (fluidVel) {
+        const { cols, rows, bounds: [x0, y0, x1, y1], drag: fDrag } = fluidCoupling;
+        const bw = x1 - x0, bh = y1 - y0, cellW = bw / cols, cellH = bh / rows;
+        const nx = cols + 1, alpha = 1 - Math.exp(-fDrag * h);
+        const [fu, fv] = fluidVel;
+        const interp = (arr, gx, gy) => {
+          const i0 = Math.min(cols - 1, Math.floor(gx)), j0 = Math.min(rows - 1, Math.floor(gy));
+          const fx = gx - i0, fy = gy - j0, q = i0 + nx * j0;
+          return (1 - fx) * ((1 - fy) * arr[q] + fy * arr[q + nx]) + fx * ((1 - fy) * arr[q + 1] + fy * arr[q + nx + 1]);
+        };
+        for (let j = 0; j < nb; j++) {
+          const it = solids[j];
+          if (!it.isDynamic()) continue;
+          const pos = it.getPosition(), bx = pos.x * U, by = pos.y * U, ang = it.getAngle();
+          const ca = Math.cos(ang), sa = Math.sin(ang);
+          const corners = list[j].corners, wc = 0.5 / corners.length;
+          for (let q = -1; q < corners.length; q++) {
+            const lx = q < 0 ? 0 : corners[q][0], ly = q < 0 ? 0 : corners[q][1];
+            const wq = q < 0 ? 0.5 : wc;
+            const wx = bx + lx * ca - ly * sa, wy = by + lx * sa + ly * ca;
+            if (wx < x0 || wx > x1 || wy < y0 || wy > y1) continue;
+            const gx = ((wx - x0) / bw) * cols, gy = ((wy - y0) / bh) * rows;
+            const uf = interp(fu, gx, gy) * cellW, vf = interp(fv, gx, gy) * cellH;
+            const wPt = vec(wx, wy);
+            const vb = it.getLinearVelocityFromWorldPoint(wPt);
+            const jx = list[j].mass * wq * alpha * (uf - vb.x * U);
+            const jy = list[j].mass * wq * alpha * (vf - vb.y * U);
+            it.applyLinearImpulse(new planck.Vec2(jx / U, jy / U), wPt, true);
+          }
+        }
+      }
       // A bullet's step is swept against the other bodies too, not only the
       // walls. Only a body that a step carries further than planck's linear
       // tolerance is one: sweeping a resting stack's bodies tips it over.
@@ -246,6 +542,7 @@ function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, fr
       was = [k === 0 ? f - 1 : f, t];
       opening = true;
       world.step(h, 8, 3);
+      tracker.endStep(curStep, f, sec);
       if (keep === 1) continue;
       for (const it of solids) {
         if (!it.isDynamic()) continue;
@@ -254,9 +551,11 @@ function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, fr
         it.setAngularVelocity(it.getAngularVelocity() * keep);
       }
     }
+    tracker.endFrame(f);
     snap(f);
+    if (fluidCoupling) fluidCoupling.stepper.step(f, stampBodies);
   }
-  return { poses, motions, log };
+  return { poses, motions, log, events: tracker.events };
 }
 
 /** The particles' log and the bodies', each in its order, merged by time: particles first within a step. */
@@ -420,6 +719,33 @@ function simulate(spec, { everyPair = false } = {}) {
   if (!Array.isArray(particles) || (particles.length === 0 && rigid.length === 0)) throw new RangeError('simulate: particles must be a non-empty list');
   if (!Array.isArray(links)) throw new RangeError('simulate: links must be a list of [a, b, length, stiffness]');
   if (!Array.isArray(walls)) throw new RangeError('simulate: walls must be a list of { from, to }');
+  const eventOpts = readEventOpts(spec.events);
+  let fluidCoupling = null;
+  if (spec.fluid !== undefined) {
+    if (spec.fluid === null || typeof spec.fluid !== 'object' || Array.isArray(spec.fluid)) {
+      throw new RangeError('simulate: fluid must be an object of its keys');
+    }
+    const {
+      bounds = [0, 0, 1, 1], drag: fDrag = 1.5, displace = 1,
+      frames: fFrames = frames, hz: fHz = hz, ...fluidRest
+    } = spec.fluid;
+    if (!Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(finite)
+        || !(bounds[2] > bounds[0]) || !(bounds[3] > bounds[1])
+        || !finite(bounds[2] - bounds[0]) || !finite(bounds[3] - bounds[1])) {
+      throw new RangeError('simulate: fluid bounds must be finite [x0, y0, x1, y1] with positive extents');
+    }
+    need('fluid drag', fDrag, (v) => finite(v) && v >= 0, '0 or more');
+    need('fluid displace', displace, (v) => finite(v) && v >= 0 && v <= 1, 'from 0 to 1');
+    if (fFrames !== frames || fHz !== hz) {
+      throw new RangeError('simulate: fluid frames and hz must match simulate');
+    }
+    const stepper = createFluidStepper({ ...fluidRest, frames, hz }, 'simulate: fluid');
+    fluidCoupling = {
+      stepper, cols: stepper.cols, rows: stepper.rows,
+      bounds: Object.freeze([...bounds]), drag: fDrag, displace,
+    };
+  }
+  const partTracker = makeEventTracker({ hz, S: substeps, gravity, quiet, opts: eventOpts });
 
   const n = particles.length;
   const x = new Float64Array(n);
@@ -1272,12 +1598,46 @@ function simulate(spec, { everyPair = false } = {}) {
           vy[i] = py[i] + (vy[i] - py[i]) * s;
         }
       }
+      for (const c of touch.values()) {
+        const wi = w[c.i];
+        const wj = c.kind === 0 ? 0 : w[c.j];
+        if (wi + wj === 0) continue;
+        const mEff = 1 / (wi + wj);
+        const rvx = vx[c.i] - (c.kind === 0 ? c.wx : vx[c.j]);
+        const rvy = vy[c.i] - (c.kind === 0 ? c.wy : vy[c.j]);
+        const came = (ux[c.i] - (c.kind === 0 ? c.wx : ux[c.j])) * c.nx + (uy[c.i] - (c.kind === 0 ? c.wy : uy[c.j])) * c.ny;
+        const vn = rvx * c.nx + rvy * c.ny;
+        const pull = wj === 0 ? Math.max(0, -(gx * c.nx + gy * c.ny) * h) : 0;
+        const dvNormal = Math.max(0, vn - came + pull);
+        if (dvNormal <= 0) continue;
+        const slipSpeed = Math.abs(-rvx * c.ny + rvy * c.nx);
+        const cxPt = x[c.i] - c.nx * rad[c.i];
+        const cyPt = y[c.i] - c.ny * rad[c.i];
+        const aId = `particle:${c.i}`;
+        const bId = c.kind === 0 ? `wall:${c.j}` : `particle:${c.j}`;
+        partTracker.sample(stamp, aId, bId, cxPt, cyPt, mEff * dvNormal, slipSpeed, Math.max(0, -came), mEff);
+      }
+      partTracker.endStep(stamp, f, sec);
     }
+    partTracker.endFrame(f);
     snap(f);
   }
 
   const nb = shapes.length;
-  const { poses, motions, log } = solveBodies(shapes, { frames, hz, S, gravity, keep, wall, restitution, friction, quiet });
+  const { poses, motions, log, events: bodyEvents } = solveBodies(shapes, {
+    frames, hz, S, gravity, keep, wall, restitution, friction, quiet, eventOpts, fluidCoupling,
+  });
+  const mergeEvents = (pe, be) => {
+    if (be.length === 0) return pe;
+    if (pe.length === 0) return be;
+    const out = [];
+    let p = 0;
+    for (const e of be) {
+      while (p < pe.length && pe[p].t <= e.t) out.push(pe[p++]);
+      out.push(e);
+    }
+    return out.concat(pe.slice(p));
+  };
   const readBody = (arr, what) => (frame, k) => {
     if (!Number.isInteger(frame) || frame < 0 || frame >= frames) throw new RangeError(`simulate: ${what} needs a whole frame from 0 to ${frames - 1}, got ${frame}`);
     if (!Number.isInteger(k) || k < 0 || k >= nb) throw new RangeError(`simulate: ${what} needs a body index from 0 to ${nb - 1}, got ${k}`);
@@ -1291,45 +1651,20 @@ function simulate(spec, { everyPair = false } = {}) {
     return [arr[o], arr[o + 1]];
   };
   return Object.freeze({
-    frames, hz, count: n, xy, vxy, contacts: Object.freeze(merge(contacts, log)), wallGrid: walled && !everyPair,
+    frames, hz, count: n, xy, vxy,
+    contacts: Object.freeze(merge(contacts, log)),
+    events: Object.freeze(mergeEvents(partTracker.events, bodyEvents)),
+    wallGrid: walled && !everyPair,
     broken: Object.freeze(broken.map((b) => Object.freeze(b))),
     at: read(xy, 'at'), velocity: read(vxy, 'velocity'),
     bodies: nb, poses, motions, pose: readBody(poses, 'pose'), motion: readBody(motions, 'motion'),
+    ...(fluidCoupling && { fluid: Object.freeze({ ...fluidCoupling.stepper.result(), bounds: fluidCoupling.bounds }) }),
   });
 }
 
-/**
- * A medium that flows on a coarse grid, solved once for the whole film: smoke,
- * mist, dye in water, a current that carries things, for any subject. Returns
- * one snapshot per frame, so `draw` is a lookup and a scrub lands where
- * playback does.
- *
- * The grid is `cols` by `rows` cells, sampled at its (cols + 1) * (rows + 1)
- * corners in row order, as `sampleGrid` and `isolines` in core/field.js take
- * them; the outer ring of corners is the wall. Each frame of `frames` at `hz`
- * the `sources` add to it, the velocity spreads by `viscosity`, is made free of
- * sinks and springs, carries itself and is freed again, and the density spreads
- * by `diffusion`, is carried and fades by `fade` (the share it loses a second,
- * as e^-fade). Every step traces back along the flow and reads what was there,
- * so no speed or step makes it blow up. `buoyancy` lifts dense cells, towards
- * -y, by that many cells per second squared per unit of density.
- *
- * A source is `{ at, radius, density, push, from, to }`: `at` is [x, y] from 0
- * to 1 across the grid, `radius` its reach in cells (default 1.5), `density`
- * what it adds a second at its centre, `push` the [x, y] it adds to the
- * velocity a second, in cells per second, and `from` and `to` the seconds it
- * is on (default always). `sources` may instead be a function of the second
- * and the frame that returns such a list, for a source that moves. Speeds are
- * in cells per second, `viscosity` and `diffusion` in cells squared per second.
- *
- * The result holds `cols`, `rows`, `frames`, `density(frame)`, a Float32Array
- * of the corner samples, `velocity(frame)`, its [u, v] arrays, and
- * `sample(frame, x, y)`, the density at [x, y] from 0 to 1, read between
- * corners. Nothing is random: one spec gives one run.
- */
-function fluid(spec) {
-  const who = (name, v, ok, what) => { if (!(typeof v === 'number' && !Number.isNaN(v) && ok(v))) throw new RangeError(`fluid: ${name} must be ${what}, got ${String(v)}`); };
-  if (spec === null || typeof spec !== 'object') throw new RangeError(`fluid: the spec must be an object of its keys, got ${String(spec)}`);
+function createFluidStepper(spec, prefix = 'fluid') {
+  const who = (name, v, ok, what) => { if (!(typeof v === 'number' && !Number.isNaN(v) && ok(v))) throw new RangeError(`${prefix}: ${name} must be ${what}, got ${String(v)}`); };
+  if (spec === null || typeof spec !== 'object') throw new RangeError(`${prefix}: the spec must be an object of its keys, got ${String(spec)}`);
   const { cols, rows, frames, hz, viscosity = 0, diffusion = 0, fade = 0, buoyancy = 0, iterations = 20, sources = [] } = spec;
   who('cols', cols, (v) => Number.isInteger(v) && v >= 4 && v <= 512, 'a whole number from 4 to 512');
   who('rows', rows, (v) => Number.isInteger(v) && v >= 4 && v <= 512, 'a whole number from 4 to 512');
@@ -1340,9 +1675,9 @@ function fluid(spec) {
   who('fade', fade, (v) => v >= 0 && finite(v), '0 or more');
   who('buoyancy', buoyancy, finite, 'a finite number');
   who('iterations', iterations, (v) => Number.isInteger(v) && v >= 1 && v <= 200, 'a whole number from 1 to 200');
-  if (typeof sources !== 'function' && !Array.isArray(sources)) throw new RangeError('fluid: sources must be a list of sources, or a function of the second and the frame that returns one');
+  if (typeof sources !== 'function' && !Array.isArray(sources)) throw new RangeError(`${prefix}: sources must be a list of sources, or a function of the second and the frame that returns one`);
   const nx = cols + 1, ny = rows + 1, n = nx * ny, dt = 1 / hz;
-  if (frames * n > 2 ** 26) throw new RangeError(`fluid: ${frames} frames of ${nx} by ${ny} samples are more than the ${2 ** 26} a run keeps; use a coarser grid`);
+  if (frames * n > 2 ** 26) throw new RangeError(`${prefix}: ${frames} frames of ${nx} by ${ny} samples are more than the ${2 ** 26} a run keeps; use a coarser grid`);
   let u = new Float64Array(n), v = new Float64Array(n), d = new Float64Array(n);
   let u0 = new Float64Array(n), v0 = new Float64Array(n), d0 = new Float64Array(n);
   // What the wall does to a value beside it: a velocity into the wall turns back, anything else is copied.
@@ -1380,11 +1715,11 @@ function fluid(spec) {
   };
   const emit = (t, f) => {
     const list = typeof sources === 'function' ? sources(t, f) : sources;
-    if (!Array.isArray(list)) throw new RangeError(`fluid: sources at ${t} s must return a list, got ${String(list)}`);
+    if (!Array.isArray(list)) throw new RangeError(`${prefix}: sources at ${t} s must return a list, got ${String(list)}`);
     list.forEach((s, k) => {
-      if (s === null || typeof s !== 'object') throw new RangeError(`fluid: source ${k} must be an object of its keys, got ${String(s)}`);
+      if (s === null || typeof s !== 'object') throw new RangeError(`${prefix}: source ${k} must be an object of its keys, got ${String(s)}`);
       const { at, radius = 1.5, density = 0, push = [0, 0], from = 0, to = Infinity } = s;
-      if (!(Array.isArray(at) && at.length === 2 && at.every(finite)) || !(Array.isArray(push) && push.length === 2 && push.every(finite))) throw new RangeError(`fluid: source ${k} needs at and push as finite [x, y] pairs`);
+      if (!(Array.isArray(at) && at.length === 2 && at.every(finite)) || !(Array.isArray(push) && push.length === 2 && push.every(finite))) throw new RangeError(`${prefix}: source ${k} needs at and push as finite [x, y] pairs`);
       who(`source ${k} radius`, radius, (r) => r > 0 && finite(r), 'cells above 0');
       who(`source ${k} density`, density, (r) => r >= 0 && finite(r), '0 or more');
       if (t < from || t >= to) return;
@@ -1397,15 +1732,17 @@ function fluid(spec) {
   };
   const kept = [];
   const dim = Math.exp(-fade * dt);
-  for (let f = 0; f < frames; f++) {
+  const step = (f, couple) => {
     emit(f * dt, f);
     if (buoyancy !== 0) for (let k = 0; k < n; k++) v[k] -= buoyancy * d[k] * dt;
     [u, u0] = [u0, u]; [v, v0] = [v0, v];
     spread(1, u, u0, viscosity); spread(2, v, v0, viscosity);
+    if (couple) { couple(u, v); wall(1, u); wall(2, v); }
     free();
     // Both parts are carried by the velocity as it was, read from the copies.
     u0.set(u); v0.set(v);
     carry(1, u, u0, u0, v0); carry(2, v, v0, u0, v0);
+    if (couple) { couple(u, v); wall(1, u); wall(2, v); }
     free();
     [d, d0] = [d0, d];
     spread(0, d, d0, diffusion);
@@ -1413,19 +1750,183 @@ function fluid(spec) {
     carry(0, d, d0, u, v);
     if (dim !== 1) for (let k = 0; k < n; k++) d[k] *= dim;
     kept.push([Float32Array.from(d), Float32Array.from(u), Float32Array.from(v)]);
-  }
+  };
   const frame = (f) => { who('frame', f, (k) => Number.isInteger(k) && k >= 0 && k < frames, `a whole number from 0 to ${frames - 1}`); return kept[f]; };
   return {
-    cols, rows, frames,
-    density: (f) => frame(f)[0],
+    cols, rows, frames, step,
     velocity: (f) => [frame(f)[1], frame(f)[2]],
-    sample: (f, x, y) => {
-      const a = frame(f)[0];
-      const sx = Math.min(cols, Math.max(0, x * cols)), sy = Math.min(rows, Math.max(0, y * rows));
-      const i0 = Math.min(cols - 1, Math.floor(sx)), j0 = Math.min(rows - 1, Math.floor(sy)), fx = sx - i0, fy = sy - j0, q = i0 + nx * j0;
-      return (1 - fx) * ((1 - fy) * a[q] + fy * a[q + nx]) + fx * ((1 - fy) * a[q + 1] + fy * a[q + nx + 1]);
-    },
+    result: () => ({
+      cols, rows, frames,
+      density: (f) => frame(f)[0],
+      velocity: (f) => [frame(f)[1], frame(f)[2]],
+      sample: (f, x, y) => {
+        const a = frame(f)[0];
+        const sx = Math.min(cols, Math.max(0, x * cols)), sy = Math.min(rows, Math.max(0, y * rows));
+        const i0 = Math.min(cols - 1, Math.floor(sx)), j0 = Math.min(rows - 1, Math.floor(sy)), fx = sx - i0, fy = sy - j0, q = i0 + nx * j0;
+        return (1 - fx) * ((1 - fy) * a[q] + fy * a[q + nx]) + fx * ((1 - fy) * a[q + 1] + fy * a[q + nx + 1]);
+      },
+    }),
   };
 }
 
-module.exports = { simulate, chain, ring, grid, fluid };
+function fluid(spec) {
+  const stepper = createFluidStepper(spec, 'fluid');
+  for (let f = 0; f < stepper.frames; f++) stepper.step(f, null);
+  return stepper.result();
+}
+
+/**
+ * Map causal `simulate().events` (`{ t, frame, a, b, point, normalImpulse,
+ * slipSpeed, kind }`) into `core/sound.js` `impact` and continuous `friction`
+ * cues (compatible with `foley()` and `play.js` `cueNode`), `duck` events, and
+ * `core/time.js` `recoil` spring tracks per entity or contact pair.
+ */
+function contactCues(events, opts = {}) {
+  const check = (name, v, ok, what) => {
+    if (!(typeof v === 'number' && !Number.isNaN(v) && ok(v))) throw new RangeError(`contactCues: ${name} must be ${what}, got ${String(v)}`);
+  };
+  if (!Array.isArray(events)) throw new RangeError('contactCues: events must be a list of simulation events');
+  if (opts === null || typeof opts !== 'object' || Array.isArray(opts)) throw new RangeError('contactCues: opts must be an object of its keys');
+  const {
+    hz = 24, frameSync = false, width, bounds, panRange = 0.8,
+    impulseScale = 200, slipScale = 200, pressureScale: rawPressScale,
+    impact: impactOpt = { pitch: 220, material: 'wood', hardness: 0.6 },
+    friction: frictionOpt = { stiffness: 220, rough: 0.25 },
+    spring: springOpt = { stiffness: 220, damping: 0.35 },
+    wet = 0, name = 'contact',
+  } = opts;
+  check('hz', hz, (v) => finite(v) && v > 0, 'frames a second above 0');
+  if (width !== undefined) check('width', width, (v) => finite(v) && v > 0, 'a finite width above 0');
+  if (bounds !== undefined) {
+    const valid = Array.isArray(bounds) && (bounds.length === 2 || bounds.length === 4) && bounds.every(finite)
+      && bounds[bounds.length === 2 ? 1 : 2] > bounds[0];
+    if (!valid) throw new RangeError('contactCues: bounds must be [x0, x1] or [x0, y0, x1, y1] with x1 > x0');
+  }
+  check('panRange', panRange, (v) => finite(v) && v >= 0 && v <= 1, 'from 0 to 1');
+  check('impulseScale', impulseScale, (v) => finite(v) && v > 0, 'above 0');
+  check('slipScale', slipScale, (v) => finite(v) && v > 0, 'above 0');
+  const pressureScale = rawPressScale ?? Math.max(1e-6, impulseScale / hz);
+  check('pressureScale', pressureScale, (v) => finite(v) && v > 0, 'above 0');
+  check('wet', wet, (v) => finite(v) && v >= 0 && v <= 1, 'from 0 to 1');
+  if (typeof name !== 'string' || name.length === 0) throw new RangeError('contactCues: name must be a non-empty string');
+
+  const { recoil } = require('./time.js');
+  const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+  const panOf = (pt) => {
+    if (!Array.isArray(pt) || !finite(pt[0])) return 0;
+    if (bounds !== undefined) {
+      const x0 = bounds[0], x1 = bounds[bounds.length === 2 ? 1 : 2];
+      return clamp((((pt[0] - x0) / (x1 - x0)) * 2 - 1) * panRange, -1, 1);
+    }
+    if (width !== undefined) return clamp(((pt[0] / width) * 2 - 1) * panRange, -1, 1);
+    return 0;
+  };
+  const timeOf = (e) => (frameSync ? e.frame / hz : e.t);
+
+  const cues = [];
+  const hitsByKey = new Map([['all', []]]);
+  const addHit = (key, hit) => {
+    let arr = hitsByKey.get(key);
+    if (!arr) { arr = []; hitsByKey.set(key, arr); }
+    arr.push(hit);
+  };
+
+  const slipRuns = new Map();
+  let hitCount = 0;
+  let slipCount = 0;
+  const flushSlip = (pairKey, spanEvents) => {
+    slipRuns.delete(pairKey);
+    if (!frictionOpt || !spanEvents.some((ev) => ev.kind === 'slip')) return;
+    const baseSpec = typeof frictionOpt === 'function' ? frictionOpt(spanEvents, slipCount) : frictionOpt;
+    if (!baseSpec) return;
+    const t0 = timeOf(spanEvents[0]);
+    const dtFrame = 1 / hz;
+    const speedPts = [];
+    const pressPts = [];
+    const panPts = [];
+    let lastRel = -1;
+    for (const ev of spanEvents) {
+      let rel = Math.max(0, timeOf(ev) - t0);
+      if (rel <= lastRel) rel = lastRel + 1e-4;
+      lastRel = rel;
+      speedPts.push([rel, clamp(ev.slipSpeed / slipScale, 0, 1)]);
+      const pScale = ev.kind === 'impact' ? impulseScale : pressureScale;
+      pressPts.push([rel, clamp(ev.normalImpulse / pScale, 0.05, 1)]);
+      panPts.push([rel, panOf(ev.point)]);
+    }
+    const length = Math.max(0.08, lastRel + dtFrame);
+    speedPts.push([length, 0]);
+    pressPts.push([length, 0]);
+    const minPan = Math.min(...panPts.map((p) => p[1])), maxPan = Math.max(...panPts.map((p) => p[1]));
+    const pan = maxPan - minPan > 1e-3 ? [[0, panPts[0][1]], ...panPts.slice(1)] : panPts[0][1];
+    const idx = slipCount++;
+    const [a, b] = pairKey.split('|');
+    cues.push(Object.freeze({
+      kind: 'friction', name: `${name}-slip-${idx}`, at: t0, frame: spanEvents[0].frame, tick: spanEvents[0].frame,
+      a, b, point: spanEvents[0].point, pan, wet,
+      friction: Object.freeze({ ...baseSpec, length, speed: speedPts, pressure: pressPts }),
+    }));
+  };
+
+  for (const e of events) {
+    if (!e || typeof e !== 'object' || !finite(e.t) || !Number.isInteger(e.frame) || e.frame < 0) {
+      throw new RangeError('contactCues: each event needs finite t and whole non-negative frame');
+    }
+    const pairKey = `${e.a}|${e.b}`;
+    const at = timeOf(e);
+    if (e.kind === 'impact' || e.kind === undefined) {
+      const hit = { t: at, normalImpulse: e.normalImpulse };
+      addHit('all', hit);
+      addHit(e.a, hit);
+      addHit(e.b, hit);
+      addHit(pairKey, hit);
+      if (impactOpt) {
+        const baseSpec = typeof impactOpt === 'function' ? impactOpt(e, hitCount) : impactOpt;
+        if (baseSpec) {
+          const velocity = clamp((baseSpec.velocity ?? 1) * clamp(e.normalImpulse / impulseScale, 0.05, 1), 0.05, 1);
+          const idx = hitCount++;
+          cues.push(Object.freeze({
+            kind: 'impact', name: `${name}-hit-${idx}`, at, frame: e.frame, tick: e.frame,
+            a: e.a, b: e.b, point: e.point, pan: panOf(e.point), wet,
+            impact: Object.freeze({ ...baseSpec, velocity }),
+          }));
+        }
+      }
+      if (e.slipSpeed > 0) {
+        const cur = slipRuns.get(pairKey);
+        if (cur && e.frame <= cur[cur.length - 1].frame + 2) cur.push(e);
+        else {
+          if (cur) flushSlip(pairKey, cur);
+          slipRuns.set(pairKey, [e]);
+        }
+      }
+    } else if (e.kind === 'slip') {
+      const cur = slipRuns.get(pairKey);
+      if (cur && e.frame <= cur[cur.length - 1].frame + 2) cur.push(e);
+      else {
+        if (cur) flushSlip(pairKey, cur);
+        slipRuns.set(pairKey, [e]);
+      }
+    }
+  }
+  for (const [pairKey, run] of [...slipRuns.entries()]) flushSlip(pairKey, run);
+
+  cues.sort((x, y) => x.at - y.at || (x.kind === y.kind ? 0 : x.kind === 'impact' ? -1 : 1));
+  const springCfg = { ...springOpt, scale: springOpt.scale ?? impulseScale };
+  const idle = recoil([], springCfg);
+  const springs = {};
+  for (const [k, list] of hitsByKey.entries()) springs[k] = recoil(list, springCfg);
+  const duck = cues.map((c) => Object.freeze({
+    at: c.at,
+    length: c.kind === 'impact' ? Math.max(0.06, c.impact.contact ?? 0.1) : c.friction.length,
+    level: c.kind === 'impact' ? (c.impact.level ?? 1) * (c.impact.velocity ?? 1) : (c.friction.level ?? 1),
+  }));
+  return Object.freeze({
+    cues: Object.freeze(cues),
+    springs: Object.freeze(springs),
+    spring: (who = 'all') => (Object.hasOwn(springs, who) ? springs[who] : idle),
+    duck: Object.freeze(duck),
+  });
+}
+
+module.exports = { simulate, chain, ring, grid, fluid, contactCues };

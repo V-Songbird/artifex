@@ -224,19 +224,19 @@ require('artifex/core/image.js')   // sample, tone, toneField, fit, show (read a
   // solved, describe, digest, clusters, MAX_PIXELS
   // (the contract's own; see images in)
 require('artifex/core/time.js')    // span, ease, tween, keys, flow, gait, drawingAt, bars,
-  // shots, shotAt, spring, follow
+  // shots, shotAt, spring, follow, recoil
 require('artifex/core/instruments.js') // recipe, play, INSTRUMENTS (acoustic
   // voices by name, each from its physics)
 require('artifex/core/score.js')   // euclid, tones, shift, lead, barCuts, extendChord, scale, express, phraseGrid
   // (a score by rule)
 require('artifex/core/layer.js')   // layer, sibling, sprite, held,
   // BUDGET, MAX_SCALE, MAX_BAKE (sprite limits),
-  // partFrames, framePoint (a tree of attached parts)
-require('artifex/core/sim.js')     // simulate, chain, ring, grid, fluid
+  // partFrames, framePoint (attached part trees)
+require('artifex/core/sim.js')     // simulate, chain, ring, grid, fluid, contactCues
 require('artifex/core/medium.js')  // medium, pigment (watercolour and body paint sheet:
   // wash, stroke, tilt, dry, paint, knife; raster only)
 require('artifex/core/sound.js')   // sumInto, voice, ambience, room, reverb, pluck, formant,
-  // bowed, reed, modes, impact, shaker, friction, bubble, wind, chip, ducking, duck, hertz, scoreCurves
+  // bowed, reed, modes, impact, shaker, friction, bubble, wind, chip, foley, ducking, duck, hertz, scoreCurves
 require('artifex/core/play.js')    // session, rerun, checkSession, digest, film,
   // cueNode, renderCues, MAX_EVENTS, MAX_TICKS (play sessions)
 require('artifex/core/stroke-font.js') // text, width, display, metrics, glyph, missing,
