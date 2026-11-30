@@ -614,6 +614,13 @@ test('pack refuses by name and writes nothing', async (t) => {
   await refused({ marks: path.join(author, 'absent.js') }, /^Error: pack: cannot load .*absent\.js: /);
   await refused({ marks: path.join(author, 'piece.js') }, /^Error: pack: .*piece\.js exports draw, name, size; a style exports the functions that draw its marks, never a piece$/);
   await refused({ marks: path.join(author, 'none.js') }, /^Error: pack: .*none\.js exports no function$/);
+  // The open library lists no built-in style, so one stands in for the read of builtin.json.
+  const builtin = path.join(styles.STYLES, 'builtin.json');
+  const read = fs.readFileSync;
+  const listed = t.mock.method(fs, 'readFileSync', (file, ...rest) => (file === builtin
+    ? JSON.stringify([{ name: 'pointillism', title: 'Pointillism', summary: 'Dots.', guide: 'pointillism.md', module: 'pointillism.js' }]) : read(file, ...rest)));
+  await refused({}, /^Error: pack: "pointillism" is a built-in style's name; choose another$/);
+  listed.mock.restore();
   assert.deepEqual(fs.readdirSync(dir), [], 'a refused pack writes nothing');
   const existing = makePack(dir);
   await refused({}, /pointillism exists; pass --replace to replace it$/);
