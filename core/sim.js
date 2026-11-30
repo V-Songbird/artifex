@@ -38,12 +38,20 @@ function need(name, v, ok, what) {
 
 const finite = (v) => Number.isFinite(v);
 
+// The speed floors of the event log, in scene sizes a second: a scene drawn at
+// any size logs the same events. The first is the least approach that can be an
+// impact; the second the least slide that is a slip, when `slip` is not given.
+const EVENT_FLOOR = 2.5e-6;
+const SLIP_FLOOR = 2.5e-3;
+
+/** `events`: off when left out or false; true takes every default. */
 function readEventOpts(raw) {
-  if (raw === undefined) return { impulse: 0, slip: undefined, hysteresis: 0.5, cooldown: 0 };
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new RangeError('simulate: events must be an object of its keys');
+  if (raw === undefined || raw === false) return null;
+  const given = raw === true ? {} : raw;
+  if (given === null || typeof given !== 'object' || Array.isArray(given)) {
+    throw new RangeError(`simulate: events must be true or an object of its keys, got ${Array.isArray(given) ? 'a list' : String(given)}`);
   }
-  const { impulse = 0, slip, hysteresis = 0.5, cooldown = 0 } = raw;
+  const { impulse = 0, slip, hysteresis = 0.5, cooldown = 0 } = given;
   need('events impulse', impulse, (v) => finite(v) && v >= 0, '0 or more');
   if (slip !== undefined) need('events slip', slip, (v) => finite(v) && v >= 0, '0 or more');
   need('events hysteresis', hysteresis, (v) => finite(v) && v > 0 && v < 1, 'above 0 and below 1');
@@ -51,61 +59,47 @@ function readEventOpts(raw) {
   return { impulse, slip, hysteresis, cooldown };
 }
 
-function idOrder(id) {
-  const sep = id.indexOf(':');
-  const tag = id.slice(0, sep);
-  const idx = Number(id.slice(sep + 1));
-  return [tag === 'particle' ? 0 : tag === 'body' ? 1 : 2, idx];
-}
-
-function comparePair(x, y) {
-  const [ta, ia] = idOrder(x.a), [tb, ib] = idOrder(y.a);
-  if (ta !== tb) return ta - tb;
-  if (ia !== ib) return ia - ib;
-  const [tc, ic] = idOrder(x.b), [td, id] = idOrder(y.b);
-  return tc !== td ? tc - td : ic - id;
-}
-
 /**
  * Schmitt-trigger hysteresis filter for post-solve contact impulses and
  * tangential slip speeds: suppresses resting support chatter and multi-substep
  * bounce double-firing while tracking multi-frame sliding contacts.
+ *
+ * A pair is a whole-number `key` whose order is the order its events are
+ * listed in within a step; `name(key)` gives its two ids, asked once per pair.
+ * `scale` is the scene's size. Only the pairs sampled this step or the last
+ * are visited, and a pair released and idle is dropped.
  */
-function makeEventTracker({ hz, S, gravity, quiet, opts }) {
+function makeEventTracker({ hz, S, gravity, quiet, scale, name, opts }) {
   const h = 1 / (hz * S);
   const gravMag = Math.hypot(gravity[0], gravity[1]);
-  const vHi = Math.max(quiet, REST * gravMag * h, 1e-3);
+  const vHi = Math.max(quiet, REST * gravMag * h, EVENT_FLOOR * scale);
   const vLo = opts.hysteresis * vHi;
-  const slipHi = opts.slip !== undefined ? Math.max(1e-6, opts.slip) : Math.max(quiet, REST * gravMag * h, 1);
+  const slipHi = opts.slip !== undefined ? Math.max(EVENT_FLOOR * scale, opts.slip) : Math.max(quiet, REST * gravMag * h, SLIP_FLOOR * scale);
   const slipLo = opts.hysteresis * slipHi;
   const states = new Map();
-  let ordered = [];
-  let dirty = false;
+  let touched = [];
+  let last = [];
+  let seen = [];
   const events = [];
-
-  const sorted = () => {
-    if (dirty) {
-      ordered = [...states.values()].sort(comparePair);
-      dirty = false;
-    }
-    return ordered;
+  const byKey = (x, y) => x.key - y.key;
+  const visit = (st, frame) => {
+    if (st.seenFrame !== frame) { st.seenFrame = frame; seen.push(st); }
   };
 
   return {
     events,
-    sample(stepIdx, a, b, px, py, normalImpulse, slipSpeed, vClose, mEff) {
+    sample(stepIdx, frame, key, px, py, normalImpulse, slipSpeed, vClose, mEff) {
       if (!(normalImpulse > 0)) return;
-      const key = `${a}|${b}`;
       let st = states.get(key);
       if (!st) {
+        const [a, b] = name(key);
         st = {
-          a, b, impactArmed: true, lastImpulse: 0, lastImpactT: -Infinity, impactFrame: -1,
-          slipping: false, touchedStep: -1, stepImpulse: 0, stepClose: 0, stepSlip: 0,
+          key, a, b, impactArmed: true, lastImpulse: 0, lastImpactT: -Infinity, impactFrame: -1,
+          slipping: false, touchedStep: -1, seenFrame: -1, stepImpulse: 0, stepClose: 0, stepSlip: 0,
           stepPx: 0, stepPy: 0, stepWeight: 0, stepMass: mEff,
           slipSubsteps: 0, frameImpulse: 0, frameSlip: 0, framePx: 0, framePy: 0,
         };
         states.set(key, st);
-        dirty = true;
       }
       if (st.touchedStep !== stepIdx) {
         st.touchedStep = stepIdx;
@@ -116,6 +110,8 @@ function makeEventTracker({ hz, S, gravity, quiet, opts }) {
         st.stepPy = 0;
         st.stepWeight = 0;
         st.stepMass = mEff;
+        touched.push(st);
+        visit(st, frame);
       }
       st.stepImpulse += normalImpulse;
       st.stepClose = Math.max(st.stepClose, vClose);
@@ -125,27 +121,31 @@ function makeEventTracker({ hz, S, gravity, quiet, opts }) {
       st.stepWeight += normalImpulse;
     },
     endStep(stepIdx, frame, sec) {
-      if (states.size === 0) return;
-      for (const st of sorted()) {
-        if (st.touchedStep !== stepIdx) {
-          st.impactArmed = true;
-          st.lastImpulse = 0;
-          st.slipping = false;
-          continue;
-        }
+      // The last step of a frame ends on the frame's own time, never a rounding
+      // after the slips that frame logs at frame / hz.
+      const t = Math.min(sec, frame / hz);
+      for (const st of last) {
+        if (st.touchedStep === stepIdx) continue;
+        st.impactArmed = true;
+        st.lastImpulse = 0;
+        st.slipping = false;
+        visit(st, frame);
+      }
+      if (touched.length > 1) touched.sort(byKey);
+      for (const st of touched) {
         const px = st.stepPx / st.stepWeight;
         const py = st.stepPy / st.stepWeight;
         const restImpulse = st.stepMass * gravMag * h;
         if (st.impactArmed) {
           if (st.stepClose >= vHi && st.stepImpulse >= opts.impulse
-              && st.stepImpulse > 1.5 * restImpulse && sec - st.lastImpactT >= opts.cooldown) {
+              && st.stepImpulse > 1.5 * restImpulse && t - st.lastImpactT >= opts.cooldown) {
             events.push(Object.freeze({
-              t: sec, frame, a: st.a, b: st.b, point: Object.freeze([px, py]),
+              t, frame, a: st.a, b: st.b, point: Object.freeze([px, py]),
               normalImpulse: st.stepImpulse, slipSpeed: st.stepSlip, kind: 'impact',
             }));
             st.impactArmed = false;
             st.lastImpulse = st.stepImpulse;
-            st.lastImpactT = sec;
+            st.lastImpactT = t;
             st.impactFrame = frame;
           }
         } else if (st.stepClose <= vLo && st.stepImpulse <= Math.max(1.25 * restImpulse, opts.hysteresis * st.lastImpulse)) {
@@ -161,10 +161,18 @@ function makeEventTracker({ hz, S, gravity, quiet, opts }) {
           st.framePy = py;
         }
       }
+      [last, touched] = [touched, last];
+      touched.length = 0;
     },
-    endFrame(frame) {
-      if (states.size === 0) return;
-      for (const st of sorted()) {
+    // `lastStep` is the frame's last step: a pair not sampled on it is released,
+    // and dropped once its cooldown has passed; one still cooling is looked at
+    // again next frame.
+    endFrame(frame, lastStep) {
+      if (seen.length === 0) return;
+      const looked = seen;
+      seen = [];
+      looked.sort(byKey);
+      for (const st of looked) {
         if (st.slipSubsteps > 0 && st.impactFrame !== frame) {
           events.push(Object.freeze({
             t: frame / hz, frame, a: st.a, b: st.b, point: Object.freeze([st.framePx, st.framePy]),
@@ -174,6 +182,9 @@ function makeEventTracker({ hz, S, gravity, quiet, opts }) {
         st.slipSubsteps = 0;
         st.frameImpulse = 0;
         st.frameSlip = 0;
+        if (st.touchedStep === lastStep) continue;
+        if (frame / hz - st.lastImpactT >= opts.cooldown) states.delete(st.key);
+        else visit(st, frame + 1);
       }
     },
   };
@@ -277,15 +288,24 @@ function readBodies(list, h) {
  * and spin are not scaled. A body far smaller or larger than U, beyond about
  * 50 times, gets planck's tolerances in its own size.
  */
-function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, friction, quiet, eventOpts, fluidCoupling }) {
+function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, friction, quiet, eventOpts, eventScale, fluidCoupling }) {
   const nb = list.length;
   const poses = new Float64Array(frames * nb * 3);
   const motions = new Float64Array(frames * nb * 3);
   const log = [];
-  const tracker = makeEventTracker({ hz, S, gravity, quiet, opts: eventOpts });
+  // A pair's key: the lower body's index, then the other body, then the walls.
+  const span = nb + wall.length;
+  const tracker = eventOpts && nb > 0 ? makeEventTracker({
+    hz, S, gravity, quiet, scale: eventScale, opts: eventOpts,
+    name: (key) => {
+      const i = Math.floor(key / span);
+      const r = key - i * span;
+      return [`body:${i}`, r < nb ? `body:${r}` : `wall:${r - nb}`];
+    },
+  }) : null;
   if (nb === 0) {
     if (fluidCoupling) for (let f = 0; f < frames; f++) fluidCoupling.stepper.step(f, null);
-    return { poses, motions, log, events: tracker.events };
+    return { poses, motions, log, events: [] };
   }
   const planck = require('./planck.js');
   // planck would slow a body to 2 units a step, twice U; the sweep against
@@ -371,7 +391,7 @@ function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, fr
     c.setFriction(by ? wall[by.wall].mu : friction);
     const m = c.getWorldManifold(null);
     if (!m || m.pointCount === 0) return;
-    recordPreClose(c, ends, m);
+    if (tracker) recordPreClose(c, ends, m);
     note(c, m, Array.from({ length: m.pointCount }, (_, i) => i));
   });
   // A body already touching lands again when a corner or face it pivoted
@@ -382,7 +402,7 @@ function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, fr
     const m = c.getWorldManifold(null);
     if (!m) return;
     const ends = endsOf(c);
-    recordPreClose(c, ends, m);
+    if (tracker) recordPreClose(c, ends, m);
     const ids = c.getManifold().points;
     const before = fast.get(c);
     const now = new Set();
@@ -395,7 +415,7 @@ function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, fr
     fast.set(c, now);
     if (at.length > 0) note(c, m, at);
   });
-  world.on('post-solve', (c, impulse) => {
+  if (tracker) world.on('post-solve', (c, impulse) => {
     const m = c.getWorldManifold(null);
     if (!m || m.pointCount === 0) return;
     const normals = impulse.normalImpulses;
@@ -415,23 +435,21 @@ function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, fr
     const rvx = (v1.x - v0.x) * U, rvy = (v1.y - v0.y) * U;
     const slipSpeed = Math.abs(-rvx * m.normal.y + rvy * m.normal.x);
     const by = ends.find((e) => e.wall !== undefined);
-    let a, b, mEff;
+    let key, mEff;
     if (by) {
       const bBody = ends[0].body || ends[1].body;
       const bi = bBody.getUserData();
-      a = `body:${bi}`;
-      b = `wall:${by.wall}`;
+      key = bi * span + nb + by.wall;
       mEff = list[bi].mass;
     } else {
       const k0 = ends[0].body.getUserData(), k1 = ends[1].body.getUserData();
       const i0 = Math.min(k0, k1), i1 = Math.max(k0, k1);
-      a = `body:${i0}`;
-      b = `body:${i1}`;
+      key = i0 * span + i1;
       const inv0 = solids[i0].isStatic() ? 0 : 1 / list[i0].mass;
       const inv1 = solids[i1].isStatic() ? 0 : 1 / list[i1].mass;
       mEff = inv0 + inv1 > 0 ? 1 / (inv0 + inv1) : Math.min(list[i0].mass, list[i1].mass);
     }
-    tracker.sample(curStep, a, b, px, py, totalJn, slipSpeed, preClose.get(c) || 0, mEff);
+    tracker.sample(curStep, f, key, px, py, totalJn, slipSpeed, preClose.get(c) || 0, mEff);
   });
 
   const orients = list.map((b) => {
@@ -446,7 +464,7 @@ function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, fr
     const { cols, rows, bounds: [x0, y0, x1, y1], displace } = fluidCoupling;
     const bw = x1 - x0, bh = y1 - y0, cellW = bw / cols, cellH = bh / rows;
     const feather = Math.max(cellW, cellH);
-    const nx = cols + 1, ny = rows + 1;
+    const nx = cols + 1;
     for (let j = 0; j < nb; j++) {
       const it = solids[j];
       const pos = it.getPosition(), bx = pos.x * U, by = pos.y * U, ang = it.getAngle();
@@ -542,7 +560,7 @@ function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, fr
       was = [k === 0 ? f - 1 : f, t];
       opening = true;
       world.step(h, 8, 3);
-      tracker.endStep(curStep, f, sec);
+      if (tracker) tracker.endStep(curStep, f, sec);
       if (keep === 1) continue;
       for (const it of solids) {
         if (!it.isDynamic()) continue;
@@ -551,11 +569,11 @@ function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, fr
         it.setAngularVelocity(it.getAngularVelocity() * keep);
       }
     }
-    tracker.endFrame(f);
+    if (tracker) tracker.endFrame(f, f * S - 1);
     snap(f);
     if (fluidCoupling) fluidCoupling.stepper.step(f, stampBodies);
   }
-  return { poses, motions, log, events: tracker.events };
+  return { poses, motions, log, events: tracker ? tracker.events : [] };
 }
 
 /** The particles' log and the bodies', each in its order, merged by time: particles first within a step. */
@@ -663,6 +681,12 @@ function grid(first, cols, rows) {
  *   or the spec's between two bodies; they do not meet particles. `drag`,
  *   `gravity` and `substeps` hold for them too, `iterations` does not. With
  *   bodies, `particles` may be left out or empty.
+ * - `events` (default off): `true`, or `{ impulse, slip, hysteresis, cooldown }`,
+ *   logs the contact and slip events below; left out, nothing is tracked and
+ *   the solve costs and gives what it did without it.
+ * - `fluid` (default none): a `fluid` spec plus `bounds`, `drag` and
+ *   `displace`, a grid stepped with the bodies, each frame, that pulls their
+ *   velocity towards its own and takes theirs where they stand.
  *
  * Returns `{ frames, hz, count, xy, vxy, contacts, wallGrid, at, velocity }`:
  * `xy` and `vxy` hold every frame's positions and velocities, `at(frame, i)`
@@ -690,6 +714,13 @@ function grid(first, cols, rows) {
  * nx, ny, speed, a: null, b: null, wall, body, other }`, with `body` the lower
  * index of the two, the normal pointing towards it, and `other` the other
  * body or `wall` the wall, the other `null`.
+ *
+ * With `events`, it also returns `events`, in time order: `{ t, frame, a, b,
+ * point, normalImpulse, slipSpeed, kind }`, `kind` `'impact'` once when a
+ * contact strikes or `'slip'` once a frame while it slides, `a` and `b` ids
+ * such as `'particle:2'`, `'body:0'` or `'wall:1'`; without it there is no
+ * `events`. With `fluid`, it also returns `fluid`, the grid as `fluid` returns
+ * it, with its `bounds`.
  *
  * Only discs near one another, and particles and walls near one another, are
  * tested for touching, which gives the same bytes as testing every pair;
@@ -723,7 +754,7 @@ function simulate(spec, { everyPair = false } = {}) {
   let fluidCoupling = null;
   if (spec.fluid !== undefined) {
     if (spec.fluid === null || typeof spec.fluid !== 'object' || Array.isArray(spec.fluid)) {
-      throw new RangeError('simulate: fluid must be an object of its keys');
+      throw new RangeError(`simulate: fluid must be an object of its keys, got ${Array.isArray(spec.fluid) ? 'a list' : String(spec.fluid)}`);
     }
     const {
       bounds = [0, 0, 1, 1], drag: fDrag = 1.5, displace = 1,
@@ -732,20 +763,19 @@ function simulate(spec, { everyPair = false } = {}) {
     if (!Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(finite)
         || !(bounds[2] > bounds[0]) || !(bounds[3] > bounds[1])
         || !finite(bounds[2] - bounds[0]) || !finite(bounds[3] - bounds[1])) {
-      throw new RangeError('simulate: fluid bounds must be finite [x0, y0, x1, y1] with positive extents');
+      throw new RangeError(`simulate: fluid bounds must be finite [x0, y0, x1, y1] with positive extents, got ${JSON.stringify(bounds)}`);
     }
     need('fluid drag', fDrag, (v) => finite(v) && v >= 0, '0 or more');
     need('fluid displace', displace, (v) => finite(v) && v >= 0 && v <= 1, 'from 0 to 1');
     if (fFrames !== frames || fHz !== hz) {
-      throw new RangeError('simulate: fluid frames and hz must match simulate');
+      throw new RangeError(`simulate: fluid frames and hz must match simulate's ${frames} and ${hz}, or be left out, got ${String(fFrames)} and ${String(fHz)}`);
     }
-    const stepper = createFluidStepper({ ...fluidRest, frames, hz }, 'simulate: fluid');
+    const stepper = createFluidStepper({ ...fluidRest, frames, hz }, 'simulate: fluid ');
     fluidCoupling = {
       stepper, cols: stepper.cols, rows: stepper.rows,
       bounds: Object.freeze([...bounds]), drag: fDrag, displace,
     };
   }
-  const partTracker = makeEventTracker({ hz, S: substeps, gravity, quiet, opts: eventOpts });
 
   const n = particles.length;
   const x = new Float64Array(n);
@@ -876,6 +906,34 @@ function simulate(spec, { everyPair = false } = {}) {
   });
   const shapes = readBodies(rigid, 1 / (hz * substeps));
   if (shapes.length > 0 && movers.length > 0) throw new RangeError(`simulate: wall ${movers[0]} moves, and bodies meet only walls that stand still`);
+  // The scene's size, the diagonal of what it holds at the start: the event
+  // log's speed floors are shares of it a second.
+  let eventScale = 0;
+  let partTracker = null;
+  if (eventOpts) {
+    let lx = Infinity, ly = Infinity, hx = -Infinity, hy = -Infinity;
+    const take = (px0, py0, r) => {
+      lx = Math.min(lx, px0 - r); hx = Math.max(hx, px0 + r);
+      ly = Math.min(ly, py0 - r); hy = Math.max(hy, py0 + r);
+    };
+    for (let i = 0; i < n; i++) take(x[i], y[i], rad[i]);
+    for (const q of wall) { take(q.ax, q.ay, 0); take(q.ax + q.dx * q.length, q.ay + q.dy * q.length, 0); }
+    for (const s of shapes) take(s.x, s.y, s.extent / 2);
+    const size = Math.hypot(hx - lx, hy - ly);
+    eventScale = finite(size) && size > 0 ? size : 1;
+    // A pair's key: the particle, then the other particle, then the walls.
+    const span = n + M;
+    if (n > 0) {
+      partTracker = makeEventTracker({
+        hz, S: substeps, gravity, quiet, scale: eventScale, opts: eventOpts,
+        name: (key) => {
+          const i = Math.floor(key / span);
+          const r = key - i * span;
+          return [`particle:${i}`, r < n ? `particle:${r}` : `wall:${r - n}`];
+        },
+      });
+    }
+  }
   // A moving wall's line at the end of a step, keeping the line it had at the
   // start. Over the step the wall moves as a rigid line through its middle:
   // it translates and turns with the middle, and a change of length grows or
@@ -1598,7 +1656,7 @@ function simulate(spec, { everyPair = false } = {}) {
           vy[i] = py[i] + (vy[i] - py[i]) * s;
         }
       }
-      for (const c of touch.values()) {
+      if (partTracker) for (const c of touch.values()) {
         const wi = w[c.i];
         const wj = c.kind === 0 ? 0 : w[c.j];
         if (wi + wj === 0) continue;
@@ -1613,19 +1671,18 @@ function simulate(spec, { everyPair = false } = {}) {
         const slipSpeed = Math.abs(-rvx * c.ny + rvy * c.nx);
         const cxPt = x[c.i] - c.nx * rad[c.i];
         const cyPt = y[c.i] - c.ny * rad[c.i];
-        const aId = `particle:${c.i}`;
-        const bId = c.kind === 0 ? `wall:${c.j}` : `particle:${c.j}`;
-        partTracker.sample(stamp, aId, bId, cxPt, cyPt, mEff * dvNormal, slipSpeed, Math.max(0, -came), mEff);
+        const key = c.i * (n + M) + (c.kind === 0 ? n + c.j : c.j);
+        partTracker.sample(stamp, f, key, cxPt, cyPt, mEff * dvNormal, slipSpeed, Math.max(0, -came), mEff);
       }
-      partTracker.endStep(stamp, f, sec);
+      if (partTracker) partTracker.endStep(stamp, f, sec);
     }
-    partTracker.endFrame(f);
+    if (partTracker) partTracker.endFrame(f, f * S - 1);
     snap(f);
   }
 
   const nb = shapes.length;
   const { poses, motions, log, events: bodyEvents } = solveBodies(shapes, {
-    frames, hz, S, gravity, keep, wall, restitution, friction, quiet, eventOpts, fluidCoupling,
+    frames, hz, S, gravity, keep, wall, restitution, friction, quiet, eventOpts, eventScale, fluidCoupling,
   });
   const mergeEvents = (pe, be) => {
     if (be.length === 0) return pe;
@@ -1653,7 +1710,7 @@ function simulate(spec, { everyPair = false } = {}) {
   return Object.freeze({
     frames, hz, count: n, xy, vxy,
     contacts: Object.freeze(merge(contacts, log)),
-    events: Object.freeze(mergeEvents(partTracker.events, bodyEvents)),
+    ...(eventOpts && { events: Object.freeze(mergeEvents(partTracker ? partTracker.events : [], bodyEvents)) }),
     wallGrid: walled && !everyPair,
     broken: Object.freeze(broken.map((b) => Object.freeze(b))),
     at: read(xy, 'at'), velocity: read(vxy, 'velocity'),
@@ -1662,9 +1719,14 @@ function simulate(spec, { everyPair = false } = {}) {
   });
 }
 
-function createFluidStepper(spec, prefix = 'fluid') {
-  const who = (name, v, ok, what) => { if (!(typeof v === 'number' && !Number.isNaN(v) && ok(v))) throw new RangeError(`${prefix}: ${name} must be ${what}, got ${String(v)}`); };
-  if (spec === null || typeof spec !== 'object') throw new RangeError(`${prefix}: the spec must be an object of its keys, got ${String(spec)}`);
+/**
+ * The stepper behind `fluid` and `simulate`'s `fluid`: `step(f, couple)` solves
+ * frame f, `couple(u, v)`, when given, setting the velocity where bodies stand
+ * before each projection. `prefix` leads every refusal.
+ */
+function createFluidStepper(spec, prefix = 'fluid: ') {
+  const who = (name, v, ok, what) => { if (!(typeof v === 'number' && !Number.isNaN(v) && ok(v))) throw new RangeError(`${prefix}${name} must be ${what}, got ${String(v)}`); };
+  if (spec === null || typeof spec !== 'object') throw new RangeError(`${prefix}the spec must be an object of its keys, got ${String(spec)}`);
   const { cols, rows, frames, hz, viscosity = 0, diffusion = 0, fade = 0, buoyancy = 0, iterations = 20, sources = [] } = spec;
   who('cols', cols, (v) => Number.isInteger(v) && v >= 4 && v <= 512, 'a whole number from 4 to 512');
   who('rows', rows, (v) => Number.isInteger(v) && v >= 4 && v <= 512, 'a whole number from 4 to 512');
@@ -1675,9 +1737,9 @@ function createFluidStepper(spec, prefix = 'fluid') {
   who('fade', fade, (v) => v >= 0 && finite(v), '0 or more');
   who('buoyancy', buoyancy, finite, 'a finite number');
   who('iterations', iterations, (v) => Number.isInteger(v) && v >= 1 && v <= 200, 'a whole number from 1 to 200');
-  if (typeof sources !== 'function' && !Array.isArray(sources)) throw new RangeError(`${prefix}: sources must be a list of sources, or a function of the second and the frame that returns one`);
+  if (typeof sources !== 'function' && !Array.isArray(sources)) throw new RangeError(`${prefix}sources must be a list of sources, or a function of the second and the frame that returns one`);
   const nx = cols + 1, ny = rows + 1, n = nx * ny, dt = 1 / hz;
-  if (frames * n > 2 ** 26) throw new RangeError(`${prefix}: ${frames} frames of ${nx} by ${ny} samples are more than the ${2 ** 26} a run keeps; use a coarser grid`);
+  if (frames * n > 2 ** 26) throw new RangeError(`${prefix}${frames} frames of ${nx} by ${ny} samples are more than the ${2 ** 26} a run keeps; use a coarser grid`);
   let u = new Float64Array(n), v = new Float64Array(n), d = new Float64Array(n);
   let u0 = new Float64Array(n), v0 = new Float64Array(n), d0 = new Float64Array(n);
   // What the wall does to a value beside it: a velocity into the wall turns back, anything else is copied.
@@ -1715,11 +1777,11 @@ function createFluidStepper(spec, prefix = 'fluid') {
   };
   const emit = (t, f) => {
     const list = typeof sources === 'function' ? sources(t, f) : sources;
-    if (!Array.isArray(list)) throw new RangeError(`${prefix}: sources at ${t} s must return a list, got ${String(list)}`);
+    if (!Array.isArray(list)) throw new RangeError(`${prefix}sources at ${t} s must return a list, got ${String(list)}`);
     list.forEach((s, k) => {
-      if (s === null || typeof s !== 'object') throw new RangeError(`${prefix}: source ${k} must be an object of its keys, got ${String(s)}`);
+      if (s === null || typeof s !== 'object') throw new RangeError(`${prefix}source ${k} must be an object of its keys, got ${String(s)}`);
       const { at, radius = 1.5, density = 0, push = [0, 0], from = 0, to = Infinity } = s;
-      if (!(Array.isArray(at) && at.length === 2 && at.every(finite)) || !(Array.isArray(push) && push.length === 2 && push.every(finite))) throw new RangeError(`${prefix}: source ${k} needs at and push as finite [x, y] pairs`);
+      if (!(Array.isArray(at) && at.length === 2 && at.every(finite)) || !(Array.isArray(push) && push.length === 2 && push.every(finite))) throw new RangeError(`${prefix}source ${k} needs at and push as finite [x, y] pairs`);
       who(`source ${k} radius`, radius, (r) => r > 0 && finite(r), 'cells above 0');
       who(`source ${k} density`, density, (r) => r >= 0 && finite(r), '0 or more');
       if (t < from || t >= to) return;
@@ -1770,7 +1832,7 @@ function createFluidStepper(spec, prefix = 'fluid') {
 }
 
 function fluid(spec) {
-  const stepper = createFluidStepper(spec, 'fluid');
+  const stepper = createFluidStepper(spec);
   for (let f = 0; f < stepper.frames; f++) stepper.step(f, null);
   return stepper.result();
 }
@@ -1780,15 +1842,31 @@ function fluid(spec) {
  * slipSpeed, kind }`) into `core/sound.js` `impact` and continuous `friction`
  * cues (compatible with `foley()` and `play.js` `cueNode`), `duck` events, and
  * `core/time.js` `recoil` spring tracks per entity or contact pair.
+ *
+ * `source` is the run `simulate` returned with `events`, whose `hz` it takes,
+ * or a list of its events with `opts.hz`, the run's frames a second; nothing
+ * assumes a frame rate. Events are taken in time order, as the run lists them.
  */
-function contactCues(events, opts = {}) {
+function contactCues(source, opts = {}) {
   const check = (name, v, ok, what) => {
     if (!(typeof v === 'number' && !Number.isNaN(v) && ok(v))) throw new RangeError(`contactCues: ${name} must be ${what}, got ${String(v)}`);
   };
-  if (!Array.isArray(events)) throw new RangeError('contactCues: events must be a list of simulation events');
-  if (opts === null || typeof opts !== 'object' || Array.isArray(opts)) throw new RangeError('contactCues: opts must be an object of its keys');
+  const shown = (v) => (v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v));
+  if (opts === null || typeof opts !== 'object' || Array.isArray(opts)) throw new RangeError(`contactCues: opts must be an object of its keys, got ${shown(opts)}`);
+  const fromRun = source !== null && typeof source === 'object' && !Array.isArray(source);
+  if (fromRun && !Array.isArray(source.events)) {
+    throw new RangeError(`contactCues: the run has no events list; simulate it with events: true, got events ${shown(source.events)}`);
+  }
+  if (!fromRun && !Array.isArray(source)) throw new RangeError(`contactCues: source must be a simulate run with events, or a list of its events, got ${shown(source)}`);
+  const events = fromRun ? source.events : source;
+  if (fromRun && opts.hz !== undefined && opts.hz !== source.hz) {
+    throw new RangeError(`contactCues: hz must be the run's ${source.hz} frames a second or be left out, got ${String(opts.hz)}`);
+  }
+  if (!fromRun && opts.hz === undefined) {
+    throw new RangeError('contactCues: hz must be the frames a second of the run the events came from, got undefined; pass { hz: run.hz }, or the run itself');
+  }
   const {
-    hz = 24, frameSync = false, width, bounds, panRange = 0.8,
+    hz = source.hz, frameSync = false, width, bounds, panRange = 0.8,
     impulseScale = 200, slipScale = 200, pressureScale: rawPressScale,
     impact: impactOpt = { pitch: 220, material: 'wood', hardness: 0.6 },
     friction: frictionOpt = { stiffness: 220, rough: 0.25 },
@@ -1800,7 +1878,7 @@ function contactCues(events, opts = {}) {
   if (bounds !== undefined) {
     const valid = Array.isArray(bounds) && (bounds.length === 2 || bounds.length === 4) && bounds.every(finite)
       && bounds[bounds.length === 2 ? 1 : 2] > bounds[0];
-    if (!valid) throw new RangeError('contactCues: bounds must be [x0, x1] or [x0, y0, x1, y1] with x1 > x0');
+    if (!valid) throw new RangeError(`contactCues: bounds must be [x0, x1] or [x0, y0, x1, y1] with x1 > x0, got ${shown(bounds)}`);
   }
   check('panRange', panRange, (v) => finite(v) && v >= 0 && v <= 1, 'from 0 to 1');
   check('impulseScale', impulseScale, (v) => finite(v) && v > 0, 'above 0');
@@ -1808,9 +1886,22 @@ function contactCues(events, opts = {}) {
   const pressureScale = rawPressScale ?? Math.max(1e-6, impulseScale / hz);
   check('pressureScale', pressureScale, (v) => finite(v) && v > 0, 'above 0');
   check('wet', wet, (v) => finite(v) && v >= 0 && v <= 1, 'from 0 to 1');
-  if (typeof name !== 'string' || name.length === 0) throw new RangeError('contactCues: name must be a non-empty string');
+  if (typeof name !== 'string' || name.length === 0) throw new RangeError(`contactCues: name must be a non-empty string, got ${shown(name)}`);
+  if (springOpt === null || typeof springOpt !== 'object' || Array.isArray(springOpt)) {
+    throw new RangeError(`contactCues: spring must be { stiffness, damping, delay, scale }, got ${shown(springOpt)}`);
+  }
 
   const { recoil } = require('./time.js');
+  const springCfg = { ...springOpt, scale: springOpt.scale ?? impulseScale };
+  // The spring is checked before any event: its refusal names contactCues.
+  const track = (list) => {
+    try {
+      return recoil(list, springCfg);
+    } catch (err) {
+      throw new RangeError(`contactCues: spring ${err.message.replace(/^recoil: /, '')}`);
+    }
+  };
+  const idle = track([]);
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
   const panOf = (pt) => {
     if (!Array.isArray(pt) || !finite(pt[0])) return 0;
@@ -1868,10 +1959,28 @@ function contactCues(events, opts = {}) {
     }));
   };
 
-  for (const e of events) {
-    if (!e || typeof e !== 'object' || !finite(e.t) || !Number.isInteger(e.frame) || e.frame < 0) {
-      throw new RangeError('contactCues: each event needs finite t and whole non-negative frame');
+  let before = -Infinity;
+  events.forEach((e, i) => {
+    if (e === null || typeof e !== 'object') throw new RangeError(`contactCues: event ${i} must be an object of its keys, got ${shown(e)}`);
+    if (!(finite(e.t) && e.t >= 0) || !Number.isInteger(e.frame) || e.frame < 0) {
+      throw new RangeError(`contactCues: event ${i} needs t, seconds 0 or later, and a whole frame 0 or more, got t ${String(e.t)} and frame ${String(e.frame)}`);
     }
+    if (e.kind !== undefined && e.kind !== 'impact' && e.kind !== 'slip') {
+      throw new RangeError(`contactCues: event ${i} kind must be impact or slip, got ${shown(e.kind)}`);
+    }
+    if (!(finite(e.normalImpulse) && e.normalImpulse >= 0)) {
+      throw new RangeError(`contactCues: event ${i} normalImpulse must be a finite impulse, 0 or more, got ${String(e.normalImpulse)}`);
+    }
+    if (e.slipSpeed !== undefined && !(finite(e.slipSpeed) && e.slipSpeed >= 0)) {
+      throw new RangeError(`contactCues: event ${i} slipSpeed must be a finite speed, 0 or more, got ${String(e.slipSpeed)}`);
+    }
+    if (timeOf(e) < before) {
+      throw new RangeError(`contactCues: event ${i} at ${timeOf(e)} s comes before event ${i - 1} at ${before} s; pass the events in time order, as simulate lists them`);
+    }
+    before = timeOf(e);
+  });
+
+  for (const e of events) {
     const pairKey = `${e.a}|${e.b}`;
     const at = timeOf(e);
     if (e.kind === 'impact' || e.kind === undefined) {
@@ -1912,10 +2021,8 @@ function contactCues(events, opts = {}) {
   for (const [pairKey, run] of [...slipRuns.entries()]) flushSlip(pairKey, run);
 
   cues.sort((x, y) => x.at - y.at || (x.kind === y.kind ? 0 : x.kind === 'impact' ? -1 : 1));
-  const springCfg = { ...springOpt, scale: springOpt.scale ?? impulseScale };
-  const idle = recoil([], springCfg);
   const springs = {};
-  for (const [k, list] of hitsByKey.entries()) springs[k] = recoil(list, springCfg);
+  for (const [k, list] of hitsByKey.entries()) springs[k] = track(list);
   const duck = cues.map((c) => Object.freeze({
     at: c.at,
     length: c.kind === 'impact' ? Math.max(0.06, c.impact.contact ?? 0.1) : c.friction.length,

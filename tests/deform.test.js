@@ -147,7 +147,7 @@ test('triangle-graph geodesic pin falloff isolates opposite lips across narrow c
     [0, 0], [100, 0], [100, 20], [25, 20],
     [25, 22], [100, 22], [100, 42], [0, 42],
   ];
-  const mesh = shapeMesh(jaw, 8);
+  const mesh = shapeMesh(jaw, 8, { holes: [] });
   let area = 0;
   let gapCrossings = 0;
   for (const [a, b, c] of mesh.triangles) {
@@ -175,6 +175,62 @@ test('triangle-graph geodesic pin falloff isolates opposite lips across narrow c
   assert.ok(upperLift > 8, `upper lip lifts smoothly under geodesic falloff (${upperLift})`);
   assert.equal(geoLowerSlip, 0, 'lower lip stays completely motionless across the air gap under geodesic falloff');
   assert.ok(eucLowerSlip > 20, `Euclidean ARAP drags the lower lip across the air gap (${eucLowerSlip})`);
+});
+
+test('a mesh without holes and a bend without falloff are bit-identical to 0.1.0', () => {
+  const crypto = require('node:crypto');
+  const digest = (pts) => crypto.createHash('sha256').update(Buffer.from(Float64Array.from(pts.flat()).buffer)).digest('hex').slice(0, 16);
+  const shapes = {
+    square: [[0, 0], [100, 0], [100, 100], [0, 100]],
+    gon24: Array.from({ length: 24 }, (_, i) => [50 * Math.cos(2 * Math.PI * i / 24), 50 * Math.sin(2 * Math.PI * i / 24)]),
+    ell: [[0, 0], [60, 0], [60, 20], [20, 20], [20, 80], [0, 80]],
+    rect37: [[0, 0], [37, 0], [37, 23], [0, 23]],
+  };
+  // Computed from core/deform.js and core/geom.js at e24cff7 (0.1.0) with these inputs.
+  const old = {
+    square: { n: 139, outline: 40, mesh: 'b5bf95fed2e168ae', tris: '9194be3d03217070', p1: 'dfc6512943043a6b', p2: 'b5888d7aa3f5afd3', p3: '03be21ee0ab46d98', pExtra: 'cfd159099e9906d0' },
+    gon24: { n: 101, outline: 32, mesh: '655c0afae61a2204', tris: 'e4d1d1da5605478a', p1: '5f2d9f8120011eae', p2: '0c785a1b0867a23f', p3: '130b6a1b22028ba4', pExtra: 'c5927b81da5082c8' },
+    ell: { n: 46, outline: 28, mesh: '34c8efff3ff20c32', tris: '6279c1b2d1661b69', p1: 'e508e7e0fd0056a5', p2: '270d4a48843cff84', p3: '43fcf5095d058728', pExtra: '3b4bde09b9eb1f85' },
+    rect37: { n: 18, outline: 12, mesh: '5a1a7becdbeb605e', tris: 'c1dae36aae89b821', p1: '8905fdd98bbe2f6a', p2: '25e2e0b87af7fac5', p3: 'c45d537141044ba7', pExtra: 'e2e16c3338c51e6b' },
+  };
+  for (const [name, ring] of Object.entries(shapes)) {
+    const m = shapeMesh(ring, 10), bend = deformer(m), o = m.outline;
+    const pin = (i, dx, dy) => [o[i], [m.points[o[i]][0] + dx, m.points[o[i]][1] + dy]];
+    const h = Math.floor(o.length / 2), q = Math.floor(o.length / 4);
+    const got = {
+      n: m.points.length, outline: o.length, mesh: digest(m.points),
+      tris: crypto.createHash('sha256').update(JSON.stringify(m.triangles)).digest('hex').slice(0, 16),
+      p1: digest(bend([pin(0, -5, 3)])),
+      p2: digest(bend([pin(0, -5, 0), pin(h, 20, 15)])),
+      p3: digest(bend([pin(0, -5, 0), pin(h, 20, 15), pin(q, 0, -7)], { rounds: 12 })),
+      pExtra: digest(bend([[o[0], [0, 0], undefined, 'label'], pin(h, 1, 1)])),
+    };
+    assert.deepEqual(got, old[name], name);
+    assert.equal(digest(bend([])), old[name].mesh, `${name}: no pin gives the rest shape`);
+  }
+});
+
+test('boundary repair recovers outline and hole edges the first triangulation misses', () => {
+  const { delaunay } = require('../core/mesh.js');
+  const triArea = (mesh) => mesh.triangles.reduce((s, [a, b, c]) => {
+    const [p, q, r] = [mesh.points[a], mesh.points[b], mesh.points[c]];
+    return s + Math.abs((q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1])) / 2;
+  }, 0);
+  const has = (tris) => { const s = new Set(); for (const [a, b, c] of tris) for (const [u, v] of [[a, b], [b, c], [c, a]]) s.add(`${Math.min(u, v)}:${Math.max(u, v)}`); return s; };
+  const rings = (mesh) => [mesh.outline, ...mesh.holes].flatMap((r) => r.map((u, i) => [u, r[(i + 1) % r.length]]));
+  // A touching hole shares points with the outline, so its area is the check;
+  // the jaws' every boundary edge must also come back.
+  const cases = [
+    ['a hole touching the outline', shapeMesh([[0, 0], [100, 0], [100, 100], [0, 100]], 10, { holes: [[[0, 40], [30, 40], [30, 60], [0, 60]]] }), 9400, false],
+    ['jaws a 1-unit gap apart', shapeMesh([[0, 0], [100, 0], [100, 20], [28, 20], [28, 21], [100, 21], [100, 41], [0, 41]], 8, { holes: [] }), 4028, true],
+  ];
+  for (const [name, mesh, area, everyEdge] of cases) {
+    const first = has(delaunay(mesh.points).triangles), now = has(mesh.triangles);
+    const edges = rings(mesh).map(([u, v]) => `${Math.min(u, v)}:${Math.max(u, v)}`);
+    assert.ok(edges.some((e) => !first.has(e)), `${name}: the first triangulation misses a boundary edge, so repair runs`);
+    if (everyEdge) assert.deepEqual(edges.filter((e) => !now.has(e)), [], `${name}: every boundary edge is in the mesh`);
+    assert.ok(Math.abs(triArea(mesh) - area) < 1e-6, `${name}: exact area ${area}, got ${triArea(mesh)}`);
+  }
 });
 
 test('shapeMesh and deformer refuse malformed holes, falloff and distance options by name', async (t) => {

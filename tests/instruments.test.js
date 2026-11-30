@@ -19,9 +19,18 @@ test('every instrument plays through the sound module, at any velocity, and give
       const { Context } = fakeAudio(), ctx = new Context(2, RATE * 8, RATE);
       const out = play(ctx, rng(1), `${kind} note`, 0.5, kind, { pitch: 330, length: 1.5, velocity, pan: 0.2 });
       assert.ok(out && typeof out.connect === 'function', `${kind} at velocity ${velocity} returns a node`);
-      assert.equal(out.kind, 'stereoPanner', `${kind} with non-zero pan returns a stereo panner`);
+      if (kind === 'pluck') assert.equal(out.kind, 'bufferSource', 'a pluck stays centred whatever its pan, as in 0.1.0');
+      else assert.equal(out.kind, 'stereoPanner', `${kind} with non-zero pan returns a stereo panner`);
     }
   }
+  // A pluck's graph is the same with and without pan, so a 0.1.0 recipe replays.
+  const pluckGraph = (opt) => {
+    const { Context, record } = fakeAudio(), ctx = new Context(2, RATE * 4, RATE);
+    play(ctx, rng(1), 'pluck pan', 0.25, 'pluck', opt);
+    const digest = (b) => require('node:crypto').createHash('sha256').update(Buffer.from(b.getChannelData(0).buffer)).digest('hex');
+    return JSON.stringify(record.nodes.map((n) => [n.kind, n.at, n.to.length, n.pan && n.pan.value, n.buffer && digest(n.buffer)]));
+  };
+  assert.equal(pluckGraph({ pitch: 220, pan: 0.7 }), pluckGraph({ pitch: 220 }));
   // Unpanned physical models return their mono buffer source directly, as pluck always did.
   for (const kind of ['pluck', 'choir', 'bowed', 'reed']) {
     const { Context } = fakeAudio(), ctx = new Context(2, RATE * 4, RATE);

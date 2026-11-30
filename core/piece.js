@@ -237,7 +237,7 @@ const FIELDS = {
     doc: 'null, or a film finish drawFrame applies to every raster frame: '
        + '{ grain, grainSize, weave, flicker, vignette, grade, bloom, halation, linear, dither, shutter }, each off unless declared; '
        + 'grade takes { black, white, tone, toning, red, green, blue, shadows, highlights }; '
-       + 'shutter takes 2..16 or { samples, angle, jitter } for export-time linear-light temporal/spatial supersampling (live preview stays at S=1). '
+       + 'shutter takes 2..16, that many instants across the first half of each frame averaged in linear light, or { samples, angle, jitter } for centred instants over angle degrees with sub-pixel jitter; export only (live preview stays at S=1). '
        + 'Pure in (seed, frame), so replay reproduces it. Films only: a still '
        + 'keeps its texture on its marks, and an SVG has no pixels to finish.',
   },

@@ -71,7 +71,8 @@ function parseArgs(args) {
     }
     else if (a === '--shutter') {
       const text = value(i++), n = Number(text);
-      if (!/^\d+$/.test(text) || n < 2 || n > 16) throw refuse('--shutter takes a whole number of sub-frames from 2 to 16, got ' + text);
+      // 1 draws one instant, so it also turns a declared finish.shutter off.
+      if (!/^\d+$/.test(text) || n < 1 || n > 16) throw refuse('--shutter takes a whole number of sub-frames from 1 to 16, got ' + text);
       out.film.shutter = n;
     }
     // A box timeline read as text here; filmTarget refuses one the piece cannot play.

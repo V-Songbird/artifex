@@ -1619,16 +1619,24 @@ async function encodeSound(env, buffer, config) {
 
 const FLASH_LONG = 300;
 
+/** `promise`, or a rejection saying `what` once STALL_MS pass without it settling. */
+function deadline(promise, what) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`film: ${what} within ${STALL_MS / 1000} s`)), STALL_MS);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
 /**
- * Prepare `state` to cross into frame workers: returns `null` when `state`
- * holds a function, symbol, DOM node or non-plain object that structured
- * clone cannot carry (so export falls back to drawing on one thread), `state`
- * itself when structured clone suffices, or a shallow structural copy whose
- * typed-array and DataView views share one 8-byte-aligned `SAB` (`SharedArrayBuffer`).
+ * Whether `state` can cross into frame workers as a structured clone of its
+ * own: false when it holds a function, symbol, DOM node or non-plain object
+ * that structured clone cannot carry, so export draws on one thread. Each
+ * worker gets its own copy, never shared memory: `draw` may use state as
+ * scratch between calls, and shared views would race.
  */
-function shareState(state, SAB) {
+function cloneable(state) {
   const seen = new Set();
-  const buffers = new Set();
   function check(v) {
     if (v === null || typeof v === 'boolean' || typeof v === 'number' || typeof v === 'bigint' || typeof v === 'string' || v === undefined) return true;
     if (typeof v === 'function' || typeof v === 'symbol') return false;
@@ -1636,11 +1644,10 @@ function shareState(state, SAB) {
     if (seen.has(v)) return true;
     seen.add(v);
     if (Object.getOwnPropertySymbols(v).length > 0) return false;
-    if (v instanceof ArrayBuffer || (typeof SAB === 'function' && v instanceof SAB)) return true;
-    if (ArrayBuffer.isView(v)) {
-      if (typeof SAB === 'function' && !(v.buffer instanceof SAB) && v.buffer.byteLength > 0) buffers.add(v.buffer);
-      return true;
-    }
+    // Shared memory would cross shared, not copied, so such a state is drawn here.
+    const shared = (b) => typeof SharedArrayBuffer === 'function' && b instanceof SharedArrayBuffer;
+    if (shared(v) || (ArrayBuffer.isView(v) && shared(v.buffer))) return false;
+    if (v instanceof ArrayBuffer || ArrayBuffer.isView(v)) return true;
     if (v instanceof Date || v instanceof RegExp) return true;
     if (v instanceof Map) {
       for (const [k, val] of v) if (!check(k) || !check(val)) return false;
@@ -1659,67 +1666,20 @@ function shareState(state, SAB) {
     for (const k of Object.getOwnPropertyNames(v)) if (!check(v[k])) return false;
     return true;
   }
-  if (!check(state)) return null;
-  if (typeof SAB !== 'function' || buffers.size === 0) return state;
-  let total = 0;
-  const offsets = new Map();
-  for (const buf of buffers) {
-    total = (total + 7) & ~7;
-    offsets.set(buf, total);
-    total += buf.byteLength;
-  }
-  let shared;
-  try { shared = new SAB(total); } catch { return state; }
-  const dst = new Uint8Array(shared);
-  for (const [buf, off] of offsets) dst.set(new Uint8Array(buf), off);
-  const rebuilt = new Map();
-  function rebuild(v) {
-    if (v === null || typeof v !== 'object') return v;
-    if (rebuilt.has(v)) return rebuilt.get(v);
-    if (ArrayBuffer.isView(v)) {
-      if (!offsets.has(v.buffer)) return v;
-      const off = offsets.get(v.buffer) + v.byteOffset;
-      const view = v instanceof DataView ? new DataView(shared, off, v.byteLength) : new v.constructor(shared, off, v.length);
-      rebuilt.set(v, view);
-      return view;
-    }
-    if (v instanceof ArrayBuffer || v instanceof SAB || v instanceof Date || v instanceof RegExp) return v;
-    if (v instanceof Map) {
-      const m = new Map();
-      rebuilt.set(v, m);
-      for (const [k, val] of v) m.set(rebuild(k), rebuild(val));
-      return m;
-    }
-    if (v instanceof Set) {
-      const s = new Set();
-      rebuilt.set(v, s);
-      for (const item of v) s.add(rebuild(item));
-      return s;
-    }
-    if (Array.isArray(v)) {
-      const arr = new Array(v.length);
-      rebuilt.set(v, arr);
-      for (let i = 0; i < v.length; i++) if (i in v) arr[i] = rebuild(v[i]);
-      return arr;
-    }
-    const out = Object.getPrototypeOf(v) === null ? Object.create(null) : {};
-    rebuilt.set(v, out);
-    for (const k of Object.keys(v)) out[k] = rebuild(v[k]);
-    return out;
-  }
-  return rebuild(state);
+  return check(state);
 }
 
 /**
  * Entry point inside each OffscreenCanvas frame worker. Receives `init` once
- * with the piece identity and shared `solved.state`, then draws requested
- * `[start, start + count)` batches and transfers `ImageBitmap`s (GPU and
- * encoder routes) or NV12 + flash tiles (CPU route) back to the coordinator.
+ * with the piece identity and its own structured clone of `solved.state`, then
+ * draws requested `[start, start + count)` batches and transfers `ImageBitmap`s
+ * (GPU and encoder routes) or NV12 + flash tiles (CPU route) back to the
+ * coordinator; a frame whose draw throws comes back as `{ i, error }`.
  */
 function workerMain(scope, pieceMod, renderMod, examples, toNV12) {
   let p = null, solved = null, heads = null, surface = null, wg = null;
   let width = 0, height = 0, scale = 1, shutter, route = 'gpu', watched = false, lost = false;
-  let sc = null, sg = null, kg = null, fw = 1, fh = 1;
+  let sc = null, sg = null, kg = null, fw = 1, fh = 1, failed = null;
   const gone = () => watched && (lost || (typeof wg.isContextLost === 'function' && wg.isContextLost()));
   const makeCanvas = (w, h) => new scope.OffscreenCanvas(w, h);
   scope.onmessage = async (ev) => {
@@ -1763,6 +1723,7 @@ function workerMain(scope, pieceMod, renderMod, examples, toNV12) {
         const items = [], transfers = [];
         for (let k = 0; k < d.count; k++) {
           const i = d.start + k;
+          if (failed) { items.push({ i, error: failed }); continue; }
           try {
             wg.clearRect(0, 0, width, height);
             renderMod.drawFrame(wg, p, solved, heads[i], { scale, shutter, createCanvas: makeCanvas });
@@ -1787,8 +1748,11 @@ function workerMain(scope, pieceMod, renderMod, examples, toNV12) {
               transfers.push(bitmap);
             }
           } catch (err) {
-            scope.postMessage({ kind: 'frameError', frame: i, items, message: String((err && err.message) || err) }, transfers);
-            return;
+            // The coordinator draws this frame again on its own thread. A draw that threw may have
+            // left its saves, transforms or clips on this worker's canvases, so every later frame
+            // of this worker is handed back the same way rather than drawn under them.
+            failed = String((err && err.message) || err);
+            items.push({ i, error: failed });
           }
         }
         scope.postMessage({ kind: 'batchDone', items }, transfers);
@@ -1859,15 +1823,19 @@ async function exportFilm(piece, solved, env, opt = {}) {
   }
   const chosenShutter = opt.shutter !== undefined ? opt.shutter : (piece.finish && piece.finish.shutter);
   const shutter = chosenShutter !== undefined && chosenShutter !== null
-    ? shutterValue(shutterSpec(chosenShutter, 'film: shutter'))
+    ? shutterValue(shutterSpec(chosenShutter, 'film: shutter', true))
     : undefined;
   const chosenWorkers = opt.workers !== undefined ? opt.workers : env.workers;
   if (chosenWorkers !== undefined && (!Number.isInteger(chosenWorkers) || chosenWorkers < 1 || chosenWorkers > 32)) {
     throw new Error(`film: workers must be a whole number from 1 to 32, got ${chosenWorkers}`);
   }
   const bundle = opt.bundle || env.bundle || null;
-  const hw = Number.isInteger(env.hardwareConcurrency) && env.hardwareConcurrency > 0 ? env.hardwareConcurrency : 4;
-  const requestedWorkers = chosenWorkers !== undefined ? chosenWorkers : Math.min(8, Math.max(1, hw));
+  // One thread unless the caller asks for a pool. A film drawn in workers is the same film only where
+  // a worker's canvas rasterizes as the page's does: measured in Edge 2026-11-29, two pieces that draw
+  // through layers (readout, drift) came out with different bytes from one pooled export to the next,
+  // while one thread gave them the same bytes every time. The asset is the reproducible film, so the
+  // pool is asked for.
+  const requestedWorkers = chosenWorkers !== undefined ? chosenWorkers : 1;
   const started = now();
 
   const config = await filmConfig(piece, env.VideoEncoder, { scale, bitrate: opt.bitrate });
@@ -1928,8 +1896,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
     const BlobCtor = env.Blob || (typeof Blob === 'function' ? Blob : null);
     const URLObj = env.URL || (typeof URL !== 'undefined' ? URL : null);
     if (!BlobCtor || !URLObj || typeof URLObj.createObjectURL !== 'function' || typeof URLObj.revokeObjectURL !== 'function') return null;
-    const sharedState = shareState(from.state, env.SharedArrayBuffer);
-    if (sharedState === null) return null;
+    if (!cloneable(from.state)) return null;
     const src = bundle + '\n(' + workerMain.toString() + ')(self, __require("")("core/piece.js"), __require("")("core/render.js"), __require("")("examples/index.js"), __require("")("core/film.js").rgbaToNV12);\n';
     const url = URLObj.createObjectURL(new BlobCtor([src], { type: 'text/javascript' }));
     const workers = [];
@@ -1944,7 +1911,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
       kind: 'init', name: piece.name,
       box: !piece.reframe && piece.boxes ? piece.size : null,
       reframe: piece.reframe || null,
-      seed: from.seed, state: sharedState, heads,
+      seed: from.seed, state: from.state, heads,
       width, height, scale, shutter, route, memory: !!memory, fw, fh,
     };
     try {
@@ -1964,7 +1931,8 @@ async function exportFilm(piece, solved, env, opt = {}) {
         }));
         w.postMessage(initMsg);
       }
-      await Promise.all(boots);
+      // A worker that never answers is dropped with the pool: the film is drawn here instead.
+      await deadline(Promise.all(boots), 'the frame workers did not start');
     } catch {
       close();
       return null;
@@ -1992,7 +1960,8 @@ async function exportFilm(piece, solved, env, opt = {}) {
         lostWaiters.set(w, resolve);
         w.postMessage({ kind: 'checkLost' });
       }));
-      const states = await Promise.all(checks);
+      // A worker that cannot say is counted as lost: its frames are drawn again, never trusted or thrown away with an error.
+      const states = await deadline(Promise.all(checks), 'a frame worker did not say whether its canvas was lost').catch(() => [true]);
       return states.some(Boolean);
     };
     return { workers, checkLost, close };
@@ -2106,11 +2075,10 @@ async function exportFilm(piece, solved, env, opt = {}) {
         && typeof env.Worker === 'function' && typeof env.OffscreenCanvas === 'function'
         && (route === 'cpu' || typeof env.createImageBitmap === 'function');
       let nextDispatch = 0;
-      let minErrorFrame = heads.length;
       let stopDispatch = false;
       let workerLost = false;
       let workerFatal = null;
-      const frameErrors = new Map();
+      let stalled = false;
       const idle = [];
       let notify = null;
       const wake = () => { if (notify) { const f = notify; notify = null; f(); } };
@@ -2119,9 +2087,9 @@ async function exportFilm(piece, solved, env, opt = {}) {
         if (!pool) return;
         const W = pool.workers.length;
         const maxBuffered = W * 4;
-        while (!stopDispatch && !workerLost && !workerFatal && !failure && !soundFailure && idle.length > 0 && nextDispatch < minErrorFrame && ready.size < maxBuffered) {
+        while (!stopDispatch && !workerLost && !workerFatal && !failure && !soundFailure && idle.length > 0 && nextDispatch < heads.length && ready.size < maxBuffered) {
           const w = idle.shift();
-          const rem = minErrorFrame - nextDispatch;
+          const rem = heads.length - nextDispatch;
           const batchSize = (nextDispatch < W || rem <= W * 2) ? 1 : Math.min(2, rem);
           const start = nextDispatch;
           nextDispatch += batchSize;
@@ -2133,22 +2101,10 @@ async function exportFilm(piece, solved, env, opt = {}) {
           if (!msg) return;
           if (msg.kind === 'batchDone') {
             idle.push(w);
+            // A frame whose draw threw in its worker comes as { i, error } and is drawn again here.
             for (const item of msg.items) {
-              if (stopDispatch || item.i >= minErrorFrame) { if (item.bitmap) item.bitmap.close(); }
+              if (stopDispatch) { if (item.bitmap) item.bitmap.close(); }
               else ready.set(item.i, item);
-            }
-            pump();
-            wake();
-          } else if (msg.kind === 'frameError') {
-            idle.push(w);
-            for (const item of msg.items || []) {
-              if (stopDispatch || item.i >= minErrorFrame) { if (item.bitmap) item.bitmap.close(); }
-              else ready.set(item.i, item);
-            }
-            frameErrors.set(msg.frame, new Error(msg.message));
-            if (msg.frame < minErrorFrame) {
-              minErrorFrame = msg.frame;
-              for (const [k, v] of ready) if (k >= minErrorFrame) { if (v.bitmap) v.bitmap.close(); ready.delete(k); }
             }
             pump();
             wake();
@@ -2176,9 +2132,14 @@ async function exportFilm(piece, solved, env, opt = {}) {
           if (failure) { stopDispatch = true; throw failure; }
           if (soundFailure) { stopDispatch = true; throw soundFailure; }
           if (copy && !spaces.every(limited709)) { stopDispatch = true; return { abort: { dropped: UNLIMITED } }; }
-          if (frameErrors.has(i)) { stopDispatch = true; throw frameErrors.get(i); }
           if (workerFatal) { stopDispatch = true; throw workerFatal; }
-          await waitWake();
+          // Workers that fall silent cannot hold the export open, and a frame may take any time to
+          // draw, so silence fails nothing: once STALL_MS pass with no answer, this frame and every
+          // later one a worker has not already returned is drawn here. Late answers are closed unread.
+          if (stalled) return { i, error: 'no frame worker answered' };
+          try {
+            await deadline(waitWake(), `no frame worker answered while frame ${i} of ${heads.length} was drawn`);
+          } catch { stalled = true; stopDispatch = true; }
         }
         const item = ready.get(i);
         ready.delete(i);
@@ -2186,15 +2147,33 @@ async function exportFilm(piece, solved, env, opt = {}) {
         item.a = a;
         return item;
       };
+      // A frame drawn here in a pooled CPU pass is read small for its flashes as a worker reads it.
+      let tile = null;
+      const tileOf = () => {
+        if (!tile) {
+          tile = env.createCanvas(fw, fh).getContext('2d', { willReadFrequently: true });
+          tile.imageSmoothingQuality = 'high';
+        }
+        tile.clearRect(0, 0, fw, fh);
+        tile.drawImage(canvas, 0, 0, width, height, 0, 0, fw, fh);
+        return new Uint8Array(tile.getImageData(0, 0, fw, fh).data);
+      };
       for (let i = 0; i < heads.length; i++) {
-        const item = pool ? await nextPooled(i) : null;
+        let item = pool ? await nextPooled(i) : null;
         if (item && item.abort) return item.abort;
+        // A draw that threw in its worker is drawn again here; only a throw here too fails the film.
+        const redrawn = !!(item && item.error);
+        if (redrawn) {
+          g.clearRect(0, 0, width, height);
+          drawFrame(g, piece, from, heads[i], { scale, shutter, createCanvas: env.createCanvas });
+          item = null;
+        }
         if (gone() || workerLost) return { lost: true };
         if (failure) throw failure;
         if (soundFailure) throw soundFailure;
         if (copy && !spaces.every(limited709)) return { dropped: UNLIMITED };
         const a = item ? item.a : now();
-        if (!item) {
+        if (!item && !redrawn) {
           g.clearRect(0, 0, width, height);
           drawFrame(g, piece, from, heads[i], { scale, shutter, createCanvas: env.createCanvas });
         }
@@ -2202,6 +2181,8 @@ async function exportFilm(piece, solved, env, opt = {}) {
         if (item) {
           if (cpuCounter) cpuCounter.add(item.flash);
           else flashes.read(item.bitmap);
+        } else if (cpuCounter) {
+          cpuCounter.add(tileOf());
         } else {
           flashes.read(canvas);
         }
@@ -2358,6 +2339,6 @@ async function exportFilm(piece, solved, env, opt = {}) {
 }
 
 module.exports = {
-  exportFilm, shareState, workerMain, stillFilmRefusal, filmConfig, filmScale, soundConfig, muxMp4, writeMp4, readMp4, filmCheck, avcCodecs, aacConfig, rgbaToNV12, dither,
+  exportFilm, workerMain, stillFilmRefusal, filmConfig, filmScale, soundConfig, muxMp4, writeMp4, readMp4, filmCheck, avcCodecs, aacConfig, rgbaToNV12, dither,
   kWeighting, measureLoudness, normalizeLoudness, eventProminence, soundMarks, LOUDNESS,
 };

@@ -383,12 +383,15 @@ test('gabor is deterministic, cache-order independent, axial-invariant and indep
     assert.equal(zeroVecField(x, y), isoField(x, y));
   }
 
-  // Independent names and seeds remain uncorrelated.
+  // Independent names and seeds remain uncorrelated. A 48 x 48 grid over about 25 x 28 units spans
+  // hundreds of cells: on the earlier 24 x 24 grid of a few dozen cells, 87 of 200 seeds broke 0.12 by chance.
   const gA = gabor(rng(5), { frequency: 2, name: 'warp' });
   const gB = gabor(rng(5), { frequency: 2, name: 'weft' });
   const gC = gabor(rng(6), { frequency: 2, name: 'warp' });
+  const wide = [];
+  for (let j = 0; j < 48; j++) for (let i = 0; i < 48; i++) wide.push([i * 0.53 - 12, j * 0.59 - 14]);
   let ab = 0, ac = 0, aa = 0, bb = 0, cc = 0;
-  for (const [x, y] of coords) {
+  for (const [x, y] of wide) {
     const a = gA(x, y), b = gB(x, y), c = gC(x, y);
     ab += a * b; ac += a * c; aa += a * a; bb += b * b; cc += c * c;
   }
@@ -441,14 +444,25 @@ test('gabor steers directional and multi-scale surface energy against isotropic 
 
   // Spatially varying anisotropy field transitions from isotropic to aligned (equal x/y scale preserves isotropy).
   const splitAniso = gabor(R, { frequency: 2, orientation: 0, anisotropy: (x) => (x < 3 ? 0 : 1) });
-  const leftIso = measure((x, y) => splitAniso(x * 0.4, y * 0.4), () => 0, 64, 6);
-  const rightDir = measure((x, y) => splitAniso(3.5 + x * 0.4, y * 0.4), () => 0, 64, 6);
+  // Averaged over four strips down the field: one 2.4-unit square holds too few cells to read isotropy reliably.
+  const leftIso = { ratio: 0 }, rightDir = { ratio: 0 };
+  for (let k = 0; k < 4; k++) {
+    leftIso.ratio += measure((x, y) => splitAniso(x * 0.4, y * 0.4 + 3 * k), () => 0, 64, 6).ratio / 4;
+    rightDir.ratio += measure((x, y) => splitAniso(3.5 + x * 0.4, y * 0.4 + 3 * k), () => 0, 64, 6).ratio / 4;
+  }
   assert.ok(leftIso.ratio < 1.5 && rightDir.ratio > 12, `spatial anisotropy steers local alignment (${leftIso.ratio} vs ${rightDir.ratio})`);
 
-  // Multi-scale octaves preserve variance while raising fine-detail gradient RMS > 1.5x.
-  const oct1 = measure(gabor(R, { frequency: 2, orientation: 0, octaves: 1 }), () => 0);
-  const oct3 = measure(gabor(R, { frequency: 2, orientation: 0, octaves: 3 }), () => 0);
-  assert.ok(oct3.gradRms / oct1.gradRms > 1.5, `3-octave gabor adds fine detail (${oct3.gradRms / oct1.gradRms}x gradient RMS)`);
+  // Multi-scale octaves raise fine-detail gradient RMS about 1.5x. One seed's ratio runs from 1.31 to 1.65
+  // (twelve seeds measured, mean 1.50), so the claim is read over six seeds, not off one lucky draw.
+  const ratios = [42, 1, 2, 3, 5, 8].map((seed) => {
+    const S = rng(seed);
+    const oct1 = measure(gabor(S, { frequency: 2, orientation: 0, octaves: 1 }), () => 0);
+    const oct3 = measure(gabor(S, { frequency: 2, orientation: 0, octaves: 3 }), () => 0);
+    return oct3.gradRms / oct1.gradRms;
+  });
+  const meanRatio = ratios.reduce((a, b) => a + b, 0) / ratios.length;
+  assert.ok(Math.min(...ratios) > 1.2, `3-octave gabor adds fine detail at every seed (${ratios.join(', ')})`);
+  assert.ok(meanRatio > 1.4 && meanRatio < 1.65, `3-octave gabor raises gradient RMS about 1.5x on average (${meanRatio})`);
 });
 
 test('gabor controls spatial frequency and bandwidth and crosses cell boundaries smoothly', () => {
@@ -503,6 +517,33 @@ test('gabor controls spatial frequency and bandwidth and crosses cell boundaries
   const samples = sampleGrid(gCont, 24, 24, [0, 0, 2, 2]);
   const { paths } = isolines(samples, 24, 24, 0);
   assert.ok(paths.length > 0 && curl(gCont)(0.5, 0.5).every(Number.isFinite));
+});
+
+test('gabor gives every cell round the origin its own impulses, and mirrored cells do not correlate', () => {
+  // Cell side r as gabor computes it at bandwidth 1, so (i + 0.5) * r lands in cell i.
+  const aOverF = Math.sqrt(Math.PI / Math.LN2) * (2 - 1) / (2 + 1), r = 1 / (1 * aOverF);
+  const R = rng(1), counts = new Set();
+  const spy = (entity, property, index) => { if (property === 'n') counts.add(index); return R(entity, property, index); };
+  const g = gabor(spy, { frequency: 1 });
+  const N = 20;
+  for (let i = -N; i <= N; i++) for (let j = -N; j <= N; j++) g((i + 0.5) * r, (j + 0.5) * r);
+  // The 3 x 3 reads reach one cell past the swept block on every side.
+  assert.equal(counts.size, (2 * N + 3) ** 2, 'one distinct cell address per cell, (i, j) and (-i, -j) included');
+
+  // Same in-cell offset in odd cells (i, j) and (-i, -j): a separable hash correlated these at about 0.61.
+  const f = gabor(rng(1), { frequency: 1 });
+  let ab = 0, aa = 0, bb = 0;
+  for (let i = -41; i <= 41; i += 2) {
+    for (let j = -41; j <= 41; j += 2) {
+      for (let s = 0; s < 4; s++) {
+        const ox = (s * 0.37 + 0.1) % 1, oy = (s * 0.61 + 0.2) % 1;
+        const a = f((i + ox) * r, (j + oy) * r), b = f((-i + ox) * r, (-j + oy) * r);
+        ab += a * b; aa += a * a; bb += b * b;
+      }
+    }
+  }
+  const corr = ab / Math.sqrt(aa * bb);
+  assert.ok(Math.abs(corr) < 0.1, `cells mirrored through the origin are uncorrelated (${corr})`);
 });
 
 test('gabor refuses invalid sources, options and non-finite or overflowing coordinates', () => {

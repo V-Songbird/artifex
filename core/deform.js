@@ -9,12 +9,44 @@
 
 const { earcut } = require('./earcut.js');
 const { delaunay } = require('./mesh.js');
-const { orient, pointInPoly } = require('./geom.js');
+const { pointInPoly, resample } = require('./geom.js');
+const { orient2d } = require('./robust-predicates.js');
+
+// Exact orientation of c against a -> b; mesh coordinates stay far below overflow.
+const orient = (a, b, c) => orient2d(a[0], a[1], b[0], b[1], c[0], c[1]);
 
 function ring2(who, ring) {
   if (!Array.isArray(ring) || ring.length < 3 || !ring.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite))) {
     throw new TypeError(`${who}: takes a closed outline of at least 3 finite [x, y] points, the closing point not repeated`);
   }
+}
+
+// The 0.1.0 crossing test, kept so a mesh without holes is built exactly as before.
+function within(ring, x, y) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i], b = ring[j];
+    if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
+  }
+  return inside;
+}
+
+// The 0.1.0 mesh for an outline without holes: the edge resampled evenly, a
+// lattice inside it, Delaunay triangles whose centroids fall inside.
+function plainMesh(outline, spacing) {
+  const edge = resample(outline, spacing, true);
+  if (edge.length > 1 && edge[0][0] === edge[edge.length - 1][0] && edge[0][1] === edge[edge.length - 1][1]) edge.pop();
+  const xs = edge.map((p) => p[0]), ys = edge.map((p) => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  if ((x1 - x0) * (y1 - y0) / (spacing * spacing) > 250000) throw new RangeError('shapeMesh: spacing is too small for this outline; it would lay over 250000 points');
+  const points = edge.map((p) => [...p]), near = (spacing * 0.6) ** 2, row = spacing * Math.sqrt(3) / 2;
+  for (let j = 0, y = y0 + row / 2; y < y1; y += row, j++) {
+    for (let x = x0 + (j % 2 ? spacing : spacing / 2); x < x1; x += spacing) {
+      if (within(edge, x, y) && !edge.some((p) => (p[0] - x) ** 2 + (p[1] - y) ** 2 < near)) points.push([x, y]);
+    }
+  }
+  const triangles = delaunay(points).triangles.filter(([a, b, c]) => within(edge, (points[a][0] + points[b][0] + points[c][0]) / 3, (points[a][1] + points[b][1] + points[c][1]) / 3));
+  return { points, triangles, outline: edge.map((_, i) => i), holes: [] };
 }
 
 function sampleRing(ring, spacing) {
@@ -146,9 +178,13 @@ function enforceConstraints(points, initialTris, rawConstraints) {
 }
 
 /**
- * A mesh for a filled outline (with optional interior `holes`): its outer edge
- * and each hole resampled every `spacing` units, and points `spacing` apart
- * inside it, joined into boundary-constrained triangles. Returns
+ * A mesh for a filled outline. Without a `holes` option it is the 0.1.0 mesh:
+ * the edge resampled evenly every `spacing` units, points `spacing` apart
+ * inside, Delaunay triangles kept where their centre falls inside. With
+ * `holes` (an array of rings, `[]` allowed) every outer and hole edge is cut
+ * into steps of at most `spacing`, keeping exact corners, points fill the
+ * domain outside every hole, and the triangles are boundary-constrained, so
+ * none bridges a narrow concave gap or a hole. Returns
  * `{ points, triangles, outline, holes }`: `outline` lists the indices of the
  * outer edge points in order and `holes` lists each hole's edge indices, so the
  * bent outer ring is `outline.map((i) => bent[i])` and each bent hole is
@@ -162,6 +198,7 @@ function shapeMesh(outline, spacing, opts = {}) {
   const rawHoles = cfg.holes === undefined ? [] : cfg.holes;
   if (!Array.isArray(rawHoles)) throw new TypeError('shapeMesh: holes must be an array of closed outlines');
   for (const h of rawHoles) ring2('shapeMesh', h);
+  if (cfg.holes === undefined) return plainMesh(outline, spacing);
 
   const edge = sampleRing(outline, spacing);
   const holeEdges = rawHoles.map((h) => sampleRing(h, spacing));
@@ -249,6 +286,51 @@ function dijkstraOnMesh(around, edgeLengths, source) {
   return dist;
 }
 
+// The start when some pin has a falloff: each free point moved by the pins'
+// shifts, weighted by distance and eased out by the nearest falloff, and held
+// at rest past every pin's reach. `dist(idx)` gives every point's distance
+// from pin `idx`. Fills the arrays in `out`.
+function falloffStart(rest, around, held, dist, { x, y, gx, gy, wGuide, lockedRest }) {
+  const pinList = [];
+  for (const [idx, info] of held) {
+    pinList.push({ sx: info.pos[0] - rest[idx][0], sy: info.pos[1] - rest[idx][1], falloff: info.falloff, dist: dist(idx) });
+  }
+  for (let i = 0; i < rest.length; i++) {
+    if (held.has(i)) {
+      const p = held.get(i).pos;
+      x[i] = p[0]; y[i] = p[1];
+      gx[i] = p[0]; gy[i] = p[1];
+      continue;
+    }
+    let minRatio = Infinity;
+    let wx = 0, wy = 0, wSum = 0;
+    for (const p of pinList) {
+      const d = p.dist[i];
+      if (!Number.isFinite(d)) continue;
+      const ratio = Number.isFinite(p.falloff) ? d / p.falloff : 0;
+      if (ratio < minRatio) minRatio = ratio;
+      if (ratio < 1) {
+        const atten = Number.isFinite(p.falloff) ? (1 - ratio * ratio * (3 - 2 * ratio)) : 1;
+        const w = (atten * atten) / (d * d + 1);
+        wx += w * p.sx; wy += w * p.sy; wSum += w;
+      }
+    }
+    if (minRatio >= 1) {
+      lockedRest[i] = 1;
+      x[i] = rest[i][0]; y[i] = rest[i][1];
+      gx[i] = rest[i][0]; gy[i] = rest[i][1];
+    } else {
+      const s = minRatio * minRatio * (3 - 2 * minRatio);
+      const atten = 1 - s;
+      gx[i] = rest[i][0] + (wSum > 0 ? (wx / wSum) * atten : 0);
+      gy[i] = rest[i][1] + (wSum > 0 ? (wy / wSum) * atten : 0);
+      x[i] = gx[i];
+      y[i] = gy[i];
+      wGuide[i] = Math.max(1, around[i].length) * (0.2 * atten + (s * s) / Math.max(1e-6, 1 - s));
+    }
+  }
+}
+
 /**
  * Prepares a mesh for bending and returns `bend(pins, opt)`. `pins` is a list
  * of `[index, [x, y], falloff?]`: the mesh point `index` is put at [x, y].
@@ -258,8 +340,9 @@ function dijkstraOnMesh(around, edgeLengths, source) {
  * points moved; `opt.falloff` limits pin influence by distance (measured over
  * triangle-graph shortest paths when `opt.distance` is `'geodesic'`, the
  * default, or straight-line rest distance when `'euclidean'`), isolating
- * opposite lips across concave air gaps. With no pin the rest shape comes back;
- * with one pin and no falloff, it moves whole.
+ * opposite sides of a concave air gap. Without any falloff the bend is the
+ * 0.1.0 one and no distance is measured. With no pin the rest shape comes
+ * back; with one pin and no falloff, it moves whole.
  */
 function deformer(mesh) {
   if (!mesh || !Array.isArray(mesh.points) || !Array.isArray(mesh.triangles)) throw new TypeError('deformer: takes a mesh { points, triangles }, such as shapeMesh gives');
@@ -291,81 +374,36 @@ function deformer(mesh) {
     const held = new Map();
     let hasFalloff = Number.isFinite(falloff);
     for (const pin of pins) {
-      if (!Array.isArray(pin) || (pin.length !== 2 && pin.length !== 3) || !Number.isInteger(pin[0]) || pin[0] < 0 || pin[0] >= n || !Array.isArray(pin[1]) || pin[1].length !== 2 || !pin[1].every(Number.isFinite)) {
+      if (!Array.isArray(pin) || !Number.isInteger(pin[0]) || pin[0] < 0 || pin[0] >= n || !Array.isArray(pin[1]) || pin[1].length !== 2 || !pin[1].every(Number.isFinite)) {
         throw new TypeError('deformer: each pin must be [index, [x, y]] with an index into the mesh points');
       }
-      const pf = pin.length === 3 && pin[2] !== undefined ? pin[2] : falloff;
+      const pf = pin[2] !== undefined ? pin[2] : falloff;
       if (pf !== Infinity && !(typeof pf === 'number' && Number.isFinite(pf) && pf > 0)) {
         throw new RangeError(`deformer: pin falloff must be a distance over 0, got ${pf}`);
       }
       if (Number.isFinite(pf)) hasFalloff = true;
       held.set(pin[0], { pos: pin[1], falloff: pf });
     }
-    if (held.size === 0) return Array.from({ length: n }, (_, i) => [rest[i][0], rest[i][1]]);
-    if (held.size === 1 && !hasFalloff) {
-      const [[idx, { pos }]] = held;
-      const sx = pos[0] - rest[idx][0], sy = pos[1] - rest[idx][1];
-      return Array.from({ length: n }, (_, i) => [rest[i][0] + sx, rest[i][1] + sy]);
-    }
-
-    const pinList = [];
-    for (const [idx, info] of held) {
-      const distArr = distance === 'geodesic'
-        ? geodesicOf(idx)
-        : Float64Array.from({ length: n }, (_, i) => Math.hypot(rest[i][0] - rest[idx][0], rest[i][1] - rest[idx][1]));
-      pinList.push({
-        idx,
-        pos: info.pos,
-        sx: info.pos[0] - rest[idx][0],
-        sy: info.pos[1] - rest[idx][1],
-        falloff: info.falloff,
-        dist: distArr,
-      });
-    }
-
     const x = new Float64Array(n), y = new Float64Array(n), cos = new Float64Array(n).fill(1), sin = new Float64Array(n);
     const lockedRest = new Uint8Array(n);
     const wGuide = new Float64Array(n);
     const gx = new Float64Array(n), gy = new Float64Array(n);
 
-    for (let i = 0; i < n; i++) {
-      if (held.has(i)) {
-        const p = held.get(i).pos;
-        x[i] = p[0]; y[i] = p[1];
-        gx[i] = p[0]; gy[i] = p[1];
-        continue;
-      }
-      let minRatio = Infinity;
-      let wx = 0, wy = 0, wSum = 0;
-      for (const p of pinList) {
-        const d = p.dist[i];
-        if (!Number.isFinite(d)) continue;
-        const ratio = Number.isFinite(p.falloff) ? d / p.falloff : 0;
-        if (ratio < minRatio) minRatio = ratio;
-        if (ratio < 1) {
-          const atten = Number.isFinite(p.falloff) ? (1 - ratio * ratio * (3 - 2 * ratio)) : 1;
-          const w = (atten * atten) / (d * d + 1);
-          wx += w * p.sx; wy += w * p.sy; wSum += w;
-        }
-      }
-      if (hasFalloff && minRatio >= 1) {
-        lockedRest[i] = 1;
-        x[i] = rest[i][0]; y[i] = rest[i][1];
-        gx[i] = rest[i][0]; gy[i] = rest[i][1];
-      } else {
-        const s = hasFalloff ? minRatio * minRatio * (3 - 2 * minRatio) : 0;
-        const atten = 1 - s;
-        const dx = wSum > 0 ? (wx / wSum) * atten : 0;
-        const dy = wSum > 0 ? (wy / wSum) * atten : 0;
-        gx[i] = rest[i][0] + dx;
-        gy[i] = rest[i][1] + dy;
-        x[i] = gx[i];
-        y[i] = gy[i];
-        if (hasFalloff) {
-          const deg = Math.max(1, around[i].length);
-          wGuide[i] = deg * (0.2 * atten + (s * s) / Math.max(1e-6, 1 - s));
-        }
-      }
+    if (!hasFalloff) {
+      // The 0.1.0 start: the rest shape moved whole by the pins' mean shift.
+      let sx = 0, sy = 0;
+      for (const [i, { pos }] of held) { sx += pos[0] - rest[i][0]; sy += pos[1] - rest[i][1]; }
+      if (held.size) { sx /= held.size; sy /= held.size; }
+      for (let i = 0; i < n; i++) { x[i] = rest[i][0] + sx; y[i] = rest[i][1] + sy; }
+      for (const [i, { pos }] of held) { x[i] = pos[0]; y[i] = pos[1]; }
+      if (held.size < 2) return Array.from({ length: n }, (_, i) => [x[i], y[i]]);
+    }
+
+    if (hasFalloff) {
+      const dist = (idx) => (distance === 'geodesic'
+        ? geodesicOf(idx)
+        : Float64Array.from({ length: n }, (_, i) => Math.hypot(rest[i][0] - rest[idx][0], rest[i][1] - rest[idx][1])));
+      falloffStart(rest, around, held, dist, { x, y, gx, gy, wGuide, lockedRest });
     }
 
     for (let round = 0; round < rounds; round++) {

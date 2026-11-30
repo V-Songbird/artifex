@@ -304,7 +304,7 @@ contract fields.
   preview: null,                  // optional explicit webgpu-pixels descriptor
   boxes: null,                    // or { w: [min, max], h: [min, max] }: it recomposes to its box
   reframe: null,                  // or [{ t, w, h }, ...]: a box timeline; needs boxes and time, size is the largest box
-  finish: null,                   // or a film's finish: grain, weave, flicker (<= 0.025), vignette, grade (ends, tone, per-channel toe/mid/shoulder curves, shadow and highlight tints), bloom, halation, linear (light on dark), dither, shutter (export linear-light shutter + Halton AA); never flash large-area brightness or saturated red more than 3 times a second (the film export warns, report `flashes`)
+  finish: null,                   // or a film's finish: grain, weave, flicker (<= 0.025), vignette, grade (ends, tone, per-channel toe/mid/shoulder curves, shadow and highlight tints), bloom, halation, linear (light on dark), dither, shutter (n blurs; {samples} adds Halton AA); never flash large-area brightness or saturated red more than 3 times a second (the film export warns, report `flashes`)
   images: null,                   // or { name: require('./photo.image.js') }: decoded pixels with source and rights (see images in)
   play: null,                     // or { hz, inputs, step(state, inputs, tick, R), describe }: interactive, no time
 }

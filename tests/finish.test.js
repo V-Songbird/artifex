@@ -661,6 +661,45 @@ test('finish.dither validates in [0, 1], boils per frame, keeps unlit pixels cle
   assert.notEqual(only.findIndex((v, i) => v !== bw[i]), -1, 'midtones receive blue-noise debanding');
 });
 
+test('finish.dither is added exactly once, after the vignette, when a grade curve or a linear glow comes with it', () => {
+  // Each print is a 'copy' of the frame's own pixels; the dither may run in only one of them.
+  const ramp = () => pixels(W, H, (x) => { const v = 20 + Math.floor((x / (W - 1)) * 200); return [v, v, v]; });
+  const spot = () => pixels(W, H, (x, y) => (Math.hypot(x - W / 2, y - H / 2) < 10 ? [255, 250, 240] : DARK));
+  const copies = (finish, bytes) => {
+    const p = piece(finish);
+    const g = new Surface(W, H);
+    g.canvas.bytes = bytes;
+    return frame(p, solve(p, 3), 0, 1, g).filter((x) => x.op === 'copy').map((x) => x.bytes);
+  };
+  for (const [what, finish, bytes] of [
+    ['a grade curve', { grade: { red: { mid: 0.56 } }, vignette: 0.3 }, ramp],
+    ['a linear bloom', { bloom: 0.6, linear: true, vignette: 0.3 }, spot],
+  ]) {
+    const plain = copies(finish, bytes());
+    const once = copies({ ...finish, dither: 1 }, bytes());
+    assert.equal(plain.length, 1, `${what}: one print without a dither`);
+    assert.equal(once.length, 2, `${what}: the dither adds one print of its own`);
+    assert.ok(once[0].equals(plain[0]), `${what}: its own print is not dithered as well`);
+    assert.notEqual(once[1].findIndex((v, i) => v !== bytes()[i]), -1, `${what}: the dither print changes the frame`);
+  }
+  // Without a vignette the grade or the linear glow takes the dither, and no pass after it.
+  assert.equal(copies({ grade: { red: { mid: 0.56 } }, dither: 1 }, ramp()).length, 1);
+  assert.equal(copies({ bloom: 0.6, linear: true, dither: 1 }, spot()).length, 1);
+  // A linear finish always has a bloom or a halation, so its dither always has a pass.
+  assert.match(finishCheck({ linear: true, dither: 1 }), /finish\.linear changes how bloom and halation add/);
+});
+
+test('dither and dof refuse an out buffer of the wrong kind or length', () => {
+  const { rng } = require('../core/rand.js');
+  const R = rng(5);
+  assert.throws(() => dither(new Float64Array(4), 2, 2, R, { out: new Uint8ClampedArray(3) }), { name: 'TypeError', message: 'dither: out must be a Uint8ClampedArray of length 4, got one of length 3' });
+  assert.throws(() => dither(new Uint8Array(16), 2, 2, R, { out: new Uint8Array(16) }), { message: 'dither: out must be a Uint8ClampedArray of length 16, got Uint8Array' });
+  const img = new Uint8ClampedArray(16);
+  assert.throws(() => dof(img, 2, 2, new Float32Array(4).fill(1), { out: [] }), { message: 'dof: out must be a Uint8ClampedArray of length 16, got Array' });
+  const out = new Uint8ClampedArray(16);
+  assert.equal(dof(img, 2, 2, new Float32Array(4).fill(1), { out }), out, 'a right out buffer is written and returned');
+});
+
 test('dither and dof quantise float ramps and blur RGBA depth-of-field in linear light with CoC(z)', () => {
   const { rng } = require('../core/rand.js');
   const R = rng(5), rw = 128, rh = 64;
@@ -706,12 +745,17 @@ test('finish.shutter validates sample counts, shutter angles and sub-pixel jitte
   const timed = { name: 'shuttered', size: { w: 100, h: 60 }, time: { duration: 1, hz: 24 }, draw() {} };
   assert.equal(validate({ ...timed, finish: { shutter: 8 } }).finish.shutter, 8);
   assert.deepEqual(validate({ ...timed, finish: { shutter: { samples: 8, angle: 270, jitter: 0.5 } } }).finish.shutter, { samples: 8, angle: 270, jitter: 0.5 });
-  assert.deepEqual(shutterSpec(4), { samples: 4, angle: 180, jitter: 1 });
+  // A bare count is the 0.1.0 shutter: half a frame, no sub-pixel jitter.
+  assert.deepEqual(shutterSpec(4), { samples: 4, angle: 180, jitter: 0, legacy: true });
   assert.equal(shutterSpec(1, 'shutter', true), null);
   assert.equal(shutterSpec({ samples: 1, angle: 90 }, 'shutter', true), null);
-  assert.deepEqual(shutterSpec({ samples: 6, angle: 0, jitter: false }), { samples: 6, angle: 0, jitter: 0 });
+  assert.deepEqual(shutterSpec({ samples: 6, angle: 0, jitter: false }), { samples: 6, angle: 0, jitter: 0, legacy: false });
   assert.equal(shutterValue(shutterSpec(6)), 6);
+  // The object form is recorded as an object, even at its defaults, so a manifest says which sampling drew it.
+  assert.deepEqual(shutterValue(shutterSpec({ samples: 6 })), { samples: 6, angle: 180 });
   assert.deepEqual(shutterValue(shutterSpec({ samples: 6, angle: 270 })), { samples: 6, angle: 270 });
+  assert.throws(() => shutterSpec(0, 'film: shutter', true), { message: 'film: shutter must be a whole number of sub-frames from 1 to 16, or { samples, angle, jitter }, got 0' });
+  assert.throws(() => shutterSpec(1), { message: 'shutter must be a whole number of sub-frames from 2 to 16, or { samples, angle, jitter }, got 1' });
   assert.deepEqual(shutterValue(shutterSpec({ samples: 6, angle: 180, jitter: 0 })), { samples: 6, angle: 180, jitter: 0 });
 
   for (const bad of [1, 0, 17, 2.5, null, [], '8', {}, { samples: 1 }, { samples: 17 }, { samples: 4, angle: -1 }, { samples: 4, angle: 361 }, { samples: 4, jitter: 2 }, { samples: 4, extra: 1 }]) {

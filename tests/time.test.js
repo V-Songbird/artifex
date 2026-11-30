@@ -613,8 +613,19 @@ test('recoil superposes damped impulse kicks, peaks at weight, matches RK4 ODE i
     const r = recoil([{ t: 0.5, weight: 1 }], { stiffness: 144, damping });
     assert.deepEqual([r(0), r(0.5)], [0, 0], `damping ${damping}: zero at and before impulse`);
     assert.ok(Math.abs(r(0.5 + r.peakAt) - 1) < 1e-12, `damping ${damping}: peak ${r(0.5 + r.peakAt)} is not 1`);
-    assert.equal(r(0.5 + r.settle + 0.01), 0, `damping ${damping}: settles back to 0`);
+    for (let k = 0; k <= 200; k++) {
+      const t = 0.5 + r.settle * (0.5 + k / 400);
+      assert.ok(Math.abs(r(t)) <= 1e-3, `damping ${damping}: ${r(t)} at ${t} s is not within 0.1% of rest from half the settle`);
+    }
+    assert.equal(r(0.5 + r.settle), 0, `damping ${damping}: back to 0 at the settle`);
     assert.equal(r(1e9), 0, `damping ${damping}: stays finite 0 at huge time`);
+
+    // A heavy hit eases to rest: no step in its tail, where a cut would drop
+    // its last 0.1% of 1000 at once.
+    const heavy = recoil([{ t: 0.5, weight: 1000 }], { stiffness: 144, damping });
+    let jump = 0;
+    for (let t = 0.5 + heavy.settle / 2; t < 0.5 + heavy.settle + 0.05; t += 1e-4) jump = Math.max(jump, Math.abs(heavy(t + 1e-4) - heavy(t)));
+    assert.ok(jump < 0.01, `damping ${damping}: the heavy tail steps by ${jump} in 0.1 ms`);
   }
 
   // Superposition of overlapping hits matches independent RK4 integration of y'' + 2 z w y' + w^2 y = sum(g_k * delta(t - t_k)).

@@ -21,7 +21,7 @@ npm run page
 Example output; size and module count depend on the checkout:
 
 ```text
-out/index.html  799.0 kB  41 modules, no dependencies
+out/index.html  2367.4 kB  70 modules, no dependencies
 ```
 
 The command writes `out/index.html` and prints its size and bundled module count. Open that file in a browser to select an example and export artwork.

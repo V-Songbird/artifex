@@ -2045,8 +2045,8 @@ const MUTATIONS = [
   {
     why: 'the browser check draws its reference frames at the design box on a film-sized canvas',
     file: 'tools/check-browser.js',
-    from: "api.render.drawFrame(fg, p, solved, heads[i], { scale: webm ? 1 : report.manifest.film.scale });",
-    to: 'api.render.drawFrame(fg, p, solved, heads[i]);',
+    from: "api.render.drawFrame(fg, p, solved, heads[i], { scale: webm ? 1 : report.manifest.film.scale, shutter: webm ? undefined : report.manifest.film.shutter });",
+    to: 'api.render.drawFrame(fg, p, solved, heads[i], { shutter: webm ? undefined : report.manifest.film.shutter });',
     expect: 'the browser check carries a shortfall into its film report, and refuses a film whose decoded loudness loudnessMatch refuses',
   },
   {

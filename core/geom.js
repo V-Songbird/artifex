@@ -673,7 +673,8 @@ function fitBezier(pts, tolerance, { corners = [] } = {}) {
  * An OPEN line ends with spans shaped as circular arcs; `close: true` joins the
  * last point back to the first with one more span, and a first point repeated
  * at the end is dropped. Consecutive repeated points collapse. Every point is
- * copied exactly as a span end. Two points give a straight span; one point
+ * copied exactly as a span end. Two points give one straight span, with or
+ * without `close`, since a closed ring needs three; one point
  * comes back as a path of that point, and no points as an empty path.
  * `bezier(hobby(pts), spacing)` samples it for `outline` and `fill`.
  */
@@ -1158,15 +1159,16 @@ function refineSpan(chainA, chainB) {
   for (let i = 1; i < chainA.length - 1; i++) knots.push({ u: cumA[i] / totA, ia: i, jb: -1 });
   for (let j = 1; j < chainB.length - 1; j++) knots.push({ u: cumB[j] / totB, ia: -1, jb: j });
   knots.sort((p, q) => p.u - q.u);
+  // A knot of one outline joins a knot of the other at nearly the same share;
+  // every vertex keeps its own knot otherwise, however close, so none is lost.
   const merged = [];
   for (const k of knots) {
-    if (k.u <= 1e-7 || k.u >= 1 - 1e-7) continue;
     const prev = merged[merged.length - 1];
     if (prev && Math.abs(k.u - prev.u) <= 1e-7 && ((prev.ia < 0 && k.ia >= 0) || (prev.jb < 0 && k.jb >= 0))) {
       if (k.ia >= 0) prev.ia = k.ia;
       if (k.jb >= 0) prev.jb = k.jb;
       prev.u = (prev.u + k.u) / 2;
-    } else if (!prev || k.u - prev.u > 1e-7) {
+    } else {
       merged.push({ ...k });
     }
   }
@@ -1417,11 +1419,20 @@ function closeEdgeLengths(baseLen, phi) {
 
 function morphMatched(A, B, u, close, anchor) {
   const n = A.length;
-  if (u <= 0) return A.map((p) => [p[0], p[1]]);
-  if (u >= 1) return B.map((p) => [p[0], p[1]]);
   const iA = outlineIntrinsic(A, close);
   const iB = outlineIntrinsic(B, close);
   const m = iA.len.length;
+  if (close) {
+    // Blending turns between rings that wind differently passes through a ring
+    // that does not close, so it is refused rather than drawn collapsed.
+    const total = (t) => t.reduce((s, v) => s + v, 0) / (2 * Math.PI);
+    const ta = total(iA.turns); const tb = total(iB.turns);
+    if (Math.round(ta) !== Math.round(tb)) {
+      throw new RangeError(`morphOutline: both outlines must turn the same total way round; reverse one outline's points, got ${Math.round(ta)} and ${Math.round(tb)} turns`);
+    }
+  }
+  if (u <= 0) return A.map((p) => [p[0], p[1]]);
+  if (u >= 1) return B.map((p) => [p[0], p[1]]);
 
   const cA = close ? centroid(A) : A[0];
   const cB = close ? centroid(B) : B[0];
@@ -1556,7 +1567,8 @@ function levelChord(src, toS, toH, level) {
  *   `waterline` chord on `curve`; an explicit `waterline` level intersects that
  *   plane with `curve`.
  * - `offset` shifts `position` along the outward `normal` (`up` defaults to
- *   `[0, -1]`, canvas up, so `pitch = 0` on level ground).
+ *   `[0, -1]`, canvas up, in every mode, so `normal` faces it and
+ *   `pitch = 0` on level ground whichever way the curve runs).
  */
 function restOnCurve(curve, at, opts = {}) {
   const byObj = typeof at === 'object' && at !== null && !Array.isArray(at);
@@ -1591,7 +1603,6 @@ function restOnCurve(curve, at, opts = {}) {
   }
   if (src.length < 2) throw new RangeError('restOnCurve: needs at least two distinct points');
 
-  const hasUp = xVal !== undefined || cfg.up !== undefined;
   const up = unitUp('restOnCurve', cfg.up === undefined ? [0, -1] : cfg.up);
   const right = [-up[1], up[0]];
   const stdUp = up[0] === 0 && up[1] === -1;
@@ -1601,6 +1612,12 @@ function restOnCurve(curve, at, opts = {}) {
   const explicitWater = waterLevel !== undefined && waterLevel !== null ? levelChord(src, toS, toH, waterLevel) : null;
 
   if (xVal === undefined) {
+    // The normal faces `up`, and the tangent turns with it, so a line drawn
+    // either way gives the same pitch.
+    const facing = (tangent) => {
+      const n = [tangent[1], -tangent[0]];
+      return n[0] * up[0] + n[1] * up[1] < 0 ? { tangent: [-tangent[0], -tangent[1]], normal: [-n[0], -n[1]] } : { tangent, normal: n };
+    };
     const run = [0];
     for (let i = 1; i < src.length; i++) run.push(run[i - 1] + Math.hypot(src[i][0] - src[i - 1][0], src[i][1] - src[i - 1][1]));
     const total = run[run.length - 1];
@@ -1623,9 +1640,7 @@ function restOnCurve(curve, at, opts = {}) {
         const sl = Math.hypot(sx, sy);
         if (sl > 0) tangent = [sx / sl, sy / sl];
       }
-      let normal = [tangent[1], -tangent[0]];
-      if (hasUp && normal[0] * up[0] + normal[1] * up[1] < 0) normal = [-normal[0], -normal[1]];
-      return { point, tangent, normal };
+      return { point, ...facing(tangent) };
     };
     const d0 = uVal !== undefined ? Math.min(1, Math.max(0, uVal)) * total : Math.min(total, Math.max(0, lenVal));
     const base = atArc(d0);
@@ -1638,12 +1653,68 @@ function restOnCurve(curve, at, opts = {}) {
       const pL = atArc(d0 - halfW).point; const pR = atArc(d0 + halfW).point;
       const dx = pR[0] - pL[0]; const dy = pR[1] - pL[1]; const len = Math.hypot(dx, dy);
       if (len > 0) {
-        tangent = [dx / len, dy / len];
-        normal = [tangent[1], -tangent[0]];
-        if (hasUp && normal[0] * up[0] + normal[1] * up[1] < 0) normal = [-normal[0], -normal[1]];
+        ({ tangent, normal } = facing([dx / len, dy / len]));
         contact = lerp2(pL, pR, 0.5);
-        support = [pL, pR];
+        support = tangent[0] * (pR[0] - pL[0]) + tangent[1] * (pR[1] - pL[1]) >= 0 ? [pL, pR] : [pR, pL];
       }
+    }
+    if (radius > 0 && draft === 0) {
+      // Lift the disc's centre along the normal past every place it would
+      // overlap the curve: each segment's capsule of `radius` cuts that line in
+      // one interval of heights, and the centre stops at the end of the last
+      // interval it is pushed into, where it touches.
+      const base0 = contact;
+      const cuts = [];
+      for (let i = 0; i < src.length - 1; i++) {
+        const a = src[i]; const b = src[i + 1];
+        const px = base0[0] - a[0]; const py = base0[1] - a[1];
+        const dx = b[0] - a[0]; const dy = b[1] - a[1]; const L = Math.hypot(dx, dy);
+        let lo = Infinity; let hi = -Infinity;
+        for (const e of [a, b]) {
+          const ex = e[0] - base0[0]; const ey = e[1] - base0[1];
+          const along = ex * normal[0] + ey * normal[1];
+          const q = radius * radius - (ex * ex + ey * ey - along * along);
+          if (q >= 0) { const r = Math.sqrt(q); lo = Math.min(lo, along - r); hi = Math.max(hi, along + r); }
+        }
+        if (L > 0) {
+          const ux = dx / L; const uy = dy / L;
+          // The band 0 <= along-segment <= L and |across| <= radius, cut by the line.
+          let h0 = -Infinity; let h1 = Infinity;
+          for (const [p0, k, lim0, lim1] of [[px * ux + py * uy, normal[0] * ux + normal[1] * uy, 0, L], [px * -uy + py * ux, normal[0] * -uy + normal[1] * ux, -radius, radius]]) {
+            if (k === 0) { if (p0 < lim0 || p0 > lim1) { h0 = Infinity; h1 = -Infinity; } continue; }
+            const t0 = (lim0 - p0) / k; const t1 = (lim1 - p0) / k;
+            h0 = Math.max(h0, Math.min(t0, t1)); h1 = Math.min(h1, Math.max(t0, t1));
+          }
+          if (h0 <= h1) { lo = Math.min(lo, h0); hi = Math.max(hi, h1); }
+        }
+        if (lo < hi) cuts.push([lo, hi]);
+      }
+      let lift = 0;
+      for (let moved = true; moved;) {
+        moved = false;
+        for (const [lo, hi] of cuts) if (lo < lift && lift < hi) { lift = hi; moved = true; }
+      }
+      const centre = [base0[0] + normal[0] * lift, base0[1] + normal[1] * lift];
+      const touches = [];
+      for (let i = 0; i < src.length - 1; i++) {
+        const c = closestPointOnSegment(centre, src[i], src[i + 1]);
+        if (c.distance <= radius * (1 + 1e-9) && !touches.some((p) => Math.hypot(p[0] - c.point[0], p[1] - c.point[1]) <= 1e-7 * Math.max(1, radius))) touches.push(c.point);
+      }
+      touches.sort((p, q) => (p[0] - q[0]) * tangent[0] + (p[1] - q[1]) * tangent[1]);
+      if (touches.length >= 2) {
+        const pL = touches[0]; const pR = touches[touches.length - 1];
+        const dx = pR[0] - pL[0]; const dy = pR[1] - pL[1]; const len = Math.hypot(dx, dy);
+        ({ tangent, normal } = facing([dx / len, dy / len]));
+        support = [pL, pR];
+        contact = lerp2(pL, pR, 0.5);
+      } else if (touches.length === 1) {
+        const nx = centre[0] - touches[0][0]; const ny = centre[1] - touches[0][1]; const len = Math.hypot(nx, ny);
+        if (len > 0) { normal = [nx / len, ny / len]; tangent = [-normal[1], normal[0]]; }
+        contact = touches[0];
+        support = [[...contact], [...contact]];
+      }
+      const position = [centre[0] + normal[0] * offset, centre[1] + normal[1] * offset];
+      return { position, pitch: Math.atan2(tangent[1], tangent[0]), tangent, normal, contact, support, waterline: explicitWater };
     }
     const waterline = explicitWater !== null ? explicitWater : (draft > 0 ? [[...support[0]], [...support[1]]] : null);
     const shift = radius - draft + offset;
@@ -1954,8 +2025,29 @@ function above(item, reference, { gap = 0, align = null, exact = false, up = [0,
     let refMaxH;
     if (refCurve) {
       const [sLo, sHi] = projSpan(a, right);
-      const rest = restOnCurve(reference, { x: (sLo + sHi) / 2, span: sHi - sLo, up: u });
-      refMaxH = Math.max(...rest.support.map((p) => p[0] * u[0] + p[1] * u[1]), rest.contact[0] * u[0] + rest.contact[1] * u[1]);
+      // The highest point of the curve across the item's whole span: every
+      // vertex inside it and the curve's height where it crosses either edge.
+      reference.forEach((p) => finitePoint(p, 'above'));
+      const sOf = (p) => p[0] * right[0] + p[1] * right[1]; const hOf = (p) => p[0] * u[0] + p[1] * u[1];
+      refMaxH = -Infinity;
+      for (let i = 0; i < reference.length; i++) {
+        const p = reference[i]; const sp = sOf(p);
+        if (sp >= sLo && sp <= sHi) refMaxH = Math.max(refMaxH, hOf(p));
+        if (i === 0) continue;
+        const q = reference[i - 1]; const sq = sOf(q);
+        for (const s of [sLo, sHi]) {
+          if (sp !== sq && s >= Math.min(sp, sq) && s <= Math.max(sp, sq)) {
+            const t = (s - sq) / (sp - sq);
+            refMaxH = Math.max(refMaxH, hOf(q) + (hOf(p) - hOf(q)) * t);
+          }
+        }
+      }
+      if (refMaxH === -Infinity) {
+        // The curve lies wholly to one side of the item: its nearest vertex counts.
+        const gapOf = (p) => Math.max(sLo - sOf(p), sOf(p) - sHi);
+        const nearest = reference.reduce((best, p) => (gapOf(p) < gapOf(best) ? p : best));
+        refMaxH = hOf(nearest);
+      }
     } else {
       const r = readBox2d('above', reference, true);
       if (align !== null && align !== undefined) {
@@ -2005,14 +2097,17 @@ function pushRight(limit, gap) {
  * Shift `item` by the smallest Euclidean displacement so it clears one or more
  * `obstacles` by at least `gap` (default `0`), optionally constrained inside
  * `bounds` (with `pad`) and locked on `'x'` or `'y'`. Works on 1D scalars and
- * `[lo, hi]` intervals or 2D points and boxes.
+ * `[lo, hi]` intervals or 2D points and boxes; `obstacles` is one of them or a
+ * list of any length. Throws when no place it tries clears every obstacle.
  */
 function clearOf(item, obstacles, { gap = 0, bounds = null, pad = 0, lock = null } = {}) {
   if (!Number.isFinite(gap) || gap < 0) throw new RangeError(`clearOf: gap must be a finite number of 0 or more, got ${gap}`);
   if (lock !== null && lock !== 'x' && lock !== 'y') throw new RangeError(`clearOf: lock must be null, 'x' or 'y', got ${lock}`);
   const has2dBounds = bounds !== null && bounds !== undefined && isBox2d(bounds);
-  const list2d = Array.isArray(obstacles) && obstacles.length > 0 && isBox2d(obstacles[0]);
-  const single2d = isBox2d(obstacles);
+  // A list holds arrays or boxes; a flat array of numbers is one interval or one box.
+  const isList = Array.isArray(obstacles) && obstacles.length > 0 && typeof obstacles[0] === 'object' && obstacles[0] !== null;
+  const list2d = isList && isBox2d(obstacles[0]);
+  const single2d = !isList && isBox2d(obstacles);
   const emptyList = Array.isArray(obstacles) && obstacles.length === 0;
 
   if (!has2dBounds && !isBox2d(item) && !list2d && !single2d) {
@@ -2032,7 +2127,13 @@ function clearOf(item, obstacles, { gap = 0, bounds = null, pad = 0, lock = null
       const [ilo, ihi] = inner1d(b.lo, b.hi, pL, pR);
       return [ilo, -1e9, ihi, 1e9];
     })();
-    const solved = clearOf(orig1d.kind === 'scalar' ? [orig1d.lo, 0] : [orig1d.lo, -1, orig1d.hi, 1], obs2d, { gap, bounds: b2d, lock: 'y' });
+    let solved;
+    try {
+      solved = clearOf(orig1d.kind === 'scalar' ? [orig1d.lo, 0] : [orig1d.lo, -1, orig1d.hi, 1], obs2d, { gap, bounds: b2d, lock: 'y' });
+    } catch (e) {
+      if (!e.noRoom) throw e;
+      throw new RangeError(`clearOf: no place inside the bounds clears every obstacle by the gap; got ${orig1d.kind === 'scalar' ? orig1d.lo : `[${orig1d.lo}, ${orig1d.hi}]`} with gap ${gap} among ${obs2d.length} obstacle(s) in [${b2d[0]}, ${b2d[2]}]`);
+    }
     return orig1d.kind === 'scalar' ? solved[0] : [solved[0], solved[2]];
   }
 
@@ -2105,6 +2206,12 @@ function clearOf(item, obstacles, { gap = 0, bounds = null, pad = 0, lock = null
         }
       }
     }
+  }
+  if (bestPen > 0) {
+    const where = Number.isFinite(minX) ? ` inside [${minX}, ${minY}, ${maxX + w}, ${maxY + h}]` : '';
+    const e = new RangeError(`clearOf: no place${where} clears every obstacle by the gap${lock ? ` with ${lock} locked` : ''}; got a ${w} x ${h} item at [${orig.x0}, ${orig.y0}] with gap ${gap} among ${obsList.length} obstacle(s)`);
+    e.noRoom = true;
+    throw e;
   }
   return writeBox2d(a, bestX, bestY, bestX + w, bestY + h);
 }

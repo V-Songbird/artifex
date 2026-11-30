@@ -135,9 +135,9 @@ finish: {
   choice per element; a stepped simulation cannot be re-read between frames.
   A strip shows whether each smear is as long as the mark's on-screen move
   over the shutter.
-- **`finish.shutter` or `npm --prefix "<library root>" run film -- <piece> --shutter n` integrates the whole frame in linear light.** Declare `finish: { shutter: { samples: 8, angle: 180 } }` (or `shutter: n`, `2` to `16`, `angle` `0` to `360` degrees, `jitter` `0` to `1`) so still and MP4 exports evaluate `draw` across `samples` stratified `(sub-time, Halton sub-pixel)` offsets over `angle / 360` of each frame and average them in linear light before the finish while live preview stays at `S = 1`, and replay redraws them the same way. It
+- **`finish.shutter` or `npm --prefix "<library root>" run film -- <piece> --shutter n` integrates the whole frame in linear light.** Declare `finish: { shutter: { samples: 8, angle: 180 } }` (`samples` `2` to `16`, `angle` `0` to `360` degrees, `jitter` `0` to `1`) so PNG and MP4 exports of the piece's frames evaluate `draw` across `samples` centred `(sub-time, Halton sub-pixel)` offsets over `angle / 360` of each frame and average them in linear light before the finish, while live preview stays at `S = 1`; replay redraws them the same way. A bare `shutter: n` or `--shutter n` is the 0.1.0 shutter: `n` instants over the first half of the frame, no sub-pixel offsets; `--shutter 1` turns a declared shutter off. Its blur
   needs a `draw` that reads `t` or `clock.seconds`: a piece stepped by
-  `clock.frame` draws the same picture `n` times and gains nothing. On the
+  `clock.frame` gains only the object form's sub-pixel smoothing. On the
   fastest marks a low `n` shows separate copies rather than a smooth smear, so
   raise it until they merge. It costs far more than a plain export: a light
   6 s film took about 9 times as long at 4 sub-frames and 14 times at 8.

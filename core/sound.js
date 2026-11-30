@@ -1006,7 +1006,7 @@ function impact(ctx, R, name, at, spec) {
       for (let m = 0; m < Math.min(4, list.length); m++) {
         const f = list[m][0];
         for (let c = 1; c <= Math.floor(0.015 * f); c++) {
-          const jit = 1 + 0.06 * (2 * R(name, 'chatter', m * 64 + c) - 1);
+          const jit = 1 + 0.06 * (2 * R(name, 'chatter', 4 * c + m) - 1);
           const idx = Math.round(((c * jit) / f) * sr);
           if (idx > 0 && idx < microN) {
             const w = 0.35 * amt * (1 - idx / microN);
@@ -1045,6 +1045,19 @@ function impact(ctx, R, name, at, spec) {
   return rendered(ctx, y, at, level * velocity);
 }
 
+// A number, or points read linearly and held outside them.
+function curveOf(who, what, v, top, said) {
+  if (!Array.isArray(v)) { need(who, what, v, (k) => k >= 0 && k <= top, said); return () => v; }
+  points(who, what, v, (k) => k >= 0 && k <= top, said);
+  return (t) => {
+    const j = v.findIndex(([s]) => s > t);
+    if (j === 0) return v[0][1];
+    if (j < 0) return v[v.length - 1][1];
+    const [[t0, v0], [t1, v1]] = [v[j - 1], v[j]];
+    return v0 + ((v1 - v0) * (t - t0)) / (t1 - t0);
+  };
+}
+
 /**
  * Many small things striking each other or a surface, started at `at` seconds
  * and lasting `length`, rendered offline into a mono buffer: rain on a roof,
@@ -1063,19 +1076,6 @@ function impact(ctx, R, name, at, spec) {
  * (default 1), and the end fades out over 80 ms. The collisions are
  * `R(name, 'hit', sample)` and the noise `R(name, 'grit', sample)`.
  */
-// A number, or points read linearly and held outside them.
-function curveOf(who, what, v, top, said) {
-  if (!Array.isArray(v)) { need(who, what, v, (k) => k >= 0 && k <= top, said); return () => v; }
-  points(who, what, v, (k) => k >= 0 && k <= top, said);
-  return (t) => {
-    const j = v.findIndex(([s]) => s > t);
-    if (j === 0) return v[0][1];
-    if (j < 0) return v[v.length - 1][1];
-    const [[t0, v0], [t1, v1]] = [v[j - 1], v[j]];
-    return v0 + ((v1 - v0) * (t - t0)) / (t1 - t0);
-  };
-}
-
 function shaker(ctx, R, name, at, spec) {
   const who = `shaker ${name}`;
   group(who, 'spec', spec);
@@ -1474,8 +1474,9 @@ function bowed(ctx, R, name, at, spec) {
  * A sustained single-reed cylindrical-bore digital waveguide (Smith 1986),
  * rendered offline into a mono buffer started at `at` seconds: a half-period
  * bore delay line reflects with sign inversion and low-pass bell loss at its
- * open end and meets a pressure-controlled reed valve at its mouthpiece, so odd
- * harmonics dominate as in a clarinet or chalumeau.
+ * open end and meets a pressure-controlled reed valve at its mouthpiece, whose
+ * negative resistance keeps the blown bore oscillating (no breath noise needed),
+ * so odd harmonics dominate as in a clarinet or chalumeau.
  */
 function reed(ctx, R, name, at, spec) {
   const who = `reed ${name}`;
@@ -1495,7 +1496,11 @@ function reed(ctx, R, name, at, spec) {
   const y = new Float64Array(s.n);
   const cutoff = Math.min(0.42 * sr, Math.max(1800, spec.pitch * (5 + 9 * s.velocity)));
   const aLp = Math.exp((-2 * Math.PI * cutoff) / sr);
-  const r0 = 0.35 + 0.15 * stiffness, slope = 0.75 + 0.35 * (1 - stiffness);
+  // The reed table: reflection rho(dp) = offset - slope * dp, clipped to [-1, 1],
+  // for the pressure difference dp across the reed. Near dp = -pMouth the
+  // small-signal gain d(rho * dp)/d(dp) = offset - 2 * slope * dp is above 1, the
+  // reed's negative resistance, so the blown bore regenerates instead of dying.
+  const offset = 0.68 + 0.06 * stiffness, slope = 0.32 - 0.06 * stiffness;
   const stopN = Math.max(1, Math.min(Math.round(0.03 * sr), Math.round(0.25 * (s.goneN - s.topN))));
   let w = 0, lp = 0;
 
@@ -1505,27 +1510,24 @@ function reed(ctx, R, name, at, spec) {
     const hMag = (1 - aLp) / Math.sqrt(1 - 2 * aLp * Math.cos(w0) + aLp * aLp);
     const blow = i <= s.topN ? (i < s.attackN ? 0.5 - 0.5 * Math.cos((Math.PI * i) / s.attackN) : 1)
       : Math.max(0, 1 - (i - s.topN) / stopN);
-    // Nonlinear reed regeneration steepens the rounded bell wavefront, recovering ~half of tauLp while blown.
-    const halfPeriod = Math.max(2, sr / (2 * f0) - (1 - 0.52 * blow) * tauLp);
+    const halfPeriod = Math.max(2, sr / (2 * f0) - tauLp);
     const raw = readLagrange(bore, mask, w, halfPeriod);
     lp = (1 - aLp) * raw + aLp * lp;
 
-    const halfLoss = Math.min(0.999, QUIET ** (1 / (2 * f0 * s.decay)) / hMag);
-    const gBell = blow > 0 ? Math.min(0.985, halfLoss) : halfLoss;
+    // Blown, the bore keeps just under all of each pass; let go, it dies over `decay`.
+    const gBell = blow > 0 ? 0.95 : Math.min(0.999, QUIET ** (1 / (2 * f0 * s.decay)) / hMag);
     const pIn = -gBell * lp;
 
-    let pOut;
+    let pOut = pIn;
     if (blow > 0) {
-      const pMouth = blow * (0.62 + 0.3 * s.velocity) * (1 + breath * (2 * R(name, 'breath', i) - 1));
+      const pMouth = blow * (0.7 + 0.15 * s.velocity) * (1 + breath * (2 * R(name, 'breath', i) - 1));
       const dp = pIn - pMouth;
-      const rho = Math.min(0.98, Math.max(-0.35, r0 - slope * dp));
+      const rho = Math.min(1, Math.max(-1, offset - slope * dp));
       pOut = pMouth + rho * dp;
-    } else {
-      pOut = pIn;
     }
     bore[w] = pOut;
     w = (w + 1) & mask;
-    y[i] = raw - 0.5 * lp;
+    y[i] = raw;
   }
 
   return rendered(ctx, dcBlock(y, sr), at, s.amp);
@@ -1572,14 +1574,17 @@ function friction(ctx, R, name, at, spec) {
       strain -= drop;
       slips++;
       asperity = Math.max(0.15, 1 + rough * 1.4 * (R(name, 'stick', slips) - 0.5));
-      const pulseN = Math.max(2, Math.min(n - i, Math.round(sr * (0.0004 + 0.001 * p))));
-      for (let k = 0; k < pulseN; k++) {
+      // A slip near the end is cut short, not squeezed into fewer, taller samples.
+      const pulseN = Math.max(2, Math.round(sr * (0.0004 + 0.001 * p)));
+      for (let k = 0; k < pulseN && i + k < n; k++) {
         x[i + k] += (drop * (0.5 - 0.5 * Math.cos((2 * Math.PI * k) / pulseN))) / pulseN * 16;
       }
     }
     if (rough > 0) x[i] += 0.04 * rough * v * p * (2 * R(name, 'grit', i) - 1);
   }
-  return rendered(ctx, ringing(x, sr, list), at, level);
+  // Slips push one way, so their sum carries DC: ring the pulses' change, which sums to 0.
+  for (let i = n - 1; i > 0; i--) x[i] -= x[i - 1];
+  return rendered(ctx, dcBlock(ringing(x, sr, list), sr), at, level);
 }
 
 /**
@@ -1648,14 +1653,15 @@ function bubble(ctx, R, name, at, spec) {
 
   const n = Math.ceil(length * sr);
   const y = new Float64Array(n);
-  const count = Math.round(curve ? density(rate, length).total : rate * length);
-  const maxRing = Math.min(n - 2, Math.ceil((FALL / (Math.PI * (3260 / rMax) * 0.013) + GRAIN_FADE) * sr));
-  const place = curve && n > maxRing ? density(rate, (n - maxRing) / sr).at : null;
+  // Bubbles fall across the whole length, where the rate says; a late one's
+  // ring is cut short under the closing fade.
+  const counted = curve ? density(rate, length) : null;
+  const count = Math.round(curve ? counted.total : rate * length);
   for (let e = 0; e < count; e++) {
     const u0 = R(name, 'bubble', 3 * e);
     const u1 = R(name, 'bubble', 3 * e + 1);
     const u2 = R(name, 'bubble', 3 * e + 2);
-    const start = place ? Math.min(n - 2, Math.floor(place(u0) * sr)) : Math.floor(u0 * Math.max(1, n - maxRing));
+    const start = Math.min(n - 2, Math.floor((curve ? counted.at(u0) : u0 * length) * sr));
     const rMm = rMin === rMax ? rMin : rMin * (rMax / rMin) ** (u1 ** 1.6);
     const amp = (rMm / rMax) ** 1.1 * (0.35 + 0.65 * u2);
     addOne(y, start, rMm, amp);
@@ -1854,6 +1860,13 @@ function reverb(ctx, R, name, opts = {}) {
  * ...]` curve for an object swing or whoosh tied to motion, or a steady speed
  * modulated by seeded gusts (`gust`, `pace`).
  */
+// Linear up to 0.5, then a tanh knee toward 1, so a louder input comes out no
+// quieter and nothing leaves -1..1.
+function softLimit(v) {
+  const a = Math.abs(v);
+  return a <= 0.5 ? v : Math.sign(v) * (0.5 + 0.5 * Math.tanh((a - 0.5) / 0.5));
+}
+
 function wind(ctx, R, name, at, spec) {
   const who = `wind ${name}`;
   group(who, 'spec', spec);
@@ -1945,7 +1958,7 @@ function wind(ctx, R, name, at, spec) {
     for (let i = 0; i < n; i++) {
       const up = fadeN > 0 && i < fadeN ? 0.5 - 0.5 * Math.cos((Math.PI * i) / fadeN) : 1;
       const down = i >= n - tailFadeN ? (n - 1 - i) / Math.max(1, tailFadeN - 1) : 1;
-      out[i] *= up * down;
+      out[i] = softLimit(out[i] * up * down);
     }
   }
   const src = ctx.createBufferSource();
@@ -2046,7 +2059,9 @@ function chip(ctx, R, name, at, spec) {
 
   let curFreq = snapFreq(pitchAt(0)), curEnv = 1;
   for (let i = 0; i < n; i++) {
-    if (frameStep === 0 || i === 0 || Math.floor(i / frameStep) !== Math.floor((i - 1) / frameStep)) {
+    // The attack ramps every sample, so a sound starts on its first samples and
+    // one shorter than a step frame still sounds; stepping holds after it.
+    if (frameStep === 0 || i <= attackN || Math.floor(i / frameStep) !== Math.floor((i - 1) / frameStep)) {
       const t = i / sr;
       curFreq = snapFreq(Math.max(1, pitchAt(t)));
       let env = i < attackN ? (i + 1) / Math.max(1, attackN) : Math.max(0, 1 - (i - attackN) / decayN);

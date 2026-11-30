@@ -3136,6 +3136,17 @@ test('bowed and reed waveguides sustain pitched oscillation, obey bow-position a
       assert.equal(x[x.length - 1], 0);
     }
 
+    // Bore-filtered noise could pass the checks above; a blown reed is periodic and as loud as its start.
+    for (const [label, x] of [['bowed', b], ['reed', r]]) {
+      const lag = Math.round(RATE / pitch), i0 = Math.round(0.4 * RATE), N = Math.round(0.3 * RATE);
+      let c = 0, e1 = 0, e2 = 0;
+      for (let i = i0; i < i0 + N; i++) { c += x[i] * x[i + lag]; e1 += x[i] * x[i]; e2 += x[i + lag] * x[i + lag]; }
+      assert.ok(c / Math.sqrt(e1 * e2) > 0.9, `${label} ${pitch} Hz repeats each period during the hold (${(c / Math.sqrt(e1 * e2)).toFixed(3)})`);
+      let peak = 0;
+      for (let t = 0; t < 0.9; t += 0.025) peak = Math.max(peak, winRms(x, t, t + 0.05));
+      assert.ok(winRms(x, 0.3, 0.85) > peak / 2, `${label} ${pitch} Hz hold within 6 dB of its loudest moment`);
+    }
+
     assert.equal(blindKind(b, pitch), 'bowed', `blind classifier on bowed ${pitch} Hz`);
     assert.equal(blindKind(r, pitch), 'reed', `blind classifier on reed ${pitch} Hz`);
     assert.equal(blindKind(p, pitch), 'pluck', `blind classifier on pluck ${pitch} Hz`);
@@ -3152,6 +3163,38 @@ test('bowed and reed waveguides sustain pitched oscillation, obey bow-position a
   assert.throws(() => run(bowed, { pitch: 220, position: 0.8 }), /bowed wg: position must be/);
   assert.throws(() => run(bowed, { pitch: 220, body: 'wood' }), /bowed wg: body must be true or false/);
   assert.throws(() => run(reed, { pitch: 220, stiffness: 2 }), /reed wg: stiffness must be from 0 to 1/);
+});
+
+test('reed self-oscillates with no breath noise: the hold sustains within 6 dB of the note and sounds its pitch within 1%', () => {
+  for (const sr of [44100, 48000]) {
+    for (const pitch of [110, 220, 440, 880]) {
+      for (const stiffness of [0, 0.5, 1]) {
+        const { Context } = fakeAudio();
+        const x = reed(new Context(1, sr * 3, sr), rng(2), 'blown', 0, { pitch, attack: 0.05, hold: 0.88, decay: 0.2, breath: 0, stiffness }).buffer.getChannelData(0);
+        const rms = (t0, t1) => {
+          let s = 0;
+          const i0 = Math.round(t0 * sr), i1 = Math.round(t1 * sr);
+          for (let i = i0; i < i1; i++) s += x[i] * x[i];
+          return Math.sqrt(s / (i1 - i0));
+        };
+        let peak = 0;
+        for (let t = 0; t < 0.9; t += 0.025) peak = Math.max(peak, rms(t, t + 0.05));
+        const holdDb = 20 * Math.log10(rms(0.3, 0.85) / peak);
+        const at = `${sr} Hz, ${pitch} Hz, stiffness ${stiffness}`;
+        assert.ok(holdDb > -6, `${at}: hold ${holdDb.toFixed(1)} dB under the loudest moment`);
+        const from = Math.round(0.4 * sr), len = 4096;
+        const r = (lag) => { let s = 0; for (let i = from; i < from + len; i++) s += x[i] * x[i + lag]; return s; };
+        let best = 0, top = -Infinity;
+        for (let lag = Math.floor((sr / pitch) * 0.8); lag <= Math.ceil((sr / pitch) * 1.25); lag++) {
+          const v = r(lag);
+          if (v > top) [best, top] = [lag, v];
+        }
+        const [a, c] = [r(best - 1), r(best + 1)];
+        const hz = sr / (best + (0.5 * (a - c)) / (a - 2 * top + c));
+        assert.ok(Math.abs(hz / pitch - 1) < 0.01, `${at}: sounds ${hz.toFixed(2)} Hz`);
+      }
+    }
+  }
 });
 
 test('friction stick-slip cadence tracks speed, bubble obeys Minnaert 3260/r and upward chirp, and blind detectors recover planted foley mixes', () => {
@@ -3224,6 +3267,34 @@ test('friction stick-slip cadence tracks speed, bubble obeys Minnaert 3260/r and
   // Stream mode with rate curve.
   const stream = make(bubble, { length: 1.6, rate: [[0, 5], [1.6, 120]], radius: [1, 4], level: 0.5 });
   assert.equal(stream[stream.length - 1], 0);
+
+  // A stream fills its whole length, even when its largest bubble rings longer than it.
+  const energy = (x, a, b) => { let s = 0; for (let i = Math.round(a * RATE); i < Math.round(b * RATE); i++) s += x[i] * x[i]; return s; };
+  for (const spec of [{ length: 1, rate: 50, radius: [0.8, 25] }, { length: 0.2, rate: 50 }]) {
+    const x = make(bubble, spec);
+    const half = spec.length / 2;
+    assert.ok(energy(x, half, spec.length) > 0.05 * energy(x, 0, half), `${JSON.stringify(spec)} sounds in both halves`);
+  }
+  // A rate curve's bubbles fall where the curve says: none before it rises at 0.8 s, and on to the end.
+  const late = make(bubble, { length: 1, rate: [[0, 0], [0.8, 0], [1, 200]], radius: [1, 3] });
+  assert.equal(energy(late, 0, 0.79), 0);
+  assert.ok(energy(late, 0.9, 0.98) > 0.2 * energy(late, 0.8, 0.9), 'late bubbles reach the end of the curve');
+
+  // Slips push one way, yet the friction output carries no DC.
+  for (const spec of [{ length: 1, speed: 1 }, { length: 1, speed: 1, pressure: 1, stiffness: 5000 }]) {
+    const x = make(friction, spec);
+    let s = 0, e = 0;
+    for (const v of x) { s += v; e += v * v; }
+    const share = Math.abs(s / x.length) / Math.sqrt(e / x.length);
+    assert.ok(share < 0.02, `friction ${JSON.stringify(spec)} mean/rms ${share.toFixed(4)}`);
+  }
+  // A slip in the last samples is cut short, not inflated: the loudest sample is not at the end.
+  for (const length of [1, 1.001, 1.002, 1.005]) {
+    const x = make(friction, { length, speed: 1, pressure: 1, stiffness: 5000 }, 2);
+    let p = 0;
+    for (const v of x) p = Math.max(p, Math.abs(v));
+    assert.ok(p > 0.999, `friction length ${length} peaks at its level before the closing fade, got ${p}`);
+  }
   assert.throws(() => make(bubble, { length: 1 }), /bubble fx: rate is required when length is given/);
   assert.throws(() => make(bubble, { radius: 0.05 }), /bubble fx: radius must be millimetres/);
   assert.throws(() => make(friction, { length: 1, speed: 2 }), /friction fx: speed must be from 0 to 1/);
@@ -3435,6 +3506,22 @@ test('wind obeys Selfridge u^8 aeroacoustic wake scaling, Strouhal whistle + 2f 
   assert.ok(rmsRange(swing, 0.16, 0.28) > 8 * rmsRange(swing, 0.01, 0.08), 'swing whoosh peaks with speed curve');
   assert.equal(swing[swing.length - 1], 0);
   assert.equal(hashSamples(swing), hashSamples(make({ length: 0.5, speed: [[0, 0.1], [0.22, 1], [0.5, 0.05]], colour: 900, whistle: 1200, whistleLevel: 0.4 }).getChannelData(0)));
+  // Over the whole speed range the soft limit keeps every sample within -1..1, louder as speed grows.
+  let lastRms = 0;
+  for (const speed of [1, 2, 4]) {
+    for (const extra of [{}, { whistle: 400, whistleLevel: 2, gust: 0 }]) {
+      const buf = make({ length: 1, speed, ...extra });
+      for (let c = 0; c < buf.numberOfChannels; c++) {
+        const x = buf.getChannelData(c);
+        let p = 0;
+        for (const v of x) p = Math.max(p, Math.abs(v));
+        assert.ok(p <= 1, `wind speed ${speed} ${JSON.stringify(extra)} peaks at ${p}`);
+      }
+    }
+    const level = rmsRange(make({ length: 1, speed }).getChannelData(0), 0.2, 0.8);
+    assert.ok(level > lastRms, `wind at speed ${speed} is louder than slower air (${level.toFixed(4)} vs ${lastRms.toFixed(4)})`);
+    lastRms = level;
+  }
   assert.throws(() => make({ length: 0.5, speed: -1 }), /wind air: speed must be/);
 });
 
@@ -3478,6 +3565,15 @@ test('chip synthesizes band-limited pulse duties, 32-step triangle, and 15-bit l
     `short 93-step LFSR is metallic/tonal vs 32767-step long LFSR (${flatness(buzzShort).toFixed(3)} vs ${flatness(hissLong).toFixed(3)})`);
 
   assert.equal(hashSamples(hissLong), hashSamples(make({ length: 0.4, wave: 'noise', mode: 'long', pitch: 12000 })));
+  // With default attack and 60 Hz stepping, a blip starts on its first samples, and every length sounds.
+  for (const length of [0.005, 0.01, 0.016, 0.2]) {
+    const x = make({ length });
+    const onset = x.findIndex((v) => Math.abs(v) > 0.01);
+    assert.ok(onset >= 0 && onset < Math.round(0.001 * RATE), `chip length ${length} starts within 1 ms, at sample ${onset}`);
+    let p = 0;
+    for (const v of x) p = Math.max(p, Math.abs(v));
+    assert.ok(p > 0.5, `chip length ${length} makes sound, peak ${p}`);
+  }
   assert.throws(() => make({ length: 0.3, wave: 'saw' }), /chip apu: wave must be/);
   assert.throws(() => make({ length: 0.3, wave: 'noise', mode: 'mid' }), /chip apu: mode must be/);
 });

@@ -952,8 +952,6 @@ async function mp4(p, s, name, opts) {
     Worker: typeof Worker === 'function' ? Worker : undefined,
     OffscreenCanvas: typeof OffscreenCanvas === 'function' ? OffscreenCanvas : undefined,
     createImageBitmap: typeof createImageBitmap === 'function' ? createImageBitmap : undefined,
-    SharedArrayBuffer: globalThis.crossOriginIsolated && typeof SharedArrayBuffer === 'function' ? SharedArrayBuffer : undefined,
-    hardwareConcurrency: typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : undefined,
     workers: opts && opts.workers,
     bundle: opts && opts.bundle,
     createCanvas: function (w, h) { var o = document.createElement('canvas'); o.width = w; o.height = h; return o; },
