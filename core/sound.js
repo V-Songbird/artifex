@@ -2107,7 +2107,76 @@ function chip(ctx, R, name, at, spec) {
   return src;
 }
 
+/**
+ * Render a list of causal contact/slip cues (`{ name, at, pan, wet, impact }` or
+ * `{ name, at, pan, wet, friction }`) on `ctx`, panning each source across the
+ * stereo field (constant `pan` or `[[seconds, pan], ...]` offsets from `at`),
+ * feeding optional `opts.room` (`room` or `reverb` convolver) at each cue's
+ * `wet` share, and summing everything two-at-a-time into `opts.into` (or a new
+ * `GainNode`). Returns `{ node, duck }`.
+ */
+function foley(ctx, R, cues, opts = {}) {
+  const who = 'foley';
+  if (!Array.isArray(cues)) throw new RangeError(`${who}: cues must be a list of impact or friction cues`);
+  group(who, 'opts', opts);
+  const { room: space = null, into = null, duration = Infinity, roomConnected = false } = opts;
+  if (duration !== Infinity) need(who, 'duration', duration, (v) => v > 0, 'seconds above 0');
+  const dry = [], sends = [], duckList = [];
+  cues.forEach((c, i) => {
+    const label = `${who}: cue ${i}`;
+    group(label, 'cue', c);
+    if (typeof c.name !== 'string' || c.name.length === 0) throw new RangeError(`${label}: name must be a non-empty string`);
+    need(label, 'at', c.at, (v) => v >= 0, 'a time in seconds, 0 or later');
+    const hasImpact = c.impact !== undefined;
+    const hasFriction = c.friction !== undefined;
+    if (hasImpact === hasFriction) throw new RangeError(`${label} must hold impact or friction`);
+    const wet = c.wet ?? 0;
+    need(label, 'wet', wet, (v) => v >= 0 && v <= 1, 'from 0 to 1');
+    const pan = c.pan ?? 0;
+    if (Array.isArray(pan)) points(label, 'pan', pan, (v) => v >= -1 && v <= 1, 'from -1 to 1');
+    else need(label, 'pan', pan, (v) => v >= -1 && v <= 1, 'from -1 to 1');
+    if (c.at >= duration) return;
+
+    const src = hasImpact ? impact(ctx, R, c.name, c.at, c.impact) : friction(ctx, R, c.name, c.at, c.friction);
+    const panner = ctx.createStereoPanner();
+    if (Array.isArray(pan)) {
+      panner.pan.value = pan[0][1];
+      panner.pan.setValueAtTime(pan[0][1], c.at);
+      for (const [dt, p] of pan) panner.pan.linearRampToValueAtTime(p, c.at + dt);
+    } else {
+      panner.pan.value = pan;
+    }
+    src.connect(panner);
+    dry.push(panner);
+    if (space && wet > 0) {
+      const send = ctx.createGain();
+      send.gain.value = wet;
+      panner.connect(send);
+      sends.push(send);
+    }
+    duckList.push(Object.freeze({
+      at: c.at,
+      length: hasImpact ? Math.max(0.06, c.impact.contact ?? 0.1) : c.friction.length,
+      level: hasImpact ? (c.impact.level ?? 1) * (c.impact.velocity ?? 1) : (c.friction.level ?? 1),
+    }));
+  });
+
+  const out = into || ctx.createGain();
+  const parts = [];
+  if (dry.length) {
+    const drySum = ctx.createGain();
+    sumInto(ctx, dry, drySum);
+    parts.push(drySum);
+  }
+  if (space && sends.length) {
+    sumInto(ctx, sends, space);
+    if (!roomConnected) parts.push(space);
+  }
+  if (parts.length) sumInto(ctx, parts, out);
+  return Object.freeze({ node: out, duck: Object.freeze(duckList) });
+}
+
 module.exports = {
   sumInto, voice, ambience, room, reverb, pluck, formant, bowed, reed,
-  hertz, ducking, duck, modes, impact, shaker, friction, bubble, wind, chip, scoreCurves,
+  hertz, ducking, duck, modes, impact, shaker, friction, bubble, wind, chip, foley, scoreCurves,
 };

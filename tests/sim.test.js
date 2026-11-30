@@ -11,7 +11,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { createHash } = require('node:crypto');
 
-const { simulate, chain, ring, grid } = require('../core/sim.js');
+const { simulate, chain, ring, grid, contactCues } = require('../core/sim.js');
 const { validate, solve } = require('../core/piece.js');
 const EXAMPLES = require('../examples/index.js');
 
@@ -1062,4 +1062,186 @@ test('simulate breaks a link at its second or past its stretch, and reports when
   assert.throws(() => simulate({ ...hung, breaks: [{ link: 3, at: 1 }] }), /simulate: break 0 link must be a link index from 0 to 0/);
   assert.throws(() => simulate({ ...hung, breaks: [{ link: 0 }] }), /simulate: break 0 needs at, the second it gives way, or stretch/);
   assert.throws(() => simulate({ ...hung, breaks: [{ link: 0, stretch: 1 }] }), /simulate: break 0 stretch must be a share above 1/);
+});
+
+test('simulate events record mass- and leverage-causal postSolve normalImpulse where contacts only see closing speed', () => {
+  // Prediction 1: two boxes dropped at vy = 200 (restitution 0, gravity 0) with mass 1 vs mass 10.
+  // Control (`contacts`) reports identical speed = 200 (ratio 1.00); `events` scales normalImpulse 10x.
+  const dropMass = (mass) => simulate({
+    frames: 24, hz: 24, restitution: 0, friction: 0,
+    walls: [{ from: [-200, 50], to: [200, 50] }],
+    bodies: [{ x: 0, y: 0, width: 40, height: 40, vy: 200, mass }],
+  });
+  const m1 = dropMass(1), m10 = dropMass(10);
+  assert.equal(m1.contacts[0].speed, m10.contacts[0].speed, 'control contacts ignore mass');
+  assert.equal(m1.events.length, 1);
+  assert.equal(m10.events.length, 1);
+  const massRatio = m10.events[0].normalImpulse / m1.events[0].normalImpulse;
+  assert.ok(Math.abs(massRatio - 10) < 0.05, `expected 10x normalImpulse for 10x mass, got ${massRatio}`);
+  assert.deepEqual([m1.events[0].a, m1.events[0].b, m1.events[0].kind], ['body:0', 'wall:0', 'impact']);
+
+  // Rotational moment-arm leverage: a long bar (120 x 16, mass 2) hitting a short anvil wall at x = 0 (CoM)
+  // vs x = 55 (tip) at identical vy = 200. Control `contacts` reports speed = 200 for both;
+  // postSolve `normalImpulse` at the tip is 1 / (1 + m r^2 / I) ~= 0.2875 of the centre hit.
+  const strikeBar = (wallX) => simulate({
+    frames: 24, hz: 24, restitution: 0, friction: 0,
+    walls: [{ from: [wallX - 2, 40], to: [wallX + 2, 40] }],
+    bodies: [{ x: 0, y: 0, width: 120, height: 16, vy: 200, mass: 2 }],
+  });
+  const centreHit = strikeBar(0), tipHit = strikeBar(55);
+  assert.ok(Math.abs(centreHit.contacts[0].speed - tipHit.contacts[0].speed) < 1e-6, 'control contacts ignore leverage');
+  const tipRatio = tipHit.events[0].normalImpulse / centreHit.events[0].normalImpulse;
+  assert.ok(tipRatio > 0.22 && tipRatio < 0.36, `tip strike normalImpulse ratio ${tipRatio} should sit near analytical 0.288`);
+
+  // Particle impacts also scale normalImpulse with mass and stay identical under everyPair.
+  const pLight = simulate({ frames: 12, hz: 24, restitution: 0.5, walls: [{ from: [-50, 30], to: [50, 30] }], particles: [{ x: 0, y: 0, radius: 5, vy: 200, mass: 1 }] });
+  const pHeavy = simulate({ frames: 12, hz: 24, restitution: 0.5, walls: [{ from: [-50, 30], to: [50, 30] }], particles: [{ x: 0, y: 0, radius: 5, vy: 200, mass: 6 }] });
+  assert.ok(Math.abs(pHeavy.events[0].normalImpulse / pLight.events[0].normalImpulse - 6) < 0.05, 'particle normalImpulse scales 6x');
+  const bFast = simulate(busy()), bEvery = simulate(busy(), { everyPair: true });
+  assert.ok(bFast.events.length > 15, `busy system recorded ${bFast.events.length} events`);
+  assert.equal(JSON.stringify(bFast.events), JSON.stringify(bEvery.events), 'broadphase and everyPair produce identical events');
+});
+
+test('simulate events filter resting chatter with Schmitt hysteresis and track multi-frame tangential slip', () => {
+  // Prediction 2a: 5-box resting stack under gravity over 240 frames emits 0 events despite steady support impulses.
+  const stacked = [];
+  for (let k = 0; k < 5; k++) stacked.push({ x: 0, y: 200 - 40 * (k + 0.5), width: 40, height: 40 });
+  const rest = simulate({ frames: 240, hz: 24, gravity: [0, G], bodies: stacked, walls: [FLOOR], friction: 0.5, restitution: 0.1 });
+  assert.equal(rest.events.length, 0, `resting 5-box stack emitted ${rest.events.length} false events`);
+
+  // Prediction 2b: oblique landing (vx = 300, vy = 240, friction = 0.35, restitution = 0) hits once, skids across frames, then stops.
+  const skid = simulate({
+    frames: 60, hz: 24, gravity: [0, G], restitution: 0, friction: 0.35,
+    walls: [FLOOR],
+    bodies: [{ x: -120, y: 150, width: 40, height: 40, vx: 300, vy: 240, mass: 2 }],
+  });
+  assert.equal(skid.contacts.length, 1, 'control contacts log only initial landing and miss the entire skid');
+  const impacts = skid.events.filter((e) => e.kind === 'impact');
+  const slips = skid.events.filter((e) => e.kind === 'slip');
+  assert.equal(impacts.length, 1, `expected 1 hysteresis-filtered landing impact, got ${impacts.length}`);
+  assert.ok(impacts[0].normalImpulse > 450 && impacts[0].slipSpeed > 180, `landing impact ${JSON.stringify(impacts[0])}`);
+  assert.ok(slips.length >= 6 && slips.length <= 35, `expected multi-frame slip events during skid, got ${slips.length}`);
+  for (let i = 1; i < slips.length; i++) {
+    assert.ok(slips[i].slipSpeed <= slips[i - 1].slipSpeed + 1e-6, `slip speed should decay monotonically: ${slips[i - 1].slipSpeed} -> ${slips[i].slipSpeed}`);
+  }
+  const lastSlipFrame = slips[slips.length - 1].frame;
+  assert.ok(lastSlipFrame < 50, `skid stopped by frame ${lastSlipFrame}, emitting 0 events over the remaining frames`);
+
+  // A block placed gently on a steep low-friction ramp slides without an impact event.
+  const ramp = simulate({
+    frames: 36, hz: 24, gravity: [0, G], restitution: 0, friction: 0.1,
+    walls: [{ from: [-200, -200], to: [200, 200] }],
+    particles: [{ x: 0, y: -10 * Math.SQRT2, radius: 10, mass: 1.5 }],
+  });
+  assert.equal(ramp.events.filter((e) => e.kind === 'impact').length, 0, 'gentle ramp start emits no impact');
+  assert.ok(ramp.events.filter((e) => e.kind === 'slip').length >= 10, 'steep ramp slide emits slip events');
+});
+
+test('simulate two-way couples rigid bodies and fluid via hydrodynamic drag, shear torque and wake displacement', () => {
+  // Prediction 3a: stationary box + off-centre upright bar in a rightward fluid jet vs uncoupled control.
+  const jetSources = [{ at: [0.18, 0.35], radius: 4, density: 25, push: [180, 0] }];
+  const bodies = [
+    { x: 110, y: 105, width: 32, height: 32, mass: 1 },
+    { x: 175, y: 145, width: 16, height: 100, mass: 1.2 },
+  ];
+  const uncoupled = simulate({ frames: 48, hz: 24, bodies });
+  const coupled = simulate({
+    frames: 48, hz: 24, bodies,
+    fluid: { cols: 40, rows: 30, bounds: [0, 0, 400, 300], viscosity: 0.15, sources: jetSources, drag: 3, displace: 0.8 },
+  });
+  assert.ok(Math.hypot(uncoupled.pose(47, 0)[0] - 110, uncoupled.pose(47, 0)[1] - 105) < 1e-12 && uncoupled.pose(47, 0)[2] === 0,
+    'uncoupled control stays still');
+  assert.ok(coupled.pose(47, 0)[0] > 125 && coupled.motion(47, 0)[0] > 15,
+    `fluid jet drags box 0 right to x=${coupled.pose(47, 0)[0]}, vx=${coupled.motion(47, 0)[0]}`);
+  assert.ok(Math.abs(coupled.pose(47, 1)[2]) > 0.08 && Math.abs(coupled.motion(47, 1)[2]) > 0.08,
+    `off-centre fluid jet torques upright bar: angle=${coupled.pose(47, 1)[2]}, spin=${coupled.motion(47, 1)[2]}`);
+
+  // Prediction 3b: fast rigid box moving right through stationary dye slows under fluid drag and advects dye rightward.
+  const dyeSpec = {
+    cols: 40, rows: 30, bounds: [0, 0, 400, 300], viscosity: 0.05, diffusion: 0.02,
+    sources: [{ at: [0.45, 0.5], radius: 4.5, density: 60, to: 0.05 }],
+  };
+  const mover = [{ x: 90, y: 150, width: 44, height: 44, vx: 260, mass: 3 }];
+  const freeRun = simulate({ frames: 36, hz: 24, bodies: mover, fluid: { ...dyeSpec, drag: 0, displace: 0 } });
+  const twoWay = simulate({ frames: 36, hz: 24, bodies: mover, fluid: { ...dyeSpec, drag: 2.2, displace: 1 } });
+  assert.ok(twoWay.motion(35, 0)[0] < 0.75 * freeRun.motion(35, 0)[0],
+    `fluid drag slows moving body from ${freeRun.motion(35, 0)[0]} to ${twoWay.motion(35, 0)[0]}`);
+
+  const dyeMeanX = (fl, f) => {
+    const d = fl.density(f);
+    let m = 0, sx = 0;
+    for (let k = 0; k < d.length; k++) { m += d[k]; sx += d[k] * (k % 41); }
+    return sx / m;
+  };
+  const shiftTwoWay = dyeMeanX(twoWay.fluid, 35) - dyeMeanX(freeRun.fluid, 35);
+  assert.ok(shiftTwoWay > 1.5, `moving rigid body displaces and carries dye rightward by ${shiftTwoWay.toFixed(2)} cells`);
+  const [u, v] = twoWay.fluid.velocity(20);
+  let div = 0, spd = 0;
+  for (let j = 2; j < 29; j++) {
+    for (let i = 2; i < 39; i++) {
+      const k = i + 41 * j;
+      div += Math.abs(0.5 * (u[k + 1] - u[k - 1] + v[k + 41] - v[k - 41]));
+      spd += Math.hypot(u[k], v[k]);
+    }
+  }
+  assert.ok(spd > 5 && div < 0.08 * spd, `projected wake stays incompressible: div=${div}, speed=${spd}`);
+  assert.ok(twoWay.fluid.density(35).every((x) => x >= 0 && Number.isFinite(x)), 'coupled fluid density stays finite and non-negative');
+
+  assert.throws(() => simulate({ frames: 4, hz: 24, bodies: mover, fluid: { cols: 16, rows: 16, bounds: [10, 0, 5, 10] } }),
+    /simulate: fluid bounds must be finite \[x0, y0, x1, y1\] with positive extents/);
+  assert.throws(() => simulate({ frames: 4, hz: 24, bodies: mover, fluid: { cols: 16, rows: 16, drag: -1 } }),
+    /simulate: fluid drag must be 0 or more/);
+  assert.throws(() => simulate({ frames: 4, hz: 24, bodies: mover, events: { hysteresis: 1.2 } }),
+    /simulate: events hysteresis must be above 0 and below 1/);
+});
+
+test('contactCues maps simulate events to impact and continuous friction sound cues plus recoil springs', () => {
+  const { foley } = require('../core/sound.js');
+  const { rng } = require('../core/rand.js');
+  const { fakeAudio } = require('./fake-media.js');
+
+  const run = simulate({
+    frames: 60, hz: 24, gravity: [0, G], restitution: 0.2, friction: 0.12,
+    walls: [{ from: [0, 300], to: [800, 300] }],
+    bodies: [{ x: 140, y: 120, width: 40, height: 40, vx: 320, vy: 220, mass: 2 }],
+  });
+  const mapped = contactCues(run.events, {
+    width: 800,
+    impulseScale: 600,
+    slipScale: 300,
+    impact: { pitch: 210, material: 'wood', hardness: 0.65, sub: 0.2 },
+    friction: { stiffness: 220, rough: 0.25 },
+    spring: { stiffness: 200, damping: 0.4 },
+    wet: 0.2,
+  });
+  const impactCues = mapped.cues.filter((c) => c.kind === 'impact');
+  const frictionCues = mapped.cues.filter((c) => c.kind === 'friction');
+  assert.ok(impactCues.length >= 2, `diminishing bounces before rest, got ${impactCues.length}`);
+  for (let i = 1; i < impactCues.length; i++) {
+    assert.ok(impactCues[i].impact.velocity < impactCues[i - 1].impact.velocity,
+      `bounce ${i} velocity ${impactCues[i].impact.velocity} should decay below ${impactCues[i - 1].impact.velocity}`);
+  }
+  const slipEvents = run.events.filter((e) => e.kind === 'slip');
+  assert.ok(slipEvents.length >= 6 && frictionCues.length >= 1 && frictionCues.length < slipEvents.length,
+    `contiguous slip frames grouped into ${frictionCues.length} friction cue(s) from ${slipEvents.length} slip frames`);
+  assert.ok(impactCues[0].impact.velocity > 0.3 && impactCues[0].impact.velocity <= 1, 'impact velocity scaled from normalImpulse');
+  assert.ok(frictionCues[0].friction.length >= 0.08, 'friction cue satisfies minimum length');
+  assert.equal(frictionCues[0].friction.speed[frictionCues[0].friction.speed.length - 1][1], 0, 'friction speed curve closes cleanly at 0');
+
+  const bodySpring = mapped.spring('body:0');
+  const wallSpring = mapped.spring('wall:0');
+  const idleSpring = mapped.spring('body:99');
+  const hitT = impactCues[0].at;
+  assert.equal(bodySpring(0), 0, 'spring is 0 before impact');
+  assert.ok(bodySpring(hitT + bodySpring.peakAt) > 0.3, 'spring recoils after impact');
+  assert.ok(Math.abs(bodySpring(hitT + bodySpring.peakAt) - wallSpring(hitT + wallSpring.peakAt)) < 1e-12, 'both participants share the impact spring');
+  assert.equal(idleSpring(hitT + 0.05), 0, 'untouched entity safely returns 0');
+
+  const { Context, record } = fakeAudio();
+  const ctx = new Context(2, 48000 * 3, 48000);
+  const rendered = foley(ctx, rng(5), mapped.cues, { into: ctx.destination });
+  assert.equal(rendered.duck.length, mapped.cues.length);
+  const arrive = new Map();
+  for (const node of record.nodes) for (const t of node.to) arrive.set(t, (arrive.get(t) || 0) + 1);
+  for (const [t, k] of arrive) assert.ok(k <= 2, `a ${t.kind} takes ${k} inputs`);
 });
