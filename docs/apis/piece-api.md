@@ -300,18 +300,20 @@ The runtime skill's [plan poses before motion](../../skills/artifex/reference/fi
 
 ### Key outlines
 
-A key track's value can also count through key outlines: one closed or open outline per pose, each traced with the same points in the same order. Both functions come from `artifex/core/geom.js`.
+A key track's value can also count through key outlines: point-by-point linear poses traced with the same point count (`keyOutline`), or unequal-vertex and rotating poses aligned by dynamic programming (`matchOutlines`) and blended by intrinsic turning angles and edge lengths (`morphOutline`). All four functions come from `artifex/core/geom.js`.
 
 | Function | Contract |
 | --- | --- |
 | `keyOutline(keys, v)` | `keys` is an array of at least two outlines with the same point count. `v` is a finite number. The floor of `v` picks the pair of keys and the fraction blends them point by point: `1.25` is a quarter of the way from key 1 to key 2. Each key comes back exactly on its whole value, and a value below 0 or above `keys.length - 1` holds the nearer end key. Returns new points; the keys are not changed. |
 | `keyOutline(keys, v, weights)` | `v` is an array of track values, and `weights` holds one row per point, each row one non-negative number per track value with a positive sum. Point `i` reads the weighted mean of the values, `Σ w[i][j] · v[j] / Σ w[i][j]`, then blends as above. |
+| `matchOutlines(a, b, { close = true, landmarks = null, cyclic = true, orient = null })` | Aligns two closed or open outlines `a` and `b` of equal or unequal vertex counts via dynamic programming over turning angles and normalized arc length, preserving explicit `[indexA, indexB]` `landmarks` when given (and searching cyclic seam offsets and matching ring winding on closed outlines when `landmarks` is omitted). Subdivides opposing spans at merged arc-length knots so every vertex of both outlines survives. Returns `{ a, b, pairs }` with `a.length === b.length`. |
+| `morphOutline(a, b, u, opts)` / `morphOutline(keys, v, opts)` | Blends two outlines at `u` in `[0, 1]` or steps across two or more `keys` at track value `v` by interpolating intrinsic edge lengths, turning angles and Procrustes orientation (with exact Lagrange-multiplier polygon closure when `close = true`, and placement anchored at `anchor`: `'centroid'` default for closed rings, `'start'` default for open lines, or a vertex index). Set `align: false` when passing outlines already matched in a build stage by `matchOutlines`. |
 | `keyFaults(keys, { ratio, steps = 2, close = true })` | Samples `keyOutline(keys, s / steps)` for every whole `s` from 0 to `(keys.length - 1) * steps`, so the default looks at each key and each blend's middle. Span `i` joins point `i` to the next; `close` adds the span from the last point back to the first. Returns every `{ type: 'cross', at, spans: [i, j], point }` where two spans that share no point meet, in sample order, then every `{ type: 'stretch', at: [k, k + 1], span, ratio }` where a span's longest length over the samples from key `k` to key `k + 1` is more than `ratio` times its shortest. Returns `[]` when there are none. `ratio` is required and must be a finite number above 1; `steps` must be a positive integer. |
 
-`keyFaults` misses a crossing that falls between two samples; a larger `steps` samples finer. It costs O(points²) per sample, so run it in a test or a build stage, never in `draw`. Every invalid key list, value, weights row, ratio or step count throws by name, such as `keyOutline: key 1 has 3 points, key 0 has 4; trace every key with the same points in the same order`.
+`keyFaults` misses a crossing that falls between two samples; a larger `steps` samples finer. It costs O(points²) per sample, so run it in a test or a build stage, never in `draw`. Every invalid key list, value, weights row, landmark pair, ratio or step count throws by name, such as `keyOutline: key 1 has 3 points, key 0 has 4; trace every key with the same points in the same order`.
 
 ```js
-const { keyOutline, keyFaults } = require('artifex/core/geom.js');
+const { keyOutline, keyFaults, matchOutlines, morphOutline } = require('artifex/core/geom.js');
 
 const rest = [[0, 0], [10, 0], [10, 10], [0, 10]];
 const reach = [[0, 0], [14, -2], [12, 12], [0, 10]];
@@ -319,6 +321,10 @@ keyOutline([rest, reach], 0.5);   // [[0, 0], [12, -1], [11, 11], [0, 10]]
 
 // Points 0 and 1 follow the first track, 3 the second, and 2 halfway between.
 keyOutline([rest, reach], [1, 0], [[1, 0], [1, 0], [1, 1], [0, 1]]);
+
+// Unequal-vertex or rotating outlines aligned once in build and morphed in draw without shrinkage.
+const aligned = matchOutlines([[0, -20], [18, 12], [-18, 12]], reach);
+morphOutline(aligned.a, aligned.b, 0.5, { align: false });
 
 keyFaults([rest, reach], { ratio: 1.5 });   // [] when no blend crosses or stretches
 ```
