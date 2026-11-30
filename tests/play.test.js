@@ -151,7 +151,7 @@ test('a session file is checked by shape before anything runs, and never execute
   const saved = JSON.parse(JSON.stringify(playGame().s.save()));
   const bad = (change, pattern) => assert.throws(() => play.rerun(FIXTURE, { ...saved, ...change }), (e) => e instanceof PieceError && pattern.test(e.message), JSON.stringify(change));
   bad({ piece: 'other' }, /^session: the session is of piece "other", not play-piece/);
-  bad({ artifex: '0.0.1' }, /session: the session was made by artifex "0.0.1" and this is 0\.1\.0/);
+  bad({ artifex: '0.0.1' }, new RegExp('session: the session was made by artifex "0\\.0\\.1" and this is ' + VERSION.replace(/\./g, '\\.') + ';'));
   bad({ hz: 30 }, /session: the session ticks 30 times a second and play-piece ticks 60/);
   bad({ size: { w: 1, h: 1 } }, /session: the session was played at \{"w":1,"h":1\} and play-piece draws at \{"w":160,"h":120\}/);
   bad({ seed: -1 }, /session: seed must be an integer in \[0, 2\^32-1\]/);

@@ -5,7 +5,7 @@ argument-hint: "<what to make — optional seed, size, output or style name>"
 license: FSL-1.1-ALv2
 compatibility: Requires Node 22 or later and the whole Artifex plugin, not this skill folder alone — the piece contract, the core modules and the npm scripts named here ship with the plugin or a clone of the repository. PNG contact sheets and time strips (--png), npm run film, a PNG from npm run still, npm run browser and replay of a PNG or film also need installed Microsoft Edge, or Chrome or Chromium where Edge is absent. Nothing here needs network access or a dependency install.
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 # Artifex
