@@ -92,7 +92,7 @@ Read [verifying changes](verification.md#focused-checks-by-area) for the tests t
 | [`core/field.js`](../../core/field.js) | Grid sampling, derivatives and composition, isolines and streamlines; see the [field API](../apis/fields.md). |
 | [`core/instruments.js`](../../core/instruments.js) | Acoustic voices by name, each a recipe for the sound module's `voice` or `pluck`; see [the soundtrack](../apis/piece-api.md#soundtrack). |
 | [`core/score.js`](../../core/score.js) | Even rhythms, triad moves, least-motion voicings and shots as whole bars; see [authored time](../apis/piece-api.md#authored-time). |
-| [`core/grow.js`](../../core/grow.js) | Tone as evenly spaced dots, and lines that branch towards attractors; see [growth by rule](../apis/grow.md). |
+| [`core/grow.js`](../../core/grow.js) | Tone as evenly spaced dots, lines that branch towards attractors, L-systems and their turtle lines, a line that folds as it lengthens, and reaction-diffusion; see [growth by rule](../apis/grow.md). |
 | [`core/diagram.js`](../../core/diagram.js) | A radar, a timeline, a layered graph and a sankey laid out from data as geometry only; see [diagrams](../apis/diagrams.md). |
 | [`core/deform.js`](../../core/deform.js) | A filled outline meshed once and bent by a few pins; see [shapes bent by pins](../apis/deform.md). |
 | [`core/solid.js`](../../core/solid.js) | Solids, a camera and the lines a drawing of them shows, hidden parts cut away; see [solids drawn as lines](../apis/solids.md). |

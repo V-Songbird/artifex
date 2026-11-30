@@ -204,8 +204,8 @@ require('artifex/core/field.js')   // sampleGrid, gradient, curl, warp, threshol
   // isolines, streamline, streamlines,
   // evenStreamlines (long lines that fill a box),
   // gabor (directional & narrowband surface noise)
-require('artifex/core/grow.js')    // stipple (tone as dots), colonise (lines that
-  // branch towards attractors)
+require('artifex/core/grow.js')    // stipple, colonise, lsystem, turtle,
+  // differential, grayScott (rule growth)
 require('artifex/core/diagram.js') // radar, timeline, layered, sankey (diagrams laid
   // out as geometry for the piece to draw)
 require('artifex/core/deform.js')  // shapeMesh (holes + gap-safe), deformer (geodesic falloff),

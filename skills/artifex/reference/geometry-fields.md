@@ -269,6 +269,16 @@ beside `pts`, and you add whatever end a nib, brush or cut edge needs.
   piece a width that adds up from the tips, so the form follows where the
   attractors lie and never looks drawn branch by branch. See
   [growth by rule](../../../docs/apis/grow.md).
+- **A rule can grow the form itself.** The same module rewrites a word
+  (`lsystem`) and draws it (`turtle`), which can bend it by a pull and, when
+  asked, prune it where lines would cross; `differential` folds a line that
+  lengthens without crossing itself, for ruffled edges and winding ridges;
+  `grayScott` settles into spots, stripes or mazes that can turn with a
+  direction, as maps to shade or to outline with `isolines`. All but
+  `turtle` take the seed, so a re-roll gives another individual of one kind.
+  A large one costs too much to repeat each frame: grow it in the build.
+  Pruning also removes all that grew from a cut line, and a reaction can die
+  out, so look at what came back.
 - **A painted shape bends along its length, not at a hinge.** A leaf, a
   sleeve, a tail or a body drawn as one outline that only turns at joints
   reads as a cut-out. Mesh the outline once (`shapeMesh` of
