@@ -112,9 +112,13 @@ module.exports = {
   ([build the film in order](films.md#build-the-film-in-order)). It is a
   large file, and a film of one shot or a few seconds is written faster
   from this page: open it only for a film of several shots.
-- **The first draft is looked at before it is extended.**
-  `npm --prefix "<library root>" run seeds -- "./my-piece.cjs" --frames 9 --sound --png`
-  shows the whole film and its soundtrack in seconds; the other strips are in
+- **Test the biggest doubt first, then look at the first draft before it is extended.**
+  Before building out scenes, settle the single riskiest contact, transformation
+  or view on a minimal two-side `--at` strip while changing the staging costs
+  nothing. Then `npm --prefix "<library root>" run seeds -- "./my-piece.cjs" --frames 9 --sound --png`
+  shows the whole film and its soundtrack in seconds, and saving the blocked
+  draft at design scale (`npm --prefix "<library root>" run film -- "./my-piece.cjs" --scale 1 --out "./my-piece-blocked.mp4"`)
+  keeps a baseline to measure later passes against; the other strips are in
   [look, then export](#look-then-export).
 
 ## The plan on paper
@@ -336,12 +340,16 @@ The film export prints one line per look no fresh strip shows, with
 the seeds options that draw it, and lists them in `<film>.mp4.json` under
 `looks.missing` and `looks.stale`; a look is stale when the piece's module, or
 one it reaches by relative `require`, changed after its strip.
-The film is saved either way. The
+The film is saved either way, and `<film>.mp4.json`'s `decoded` checks the
+delivered track's length (`driftMs`), loudness (`lufs`) and true peak (`dbtp`). The
 [fresh-eyes review](films.md#fresh-eyes-review) gets a
 reading of the finished frames from someone without this work's context; when
 no subagent can start, the same questions asked of the decoded frames
 (`npm --prefix "<library root>" run replay -- "./my-piece.mp4" --piece "./my-piece.cjs" --save-frames 0,1.5s,4s`)
-and the strips are a self-review, named as one in the report.
+and the strips are a self-review, named as one in the report, and when no one
+listened to the saved file at speed, the report states that cue timing and
+headroom were measured on the decoded soundtrack while balance, timbre and
+masking remain unheard.
 
 ## The rest of films, by need
 

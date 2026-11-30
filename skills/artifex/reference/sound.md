@@ -117,7 +117,11 @@ voice per swell.
   it; a bed over the ends counts only if it is within about 10 LU of the
   soundtrack's loudness. A mix keeps its own transients when attacks are
   softened or peaks tamed in the piece. `npm run browser` reports each
-  decoded film's loudness, true peak and limiting.
+  decoded film's loudness, true peak and limiting, and `<film>.mp4.json`'s
+  `decoded` records the saved file's own decoded `driftMs`, `lufs` and `dbtp`
+  (since AAC and Opus encoding can overshoot the pre-encode ceiling); when an
+  agent cannot play the saved file back, report balance, timbre and masking as
+  unheard rather than verified by meters alone.
 - **Sum voices two at a time.** Installed Edge adds up three or more
   connections into one input in an order that changes from render to render,
   so such a graph renders other last bits each time, and its film other audio

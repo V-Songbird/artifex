@@ -180,9 +180,9 @@ async function exportInPage(name, opts, reframe = null, picture = null, seed = n
 // the file's `bytes`, AAC or Opus, drawn as a time strip's --sound picture
 // `width` pixels wide with the frames a nine-frame strip shows marked, a
 // cut where each of `shots` after the first starts and each silent stretch shaded, so what shows is what the
-// file plays: { png, seconds, peakDb, rmsDb: { min, max } }, the PNG in
+// file plays: { png, seconds, driftMs, lufs, dbtp, peakDb, rmsDb: { min, max } }, the PNG in
 // base64, or { error } when the browser cannot decode it or it holds no samples.
-async function soundInPage(bytes, report, width, wave, rows, shots = null) {
+async function soundInPage(bytes, report, width, wave, rows, shots = null, loudness = typeof window !== 'undefined' && window.__artifex && window.__artifex.loudness) {
   try {
     const buffer = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(bytes.slice().buffer);
     const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
@@ -196,8 +196,13 @@ async function soundInPage(bytes, report, width, wave, rows, shots = null) {
     canvas.width = width; canvas.height = 16 + wave + 6 + rows + 18;
     drawSound(canvas.getContext('2d'), pic, { wave, marks, cuts, silences: silentSpans(squares, buffer.sampleRate) });
     const { peakDb, rmsDb } = soundSummary(pic), round = (db) => Math.round(db * 10) / 10;
+    const round2 = (v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
+    const meter = typeof loudness === 'function' ? loudness(buffer) : null;
+    const driftMs = report && report.frames && report.hz ? Math.round((pic.seconds - report.frames / report.hz) * 1000) : undefined;
     return {
       png: canvas.toDataURL('image/png').split(',')[1], seconds: pic.seconds,
+      ...(driftMs !== undefined && { driftMs }),
+      ...(meter && { lufs: round2(meter.lufs), dbtp: round2(meter.dbtp) }),
       peakDb: round(peakDb), rmsDb: { min: round(rmsDb.min), max: round(rmsDb.max) },
     };
   } catch (e) { return { error: String((e && e.message) || e) }; }
@@ -335,7 +340,12 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   const soundFile = target.file + '.sound.png';
   fs.rmSync(soundFile, { force: true });
   if (sound && sound.png) fs.writeFileSync(soundFile, Buffer.from(sound.png, 'base64'));
-  const decoded = sound && (sound.png ? { file: soundFile, seconds: sound.seconds, peakDb: sound.peakDb, rmsDb: sound.rmsDb } : { error: sound.error });
+  const decoded = sound && (sound.png ? {
+    file: soundFile, seconds: sound.seconds,
+    ...(sound.driftMs !== undefined && { driftMs: sound.driftMs }),
+    ...(sound.lufs !== undefined && { lufs: sound.lufs, dbtp: sound.dbtp }),
+    peakDb: sound.peakDb, rmsDb: sound.rmsDb,
+  } : { error: sound.error });
   const reportFile = target.file + '.json';
   const forced = options.browser.force;
   const gpuCrash = options.crashGpu !== undefined && { atMs: options.crashGpu, crashed: !!crashed };

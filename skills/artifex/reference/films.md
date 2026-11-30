@@ -33,7 +33,9 @@ against; a brief that names its looks is the list. These four start it:
 - a story device a viewer names before it lands, such as spinning clock hands
   for time passing or a wilted flower that blooms again as the happy end: a
   beat sheet that names each stock device keeps it only where the film turns
-  it.
+  it;
+- a handsome object that only sits, turns or comes apart under light, with
+  nothing acting on, reacting to or changing anything else.
 
 A grain pass over the finished frame is not on a film's list: a film declares
 it once, as its [finish](#film-finish).
@@ -210,7 +212,13 @@ bounds that skip them without changing a pixel: since
 `Math.hypot(x, y) >= Math.max(Math.abs(x), Math.abs(y))`, a point whose larger
 coordinate already reaches a radius lies outside it with no square root. Time the
 change with forced draws, such as a [time strip](#look-at-a-film)'s draw
-times, before blaming the GPU or moving the pass there. Together these cut a
+times, before blaming the GPU or moving the pass there, and before committing
+to a heavy pass or multi-sample `shutter`, time a strip across its costliest
+frames, check whether `report.rasterizer` drew on the GPU or in memory, scale
+that cost by the frame and shutter counts so the export finishes within budget,
+and inspect 100% crops on both sides of every join where two rendering routes
+(such as half-size maps, cached sprites or stitched scenes) meet for jumps in
+scale, edge hardness or black point. Together these cut a
 measured export's draw time by 41% with identical frames. A soft edge, a cast
 shadow's penumbra, haze or an out-of-focus near plane needs no per-pixel
 blur: `soft` from `artifex/styles/kit.js` paints into a buffer at a scale of
@@ -366,7 +374,10 @@ plot may change in the making, that may not. A sentence that takes a side,
 reports events; if it would fit any other subject, it describes the look. A
 film made from a source, such as a text, a song or a data set, also writes
 the one thing from it that survives, and cuts or invents the rest freely:
-no scene exists only because the source has it. Then the
+no scene exists only because the source has it. When a brief names a
+container, such as a showreel, launch film, montage, demo or title sequence,
+make the one film that would be the strongest work inside it, with every mark
+and title belonging to that subject's world. Then the
 spine, one line each, in this order: the subject and what it wants;
 what stands against it; the inner obstacle; the need; what is lost if it
 fails; what it does every day; until one day...; because of that... (as many
@@ -1299,13 +1310,18 @@ hold are over; a sound that starts with music on a beat marked `forward: true`
 dips nothing. The dips are in `s.cues.ducks`, and `DUCK = null` leaves the
 music level.
 
-**Blocking the whole film first finds timings where a change costs a
-number.** Every shot as flat grey shapes, each element of the cue table a
+**Prove the biggest doubt first, then block the whole film where a change costs
+a number.** Before building scenes, test the single part most likely to fail —
+often where one thing meets or becomes another — on a minimal two-side `--at`
+strip, revising the staging while nothing else depends on it. Then draw every
+shot as flat grey shapes, each element of the cue table a
 plain block at its place, size and depth, moving on its real cues and the
 camera track, over the soundtrack at its real timings, with a plain tone of
-the right length where a sound is not designed yet, saved with
-`npm --prefix "<library root>" run film -- "./my-piece.cjs"` and watched end
-to end, at speed, with sound, shows only the story and the rhythm: whether
+the right length where a sound is not designed yet, saved at design scale to
+its own file with
+`npm --prefix "<library root>" run film -- "./my-piece.cjs" --scale 1 --out "./my-piece-blocked.mp4"`
+so later passes can be checked against it (`replay --lag`), and watched end
+to end, at speed, with sound: that draft shows only the story and the rhythm, whether
 each scene causes the next, the turn lands, the pace follows its curve,
 nothing is held past its point or cut before it reads. When a
 scene's timing is in doubt, its shot's `TEMPO` in the
@@ -4612,8 +4628,13 @@ After each scene, and once over the whole film:
    PNG files in `my-piece.mp4-frames/`; at the times listed in step 1, each
    file at 100% shows the grain, fine lines and colour the encoder lost
    ([replaying a saved file](../../../docs/knowledge/command-line-tools.md#replaying-a-saved-file)).
-   Adding `--lag "./before.mp4" --at 2.5s --region x,y,w,h` says how many
-   frames a beat moved between two renders; it never changes the verdict.
+   Adding `--lag "./my-piece-blocked.mp4" --at 2.5s --region x,y,w,h` says how many
+   frames a beat moved between the kept blocked draft and the finished render; it never changes the verdict.
+   Check `<film>.mp4.json`'s `decoded` for the delivered file's audio length
+   (`driftMs`), loudness (`lufs`) and true peak (`dbtp`), and when no one has
+   heard the saved file at speed, say in the report that cue timing and
+   headroom were verified by measurement while balance, timbre and masking
+   remain unheard.
    `npm run film` names each look above (seeds, frames, `--at`, `--contacts`,
    `--loupe`, and `--shots` and `--sound` where they apply) that is missing or
    stale, and says on stderr what a [fresh-eyes review](#fresh-eyes-review)

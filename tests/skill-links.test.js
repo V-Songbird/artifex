@@ -206,6 +206,11 @@ function links(text) {
     for (const [off, line] of starts) if (off <= m.index) n = line;
     out.push({ target: m[1], n });
   }
+  for (const m of joined.matchAll(/\b(?:src|href)\s*=\s*(?:"([^"\s]+)"|'([^'\s]+)')/gi)) {
+    let n = starts[0][1];
+    for (const [off, line] of starts) if (off <= m.index) n = line;
+    out.push({ target: m[1] || m[2], n });
+  }
   return out;
 }
 
@@ -618,8 +623,36 @@ test('a broken anchor between two docs is caught, a good one is not', () => {
 
 test('every relative link and anchor in the public docs resolves', (t) => {
   if (!fs.existsSync(path.join(ROOT, 'docs'))) return t.skip('no docs/ in this copy');
-  const problems = docsProblems('docs');
-  assert.strictEqual(problems.length, 0, `broken links in docs/:\n${problems.slice(0, 20).join('\n')}`);
+  const problems = docsProblems('docs').concat(fs.existsSync(path.join(ROOT, 'README.md')) ? brokenLinks('README.md') : []);
+  assert.strictEqual(problems.length, 0, `broken links in docs/ or README.md:\n${problems.slice(0, 20).join('\n')}`);
+});
+
+const HYGIENE_PATTERNS = [
+  [/[A-Za-z]:[/\\]Users[/\\]/i, 'Windows user path'],
+  [/\/Users\/[A-Za-z0-9._-]+\//, 'macOS user path'],
+  [/\/home\/(?!you\/)[A-Za-z0-9._-]+\//, 'Linux home path'],
+  [/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/, 'GitHub token'],
+  [/-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----/, 'private key block'],
+];
+
+function hygieneProblems(text) {
+  return HYGIENE_PATTERNS.flatMap(([rx, label]) => (rx.test(text) ? [label] : []));
+}
+
+test('tracked text files hold no local user paths, tokens or private keys, and HTML src/href links are checked', (t) => {
+  assert.deepStrictEqual(links('<img src="assets/icon.svg"> `<a href="skip.md">` <a href="docs/a.md#x">a</a>'), [
+    { target: 'assets/icon.svg', n: 1 },
+    { target: 'docs/a.md#x', n: 1 },
+  ]);
+  assert.deepStrictEqual(hygieneProblems('ok /' + 'home/you/.artifex and C:/x/a.cjs'), []);
+  assert.deepStrictEqual(hygieneProblems('C:\\' + 'Users\\alice\\x /' + 'Users/bob/x /' + 'home/eve/x ghp_' + 'a'.repeat(24)), [
+    'Windows user path', 'macOS user path', 'Linux home path', 'GitHub token',
+  ]);
+  if (!fs.existsSync(path.join(ROOT, '.git'))) return t.skip('no git index in this copy');
+  const files = execFileSync('git', ['ls-files', '--cached', '-z'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    .split('\0').filter((f) => f && !/\.(?:png|jpe?g|webp|gif|mp4|webm|ico|woff2?)$/i.test(f) && !PRIVATE.some((p) => f === p || f.startsWith(p + '/')) && fs.existsSync(path.join(ROOT, f)));
+  const hits = files.flatMap((rel) => hygieneProblems(fs.readFileSync(path.join(ROOT, rel), 'utf8')).map((label) => `${rel}: ${label}`));
+  assert.strictEqual(hits.length, 0, `tracked files contain local paths or credentials:\n${hits.slice(0, 20).join('\n')}`);
 });
 
 test('the films.md anchors npm run film names exist', () => {

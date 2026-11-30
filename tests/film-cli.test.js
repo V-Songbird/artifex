@@ -595,18 +595,23 @@ test('film: a film with sound writes its decoded soundtrack\'s picture beside th
     assert.deepEqual(fs.readFileSync(file), png);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'f.mp4.json'), 'utf8')).decoded, { file, seconds: 1, peakDb: -1.5, rmsDb: { min: -60, max: -12 } });
     assert.match(lines[0], /with an AAC soundtrack\..* Decoded soundtrack: .*f\.mp4\.sound\.png\. Report: /);
+    // When the page supplies loudness and true peak on the decoded track, the report carries driftMs, lufs and dbtp too.
+    const measured = { ...sound, driftMs: 0, lufs: -14.02, dbtp: -1.38 };
+    await main(['readout', '--out', 'm.mp4'], async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('a'), sound: measured }), dir);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'm.mp4.json'), 'utf8')).decoded,
+      { file: path.join(dir, 'm.mp4.sound.png'), seconds: 1, driftMs: 0, lufs: -14.02, dbtp: -1.38, peakDb: -1.5, rmsDb: { min: -60, max: -12 } });
     // A decode the browser refuses is named; an earlier picture never stands in for it.
     await main(['readout', '--out', 'f.mp4'], async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('a'), sound: { error: 'Unable to decode audio data' } }), dir);
     assert.equal(fs.existsSync(file), false);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'f.mp4.json'), 'utf8')).decoded, { error: 'Unable to decode audio data' });
-    assert.match(lines[1], / The soundtrack could not be decoded to draw it: Unable to decode audio data\. Report: /);
+    assert.match(lines[2], / The soundtrack could not be decoded to draw it: Unable to decode audio data\. Report: /);
     // A silent film says nothing new.
     fs.writeFileSync(file, png);
     const silent = { ...report, sound: null };
     await main(['drift', '--out', 'f.mp4'], async () => ({ browser: 'Edge/1', report: silent, bytes: Buffer.from('a'), sound: null }), dir);
     assert.equal(fs.existsSync(file), false);
     assert.equal('decoded' in JSON.parse(fs.readFileSync(path.join(dir, 'f.mp4.json'), 'utf8')), false);
-    assert.doesNotMatch(lines[2], /soundtrack/);
+    assert.doesNotMatch(lines[3], /soundtrack/);
   } finally { console.log = log; }
 });
 
@@ -634,6 +639,11 @@ test('film: the decoded soundtrack\'s picture marks each shot cut where the next
   assert.deepEqual(drawn.filter(([key]) => key === 'fillRect').map(([, x]) => x + 1), [100, 300], 'a red line where turn and close start, 12 and 36 of 48 frames');
   assert.deepEqual(drawn.filter(([key, text]) => key === 'fillText' && /^[a-z]/.test(text)).map(([, text]) => text), ['turn', 'close']);
   assert.ok(Math.abs(sound.peakDb + 6) < 0.1 && sound.rmsDb.max <= sound.peakDb, 'the shared summary, rounded to 0.1 dB');
+  assert.equal(sound.driftMs, 0, 'decoded duration matches the frame grid');
+  const { measureLoudness } = require('../core/film.js');
+  const withMeter = (await soundInNode(2.04, report, null, (b, r, w, wv, rw, s) => soundInPage(b, r, w, wv, rw, s, measureLoudness))).sound;
+  assert.equal(withMeter.driftMs, 40);
+  assert.ok(Number.isFinite(withMeter.lufs) && Number.isFinite(withMeter.dbtp) && withMeter.dbtp >= withMeter.peakDb - 0.1);
   assert.equal((await soundInNode(2, report, null)).drawn.filter(([key]) => key === 'fillRect').length, 0, 'a piece with no shot list has no cuts');
   // A track that decodes to no samples is named, never drawn with its marks at NaN.
   assert.deepEqual(await soundInNode(0, report, null), { sound: { error: 'the soundtrack holds no samples, so there is nothing to draw' }, drawn: [] });
