@@ -9,7 +9,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { span, ease, tween, keys, flow, gait, drawingAt, bars, shots, shotAt, spring, follow, recoil } = require('../core/time.js');
+const { span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars, shots, shotAt, spring, follow, recoil } = require('../core/time.js');
 const { validate, clockAt } = require('../core/piece.js');
 const { playheads, renderSound } = require('../core/render.js');
 const { fakeAudio } = require('./fake-media.js');
@@ -662,4 +662,112 @@ test('recoil superposes damped impulse kicks, peaks at weight, matches RK4 ODE i
   assert.throws(() => recoil([{ t: 1 }, { t: 0.5 }], { stiffness: 100, damping: 1 }), /recoil: event 1 at 0\.5 comes before event 0 at 1/);
   assert.throws(() => recoil([{ t: 0 }], { stiffness: 100, damping: 1, scale: 0 }), /recoil: scale must be a positive, finite number/);
   assert.throws(() => track(Number.NaN), /recoil: the moment must be a finite number/);
+});
+
+// ---------------------------------------------------------------------------
+// gaitAt
+// ---------------------------------------------------------------------------
+
+// Walks `walk` from `from` to `to` in steps of `dt` and checks every channel's runs: a planted anchor
+// never changes while u climbs through [0, 1), a swing leaves anchor for anchor + 1, and touch-down
+// lands on the swing's next anchor. Returns counts and the first few faults, never the frames.
+function checkRuns(walk, opts, from, to, dt) {
+  const count = opts.count ?? 2;
+  const prev = Array(count).fill(null);
+  const seen = { frames: 0, touchdowns: 0, liftoffs: 0, bad: [] };
+  for (let x = from; x < to; x += dt) {
+    const g = gaitAt(walk, x, opts);
+    seen.frames++;
+    for (const c of g.contacts) {
+      const p = prev[c.index];
+      if (!(c.u >= 0 && c.u < 1)) seen.bad.push(`x ${x} channel ${c.index}: u ${c.u}`);
+      if (c.planted && c.nextAnchor !== c.anchor) seen.bad.push(`x ${x} channel ${c.index}: planted nextAnchor`);
+      if (!c.planted && c.nextAnchor !== c.anchor + 1) seen.bad.push(`x ${x} channel ${c.index}: swing nextAnchor`);
+      if (p) {
+        if (p.planted === c.planted) {
+          if (c.anchor !== p.anchor) seen.bad.push(`x ${x} channel ${c.index}: anchor moved ${p.anchor} to ${c.anchor}`);
+          if (c.u < p.u) seen.bad.push(`x ${x} channel ${c.index}: u fell ${p.u} to ${c.u}`);
+        } else if (p.planted) {
+          seen.liftoffs++;
+          if (c.anchor !== p.anchor) seen.bad.push(`x ${x} channel ${c.index}: lift-off changed anchor`);
+        } else {
+          seen.touchdowns++;
+          if (c.anchor !== p.nextAnchor) seen.bad.push(`x ${x} channel ${c.index}: touch-down anchor ${c.anchor}, swing aimed at ${p.nextAnchor}`);
+        }
+      }
+      prev[c.index] = c;
+    }
+  }
+  return seen;
+}
+
+test('gaitAt alternates two contacts over steps of different lengths with no anchor jump', () => {
+  const walk = gait(10, [12, 12, 10, 10]);
+  const seen = checkRuns(walk, {}, 10, 54 - 1e-6, 0.25);
+  assert.deepStrictEqual(seen.bad.slice(0, 3), []);
+  assert.ok(seen.frames > 170, `frames ${seen.frames}`);
+  assert.ok(seen.touchdowns >= 2 && seen.liftoffs >= 2, `touchdowns ${seen.touchdowns}, liftoffs ${seen.liftoffs}`);
+
+  // Channel 0 starts its cycle at once and channel 1 half a cycle (one step) later.
+  const at0 = gaitAt(walk, 10);
+  assert.strictEqual(at0.stride, 0);
+  assert.strictEqual(at0.step, 0);
+  assert.deepStrictEqual(at0.contacts.map((c) => c.phase), [0, 0.5]);
+  assert.deepStrictEqual(at0.contacts.map((c) => c.duty), [0.6, 0.6]);
+  assert.strictEqual(at0.contacts[0].planted, true);
+  assert.strictEqual(at0.contacts[0].u, 0);
+  assert.strictEqual(at0.contacts[1].planted, true);
+  assert.strictEqual(at0.contacts[1].anchor, -1);
+
+  // One cycle spans two steps: half-way through step 0 channel 0 is a quarter into its cycle.
+  const mid = gaitAt(walk, 16);
+  assert.ok(Math.abs(mid.stride - 0.5) < 1e-12 && mid.step === 0 && Math.abs(mid.phase - 0.5) < 1e-12);
+  assert.ok(mid.contacts[0].planted && Math.abs(mid.contacts[0].u - 0.25 / 0.6) < 1e-12);
+
+  // With duty 0.6 the two channels are never both in the air.
+  let both = 0;
+  for (let x = 10; x < 53.99; x += 0.25) if (gaitAt(walk, x).contacts.every((c) => !c.planted)) both++;
+  assert.strictEqual(both, 0);
+});
+
+test('gaitAt reads four channels with their own phases and duties', () => {
+  const walk = gait(10, [12, 12, 10, 10]);
+  const opts = { count: 4, phases: [0, 0.5, 0.25, 0.75], duty: [0.65, 0.65, 0.6, 0.6] };
+  const seen = checkRuns(walk, opts, 10, 54 - 1e-6, 0.125);
+  assert.deepStrictEqual(seen.bad.slice(0, 3), []);
+  assert.ok(seen.touchdowns >= 3 && seen.liftoffs >= 3,`touchdowns ${seen.touchdowns}, liftoffs ${seen.liftoffs}`);
+
+  const g = gaitAt(walk, 16, opts);
+  assert.deepStrictEqual(g.contacts.map((c) => c.index), [0, 1, 2, 3]);
+  assert.deepStrictEqual(g.contacts.map((c) => c.phase), [0, 0.5, 0.25, 0.75]);
+  assert.deepStrictEqual(g.contacts.map((c) => c.duty), [0.65, 0.65, 0.6, 0.6]);
+  // Stride 0.5 over 4 steps is cycle 0.125: channel 0 is planted at 0.125 / 0.65 of its stance.
+  assert.ok(g.contacts[0].planted && Math.abs(g.contacts[0].u - 0.125 / 0.65) < 1e-12);
+  assert.strictEqual(g.contacts[2].anchor, -1);
+});
+
+test('gaitAt returns frozen results', () => {
+  const walk = gait(0, [10, 10]);
+  for (const opts of [{}, { count: 3 }]) {
+    const g = gaitAt(walk, 7, opts);
+    assert.ok(Object.isFrozen(g) && Object.isFrozen(g.contacts));
+    assert.ok(g.contacts.every((c) => Object.isFrozen(c)));
+  }
+});
+
+test('gaitAt refuses what it cannot read', () => {
+  const walk = gait(0, [10, 10]);
+  assert.throws(() => gaitAt('walk', 1), /gaitAt: needs the gait function gait\(\) returned/);
+  assert.throws(() => gaitAt((x) => x, 1), /gaitAt: needs the gait function gait\(\) returned/);
+  assert.throws(() => gaitAt(walk, Number.NaN), /gaitAt: the moment must be a finite number/);
+  assert.throws(() => gaitAt(walk, 1, null), /gaitAt: options must be \{ count, duty, phases \}/);
+  assert.throws(() => gaitAt(walk, 1, []), /gaitAt: options must be \{ count, duty, phases \}/);
+  assert.throws(() => gaitAt(walk, 1, { count: 3, phases: [0, 0.5] }), /gaitAt: count \(3\) must match phases\.length \(2\)/);
+  assert.throws(() => gaitAt(walk, 1, { phases: [0, 1] }), /gaitAt: phases must each be a finite number in \[0, 1\)/);
+  assert.throws(() => gaitAt(walk, 1, { phases: [-0.1] }), /gaitAt: phases must each be a finite number in \[0, 1\)/);
+  assert.throws(() => gaitAt(walk, 1, { phases: [] }), /gaitAt: phases must be a non-empty list/);
+  assert.throws(() => gaitAt(walk, 1, { count: 0 }), /gaitAt: count must be a whole number of contacts >= 1/);
+  assert.throws(() => gaitAt(walk, 1, { duty: 1 }), /gaitAt: duty must be a number in \(0, 1\)/);
+  assert.throws(() => gaitAt(walk, 1, { duty: 0 }), /gaitAt: duty must be a number in \(0, 1\)/);
+  assert.throws(() => gaitAt(walk, 1, { duty: [0.5] }), /gaitAt: duty must be a number in \(0, 1\) or a list of 2/);
 });

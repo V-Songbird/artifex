@@ -230,6 +230,70 @@ function gait(start, lengths) {
 }
 
 /**
+ * Which contacts of a gait are down: `gaitAt(walk, x, { count, duty, phases })`
+ * reads the stride `walk(x)` as `count` contact channels (default 2) taking
+ * turns. One cycle of all channels spans `count` steps of the gait; channel j
+ * starts its cycle `phases[j]` of the way in (default j / count) and stays down
+ * for `duty` of it (default 0.6, or one duty a channel), then swings to its
+ * next anchor.
+ *
+ * Returns frozen `{ stride, step, phase, contacts }`, each contact
+ * `{ index, planted, anchor, nextAnchor, u, duty, phase }`. A planted contact
+ * holds `anchor` while `u` runs 0 to 1 through its stance; a swinging one leaves
+ * `anchor` for `nextAnchor`, `u` its progress. Touch-down makes the next anchor
+ * the planted one, so a planted anchor never changes while it is down.
+ */
+function gaitAt(walk, x, opts = {}) {
+  if (typeof walk !== 'function' || !Array.isArray(walk.contacts) || walk.contacts.length < 2) {
+    throw new TypeError('gaitAt: needs the gait function gait() returned');
+  }
+  if (!Number.isFinite(x)) throw new TypeError(`gaitAt: the moment must be a finite number, got ${x}`);
+  if (opts === null || typeof opts !== 'object' || Array.isArray(opts)) {
+    throw new TypeError(`gaitAt: options must be { count, duty, phases }, got ${Array.isArray(opts) ? '[...]' : opts}`);
+  }
+  const { count, duty = 0.6, phases = null } = opts;
+  let phaseList;
+  if (phases !== null) {
+    if (!Array.isArray(phases) || phases.length === 0) throw new TypeError(`gaitAt: phases must be a non-empty list of numbers in [0, 1), got ${phases}`);
+    if (!phases.every((p) => Number.isFinite(p) && p >= 0 && p < 1)) {
+      throw new RangeError(`gaitAt: phases must each be a finite number in [0, 1), got [${phases.join(', ')}]`);
+    }
+    if (count !== undefined && count !== phases.length) throw new RangeError(`gaitAt: count (${count}) must match phases.length (${phases.length})`);
+    phaseList = phases.slice();
+  } else {
+    const n = count ?? 2;
+    if (!Number.isSafeInteger(n) || n < 1) throw new RangeError(`gaitAt: count must be a whole number of contacts >= 1, got ${count}`);
+    phaseList = Array.from({ length: n }, (_, j) => j / n);
+  }
+  const n = phaseList.length;
+  const okDuty = (d) => Number.isFinite(d) && d > 0 && d < 1;
+  const dutyList = Array.isArray(duty) ? duty.slice() : Array(n).fill(duty);
+  if (dutyList.length !== n || !dutyList.every(okDuty)) {
+    throw new RangeError(`gaitAt: duty must be a number in (0, 1) or a list of ${n} of them, got ${Array.isArray(duty) ? `[${duty.join(', ')}]` : duty}`);
+  }
+  const w = walk(x);
+  const step = Math.floor(w);
+  const cycle = w / n;
+  const contacts = phaseList.map((p, j) => {
+    const d = dutyList[j];
+    const rel = cycle - p;
+    const turn = Math.floor(rel);
+    const frac = rel - turn;
+    const planted = frac < d;
+    return Object.freeze({
+      index: j,
+      planted,
+      anchor: turn,
+      nextAnchor: planted ? turn : turn + 1,
+      u: planted ? frac / d : (frac - d) / (1 - d),
+      duty: d,
+      phase: p,
+    });
+  });
+  return Object.freeze({ stride: w, step, phase: w - step, contacts: Object.freeze(contacts) });
+}
+
+/**
  * The drawing a frame shows when each drawing is held for `n` frames, 2 on
  * twos and 3 on threes: `{ seconds, index }`, the hold's first-frame time and
  * the drawing's count from 0. `clock` is the clock `draw` receives, or any
@@ -577,4 +641,4 @@ function recoil(events, opts) {
   return Object.freeze(move);
 }
 
-module.exports = { span, ease, tween, keys, flow, gait, drawingAt, bars, shots, shotAt, spring, follow, recoil };
+module.exports = { span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars, shots, shotAt, spring, follow, recoil };

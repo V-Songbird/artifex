@@ -63,7 +63,9 @@ draw(g, s, t, clock) {
 - **`keys` and `gait` pose figures.** `keys([[at, value, rate], ...])(x)`
   strings key poses, breakdowns and holds on one line, each key's rate shaping
   the move to the next. `gait(start, lengths)(x)` counts steps, its fraction
-  the phase, and its `contacts` place the footfalls. For a person or creature
+  the phase, and its `contacts` place the footfalls. `gaitAt(walk, x, opts)`
+  resolves per-channel `planted`, `anchor`, `nextAnchor` and `u` over
+  multi-contact cycles. For a person or creature
   read [plan poses before motion](films.md#plan-poses-before-motion)
   (painted over a [hidden mannequin](films.md#paint-over-a-hidden-mannequin));
   read [hinged figures](films.md#hinged-figures) only for machines,
@@ -80,7 +82,11 @@ draw(g, s, t, clock) {
   two-segment solve's middle joint on its side, such as a body's forward for a
   knee and its back for an elbow, instead of sideways. `fabrik` solves a chain
   of any length, such as a tail, a tentacle or a crane boom, toward a target,
-  its `pole` choosing the side every middle joint bends to. `project` returns each segment's picture ends, its
+  its `pole` choosing the side every middle joint bends to; its per-joint
+  `constraints` add hinge axes, signed angle ranges and circular or 4-way
+  cones. `stance` solves several chains hung from one root toward
+  world-locked contacts, lowering the root smoothly where a reach falls short.
+  `project` returns each segment's picture ends, its
   foreshortening and a section ellipse at each end with the rim half nearer the
   viewer, so strokes know which way a surface turns; its `centre` sets where
   weak perspective scales and where depth starts (default the world origin), so

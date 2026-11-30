@@ -198,8 +198,8 @@ require('artifex/core/spatial.js') // pointIndex (points within a radius), inner
   // (largest circle in a shape), poissonDisk (even scatter from R)
 require('artifex/core/clip.js')    // union, intersection, difference, xor, offset
   // (polygon booleans; outlines that never cross)
-require('artifex/core/armature.js') // pose, reach, project, fabrik (jointed
-  // segments in depth, foreshortened to the picture)
+require('artifex/core/armature.js') // pose, reach, project, fabrik, stance
+  // (3D joints, limits, foreshortening, world-locked contacts)
 require('artifex/core/field.js')   // sampleGrid, gradient, curl, warp, threshold,
   // isolines, streamline, streamlines,
   // evenStreamlines (long lines that fill a box),
@@ -221,7 +221,7 @@ require('artifex/core/image.js')   // sample, tone, toneField, fit, show (read a
   // structureField, regions (read it whole), check,
   // solved, describe, digest, clusters, MAX_PIXELS
   // (the contract's own; see images in)
-require('artifex/core/time.js')    // span, ease, tween, keys, flow, gait, drawingAt, bars,
+require('artifex/core/time.js')    // span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars,
   // shots, shotAt, spring, follow, recoil
 require('artifex/core/instruments.js') // recipe, play, INSTRUMENTS (acoustic
   // voices by name, each from its physics)
