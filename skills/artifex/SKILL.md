@@ -188,12 +188,9 @@ require('artifex/core/path.js')    // poly, stroke, fill, outline (variable-widt
   // stroke to fill), broadNib, pointedNib, skeletal, crossContours,
   // clipPolyline, clipSegment, clipPolygon, grow (partial path + tip), boxOf
 require('artifex/core/geom.js')    // lengthOf, bbox, centroid, pointInPoly, resample,
-  // chaikin, catmullRom, chain, ring, ribbon,
-  // bezier, spline (sampled curves),
-  // fitBezier (samples as few clean curves), hobby,
-  // closestPointOnSegment, segmentIntersection,
-  // offsetPolyline, keyOutline, keyFaults
-  // (step through key outlines)
+  // chaikin, catmullRom, chain, ring, ribbon, bezier, spline, fitBezier, hobby,
+  // closestPointOnSegment, segmentIntersection, offsetPolyline,
+  // keyOutline, keyFaults, restOnCurve, within, above, clearOf, distribute
 require('artifex/core/mesh.js')    // triangulate, delaunay, voronoi (meshes
   // and cells on points)
 require('artifex/core/spatial.js') // pointIndex (points within a radius), innerCircle

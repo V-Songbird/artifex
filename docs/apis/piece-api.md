@@ -1,6 +1,6 @@
 ---
 type: api_spec
-summary: "Shows a runnable custom Artifex piece and the public validation, noise, responsive-box, interactive-piece and session, solving, rendering, key-outline, depth-armature, cross-contour, path-growing, simulation, static-layer, sprite, image, colour-dissolve, soundtrack and film-finish entry points."
+summary: "Shows a runnable custom Artifex piece and the public validation, noise, responsive-box, curve-contact and spatial-relation, interactive-piece and session, solving, rendering, key-outline, depth-armature, cross-contour, path-growing, simulation, static-layer, sprite, image, colour-dissolve, soundtrack and film-finish entry points."
 related_files: ["core/piece.js", "core/sim.js", "core/planck.js", "tests/sim.test.js", "examples/cascade.js", "examples/drape.js", "core/rand.js", "tests/rand.test.js", "core/render.js", "core/time.js", "core/film.js", "core/webgpu-preview.js", "core/surface-vector.js", "examples/pixel-field.js", "examples/refit.js", "examples/readout.js", "examples/drift.js", "examples/settle.js", "examples/cues.js", "examples/stride.js", "core/layer.js", "core/sound.js", "skills/artifex/film-scaffold.cjs", "core/colour.js", "core/finish.js", "core/flash.js", "core/export.js", "tests/finish.test.js", "tests/layer.test.js", "tests/fixtures/sprite-film.cjs", "tests/toolkit.test.js", "tests/piece.test.js", "tests/render.test.js", "tests/time.test.js", "tests/sound.test.js", "tests/film.test.js", "tests/webgpu-preview.test.js", "core/geom.js", "tests/geom.test.js", "core/clip.js", "core/clipper2.js", "core/armature.js", "tests/armature.test.js", "core/path.js", "core/image.js", "tools/image.js", "tests/image.test.js", "tools/fixtures/image-piece.cjs", "core/play.js", "tests/play.test.js", "tests/page-play.test.js", "tools/fixtures/play-piece.cjs"]
 ---
 
@@ -30,6 +30,7 @@ The command writes `out/first.svg`, containing one horizontal stroke. The piece 
 | --- | --- |
 | `validate(piece)` | Returns a normalized copy or throws `PieceError` naming invalid or unknown fields. Its `.diagnostic` is `{ code, path }` for a caller that acts on the refusal: `not-object` (`expected` `'object'`, `got` the type read, such as `'array'`), `unknown-key` (`path` `''`, `expected` every known key, `got` the unknown ones), `missing-key` and `invalid-field` (`path` the top-level field, `expected` its `FIELDS` doc), or `conflict` (`path` the field the message names, which is fine alone but not with another one). Every other `PieceError`, from `atBox`, `parseReframe`, `solve` or a play session, has `.diagnostic` `null`. |
 | `atBox(validatedPiece, { w, h })` | Returns the piece at another design box it declares in `boxes`, or itself at its own size; throws `PieceError` naming the box and the range it falls outside. Given a list of boxes instead, returns the piece playing that [box timeline](#box-timeline). See [responsive boxes](#responsive-boxes). |
+| `boxAt(pieceOrState, t = 0)` | Returns `{ w, h, x, y, from, to, u }` for the active design box at playhead `t` in `[0, 1]`, reading a validated `piece` or a solved `state` (`{ box, reframe }`). Without `reframe`, returns `{ w, h, x: 0, y: 0, from: 0, to: 0, u: 0 }`; along `reframe`, eases width and height by `ease.smooth(u)` centred in the frame, matching `clock.box`. |
 | `solve(validatedPiece, seed, params, options)` | Creates state, applies parameter overrides, and runs named build stages; stage errors are returned in `stages.error`, and a `state()` that throws or returns no object is returned there too, as a stage called `state()` with no stage run. `options.until` names a build stage: `solve` stops after it and returns the state as that stage left it, and a name no stage has throws `PieceError` listing the declared stages. |
 | `drawFrame(surface, validatedPiece, solved, t, options)` | Draws onto a Canvas2D-shaped surface at a quantized playhead; `options.scale` controls output scale, `options.shutter` (`2` to `16` or `{ samples, angle, jitter }`) integrates `draw` across stratified `(sub-time, Halton sub-pixel)` samples in linear light, and `options.export: true` enables a declared `finish.shutter` while keeping live preview at `S = 1`. |
 | `renderVector(piece, options)` | Validates, solves, and renders SVG, returning `svg`, `marks`, `seed`, `t`, `stages`, and `manifest`. |
@@ -501,6 +502,31 @@ const band = offset([[0, 0], [20, 0], [20, 20]], 3, { closed: false, join: 'roun
 ```
 
 `offsetPolyline` in `core/geom.js` stays for one side of an open line, point for point, with its folds kept. Run `node --test tests/geom.test.js` for these contracts.
+
+## Curve-contact placement and spatial relations
+
+`artifex/core/geom.js` provides exact curve/surface contact placement and lightweight 1D/2D relational interval constraints so elements stay grounded, non-overlapping and aspect-ratio invariant across [`boxes`](#responsive-boxes) and [`reframe`](#box-timeline) (`piece.size`, `state.box`, `clock.box` and `boxAt(state, t)`). Inputs are never mutated, and 2D helpers accept `[x0, y0, x1, y1]`, `{ w, h }` (at origin `(0, 0)`) or `{ x, y, w, h }`, returning the modified item in its input shape.
+
+| Function | Contract |
+| --- | --- |
+| `restOnCurve(curve, at, options)` | Places an object on polyline `curve` at `x` (a number or `{ x }`), arc-length share `{ u }` in `[0, 1]` or arc length `{ length }`. Returns `{ position, pitch, tangent, normal, contact, support, waterline }`. `span` bridges a rigid flat base across the upper convex support hull over `[x - span / 2, x + span / 2]` without clipping peaks; `radius` rests a disc against segments and corners with zero penetration; `draft` sinks the origin into the curve and returns the `[left, right]` `waterline` chord on `curve` (an explicit numeric `waterline` level intersects that plane with `curve`); `offset` shifts `position` along `normal` (`up` defaults to `[0, -1]`, canvas up, so `pitch = 0` on level ground and `close: true` wraps closed loops). |
+| `within(item, bounds, { pad, shrink })` | Keeps a 1D scalar or `[lo, hi]` interval inside `bounds` `[lo, hi]`, or a 2D `[x, y]` point or box inside a 2D `bounds` box, inset by `pad` (number, `[px, py]` or `[left, top, right, bottom]`). When `shrink` is `true` (default), a 2D box larger than the inner bounds scales uniformly about its centre so `w / h` stays invariant. |
+| `above(item, reference, { gap, align, exact, up, dir })` | Keeps `item` at least `gap` (default `0`, or exact `gap` when `exact: true`) above `reference`. In 2D (`reference` a 2D box, point or polyline curve), moves along `up` (`[0, -1]` default, smaller `y` on canvas), clearing every curve vertex under `item`'s span and optionally aligning across `reference` (`align` in `[0, 1]` or `'start' \| 'center' \| 'end'`). In 1D, `dir: 1` (default) enforces `item >= reference + gap` and `dir: -1` enforces `item <= reference - gap`. |
+| `clearOf(item, obstacles, { gap, bounds, pad, lock })` | Translates `item` by the smallest displacement so it clears one or more 1D intervals or 2D boxes by at least `gap` (Euclidean separation in 2D, default `0`), optionally held inside `bounds` (inset by `pad`) and locked on `'x'` or `'y'`. |
+| `distribute(items, bounds, { axis, mode, gap, minGap, pad, align, cols, size, shrink })` | Distributes a non-negative count, 1D widths/intervals across `[lo, hi]`, or 2D boxes across a 2D `bounds` box (`axis: 'x' \| 'y' \| 'grid'`, `mode: 'between' \| 'around' \| 'even'`, or fixed `gap` aligned by `align`). When `shrink` is `true` (default), oversized 2D rows, columns and grids scale every item by one shared factor so `w / h` aspect ratios remain invariant; `axis: 'grid'` without `cols` picks the column count that maximises uniform item scale for `bounds`. |
+
+```js
+const { restOnCurve, within, above, clearOf, distribute } = require('artifex/core/geom.js');
+const { boxAt } = require('artifex/core/piece.js');
+
+// Inside build or draw, active is { x, y, w, h } from state.box, clock.box or boxAt(state, t):
+const active = boxAt(state, t);
+const cards = distribute(4, active, { axis: 'grid', size: [120, 80], gap: 12, pad: 20 });
+const { position, pitch } = restOnCurve(ridge, active.x + active.w * 0.4, { span: 36 });
+const badge = clearOf(within(above({ x: position[0] - 30, y: position[1], w: 60, h: 24 }, ridge, { gap: 10 }), active, { pad: 12 }), cards, { gap: 8, bounds: active, pad: 12 });
+```
+
+Run `node --test tests/geom.test.js tests/piece.test.js` for these contracts.
 
 ## Simulation
 
