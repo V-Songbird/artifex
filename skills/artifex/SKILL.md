@@ -233,16 +233,14 @@ require('artifex/core/layer.js')   // layer, sibling, sprite, held,
   // BUDGET, MAX_SCALE, MAX_BAKE (sprite limits),
   // partFrames, framePoint (a tree of attached parts)
 require('artifex/core/sim.js')     // simulate, chain, ring, grid, fluid
-require('artifex/core/medium.js')  // medium, pigment (a sheet that watercolour and
-  // body paint act on over time: wash, stroke,
-  // tilt, dry, paint, knife; raster only)
+require('artifex/core/medium.js')  // medium, pigment (watercolour and body paint sheet:
+  // wash, stroke, tilt, dry, paint, knife; raster only)
 require('artifex/core/sound.js')   // sumInto, voice, ambience, room, reverb, pluck, formant,
-  // bowed, reed, impact, shaker, friction, bubble, ducking, duck, hertz, scoreCurves
+  // bowed, reed, modes, impact, shaker, friction, bubble, wind, chip, ducking, duck, hertz, scoreCurves
 require('artifex/core/play.js')    // session, rerun, checkSession, digest, film,
-  // cueNode, renderCues, MAX_EVENTS, MAX_TICKS (sessions of play)
+  // cueNode, renderCues, MAX_EVENTS, MAX_TICKS (play sessions)
 require('artifex/core/stroke-font.js') // text, width, display, metrics, glyph, missing,
-  // runCount, faces, KERN, GLYPHS, ascent, descent, leading
-  // (polyline lettering in seven faces)
+  // runCount, faces, KERN, GLYPHS, ascent, descent, leading (polyline lettering)
 require('<library root>/core/render.js') // drawFrame, renderVector, playheads, renderSound, exportShutter
   // (draw or hear a piece from a script or test,
   // with piece.js's validate and solve)

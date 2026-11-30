@@ -71,6 +71,8 @@ function fakeAudio() {
 
     createConvolver() { return node('convolver', { buffer: null, normalize: true }); }
 
+    createWaveShaper() { return node('waveShaper', { curve: null, oversample: 'none' }); }
+
     createDynamicsCompressor() {
       return node('dynamicsCompressor', {
         threshold: param(-24), knee: param(30), ratio: param(12), attack: param(0.003), release: param(0.25), reduction: 0,

@@ -168,7 +168,7 @@ function voice(ctx, R, name, at, spec) {
   const {
     pitch, partials = [[1, 1]], detune = 0, attack = 0.005, hold = 0, decay = 1, damp = 0.5,
     strike = {}, tail = {}, level = 1, pan = 0, velocity = 1, vary = 0,
-    bend, vibrato, sweep, distance = 0, fm, highpass,
+    bend, vibrato, sweep, distance = 0, fm, highpass, drive = 0, tremolo,
   } = spec;
   need(who, 'at', at, (v) => v >= 0, 'a time in seconds, 0 or later');
   need(who, 'attack', attack, (v) => v > 0, 'seconds above 0');
@@ -205,6 +205,15 @@ function voice(ctx, R, name, at, spec) {
     const { peak, rest = 20 } = highpass;
     need(who, 'highpass.peak', peak, (v) => v > 0 && v < nyquist, 'a frequency in hertz under half the sample rate');
     need(who, 'highpass.rest', rest, (v) => v > 0 && v <= peak, 'a frequency in hertz above 0, at most highpass.peak');
+  }
+  need(who, 'drive', drive, (v) => v >= 0 && v <= 1, 'from 0 to 1');
+  if (tremolo !== undefined) {
+    group(who, 'tremolo', tremolo);
+    const { depth: tDepth, rate: tRate = 60, delay: tDelay = 0, rise: tRise = 0.02 } = tremolo;
+    need(who, 'tremolo.depth', tDepth, (v) => v >= 0 && v <= 1, 'from 0 to 1');
+    need(who, 'tremolo.rate', tRate, (v) => v > 0 && v <= 200, 'hertz above 0, at most 200');
+    need(who, 'tremolo.delay', tDelay, (v) => v >= 0, 'seconds, 0 or more');
+    need(who, 'tremolo.rise', tRise, (v) => v > 0, 'seconds above 0');
   }
 
   // This voice's own deviation, each in [-vary, vary].
@@ -357,6 +366,24 @@ function voice(ctx, R, name, at, spec) {
     return f;
   };
   const chain = [];
+  if (tremolo !== undefined && tremolo.depth > 0 && layers.length > 0) {
+    const { depth: tDepth, rate: tRate = 60, delay: tDelay = 0, rise: tRise = 0.02 } = tremolo;
+    const am = ctx.createGain();
+    am.gain.value = 1;
+    am.gain.setValueAtTime(1, at + tDelay);
+    am.gain.linearRampToValueAtTime(1 - tDepth / 2, at + tDelay + tRise);
+    const tLfo = ctx.createOscillator();
+    tLfo.frequency.value = tRate * (1 + 0.06 * vary * (2 * R(name, 'tremolo', 0) - 1));
+    const tSwing = ctx.createGain();
+    tSwing.gain.value = 0;
+    tSwing.gain.setValueAtTime(0, at + tDelay);
+    tSwing.gain.linearRampToValueAtTime(tDepth / 2, at + tDelay + tRise);
+    tLfo.connect(tSwing);
+    tSwing.connect(am.gain);
+    tLfo.start(at + tDelay);
+    tLfo.stop(Math.max(end, at + tDelay + tRise + FADE));
+    chain.push(am);
+  }
   if (highpass) {
     const { peak, rest = 20 } = highpass;
     const f = ctx.createBiquadFilter();
@@ -377,6 +404,15 @@ function voice(ctx, R, name, at, spec) {
     chain.push(f);
   }
   if (distance > 0) chain.push(lowpass(Math.min(16000 * (1 / 8) ** distance, 0.45 * ctx.sampleRate)));
+  if (drive > 0 && layers.length > 0) {
+    const shaper = ctx.createWaveShaper();
+    const g = 1 + 9 * drive, norm = Math.tanh(g);
+    const curve = new Float32Array(1025);
+    for (let i = 0; i < 1025; i++) curve[i] = Math.tanh(g * ((i / 512) - 1)) / norm;
+    shaper.curve = curve;
+    shaper.oversample = '4x';
+    chain.push(shaper);
+  }
   chain.push(place);
   sumInto(ctx, layers, chain[0]);
   for (let k = 1; k < chain.length; k++) chain[k - 1].connect(chain[k]);
@@ -835,44 +871,178 @@ function modeList(who, name, list, nyquist) {
   return list.map(([hz, decay, gain = 1]) => [hz, decay, gain]);
 }
 
+const MATERIAL_TD = { rubber: 10 ** 0.46, wood: 10 ** 0.5, glass: 10 ** 2.1, steel: 10 ** 2.65 };
+const BAR_MODES = Array.from({ length: 16 }, (_, k) => ((2 * (k + 1) + 1) ** 2) / 9);
+const BESSEL_MODES = [2.40483, 3.83171, 5.13562, 5.52008, 6.38016, 7.01559, 7.58834, 8.41724, 8.65373, 8.77148, 9.76102, 9.93611].map((z) => z / 2.40483);
+const PLATE_MODES = [1, 2.081, 3.414, 3.893, 5.002, 5.952, 6.821, 8.282, 8.722, 9.865, 11.21, 12.55];
+const MODAL_SHAPES = { bar: BAR_MODES, membrane: BESSEL_MODES, plate: PLATE_MODES };
+
+/**
+ * Physical `[hertz, seconds, level]` resonator triples for `impact`, `shaker` or
+ * `friction`, from fundamental `pitch` Hz: material loss `td` sets each mode's
+ * -60 dB decay to `ln(1000) * td / f` seconds (Klatzky, Pai & Krotkov 2000:
+ * `rubber`, `wood`, `glass`, `steel`, or any numeric `td` such as `12` for a
+ * damped or held metal prop), and `shape` picks flexural `bar` ((2n+1)^2/9),
+ * circular `membrane` (Bessel j_mn / j_01), `plate` or custom `ratios`.
+ */
+function modes(pitch, opts = {}) {
+  const who = 'modes';
+  need(who, 'pitch', pitch, (v) => v > 0, 'a frequency in hertz above 0');
+  group(who, 'opts', opts);
+  const {
+    material = 'wood', td: rawTd, shape = 'bar', ratios, count = 6,
+    hardness = 0.6, detune = 0, maxHz = 20000, R = null, name = 'modes',
+  } = opts;
+  let td = rawTd;
+  if (td !== undefined) need(who, 'td', td, (v) => v > 0 && v <= 10000, 'above 0, at most 10000');
+  else if (Object.hasOwn(MATERIAL_TD, material)) td = MATERIAL_TD[material];
+  else throw new RangeError(`${who}: material must be rubber, wood, glass or steel, got ${String(material)}`);
+  let table = ratios;
+  if (table !== undefined) {
+    if (!Array.isArray(table) || table.length === 0) throw new RangeError(`${who}: ratios must be a non-empty list of mode ratios`);
+    table.forEach((r, i) => need(who, `ratio ${i}`, r, (v) => v > 0, 'above 0'));
+  } else if (Object.hasOwn(MODAL_SHAPES, shape)) table = MODAL_SHAPES[shape];
+  else throw new RangeError(`${who}: shape must be bar, membrane or plate, got ${String(shape)}`);
+  need(who, 'count', count, (v) => Number.isInteger(v) && v >= 1 && v <= 24, 'a whole number from 1 to 24');
+  need(who, 'hardness', hardness, (v) => v >= 0 && v <= 1, 'from 0 to 1');
+  need(who, 'detune', detune, (v) => v >= 0 && v <= 1200, 'cents from 0 to 1200');
+  need(who, 'maxHz', maxHz, (v) => v > 20, 'a frequency in hertz above 20');
+  const slope = 1.6 - 1.2 * hardness;
+  const out = [];
+  for (let k = 0; k < Math.min(count, table.length); k++) {
+    const spread = detune > 0 && typeof R === 'function' ? 2 ** (((2 * R(name, 'mode', k) - 1) * detune) / 1200) : 1;
+    const f = pitch * table[k] * spread;
+    if (f >= maxHz) continue;
+    out.push([f, Math.min(30, Math.max(0.001, (FALL * td) / f)), (k + 1) ** -slope]);
+  }
+  if (!out.length) out.push([Math.min(pitch, maxHz * 0.95), Math.min(30, Math.max(0.001, (FALL * td) / pitch)), 1]);
+  return out;
+}
+
+// 4x linear-oversampled tanh soft saturation in place, so sub-bass thumps gain
+// audible upper harmonics (>= 400 Hz) without harsh foldback aliasing.
+function saturate4x(y, drive) {
+  if (!(drive > 0)) return y;
+  const g = 1 + 9 * drive, inv = 1 / Math.tanh(g), n = y.length;
+  let prev = 0;
+  for (let i = 0; i < n; i++) {
+    const cur = y[i], d = (cur - prev) * 0.25;
+    const s0 = Math.tanh(g * (prev + d)) * inv;
+    const s1 = Math.tanh(g * (prev + 2 * d)) * inv;
+    const s2 = Math.tanh(g * (prev + 3 * d)) * inv;
+    const s3 = Math.tanh(g * cur) * inv;
+    prev = cur;
+    y[i] = 0.25 * (s0 + s1 + s2 + s3);
+  }
+  return y;
+}
+
 /**
  * One hit on a thing that rings, started at `at` seconds and rendered offline
  * into a mono buffer: the sound of a contact, for any subject. Returns a buffer
  * source; sum it with voices through `sumInto`.
  *
- * What is hit is its `modes`, `[hertz, seconds, level]` triples: each rings at
- * its frequency and falls to -60 dB over its seconds, on its own, as the modes
- * of a real object do. A few close, short modes read as wood or a box; long,
- * high ones that are not whole multiples as glass or metal; one low short one
- * as a thud. How it is hit is `contact`, the seconds the two things touch
- * (default 0.002, from 0.0002 to 0.05): the push is one smooth pulse that
- * long, so a long, soft contact leaves the high modes almost unrung and a
- * short, hard one rings them all; a mode at 2, 3 or more times `1 / contact`
- * hertz sits in a gap of that pulse and barely rings. `velocity`, from 0 to 1 (default 1), is how
- * hard: a softer hit is quieter and touches longer, up to twice `contact` at
- * 0, so it is duller too. `rough`, from 0 to 1 (default 0.1), mixes seeded
- * noise into the pulse, as a surface that is not smooth does. The peak is
- * `level` times `velocity` (default level 1). The noise is `R(name, 'impact',
- * sample)`. A contact a simulation reports gives `at` from its frame and
- * `velocity` from its speed.
+ * Give `modes` as `[hertz, seconds, level]` triples, or give `pitch` with
+ * optional `material` (`rubber`, `wood`, `glass`, `steel`), `td`, `shape`
+ * (`bar`, `membrane`, `plate`), `ratios`, `count` and `detune` to build them via
+ * `modes()`. Without `hardness`, the push is a raised-cosine pulse `contact`
+ * seconds long (default 0.002, from 0.0002 to 0.05). With `hardness` (0 soft to
+ * 1 hard), the push is a null-free Gaussian contact pulse whose -3 dB corner
+ * moves from 300 Hz to 20 kHz, plus van den Doel micro-collision chatter over the
+ * first 15 ms above `hardness` 0.7. Optional `sub` (0 to 1) adds an unpitched
+ * pitch-dropping low thump for physical weight without bell ring, and `drive` (0
+ * to 1) applies 4x-oversampled `tanh` saturation so low hits survive small
+ * speakers.
  */
 function impact(ctx, R, name, at, spec) {
   const who = `impact ${name}`;
   group(who, 'spec', spec);
-  const { modes, contact = 0.002, velocity = 1, rough = 0.1, level = 1 } = spec;
+  const {
+    modes: rawModes, pitch, material, td, shape, ratios, count, detune,
+    contact = 0.002, hardness, velocity = 1, rough = 0.1, sub = 0, drive = 0, level = 1,
+  } = spec;
   const sr = ctx.sampleRate;
   need(who, 'at', at, (v) => v >= 0, 'a time in seconds, 0 or later');
-  const list = modeList(who, 'modes', modes, sr / 2);
-  need(who, 'contact', contact, (v) => v >= 0.0002 && v <= 0.05, 'seconds from 0.0002 to 0.05');
+  if (hardness !== undefined) need(who, 'hardness', hardness, (v) => v >= 0 && v <= 1, 'from 0 to 1');
   need(who, 'velocity', velocity, (v) => v >= 0 && v <= 1, 'from 0 to 1');
   need(who, 'rough', rough, (v) => v >= 0 && v <= 1, 'from 0 to 1');
+  need(who, 'sub', sub, (v) => v >= 0 && v <= 1, 'from 0 to 1');
+  need(who, 'drive', drive, (v) => v >= 0 && v <= 1, 'from 0 to 1');
   need(who, 'level', level, (v) => v >= 0, 'a linear level, 0 or more');
-  const touch = contact * (2 - velocity);
-  const pushN = Math.max(2, Math.round(touch * sr));
-  const n = pushN + Math.ceil((Math.max(...list.map((m) => m[1])) + FADE) * sr);
-  const x = new Float64Array(n);
-  for (let i = 0; i < pushN; i++) x[i] = (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / pushN)) * (1 - rough + rough * (2 * R(name, 'impact', i) - 1));
-  return rendered(ctx, ringing(x, sr, list), at, level * velocity);
+  const resolved = rawModes === undefined && pitch !== undefined
+    ? modes(pitch, { material, td, shape, ratios, count, hardness: hardness ?? 0.6, detune, maxHz: sr * 0.48, R, name })
+    : rawModes;
+  const list = modeList(who, 'modes', resolved, sr / 2);
+
+  let x, maxDecay = Math.max(...list.map((m) => m[1]));
+  if (sub > 0) maxDecay = Math.max(maxDecay, 0.24);
+  if (hardness === undefined) {
+    need(who, 'contact', contact, (v) => v >= 0.0002 && v <= 0.05, 'seconds from 0.0002 to 0.05');
+    const touch = contact * (2 - velocity);
+    const pushN = Math.max(2, Math.round(touch * sr));
+    const n = pushN + Math.ceil((maxDecay + FADE) * sr);
+    x = new Float64Array(n);
+    for (let i = 0; i < pushN; i++) x[i] = (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / pushN)) * (1 - rough + rough * (2 * R(name, 'impact', i) - 1));
+  } else {
+    const effHard = hardness * (0.45 + 0.55 * velocity);
+    const fc = 300 * (20000 / 300) ** effHard;
+    const sigma = 0.1325 / fc;
+    const half = Math.max(1, Math.ceil(3 * sigma * sr));
+    const pulseLen = 2 * half + 1;
+    const pulse = new Float64Array(pulseLen);
+    let pSum = 0;
+    for (let k = -half; k <= half; k++) {
+      const v = Math.exp(-((k / sr) ** 2) / (2 * sigma * sigma));
+      pulse[k + half] = v;
+      pSum += v;
+    }
+    for (let k = 0; k < pulseLen; k++) pulse[k] /= pSum;
+    const microN = hardness > 0.7 ? Math.round(0.015 * sr) : 1;
+    const n = pulseLen + microN + Math.ceil((maxDecay + FADE) * sr);
+    x = new Float64Array(n);
+    for (let k = 0; k < pulseLen; k++) x[k] += pulse[k];
+    if (hardness > 0.7) {
+      const amt = (hardness - 0.7) / 0.3;
+      for (let m = 0; m < Math.min(4, list.length); m++) {
+        const f = list[m][0];
+        for (let c = 1; c <= Math.floor(0.015 * f); c++) {
+          const jit = 1 + 0.06 * (2 * R(name, 'chatter', m * 64 + c) - 1);
+          const idx = Math.round(((c * jit) / f) * sr);
+          if (idx > 0 && idx < microN) {
+            const w = 0.35 * amt * (1 - idx / microN);
+            for (let k = 0; k < pulseLen && idx + k < n; k++) x[idx + k] += w * pulse[k];
+          }
+        }
+      }
+    }
+    const span = pulseLen + microN;
+    for (let i = 0; i < span; i++) x[i] *= 1 - rough + rough * (2 * R(name, 'impact', i) - 1);
+  }
+
+  const y = ringing(x, sr, list);
+  if (sub > 0) {
+    let mPeak = 0;
+    for (let i = 0; i < y.length; i++) mPeak = Math.max(mPeak, Math.abs(y[i]));
+    const subAmp = mPeak > 0 ? (mPeak * sub) / (1 - sub * 0.5) : sub;
+    const fBase = Math.min(110, Math.max(48, (pitch || list[0][0]) * 0.45));
+    const riseN = Math.max(1, Math.round(0.008 * sr)), glideN = Math.round(0.06 * sr), decayN = Math.round(0.22 * sr);
+    let phase = 0;
+    for (let i = 0; i < Math.min(y.length, decayN + Math.ceil(FADE * sr)); i++) {
+      const hz = fBase * (1 + 1.2 * Math.exp(-3 * (i / Math.max(1, glideN))));
+      const env = (i < riseN ? i / riseN : 1) * Math.exp((-FALL * i) / decayN);
+      y[i] += subAmp * env * Math.sin(phase);
+      phase += (2 * Math.PI * hz) / sr;
+    }
+  }
+  if (drive > 0) {
+    let pk = 0;
+    for (let i = 0; i < y.length; i++) pk = Math.max(pk, Math.abs(y[i]));
+    if (pk > 0) {
+      for (let i = 0; i < y.length; i++) y[i] /= pk;
+      saturate4x(y, drive);
+    }
+  }
+  return rendered(ctx, y, at, level * velocity);
 }
 
 /**
@@ -1674,7 +1844,270 @@ function reverb(ctx, R, name, opts = {}) {
   return conv;
 }
 
+/**
+ * Aeroacoustic wind and object swings (Selfridge, Moffat & Reiss 2017), started
+ * at `at` seconds and lasting `length`, rendered offline into a stereo (or mono)
+ * buffer: brown-noise obstacle wake high-passed at `colour * u(t)` scaling in
+ * intensity with the eighth power of air speed `u(t)`, plus an optional narrow
+ * Strouhal Aeolian `whistle` at `whistle * u(t)` and `2f` drag harmonic (-20 dB)
+ * scaling with the sixth power of `u(t)`. Pass `speed` as a `[[seconds, speed],
+ * ...]` curve for an object swing or whoosh tied to motion, or a steady speed
+ * modulated by seeded gusts (`gust`, `pace`).
+ */
+function wind(ctx, R, name, at, spec) {
+  const who = `wind ${name}`;
+  group(who, 'spec', spec);
+  const sr = ctx.sampleRate;
+  const isCurve = Array.isArray(spec.speed);
+  const {
+    length, speed = 0.6, colour = 260, gust = isCurve ? 0 : 0.2, pace = 0.35,
+    whistle = 0, whistleLevel = 0.25, q = 35, stereo = true, level = 1,
+    fade = isCurve ? Math.min(0.02, (spec.length || 0.2) * 0.2) : Math.min(0.2, (spec.length || 0.5) * 0.25),
+  } = spec;
+  need(who, 'at', at, (v) => v >= 0, 'a time in seconds, 0 or later');
+  need(who, 'length', length, (v) => v >= 0.02 && v <= 600, 'seconds from 0.02 to 600');
+  const speedAt = curveOf(who, 'speed', speed, 4, 'from 0 to 4');
+  need(who, 'colour', colour, (v) => v >= 20 && v < 0.45 * sr, 'a frequency in hertz from 20 to 0.45 of the sample rate');
+  need(who, 'gust', gust, (v) => v >= 0 && v <= 1, 'from 0 to 1');
+  need(who, 'pace', pace, (v) => v > 0 && v <= 10, 'hertz above 0, at most 10');
+  need(who, 'whistle', whistle, (v) => v === 0 || (v >= 40 && v < 0.22 * sr), '0 or a frequency from 40 to 0.22 of the sample rate');
+  need(who, 'whistleLevel', whistleLevel, (v) => v >= 0 && v <= 2, 'a linear level from 0 to 2');
+  need(who, 'q', q, (v) => v >= 2 && v <= 120, 'from 2 to 120');
+  need(who, 'fade', fade, (v) => v >= 0 && v <= length / 2, 'seconds from 0 to half the length');
+  need(who, 'level', level, (v) => v >= 0, 'a linear level, 0 or more');
+  if (typeof stereo !== 'boolean') throw new RangeError(`${who}: stereo must be true or false, got ${String(stereo)}`);
+
+  const n = Math.ceil(length * sr);
+  const chCount = stereo ? 2 : 1;
+  const buf = ctx.createBuffer(chCount, n, sr);
+  const fadeN = Math.round(fade * sr), tailFadeN = Math.min(n, Math.ceil(Math.min(FADE, length * 0.25) * sr));
+  const uArr = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    const w = gust > 0 ? 1 + gust * (2 * noise2(R, t * pace, 0, `${name} gust`) - 1) : 1;
+    uArr[i] = Math.max(0.02, speedAt(t) * Math.max(0.05, w));
+  }
+
+  // Wake per channel: brown noise high-passed via TPT SVF at colour * u(t), amplitude * u^4.5 (I ~ u^8).
+  const wakeNorm = 0.28 * Math.sqrt(colour / 260);
+  for (let c = 0; c < chCount; c++) {
+    const out = buf.getChannelData(c);
+    const key = c === 0 ? 'wake left' : 'wake right';
+    let leak = 0, s1 = 0, s2 = 0, g = 0, a1 = 0, a2 = 0, a3 = 0;
+    const damp = Math.SQRT2;
+    for (let i = 0; i < n; i++) {
+      const u = uArr[i];
+      if (i % 16 === 0) {
+        const fc = Math.min(0.45 * sr, Math.max(20, colour * u));
+        g = Math.tan((Math.PI * fc) / sr);
+        a1 = 1 / (1 + g * (g + damp));
+        a2 = g * a1;
+        a3 = g * a2;
+      }
+      leak = 0.995 * leak + 0.1 * (2 * R(name, key, i) - 1);
+      const v3 = leak - s2;
+      const v1 = a1 * s1 + a2 * v3;
+      const v2 = s2 + a2 * s1 + a3 * v3;
+      s1 = 2 * v1 - s1;
+      s2 = 2 * v2 - s2;
+      const hp = leak - damp * v1 - v2;
+      out[i] = level * wakeNorm * hp * u ** 4.5;
+    }
+  }
+
+  // Optional Strouhal vortex whistle (lift at f = whistle * u, drag at 2f at 0.1 amplitude, I ~ u^6).
+  if (whistle > 0 && whistleLevel > 0) {
+    let l1 = 0, l2 = 0, d1 = 0, d2 = 0, gl = 0, al1 = 0, al2 = 0, al3 = 0, gd = 0, ad1 = 0, ad2 = 0, ad3 = 0;
+    const k = 1 / q;
+    const wScale = level * whistleLevel * Math.sqrt((3 * q * sr) / (Math.PI * whistle)) * 0.25 * (chCount === 2 ? Math.SQRT1_2 : 1);
+    const left = buf.getChannelData(0), right = chCount === 2 ? buf.getChannelData(1) : null;
+    for (let i = 0; i < n; i++) {
+      const u = uArr[i];
+      if (i % 16 === 0) {
+        const f1 = Math.min(0.45 * sr, Math.max(30, whistle * u));
+        const f2 = Math.min(0.46 * sr, Math.max(60, 2 * whistle * u));
+        gl = Math.tan((Math.PI * f1) / sr); al1 = 1 / (1 + gl * (gl + k)); al2 = gl * al1; al3 = gl * al2;
+        gd = Math.tan((Math.PI * f2) / sr); ad1 = 1 / (1 + gd * (gd + k)); ad2 = gd * ad1; ad3 = gd * ad2;
+      }
+      const src = 2 * R(name, 'whistle', i) - 1;
+      const vl3 = src - l2, vl1 = al1 * l1 + al2 * vl3, vl2 = l2 + al2 * l1 + al3 * vl3;
+      l1 = 2 * vl1 - l1; l2 = 2 * vl2 - l2;
+      const vd3 = src - d2, vd1 = ad1 * d1 + ad2 * vd3, vd2 = d2 + ad2 * d1 + ad3 * vd3;
+      d1 = 2 * vd1 - d1; d2 = 2 * vd2 - d2;
+      const tone = wScale * (k * vl1 + 0.1 * k * vd1) * u ** 2.5;
+      left[i] += tone;
+      if (right) right[i] += tone;
+    }
+  }
+
+  for (let c = 0; c < chCount; c++) {
+    const out = buf.getChannelData(c);
+    for (let i = 0; i < n; i++) {
+      const up = fadeN > 0 && i < fadeN ? 0.5 - 0.5 * Math.cos((Math.PI * i) / fadeN) : 1;
+      const down = i >= n - tailFadeN ? (n - 1 - i) / Math.max(1, tailFadeN - 1) : 1;
+      out[i] *= up * down;
+    }
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.start(at);
+  return src;
+}
+
+const APU_CPU = 1789773;
+const APU_DUTIES = [0.125, 0.25, 0.5, 0.75];
+const APU_NOISE_RATES = [4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068].map((p) => APU_CPU / p);
+const LFSR_CACHE = new Map();
+
+function apuLfsr(mode) {
+  if (LFSR_CACHE.has(mode)) return LFSR_CACHE.get(mode);
+  const tap = mode === 'short' ? 6 : 1;
+  const bits = [];
+  let state = 1;
+  do {
+    bits.push((state & 1) ? -1 : 1);
+    const fb = (state ^ (state >> tap)) & 1;
+    state = (state >> 1) | (fb << 14);
+  } while (state !== 1);
+  const mean = bits.reduce((s, v) => s + v, 0) / bits.length;
+  const prefix = new Float64Array(bits.length + 1);
+  for (let i = 0; i < bits.length; i++) prefix[i + 1] = prefix[i] + (bits[i] - mean);
+  const res = { len: bits.length, prefix, total: prefix[bits.length] };
+  LFSR_CACHE.set(mode, res);
+  return res;
+}
+
+function polyBlep(t, dt) {
+  if (t < dt) { const u = t / dt; return u + u - u * u - 1; }
+  if (t > 1 - dt) { const u = (t - 1) / dt; return u * u + u + u + 1; }
+  return 0;
+}
+
+/**
+ * Band-limited 8-bit console chip voice (NES/Famicom APU specification),
+ * rendered offline into a mono buffer started at `at` seconds over `length`:
+ * `wave` `'pulse'` (duties 0.125, 0.25, 0.5, 0.75 via polyBLEP), `'triangle'`
+ * (32-step staircase harmonics) or `'noise'` (area-sampled 15-bit LFSR in
+ * `'long'` 32767-step white or `'short'` 93-step metallic mode), with optional
+ * 11-bit timer pitch quantization (`quantize`), frame-counter rate stepping
+ * (`stepHz`, default 60), 4-bit volume steps (`steps`, default 16) and console
+ * output filtering (`'famicom'`, `'nes'` or `'raw'`).
+ */
+function chip(ctx, R, name, at, spec) {
+  const who = `chip ${name}`;
+  group(who, 'spec', spec);
+  const sr = ctx.sampleRate;
+  const {
+    length, wave = 'pulse', pitch = 440, duty = 0.5, mode = 'long',
+    quantize = true, stepHz = 60, steps = 16, attack = 0.002, decay = spec.length ?? 0.2,
+    console: model = 'famicom', level = 1,
+  } = spec;
+  need(who, 'at', at, (v) => v >= 0, 'a time in seconds, 0 or later');
+  need(who, 'length', length, (v) => v >= 0.005 && v <= 600, 'seconds from 0.005 to 600');
+  if (!['pulse', 'triangle', 'noise'].includes(wave)) throw new RangeError(`${who}: wave must be pulse, triangle or noise, got ${String(wave)}`);
+  if (!['long', 'short'].includes(mode)) throw new RangeError(`${who}: mode must be long or short, got ${String(mode)}`);
+  if (!['famicom', 'nes', 'raw'].includes(model)) throw new RangeError(`${who}: console must be famicom, nes or raw, got ${String(model)}`);
+  need(who, 'duty', duty, (v) => v > 0 && v < 1, 'above 0 and below 1');
+  need(who, 'stepHz', stepHz, (v) => v >= 0 && v <= 1000, 'from 0 to 1000');
+  need(who, 'steps', steps, (v) => Number.isInteger(v) && (v === 0 || (v >= 2 && v <= 256)), '0 or a whole number from 2 to 256');
+  need(who, 'attack', attack, (v) => v >= 0 && v <= 10, 'seconds from 0 to 10');
+  need(who, 'decay', decay, (v) => v > 0 && v <= 600, 'seconds above 0, at most 600');
+  need(who, 'level', level, (v) => v >= 0, 'a linear level, 0 or more');
+  if (typeof quantize !== 'boolean') throw new RangeError(`${who}: quantize must be true or false, got ${String(quantize)}`);
+  const pitchAt = curveOf(who, 'pitch', pitch, wave === 'noise' ? APU_CPU : sr * 0.45, 'a positive frequency in hertz');
+  if (!Array.isArray(pitch)) need(who, 'pitch', pitch, (v) => v > 0, 'a frequency in hertz above 0');
+
+  const snapFreq = (f) => {
+    if (!quantize) return f;
+    if (wave === 'pulse') { const t = Math.min(2047, Math.max(8, Math.round(APU_CPU / (16 * Math.max(1, f)) - 1))); return APU_CPU / (16 * (t + 1)); }
+    if (wave === 'triangle') { const t = Math.min(2047, Math.max(0, Math.round(APU_CPU / (32 * Math.max(1, f)) - 1))); return APU_CPU / (32 * (t + 1)); }
+    let best = APU_NOISE_RATES[0], dist = Infinity;
+    const lf = Math.log(Math.max(1, f));
+    for (const r of APU_NOISE_RATES) { const d = Math.abs(lf - Math.log(r)); if (d < dist) { dist = d; best = r; } }
+    return best;
+  };
+
+  const dSnap = APU_DUTIES.reduce((a, b) => (Math.abs(b - duty) < Math.abs(a - duty) ? b : a));
+  const n = Math.ceil(length * sr);
+  const y = new Float64Array(n);
+  const frameStep = stepHz > 0 ? sr / stepHz : 0;
+  const attackN = Math.round(attack * sr), decayN = Math.max(1, Math.round(decay * sr));
+  const lfsr = wave === 'noise' ? apuLfsr(mode) : null;
+  let phase = 0;
+  let noisePos = lfsr ? Math.floor(R(name, 'chip', 0) * lfsr.len) : 0;
+
+  const lfsrIntegral = (x) => {
+    const whole = Math.floor(x / lfsr.len);
+    const rest = x - whole * lfsr.len;
+    const idx = Math.floor(rest), frac = rest - idx;
+    const interp = lfsr.prefix[idx] + frac * (lfsr.prefix[idx + 1] - lfsr.prefix[idx]);
+    return whole * lfsr.total + interp;
+  };
+
+  let curFreq = snapFreq(pitchAt(0)), curEnv = 1;
+  for (let i = 0; i < n; i++) {
+    if (frameStep === 0 || i === 0 || Math.floor(i / frameStep) !== Math.floor((i - 1) / frameStep)) {
+      const t = i / sr;
+      curFreq = snapFreq(Math.max(1, pitchAt(t)));
+      let env = i < attackN ? (i + 1) / Math.max(1, attackN) : Math.max(0, 1 - (i - attackN) / decayN);
+      if (steps >= 2) env = Math.round(Math.min(1, Math.max(0, env)) * (steps - 1)) / (steps - 1);
+      curEnv = env;
+    }
+    let s = 0;
+    if (wave === 'pulse') {
+      const dt = Math.min(0.48, curFreq / sr);
+      s = (phase < dSnap ? 1 : -1) - (2 * dSnap - 1) + polyBlep(phase, dt) - polyBlep((phase + 1 - dSnap) % 1, dt);
+      phase = (phase + dt) % 1;
+    } else if (wave === 'triangle') {
+      const dt = Math.min(0.48, curFreq / sr);
+      for (let k = 1; k <= 63 && k * curFreq < 0.47 * sr; k += 2) {
+        const zoh = Math.sin((Math.PI * k) / 32) / ((Math.PI * k) / 32);
+        const sign = ((k - 1) >> 1) & 1 ? -1 : 1;
+        s += sign * (8 / (Math.PI * Math.PI * k * k)) * zoh * Math.sin(2 * Math.PI * k * phase);
+      }
+      phase = (phase + dt) % 1;
+    } else {
+      const step = curFreq / sr;
+      const next = noisePos + step;
+      s = (lfsrIntegral(next) - lfsrIntegral(noisePos)) / Math.max(step, 1e-12);
+      noisePos = next;
+    }
+    y[i] = curEnv * s;
+  }
+
+  // Console analogue output filter stages (NESdev APU Mixer).
+  const hp1 = (arr, fc) => {
+    const r = Math.exp((-2 * Math.PI * fc) / sr);
+    let x1 = 0, y1 = 0;
+    for (let i = 0; i < arr.length; i++) { const x0 = arr[i]; y1 = x0 - x1 + r * y1; x1 = x0; arr[i] = y1; }
+  };
+  const lp1 = (arr, fc) => {
+    const a = Math.exp((-2 * Math.PI * fc) / sr);
+    let y1 = 0;
+    for (let i = 0; i < arr.length; i++) { y1 = (1 - a) * arr[i] + a * y1; arr[i] = y1; }
+  };
+  if (model === 'famicom') hp1(y, 37);
+  else if (model === 'nes') { hp1(y, 90); hp1(y, 440); lp1(y, 14000); }
+
+  // Short click-free closing taper (5 ms or tenth of buffer) so short arcade blips stay crisp.
+  const endFade = Math.min(Math.max(2, Math.floor(n / 6)), Math.ceil(GRAIN_FADE * sr));
+  let peak = 0;
+  for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(y[i]));
+  const buf = ctx.createBuffer(1, n, sr);
+  const out = buf.getChannelData(0);
+  if (peak > 0) {
+    for (let i = 0; i < n; i++) {
+      const tail = i >= n - endFade ? (n - 1 - i) / Math.max(1, endFade - 1) : 1;
+      out[i] = ((y[i] * level) / peak) * tail;
+    }
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.start(at);
+  return src;
+}
+
 module.exports = {
   sumInto, voice, ambience, room, reverb, pluck, formant, bowed, reed,
-  hertz, ducking, duck, impact, shaker, friction, bubble, scoreCurves,
+  hertz, ducking, duck, modes, impact, shaker, friction, bubble, wind, chip, scoreCurves,
 };

@@ -195,13 +195,16 @@ test('a session keeps a copy of each sound cue its steps push, in order, and ref
   const knock = { modes: [[440, 0.2, 1]] };
   bad({ tick: 0, name: 'a', impact: knock }, /^play: sound cue 0, pushed at tick 1: its tick must be a whole number from the tick it was pushed in, 1, to 216000, got 0$/);
   bad({ tick: 1, impact: knock }, /sound cue 0, pushed at tick 1: its name must be 1 to 64 characters/);
-  bad({ tick: 1, name: 'a' }, /it must hold exactly one of voice, pluck, impact, shaker, ambience, got none/);
+  bad({ tick: 1, name: 'a' }, /it must hold exactly one of voice, pluck, formant, bowed, reed, impact, shaker, friction, bubble, wind, chip, ambience, got none/);
   bad({ tick: 1, name: 'a', impact: knock, pluck: { pitch: 220 } }, /got pluck and impact/);
   bad({ tick: 1, name: 'a', impact: 'thud' }, /its impact must be the object impact\(\) takes/);
   bad({ tick: 1, name: 'a', impact: knock, wet: 2 }, /its wet must be from 0 to 1, got 2/);
   assert.throws(() => pushing({ tick: 0, name: 'a', impact: 'x' }, true), /^PieceError: play: sound cue 0, pushed at tick 0: its impact must be/);
-  // A cue the build pushes at tick 0 is heard, and one for a later tick may wait for it.
+  // A cue the build pushes at tick 0 is heard, and one for a later tick may wait for it; physical, wind and chip cues work too.
   assert.equal(pushing({ tick: 0, name: 'bed', impact: knock }, true).sounds.length, 1);
+  assert.equal(pushing({ tick: 1, name: 'creak', friction: { length: 0.2, speed: 0.5 } }).advance([]).sounds[0].name, 'creak');
+  assert.equal(pushing({ tick: 1, name: 'coin', chip: { length: 0.15, wave: 'pulse', pitch: 660 } }).advance([]).sounds[0].name, 'coin');
+  assert.equal(pushing({ tick: 1, name: 'whoosh', wind: { length: 0.2, speed: 0.8 } }).advance([]).sounds[0].name, 'whoosh');
   assert.equal(pushing({ tick: 9, name: 'later', impact: knock }).advance([]).sounds[0].tick, 9);
   const shrinking = play.session({ ...FIXTURE, state: () => ({ cues: { sounds: [{ tick: 0, name: 'a', impact: knock }] } }), play: { step: (st) => { st.cues.sounds.pop(); } } }, 1);
   assert.throws(() => shrinking.advance([]), /^PieceError: play: state\.cues\.sounds only grows, and tick 1 left 0 of its 1 cues$/);
