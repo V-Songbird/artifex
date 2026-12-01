@@ -87,6 +87,27 @@ test('a frame worker\'s canvas shows the layer\'s copy from its first draw, so n
   assert.equal(paint.calls, 2, 'painted once, and once more to judge its opacity');
 });
 
+test('a frame worker\'s canvas keeps no copy of a layer partly off it, and draws one there directly whatever it has kept', (t) => {
+  t.after(() => { delete globalThis.OffscreenCanvas; });
+  globalThis.OffscreenCanvas = class { constructor(w, h) { this.width = w; this.height = h; fakeCanvas(this, nullSurface); } };
+  // The layer is painted twice where it is first kept, once more wherever it is partly off the canvas, and never where its copy is put.
+  for (const [offsets, calls] of [[[4, 0, 0], 3], [[-4, 0, 0], 3], [[4, 4, 0, 0], 4], [[0, 4, 0, -4], 4]]) {
+    const g = new OffscreenCanvas(10, 6).getContext('2d'), state = {}, paint = counted(ground);
+    for (const dx of offsets) assert.deepEqual(frame(g, state, 1, paint, { dx }), drawn(1, ground, { dx }), `offset ${dx} of ${offsets}`);
+    assert.equal(paint.calls, calls, `offsets ${offsets}`);
+  }
+  // Off each edge in turn: no such draw may keep a copy, which would spare the next one its paint.
+  const g = new OffscreenCanvas(10, 6).getContext('2d'), state = {};
+  for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const paint = counted(ground);
+    for (let k = 0; k < 2; k++) {
+      g.setTransform(1, 0, 0, 1, x, y);
+      layer(g, state, `ground ${x} ${y}`, [0, 0, 10, 6], paint);
+    }
+    assert.equal(paint.calls, 2, `${x}, ${y}`);
+  }
+});
+
 test('each device scale keeps its own copy', () => {
   const paint = counted(ground);
   const state = {};

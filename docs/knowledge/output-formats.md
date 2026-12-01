@@ -103,9 +103,24 @@ Otherwise, where WebGL2 is available, a shader converts a texture copy of the dr
 
 ### Frame workers
 
-A film is drawn on one thread unless its caller asks for a pool with `workers` (see [`exportFilm`](../apis/piece-api.md)); `report.workers` says how many workers drew it, `1` without a pool. The page draws the first two frames of a pooled film and any frame a worker fails, which `report.workerRedraws` counts. A worker reads its CPU-route canvas back every frame, so it asks for `willReadFrequently: false`, which kept the canvas on the GPU in installed Edge; the cleared one-pixel canvas that moves the page's canvas there did not move a worker's.
+A film is drawn on one thread unless its caller asks for a pool with `workers` (see [`exportFilm`](../apis/piece-api.md)); `report.workers` says how many workers drew it, `1` without a pool. The page draws the first two frames of a pooled film and any frame a worker fails, which `report.workerRedraws` counts. A worker reads its CPU-route canvas back every frame, so it asks for `willReadFrequently: false`, which kept the canvas on the GPU in installed Edge; the cleared one-pixel canvas that moves the page's canvas there did not move a worker's. Sprites, the style kit's soft patches and shown images ask for a canvas with the attributes their surface reports. The page's surface reports `willReadFrequently: true`, so Edge draws those canvases in memory, and the worker's surface reports the same.
 
-`npm run browser` exports `readout` twice on one thread and twice with eight workers, and requires the same bytes all four times. With WebGL2 hidden, a separate measurement in installed Edge also gave `readout` and `pixel-field` the same bytes either way. `drift` and `growth` can't be held to this. With eight workers, Edge's GPU often draws a frame slightly differently from one thread, and `drift`'s one-thread film sometimes differs from itself. Moving the workers to memory wouldn't help, because Edge draws those pieces differently there.
+In a test of 480 x 320 canvases in installed Edge, a page and a worker set up this way gave the same pixels for direct drawing, static layers, sprites (plain, turned and one inside another), a soft patch and a shown image. Two cases on the CPU route did not match:
+
+- **Bloom and halation:** they read back a half-size copy of the frame. That copy differed by up to 1 level. Their final pixels were not measured.
+- **A GPU canvas drawn into a sprite:** it moves the page's sprite canvas to the GPU, but not a worker's. One such sprite differed by up to 57 levels. From the code, the same can happen in any other canvas that copies its surface's attributes.
+
+`npm run browser` exports each film in its pool comparison four times: one thread, eight workers, one thread, eight workers.
+
+| Run | Film | What the check does |
+| --- | --- | --- |
+| Default | `readout` | Requires the same bytes all four times. |
+| Default | `drift` | Reports `matches`, `differs` or `control did not repeat`. Different bytes don't fail the run. |
+| `--force no-webgl2` | `readout`, and a built-in test film made of sprites, a soft patch and a shown image | Requires the same bytes all four times for each film. |
+
+Other `--force` runs skip the comparison. With `--allow-fallback`, a film that fell back, or whose exports took different routes, is reported as `not comparable`, which neither fails the run nor counts as a match. Without it, either one fails the run. A pool that didn't start, or whose frames the page drew again, always fails.
+
+Pooled films of `drift` and `growth` differed from one thread even when the one-thread film repeated, and `drift`'s one-thread film sometimes did not repeat. The likely cause is Edge's GPU drawing differently while eight workers draw, but this is inferred, not confirmed. The default can't rise above one thread until `drift` is a required comparison and passes. Moving the workers to memory wouldn't help, because Edge draws those pieces differently there.
 
 ### Which failures the report names
 

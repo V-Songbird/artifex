@@ -2944,3 +2944,38 @@ test('a frame worker keeps a watched CPU film on the GPU, and the film drawn aga
     assert.deepEqual([made[0].width, made[0].attrs], [96, { willReadFrequently }], `memory: ${memory}`);
   }
 });
+
+test('a frame worker\'s sprites ask for the canvas the page\'s sprites do on every route', async () => {
+  const { sprite } = require('../core/layer.js');
+  const piece = {
+    name: 'sprites', size: { w: 96, h: 64 }, time: { duration: 1, hz: 4 }, outputs: ['raster'],
+    draw(g, s) { sprite(g, s, 'mark', [0, 0, 10, 10], (b) => { b.fillRect(0, 0, 10, 10); }); },
+  };
+  const had = globalThis.OffscreenCanvas;
+  // What a watched, an in-memory and a GPU-route surface report, and so their sprites ask for.
+  for (const [route, memory, baked] of [['cpu', false, true], ['cpu', true, true], ['gpu', false, false]]) {
+    const made = [];
+    const scope = {
+      OffscreenCanvas: class {
+        constructor(w, h) { Object.assign(this, { width: w, height: h }); made.push(this); }
+        getContext(type, attrs) {
+          this.asked = attrs;
+          const calls = { canvas: this, getContextAttributes: () => ({ colorSpace: 'srgb', willReadFrequently: !!(attrs && attrs.willReadFrequently) }), getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }) };
+          return new Proxy(calls, { get: (o, k) => (k in o ? o[k] : () => {}) });
+        }
+      },
+      createImageBitmap: async () => ({ close() {} }),
+      postMessage: (msg) => { scope.said = msg; },
+    };
+    globalThis.OffscreenCanvas = scope.OffscreenCanvas;
+    try {
+      workerMain(scope, require('../core/piece.js'), require('../core/render.js'), { sprites: piece }, rgbaToNV12);
+      await scope.onmessage({ data: { kind: 'init', name: 'sprites', seed: 1, state: {}, heads: [0], width: 96, height: 64, scale: 1, route, memory, fw: 24, fh: 16 } });
+      await scope.onmessage({ data: { kind: 'batch', start: 0, count: 1 } });
+    } finally {
+      if (had) globalThis.OffscreenCanvas = had; else delete globalThis.OffscreenCanvas;
+    }
+    const bake = made.find((c) => c.width === 10);
+    assert.deepEqual(bake && bake.asked, { colorSpace: 'srgb', willReadFrequently: baked }, `route: ${route}, memory: ${memory}`);
+  }
+});

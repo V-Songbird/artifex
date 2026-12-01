@@ -1620,10 +1620,10 @@ async function encodeSound(env, buffer, config) {
 const FLASH_LONG = 300;
 
 // The frames a pooled film still draws on the page. A page canvas draws a static
-// layer directly on its first two frames and from a copy after (core/layer.js),
-// and a worker's always shows the copy, so a layer drawn from the film's start
-// gets one thread's pixels on every frame, and a later frame drawn again here
-// finds its copy kept.
+// layer directly twice at a scale and from a copy after (core/layer.js), and a
+// worker's shows the copy from its first draw, so a layer drawn on both of these
+// frames, at one scale and place, leaves no direct draw for the workers to
+// differ from, and a later frame drawn again here finds its copy kept.
 const POOL_LEAD = 2;
 
 /** `promise`, or a rejection saying `what` once STALL_MS pass without it settling. */
@@ -1709,6 +1709,12 @@ function workerMain(scope, pieceMod, renderMod, examples, toNV12) {
         // worker's canvas does not move it there, as it moves the page's; false, rather than no
         // value, also keeps a canvas read back every frame on the GPU.
         wg = route === 'cpu' ? surface.getContext('2d', { willReadFrequently: !watched }) : surface.getContext('2d');
+        if (watched && typeof wg.getContextAttributes === 'function') {
+          // The page's surface says true, so sprites and other scratch canvases that ask for the
+          // surface's attributes are drawn in memory there. This one says so too, whatever it is.
+          const attrs = wg.getContextAttributes();
+          wg.getContextAttributes = () => ({ ...attrs, willReadFrequently: true });
+        }
         if (watched && surface.addEventListener) surface.addEventListener('contextlost', () => { lost = true; });
         if (route === 'cpu') {
           sc = makeCanvas(fw, fh);
@@ -1838,12 +1844,16 @@ async function exportFilm(piece, solved, env, opt = {}) {
     throw new Error(`film: workers must be a whole number from 1 to 32, got ${chosenWorkers}`);
   }
   const bundle = opt.bundle || env.bundle || null;
-  // One thread unless the caller asks for a pool. Layers and the CPU route's canvas are drawn in a
-  // worker as the page draws them, and npm run browser holds readout's pooled film to one thread's
-  // bytes. What is left is Edge's own GPU rasterizer, measured 2026-11-30: drift's and growth's edges
-  // and blends vary by a level or a few between two draws of one frame, sometimes on one thread and
-  // on almost every export once eight workers draw at once. The asset is the reproducible film, so
-  // the pool is asked for.
+  // One thread unless the caller asks for a pool. npm run browser requires readout's pooled film to
+  // hold one thread's bytes, and with WebGL2 hidden also a film of sprites, a soft patch and a shown
+  // image. It only reports drift's: measured in Edge 2026-11-30, drift's and growth's pooled films
+  // differ even where their one-thread film repeats, and drift's one-thread film sometimes does not.
+  // The cause is inferred, not found: Edge's GPU rasterizing differently while eight workers draw.
+  // Also left: a layer the page has not drawn twice at its scale by the pool's first frame, or one
+  // that moves (core/layer.js), and on the CPU route bloom and halation, and a GPU canvas drawn into
+  // a sprite or other scratch canvas, which moves the page's scratch canvas to the GPU and not a
+  // worker's. The default stays 1 until drift is one of the browser check's required films and
+  // passes: the asset is the reproducible film, so the pool is asked for.
   const requestedWorkers = chosenWorkers !== undefined ? chosenWorkers : 1;
   const started = now();
 

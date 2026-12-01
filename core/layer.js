@@ -44,9 +44,11 @@ const caches = new WeakMap();
  * back. A frame drawn once costs nothing extra, and `paint` runs at most three
  * times per layer and scale. A canvas outside a document, such as an
  * OffscreenCanvas, keeps its copy on the first draw and puts it back at once, so
- * its frames do not depend on which it drew first. `key` names the layer within its solve; `opt.cap`
- * replaces the pixel cap. Drawing state set by `paint` does not leak into the
- * frame.
+ * a layer that stays in one place, within the cap, looks the same whichever
+ * frame that canvas drew first. A box partly off such a canvas is always drawn
+ * directly, and nothing is kept from that draw. `key` names the layer within its
+ * solve; `opt.cap` replaces the pixel cap. Drawing state set by `paint` does not
+ * leak into the frame.
  */
 function layer(g, state, key, box, paint, opt = {}) {
   if (typeof paint !== 'function' || paint.length > 2) {
@@ -54,15 +56,20 @@ function layer(g, state, key, box, paint, opt = {}) {
   }
   const at = place(g, box);
   if (!at) return direct(g, state, paint);
+  // A canvas outside a document is a frame worker's (core/film.js), which draws
+  // whichever frames it is handed, so its first draw already shows the copy. A
+  // copy holds only what was on the canvas, so a box partly off one is drawn
+  // directly, whatever is kept, and a later box wholly on it can still be kept.
+  const detached = !g.canvas.ownerDocument;
+  if (detached && !(at.dx >= 0 && at.dy >= 0 && at.dx + at.w <= g.canvas.width && at.dy + at.h <= g.canvas.height)) {
+    return direct(g, state, paint);
+  }
   let solves = caches.get(g.canvas);
   if (!solves) caches.set(g.canvas, solves = new WeakMap());
   let cache = solves.get(state);
   if (!cache) solves.set(state, cache = { pixels: 0, entries: new Map() });
   const id = `${key}@${at.scale}:${box.join(',')}:${g.canvas.width}x${g.canvas.height}`;
   const entry = cache.entries.get(id);
-  // A canvas outside a document is a frame worker's (core/film.js), which draws
-  // whichever frames it is handed, so its first draw already shows the copy.
-  const detached = !g.canvas.ownerDocument;
   if (entry === 'direct' || (entry === undefined && !detached)) {
     if (entry === undefined) cache.entries.set(id, 'seen');
     return direct(g, state, paint);
@@ -112,8 +119,10 @@ function keep(g, state, at, paint) {
   paint(pg, state);
   const px = pg.getImageData(0, 0, at.w, at.h).data;
   for (let i = 3; i < px.length; i += 4) if (px[i] !== 255) return null;
-  // A canvas of the surface's own kind: a copy between a CPU-backed and a
-  // GPU-backed canvas can shift a colour by a few levels.
+  // A canvas asked for as the surface says it was: a copy between a CPU-backed
+  // and a GPU-backed canvas can shift a colour by a few levels. A CPU-route
+  // frame worker's surface names the page's attributes (core/film.js), so its
+  // copy stays in memory; in Edge the copied frames still matched the page's.
   const attrs = typeof g.getContextAttributes === 'function' ? g.getContextAttributes() : {};
   const cg = copy.getContext('2d', { alpha: attrs.alpha, colorSpace: attrs.colorSpace, willReadFrequently: attrs.willReadFrequently });
   cg.imageSmoothingEnabled = false;
