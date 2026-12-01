@@ -87,7 +87,7 @@ const kind = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : ArrayBuf
  * array by its first differing index, an audio buffer by its channels, and an object by its keys in
  * order; functions are not compared, and an object seen twice must be the same one on both sides.
  */
-function differ(a, b, at = '$', seen = new Map()) {
+function differ(a, b, at = '$', seen = new Map(), allow = null) {
   if (Object.is(a, b)) return null;
   if (kind(a) !== kind(b)) return `${at}: released ${kind(a)} ${show(a)}, working ${kind(b)} ${show(b)}`;
   if (typeof a === 'function') return null;
@@ -96,13 +96,14 @@ function differ(a, b, at = '$', seen = new Map()) {
   seen.set(a, b);
   if (ArrayBuffer.isView(a)) {
     if (a.length !== b.length) return `${at}: released ${a.length} entries, working ${b.length}`;
+    if (allow && allow(at)) return null;
     for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return `${at}[${i}]: released ${a[i]}, working ${b[i]}`;
     return null;
   }
   if (typeof a.getChannelData === 'function') {
     for (const key of ['numberOfChannels', 'length', 'sampleRate']) if (a[key] !== b[key]) return `${at}.${key}: released ${a[key]}, working ${b[key]}`;
     for (let c = 0; c < a.numberOfChannels; c++) {
-      const why = differ(a.getChannelData(c), b.getChannelData(c), `${at}.channel${c}`, seen);
+      const why = differ(a.getChannelData(c), b.getChannelData(c), `${at}.channel${c}`, seen, allow);
       if (why) return why;
     }
     return null;
@@ -110,7 +111,7 @@ function differ(a, b, at = '$', seen = new Map()) {
   if (Array.isArray(a)) {
     if (a.length !== b.length) return `${at}: released ${a.length} entries, working ${b.length}`;
     for (let i = 0; i < a.length; i++) {
-      const why = differ(a[i], b[i], `${at}[${i}]`, seen);
+      const why = differ(a[i], b[i], `${at}[${i}]`, seen, allow);
       if (why) return why;
     }
     return null;
@@ -118,27 +119,40 @@ function differ(a, b, at = '$', seen = new Map()) {
   const [ka, kb] = [Object.keys(a), Object.keys(b)];
   if (ka.join() !== kb.join()) return `${at}: released keys ${show(ka.join(','))}, working keys ${show(kb.join(','))}`;
   for (const key of ka) {
-    const why = differ(a[key], b[key], `${at}.${key}`, seen);
+    const why = differ(a[key], b[key], `${at}.${key}`, seen, allow);
     if (why) return why;
   }
   return null;
 }
 
-const outcome = (run, set) => {
-  try { return { value: run(SETS[set]) }; } catch (error) { return { threw: `${error.constructor.name}: ${String(error.message).slice(0, 120)}` }; }
+// Temporary exception while RELEASE is v0.2.0 (6795a90); remove it when the
+// next version bump sets a new RELEASE. bowed and reed in core/sound.js
+// changed sound on purpose after v0.2.0 so bowed slips once per written period
+// with its bowed string loss independent of decay, and reed speaks within its
+// attack on its fundamental. Only the rendered mono sample values
+// ($.nodes[0].buffer.channel0) of 'a bowed string panned' and 'a reed panned'
+// may differ from v0.2.0; their buffer length, sample rate, start time,
+// connections and stereo panner, 'every recipe', and every other voice and
+// case stay compared bit for bit.
+const V020 = '6795a90ba6c57ff1d3980dc543a4bf12f9f42349';
+const V020_VOICES = new Set(['a bowed string panned', 'a reed panned']);
+const v020VoiceSamples = (name, at) => RELEASE === V020 && V020_VOICES.has(name) && at === '$.nodes[0].buffer.channel0';
+
+const outcome = (run, load) => {
+  try { return { value: run(load) }; } catch (error) { return { threw: `${error.constructor.name}: ${String(error.message).slice(0, 120)}` }; }
 };
 
 /** Run each [name, run] case on the release and on the working files, and list each one whose outputs differ. */
-function compare(cases) {
+function compare(cases, sets = SETS) {
   // Outside the cases' own catch: a clone without the release refuses here, by name.
-  releaseDir();
+  if (sets === SETS) releaseDir();
   const failures = [];
   for (const [name, run] of cases) {
-    const was = outcome(run, 'released'), now = outcome(run, 'working');
+    const was = outcome(run, sets.released), now = outcome(run, sets.working);
     if (was.threw) failures.push(`${name}: the release refuses this input (${was.threw}), so the case proves nothing`);
     else if (now.threw) failures.push(`${name}: the working files throw ${now.threw}; the release returned a value`);
     else {
-      const why = differ(was.value, now.value);
+      const why = differ(was.value, now.value, '$', new Map(), (at) => v020VoiceSamples(name, at));
       if (why) failures.push(`${name}: ${why}`);
     }
   }
@@ -368,18 +382,57 @@ test('voice, shaker, pluck, ambience and old-style impact sound as the release d
 });
 
 const KINDS = ['celesta', 'vibraphone', 'marimba', 'strings', 'flute', 'brush', 'cajon', 'cymbal', 'pluck', 'choir', 'bowed', 'reed'];
+const note = (kind, opt) => sound((ctx, R, load) => load('instruments.js').play(ctx, R, 'n', 0.1, kind, { pitch: 262, length: 0.6, ...opt }), 7, 2);
+const INSTRUMENT_CASES = [
+  ['every recipe', (load) => KINDS.map((k) => load('instruments.js').recipe(k, { pitch: 220, length: 0.8, pan: 0.2 }))],
+  ['a pluck panned right', note('pluck', { pan: 0.5 })],
+  ['a pluck panned left', note('pluck', { pan: -0.4 })],
+  ['a pluck, centred', note('pluck', {})],
+  ['a choir panned', note('choir', { pan: 0.3 })],
+  ['a bowed string panned', note('bowed', { pan: -0.3 })],
+  ['a reed panned', note('reed', { pan: 0.6 })],
+  ['a celesta panned', note('celesta', { pan: 0.4 })],
+  ['a brush', note('brush', {})],
+];
 
 test('instruments play and recipe give what the release gave, a pluck staying centred', opts, () => {
-  const note = (kind, opt) => sound((ctx, R, load) => load('instruments.js').play(ctx, R, 'n', 0.1, kind, { pitch: 262, length: 0.6, ...opt }), 7, 2);
-  compare([
-    ['every recipe', (load) => KINDS.map((k) => load('instruments.js').recipe(k, { pitch: 220, length: 0.8, pan: 0.2 }))],
-    ['a pluck panned right', note('pluck', { pan: 0.5 })],
-    ['a pluck panned left', note('pluck', { pan: -0.4 })],
-    ['a pluck, centred', note('pluck', {})],
-    ['a choir panned', note('choir', { pan: 0.3 })],
-    ['a bowed string panned', note('bowed', { pan: -0.3 })],
-    ['a reed panned', note('reed', { pan: 0.6 })],
-    ['a celesta panned', note('celesta', { pan: 0.4 })],
-    ['a brush', note('brush', {})],
-  ]);
+  compare(INSTRUMENT_CASES);
+  for (const name of V020_VOICES) {
+    const [, run] = INSTRUMENT_CASES.find(([n]) => n === name);
+    assert.match(differ(run(SETS.released), run(SETS.working)) || '', /^\$\.nodes\[0\]\.buffer\.channel0\[/);
+  }
+});
+
+test('the v0.2.0 sound exception allows only panned bowed and reed samples to differ, and fails on any other voice', () => {
+  const soundMod = SETS.working('sound.js');
+  const instMod = SETS.working('instruments.js');
+  const withSound = (overSound = {}, overInst = {}) => {
+    const s = { ...soundMod, ...overSound };
+    const synth = { pluck: s.pluck, choir: s.formant, bowed: s.bowed, reed: s.reed };
+    const play = (ctx, R, name, at, kind, opt = {}) => {
+      const spec = (overInst.recipe || instMod.recipe)(kind, opt);
+      if (!synth[kind]) return s.voice(ctx, R, name, at, spec);
+      const src = synth[kind](ctx, R, name, at, spec);
+      if (opt.pan && kind !== 'pluck') {
+        const place = ctx.createStereoPanner();
+        place.pan.value = opt.pan + (kind === 'bowed' ? overInst.panShift || 0 : 0);
+        src.connect(place);
+        return place;
+      }
+      return src;
+    };
+    const i = { ...instMod, play, ...overInst };
+    return (name) => (name === 'sound.js' ? s : name === 'instruments.js' ? i : SETS.working(name));
+  };
+  const nudge = (fn) => (ctx, R, name, at, spec) => {
+    const src = fn(ctx, R, name, at, spec);
+    src.buffer.getChannelData(0)[1] += 0.25;
+    return src;
+  };
+  compare(INSTRUMENT_CASES, { released: SETS.working, working: withSound({ bowed: nudge(soundMod.bowed), reed: nudge(soundMod.reed) }) });
+  assert.throws(() => compare(INSTRUMENT_CASES, { released: SETS.working, working: withSound({ formant: nudge(soundMod.formant) }) }), /1 of 9 cases differ[\s\S]*a choir panned: \$\.nodes\[0\]\.buffer\.channel0\[1\]/);
+  assert.throws(() => compare(INSTRUMENT_CASES, { released: SETS.working, working: withSound({ pluck: nudge(soundMod.pluck) }) }), /3 of 9 cases differ[\s\S]*a pluck panned right: \$\.out\.buffer\.channel0\[1\]/);
+  assert.throws(() => compare(INSTRUMENT_CASES, { released: SETS.working, working: withSound({ voice: (ctx, R, name, at, spec) => soundMod.voice(ctx, R, name, at, { ...spec, level: 0.9 }) }) }), /2 of 9 cases differ[\s\S]*a celesta panned:/);
+  assert.throws(() => compare(INSTRUMENT_CASES, { released: SETS.working, working: withSound({}, { recipe: (k, opt) => ({ ...instMod.recipe(k, opt), ...(k === 'bowed' ? { decay: 0.29 } : {}) }) }) }), /2 of 9 cases differ[\s\S]*every recipe: \$\[10\]\.decay[\s\S]*a bowed string panned: \$\.nodes\[0\]\.buffer\.length/);
+  assert.throws(() => compare(INSTRUMENT_CASES, { released: SETS.working, working: withSound({}, { panShift: 0.01 }) }), /1 of 9 cases differ[\s\S]*a bowed string panned: \$\.out\.pan\.value/);
 });

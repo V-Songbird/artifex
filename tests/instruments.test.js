@@ -65,6 +65,29 @@ test('each recipe carries the partials of what it models, and changes with lengt
   assert.deepEqual(recipe('cajon'), recipe('cajon'), 'the same call gives the same recipe');
 });
 
+test('bowed and reed notes keep their written period and the reed speaks early, at any velocity and seed', () => {
+  const wrong = [];
+  for (const kind of ['bowed', 'reed']) for (const pitch of [196, 220, 392, 587]) for (const velocity of [0.2, 0.45, 0.8, 1]) for (const seed of [1, 2, 3]) {
+    const { Context } = fakeAudio();
+    const x = play(new Context(2, RATE * 3, RATE), rng(seed), 'note', 0, kind, { pitch, length: 1.2, velocity }).buffer.getChannelData(0);
+    const at = (s) => Math.round(s * RATE), lag = Math.round(RATE / pitch / 2);
+    const sum = (from, to, f) => { let s = 0; for (let i = at(from); i < at(to); i++) s += f(i); return s; };
+    const power = (from, to) => sum(from, to, (i) => x[i] * x[i]) / (at(to) - at(from));
+    const note = `${kind} ${pitch} Hz, velocity ${velocity}, seed ${seed}`;
+    // Near 1 the wave repeats twice a period, an octave high. The hard 392 Hz bow fell into it partway through.
+    for (const from of [0.25, 0.9]) {
+      const half = sum(from, from + 0.1, (i) => x[i] * x[i + lag]) / Math.sqrt(sum(from, from + 0.1, (i) => x[i] ** 2) * sum(from, from + 0.1, (i) => x[i + lag] ** 2));
+      if (half > 0.3) wrong.push(`${note}: half-period ${half.toFixed(2)} at ${from} s`);
+    }
+    if (kind === 'reed') {
+      if (power(0.05, 0.06) < power(0.7, 0.9) / 2) wrong.push(`${note}: over 3 dB down when its attack ends`);
+      const tone = (n) => Math.hypot(sum(0.1, 0.2, (i) => x[i] * Math.cos((2 * Math.PI * n * pitch * i) / RATE)), sum(0.1, 0.2, (i) => x[i] * Math.sin((2 * Math.PI * n * pitch * i) / RATE)));
+      if (tone(3) > tone(1) / 2) wrong.push(`${note}: harmonic 3 is ${(tone(3) / tone(1)).toFixed(2)} of harmonic 1`);
+    }
+  }
+  assert.equal(wrong.length, 0, `${wrong.length} readings are wrong:\n${wrong.slice(0, 8).join('\n')}`);
+});
+
 test('recipe refuses a name it does not hold and a note it cannot play', () => {
   assert.throws(() => recipe('tuba', { pitch: 100 }), /recipe: kind must be one of celesta, vibraphone, marimba, strings, flute, brush, cajon, cymbal, pluck, choir, bowed, reed, got "tuba"/);
   for (const kind of ['flute', 'choir', 'bowed', 'reed']) {

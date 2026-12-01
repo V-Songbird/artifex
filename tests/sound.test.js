@@ -3197,6 +3197,76 @@ test('reed self-oscillates with no breath noise: the hold sustains within 6 dB o
   }
 });
 
+// Autocorrelation of `x` at half of one period of `hz`, read over 0.1 s from `from`
+// seconds: near 1, the wave repeats twice a period and sounds an octave high.
+const halfPeriod = (x, hz, from) => {
+  const lag = RATE / hz / 2, L = Math.floor(lag), f = lag - L, a = Math.round(from * RATE);
+  let xy = 0, xx = 0, yy = 0;
+  for (let i = a; i < a + 0.1 * RATE; i++) {
+    const v = x[i + L] * (1 - f) + x[i + L + 1] * f;
+    xy += x[i] * v; xx += x[i] * x[i]; yy += v * v;
+  }
+  return xy / Math.sqrt(xx * yy);
+};
+const sung = (fn, spec, seed, name = 'held') => {
+  const { Context } = fakeAudio();
+  return fn(new Context(1, RATE * 3, RATE), rng(seed), name, 0, spec).buffer.getChannelData(0);
+};
+
+test('bowed slips once per written period at every pitch, bow setting, envelope and seed, so no note sounds its octave', () => {
+  const cases = [];
+  // The defaults, then attack 0.1 and decay 0.3, on many seeds: 293.7 to 587 Hz sounded an octave high on them all.
+  for (const pitch of [196, 261.6, 293.7, 392, 587, 784]) {
+    for (let seed = 1; seed <= 12; seed++) cases.push([{ pitch, ...(seed % 2 ? {} : { attack: 0.1, decay: 0.3 }) }, seed]);
+  }
+  for (const pitch of [65.4, 98, 233.1, 415.3, 1046.5]) {
+    for (const extra of [{ velocity: 0.1 }, { velocity: 0.5 }, { pressure: 0.05 }, { pressure: 1 }, { attack: 0.01 }, { attack: 0.4 },
+      { decay: 0.05 }, { decay: 4 }, { rosin: 0.2 }, { bend: [[0, -700], [0.15, 0]] }]) cases.push([{ pitch, ...extra }, 21]);
+    for (const position of [0.05, 0.07, 0.1, 0.2, 0.27, 0.29, 0.333, 0.4, 0.44, 0.48]) cases.push([{ pitch, position, pressure: position * 2 }, 22]);
+  }
+  const wrong = [];
+  for (const [spec, seed] of cases) {
+    const x = sung(bowed, { body: false, ...spec }, seed), { pitch, attack = 0.08 } = spec;
+    for (const from of [attack + 0.1, attack + 0.36]) {
+      const half = halfPeriod(x, pitch, from), h = [];
+      for (let k = 1; k <= 8; k++) h.push(toneAmp(x, from, from + Math.round(0.1 * pitch) / pitch, pitch * k));
+      if (!(half < 0.3 && h[0] >= Math.max(...h))) wrong.push(`${JSON.stringify(spec)} seed ${seed} at ${from.toFixed(2)} s: half-period ${half.toFixed(2)}, harmonic ${h.indexOf(Math.max(...h)) + 1} strongest`);
+    }
+  }
+  assert.equal(wrong.length, 0, `${wrong.length} of ${cases.length * 2} readings are off the written period:\n${wrong.slice(0, 8).join('\n')}`);
+});
+
+test('bowed keeps its sustained tone whatever its decay, and is brighter as the bow nears the bridge', () => {
+  const ratio = (x, pitch, n) => 20 * Math.log10(toneAmp(x, 0.3, 0.5, n * pitch) / toneAmp(x, 0.3, 0.5, pitch));
+  for (const [pitch, position] of [[98, 0.07], [98, 0.13], [392, 0.13]]) {
+    const [short, long] = [0.3, 0.4].map((decay) => ratio(sung(bowed, { pitch, position, decay }, 3), pitch, 7));
+    assert.ok(Math.abs(short - long) < 0.1, `${pitch} Hz at ${position}: harmonic 7 against 1 is ${short.toFixed(1)} dB at decay 0.3 and ${long.toFixed(1)} dB at 0.4`);
+  }
+  const bright = [0.05, 0.07, 0.1, 0.13].map((position) => ratio(sung(bowed, { pitch: 98, position, body: false }, 3), 98, 4));
+  for (let k = 1; k < bright.length; k++) assert.ok(bright[k - 1] > bright[k] + 0.5, `harmonic 4 against 1, bridge outwards: ${bright.map((v) => v.toFixed(1)).join(', ')} dB`);
+});
+
+test('reed speaks within its attack and on its fundamental at every pitch, setting and seed', () => {
+  const wrong = [];
+  const check = (spec, seed) => {
+    const x = sung(reed, { attack: 0.06, hold: 0.8, ...spec }, seed), { pitch, attack = 0.06 } = spec;
+    const level = (from, to) => Math.sqrt(x.subarray(Math.round(from * RATE), Math.round(to * RATE)).reduce((s, v) => s + v * v, 0) / Math.round((to - from) * RATE));
+    const held = level(0.6, 0.8);
+    let at = 0;
+    while (at < 0.5 && level(at, at + 0.01) < held * 10 ** (-3 / 20)) at += 0.01;
+    const third = [attack + 0.02, 0.5].map((from) => {
+      const to = from + Math.round(0.12 * pitch) / pitch;
+      return 20 * Math.log10(toneAmp(x, from, to, 3 * pitch) / toneAmp(x, from, to, pitch));
+    });
+    if (at > attack || third.some((v) => v > -6)) wrong.push(`${JSON.stringify(spec)} seed ${seed}: speaks at ${at.toFixed(2)} s, harmonic 3 at ${third.map((v) => v.toFixed(1)).join(' and ')} dB`);
+  };
+  for (const pitch of [110, 146.8, 220, 440]) for (let seed = 1; seed <= 20; seed++) check({ pitch }, seed);
+  for (const pitch of [65.4, 123.5, 311.1, 932.3]) {
+    for (const extra of [{ breath: 0 }, { breath: 0.3 }, { stiffness: 0 }, { stiffness: 1 }, { velocity: 0.1 }, { velocity: 0.5 }, { attack: 0.02 }, { attack: 0.2 }, { bend: [[0, -200], [0.1, 0]] }]) check({ pitch, ...extra }, 31);
+  }
+  assert.equal(wrong.length, 0, `${wrong.length} notes speak late or off their fundamental:\n${wrong.slice(0, 8).join('\n')}`);
+});
+
 test('friction stick-slip cadence tracks speed, bubble obeys Minnaert 3260/r and upward chirp, and blind detectors recover planted foley mixes', () => {
   const make = (fn, spec, seed = 3, name = 'fx') => {
     const { Context } = fakeAudio();

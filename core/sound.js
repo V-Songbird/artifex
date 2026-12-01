@@ -1405,8 +1405,10 @@ function formant(ctx, R, name, at, spec) {
  * two fractional-delay string segments meet at fractional bridge distance
  * `position` (default 0.13, from 0.05 sul ponticello to 0.48 sul tasto) under a
  * nonlinear stick-slip bow reflection curve driven by `pressure` (default 0.5).
- * When the bow lifts after `attack + hold`, the two segments join into one free
- * loop that decays to -60 dB over `decay` seconds.
+ * The string starts already slipping once per period, `attack` raises its
+ * level, and `decay` does not change its tone while bowed. When the bow lifts
+ * after `attack + hold`, the two segments join into one free loop that decays to
+ * -60 dB over `decay` seconds.
  */
 function bowed(ctx, R, name, at, spec) {
   const who = `bowed ${name}`;
@@ -1428,8 +1430,22 @@ function bowed(ctx, R, name, at, spec) {
   const y = new Float64Array(s.n);
   const cutoff = Math.min(0.42 * sr, Math.max(2200, spec.pitch * (6 + 10 * s.velocity)));
   const aLp = Math.exp((-2 * Math.PI * cutoff) / sr);
-  const slope = 5.2 - 2.8 * pressure, offset = 0.03 + 0.07 * (1 - pressure);
   const liftN = Math.max(1, Math.min(Math.round(0.035 * sr), Math.round(0.3 * (s.goneN - s.topN))));
+  // With the bow's speed as 1, the string changes speed by 1 / beta when it slips,
+  // and the bow holds it up to the share `grip` of that. Too weak a hold lets the
+  // string slip again within the period, sooner near the bridge (Schelleng 1973),
+  // and too strong a one can leave the fundamental under a harmonic; this range,
+  // found by measuring the voice across its settings, keeps clear of both.
+  const start = sr / s.hzAt(0), beta = Math.max(position, 2 / start);
+  const grip = 0.1 + 0.06 * pressure + Math.max(0, 0.12 - position);
+  const offset = 0.03 + 0.07 * (1 - pressure), slope = ((0.96 ** -0.25 - offset) * beta) / grip;
+  // Started from rest, the string settles on one slip or on several by chance, so it
+  // starts in the one-slip motion (Helmholtz): one sawtooth wave each way.
+  const saw = (t) => (1 - 2 * (t / start - Math.floor(t / start))) / (2 * beta);
+  for (let k = 1; k < size; k++) {
+    bridgeLine[size - k] = -saw((beta * start) / 2 - k);
+    nutLine[size - k] = saw((-beta * start) / 2 - k);
+  }
   let w = 0, lp = 0;
 
   for (let i = 0; i < s.n; i++) {
@@ -1442,13 +1458,12 @@ function bowed(ctx, R, name, at, spec) {
     const rawN = readLagrange(nutLine, mask, w, dNut);
     lp = (1 - aLp) * rawB + aLp * lp;
 
-    const freeLoss = Math.min(0.9995, QUIET ** (1 / (f0 * s.decay)) / hMag);
+    // Bowed, each end keeps 0.985 of a pass whatever `decay` is; let go, the string dies over `decay`.
     const bowContact = i <= s.topN ? 1 : Math.max(0, 1 - (i - s.topN) / liftN);
-    const gLoop = bowContact > 0 ? Math.min(0.994, freeLoss) : freeLoss;
-    const vbIn = -gLoop * lp, vnIn = -0.999 * rawN;
+    const gBridge = bowContact > 0 ? 0.985 : Math.min(0.9995, QUIET ** (1 / (f0 * s.decay)) / hMag);
+    const vbIn = -gBridge * lp, vnIn = -(bowContact > 0 ? 0.985 : 0.999) * rawN;
 
-    const bowRise = i < s.attackN ? 0.5 - 0.5 * Math.cos((Math.PI * i) / s.attackN) : 1;
-    const vBow = bowContact * bowRise * (0.18 + 0.32 * s.velocity) * (1 + rosin * (2 * R(name, 'rosin', i) - 1));
+    const vBow = bowContact * (1 + rosin * (2 * R(name, 'rosin', i) - 1));
     const vDiff = vBow - (vbIn + vnIn);
     const rho = bowContact * Math.min(0.96, (Math.abs(slope * vDiff) + offset) ** -4);
     const dv = rho * vDiff;
@@ -1460,6 +1475,14 @@ function bowed(ctx, R, name, at, spec) {
   }
 
   dcBlock(y, sr);
+  // One slip a period has nearly the same harmonics wherever the bow is, so nearer
+  // the bridge than the default, a shelf over the third harmonic keeps it brighter.
+  const edge = 50 * Math.max(0, 0.13 - position), aEdge = Math.exp((-2 * Math.PI * Math.min(0.42 * sr, 3 * spec.pitch)) / sr);
+  let low = 0;
+  for (let i = 0; i < s.n; i++) {
+    low = (1 - aEdge) * y[i] + aEdge * low;
+    y[i] = (y[i] + edge * (y[i] - low)) * (i < s.attackN ? 0.5 - 0.5 * Math.cos((Math.PI * i) / s.attackN) : 1);
+  }
   if (body) {
     const box = ringing(y, sr, [[275, 0.014, 0.35], [530, 0.011, 0.25], [1180, 0.008, 0.18]]);
     let yPeak = 0, bPeak = 0;
@@ -1476,7 +1499,8 @@ function bowed(ctx, R, name, at, spec) {
  * bore delay line reflects with sign inversion and low-pass bell loss at its
  * open end and meets a pressure-controlled reed valve at its mouthpiece, whose
  * negative resistance keeps the blown bore oscillating (no breath noise needed),
- * so odd harmonics dominate as in a clarinet or chalumeau.
+ * so odd harmonics dominate as in a clarinet or chalumeau. The bore starts
+ * already sounding its fundamental, and `attack` raises its level.
  */
 function reed(ctx, R, name, at, spec) {
   const who = `reed ${name}`;
@@ -1502,14 +1526,25 @@ function reed(ctx, R, name, at, spec) {
   // reed's negative resistance, so the blown bore regenerates instead of dying.
   const offset = 0.68 + 0.06 * stiffness, slope = 0.32 - 0.06 * stiffness;
   const stopN = Math.max(1, Math.min(Math.round(0.03 * sr), Math.round(0.25 * (s.goneN - s.topN))));
-  let w = 0, lp = 0;
+  // From an empty bore the note grows out of the breath noise only once the breath
+  // is strong, late, and on whichever odd harmonic the noise favours. So the breath
+  // is full from the first sample and the bore starts swinging between its two
+  // pressures, each half a period long: the fundamental. The attack raises its level.
+  const mouth = 0.7 + 0.15 * s.velocity;
+  let swing = mouth, other = 0;
+  for (let k = 0; k < 64; k++) {
+    const dp = -0.95 * swing - mouth;
+    [other, swing] = [swing, mouth + Math.min(1, Math.max(-1, offset - slope * dp)) * dp];
+  }
+  // It starts midway through one swing: from a whole one, a short attack would thump.
+  bore.fill(swing).fill(other, size - Math.round(sr / (4 * s.hzAt(0))));
+  let w = 0, lp = swing;
 
   for (let i = 0; i < s.n; i++) {
     const f0 = s.hzAt(i), w0 = (2 * Math.PI * f0) / sr;
     const tauLp = Math.atan2(aLp * Math.sin(w0), 1 - aLp * Math.cos(w0)) / w0;
     const hMag = (1 - aLp) / Math.sqrt(1 - 2 * aLp * Math.cos(w0) + aLp * aLp);
-    const blow = i <= s.topN ? (i < s.attackN ? 0.5 - 0.5 * Math.cos((Math.PI * i) / s.attackN) : 1)
-      : Math.max(0, 1 - (i - s.topN) / stopN);
+    const blow = i <= s.topN ? 1 : Math.max(0, 1 - (i - s.topN) / stopN);
     const halfPeriod = Math.max(2, sr / (2 * f0) - tauLp);
     const raw = readLagrange(bore, mask, w, halfPeriod);
     lp = (1 - aLp) * raw + aLp * lp;
@@ -1520,7 +1555,7 @@ function reed(ctx, R, name, at, spec) {
 
     let pOut = pIn;
     if (blow > 0) {
-      const pMouth = blow * (0.7 + 0.15 * s.velocity) * (1 + breath * (2 * R(name, 'breath', i) - 1));
+      const pMouth = blow * mouth * (1 + breath * (2 * R(name, 'breath', i) - 1));
       const dp = pIn - pMouth;
       const rho = Math.min(1, Math.max(-1, offset - slope * dp));
       pOut = pMouth + rho * dp;
@@ -1530,7 +1565,9 @@ function reed(ctx, R, name, at, spec) {
     y[i] = raw;
   }
 
-  return rendered(ctx, dcBlock(y, sr), at, s.amp);
+  dcBlock(y, sr);
+  for (let i = 0; i < s.attackN; i++) y[i] *= 0.5 - 0.5 * Math.cos((Math.PI * i) / s.attackN);
+  return rendered(ctx, y, at, s.amp);
 }
 
 /**
