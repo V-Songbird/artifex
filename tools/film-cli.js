@@ -41,6 +41,9 @@ const USAGE = 'usage: npm run film -- <piece | ./piece.cjs> [--out file.mp4] [--
   + ' [--session file.session.json] [--force no-aac|no-webgl2] [--crash-gpu ms] [--edge PATH] [--timeout-ms N] [--headed]';
 // A long film takes minutes to draw and encode; the deadline still ends a hung export.
 const TIMEOUT_MS = 600000, MAX_TIMEOUT_MS = 3600000;
+// Bytes carried out of the page per base64 reply: a multiple of 3 (2,359,296 bytes -> 3 MiB base64),
+// safely under Node's 4 MiB WebSocket reply limit and V8's string limit.
+const TRANSFER_SLICE = 3 * 786432;
 // The decoded soundtrack's picture, in pixels across the whole film.
 const SOUND_WIDTH = 1280;
 /** A refused argument: its cause, then the usage line. */
@@ -154,9 +157,11 @@ function filmTarget(options, cwd = callerDirectory()) {
 // Serialized into the page. The page's own export of `name`, along the box
 // timeline `reframe` when one is given, at `seed` when one is given, or the
 // film of the saved `session` ({ file, name }) when one is given, with
-// `opts` ({ scale, bitrate }) passed through, and its file as base64. A film
-// with sound also returns `picture(bytes, report)`, the picture of its decoded
-// soundtrack, as `sound`.
+// `opts` ({ scale, bitrate }) passed through. The film's bytes stay in
+// `globalThis.__artifexFilmBytes` for readFilmBytes to carry back in slices,
+// avoiding a whole-file string past V8's string limit. A film with sound also
+// returns `picture(bytes, report)`, the picture of its decoded soundtrack, as
+// `sound`.
 async function exportInPage(name, opts, reframe = null, picture = null, seed = null, session = null) {
   const api = window.__artifex;
   if (session) api.session(session.file, session.name);
@@ -168,11 +173,48 @@ async function exportInPage(name, opts, reframe = null, picture = null, seed = n
   // Read by crashAfter: past here, a crash would land on the transfer, not the export.
   globalThis.__artifexFilmEnded = true;
   const bytes = new Uint8Array(await report.blob.arrayBuffer());
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   delete report.blob;
   const sound = report.sound && picture ? await picture(bytes, report) : null;
-  return { report, data: btoa(binary), sound };
+  globalThis.__artifexFilmBytes = bytes;
+  return { report, length: bytes.length, sound };
+}
+
+// Serialized into the page. Base64 of `count` bytes of the exported film from
+// `from`, encoded in 32 KiB steps so neither String.fromCharCode nor btoa ever
+// holds a whole film in one string.
+function filmSlice(from, count) {
+  const bytes = globalThis.__artifexFilmBytes;
+  if (!bytes) return '';
+  const slice = bytes.subarray(from, from + count);
+  let binary = '';
+  for (let i = 0; i < slice.length; i += 0x8000) binary += String.fromCharCode(...slice.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+/**
+ * Read `length` bytes of the exported film from `globalThis.__artifexFilmBytes`
+ * in the page, `slice` bytes at a time, decoded directly into one Buffer so
+ * neither the page nor Node ever builds one string of the whole file. Always
+ * clears `globalThis.__artifexFilmBytes` in the page afterward.
+ */
+async function readFilmBytes(client, length, slice = TRANSFER_SLICE) {
+  const bytes = Buffer.allocUnsafe(length);
+  let written = 0;
+  try {
+    for (let at = 0; at < length; at += slice) {
+      const want = Math.min(slice, length - at);
+      const chunk = await evaluate(client, '(' + filmSlice.toString() + ')(' + at + ', ' + want + ')');
+      if (typeof chunk !== 'string' || !chunk.length) break;
+      const decoded = Buffer.from(chunk, 'base64');
+      const copy = Math.min(decoded.length, length - written);
+      decoded.copy(bytes, written, 0, copy);
+      written += copy;
+      if (decoded.length < want) break;
+    }
+  } finally {
+    await evaluate(client, 'delete globalThis.__artifexFilmBytes').catch(() => {});
+  }
+  return written === length ? bytes : bytes.subarray(0, written);
 }
 
 // Serialized into the page beside contact-sheet's SOUND_HELPERS, soundPicture,
@@ -233,16 +275,20 @@ async function exportFilm(target, film = {}, browser = {}, crashGpu, edge = with
   return edge(page, { ...browser, command: 'film' }, async (client, context) => {
     await waitFor(client, context, 'document.readyState === "complete" && !!window.__artifex');
     context.phase = 'film export ' + target.name;
-    // The film comes back as base64, in pieces, since it passes the 4 MiB a reply may carry.
+    // The export's metadata and soundtrack picture return through evaluateInPieces;
+    // the film's bytes cross afterward in base64 slices so neither side builds one string of the whole file.
     // The sound picture's cuts are the shots of the solve the page exported, carried in its report.
     const picture = '(bytes, report) => (' + soundInPage + ')(bytes, report, ' + [SOUND_WIDTH, SOUND_WAVE, SOUND_ROWS] + ', report.shots)';
     const exported = evaluateInPieces(client, '(() => {\n' + SOUND_HELPERS + soundPicture + '\n' + soundSummary + '\n' + drawSound + '\n' + silentSpans + '\nreturn (' + exportInPage.toString() + ')('
       + JSON.stringify(target.name) + ', ' + JSON.stringify(film) + ', ' + JSON.stringify(target.reframe || null) + ', ' + picture + ', ' + JSON.stringify(target.seed ?? null)
       + ', ' + JSON.stringify(target.session ? { file: target.session.file, name: target.session.name } : null) + ');\n})()');
     const crashed = crashGpu === undefined ? undefined : await crashAfter(client, context, exported, crashGpu);
-    const { report, data, sound } = await exported;
+    const { report, length = 0, sound } = await exported;
     pageErrors(client, context);
-    return { browser: context.version.Browser, report, bytes: Buffer.from(data, 'base64'), sound, ...(crashed !== undefined && { crashed }) };
+    context.phase = 'film transfer ' + target.name;
+    const bytes = await readFilmBytes(client, length);
+    pageErrors(client, context);
+    return { browser: context.version.Browser, report, bytes, sound, ...(crashed !== undefined && { crashed }) };
   });
 }
 
@@ -358,7 +404,7 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   // A forced film says so first, as a forced browser check does.
   const sessionNote = target.session ? ' Played from ' + shown(target.session.beside) + ', which replay reads beside it.' : '';
   console.log('film' + (forced ? ' with ' + FORCED[forced].means : '') + ': ' + shown(target.file) + ': ' + filmNote(report) + drawn + crashNote + soundNote + sessionNote + ' Report: ' + shown(reportFile));
-  // npm run seeds draws no session yet, so a session's film is shown no looks to draw.
+  // filmLooks does not track session strips (which npm run seeds draws with --session), so a session's film is shown no looks to draw.
   if (target.session) return console.error(`film: a fresh-eyes review by a subagent without this work's context finds what the plan's author cannot see: ${shown(FILMS_MD)}#fresh-eyes-review`);
   // The film is saved either way; the looks not drawn since the piece changed go to stderr, one per line,
   // each command at the film's seed and box timeline. A contact sheet sweeps seeds, so it takes no --seed.
@@ -375,4 +421,4 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
 
 if (require.main === module) main().catch((error) => { console.error(error.message); process.exitCode = 1; });
 
-module.exports = { parseArgs, filmTarget, exportInPage, soundInPage, crashAfter, exportFilm, filmLooks, main, TIMEOUT_MS };
+module.exports = { parseArgs, filmTarget, exportInPage, filmSlice, readFilmBytes, soundInPage, crashAfter, exportFilm, filmLooks, main, TIMEOUT_MS, TRANSFER_SLICE };

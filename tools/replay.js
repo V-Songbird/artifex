@@ -42,6 +42,8 @@ const { withEdge, waitFor, evaluate, evaluateInPieces, pageErrors, saveReport, T
 const { frameGap, FRAME_THRESHOLD, FRAME_GRID } = require('./contact-sheet.js');
 
 const USAGE = 'usage: npm run replay -- <file> [--piece ./piece.cjs ...] [--edge PATH] [--timeout-ms N] [--headed] [--json] [--seed N] [--dump DIR] [--save-frames 0,24,2.5s] [--lag other.mp4 --at 2.5s] [--region x,y,w,h]';
+// Matches npm run film's ceiling so any film exported up to an hour can be replayed.
+const MAX_TIMEOUT_MS = 3600000;
 
 /** 'svg', 'mp4', 'png' or 'webm' from a file's first bytes, or null. */
 function fileType(bytes) {
@@ -678,7 +680,8 @@ function soundWav(name) {
 // Runs in the page: the film's decoded frame at `time` seconds, a frame
 // middle, at full size, as a PNG in base64. The page keeps one video element
 // for every frame it is asked for. The frame is read through a VideoFrame
-// 60 ms after the seek, as compareFilm reads it.
+// 60 ms after the seek, retrying InvalidStateError up to 100 times at 20 ms
+// like compareFilm and throwing a named refusal if no frame arrives.
 async function decodedFrame(bytes, time) {
   let video = window.__replayFrames;
   if (!video) {
@@ -699,7 +702,14 @@ async function decodedFrame(bytes, time) {
   await new Promise((resolve) => setTimeout(resolve, 60));
   const canvas = document.createElement('canvas');
   canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-  const frame = new VideoFrame(video);
+  let frame = null, refused = null;
+  for (let tries = 0; !frame && tries < 100; tries++) {
+    if (tries) await new Promise((resolve) => setTimeout(resolve, 20));
+    try { frame = new VideoFrame(video); } catch (e) { if (e.name !== 'InvalidStateError') throw e; refused = e; }
+  }
+  if (!frame) {
+    throw new Error('replay: the browser held no frame of the film at ' + time + ' s to read 2 s after it finished seeking to it (' + refused.message + '; readyState ' + video.readyState + ', currentTime ' + video.currentTime + ')');
+  }
   try { canvas.getContext('2d').drawImage(frame, 0, 0); } finally { frame.close(); }
   const u = new Uint8Array(await (await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))).arrayBuffer());
   let s = '';
@@ -730,11 +740,12 @@ function framesPlan(bytes, manifest, list, dir) {
 }
 
 // --lag decodes every frame of both MP4 films at SCAN_WIDTH pixels wide, each
-// sought at its middle and read through a VideoFrame 60 ms after the seek, as
-// compareFilm reads, and compares frame i with frame i - 1 (its step) by
-// frameGap from tools/contact-sheet.js. frameGap's `off`, the share of pixels
-// a channel moved by more than 32 levels, stays clear of the codec's noise of
-// a level or two.
+// sought at its middle and read through a VideoFrame 60 ms after the seek
+// (retrying InvalidStateError up to 100 times at 20 ms like compareFilm, with a
+// named refusal if no frame arrives), and compares frame i with frame i - 1
+// (its step) by frameGap from tools/contact-sheet.js. frameGap's `off`, the
+// share of pixels a channel moved by more than 32 levels, stays clear of the
+// codec's noise of a level or two.
 const SCAN_WIDTH = 480;
 // --lag searches LAG_FRAMES frames either way, over the frames LAG_FRAMES
 // either side of --at.
@@ -778,7 +789,15 @@ async function scanFilm(bytes, hz, count, width, region) {
     });
     if (!sought) throw new Error('replay: the browser did not finish seeking the film to frame ' + i + ' within 10 s');
     await new Promise((resolve) => setTimeout(resolve, 60));
-    const frame = new VideoFrame(video);
+    let frame = null, refused = null;
+    for (let tries = 0; !frame && tries < 100; tries++) {
+      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));
+      try { frame = new VideoFrame(video); } catch (e) { if (e.name !== 'InvalidStateError') throw e; refused = e; }
+    }
+    if (!frame) {
+      URL.revokeObjectURL(video.src);
+      throw new Error('replay: frame ' + i + ' cannot be read: the browser held no frame of the film to read 2 s after it finished seeking to it (' + refused.message + '; readyState ' + video.readyState + ', currentTime ' + video.currentTime + ')');
+    }
     try { g.drawImage(frame, 0, 0, w, h); } finally { frame.close(); }
     kept.push({ data: g.getImageData(0, 0, w, h).data, width: w, height: h });
     if (kept.length > 2) kept.shift();
@@ -1165,10 +1184,11 @@ function webmPlan(bytes, manifest, piece) {
   return { frames, seeks: frames.map((i) => (times[i] + end(i)) / 2000) };
 }
 
-// Serialized into the page. As compareFilm, but the saved WebM is sought at the
-// given seconds and each decoded frame is read through a VideoFrame: drawing
-// the video element itself put a software-decoded frame's blue up to 12 levels
-// off in Edge.
+// Serialized into the page. As compareFilm (including the VideoFrame retry and
+// named readTimeoutMs row when the browser holds no frame yet), but the saved
+// WebM is sought at the given seconds and each decoded frame is read through a
+// VideoFrame: drawing the video element itself put a software-decoded frame's
+// blue up to 12 levels off in Edge.
 async function compareWebm(bytes, recipe, frames, seeks) {
   const api = window.__artifex;
   if (!Object.prototype.hasOwnProperty.call(api.examples, recipe.piece)) throw new Error('replay: the page has no piece named ' + JSON.stringify(recipe.piece));
@@ -1207,7 +1227,12 @@ async function compareWebm(bytes, recipe, frames, seeks) {
     });
     if (!sought) { rows.push({ frame: i, seekTimeoutMs: 10000 }); break; }
     await new Promise((resolve) => setTimeout(resolve, 60));
-    const frame = new VideoFrame(video);
+    let frame = null, refused = null;
+    for (let tries = 0; !frame && tries < 100; tries++) {
+      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));
+      try { frame = new VideoFrame(video); } catch (e) { if (e.name !== 'InvalidStateError') throw e; refused = e; }
+    }
+    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }
     let got;
     try { got = shrink(frame); } finally { frame.close(); }
     rows.push({
@@ -1485,7 +1510,7 @@ function parseArgs(args) {
     else if (a === '--timeout-ms') {
       const ms = value(a, 'a number of milliseconds');
       // Per film: a joined MP4 gives each page this times the films it compares.
-      out.browser.timeoutMs = timeoutArg(ms, refuse, { per: ' per film' });
+      out.browser.timeoutMs = timeoutArg(ms, refuse, { max: MAX_TIMEOUT_MS, per: ' per film' });
     }
     else if (a === '--headed') out.browser.headed = true;
     else if (a === '--json') out.json = true;
@@ -1553,7 +1578,7 @@ async function main(args = process.argv.slice(2), run = replay, dir) {
 module.exports = {
   fileType, manifestOf, pieceFor, replaySvg, filmPlan, filmFrames, replayVerdict, compareFilm, replay, parseArgs, main, FILM_FLOOR_DB,
   soundPlan, compareSound, soundWav, soundVerdict, SOUND_BLOCK, SOUND_FLOOR_DB, SOUND_GATE_DB, SOUND_BAND, SOUND_FLATNESS, SOUND_NOISE_DB, SOUND_VOICE, SOUND_MASK_DB, SOUND_CUT, SOUND_SPARSE, SOUND_NEAR_DB, SOUND_SPILL_DB,
-  pngPlan, pngVerdict, comparePng, webmPlan, compareWebm, PNG_FLOOR_DB, sendBytes,
+  pngPlan, pngVerdict, comparePng, webmPlan, compareWebm, decodedFrame, scanFilm, PNG_FLOOR_DB, sendBytes,
   frameChange, activityLag, scanText, SCAN_WIDTH, LAG_FRAMES,
 };
 

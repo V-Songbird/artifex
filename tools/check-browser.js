@@ -646,8 +646,19 @@ async function inspectFilm(name, force, retry) {
     // The pixels the film carries: a VideoFrame made from the element, closed
     // once read. Drawing the element itself put a software-decoded (I420)
     // frame's blue up to 12 levels off in Edge, and which decoder Edge picks
-    // varies between films whose frames are identical.
-    const frame = new VideoFrame(video);
+    // varies between films whose frames are identical. As compareFilm does,
+    // retry InvalidStateError every 20 ms up to 100 times when the browser
+    // reports the seek done before holding a frame to read, and refuse by name
+    // if no frame arrives.
+    let frame = null, refused = null;
+    for (let tries = 0; !frame && tries < 100; tries++) {
+      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));
+      try { frame = new VideoFrame(video); } catch (e) { if (e.name !== 'InvalidStateError') throw e; refused = e; }
+    }
+    if (!frame) {
+      URL.revokeObjectURL(video.src);
+      throw new Error(name + ': frame ' + i + ' cannot be read: the browser held no frame of the film to read 2 s after it finished seeking to it (' + refused.message + '; readyState ' + video.readyState + ', currentTime ' + video.currentTime + ')');
+    }
     let got;
     try { got = pixels(frame); } finally { frame.close(); }
     const scores = [i - 1, i, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => [j, psnr(got, drawn(j))]);

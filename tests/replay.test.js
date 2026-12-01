@@ -22,7 +22,7 @@ const { pngWithManifest, webmWithDuration, webmWithManifest } = require('../core
 const {
   fileType, manifestOf, pieceFor, filmPlan, filmFrames, replayVerdict, replay, parseArgs, main, FILM_FLOOR_DB,
   soundPlan, compareSound, soundWav, soundVerdict, SOUND_BLOCK, SOUND_FLOOR_DB, SOUND_GATE_DB, SOUND_BAND, SOUND_FLATNESS, SOUND_NOISE_DB, SOUND_VOICE, SOUND_MASK_DB, SOUND_CUT, SOUND_SPARSE, SOUND_NEAR_DB, SOUND_SPILL_DB,
-  pngPlan, pngVerdict, webmPlan, PNG_FLOOR_DB, compareFilm, comparePng, compareWebm, sendBytes,
+  pngPlan, pngVerdict, webmPlan, PNG_FLOOR_DB, compareFilm, comparePng, compareWebm, decodedFrame, scanFilm, sendBytes,
   frameChange, activityLag, scanText, SCAN_WIDTH, LAG_FRAMES,
 } = require('../tools/replay.js');
 const { fakeAudio, fakeCodecs, fakeCanvas, EDGE_AVCC } = require('./fake-media.js');
@@ -1610,6 +1610,135 @@ test('a film frame whose read fails for any other reason than holding no frame y
   assert.deepEqual(refused.count, { made: 0, closed: 0, waits: 0 }, 'no read is repeated');
 });
 
+test('compareWebm retries InvalidStateError up to 100 times, names an unread frame as a mismatch, and fails at once on other errors', async () => {
+  const vm = require('node:vm');
+  const run = (fail) => {
+    const hz = 12, heads = Array.from({ length: 12 }, (_, i) => i / hz);
+    const count = { made: 0, closed: 0, waits: 0, revoked: 0 };
+    const video = { videoWidth: 32, videoHeight: 24, readyState: 4, seeking: false, time: 0, reads: 0 };
+    Object.defineProperties(video, {
+      src: { get: () => 'blob:film', set() { setTimeout(() => video.onloadeddata(), 0); } },
+      currentTime: { get: () => video.time, set(s) { video.time = s; video.reads = 0; setTimeout(() => video.onseeked(), 0); } },
+    });
+    class VideoFrame {
+      constructor(source) {
+        const error = fail(Math.floor(source.time * hz), ++source.reads);
+        if (error) throw error;
+        count.made++;
+      }
+      close() { count.closed++; }
+    }
+    const canvas = () => ({ getContext: () => ({ clearRect() {}, drawImage() {}, getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }) }) });
+    const api = { examples: { a: { name: 'a', time: { hz } } }, piece: { validate: (p) => p, atBox: (p) => p, solve: () => ({}) }, render: { playheads: () => heads, drawFrame() {} } };
+    const recipe = JSON.stringify({ piece: 'a', seed: 1, film: { scale: 1 } });
+    const frames = heads.map((_, i) => i), seeks = frames.map((i) => (i + 0.5) / hz);
+    const globals = {
+      window: { __artifex: api }, VideoFrame, Blob, clearTimeout,
+      setTimeout: (fn, ms) => { if (ms === 10000) return null; if (ms === 20) count.waits++; return setTimeout(fn, 0); },
+      URL: { createObjectURL: () => 'blob:film', revokeObjectURL() { count.revoked++; } },
+      document: { createElement: (tag) => (tag === 'video' ? video : canvas()) },
+    };
+    return { count, rows: vm.runInNewContext(`(${compareWebm})(new Uint8Array(3), ${recipe}, ${JSON.stringify(frames)}, ${JSON.stringify(seeks)})`, globals).then((rows) => JSON.parse(JSON.stringify(rows))) };
+  };
+  const late = run((frame, reads) => (reads <= 3 ? NOT_READY() : null));
+  const rows = await late.rows;
+  assert.deepEqual(rows.map((r) => [r.frame, r.psnr]), Array.from({ length: 12 }, (_, i) => [i, 99]));
+  assert.deepEqual(late.count, { made: 12, closed: 12, waits: 36, revoked: 1 });
+  const never = run((frame) => (frame === 7 ? NOT_READY() : null));
+  const ended = await never.rows;
+  assert.deepEqual(ended.slice(7), [{ frame: 7, readTimeoutMs: 2000, error: 'Failed to construct \'VideoFrame\': Invalid source state', readyState: 4, currentTime: 0.625 }]);
+  assert.deepEqual(never.count, { made: 7, closed: 7, waits: 99, revoked: 1 });
+  assert.deepEqual(replayVerdict(ended), {
+    match: false,
+    detail: 'frame 7 cannot be read: the browser held no frame of the film to read 2 s after it finished seeking to it (Failed to construct \'VideoFrame\': Invalid source state; readyState 4, currentTime 0.625)',
+  });
+  const refused = run(() => Object.assign(new Error('the frame\'s format is not supported'), { name: 'NotSupportedError' }));
+  await assert.rejects(refused.rows, /the frame's format is not supported/);
+  assert.deepEqual(refused.count, { made: 0, closed: 0, waits: 0, revoked: 0 });
+});
+
+test('decodedFrame retries InvalidStateError up to 100 times, refuses by name when never ready, and fails at once on other errors', async () => {
+  const vm = require('node:vm');
+  const run = (fail) => {
+    const count = { made: 0, closed: 0, waits: 0 };
+    const video = { videoWidth: 32, videoHeight: 24, readyState: 4, seeking: false, time: 0, reads: 0 };
+    Object.defineProperties(video, {
+      src: { get: () => 'blob:film', set() { setTimeout(() => video.onloadeddata(), 0); } },
+      currentTime: { get: () => video.time, set(s) { video.time = s; video.reads = 0; setTimeout(() => video.onseeked(), 0); } },
+    });
+    class VideoFrame {
+      constructor(source) {
+        const error = fail(++source.reads);
+        if (error) throw error;
+        count.made++;
+      }
+      close() { count.closed++; }
+    }
+    const canvas = () => ({
+      getContext: () => ({ drawImage() {} }),
+      toBlob: (cb) => cb({ arrayBuffer: async () => Uint8Array.of(1, 2, 3).buffer }),
+    });
+    const globals = {
+      window: {}, VideoFrame, Blob, clearTimeout, btoa,
+      setTimeout: (fn, ms) => { if (ms === 10000) return null; if (ms === 20) count.waits++; return setTimeout(fn, 0); },
+      URL: { createObjectURL: () => 'blob:film', revokeObjectURL() {} },
+      document: { createElement: (tag) => (tag === 'video' ? video : canvas()) },
+    };
+    return { count, png: vm.runInNewContext(`(${decodedFrame})(new Uint8Array(3), 0.625)`, globals) };
+  };
+  const late = run((reads) => (reads <= 3 ? NOT_READY() : null));
+  assert.equal(await late.png, 'AQID');
+  assert.deepEqual(late.count, { made: 1, closed: 1, waits: 3 });
+  const never = run(() => NOT_READY());
+  await assert.rejects(never.png, {
+    message: 'replay: the browser held no frame of the film at 0.625 s to read 2 s after it finished seeking to it (Failed to construct \'VideoFrame\': Invalid source state; readyState 4, currentTime 0.625)',
+  });
+  assert.deepEqual(never.count, { made: 0, closed: 0, waits: 99 });
+  const refused = run(() => Object.assign(new Error('the frame\'s format is not supported'), { name: 'NotSupportedError' }));
+  await assert.rejects(refused.png, /the frame's format is not supported/);
+  assert.deepEqual(refused.count, { made: 0, closed: 0, waits: 0 });
+});
+
+test('scanFilm retries InvalidStateError up to 100 times, refuses by name when never ready, and fails at once on other errors', async () => {
+  const vm = require('node:vm');
+  const run = (fail) => {
+    const hz = 12;
+    const count = { made: 0, closed: 0, waits: 0, revoked: 0 };
+    const video = { videoWidth: 32, videoHeight: 24, readyState: 4, seeking: false, time: 0, reads: 0 };
+    Object.defineProperties(video, {
+      src: { get: () => 'blob:film', set() { setTimeout(() => video.onloadeddata(), 0); } },
+      currentTime: { get: () => video.time, set(s) { video.time = s; video.reads = 0; setTimeout(() => video.onseeked(), 0); } },
+    });
+    class VideoFrame {
+      constructor(source) {
+        const error = fail(Math.floor(source.time * hz), ++source.reads);
+        if (error) throw error;
+        count.made++;
+      }
+      close() { count.closed++; }
+    }
+    const canvas = () => ({ getContext: () => ({ drawImage() {}, getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }) }) });
+    const globals = {
+      VideoFrame, Blob, clearTimeout, frameChange: () => 0,
+      setTimeout: (fn, ms) => { if (ms === 10000) return null; if (ms === 20) count.waits++; return setTimeout(fn, 0); },
+      URL: { createObjectURL: () => 'blob:film', revokeObjectURL() { count.revoked++; } },
+      document: { createElement: (tag) => (tag === 'video' ? video : canvas()) },
+    };
+    return { count, steps: vm.runInNewContext(`(${scanFilm})(new Uint8Array(3), ${hz}, 3, 32, null)`, globals).then((s) => Array.from(s)) };
+  };
+  const late = run((frame, reads) => (reads <= 3 ? NOT_READY() : null));
+  assert.deepEqual(await late.steps, [0, 0]);
+  assert.deepEqual(late.count, { made: 3, closed: 3, waits: 9, revoked: 1 });
+  const never = run((frame) => (frame === 1 ? NOT_READY() : null));
+  await assert.rejects(never.steps, {
+    message: 'replay: frame 1 cannot be read: the browser held no frame of the film to read 2 s after it finished seeking to it (Failed to construct \'VideoFrame\': Invalid source state; readyState 4, currentTime 0.125)',
+  });
+  assert.deepEqual(never.count, { made: 1, closed: 1, waits: 99, revoked: 1 });
+  const refused = run(() => Object.assign(new Error('the frame\'s format is not supported'), { name: 'NotSupportedError' }));
+  await assert.rejects(refused.steps, /the frame's format is not supported/);
+  assert.deepEqual(refused.count, { made: 0, closed: 0, waits: 0, revoked: 0 });
+});
+
 test('a WebM frame whose read throws still closes the VideoFrame it was read through', async () => {
   const vm = require('node:vm');
   const count = { made: 0, closed: 0 };
@@ -1649,7 +1778,10 @@ test('replay reads every file type it knows by its bytes and names a file that c
   assert.throws(() => parseArgs([]), /usage: npm run replay/);
   assert.throws(() => parseArgs(['a.svg', 'b.svg']), /usage/);
   assert.throws(() => parseArgs(['a.svg', '--piece']), /usage/);
-  assert.throws(() => parseArgs(['a.mp4', '--timeout-ms', '5']), /--timeout-ms takes an integer from 100 to 300000 milliseconds per film \(default 60000\), got 5/);
+  assert.throws(() => parseArgs(['a.mp4', '--timeout-ms', '5']), /--timeout-ms takes an integer from 100 to 3600000 milliseconds per film \(default 60000\), got 5/);
+  assert.equal(parseArgs(['a.mp4', '--timeout-ms', '900000']).browser.timeoutMs, 900000);
+  assert.equal(parseArgs(['a.mp4', '--timeout-ms', '3600000']).browser.timeoutMs, 3600000);
+  assert.throws(() => parseArgs(['a.mp4', '--timeout-ms', '3600001']), /--timeout-ms takes an integer from 100 to 3600000 milliseconds per film \(default 60000\), got 3600001/);
   assert.deepEqual(parseArgs(['a.mp4', '--piece', './p.cjs', '--headed']), { file: 'a.mp4', piece: './p.cjs', browser: { headed: true } });
   assert.equal(parseArgs(['a.svg', '--json']).json, true);
   const env = { npm_lifecycle_event: 'replay', npm_package_json: path.join(ROOT, 'package.json'), INIT_CWD: dir };

@@ -6826,32 +6826,32 @@ const MUTATIONS = [
     why: 'replay reads a decoded film frame by drawing the video element, which Edge can convert away from the pixels the film carries',
     file: 'tools/replay.js',
     from: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n'
-      + '    try { got = shrink(frame); } finally { frame.close(); }',
+      + '    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),\n    });\n  }\n  return rows;',
     to: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n'
-      + '    try { got = shrink(video); } finally { frame.close(); }',
+      + '    try { got = shrink(video); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),\n    });\n  }\n  return rows;',
     expect: 'replay scores each decoded film frame by the pixels its VideoFrame holds, and closes every frame',
   },
   {
     why: 'replay leaves every VideoFrame it reads open, holding decoder memory',
     file: 'tools/replay.js',
     from: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n'
-      + '    try { got = shrink(frame); } finally { frame.close(); }',
+      + '    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),\n    });\n  }\n  return rows;',
     to: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n'
-      + '    try { got = shrink(frame); } finally { /* left open */ }',
+      + '    try { got = shrink(frame); } finally { /* left open */ }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),\n    });\n  }\n  return rows;',
     expect: 'replay scores each decoded film frame by the pixels its VideoFrame holds, and closes every frame',
   },
   {
     why: 'replay reads a film frame once, so a frame the browser reports sought before it holds one throws InvalidStateError out of the page',
     file: 'tools/replay.js',
-    from: '    for (let tries = 0; !frame && tries < 100; tries++) {',
-    to: '    for (let tries = 0; !frame && tries < 1; tries++) {',
+    from: '    // ends the comparison as a row of its own. Any other error is the read\'s own.\n    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 100; tries++) {',
+    to: '    // ends the comparison as a row of its own. Any other error is the read\'s own.\n    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 1; tries++) {',
     expect: 'a film frame the browser holds nothing to read yet is read again, and one it never holds is a named mismatch, not an InvalidStateError',
   },
   {
     why: 'replay reads a frame again with no wait between reads, so all of them fall in the one moment the browser holds nothing',
     file: 'tools/replay.js',
-    from: '      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));\n      try { frame = new VideoFrame(video); }',
-    to: '      if (tries) await new Promise((resolve) => setTimeout(resolve, 0));\n      try { frame = new VideoFrame(video); }',
+    from: '    // ends the comparison as a row of its own. Any other error is the read\'s own.\n    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 100; tries++) {\n      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));\n      try { frame = new VideoFrame(video); }',
+    to: '    // ends the comparison as a row of its own. Any other error is the read\'s own.\n    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 100; tries++) {\n      if (tries) await new Promise((resolve) => setTimeout(resolve, 0));\n      try { frame = new VideoFrame(video); }',
     expect: 'a film frame the browser holds nothing to read yet is read again, and one it never holds is a named mismatch, not an InvalidStateError',
   },
   {
@@ -6864,8 +6864,8 @@ const MUTATIONS = [
   {
     why: 'replay reads a frame again after any error, so a codec the browser refuses ends as a timeout row, not the refusal itself',
     file: 'tools/replay.js',
-    from: "catch (e) { if (e.name !== 'InvalidStateError') throw e; refused = e; }",
-    to: 'catch (e) { refused = e; }',
+    from: "    // ends the comparison as a row of its own. Any other error is the read's own.\n    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 100; tries++) {\n      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));\n      try { frame = new VideoFrame(video); } catch (e) { if (e.name !== 'InvalidStateError') throw e; refused = e; }",
+    to: "    // ends the comparison as a row of its own. Any other error is the read's own.\n    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 100; tries++) {\n      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));\n      try { frame = new VideoFrame(video); } catch (e) { refused = e; }",
     expect: 'a film frame whose read fails for any other reason than holding no frame yet fails at once and is not read again',
   },
   {
@@ -7053,10 +7053,8 @@ const MUTATIONS = [
   {
     why: 'replay closes a WebM frame only after a read that succeeds, so a read that throws leaves the VideoFrame open',
     file: 'tools/replay.js',
-    from: '    if (!sought) { rows.push({ frame: i, seekTimeoutMs: 10000 }); break; }\n    await new Promise((resolve) => setTimeout(resolve, 60));\n'
-      + '    const frame = new VideoFrame(video);\n    let got;\n    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),\n    });\n  }\n  URL.revokeObjectURL',
-    to: '    if (!sought) { rows.push({ frame: i, seekTimeoutMs: 10000 }); break; }\n    await new Promise((resolve) => setTimeout(resolve, 60));\n'
-      + '    const frame = new VideoFrame(video);\n    const got = shrink(frame);\n    frame.close();\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),\n    });\n  }\n  URL.revokeObjectURL',
+    from: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),\n    });\n  }\n  URL.revokeObjectURL',
+    to: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    const got = shrink(frame);\n    frame.close();\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),\n    });\n  }\n  URL.revokeObjectURL',
     expect: 'a WebM frame whose read throws still closes the VideoFrame it was read through',
   },
   {
@@ -10093,6 +10091,62 @@ const MUTATIONS = [
     from: '      if (w.side[1] >= 0) now[6] += d1;',
     to: '      if (w.side[1] >= -1) now[6] += d1;',
     expect: 'a one-sided swell widens only its chosen half and leaves the opposite half unchanged',
+  },
+  {
+    why: 'readFilmBytes asks for the whole film in one slice instead of slicing it',
+    file: 'tools/film-cli.js',
+    from: '      const want = Math.min(slice, length - at);',
+    to: '      const want = length;',
+    expect: 'film: readFilmBytes transfers multi-slice payloads without one whole-file string, detects short slices, and clears __artifexFilmBytes',
+  },
+  {
+    why: 'readFilmBytes returns an uninitialized full-length Buffer on a short transfer, hiding truncation from main()',
+    file: 'tools/film-cli.js',
+    from: '  return written === length ? bytes : bytes.subarray(0, written);',
+    to: '  return bytes;',
+    expect: 'film: readFilmBytes transfers multi-slice payloads without one whole-file string, detects short slices, and clears __artifexFilmBytes',
+  },
+  {
+    why: 'readFilmBytes leaves the exported film buffer pinned in the page after transfer',
+    file: 'tools/film-cli.js',
+    from: "    await evaluate(client, 'delete globalThis.__artifexFilmBytes').catch(() => {});",
+    to: '    /* left pinned in page */',
+    expect: 'film: readFilmBytes transfers multi-slice payloads without one whole-file string, detects short slices, and clears __artifexFilmBytes',
+  },
+  {
+    why: 'replay caps --timeout-ms at 300000 ms so long films exported by npm run film cannot be replayed',
+    file: 'tools/replay.js',
+    from: 'const MAX_TIMEOUT_MS = 3600000;',
+    to: 'const MAX_TIMEOUT_MS = 300000;',
+    expect: 'replay reads every file type it knows by its bytes and names a file that carries no recipe',
+  },
+  {
+    why: 'compareWebm reads a VideoFrame once without retrying InvalidStateError after a seek',
+    file: 'tools/replay.js',
+    from: '    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 100; tries++) {\n      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));\n      try { frame = new VideoFrame(video); } catch (e) { if (e.name !== \'InvalidStateError\') throw e; refused = e; }\n    }\n    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),\n    });\n  }\n  URL.revokeObjectURL(video.src);',
+    to: '    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 1; tries++) {\n      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));\n      try { frame = new VideoFrame(video); } catch (e) { if (e.name !== \'InvalidStateError\') throw e; refused = e; }\n    }\n    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),\n    });\n  }\n  URL.revokeObjectURL(video.src);',
+    expect: 'compareWebm retries InvalidStateError up to 100 times, names an unread frame as a mismatch, and fails at once on other errors',
+  },
+  {
+    why: 'decodedFrame reads a VideoFrame once without retrying InvalidStateError after a seek',
+    file: 'tools/replay.js',
+    from: '  canvas.width = video.videoWidth; canvas.height = video.videoHeight;\n  let frame = null, refused = null;\n  for (let tries = 0; !frame && tries < 100; tries++) {',
+    to: '  canvas.width = video.videoWidth; canvas.height = video.videoHeight;\n  let frame = null, refused = null;\n  for (let tries = 0; !frame && tries < 1; tries++) {',
+    expect: 'decodedFrame retries InvalidStateError up to 100 times, refuses by name when never ready, and fails at once on other errors',
+  },
+  {
+    why: 'scanFilm reads a VideoFrame once without retrying InvalidStateError after a seek',
+    file: 'tools/replay.js',
+    from: '    if (!sought) throw new Error(\'replay: the browser did not finish seeking the film to frame \' + i + \' within 10 s\');\n    await new Promise((resolve) => setTimeout(resolve, 60));\n    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 100; tries++) {',
+    to: '    if (!sought) throw new Error(\'replay: the browser did not finish seeking the film to frame \' + i + \' within 10 s\');\n    await new Promise((resolve) => setTimeout(resolve, 60));\n    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 1; tries++) {',
+    expect: 'scanFilm retries InvalidStateError up to 100 times, refuses by name when never ready, and fails at once on other errors',
+  },
+  {
+    why: 'inspectFilm reads a VideoFrame once without retrying InvalidStateError after a seek',
+    file: 'tools/check-browser.js',
+    from: '    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 100; tries++) {',
+    to: '    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 1; tries++) {',
+    expect: 'inspectFilm retries InvalidStateError up to 100 times, refuses by name when never ready, and fails at once on other errors',
   },
 
 ];

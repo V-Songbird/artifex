@@ -707,7 +707,7 @@ test('replay: a page PieceError is refused as replay: <its message>, and a piece
 
 test('film: a PieceError the page reported during the export is refused as film: <its message> at the export\'s end', async (t) => {
   const { exportFilm } = require('../tools/film-cli.js');
-  const value = JSON.stringify({ report: {}, data: '', sound: null });
+  const value = JSON.stringify({ report: {}, length: 0, sound: null });
   // A stand-in for withEdge whose page exports a film and has reported `reported`
   // meanwhile; the client carries the options' command, as withEdge's does.
   const film = (reported) => exportFilm({ name: 'demo' }, {}, {}, undefined, (page, options, work) => {
@@ -1153,8 +1153,8 @@ test('replay: a refused argument is named, then the usage line', () => {
     [['a.png', '--piece', '--json'], 'replay: --piece needs the ./piece.cjs that made the file'],
     [['a.svg', '--edge'], 'replay: --edge needs the path to msedge'],
     [['a.png', '--edge', '--json'], 'replay: --edge needs the path to msedge'],
-    [['a.mp4', '--timeout-ms', '5'], 'replay: --timeout-ms takes an integer from 100 to 300000 milliseconds per film (default 60000), got 5'],
-    [['a.mp4', '--timeout-ms', 'soon'], 'replay: --timeout-ms takes an integer from 100 to 300000 milliseconds per film (default 60000), got soon'],
+    [['a.mp4', '--timeout-ms', '5'], 'replay: --timeout-ms takes an integer from 100 to 3600000 milliseconds per film (default 60000), got 5'],
+    [['a.mp4', '--timeout-ms', 'soon'], 'replay: --timeout-ms takes an integer from 100 to 3600000 milliseconds per film (default 60000), got soon'],
   ]) assert.throws(() => parseArgs(args), refusal(cause), args.join(' '));
 });
 

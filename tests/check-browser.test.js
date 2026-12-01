@@ -2171,6 +2171,57 @@ test('the browser check scores each decoded frame by the pixels its VideoFrame h
   assert.deepEqual([count.made, count.closed], [3, 3], 'every VideoFrame closed');
 });
 
+test('inspectFilm retries InvalidStateError up to 100 times, refuses by name when never ready, and fails at once on other errors', async () => {
+  const vm = require('node:vm');
+  const notReady = () => Object.assign(new Error('Failed to construct \'VideoFrame\': Invalid source state'), { name: 'InvalidStateError' });
+  const run = (fail) => {
+    const { globals } = filmPage();
+    const count = { made: 0, closed: 0, waits: 0, revoked: 0 };
+    const createElement = globals.document.createElement;
+    globals.document.createElement = (tag) => {
+      const el = createElement(tag);
+      if (tag !== 'video') return el;
+      el.readyState = 4;
+      el.reads = 0;
+      return new Proxy(el, {
+        set(target, prop, value) {
+          if (prop === 'currentTime') target.reads = 0;
+          target[prop] = value;
+          return true;
+        },
+      });
+    };
+    const BaseFrame = globals.VideoFrame;
+    globals.VideoFrame = class extends BaseFrame {
+      constructor(source) {
+        const error = fail(source.index, ++source.reads);
+        if (error) throw error;
+        super(source);
+        count.made++;
+      }
+      close() { super.close(); count.closed++; }
+    };
+    globals.setTimeout = (fn, ms) => { if (ms === 10000) return null; if (ms === 20) count.waits++; return setTimeout(fn, 0); };
+    globals.URL = { createObjectURL: () => 'blob:film', revokeObjectURL() { count.revoked++; } };
+    return {
+      count,
+      film: vm.runInNewContext(`((frameMatch, soundMatch, loudnessMatch) => (${inspectFilm})('a', 'no-h264', async (record) => ({ report: await record(), refusals: [] })))(${frameMatch}, ${soundMatch}, ${PAGE_LOUDNESS_MATCH})`, globals),
+    };
+  };
+  const late = run((frame, reads) => (reads <= 3 ? notReady() : null));
+  const film = await late.film;
+  assert.deepEqual(Array.from(film.decoded, (d) => [d.frame, d.psnrDb]), [[0, 99], [1, 99], [2, 99]]);
+  assert.deepEqual(late.count, { made: 3, closed: 3, waits: 9, revoked: 1 });
+  const never = run((frame) => (frame === 1 ? notReady() : null));
+  await assert.rejects(never.film, {
+    message: 'a: frame 1 cannot be read: the browser held no frame of the film to read 2 s after it finished seeking to it (Failed to construct \'VideoFrame\': Invalid source state; readyState 4, currentTime 0.375)',
+  });
+  assert.deepEqual(never.count, { made: 1, closed: 1, waits: 99, revoked: 1 });
+  const refused = run(() => Object.assign(new Error('the frame\'s format is not supported'), { name: 'NotSupportedError' }));
+  await assert.rejects(refused.film, /the frame's format is not supported/);
+  assert.deepEqual(refused.count, { made: 0, closed: 0, waits: 0, revoked: 0 });
+});
+
 test('under a GPU-crash run the page\'s film check leaves the export\'s progress for the crash, and a default run asks the export as before', async () => {
   const vm = require('node:vm');
   const inspect = async (force) => {

@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { parseArgs, filmTarget, exportFilm, exportInPage, soundInPage, filmLooks, main, TIMEOUT_MS } = require('../tools/film-cli.js');
+const { parseArgs, filmTarget, exportFilm, exportInPage, filmSlice, readFilmBytes, soundInPage, filmLooks, main, TIMEOUT_MS, TRANSFER_SLICE } = require('../tools/film-cli.js');
 
 const ROOT = path.join(__dirname, '..');
 const EXAMPLES = require('../examples/index.js');
@@ -126,14 +126,16 @@ test('film: --seed films at that seed: the page sets it after select, which rese
   try {
     await exportInPage('readout', {}, null, null, 7);
     assert.deepEqual(calls, [['select', 'readout'], ['setSeed', 7], ['film']]);
-  } finally { delete globalThis.window; }
+  } finally { delete globalThis.window; delete globalThis.__artifexFilmBytes; }
   // exportFilm carries the target's seed into the page.
-  const reply = JSON.stringify({ report: { bytes: 1 }, data: 'YQ==', sound: null });
+  const reply = JSON.stringify({ report: { bytes: 1 }, length: 1, sound: null });
   const sent = [];
   const client = { send: async (method, { expression }) => {
     sent.push(expression);
     if (expression.startsWith('(async () => (globalThis.__artifexValue')) return { result: { value: reply.length } };
-    return { result: { value: expression.startsWith('globalThis.__artifexValue.slice') ? reply : true } };
+    if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value: reply } };
+    if (expression.startsWith('(' + filmSlice.toString() + ')')) return { result: { value: 'YQ==' } };
+    return { result: { value: true } };
   } };
   const edge = async (page, browser, work) => work(client, { errors: [], version: { Browser: 'stub' } });
   await exportFilm({ name: 'readout', external: { piece: EXAMPLES.readout, source: '' }, seed: 7 }, {}, {}, undefined, edge);
@@ -150,13 +152,15 @@ test('film: a saved session goes to the page before select, so the film is the s
   try {
     await exportInPage('play-piece', {}, null, null, null, { file: { piece: 'play-piece' }, name: 'round.session.json' });
     assert.deepEqual(calls, [['session', 'play-piece', 'round.session.json'], ['select', 'play-piece'], ['film']]);
-  } finally { delete globalThis.window; }
-  const reply = JSON.stringify({ report: { bytes: 1 }, data: 'YQ==', sound: null });
+  } finally { delete globalThis.window; delete globalThis.__artifexFilmBytes; }
+  const reply = JSON.stringify({ report: { bytes: 1 }, length: 1, sound: null });
   const sent = [];
   const client = { send: async (method, { expression }) => {
     sent.push(expression);
     if (expression.startsWith('(async () => (globalThis.__artifexValue')) return { result: { value: reply.length } };
-    return { result: { value: expression.startsWith('globalThis.__artifexValue.slice') ? reply : true } };
+    if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value: reply } };
+    if (expression.startsWith('(' + filmSlice.toString() + ')')) return { result: { value: 'YQ==' } };
+    return { result: { value: true } };
   } };
   const edge = async (page, browser, work) => work(client, { errors: [], version: { Browser: 'stub' } });
   const session = { file: { piece: 'play-piece', ticks: 2 }, name: 'round.session.json', text: 'kept out of the page' };
@@ -174,11 +178,53 @@ test('film: the page function selects the piece, passes the options to the page\
     },
   };
   try {
-    const { report, data } = await exportInPage('readout', { scale: 2, bitrate: 1e7 });
+    const result = await exportInPage('readout', { scale: 2, bitrate: 1e7 });
     assert.deepEqual(calls, [['select', 'readout'], ['film', { scale: 2, bitrate: 1e7 }]]);
-    assert.deepEqual(report, { bytes: bytes.length, frames: 3 }, 'the blob stays in the page');
-    assert.deepEqual(new Uint8Array(Buffer.from(data, 'base64')), bytes);
-  } finally { delete globalThis.window; }
+    assert.deepEqual(result.report, { bytes: bytes.length, frames: 3 }, 'the blob stays in the page');
+    assert.equal(result.length, bytes.length, 'returns byte length instead of a whole-file base64 string');
+    assert.equal('data' in result, false, 'no whole-file base64 string crosses evaluateInPieces');
+    assert.equal(Buffer.compare(Buffer.from(filmSlice(0, bytes.length), 'base64'), Buffer.from(bytes)), 0);
+  } finally { delete globalThis.window; delete globalThis.__artifexFilmBytes; }
+});
+
+test('film: readFilmBytes transfers multi-slice payloads without one whole-file string, detects short slices, and clears __artifexFilmBytes', async () => {
+  const vm = require('node:vm');
+  assert.equal(TRANSFER_SLICE % 3, 0, 'slice size is a multiple of 3 bytes');
+  assert.ok((TRANSFER_SLICE * 4) / 3 < 4 * 1024 * 1024, 'one base64 slice stays under Node\'s 4 MiB WebSocket limit');
+  // 25 bytes across 9-byte slices: two full 9-byte slices and a 7-byte non-3-aligned tail.
+  const payload = Uint8Array.from({ length: 25 }, (_, i) => (i * 19 + 3) % 256);
+  const page = vm.createContext({ __artifexFilmBytes: payload, btoa });
+  const calls = [];
+  const client = {
+    send: async (method, { expression }) => {
+      calls.push(expression);
+      return { result: { value: vm.runInContext(expression, page) } };
+    },
+  };
+  const got = await readFilmBytes(client, payload.length, 9);
+  assert.equal(Buffer.compare(got, Buffer.from(payload)), 0, 'every byte across all three slices arrives intact');
+  assert.equal(calls.length, 4, 'three slice reads plus one cleanup');
+  assert.equal(page.__artifexFilmBytes, undefined, 'page buffer is deleted after transfer');
+  // Empty transfer still cleans up.
+  const emptyPage = vm.createContext({ __artifexFilmBytes: new Uint8Array(0), btoa });
+  const emptyGot = await readFilmBytes({ send: async (_, { expression }) => ({ result: { value: vm.runInContext(expression, emptyPage) } }) }, 0, 9);
+  assert.equal(emptyGot.length, 0);
+  assert.equal(emptyPage.__artifexFilmBytes, undefined);
+  // A short slice stops transfer and returns fewer bytes so main() refuses it, still cleaning up.
+  const shortPage = vm.createContext({ __artifexFilmBytes: payload.subarray(0, 12), btoa });
+  const shortGot = await readFilmBytes({ send: async (_, { expression }) => ({ result: { value: vm.runInContext(expression, shortPage) } }) }, payload.length, 9);
+  assert.equal(shortGot.length, 12, 'short transfer reports only the bytes that arrived');
+  assert.equal(shortPage.__artifexFilmBytes, undefined, 'page buffer is deleted on short transfer');
+  // An error mid-transfer still cleans up __artifexFilmBytes.
+  const errPage = vm.createContext({ __artifexFilmBytes: payload, btoa });
+  let sliceCalls = 0;
+  await assert.rejects(readFilmBytes({
+    send: async (_, { expression }) => {
+      if (expression.startsWith('(' + filmSlice.toString() + ')') && ++sliceCalls === 2) throw new Error('disconnected');
+      return { result: { value: vm.runInContext(expression, errPage) } };
+    },
+  }, payload.length, 9), /disconnected/);
+  assert.equal(errPage.__artifexFilmBytes, undefined, 'page buffer is deleted after transfer error');
 });
 
 test('film: the command writes the film and its report and prints one line; a film cut short writes nothing', async (t) => {
@@ -661,12 +707,14 @@ test('film: exportFilm never builds the piece in Node; the sound picture takes i
   let built = false;
   const piece = { ...EXAMPLES.readout, build: [...EXAMPLES.readout.build, ['count Node builds', (s) => { built = true; return s; }]] };
   const target = { name: 'readout', external: { piece, source: '' } };
-  const reply = JSON.stringify({ report: { bytes: 1 }, data: 'YQ==', sound: { error: 'stub' } });
+  const reply = JSON.stringify({ report: { bytes: 1 }, length: 1, sound: { error: 'stub' } });
   const sent = [];
   const client = { send: async (method, { expression }) => {
     sent.push(expression);
     if (expression.startsWith('(async () => (globalThis.__artifexValue')) return { result: { value: reply.length } };
-    return { result: { value: expression.startsWith('globalThis.__artifexValue.slice') ? reply : true } };
+    if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value: reply } };
+    if (expression.startsWith('(' + filmSlice.toString() + ')')) return { result: { value: 'YQ==' } };
+    return { result: { value: true } };
   } };
   const edge = async (page, browser, work) => work(client, { errors: [], version: { Browser: 'stub' } });
   const result = await exportFilm(target, {}, {}, undefined, edge);
