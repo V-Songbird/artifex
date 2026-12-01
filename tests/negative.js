@@ -2703,6 +2703,13 @@ const MUTATIONS = [
     expect: 'opt.mark counts qualifying general and red transitions per pixel without inflating static areas or monotonic stairs',
   },
   {
+    why: 'opt.reportStart and opt.reportEnd fail to filter context windows outside the requested subrange',
+    file: 'core/flash.js',
+    from: 'const winInSpan = !hasSpan || (winStart >= reportStart && winStart < reportEnd);',
+    to: 'const winInSpan = true;',
+    expect: 'opt.reportStart and opt.reportEnd count subranges with context without leaking outside flashes or pixels',
+  },
+  {
     why: 'a film missing frames passes its file check',
     file: 'core/film.js',
     from: '  if (v.samples !== expected.frames) {',

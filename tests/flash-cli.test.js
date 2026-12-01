@@ -10,7 +10,10 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { parseArgs, flashTarget, countInPage, countFlashes, formatSummary, main, TIMEOUT_MS } = require('../tools/flash-cli.js');
+const { validate, solve } = require('../core/piece.js');
+const { exportFilm } = require('../core/film.js');
 const { session: startSession } = require('../core/play.js');
+const { fakeCodecs } = require('./fake-media.js');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -51,8 +54,10 @@ test('flashes: parseArgs accepts valid options and refuses malformed or conflict
     [['readout', '--seed', '1.5'], /flashes: --seed takes a whole number/],
     [['readout', '--seed', '1', '--seed', '2'], /flashes: give --seed only once/],
     [['readout', '--scale', '0'], /flashes: --scale must be a positive number/],
+    [['readout', '--scale', '1', '--scale', '2'], /flashes: give --scale only once/],
     [['readout', '--shutter', '0'], /flashes: --shutter takes a whole number/],
     [['readout', '--shutter', '17'], /flashes: --shutter takes a whole number/],
+    [['readout', '--shutter', '2', '--shutter', '4'], /flashes: give --shutter only once/],
     [['readout', '--box', 'bad'], /flashes: --box needs a box as WIDTHxHEIGHT/],
     [['readout', '--box', '400x400', '--box', '500x500'], /flashes: give --box only once/],
     [['refit', '--reframe', 'bad'], /flashes: --reframe:/],
@@ -113,6 +118,19 @@ test('flashes: flashTarget resolves paths, ranges, sessions, and refuses stills,
   assert.equal(sessTarget.range.hz, 60);
   assert.equal(sessTarget.session.name, 'round-1.session.json');
   assert.ok(sessTarget.markFile.endsWith('round-1-flashes.png'));
+  // An existing different session file of the same basename beside the piece output must NOT block flashes.
+  const subDir = path.join(dir, 'other');
+  fs.mkdirSync(subDir);
+  const sess2 = startSession(playPiece, 2);
+  for (let i = 0; i < 12; i++) sess2.advance([]);
+  const sessionFile2 = path.join(subDir, 'round-1.session.json');
+  fs.writeFileSync(sessionFile2, JSON.stringify(sess2.save()));
+  const extPlay = path.join(dir, 'game.cjs');
+  fs.copyFileSync(path.join(ROOT, 'tools/fixtures/play-piece.cjs'), extPlay);
+  // round-1.session.json already sits in dir (beside game.cjs), with different content than other/round-1.session.json.
+  const noCollide = flashTarget(parseArgs(['./game.cjs', '--session', 'other/round-1.session.json']), dir);
+  assert.equal(noCollide.range.totalFrames, 13);
+  assert.equal(noCollide.markFile, null);
   assert.throws(
     () => flashTarget(parseArgs([path.join(ROOT, 'tools/fixtures/play-piece.cjs'), '--session', 'round-1.session.json', '--seed', '2']), dir),
     /give --seed or --session, not both/,
@@ -128,10 +146,12 @@ class StandInCanvas {
   constructor(w, h) {
     this.width = w;
     this.height = h;
+    this.canvas = this;
     this.px = new Uint8ClampedArray(w * h * 4);
     this.fillStyle = '#000000';
     this.strokeStyle = '#000000';
     this.globalAlpha = 1;
+    this.globalCompositeOperation = 'source-over';
     this.lineWidth = 1;
     this.font = '';
     this.textBaseline = 'top';
@@ -140,13 +160,18 @@ class StandInCanvas {
     this._scaleY = 1;
     this._stack = [];
   }
-  getContext() { return this; }
-  save() { this._stack.push([this.globalAlpha, this._scaleX, this._scaleY, this.fillStyle, this.strokeStyle]); }
+  getContext(type) { return type === '2d' ? this : null; }
+  save() { this._stack.push([this.globalAlpha, this._scaleX, this._scaleY, this.fillStyle, this.strokeStyle, this.globalCompositeOperation]); }
   restore() {
     const s = this._stack.pop();
-    if (s) [this.globalAlpha, this._scaleX, this._scaleY, this.fillStyle, this.strokeStyle] = s;
+    if (s) [this.globalAlpha, this._scaleX, this._scaleY, this.fillStyle, this.strokeStyle, this.globalCompositeOperation] = s;
   }
   scale(sx, sy) { this._scaleX *= sx; this._scaleY *= sy; }
+  setTransform(a = 1, _b = 0, _c = 0, d = 1) { this._scaleX = a; this._scaleY = d; }
+  resetTransform() { this._scaleX = 1; this._scaleY = 1; }
+  beginPath() {}
+  arc() {}
+  fill() {}
   setLineDash() {}
   strokeRect() {}
   fillText() {}
@@ -227,18 +252,89 @@ test('flashes: countInPage counts full film, subranges and mark PNG on stand-in 
   assert.equal('pixels' in full, false, 'raw pixel arrays stay out of the returned JSON');
   assert.equal(Buffer.from(full.markPng, 'base64').toString('utf8'), 'PNG_STUB');
 
-  // Subrange [24, 48): only second 1 (red flashes), shifted to second 1.
-  // Frame 48 (where the 5th flash falls back to ground) is excluded, so 4 whole flashes finish within [24, 48).
+  // Subrange [0, 24) and [24, 48): context ring captures closing falls so counts match the full film exactly.
+  const sec0 = await countInPage('flash-film', { scale: 1 / 15, startFrame: 0, endFrame: 24, mark: false }, env);
+  assert.equal(sec0.frames, 24);
+  assert.equal(sec0.general, 4);
+  assert.equal(sec0.red, 0);
+  assert.equal(sec0.over.length, 1);
+  assert.equal(sec0.over[0].second, 0);
+  assert.equal(sec0.over[0].kind, 'general');
+  assert.equal(sec0.over[0].flashes, 4);
+
   const sub = await countInPage('flash-film', { scale: 1 / 15, startFrame: 24, endFrame: 48, mark: false }, env);
   assert.equal(sub.frames, 24);
   assert.equal(sub.from, 1);
   assert.equal(sub.to, 2);
   assert.equal(sub.general, 0);
-  assert.equal(sub.red, 4);
+  assert.equal(sub.red, 5);
   assert.equal(sub.over.length, 1);
   assert.equal(sub.over[0].second, 1);
   assert.equal(sub.over[0].kind, 'red');
+  assert.equal(sub.over[0].flashes, 5);
   assert.equal('markPng' in sub, false);
+});
+
+test('flashes: countInPage matches core/film.js exportFilm on size, shutter and { general, red, worst }', async () => {
+  const createCanvas = (w, h) => new StandInCanvas(w, h);
+  const runParity = async (rawPiece, opt = {}) => {
+    const p = validate(rawPiece);
+    const solved = solve(p, p.seed);
+    const codecs = fakeCodecs();
+    const filmRes = await exportFilm(
+      p,
+      solved,
+      {
+        VideoEncoder: codecs.VideoEncoder,
+        VideoFrame: codecs.VideoFrame,
+        createCanvas,
+        now: () => 0,
+        pause: async () => {},
+      },
+      opt,
+    );
+    const flashRes = await countInPage(
+      p.name,
+      opt,
+      {
+        require: (id) => (id === 'examples/index.js' ? { [p.name]: rawPiece } : require(path.join(ROOT, id))),
+        createCanvas,
+        now: () => 0,
+      },
+    );
+    assert.equal(flashRes.width, filmRes.report.width, `${p.name} width matches exportFilm`);
+    assert.equal(flashRes.height, filmRes.report.height, `${p.name} height matches exportFilm`);
+    assert.deepEqual(
+      { general: flashRes.general, red: flashRes.red, worst: flashRes.worst },
+      filmRes.report.flashes,
+      `${p.name} { general, red, worst } matches exportFilm`,
+    );
+    return { filmRes, flashRes };
+  };
+
+  // 1. Real flash fixture at downscaled factor.
+  await runParity(require('../tools/fixtures/flash-film.cjs'), { scale: 1 / 15 });
+
+  // 2. Odd-dimension piece with declared finish.shutter (exercises even() rounding and shutter inheritance/override).
+  const shutterPiece = {
+    name: 'shutter-flash',
+    size: { w: 65, h: 49 },
+    seed: 1,
+    time: { duration: 1.5, hz: 24 },
+    finish: { shutter: 3 },
+    draw(g, _s, _t, clock) {
+      g.fillStyle = Math.floor((clock.frame * 8) / 24) % 2 === 1 ? '#ffffff' : '#000000';
+      g.fillRect(0, 0, 65, 49);
+    },
+  };
+  const withDefaultShutter = await runParity(shutterPiece, { scale: 1 });
+  assert.equal(withDefaultShutter.flashRes.shutter, 3);
+  assert.equal(withDefaultShutter.flashRes.shutter, withDefaultShutter.filmRes.report.manifest.film.shutter);
+  assert.equal(withDefaultShutter.flashRes.width, 66, 'odd 65 rounds to even 66 like exportFilm');
+  assert.equal(withDefaultShutter.flashRes.height, 50, 'odd 49 rounds to even 50 like exportFilm');
+  const withOverrideShutter = await runParity(shutterPiece, { scale: 1, shutter: 1 });
+  assert.equal(withOverrideShutter.flashRes.shutter, undefined, 'shutter 1 turns shutter off like exportFilm');
+  assert.equal(withOverrideShutter.flashRes.shutter, withOverrideShutter.filmRes.report.manifest.film.shutter);
 });
 
 test('flashes: countFlashes uses a minimal bundled page and forwards target options', async () => {

@@ -354,3 +354,60 @@ test('the flash reader with opt.over, opt.mark and opt.startFrame matches in a w
   assert.equal(diffG, -1, 'general pixel counts match at every pixel');
   assert.equal(diffR, -1, 'red pixel counts match at every pixel');
 });
+
+test('opt.reportStart and opt.reportEnd count subranges with context without leaking outside flashes or pixels', async () => {
+  const w = 64, h = 48, hz = 24;
+  // Second 0: 4/s general on left half; second 1: 5/s dark red on right half; second 2: calm.
+  const paint = (f, x) => {
+    const sec = Math.floor(f / hz);
+    if (sec === 0 && x < 32) return on(4, hz)(f) ? WHITE : BLACK;
+    if (sec === 1 && x >= 32) return on(5, hz)(f) ? [90, 0, 0] : BLACK;
+    return [30, 30, 30];
+  };
+  const runWithContext = async (reportStart, reportEnd, useWorker = false) => {
+    const work = async () => {
+      const reader = flashReader((cw, ch) => new Canvas(cw, ch), w, h, hz, {
+        over: true, mark: true, startFrame: 0, reportStart, reportEnd,
+      });
+      const frame = new Canvas(w, h);
+      for (let f = 0; f < 72; f++) {
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const q = (y * w + x) * 4;
+            frame.px.set(paint(f, x, y), q);
+            frame.px[q + 3] = 255;
+          }
+        }
+        reader.read(frame);
+      }
+      return reader.result({ w: 640, h: 480 });
+    };
+    return useWorker ? (await withWorkers(work)).result : work();
+  };
+  // Second 0 with trailing context captures all 4 general flashes and excludes second 1's red flashes.
+  const sec0 = await runWithContext(0, 24);
+  assert.equal(sec0.general, 4);
+  assert.equal(sec0.red, 0);
+  assert.equal(sec0.over.length, 1);
+  assert.equal(sec0.over[0].second, 0);
+  assert.equal(sec0.over[0].kind, 'general');
+  assert.equal(sec0.over[0].flashes, 4);
+  assert.equal(sec0.pixels.red[2 * w + 48], 0, 'second 1 red pixels excluded from second 0 mark');
+
+  // Second 1 with leading + trailing context captures all 5 red flashes and excludes second 0's general flashes.
+  const sec1 = await runWithContext(24, 48);
+  assert.equal(sec1.general, 0);
+  assert.equal(sec1.red, 5);
+  assert.equal(sec1.over.length, 1);
+  assert.equal(sec1.over[0].second, 1);
+  assert.equal(sec1.over[0].kind, 'red');
+  assert.equal(sec1.over[0].flashes, 5);
+  assert.ok(sec1.pixels.red[2 * w + 48] >= 9, 'second 1 red pixel transitions counted');
+
+  // Worker path forwards reportStart/reportEnd identically.
+  const sec1Worker = await runWithContext(24, 48, true);
+  assert.deepEqual(
+    { general: sec1Worker.general, red: sec1Worker.red, worst: sec1Worker.worst, over: sec1Worker.over },
+    { general: sec1.general, red: sec1.red, worst: sec1.worst, over: sec1.over },
+  );
+});

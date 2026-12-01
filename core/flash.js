@@ -51,17 +51,25 @@ const RED = [4 * 0.4124 / (0.4124 + 15 * 0.2126 + 3 * 0.0193), 9 * 0.2126 / (0.4
  * Counts the flashes in `width` x `height` RGBA frames at `hz` frames a
  * second: `add(rgba)` takes each frame in order, translucent pixels over
  * black, and `result(box)` gives { general, red, worst } (see result).
- * Optional `opt`: `{ over, mark, startFrame }`. With `over`, `result` adds
- * `over`, every integer second exceeding WCAG.flashes per kind with its peak
- * field box. With `mark`, `result` adds `pixels: { w, h, general, red }`,
- * per-pixel qualifying transition counts. `startFrame` shifts reported frame
- * times when counting a subrange starting past frame 0.
+ * Optional `opt`: `{ over, mark, startFrame, reportStart, reportEnd }`.
+ * With `over`, `result` adds `over`, every sliding one-second window exceeding
+ * WCAG.flashes per kind, keyed by `second = Math.floor(windowStart / hz)` with
+ * its peak flash count, exact `start` time in seconds, and field box. With
+ * `mark`, `result` adds `pixels: { w, h, general, red }`, per-pixel qualifying
+ * transition counts. `startFrame` is the film frame index of the first frame
+ * passed to `add()`; when `reportStart` and `reportEnd` are also given (for a
+ * subrange counted with surrounding context frames), only transitions and
+ * one-second windows belonging to `[reportStart, reportEnd)` are reported.
  */
 function flashCounter(width, height, hz, opt = {}) {
   const n = width * height;
   const startFrame = Number.isInteger(opt.startFrame) && opt.startFrame > 0 ? opt.startFrame : 0;
+  const hasSpan = Number.isInteger(opt.reportStart) && Number.isInteger(opt.reportEnd) && opt.reportEnd > opt.reportStart;
+  const reportStart = hasSpan ? opt.reportStart : 0;
+  const reportEnd = hasSpan ? opt.reportEnd : Infinity;
   const overByKey = opt.over ? new Map() : null;
   const pixelCounts = opt.mark ? [new Uint32Array(n), new Uint32Array(n)] : null;
+  const peakKind = [0, 0];
   const long = Math.max(width, height);
   const cols = Math.ceil((width * CELLS) / long), rows = Math.ceil((height * CELLS) / long);
   const cells = cols * rows;
@@ -114,7 +122,9 @@ function flashCounter(width, height, hz, opt = {}) {
       if (kind === 0) {
         if (Math.abs(ext[p] - pivot[p]) < WCAG.luminance || Math.min(ext[p], pivot[p]) >= WCAG.darker) return;
       } else if (!(pr[p] || er[p]) || (eu[p] - pu[p]) * (eu[p] - pu[p]) + (ev[p] - pv[p]) * (ev[p] - pv[p]) <= WCAG.chroma * WCAG.chroma) return;
-      if (pixelCount && !legMarked[p]) { legMarked[p] = 1; pixelCount[p]++; }
+      if (!hasSpan || (f + startFrame >= reportStart && from[p] + startFrame < reportEnd)) {
+        if (pixelCount && !legMarked[p]) { legMarked[p] = 1; pixelCount[p]++; }
+      }
       const at = offset + (dir[p] > 0 ? 0 : cells) + cellOf[p];
       for (let g = Math.max(from[p], marked[p], f - ring) + 1; g <= f; g++) marks[(g % ring) * 4 * cells + at]++;
       marked[p] = f;
@@ -198,21 +208,28 @@ function flashCounter(width, height, hz, opt = {}) {
           if (!changing[at + s] || was) continue;
           // A change begins: a flash is a rise and a fall, so a second holds as many
           // as the fewer of its rises and falls.
-          total[at + s]++;
+          const absF = f + startFrame;
+          const inSpan = !hasSpan || (absF >= reportStart && absF < reportEnd);
           const q = recent[at + s];
           q.push(f);
           while (recent[at].length && recent[at][0] <= f - hz) recent[at].shift();
           while (recent[at + 1].length && recent[at + 1][0] <= f - hz) recent[at + 1].shift();
           const flashes = Math.min(recent[at].length, recent[at + 1].length);
-          if (flashes && (!worst || flashes > worst.flashes)) worst = { kind, start: Math.min(recent[at][0], recent[at + 1][0]), flashes, x0, y0 };
-          if (overByKey && flashes > WCAG.flashes) {
-            const start = Math.min(recent[at][0], recent[at + 1][0]) + startFrame;
-            const second = Math.floor(start / hz);
-            const key = second * 2 + kind;
-            const prev = overByKey.get(key);
-            if (!prev || flashes > prev.flashes
-              || (flashes === prev.flashes && (start < prev.start || (start === prev.start && (y0 < prev.y0 || (y0 === prev.y0 && x0 < prev.x0)))))) {
-              overByKey.set(key, { second, kind, start, flashes, x0, y0 });
+          const winStart = flashes ? Math.min(recent[at][0], recent[at + 1][0]) + startFrame : absF;
+          const winInSpan = !hasSpan || (winStart >= reportStart && winStart < reportEnd);
+          if (inSpan || (absF >= reportEnd && winInSpan && total[at + (1 - s)] > total[at + s])) total[at + s]++;
+          if (flashes && winInSpan) {
+            if (flashes > peakKind[kind]) peakKind[kind] = flashes;
+            if (!worst || flashes > worst.flashes) worst = { kind, start: Math.min(recent[at][0], recent[at + 1][0]), flashes, x0, y0 };
+            if (overByKey && flashes > WCAG.flashes) {
+              const start = Math.min(recent[at][0], recent[at + 1][0]) + startFrame;
+              const second = Math.floor(start / hz);
+              const key = second * 2 + kind;
+              const prev = overByKey.get(key);
+              if (!prev || flashes > prev.flashes
+                || (flashes === prev.flashes && (start < prev.start || (start === prev.start && (y0 < prev.y0 || (y0 === prev.y0 && x0 < prev.x0)))))) {
+                overByKey.set(key, { second, kind, start, flashes, x0, y0 });
+              }
             }
           }
         }
@@ -295,8 +312,8 @@ function flashCounter(width, height, hz, opt = {}) {
       w: Math.round(Math.min(width - e.x0 * cell, fw * cell) * k), h: Math.round(Math.min(height - e.y0 * cell, fh * cell) * j),
     });
     const out = {
-      general: most(0),
-      red: most(1),
+      general: Math.max(most(0), peakKind[0]),
+      red: Math.max(most(1), peakKind[1]),
       worst: worst && fieldBox(worst, startFrame),
     };
     if (overByKey) {
@@ -363,6 +380,8 @@ function flashReader(createCanvas, width, height, hz, opt = {}) {
     ...(opt.over && { over: true }),
     ...(opt.mark && { mark: true }),
     ...(Number.isInteger(opt.startFrame) && opt.startFrame > 0 && { startFrame: opt.startFrame }),
+    ...(Number.isInteger(opt.reportStart) && Number.isInteger(opt.reportEnd) && opt.reportEnd > opt.reportStart
+      && { reportStart: opt.reportStart, reportEnd: opt.reportEnd }),
   };
   const k = Math.min(1, LONG / Math.max(width, height));
   const w = Math.max(1, Math.round(width * k)), h = Math.max(1, Math.round(height * k));

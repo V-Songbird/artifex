@@ -5,11 +5,13 @@
 // without encoding an MP4 film or rendering its soundtrack.
 //
 // Draws frames onto a default GPU-backed 2D canvas at the same even-rounded
-// size, scale and shutter as npm run film, and feeds each frame through
-// core/flash.js's flashReader. Reports every second exceeding 3 flashes/s with
-// its field box in design coordinates, supports --from/--to subranges and
-// --session for interactive pieces, and optionally writes a --mark/--out PNG
-// highlighting transitioning pixels and over-limit field boxes.
+// size, scale and shutter as npm run film's default encoder/GPU route, and
+// feeds each frame through core/flash.js's flashReader. Reports every sliding
+// one-second window exceeding 3 flashes/s with its field box in design
+// coordinates, supports --from/--to subranges (with up to one second of context
+// on each side so boundary transitions match the full film) and --session for
+// interactive pieces, and optionally writes a --mark/--out PNG highlighting
+// transitioning pixels and over-limit field boxes.
 //
 //   npm run flashes -- readout
 //   npm run flashes -- ./my-piece.cjs --from 1 --to 3 --json
@@ -24,7 +26,7 @@ const { bundle } = require('./build-page.js');
 const { validate, atBox, parseReframe } = require('../core/piece.js');
 const { playheads } = require('../core/render.js');
 const { withEdge, waitFor, evaluateInPieces, pageErrors, timeoutArg } = require('./check-browser.js');
-const { callerDirectory, shown, resolvePiece, sessionInput } = require('./piece-input.js');
+const { callerDirectory, shown, slash, resolvePiece } = require('./piece-input.js');
 
 const USAGE = 'usage: npm run flashes -- <piece | ./piece.cjs> [--from s] [--to s] [--seed n] [--scale n] [--shutter n]'
   + ' [--box WxH] [--reframe t:WxH,...] [--session file.session.json] [--mark] [--out file.png] [--json]'
@@ -68,11 +70,13 @@ function parseArgs(args) {
       out.seed = n;
     }
     else if (a === '--scale') {
+      if (out.scale !== undefined) throw refuse('give --scale only once');
       const text = value(i++), n = Number(text);
       if (!(Number.isFinite(n) && n > 0)) throw refuse('--scale must be a positive number, got ' + text);
       out.scale = n;
     }
     else if (a === '--shutter') {
+      if (out.shutter !== undefined) throw refuse('give --shutter only once');
       const text = value(i++), n = Number(text);
       if (!/^\d+$/.test(text) || n < 1 || n > 16) throw refuse('--shutter takes a whole number of sub-frames from 1 to 16, got ' + text);
       out.shutter = n;
@@ -112,6 +116,30 @@ function parseArgs(args) {
 }
 
 /**
+ * Read and validate `options.session` against `piece` directly (without
+ * film/still's replay-beside collision guard, since `flashes` writes no
+ * replayable file or session copy).
+ */
+function readSession(options, cwd, piece, file) {
+  if (options.seed != null) throw refuse('give --seed or --session, not both: a session plays at the seed it was played at');
+  const where = path.resolve(cwd, options.session);
+  let text, session;
+  try { text = fs.readFileSync(where, 'utf8'); } catch (e) {
+    if (e.code === 'ENOENT') throw refuse(`--session: no session file at ${slash(where)}; name the file the page's save session wrote`);
+    throw e;
+  }
+  try { session = JSON.parse(text); } catch (e) { throw refuse(`--session: ${shown(where)} is not JSON: ${e.message}`); }
+  const name = path.basename(where);
+  let film;
+  try { film = require('../core/play.js').film(piece, session, name); } catch (e) {
+    if (e.name !== 'PieceError') throw e;
+    throw refuse('--session: ' + e.message);
+  }
+  const output = options.out !== null ? file : path.join(path.dirname(file), name.replace(/(\.session)?\.json$/i, '') + '-flashes.png');
+  return { file: session, name, film, output };
+}
+
+/**
  * Resolve the piece, its frame range, and optional mark PNG path before Edge
  * starts. Refuses styles, stills, interactive pieces without --session,
  * unsupported boxes/reframes, and out-of-range --from/--to bounds.
@@ -129,9 +157,9 @@ function flashTarget(options, cwd = callerDirectory()) {
     if (options.box || options.reframe) {
       throw refuse(`give --${options.box ? 'box' : 'reframe'} or --session, not both: a session plays at the box it was played at`);
     }
-    session = sessionInput(options, cwd, refuse, piece, file);
+    session = readSession(options, cwd, piece, file);
     piece = session.film;
-    file = options.out !== null ? session.output : session.output.replace(/\.png$/i, '-flashes.png');
+    file = session.output;
   }
   if (options.box) {
     try { piece = atBox(piece, options.box); } catch (e) { throw refuse(e.message.replace(/^atBox: /, '')); }
@@ -224,11 +252,20 @@ async function countInPage(name, opts = {}, env = null) {
 
   const canvas = createCanvas(width, height);
   const g = canvas.getContext('2d');
-  const reader = flashMod.flashReader(createCanvas, width, height, hz, { over: true, mark: !!opts.mark, startFrame });
+  const isSubrange = startFrame > 0 || endFrame < heads.length;
+  const ring = Math.max(2, Math.ceil(hz));
+  const drawStart = isSubrange ? Math.max(0, startFrame - ring) : 0;
+  const drawEnd = isSubrange ? Math.min(heads.length, endFrame + ring) : heads.length;
+  const reader = flashMod.flashReader(createCanvas, width, height, hz, {
+    over: true,
+    mark: !!opts.mark,
+    startFrame: drawStart,
+    ...(isSubrange && { reportStart: startFrame, reportEnd: endFrame }),
+  });
   const started = now();
   let drawMs = 0, flashMs = 0, counted;
   try {
-    for (let i = startFrame; i < endFrame; i++) {
+    for (let i = drawStart; i < drawEnd; i++) {
       const a = now();
       g.clearRect(0, 0, width, height);
       renderMod.drawFrame(g, p, solved, heads[i], { scale, shutter, createCanvas });
@@ -240,7 +277,7 @@ async function countInPage(name, opts = {}, env = null) {
     }
     const e = now();
     counted = await reader.result(p.size, async (read) => {
-      for (let i = startFrame; i < endFrame; i++) {
+      for (let i = drawStart; i < drawEnd; i++) {
         g.clearRect(0, 0, width, height);
         renderMod.drawFrame(g, p, solved, heads[i], { scale, shutter, createCanvas });
         read(canvas);
@@ -260,17 +297,18 @@ async function countInPage(name, opts = {}, env = null) {
     g.clearRect(0, 0, width, height);
     renderMod.drawFrame(g, p, solved, heads[refFrame], { scale, shutter, createCanvas });
 
+    const HEADER_H = 26;
     const longDesign = Math.max(p.size.w, p.size.h);
     const outScale = longDesign < 640 ? 640 / longDesign : longDesign > 1280 ? 1280 / longDesign : 1;
     const mw = Math.round(p.size.w * outScale);
     const mh = Math.round(p.size.h * outScale);
-    const markCanvas = createCanvas(mw, mh);
+    const markCanvas = createCanvas(mw, mh + HEADER_H);
     const mg = markCanvas.getContext('2d');
     mg.fillStyle = '#111318';
-    mg.fillRect(0, 0, mw, mh);
+    mg.fillRect(0, 0, mw, mh + HEADER_H);
     mg.save();
     mg.globalAlpha = 0.45;
-    mg.drawImage(canvas, 0, 0, width, height, 0, 0, mw, mh);
+    mg.drawImage(canvas, 0, 0, width, height, 0, HEADER_H, mw, mh);
     mg.restore();
 
     const { w: pw, h: ph, general: gp, red: rp } = counted.pixels;
@@ -305,7 +343,7 @@ async function countInPage(name, opts = {}, env = null) {
       hg.putImageData(img, 0, 0);
       mg.save();
       mg.imageSmoothingEnabled = false;
-      mg.drawImage(heat, 0, 0, pw, ph, 0, 0, mw, mh);
+      mg.drawImage(heat, 0, 0, pw, ph, 0, HEADER_H, mw, mh);
       mg.restore();
     }
 
@@ -314,7 +352,7 @@ async function countInPage(name, opts = {}, env = null) {
     mg.textBaseline = 'top';
     for (const item of counted.over || []) {
       const bx = Math.round(item.x * outScale);
-      const by = Math.round(item.y * outScale);
+      const by = HEADER_H + Math.round(item.y * outScale);
       const bw = Math.round(item.w * outScale);
       const bh = Math.round(item.h * outScale);
       const colour = item.kind === 'red' ? '#ff4d6d' : '#ffd166';
@@ -331,9 +369,9 @@ async function countInPage(name, opts = {}, env = null) {
       const label = item.second + 's ' + item.kind + ' ' + item.flashes + '/s';
       const tw = mg.measureText ? Math.ceil(mg.measureText(label).width) : label.length * 8;
       const lx = Math.max(4, Math.min(mw - tw - 12, bx + 4));
-      let ly = Math.max(30, Math.min(mh - 24, by + 4));
+      let ly = Math.max(HEADER_H + 4, Math.min(HEADER_H + mh - 24, by + 4));
       for (const prev of usedLabels) {
-        if (Math.abs(lx - prev.x) < tw + 12 && Math.abs(ly - prev.y) < 20) ly = Math.min(mh - 24, prev.y + 22);
+        if (Math.abs(lx - prev.x) < tw + 12 && Math.abs(ly - prev.y) < 20) ly = Math.min(HEADER_H + mh - 24, prev.y + 22);
       }
       usedLabels.push({ x: lx, y: ly });
       mg.fillStyle = 'rgba(12, 14, 18, 0.88)';
@@ -350,8 +388,8 @@ async function countInPage(name, opts = {}, env = null) {
     const header = name + '  ' + fromSec + '–' + toSec + ' s  general ' + counted.general + '  red ' + counted.red
       + '  over ' + (counted.over ? counted.over.length : 0)
       + '  |  amber: brightness (max ' + maxG + ')  crimson: red (max ' + maxR + ')';
-    mg.fillStyle = 'rgba(12, 14, 18, 0.88)';
-    mg.fillRect(0, 0, mw, 26);
+    mg.fillStyle = 'rgba(12, 14, 18, 0.94)';
+    mg.fillRect(0, 0, mw, HEADER_H);
     mg.fillStyle = '#f2f0ea';
     mg.fillText(header, 8, 6);
 
