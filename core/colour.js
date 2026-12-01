@@ -369,9 +369,9 @@ function kelvinLinear(tempK, mix = 1) {
  * White balance: returns `(colour) => hex`, the colour under a black body's
  * light (the Planckian locus) of `tempK` kelvins, 2000 to 25000, instead of
  * 6500, and `mix` in [0, 1] of the way there in linear light. Below 6500 K it
- * warms and above it cools, except as below for light colours: a camera's
- * setting, which corrects for the light, runs the other way. Alpha is kept.
- * Call it once and reuse what it returns.
+ * warms and above it cools, except for some light colours (see below). A
+ * camera's setting, which corrects for the light, runs the other way. Alpha is
+ * kept. Call it once and reuse what it returns.
  *
  * Every colour keeps its relative luminance, and so its CIE lightness L*, at
  * any `mix`; its OKLab lightness can move. Where the full balance leaves sRGB,
