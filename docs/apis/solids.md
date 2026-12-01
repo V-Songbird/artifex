@@ -1,12 +1,12 @@
 ---
 type: api_spec
-summary: "Defines core/solid.js: solids modelled once, a camera, the outline, crease and boundary lines a drawing shows with hidden parts cut away, the exact outline of ellipsoids and their convex hulls, rays cast at solids for shadows and occlusion, and signed distance solids with hierarchical interval pruning and smooth 2D contours, suggestive contours and curvature hatching; read when a piece must draw an object from a chosen angle."
+summary: "Defines core/solid.js: solids modelled once (boxes, prisms, cylinders, lofts, holonomy-closed tubes and planar cutaways), perspective and orthographic/axonometric cameras, hidden-line outlines, exact ellipsoid and convex-hull outlines, BVH ray queries, and signed distance solids with hierarchical interval pruning and smooth 2D contours, suggestive contours and curvature hatching; read when a piece must draw a 3D object from a chosen angle."
 related_files: ["core/solid.js", "core/mesh.js", "core/geom.js", "core/field.js", "core/clip.js", "core/delaunator.js", "tests/solid.test.js", "skills/artifex/reference/geometry-fields.md"]
 ---
 
 # Solids drawn as lines
 
-Import helpers from `core/solid.js`. A piece models an object once, in a space where z is up, picks a camera, and gets back paths in the picture for its own marks to draw: a pen, a pencil, ink, any style. Turn the camera and the same model gives another drawing. Nothing is filled or shaded here, but [rays](#rays) cast at the same solids tell a piece how much light or sky reaches a point, for it to tone as it likes; for pixels lit by rays through signed distances, see the `render-3d` style.
+Import helpers from `core/solid.js`. A piece models an object once, in a space where z is up, picks a perspective or orthographic camera, and gets back paths in the picture for its own marks to draw: a pen, a pencil, ink, any style. Turn the camera and the same model gives another drawing. Nothing is filled or shaded here, but [rays](#rays) cast at the same solids tell a piece how much light or sky reaches a point, for it to tone as it likes; for pixels lit by rays through signed distances, see the `render-3d` style.
 
 ## Solids
 
@@ -16,13 +16,22 @@ Import helpers from `core/solid.js`. A piece models an object once, in a space w
 | `prism(ring, z0, z1)` | A ring of `[x, y]` points raised from `z0` to `z1`; with one height, from 0 to it. Any outline, hollows in its edge included. |
 | `cylinder(r, h, opt)` | A cylinder standing on `opt.at` (default the origin), or a cone cut short when `opt.top` (default `r`) differs from `r`. `opt.sides` (default 24, from 3 to 720) flat faces count as one curved surface. |
 | `loft(rings, opt)` | A solid from sections: rings of `[x, y, z]` points, each with the same number of points, joined in order, the first and last ring as its ends. Wind every ring counter-clockwise seen from the last ring's side. `opt.smooth: true` marks the sides as one curved surface. |
+| `tube(points, radius, opt)` | A solid swept along a 3D polyline `points` (`[x, y, z]`) using Bishop parallel transport, with `radius` a positive number or `(u, i) => r` evaluated at arc-length fraction `u` in `[0, 1]` and station index `i`. Options: `sides` (default 16, from 3 to 720), `closed` (default `false`; drops a repeated closing point and cancels accumulated holonomy uniformly by arc length so closed 3D curves weld with zero seam twist and zero boundary edges), `caps` (default `!closed`), and `smooth` (default `true`). |
 | `place(solid, opt)` | The solid turned by `opt.turn` radians about the z axis through `opt.about`, then moved by `opt.move`. A new solid. |
+| `clipSolid(solid, plane, opt)` | The part of `solid` in the half-space behind `plane`, either `{ point, normal }` (`dot(p - point, normal) <= 0`) or `[nx, ny, nz, d]` (`dot(n, p) + d <= 0`). Welds split vertices along edges so side faces and caps share indices. With `opt.cap: true` (default), closes the cut with outward-facing cap faces (normal `+unit(normal)`), including multi-loop and holed cross-sections; `opt.cap: false` leaves an open shell. Returns a copy when wholly inside and `{ points: [], faces: [] }` when wholly outside. |
 
-A solid is `{ points, faces }`: plain data, so a piece may build one of its own, each face a ring of point indices wound counter-clockwise seen from outside.
+A solid is `{ points, faces }`: plain data, so a piece may build one of its own, each face `{ ring, soft }` a ring of point indices wound counter-clockwise seen from outside.
 
 ## Camera
 
-`camera({ eye, target, lens, frame })` looks from `eye` at `target`, z up. `lens` (default 50) is the focal length for a frame 36 wide: 24 is wide, 100 is long. `frame` is `[x, y, w, h]` in design units; the target lands on its middle. It returns `{ eye, project, matrix }`; `project(p)` gives `[x, y, depth]`, with depth the distance in front of the eye, and `matrix` is the same projection as three rows of four, so that `matrix` times `[p, 1]` is `[x * depth, y * depth, depth]`. A camera cannot look straight up or down.
+`camera({ eye, target, lens, frame, preset, fit, scale, margin })` looks from `eye` at `target`, z up, onto `frame` (`[x, y, w, h]` in design units) with `target` at its middle. A camera cannot look straight up or down.
+
+- **Perspective** (default): `lens` (default `50`) is the focal length for a frame 36 wide (24 is wide, 100 is long). `project(p)` gives `[x, y, depth]` with depth the distance in front of `eye`, and `matrix` times `[p, 1]` gives `[x * depth, y * depth, depth]`.
+- **Orthographic**: pass `lens: Infinity` or `lens: 'ortho'`. Parallel edges project with zero perspective skew, `project(p)` gives `[cx + scale * dot(v, right), cy - scale * dot(v, up), dot(v, fwd)]`, and `matrix` times `[p, 1]` gives `[x, y, 1]`. `scale` sets design units per world unit directly; if omitted, `fit` computes it with `margin` (default `0.1`, from `0` to under `0.5`), or it defaults to `(50 / 36 * frame[2]) / |target - eye|` so the target matches a 50 mm lens.
+- **Axonometric presets**: `preset: 'isometric'` (azimuth 45 degrees, elevation `atan(1 / sqrt(2))`; equal x, y and z axis lengths `sqrt(2 / 3) * scale` at 120-degree separation) or `preset: 'dimetric'` (azimuth 45 degrees, elevation 30 degrees; equal x and y axes at a 2:1 horizontal screen slope). When `preset` is set and `lens` is omitted, `lens` defaults to `Infinity`; when `eye` is omitted, `target` comes from `fit` (or `[0, 0, 0]`) and `eye` sits along the preset direction ahead of the subject.
+- **Framing with `fit`**: accepts a solid, a non-empty list of solids or `[x, y, z]` points, `{ min, max }` bounds, or a positive bounding radius number.
+
+Returns `{ eye, project, matrix }`. All downstream helpers (`outlines`, `hullOutline`, `marchSdf` and `sdfOutlines`) support both perspective and orthographic cameras.
 
 ## Lines
 
@@ -54,7 +63,7 @@ for (const path of outlines(solids, cam)) {
 
 Faceted solids show their facets' turns; a rounded form needs its exact outline instead. `ellipsoid(at, axes)` is the points `at + A s` with `|s| = 1`, where the columns of `A` are `axes`: three lengths `[a, b, c]` along x, y and z, or three `[x, y, z]` semi-axes, which need not be at right angles but must not lie in one plane. A sphere is `[r, r, r]`. It returns plain data, `{ at, axes }`, with `axes` as three vectors; it is not a solid for `outlines`.
 
-`hullOutline(parts, cam, opt)` returns the outline in the picture of the smallest convex body that holds every ellipsoid in `parts`. One ellipsoid gives its own outline. Two spheres give the outline of both and the surface between them, a cone with rounded ends; more parts give the hull of all. The outline is exact up to sampling: each ellipsoid's outline comes from its dual conic through `cam.matrix`, so a sphere off the axis comes out as the ellipse a perspective camera sees, not a circle. Its points lie on the true outline, no further apart than `opt.step` design units (default 2) round each ellipsoid, and at most 4096 for one. It returns a ring of `[x, y]` points, the closing point not repeated, wound as `union` from `core/clip.js` winds its outer rings. It returns `null` when any part reaches the eye's plane or behind it, the eye inside included, because the outline is then no closed curve.
+`hullOutline(parts, cam, opt)` returns the outline in the picture of the smallest convex body that holds every ellipsoid in `parts`. One ellipsoid gives its own outline. Two spheres give the outline of both and the surface between them, a cone with rounded ends; more parts give the hull of all. The outline is exact up to sampling: each ellipsoid's outline comes from its dual conic through `cam.matrix`, so under a perspective camera an off-axis sphere comes out as an ellipse, and under an orthographic camera any sphere comes out as a circle of radius `scale * r`. Its points lie on the true outline, no further apart than `opt.step` design units (default 2) round each ellipsoid, and at most 4096 for one. It returns a ring of `[x, y]` points, the closing point not repeated, wound as `union` from `core/clip.js` winds its outer rings. Under a perspective camera it returns `null` when any part reaches the eye's plane or behind it, the eye inside included, because the outline is then no closed curve; an orthographic camera has no eye-plane singularity.
 
 A form made of several parts is several hulls united: `union(rings)` merges them into one outline, since they all wind one way and their overlaps add rather than cancel. `offset(offset(merged, k, { join: 'round' }), -k, { join: 'round' })` rounds the creases where parts meet into fillets of radius about `k`.
 
@@ -122,4 +131,4 @@ const paths = sdfOutlines(form, cam, { step: 3, hatch: { spacing: 10, light: [-0
 
 Limits: `marchSdf` and `sdfOutlines` assume a valid `lipschitz`-bounded SDF (exact SDFs have `lipschitz = 1`). Sharp creases smaller than `step` or features narrower than the sampling grid can be missed until `step` is reduced.
 
-Run `node --test tests/solid.test.js` for the camera, the edge kinds, hiding, the smooth outlines against analytic circles and ellipses and against sampled surfaces, rays against a test of every face, open sky against an open floor, a wall and a closed box, SDF interval pruning, smooth-SDF silhouettes, suggestive contours, curvature hatching, and the refusals. The tests do not establish that a drawing reads well.
+Run `node --test tests/solid.test.js` for perspective and orthographic/axonometric cameras, `tube` holonomy closure, `clipSolid` cutaways, the edge kinds, hiding, the smooth outlines against analytic circles and ellipses and against sampled surfaces, rays against a test of every face, open sky against an open floor, a wall and a closed box, SDF interval pruning, smooth-SDF silhouettes, suggestive contours, curvature hatching, and the refusals. The tests do not establish that a drawing reads well.

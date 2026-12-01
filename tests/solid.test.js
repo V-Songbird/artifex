@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  box, prism, cylinder, loft, place, camera, outlines, ellipsoid, hullOutline, bvh,
+  box, prism, cylinder, loft, tube, place, clipSolid, camera, outlines, ellipsoid, hullOutline, bvh,
   sdfSphere, sdfBox, sdfCapsule, sdfTorus, sdfPlace, sdfSmooth, marchSdf, sdfOutlines,
 } = require('../core/solid.js');
 const { pose, project } = require('../core/armature.js');
@@ -495,4 +495,376 @@ test('SDF helpers refuse invalid arguments by name', () => {
   assert.throws(() => marchSdf(s, c, { w: 0 }), /marchSdf: w and h must be whole numbers/);
   assert.throws(() => sdfOutlines(s, c, { step: 0 }), /sdfOutlines: step must be a spacing over 0/);
   assert.throws(() => sdfOutlines(s, c, { hatch: { direction: 'both' } }), /sdfOutlines: hatch\.direction must be 'max' or 'min'/);
+});
+
+// --- Orthographic/axonometric camera, holonomy-closed tube, and clipSolid ---
+
+function edgeStats(solid) {
+  const counts = new Map();
+  for (const face of solid.faces) {
+    const r = face.ring;
+    for (let i = 0; i < r.length; i++) {
+      const a = r[i], b = r[(i + 1) % r.length];
+      const key = a < b ? `${a},${b}` : `${b},${a}`;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  }
+  let boundary = 0, nonManifold = 0;
+  for (const c of counts.values()) {
+    if (c === 1) boundary++;
+    else if (c !== 2) nonManifold++;
+  }
+  return { total: counts.size, boundary, nonManifold };
+}
+
+function faceOutwardNormal(solid, face) {
+  const pts = face.ring.map((i) => solid.points[i]);
+  let nx = 0, ny = 0, nz = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    nx += (a[1] - b[1]) * (a[2] + b[2]);
+    ny += (a[2] - b[2]) * (a[0] + b[0]);
+    nz += (a[0] - b[0]) * (a[1] + b[1]);
+  }
+  const len = Math.hypot(nx, ny, nz);
+  return len > 0 ? [nx / len, ny / len, nz / len] : [0, 0, 0];
+}
+
+test('orthographic camera projects parallel cube edges with zero length and angular skew and consistent matrix', () => {
+  for (const lens of [Infinity, 'ortho']) {
+    const c = camera({ eye: [6, -7, 5], target: [0, 0, 0], lens, scale: 80, frame });
+    const [cx, cy] = c.project([0, 0, 0]);
+    near(cx, 400); near(cy, 300);
+    // Check 4 parallel edges along each axis of box([2, 2, 2], [-1, -1, -1]).
+    const axes = [
+      [[[-1, -1, -1], [1, -1, -1]], [[-1, 1, -1], [1, 1, -1]], [[-1, -1, 1], [1, -1, 1]], [[-1, 1, 1], [1, 1, 1]]],
+      [[[-1, -1, -1], [-1, 1, -1]], [[1, -1, -1], [1, 1, -1]], [[-1, -1, 1], [-1, 1, 1]], [[1, -1, 1], [1, 1, 1]]],
+      [[[-1, -1, -1], [-1, -1, 1]], [[1, -1, -1], [1, -1, 1]], [[-1, 1, -1], [-1, 1, 1]], [[1, 1, -1], [1, 1, 1]]],
+    ];
+    for (const group of axes) {
+      const vecs = group.map(([a, b]) => {
+        const pa = c.project(a), pb = c.project(b);
+        return [pb[0] - pa[0], pb[1] - pa[1]];
+      });
+      const len0 = Math.hypot(...vecs[0]);
+      for (const v of vecs) {
+        near(Math.hypot(...v), len0, 1e-9);
+        near((v[0] * vecs[0][0] + v[1] * vecs[0][1]) / (len0 * len0), 1, 1e-9);
+      }
+    }
+    // cam.matrix matches project with h[2] === 1.
+    for (const p of [[0, 0, 0], [3, -1, 2], [-4, 5, 1]]) {
+      const h = c.matrix.map((r) => r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]), q = c.project(p);
+      near(h[2], 1, 1e-12);
+      near(h[0] / h[2], q[0], 1e-9);
+      near(h[1] / h[2], q[1], 1e-9);
+    }
+  }
+  // Default ortho scale matches 50mm perspective scale at target.
+  const persp = camera({ eye: [0, -10, 0], target: [0, 0, 0], lens: 50, frame });
+  const ortho = camera({ eye: [0, -10, 0], target: [0, 0, 0], lens: Infinity, frame });
+  near(ortho.project([1, 0, 0])[0] - 400, persp.project([1, 0, 0])[0] - 400, 1e-9);
+});
+
+test('axonometric camera presets satisfy isometric and dimetric axis ratios, angles, and fit framing', () => {
+  const iso = camera({ preset: 'isometric', scale: 100, frame });
+  const o = iso.project([0, 0, 0]);
+  near(o[0], 400); near(o[1], 300);
+  const vx = [iso.project([1, 0, 0])[0] - o[0], iso.project([1, 0, 0])[1] - o[1]];
+  const vy = [iso.project([0, 1, 0])[0] - o[0], iso.project([0, 1, 0])[1] - o[1]];
+  const vz = [iso.project([0, 0, 1])[0] - o[0], iso.project([0, 0, 1])[1] - o[1]];
+  const isoLen = Math.sqrt(2 / 3) * 100;
+  near(Math.hypot(...vx), isoLen, 1e-9);
+  near(Math.hypot(...vy), isoLen, 1e-9);
+  near(Math.hypot(...vz), isoLen, 1e-9);
+  // Visible corner axes (-x, +y, -z) are separated by exact 120 deg.
+  const rays = [[-vx[0], -vx[1]], vy, [-vz[0], -vz[1]]];
+  for (let i = 0; i < 3; i++) {
+    const a = rays[i], b = rays[(i + 1) % 3];
+    near((a[0] * b[0] + a[1] * b[1]) / (isoLen * isoLen), -0.5, 1e-9);
+  }
+
+  const dim = camera({ preset: 'dimetric', scale: 100, frame });
+  const od = dim.project([0, 0, 0]);
+  const dx = [dim.project([1, 0, 0])[0] - od[0], dim.project([1, 0, 0])[1] - od[1]];
+  const dy = [dim.project([0, 1, 0])[0] - od[0], dim.project([0, 1, 0])[1] - od[1]];
+  const dz = [dim.project([0, 0, 1])[0] - od[0], dim.project([0, 0, 1])[1] - od[1]];
+  near(Math.hypot(...dx), Math.sqrt(5 / 8) * 100, 1e-9);
+  near(Math.hypot(...dy), Math.sqrt(5 / 8) * 100, 1e-9);
+  near(Math.hypot(...dz), Math.sqrt(3) / 2 * 100, 1e-9);
+  near(Math.abs(dx[1] / dx[0]), 0.5, 1e-9);
+  near(Math.abs(dy[1] / dy[0]), 0.5, 1e-9);
+
+  // fit framing: solid, array of solids, point cloud, { min, max } bounds, and numeric radius.
+  const b = box([4, 2, 3], [1, 2, 0]);
+  const cSolid = camera({ preset: 'isometric', fit: b, margin: 0.15, frame });
+  const projPts = b.points.map(cSolid.project);
+  const minX = Math.min(...projPts.map((p) => p[0])), maxX = Math.max(...projPts.map((p) => p[0]));
+  const minY = Math.min(...projPts.map((p) => p[1])), maxY = Math.max(...projPts.map((p) => p[1]));
+  assert.ok(minX >= frame[2] * 0.15 - 1e-6 && maxX <= frame[2] * 0.85 + 1e-6);
+  assert.ok(minY >= frame[3] * 0.15 - 1e-6 && maxY <= frame[3] * 0.85 + 1e-6);
+  // At least one axis hits exact margin.
+  const hitX = Math.abs(minX - frame[2] * 0.15) < 1e-6;
+  const hitY = Math.abs(minY - frame[3] * 0.15) < 1e-6;
+  assert.ok(hitX || hitY, 'fit reaches exact margin on limiting axis');
+  // Target derived from fit bbox center [3, 3, 1.5].
+  near(cSolid.project([3, 3, 1.5])[0], 400, 1e-9);
+  near(cSolid.project([3, 3, 1.5])[1], 300, 1e-9);
+
+  const cArr = camera({ preset: 'isometric', fit: [b, box([1, 1, 1], [6, 2, 0])], frame });
+  assert.ok(cArr.project([7, 3, 1])[0] <= frame[2] * 0.9 + 1e-6);
+  const cPts = camera({ preset: 'dimetric', fit: b.points, margin: 0.1, frame });
+  near(cPts.project([3, 3, 1.5])[0], 400, 1e-9);
+  const cBounds = camera({ preset: 'isometric', fit: { min: [1, 2, 0], max: [5, 4, 3] }, margin: 0.15, frame });
+  near(cBounds.project([1, 2, 0])[0], cSolid.project([1, 2, 0])[0], 1e-9);
+  const cRad = camera({ preset: 'isometric', fit: 2, margin: 0.1, frame: [0, 0, 400, 400] });
+  // Radius 2 inside 400*(1-0.2)=320 -> scale = 320 / 4 = 80.
+  near(Math.hypot(cRad.project([1, 0, 0])[0] - 200, cRad.project([1, 0, 0])[1] - 200), Math.sqrt(2 / 3) * 80, 1e-9);
+});
+
+test('orthographic camera works across outlines, hullOutline, marchSdf and sdfOutlines', () => {
+  const cube = box([2, 2, 2], [-1, -1, -1]);
+  const iso = camera({ preset: 'isometric', fit: cube, frame });
+  const shown = outlines([cube], iso, { step: 1e6 });
+  assert.equal(pieces(shown, 'silhouette'), 6);
+  assert.equal(pieces(shown, 'crease'), 3);
+  const all = outlines([cube], iso, { step: 1e6, hidden: true });
+  assert.equal(pieces(all, 'crease', true), 3);
+
+  // Ortho occlusion: foreground wall hides far box and clips half-covered box.
+  const wall = box([4, 0.2, 4], [-2, -1, -2]);
+  const oc = camera({ eye: [0, -12, 0], target: [0, 0, 0], lens: Infinity, scale: 80, frame });
+  const alone = outlines([wall], oc, { step: 2 });
+  const both = outlines([wall, box([1, 1, 1], [-0.5, 2, -0.5])], oc, { step: 2 });
+  assert.equal(both.length, alone.length, 'ortho outlines hides box wholly behind wall');
+  const [wx0, wy0] = oc.project([-2, -1, 2]), [wx1, wy1] = oc.project([2, -1, -2]);
+  const inside = ([x, y]) => x > wx0 + 0.5 && x < wx1 - 0.5 && y > wy0 + 0.5 && y < wy1 - 0.5;
+  const dashed = outlines([wall, box([3, 1, 1], [0.5, 2, -0.5])], oc, { step: 1, hidden: true }).filter((p) => p.hidden);
+  assert.ok(dashed.some((p) => p.points.every(inside)), 'ortho outlines marks hidden stretches behind wall');
+
+  // Ortho hullOutline: exact circle of radius scale * r even off-axis, and multi-ellipsoid hull matches surface cloud.
+  const offSphere = ellipsoid([2.5, 0, -1], [1.5, 1.5, 1.5]);
+  const ring = hullOutline([offSphere], oc, { step: 1 });
+  const [scx, scy] = oc.project([2.5, 0, -1]);
+  for (const [x, y] of ring) near(Math.hypot(x - scx, y - scy), 80 * 1.5, 1e-6);
+  assert.ok(shoelace(ring) > 0);
+  const ea = ellipsoid([0, 0, 0], [1, 1, 1]), eb = ellipsoid([3, 1, 2], [0.5, 0.5, 0.5]);
+  sameReach(hullOutline([ea, eb], iso, { step: 0.5 }), cloud([ea, eb], iso), 0.3);
+
+  // Ortho marchSdf: pruned matches unpruned within eps, culls empty tiles, and parallel rays give constant depth on flat slab.
+  const flatCam = camera({ eye: [0, -10, 0], target: [0, 0, 0], lens: Infinity, scale: 40, frame: [0, 0, 120, 90] });
+  const slab = sdfBox([2, 0.5, 2], [-1, 0, -1]);
+  const base = marchSdf(slab, flatCam, { w: 60, h: 45, near: 0.1, far: 30, eps: 1e-3, prune: false });
+  const fast = marchSdf(slab, flatCam, { w: 60, h: 45, near: 0.1, far: 30, eps: 1e-3, prune: true });
+  let hitDiff = 0, maxDepthDiff = 0, minHitT = Infinity, maxHitT = -Infinity, hits = 0;
+  for (let i = 0; i < base.hit.length; i++) {
+    if (base.hit[i] !== fast.hit[i]) hitDiff++;
+    else if (base.hit[i]) {
+      hits++;
+      maxDepthDiff = Math.max(maxDepthDiff, Math.abs(base.depth[i] - fast.depth[i]));
+      minHitT = Math.min(minHitT, base.depth[i]);
+      maxHitT = Math.max(maxHitT, base.depth[i]);
+    }
+  }
+  assert.ok(hits > 200);
+  assert.equal(hitDiff, 0);
+  assert.ok(maxDepthDiff <= 1e-3);
+  assert.ok(fast.stats.culledTiles > 0);
+  // Parallel rays hit the y=0 face at exact depth 10 everywhere (constant across the whole face!).
+  assert.ok(maxHitT - minHitT <= 2e-3, `ortho flat plane depth must be constant, got spread ${maxHitT - minHitT}`);
+
+  // Ortho sdfOutlines: sphere matches ortho hullOutline, clips occluded sphere, and emits suggestive contours & hatching on oblique torus.
+  const sCam = camera({ eye: [0, -10, 0], target: [0, 0, 0], lens: Infinity, scale: 50, frame: [0, 0, 320, 240] });
+  const sp = sdfSphere(1.8, [0.4, 0, 0.2]);
+  const spOut = sdfOutlines(sp, sCam, { step: 3, suggestive: false });
+  const spSil = spOut.filter((p) => p.kind === 'silhouette');
+  assert.equal(spSil.length, 1);
+  sameReach(spSil.flatMap((p) => p.points), hullOutline([ellipsoid([0.4, 0, 0.2], [1.8, 1.8, 1.8])], sCam, { step: 1 }), 0.8);
+
+  const sWall = sdfBox([4, 0.4, 4], [-2, -1.2, -2], { round: 0.08 });
+  const wallOnly = sdfOutlines(sWall, sCam, { step: 4, suggestive: false });
+  const occ = sdfOutlines(sdfSmooth([sWall, sdfSphere(0.7, [0, 2.2, 0])], 0), sCam, { step: 4, suggestive: false });
+  assert.equal(occ.length, wallOnly.length, 'ortho sdfOutlines hides far sphere behind wall');
+
+  const tCam = camera({ preset: 'isometric', scale: 55, frame: [0, 0, 260, 200] });
+  const torus = sdfTorus(1.6, 0.55, [0, 0, 0]);
+  const tOut = sdfOutlines(torus, tCam, { step: 3, suggestive: true, hatch: { spacing: 10, light: [-0.4, -0.6, 0.7], maxTone: 0.6, crossTone: 0.2 } });
+  assert.ok(tOut.some((p) => p.kind === 'silhouette'));
+  assert.ok(tOut.some((p) => p.kind === 'suggestive'));
+  assert.ok(tOut.some((p) => p.kind === 'hatch'));
+});
+
+test('tube sweeps open curves with variable radius and closes 3D trefoil knots with zero holonomy seam twist', () => {
+  // Open curve with variable radius, caps on/off, smooth on/off.
+  const curve = Array.from({ length: 12 }, (_, i) => {
+    const t = i / 11;
+    return [t * 4, Math.sin(t * Math.PI), 0.5 * Math.cos(t * Math.PI)];
+  });
+  const capped = tube(curve, (u) => 0.2 + 0.3 * Math.sin(u * Math.PI), { sides: 12, caps: true });
+  assert.equal(edgeStats(capped).boundary, 0, 'capped open tube is watertight');
+  assert.equal(edgeStats(capped).nonManifold, 0);
+  const open = tube(curve, 0.3, { sides: 12, caps: false, smooth: false });
+  assert.equal(edgeStats(open).boundary, 24, 'uncapped open tube has 2*sides boundary edges');
+  assert.ok(open.faces.every((f) => f.soft === 0));
+  assert.ok(outlines([place(capped, { move: [0, 0, 1] })], camera({ preset: 'isometric', fit: capped, frame })).length > 0);
+  assert.ok(bvh([capped]).intersect([2, -5, 0], [0, 1, 0]) !== null);
+
+  // Closed 3D trefoil knot (known Bishop holonomy ~ -127.5 deg): must close with 0 boundary edges and 0 deg seam twist.
+  const N = 96, sides = 12, R = 0.25;
+  const trefoil = Array.from({ length: N }, (_, i) => {
+    const t = (i / N) * Math.PI * 2;
+    return [Math.sin(t) + 2 * Math.sin(2 * t), Math.cos(t) - 2 * Math.cos(2 * t), -Math.sin(3 * t)];
+  });
+  const knot = tube(trefoil, R, { sides, closed: true });
+  assert.equal(knot.points.length, N * sides, 'closed tube welds seam with no duplicate vertices');
+  assert.equal(knot.faces.length, N * sides);
+  const stats = edgeStats(knot);
+  assert.equal(stats.boundary, 0, 'closed trefoil knot has 0 boundary edges');
+  assert.equal(stats.nonManifold, 0, 'every edge shared by exactly 2 faces');
+
+  // Repeated closing point yields identical vertex/face counts.
+  const knotDup = tube([...trefoil, [...trefoil[0]]], R, { sides, closed: true });
+  assert.equal(knotDup.points.length, knot.points.length);
+  assert.equal(knotDup.faces.length, knot.faces.length);
+
+  // Verify zero seam twist jump: compare longitudinal edge lengths across the seam (station N-1 -> 0)
+  // against adjacent stations (station 0 -> 1 and N-2 -> N-1). Without holonomy closure (-127.5 deg),
+  // seam longitudinal edges stretch by > 2*R*sin(63.7 deg) ~ 0.45 over the ~0.35 center step!
+  const seamRatio = [];
+  for (let i = 0; i < sides; i++) {
+    const a = knot.points[(N - 1) * sides + i], b = knot.points[i];
+    const c = knot.points[sides + i];
+    const dSeam = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    const dNext = Math.hypot(c[0] - b[0], c[1] - b[1], c[2] - b[2]);
+    seamRatio.push(Math.abs(dSeam - dNext) / dNext);
+  }
+  assert.ok(Math.max(...seamRatio) < 0.08, `seam longitudinal edges must match neighbor spacing, max rel diff ${Math.max(...seamRatio)}`);
+
+  // Verify outward normals on closed tube.
+  let inward = 0;
+  for (let r = 0; r < N; r++) {
+    const c0 = trefoil[r], c1 = trefoil[(r + 1) % N];
+    const mid = [(c0[0] + c1[0]) / 2, (c0[1] + c1[1]) / 2, (c0[2] + c1[2]) / 2];
+    for (let i = 0; i < sides; i++) {
+      const f = knot.faces[r * sides + i];
+      const fn = faceOutwardNormal(knot, f);
+      const fp = f.ring.map((idx) => knot.points[idx]);
+      const fc = [0, 1, 2].map((k) => fp.reduce((s, p) => s + p[k], 0) / fp.length);
+      const outDot = (fc[0] - mid[0]) * fn[0] + (fc[1] - mid[1]) * fn[1] + (fc[2] - mid[2]) * fn[2];
+      if (outDot <= 0) inward++;
+    }
+  }
+  assert.equal(inward, 0, 'all tube faces must wind outward');
+
+  const kCam = camera({ preset: 'isometric', fit: knot, frame });
+  const kPaths = outlines([knot], kCam, { step: 4 });
+  assert.ok(kPaths.some((p) => p.kind === 'silhouette'), 'closed trefoil renders silhouettes');
+});
+
+test('clipSolid clips convex, concave, and multi-loop/holed solids into watertight manifolds or open shells', () => {
+  // 1. Box clipped by { point, normal } and [nx, ny, nz, d] agree and stay watertight.
+  const b = box([2, 2, 2], [-1, -1, -1]);
+  const c1 = clipSolid(b, { point: [0, 0, 0.2], normal: [0.3, -0.2, 1] });
+  const c2 = clipSolid(b, [0.3, -0.2, 1, -0.2]);
+  assert.equal(edgeStats(c1).boundary, 0);
+  assert.equal(edgeStats(c1).nonManifold, 0);
+  assert.equal(c1.faces.length, c2.faces.length);
+  const nLen = Math.hypot(0.3, -0.2, 1);
+  const nUnit = [0.3 / nLen, -0.2 / nLen, 1 / nLen];
+  const d0 = nUnit[2] * 0.2;
+  for (const p of c1.points) {
+    assert.ok(p[0] * nUnit[0] + p[1] * nUnit[1] + p[2] * nUnit[2] - d0 <= 1e-8);
+  }
+  // Cap face has outward normal === +nUnit.
+  const capFaces = c1.faces.filter((f) => {
+    const fn = faceOutwardNormal(c1, f);
+    return fn[0] * nUnit[0] + fn[1] * nUnit[1] + fn[2] * nUnit[2] > 1 - 1e-6;
+  });
+  assert.equal(capFaces.length, 1, 'oblique box cut produces one cap face facing +normal');
+
+  // 2. Open cutaway (cap: false) has boundary edges along cut plane.
+  const openCut = clipSolid(b, { point: [0, 0, 0], normal: [0, 0, 1] }, { cap: false });
+  assert.equal(edgeStats(openCut).boundary, 4);
+  const openPaths = outlines([openCut], camera({ preset: 'isometric', fit: openCut, frame }), { step: 4 });
+  assert.ok(openPaths.some((p) => p.kind === 'boundary'));
+
+  // 3. Cylinder diagonal cut is watertight.
+  const cylCut = clipSolid(cylinder(1, 3, { sides: 24 }), { point: [0, 0, 1.5], normal: [0.5, 0, 1] });
+  assert.equal(edgeStats(cylCut).boundary, 0);
+  assert.equal(edgeStats(cylCut).nonManifold, 0);
+
+  // 4. Concave U-prism sliced across both arms (top/bottom faces cross plane 4 times): watertight, notch stays open.
+  const uCut = clipSolid(uShape(), { point: [0, -2, 0], normal: [0, 1, 0] });
+  assert.equal(edgeStats(uCut).boundary, 0, 'concave U-prism cut is watertight');
+  assert.equal(edgeStats(uCut).nonManifold, 0);
+  const uTree = bvh([uCut]);
+  assert.equal(uTree.intersect([1.5, -2.5, 5], [0, 0, -1]), null, 'notch of cut U-prism remains open (no bridge)');
+  assert.ok(uTree.intersect([0.5, -2.5, 5], [0, 0, -1]) !== null, 'left arm of cut U-prism remains solid');
+  assert.ok(uTree.intersect([2.5, -2.5, 5], [0, 0, -1]) !== null, 'right arm of cut U-prism remains solid');
+
+  // 5. Closed torus tube: vertical cut (2 disjoint cap loops) and horizontal equator cut (annular cap with hole).
+  const torusPts = Array.from({ length: 48 }, (_, i) => {
+    const a = (i / 48) * Math.PI * 2;
+    return [2 * Math.cos(a), 2 * Math.sin(a), 0];
+  });
+  const torus = tube(torusPts, 0.5, { sides: 16, closed: true });
+  const tVert = clipSolid(torus, { point: [0, 0, 0], normal: [1, 0, 0] });
+  assert.equal(edgeStats(tVert).boundary, 0, 'vertical torus cut is watertight');
+  assert.equal(edgeStats(tVert).nonManifold, 0);
+  const tVertCaps = tVert.faces.filter((f) => faceOutwardNormal(tVert, f)[0] > 1 - 1e-6);
+  assert.equal(tVertCaps.length, 2, 'vertical torus cut has two separate cap faces');
+
+  const tHoriz = clipSolid(torus, { point: [0, 0, 0], normal: [0, 0, 1] });
+  assert.equal(edgeStats(tHoriz).boundary, 0, 'horizontal equator torus cut (holed annular cap) is watertight');
+  assert.equal(edgeStats(tHoriz).nonManifold, 0);
+  const tTree = bvh([tHoriz]);
+  assert.equal(tTree.intersect([0, 0, 5], [0, 0, -1]), null, 'torus center hole stays open on annular cap');
+  assert.ok(tTree.intersect([2, 0, 5], [0, 0, -1]) !== null, 'torus annular cap hits solid ring');
+
+  // 6. Diagonal cut passing directly through original vertices (cls === 0) and coplanar step cut.
+  const diag = clipSolid(b, { point: [0, 0, 0], normal: [1, 1, 0] });
+  assert.equal(edgeStats(diag).boundary, 0, 'through-vertex diagonal box cut is watertight');
+  assert.equal(edgeStats(diag).nonManifold, 0);
+  // Stepped solid with a horizontal face lying directly on the cut plane z = 1 (wound CCW seen from +y).
+  const xzStep = loft([
+    [[0, 0, 0], [0, 0, 2], [1, 0, 2], [1, 0, 1], [2, 0, 1], [2, 0, 0]],
+    [[0, 2, 0], [0, 2, 2], [1, 2, 2], [1, 2, 1], [2, 2, 1], [2, 2, 0]],
+  ]);
+  const stepCut = clipSolid(xzStep, { point: [0, 0, 1], normal: [0, 0, 1] });
+  assert.equal(edgeStats(stepCut).boundary, 0, 'coplanar stepped solid cut is watertight');
+  assert.equal(edgeStats(stepCut).nonManifold, 0);
+
+  // 7. Fast paths: all-inside and all-outside.
+  const allIn = clipSolid(b, { point: [0, 0, 5], normal: [0, 0, 1] });
+  assert.equal(allIn.faces.length, b.faces.length);
+  assert.notEqual(allIn.points, b.points);
+  const allOut = clipSolid(b, { point: [0, 0, -5], normal: [0, 0, 1] });
+  assert.deepEqual(allOut, { points: [], faces: [] });
+});
+
+test('orthographic camera, tube and clipSolid refuse invalid arguments by name', () => {
+  const b = box([1, 1, 1]);
+  assert.throws(() => camera({ eye: [0, -5, 0], target: [0, 0, 0], lens: 'persp', frame }), /camera: lens/);
+  assert.throws(() => camera({ eye: [0, -5, 0], target: [0, 0, 0], lens: 0, frame }), /camera: lens/);
+  assert.throws(() => camera({ preset: 'cabinet', frame }), /camera: preset must be 'isometric' or 'dimetric'/);
+  assert.throws(() => camera({ preset: 'isometric', scale: 0, frame }), /camera: scale/);
+  assert.throws(() => camera({ preset: 'isometric', margin: 0.5, frame }), /camera: margin/);
+  assert.throws(() => camera({ preset: 'isometric', fit: 0, frame }), /camera: fit/);
+  assert.throws(() => camera({ preset: 'isometric', fit: [], frame }), /camera: fit/);
+  assert.throws(() => camera({ preset: 'isometric', fit: { min: [2, 0, 0], max: [1, 0, 0] }, frame }), /camera: fit/);
+
+  assert.throws(() => tube([[0, 0, 0]], 0.5), /tube:/);
+  assert.throws(() => tube([[0, 0, 0], [1, 0, 0]], 0.5, { closed: true }), /tube:/);
+  assert.throws(() => tube([[0, 0, 0], [0, 0, 0], [1, 0, 0]], 0.5), /tube: adjacent centerline points must not coincide/);
+  assert.throws(() => tube([[0, 0, 0], [1, 0, 0]], 0), /tube: radius/);
+  assert.throws(() => tube([[0, 0, 0], [1, 0, 0]], () => -1), /tube: radius/);
+  assert.throws(() => tube([[0, 0, 0], [1, 0, 0]], 0.5, { sides: 2 }), /tube: sides/);
+  assert.throws(() => tube([[0, 0, 0], [1, 0, 0]], 0.5, { closed: 'yes' }), /tube: closed/);
+
+  assert.throws(() => clipSolid({}, { point: [0, 0, 0], normal: [0, 0, 1] }), /clipSolid: solid/);
+  assert.throws(() => clipSolid(b, null), /clipSolid: plane/);
+  assert.throws(() => clipSolid(b, [1, 2, 3]), /clipSolid: plane/);
+  assert.throws(() => clipSolid(b, { point: [0, 0, 0], normal: [0, 0, 0] }), /clipSolid: plane/);
+  assert.throws(() => clipSolid(b, [0, 0, 0, 1]), /clipSolid: plane/);
+  assert.throws(() => clipSolid(b, { point: [0, 0, 0], normal: [0, 0, 1] }, { cap: 1 }), /clipSolid: cap/);
 });

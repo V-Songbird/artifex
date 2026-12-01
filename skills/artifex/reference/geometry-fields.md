@@ -290,20 +290,25 @@ beside `pts`, and you add whatever end a nib, brush or cut edge needs.
 - **An object seen from a chosen angle is modelled, not guessed.** Drawing
   a building, a vehicle or a piece of furniture in perspective point by
   point goes wrong at the first hidden edge. Build it once from `box`,
-  `prism`, `cylinder` and `loft` of `core/solid.js`, set a `camera`, and
-  `outlines` returns its outline, crease and boundary lines as paths with
-  the hidden parts cut away, each with its depth. The style's own marks
-  then draw them: heavier for the outline and for what is near, dashed or
-  left out for what is hidden. A rounded form is built from `ellipsoid`
-  parts instead: `hullOutline` gives the exact outline of one, or of the
-  smooth hull round several, as a ring that `union` merges with the rest.
-  Blended, hollowed or self-occluding curved forms use `sdfSphere`, `sdfBox`,
-  `sdfCapsule`, `sdfTorus`, `sdfPlace` and `sdfSmooth`, rendered via
-  interval-pruned `marchSdf` or drawn as smooth 2D silhouettes, suggestive
-  contours and curvature hatching with `sdfOutlines`.
-  To tone or shadow the same solids, `bvh` casts rays at them: the face a
-  ray meets, whether a light reaches a point, how open the sky is above it.
-  See [solids drawn as lines](../../../docs/apis/solids.md).
+  `prism`, `cylinder`, `loft` and `tube` of `core/solid.js` (using
+  `tube(..., { closed: true })` for closed 3D curves so Bishop parallel
+  transport cancels seam holonomy, and `clipSolid` for capped or open
+  planar cutaways), set a `camera` (perspective `lens`, orthographic
+  `lens: Infinity` or `'ortho'`, or axonometric `preset: 'isometric'` or
+  `'dimetric'` framed with `fit`), and `outlines` returns its outline,
+  crease and boundary lines as paths with the hidden parts cut away, each
+  with its depth. The style's own marks then draw them: heavier for the
+  outline and for what is near, dashed or left out for what is hidden. A
+  rounded form is built from `ellipsoid` parts instead: `hullOutline` gives
+  the exact outline of one, or of the smooth hull round several, as a ring
+  that `union` merges with the rest. Blended, hollowed or self-occluding
+  curved forms use `sdfSphere`, `sdfBox`, `sdfCapsule`, `sdfTorus`,
+  `sdfPlace` and `sdfSmooth`, rendered via interval-pruned `marchSdf` or
+  drawn as smooth 2D silhouettes, suggestive contours and curvature
+  hatching with `sdfOutlines`. To tone or shadow the same solids, `bvh`
+  casts rays at them: the face a ray meets, whether a light reaches a
+  point, how open the sky is above it. See
+  [solids drawn as lines](../../../docs/apis/solids.md).
 - **`worley2` and `turbulence` have creases by design.** `f1`, `f2` and each
   folded octave change slope abruptly along cell edges and fold lines, so
   `gradient`, `curl` or `streamline` read off them turn sharply there. Feed a

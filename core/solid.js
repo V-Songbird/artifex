@@ -91,6 +91,132 @@ function cylinder(r, h, opt = {}) {
   return loft([ring(r, at[2]), ring(top, at[2] + h)], { smooth: true });
 }
 
+// Parallel-transport unit normal `nVec` from unit tangent `tFrom` to `tTo` via minimal Rodrigues rotation.
+function transportFrame(nVec, tFrom, tTo) {
+  const c = Math.max(-1, Math.min(1, dot(tFrom, tTo)));
+  const axis = cross(tFrom, tTo), sinA = Math.hypot(...axis);
+  let rot = nVec;
+  if (sinA > 1e-12) {
+    const k = [axis[0] / sinA, axis[1] / sinA, axis[2] / sinA];
+    const kv = dot(k, nVec), kxv = cross(k, nVec), omc = 1 - c;
+    rot = [
+      nVec[0] * c + kxv[0] * sinA + k[0] * kv * omc,
+      nVec[1] * c + kxv[1] * sinA + k[1] * kv * omc,
+      nVec[2] * c + kxv[2] * sinA + k[2] * kv * omc,
+    ];
+  }
+  const proj = dot(rot, tTo);
+  const ortho = [rot[0] - proj * tTo[0], rot[1] - proj * tTo[1], rot[2] - proj * tTo[2]];
+  return Math.hypot(...ortho) > 1e-12 ? unit(ortho) : unit(cross(tTo, Math.abs(tTo[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]));
+}
+
+/**
+ * A tubular solid swept along a 3D polyline `points` with scalar or
+ * `(u, i) => r` radius using Bishop parallel transport. With `opt.closed: true`
+ * the seam's accumulated holonomy is cancelled uniformly by arc length so
+ * closed 3D curves (knots, rings) weld without twist or boundary edges.
+ */
+function tube(points, radius, opt = {}) {
+  if (!Array.isArray(points)) throw new TypeError('tube: takes a list of finite [x, y, z] centerline points');
+  const { sides = 16, closed = false, caps, smooth = true } = opt;
+  if (!(Number.isInteger(sides) && sides >= 3 && sides <= 720)) throw new RangeError(`tube: sides must be a whole number from 3 to 720, got ${sides}`);
+  if (typeof closed !== 'boolean') throw new TypeError('tube: closed must be true or false');
+  const useCaps = caps === undefined ? !closed : caps;
+  if (typeof useCaps !== 'boolean') throw new TypeError('tube: caps must be true or false');
+  if (typeof smooth !== 'boolean') throw new TypeError('tube: smooth must be true or false');
+
+  for (const p of points) point3('tube', 'a centerline point', p);
+  let pts = points;
+  if (closed && pts.length >= 2 && Math.hypot(...sub(pts[pts.length - 1], pts[0])) <= 1e-12) {
+    pts = pts.slice(0, -1);
+  }
+  const n = pts.length;
+  if (closed && n < 3) throw new TypeError('tube: a closed tube takes at least 3 finite [x, y, z] points');
+  if (!closed && n < 2) throw new TypeError('tube: takes at least 2 finite [x, y, z] points');
+
+  const segCount = closed ? n : n - 1;
+  const segDir = new Array(segCount), arc = new Float64Array(segCount + 1);
+  for (let i = 0; i < segCount; i++) {
+    const d = sub(pts[(i + 1) % n], pts[i]), len = Math.hypot(...d);
+    if (!(len > 1e-12)) throw new RangeError(`tube: adjacent centerline points must not coincide (segment ${i})`);
+    segDir[i] = [d[0] / len, d[1] / len, d[2] / len];
+    arc[i + 1] = arc[i] + len;
+  }
+  const totalLen = arc[segCount];
+
+  const radii = new Float64Array(n);
+  if (typeof radius === 'number') {
+    if (!(radius > 0 && Number.isFinite(radius))) throw new RangeError(`tube: radius must be a positive finite number or a function, got ${radius}`);
+    radii.fill(radius);
+  } else if (typeof radius === 'function') {
+    for (let i = 0; i < n; i++) {
+      const r = radius(arc[i] / totalLen, i);
+      if (!(typeof r === 'number' && r > 0 && Number.isFinite(r))) {
+        throw new RangeError(`tube: radius(u, i) must return a positive finite number, got ${r} at index ${i}`);
+      }
+      radii[i] = r;
+    }
+  } else {
+    throw new TypeError('tube: radius must be a positive finite number or a function');
+  }
+
+  const T = new Array(n);
+  for (let i = 0; i < n; i++) {
+    if (!closed && i === 0) T[i] = segDir[0];
+    else if (!closed && i === n - 1) T[i] = segDir[segCount - 1];
+    else {
+      const prev = segDir[(i - 1 + segCount) % segCount], next = segDir[i];
+      const sum = [prev[0] + next[0], prev[1] + next[1], prev[2] + next[2]];
+      T[i] = Math.hypot(...sum) > 1e-12 ? unit(sum) : next;
+    }
+  }
+
+  const N = new Array(n), B = new Array(n);
+  const ref = Math.abs(T[0][2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+  N[0] = unit(cross(T[0], ref));
+  B[0] = cross(T[0], N[0]);
+  for (let i = 1; i < n; i++) {
+    N[i] = transportFrame(N[i - 1], T[i - 1], T[i]);
+    B[i] = cross(T[i], N[i]);
+  }
+
+  if (closed) {
+    const nEnd = transportFrame(N[n - 1], T[n - 1], T[0]);
+    const theta = Math.atan2(dot(nEnd, B[0]), dot(nEnd, N[0]));
+    for (let i = 1; i < n; i++) {
+      const phi = -theta * (arc[i] / totalLen), cp = Math.cos(phi), sp = Math.sin(phi);
+      const ni = N[i], bi = B[i];
+      N[i] = [ni[0] * cp + bi[0] * sp, ni[1] * cp + bi[1] * sp, ni[2] * cp + bi[2] * sp];
+      B[i] = [-ni[0] * sp + bi[0] * cp, -ni[1] * sp + bi[1] * cp, -ni[2] * sp + bi[2] * cp];
+    }
+  }
+
+  const outPoints = [], faces = [], soft = smooth ? 1 : 0;
+  for (let r = 0; r < n; r++) {
+    const c = pts[r], rad = radii[r], nr = N[r], br = B[r];
+    for (let i = 0; i < sides; i++) {
+      const a = i / sides * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+      outPoints.push([
+        c[0] + rad * (ca * nr[0] + sa * br[0]),
+        c[1] + rad * (ca * nr[1] + sa * br[1]),
+        c[2] + rad * (ca * nr[2] + sa * br[2]),
+      ]);
+    }
+  }
+  for (let r = 0; r < segCount; r++) {
+    const nextR = (r + 1) % n;
+    for (let i = 0; i < sides; i++) {
+      const j = (i + 1) % sides;
+      faces.push({ ring: [r * sides + i, r * sides + j, nextR * sides + j, nextR * sides + i], soft });
+    }
+  }
+  if (!closed && useCaps) {
+    faces.push({ ring: Array.from({ length: sides }, (_, i) => sides - 1 - i), soft: 0 });
+    faces.push({ ring: Array.from({ length: sides }, (_, i) => (n - 1) * sides + i), soft: 0 });
+  }
+  return { points: outPoints, faces };
+}
+
 /** The solid moved by `move` [x, y, z] after a turn of `turn` radians about the z axis through `about` (default the origin). A new solid. */
 function place(solid, opt = {}) {
   const { move = [0, 0, 0], turn = 0, about = [0, 0, 0] } = opt;
@@ -104,32 +230,456 @@ function place(solid, opt = {}) {
   };
 }
 
+function earcutRingIndices(ring, pts, normal) {
+  const u = unit(Math.abs(normal[2]) < 0.9 ? cross(normal, [0, 0, 1]) : cross(normal, [1, 0, 0]));
+  const v = cross(normal, u);
+  const flat = ring.map((idx) => [dot(pts[idx], u), dot(pts[idx], v)]);
+  const byCoord = new Map(flat.map((p, i) => [`${p[0]},${p[1]}`, ring[i]]));
+  return triangulate(flat).map((tri) => {
+    const idx = tri.map((p) => {
+      const hit = byCoord.get(`${p[0]},${p[1]}`);
+      if (hit !== undefined) return hit;
+      const k = flat.findIndex((q) => q[0] === p[0] && q[1] === p[1]);
+      return ring[k];
+    });
+    const fn = faceNormal([pts[idx[0]], pts[idx[1]], pts[idx[2]]]);
+    return dot(fn, normal) < 0 ? [idx[0], idx[2], idx[1]] : idx;
+  });
+}
+
+function area2(poly) {
+  let a = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i], q = poly[(i + 1) % poly.length];
+    a += p[0] * q[1] - q[0] * p[1];
+  }
+  return a * 0.5;
+}
+
+function pointInRing2(pt, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i], b = ring[j];
+    if ((a[1] > pt[1]) !== (b[1] > pt[1]) && pt[0] < a[0] + (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1])) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function isConvex2(poly) {
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], c = poly[(i + 2) % poly.length];
+    if ((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) < -1e-12) return false;
+  }
+  return true;
+}
+
 /**
- * A camera at `eye` looking at `target`, z up. `lens` (default 50) is the
- * focal length for a frame 36 wide, so 24 is wide and 100 is long. The
- * picture is laid on `frame`, [x, y, w, h] in design units: the target lands
- * on its middle. Returns `{ eye, project }`, where `project(p)` gives
- * [x, y, depth] and depth is the distance in front of the eye, under 0 behind it.
+ * Clips `solid` to the half-space `dot(p, n) <= d0` defined by `plane`, either
+ * `{ point, normal }` or `[nx, ny, nz, d]` (`dot(n, p) + d <= 0`), keeping the
+ * side behind `normal`. With `opt.cap: true` (default) the cut is sealed with
+ * outward-facing cap face(s) (`+unit(normal)`), welding vertices so the result
+ * stays watertight; `opt.cap: false` leaves an open shell.
+ */
+function clipSolid(solid, plane, opt = {}) {
+  if (!solid || !Array.isArray(solid.points) || !Array.isArray(solid.faces)) {
+    throw new TypeError('clipSolid: solid must be a solid with points and faces');
+  }
+  let n, d0;
+  if (Array.isArray(plane) && plane.length === 4 && plane.every(Number.isFinite)) {
+    const nLen = Math.hypot(plane[0], plane[1], plane[2]);
+    if (!(nLen > 0)) throw new RangeError('clipSolid: plane normal must not be [0, 0, 0]');
+    n = [plane[0] / nLen, plane[1] / nLen, plane[2] / nLen];
+    d0 = -plane[3] / nLen;
+  } else if (plane && typeof plane === 'object' && !Array.isArray(plane) && plane.point !== undefined && plane.normal !== undefined) {
+    point3('clipSolid', 'plane.point', plane.point);
+    point3('clipSolid', 'plane.normal', plane.normal);
+    const nLen = Math.hypot(...plane.normal);
+    if (!(nLen > 0)) throw new RangeError('clipSolid: plane.normal must not be [0, 0, 0]');
+    n = [plane.normal[0] / nLen, plane.normal[1] / nLen, plane.normal[2] / nLen];
+    d0 = dot(n, plane.point);
+  } else {
+    throw new TypeError('clipSolid: plane must be { point, normal } or [nx, ny, nz, d]');
+  }
+  const { cap = true } = opt;
+  if (typeof cap !== 'boolean') throw new TypeError('clipSolid: cap must be true or false');
+
+  const pts = solid.points;
+  if (pts.length === 0 || solid.faces.length === 0) return { points: [], faces: [] };
+
+  const EPS = 1e-9;
+  const sd = new Float64Array(pts.length);
+  const cls = new Int8Array(pts.length);
+  let hasIn = false, hasOut = false;
+  for (let i = 0; i < pts.length; i++) {
+    const v = dot(pts[i], n) - d0;
+    sd[i] = v;
+    if (v > EPS) { cls[i] = 1; hasOut = true; }
+    else if (v < -EPS) { cls[i] = -1; hasIn = true; }
+    else cls[i] = 0;
+  }
+  if (!hasOut) {
+    return { points: pts.map((p) => [...p]), faces: solid.faces.map((f) => ({ ring: [...f.ring], soft: f.soft })) };
+  }
+  if (!hasIn) return { points: [], faces: [] };
+
+  const outPoints = [], outFaces = [];
+  const origMap = new Map(), splitMap = new Map(), onPlane = new Set();
+
+  const keepVert = (origIdx) => {
+    let idx = origMap.get(origIdx);
+    if (idx === undefined) {
+      idx = outPoints.length;
+      outPoints.push([...pts[origIdx]]);
+      origMap.set(origIdx, idx);
+      if (cls[origIdx] === 0) onPlane.add(idx);
+    }
+    return idx;
+  };
+
+  const splitVert = (a, b) => {
+    const u = a < b ? a : b, v = a < b ? b : a;
+    const key = `${u},${v}`;
+    let idx = splitMap.get(key);
+    if (idx === undefined) {
+      const t = sd[u] / (sd[u] - sd[v]);
+      const pu = pts[u], pv = pts[v];
+      idx = outPoints.length;
+      outPoints.push([
+        pu[0] + (pv[0] - pu[0]) * t,
+        pu[1] + (pv[1] - pu[1]) * t,
+        pu[2] + (pv[2] - pu[2]) * t,
+      ]);
+      splitMap.set(key, idx);
+      onPlane.add(idx);
+    }
+    return idx;
+  };
+
+  const clipRing = (ring, soft) => {
+    const out = [];
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i], b = ring[(i + 1) % ring.length];
+      const ca = cls[a], cb = cls[b];
+      if (ca <= 0) out.push(keepVert(a));
+      if ((ca < 0 && cb > 0) || (ca > 0 && cb < 0)) out.push(splitVert(a, b));
+    }
+    const clean = [];
+    for (const v of out) if (clean.length === 0 || clean[clean.length - 1] !== v) clean.push(v);
+    if (clean.length > 1 && clean[0] === clean[clean.length - 1]) clean.pop();
+    if (clean.length >= 3) outFaces.push({ ring: clean, soft });
+  };
+
+  for (const face of solid.faces) {
+    const r = face.ring;
+    let inC = 0, outC = 0;
+    for (const idx of r) {
+      if (cls[idx] < 0) inC++;
+      else if (cls[idx] > 0) outC++;
+    }
+    if (inC === 0 && outC > 0) continue;
+    if (inC === 0 && outC === 0) {
+      const fn = faceNormal(r.map((idx) => pts[idx]));
+      if (dot(fn, n) > 0) outFaces.push({ ring: r.map(keepVert), soft: face.soft });
+      continue;
+    }
+    if (outC === 0) {
+      outFaces.push({ ring: r.map(keepVert), soft: face.soft });
+      continue;
+    }
+    let posRuns = 0, negRuns = 0;
+    for (let i = 0; i < r.length; i++) {
+      const a = cls[r[i]], b = cls[r[(i + 1) % r.length]];
+      if (a <= 0 && b > 0) posRuns++;
+      if (a >= 0 && b < 0) negRuns++;
+    }
+    if (r.length > 3 && (posRuns > 1 || negRuns > 1)) {
+      const fn = faceNormal(r.map((idx) => pts[idx]));
+      if (Math.hypot(...fn) === 0) continue;
+      for (const tri of earcutRingIndices(r, pts, unit(fn))) {
+        let tIn = 0, tOut = 0;
+        for (const idx of tri) { if (cls[idx] < 0) tIn++; else if (cls[idx] > 0) tOut++; }
+        if (tIn === 0) continue;
+        if (tOut === 0) outFaces.push({ ring: tri.map(keepVert), soft: face.soft });
+        else clipRing(tri, face.soft);
+      }
+    } else {
+      clipRing(r, face.soft);
+    }
+  }
+
+  if (cap && outFaces.length > 0) {
+    // Collect unmatched directed on-plane half-edges from kept faces; reversing them gives outward (+n) cap loops.
+    const edgeCount = new Map();
+    for (const face of outFaces) {
+      const r = face.ring;
+      for (let i = 0; i < r.length; i++) {
+        const u = r[i], v = r[(i + 1) % r.length];
+        if (u === v || !onPlane.has(u) || !onPlane.has(v)) continue;
+        const rev = `${v},${u}`, revC = edgeCount.get(rev) || 0;
+        if (revC > 0) {
+          if (revC === 1) edgeCount.delete(rev);
+          else edgeCount.set(rev, revC - 1);
+        } else {
+          const fwd = `${u},${v}`;
+          edgeCount.set(fwd, (edgeCount.get(fwd) || 0) + 1);
+        }
+      }
+    }
+
+    const [uAxis, vAxis] = across(n);
+    const p2Cache = new Map();
+    const p2 = (idx) => {
+      let q = p2Cache.get(idx);
+      if (!q) {
+        const pt = outPoints[idx];
+        q = [dot(pt, uAxis), dot(pt, vAxis)];
+        p2Cache.set(idx, q);
+      }
+      return q;
+    };
+
+    const nextOf = new Map();
+    for (const [key, count] of edgeCount) {
+      const sep = key.indexOf(',');
+      const u = Number(key.slice(0, sep)), v = Number(key.slice(sep + 1));
+      // Reverse u -> v to v -> u for outward +n cap orientation.
+      let list = nextOf.get(v);
+      if (!list) { list = []; nextOf.set(v, list); }
+      for (let c = 0; c < count; c++) list.push(u);
+    }
+
+    const loops = [];
+    for (const [start, outs] of nextOf) {
+      while (outs.length > 0) {
+        const first = outs.pop();
+        const loop = [start, first];
+        let prev = start, curr = first;
+        while (curr !== start) {
+          const cands = nextOf.get(curr);
+          if (!cands || cands.length === 0) break;
+          let pick = 0;
+          if (cands.length > 1) {
+            const pc = p2(curr), pp = p2(prev);
+            const dx0 = pc[0] - pp[0], dy0 = pc[1] - pp[1];
+            let bestAng = Infinity;
+            for (let i = 0; i < cands.length; i++) {
+              const pn = p2(cands[i]);
+              const dx1 = pn[0] - pc[0], dy1 = pn[1] - pc[1];
+              const ang = Math.atan2(dx0 * dy1 - dy0 * dx1, dx0 * dx1 + dy0 * dy1);
+              if (ang < bestAng) { bestAng = ang; pick = i; }
+            }
+          }
+          const nxt = cands.splice(pick, 1)[0];
+          if (nxt === start) { curr = start; break; }
+          loop.push(nxt);
+          prev = curr;
+          curr = nxt;
+        }
+        if (loop.length >= 3 && curr === start) loops.push(loop);
+      }
+    }
+
+    const outers = [], holes = [];
+    for (const loop of loops) {
+      const flat = loop.map(p2), a = area2(flat);
+      if (a > 1e-12) outers.push({ loop, flat, area: a, holes: [] });
+      else if (a < -1e-12) holes.push({ loop, flat, area: a });
+    }
+    for (const h of holes) {
+      let best = null;
+      for (const o of outers) {
+        if (pointInRing2(h.flat[0], o.flat) && (!best || o.area < best.area)) best = o;
+      }
+      if (best) best.holes.push(h);
+    }
+    for (const o of outers) {
+      if (o.holes.length === 0 && (o.loop.length !== 4 || isConvex2(o.flat))) {
+        outFaces.push({ ring: o.loop, soft: 0 });
+      } else {
+        const byCoord = new Map();
+        const addMap = (loop, flat) => {
+          for (let i = 0; i < loop.length; i++) byCoord.set(`${flat[i][0]},${flat[i][1]}`, loop[i]);
+        };
+        addMap(o.loop, o.flat);
+        for (const h of o.holes) addMap(h.loop, h.flat);
+        const tris = triangulate(o.flat, o.holes.map((h) => h.flat));
+        for (const t of tris) {
+          const idx = t.map((pt) => byCoord.get(`${pt[0]},${pt[1]}`));
+          if (idx.some((v) => v === undefined)) continue;
+          const a = t[0], b = t[1], c = t[2];
+          const cross2 = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+          outFaces.push({ ring: cross2 < 0 ? [idx[0], idx[2], idx[1]] : idx, soft: 0 });
+        }
+      }
+    }
+  }
+
+  return { points: outPoints, faces: outFaces };
+}
+
+const CAMERA_PRESETS = {
+  isometric: unit([1, -1, 1]),
+  dimetric: [Math.sqrt(6) / 4, -Math.sqrt(6) / 4, 0.5],
+};
+
+function parseCameraFit(fit) {
+  if (typeof fit === 'number') {
+    if (!(Number.isFinite(fit) && fit > 0)) throw new RangeError(`camera: fit radius must be a finite number over 0, got ${fit}`);
+    return { points: null, radius: fit, center: null };
+  }
+  const bad = 'camera: fit must be a solid, list of solids or points, { min, max } bounds, or positive radius';
+  let pts;
+  if (fit && typeof fit === 'object' && !Array.isArray(fit)) {
+    if (Array.isArray(fit.points)) {
+      pts = fit.points;
+    } else if (fit.min !== undefined && fit.max !== undefined) {
+      point3('camera', 'fit.min', fit.min);
+      point3('camera', 'fit.max', fit.max);
+      if (fit.min.some((v, k) => v > fit.max[k])) throw new RangeError('camera: fit bounds must have min <= max on every axis');
+      const [x0, y0, z0] = fit.min, [x1, y1, z1] = fit.max;
+      pts = [
+        [x0, y0, z0], [x1, y0, z0], [x0, y1, z0], [x1, y1, z0],
+        [x0, y0, z1], [x1, y0, z1], [x0, y1, z1], [x1, y1, z1],
+      ];
+    } else {
+      throw new TypeError(bad);
+    }
+  } else if (Array.isArray(fit)) {
+    if (fit.length === 0) throw new RangeError('camera: fit must not be empty');
+    if (Array.isArray(fit[0])) {
+      pts = fit;
+    } else if (fit[0] && typeof fit[0] === 'object' && Array.isArray(fit[0].points)) {
+      pts = [];
+      for (const s of fit) {
+        if (!s || typeof s !== 'object' || !Array.isArray(s.points)) throw new TypeError(bad);
+        for (const p of s.points) pts.push(p);
+      }
+    } else {
+      throw new TypeError(bad);
+    }
+  } else {
+    throw new TypeError(bad);
+  }
+  if (pts.length === 0) throw new RangeError('camera: fit must contain at least one point');
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const p of pts) {
+    point3('camera', 'a fit point', p);
+    for (let k = 0; k < 3; k++) {
+      if (p[k] < lo[k]) lo[k] = p[k];
+      if (p[k] > hi[k]) hi[k] = p[k];
+    }
+  }
+  const center = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5];
+  let radius = 0;
+  for (const p of pts) radius = Math.max(radius, Math.hypot(p[0] - center[0], p[1] - center[1], p[2] - center[2]));
+  return { points: pts, radius, center };
+}
+
+/**
+ * A camera at `eye` looking at `target`, z up. `lens` (default 50, or
+ * `Infinity` when `preset` is set) is the focal length for a frame 36 wide, or
+ * `Infinity` / `'ortho'` for an orthographic projection. `preset` may be
+ * `'isometric'` or `'dimetric'`; `fit` (solid, list of solids or points,
+ * `{ min, max }` bounds or radius) frames the subject inside `frame` with
+ * `margin` (default 0.1), and `scale` sets orthographic design units per world
+ * unit directly. Returns `{ eye, project, matrix }`.
  */
 function camera(opt = {}) {
-  const { eye, target, lens = 50, frame } = opt;
-  point3('camera', 'eye', eye);
-  point3('camera', 'target', target);
-  if (!(lens > 0 && Number.isFinite(lens))) throw new RangeError(`camera: lens must be a focal length over 0, got ${lens}`);
-  if (!(Array.isArray(frame) && frame.length === 4 && frame.every(Number.isFinite) && frame[2] > 0 && frame[3] > 0)) throw new RangeError('camera: frame must be [x, y, w, h] with a positive size');
-  const ahead = sub(target, eye);
-  if (Math.hypot(...ahead) === 0) throw new RangeError('camera: eye and target must be two different points');
+  const { eye, target, lens, frame, preset, fit, scale, margin = 0.1 } = opt;
+  if (preset !== undefined && preset !== 'isometric' && preset !== 'dimetric') {
+    throw new RangeError(`camera: preset must be 'isometric' or 'dimetric', got ${JSON.stringify(preset)}`);
+  }
+  const resolvedLens = lens === undefined ? (preset ? Infinity : 50) : lens;
+  const ortho = resolvedLens === Infinity || resolvedLens === 'ortho';
+  if (!ortho && !(typeof resolvedLens === 'number' && resolvedLens > 0 && Number.isFinite(resolvedLens))) {
+    throw new RangeError(`camera: lens must be a focal length over 0, Infinity or 'ortho', got ${resolvedLens}`);
+  }
+  if (scale !== undefined && !(typeof scale === 'number' && scale > 0 && Number.isFinite(scale))) {
+    throw new RangeError(`camera: scale must be a finite number over 0, got ${scale}`);
+  }
+  if (!(typeof margin === 'number' && Number.isFinite(margin) && margin >= 0 && margin < 0.5)) {
+    throw new RangeError(`camera: margin must be a finite number from 0 to under 0.5, got ${margin}`);
+  }
+  const fitInfo = fit !== undefined ? parseCameraFit(fit) : null;
+
+  let resolvedEye, resolvedTarget;
+  if (preset) {
+    resolvedTarget = target !== undefined ? point3('camera', 'target', target) : (fitInfo && fitInfo.center ? fitInfo.center : [0, 0, 0]);
+    if (eye !== undefined) {
+      resolvedEye = point3('camera', 'eye', eye);
+    } else {
+      let fitR = 0;
+      if (fitInfo) {
+        if (fitInfo.points) {
+          for (const p of fitInfo.points) fitR = Math.max(fitR, Math.hypot(p[0] - resolvedTarget[0], p[1] - resolvedTarget[1], p[2] - resolvedTarget[2]));
+        } else fitR = fitInfo.radius;
+      }
+      const dist = fitR > 0 ? Math.max(10, fitR * 3) : 10;
+      const dir = CAMERA_PRESETS[preset];
+      resolvedEye = [resolvedTarget[0] + dir[0] * dist, resolvedTarget[1] + dir[1] * dist, resolvedTarget[2] + dir[2] * dist];
+    }
+  } else {
+    resolvedEye = point3('camera', 'eye', eye);
+    resolvedTarget = target !== undefined ? point3('camera', 'target', target) : (fitInfo && fitInfo.center ? fitInfo.center : point3('camera', 'target', target));
+  }
+  if (!(Array.isArray(frame) && frame.length === 4 && frame.every(Number.isFinite) && frame[2] > 0 && frame[3] > 0)) {
+    throw new RangeError('camera: frame must be [x, y, w, h] with a positive size');
+  }
+  const ahead = sub(resolvedTarget, resolvedEye), dist = Math.hypot(...ahead);
+  if (dist === 0) throw new RangeError('camera: eye and target must be two different points');
   const fwd = unit(ahead), flat = cross(fwd, [0, 0, 1]);
   if (Math.hypot(...flat) < 1e-9) throw new RangeError('camera: the camera cannot look straight up or down; move the eye a little to one side');
-  const right = unit(flat), up = cross(right, fwd), focal = lens / 36 * frame[2], cx = frame[0] + frame[2] / 2, cy = frame[1] + frame[3] / 2;
+  const right = unit(flat), up = cross(right, fwd), cx = frame[0] + frame[2] / 2, cy = frame[1] + frame[3] / 2;
+
+  if (ortho) {
+    let resolvedScale;
+    if (scale !== undefined) {
+      resolvedScale = scale;
+    } else if (fitInfo) {
+      const availW = frame[2] * (1 - 2 * margin), availH = frame[3] * (1 - 2 * margin);
+      let halfW = 0, halfH = 0;
+      if (fitInfo.points) {
+        for (const p of fitInfo.points) {
+          const v = sub(p, resolvedTarget);
+          halfW = Math.max(halfW, Math.abs(dot(v, right)));
+          halfH = Math.max(halfH, Math.abs(dot(v, up)));
+        }
+      } else {
+        halfW = fitInfo.radius;
+        halfH = fitInfo.radius;
+      }
+      if (halfW > 0 && halfH > 0) resolvedScale = Math.min(availW / (2 * halfW), availH / (2 * halfH));
+      else if (halfW > 0) resolvedScale = availW / (2 * halfW);
+      else if (halfH > 0) resolvedScale = availH / (2 * halfH);
+      else throw new RangeError('camera: fit has zero extent in the view plane');
+    } else {
+      resolvedScale = (50 / 36 * frame[2]) / dist;
+    }
+    const project = (p) => {
+      const v = sub(p, resolvedEye);
+      return [cx + resolvedScale * dot(v, right), cy - resolvedScale * dot(v, up), dot(v, fwd)];
+    };
+    const matrix = [
+      [resolvedScale * right[0], resolvedScale * right[1], resolvedScale * right[2], cx - resolvedScale * dot(right, resolvedEye)],
+      [-resolvedScale * up[0], -resolvedScale * up[1], -resolvedScale * up[2], cy + resolvedScale * dot(up, resolvedEye)],
+      [0, 0, 0, 1],
+    ];
+    const cam = { eye: [...resolvedEye], project, matrix };
+    CAMERAS.set(cam, { eye: [...resolvedEye], fwd, right, up, focal: null, scale: resolvedScale, ortho: true, cx, cy, frame: [...frame] });
+    return cam;
+  }
+
+  const focal = resolvedLens / 36 * frame[2];
   const project = (p) => {
-    const v = sub(p, eye), depth = dot(v, fwd);
+    const v = sub(p, resolvedEye), depth = dot(v, fwd);
     return [cx + focal * dot(v, right) / depth, cy - focal * dot(v, up) / depth, depth];
   };
   // The same projection as a 3x4 matrix: [x * depth, y * depth, depth] = matrix * [p, 1].
-  const row = (axis, c, sign) => { const r = axis.map((v, i) => sign * focal * v + c * fwd[i]); return [...r, -dot(r, eye)]; };
-  const cam = { eye: [...eye], project, matrix: [row(right, cx, 1), row(up, cy, -1), [...fwd, -dot(fwd, eye)]] };
-  CAMERAS.set(cam, { eye: [...eye], fwd, right, up, focal, cx, cy, frame: [...frame] });
+  const row = (axis, c, sign) => { const r = axis.map((v, i) => sign * focal * v + c * fwd[i]); return [...r, -dot(r, resolvedEye)]; };
+  const cam = { eye: [...resolvedEye], project, matrix: [row(right, cx, 1), row(up, cy, -1), [...fwd, -dot(fwd, resolvedEye)]] };
+  CAMERAS.set(cam, { eye: [...resolvedEye], fwd, right, up, focal, scale: null, ortho: false, cx, cy, frame: [...frame] });
   return cam;
 }
 
@@ -243,6 +793,8 @@ function outlines(solids, cam, opt = {}) {
   if (!(crease >= 0 && crease <= 180)) throw new RangeError(`outlines: crease must be an angle from 0 to 180 degrees, got ${crease}`);
   if (!(step > 0 && Number.isFinite(step))) throw new RangeError(`outlines: step must be a spacing over 0, got ${step}`);
   const eye = cam.eye, bend = Math.cos(crease * Math.PI / 180);
+  const cd = CAMERAS.get(cam), ortho = Boolean(cd && cd.ortho);
+  const backRay = ortho ? [-cd.fwd[0], -cd.fwd[1], -cd.fwd[2]] : null;
 
   // Every face as triangles that can hide a point, and every edge with the faces on it.
   const tris = [], edges = [];
@@ -254,10 +806,10 @@ function outlines(solids, cam, opt = {}) {
       let normal = faceNormal(pts);
       if (Math.hypot(...normal) === 0) return;
       normal = unit(normal);
-      const info = { normal, front: dot(normal, sub(eye, pts[0])) > 0, soft: face.soft, id: `${s}:${f}` };
+      const info = { normal, front: ortho ? dot(normal, cd.fwd) < 0 : dot(normal, sub(eye, pts[0])) > 0, soft: face.soft, id: `${s}:${f}` };
       for (const t of faceTriangles(pts, normal)) {
         const q = t.map(cam.project);
-        if (q.some((p) => p[2] <= NEAR)) continue;
+        if (!ortho && q.some((p) => p[2] <= NEAR)) continue;
         tris.push({ a: t[0], ab: sub(t[1], t[0]), ac: sub(t[2], t[0]), face: info.id, x0: Math.min(q[0][0], q[1][0], q[2][0]), x1: Math.max(q[0][0], q[1][0], q[2][0]), y0: Math.min(q[0][1], q[1][1], q[2][1]), y1: Math.max(q[0][1], q[1][1], q[2][1]) });
       }
       face.ring.forEach((a, i) => {
@@ -278,17 +830,18 @@ function outlines(solids, cam, opt = {}) {
 
   // A point is hidden when a triangle of another face crosses the line from the eye to it.
   const seen = (p, x, y, own) => {
-    const ray = sub(p, eye);
+    const ray = ortho ? backRay : sub(p, eye);
+    const origin = ortho ? p : eye;
     for (const t of tris) {
       if (x < t.x0 || x > t.x1 || y < t.y0 || y > t.y1 || own.includes(t.face)) continue;
       const h = cross(ray, t.ac), det = dot(t.ab, h);
       if (Math.abs(det) < 1e-12) continue;
-      const s = sub(eye, t.a), u = dot(s, h) / det;
+      const s = sub(origin, t.a), u = dot(s, h) / det;
       if (u < 0 || u > 1) continue;
       const q = cross(s, t.ab), v = dot(ray, q) / det;
       if (v < 0 || u + v > 1) continue;
       const along = dot(t.ac, q) / det;
-      if (along > 1e-9 && along < 1 - 1e-6) return false;
+      if (ortho ? along > 1e-6 : (along > 1e-9 && along < 1 - 1e-6)) return false;
     }
     return true;
   };
@@ -296,7 +849,7 @@ function outlines(solids, cam, opt = {}) {
   const runs = { silhouette: [[], []], crease: [[], []], boundary: [[], []] }, depths = new Map();
   for (const e of edges) {
     const pa = cam.project(e.a), pb = cam.project(e.b);
-    if (pa[2] <= NEAR || pb[2] <= NEAR) continue;
+    if (!ortho && (pa[2] <= NEAR || pb[2] <= NEAR)) continue;
     const n = Math.max(1, Math.ceil(Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) / step));
     const at = (k) => { const t = k / n, p = [e.a[0] + (e.b[0] - e.a[0]) * t, e.a[1] + (e.b[1] - e.a[1]) * t, e.a[2] + (e.b[2] - e.a[2]) * t]; return { q: k === 0 ? pa : k === n ? pb : cam.project(p), p }; };
     // The middle of each piece decides whether the piece shows.
@@ -762,12 +1315,17 @@ function sdfSmooth(parts, opt = 0) {
 }
 
 function frustumBox(cd, u0, u1, v0, v1, t0, t1) {
-  const [au0, au1] = absRange(u0, u1), [av0, av1] = absRange(v0, v1);
-  const nMin = Math.sqrt(1 + au0 * au0 + av0 * av0);
-  const nMax = Math.sqrt(1 + au1 * au1 + av1 * av1);
-  const z0 = t0 / nMax, z1 = t1 / nMin;
-  const [xc0, xc1] = mulRange(u0, u1, z0, z1);
-  const [yc0, yc1] = mulRange(v0, v1, z0, z1);
+  let xc0, xc1, yc0, yc1, z0, z1;
+  if (cd.ortho) {
+    xc0 = u0; xc1 = u1; yc0 = v0; yc1 = v1; z0 = t0; z1 = t1;
+  } else {
+    const [au0, au1] = absRange(u0, u1), [av0, av1] = absRange(v0, v1);
+    const nMin = Math.sqrt(1 + au0 * au0 + av0 * av0);
+    const nMax = Math.sqrt(1 + au1 * au1 + av1 * av1);
+    z0 = t0 / nMax; z1 = t1 / nMin;
+    [xc0, xc1] = mulRange(u0, u1, z0, z1);
+    [yc0, yc1] = mulRange(v0, v1, z0, z1);
+  }
   const { eye, right, up, fwd } = cd;
   const axis = (k) => {
     const rx = right[k] >= 0 ? [right[k] * xc0, right[k] * xc1] : [right[k] * xc1, right[k] * xc0];
@@ -798,11 +1356,12 @@ function marchGrid(root, cd, xs, ys, opt) {
   const depth = new Float32Array(total);
   depth.fill(Infinity);
   const normal = new Float32Array(total * 3);
-  const { eye, fwd, right, up, focal, cx, cy } = cd;
+  const { eye, fwd, right, up, focal, scale, ortho, cx, cy } = cd;
   const [ex, ey, ez] = eye, [fx, fy, fz] = fwd, [rx, ry, rz] = right, [ux, uy, uz] = up;
+  const denom = ortho ? scale : focal;
   const uArr = new Float64Array(w), vArr = new Float64Array(h);
-  for (let i = 0; i < w; i++) uArr[i] = (xs[i] - cx) / focal;
-  for (let j = 0; j < h; j++) vArr[j] = -(ys[j] - cy) / focal;
+  for (let i = 0; i < w; i++) uArr[i] = (xs[i] - cx) / denom;
+  for (let j = 0; j < h; j++) vArr[j] = -(ys[j] - cy) / denom;
 
   const invL = 1 / lipschitz, boundEps = eps * lipschitz;
   let evals = 0, culledTiles = 0, activePixels = 0;
@@ -814,13 +1373,20 @@ function marchGrid(root, cd, xs, ys, opt) {
       const v = vArr[j], rowOff = j * w;
       for (let i = 0; i < w; i++) {
         const u = uArr[i];
-        const invN = 1 / Math.sqrt(1 + u * u + v * v);
-        const dx = (fx + u * rx + v * ux) * invN;
-        const dy = (fy + u * ry + v * uy) * invN;
-        const dz = (fz + u * rz + v * uz) * invN;
+        let ox, oy, oz, dx, dy, dz;
+        if (ortho) {
+          ox = ex + u * rx + v * ux; oy = ey + u * ry + v * uy; oz = ez + u * rz + v * uz;
+          dx = fx; dy = fy; dz = fz;
+        } else {
+          const invN = 1 / Math.sqrt(1 + u * u + v * v);
+          ox = ex; oy = ey; oz = ez;
+          dx = (fx + u * rx + v * ux) * invN;
+          dy = (fy + u * ry + v * uy) * invN;
+          dz = (fz + u * rz + v * uz) * invN;
+        }
         let t = near;
         for (let s = 0; s < maxSteps && t <= far; s++) {
-          const d = root(ex + dx * t, ey + dy * t, ez + dz * t) * invL;
+          const d = root(ox + dx * t, oy + dy * t, oz + dz * t) * invL;
           evals += rootSize;
           if (d <= eps) { hit[rowOff + i] = 1; depth[rowOff + i] = t; break; }
           t += d;
@@ -888,10 +1454,18 @@ function marchGrid(root, cd, xs, ys, opt) {
             for (let bj = 0, k = 0; bj < bh; bj++) {
               const v = vArr[sy0 + bj];
               for (let bi = 0; bi < bw; bi++, k++) {
-                const u = uArr[sx0 + bi], invN = 1 / Math.sqrt(1 + u * u + v * v);
-                rdx[k] = (fx + u * rx + v * ux) * invN;
-                rdy[k] = (fy + u * ry + v * uy) * invN;
-                rdz[k] = (fz + u * rz + v * uz) * invN;
+                const u = uArr[sx0 + bi];
+                if (ortho) {
+                  // For ortho, rdx/rdy/rdz hold per-pixel ray origins; direction is constant fwd.
+                  rdx[k] = ex + u * rx + v * ux;
+                  rdy[k] = ey + u * ry + v * uy;
+                  rdz[k] = ez + u * rz + v * uz;
+                } else {
+                  const invN = 1 / Math.sqrt(1 + u * u + v * v);
+                  rdx[k] = (fx + u * rx + v * ux) * invN;
+                  rdy[k] = (fy + u * ry + v * uy) * invN;
+                  rdz[k] = (fz + u * rz + v * uz) * invN;
+                }
                 tCur[k] = sRange[0];
                 sCur[k] = 0;
               }
@@ -924,9 +1498,10 @@ function marchGrid(root, cd, xs, ys, opt) {
                   if (t > tb) continue;
                   if (t < ta) t = ta;
                   let steps = sCur[k];
-                  const dx = rdx[k], dy = rdy[k], dz = rdz[k];
+                  const ox = ortho ? rdx[k] : ex, oy = ortho ? rdy[k] : ey, oz = ortho ? rdz[k] : ez;
+                  const dx = ortho ? fx : rdx[k], dy = ortho ? fy : rdy[k], dz = ortho ? fz : rdz[k];
                   while (steps < maxSteps && t <= tb) {
-                    const d = fSlab(ex + dx * t, ey + dy * t, ez + dz * t) * invL;
+                    const d = fSlab(ox + dx * t, oy + dy * t, oz + dz * t) * invL;
                     evals += slabSize;
                     steps++;
                     if (d <= eps) { hit[idx] = 1; depth[idx] = t; alive--; break; }
@@ -949,11 +1524,18 @@ function marchGrid(root, cd, xs, ys, opt) {
     for (let i = 0; i < w; i++) {
       const idx = rowOff + i;
       if (!hit[idx]) continue;
-      const u = uArr[i], invN = 1 / Math.sqrt(1 + u * u + v * v);
-      const t = depth[idx];
-      const px = ex + (fx + u * rx + v * ux) * invN * t;
-      const py = ey + (fy + u * ry + v * uy) * invN * t;
-      const pz = ez + (fz + u * rz + v * uz) * invN * t;
+      const u = uArr[i], t = depth[idx];
+      let px, py, pz;
+      if (ortho) {
+        px = ex + u * rx + v * ux + fx * t;
+        py = ey + u * ry + v * uy + fy * t;
+        pz = ez + u * rz + v * uz + fz * t;
+      } else {
+        const invN = 1 / Math.sqrt(1 + u * u + v * v);
+        px = ex + (fx + u * rx + v * ux) * invN * t;
+        py = ey + (fy + u * ry + v * uy) * invN * t;
+        pz = ez + (fz + u * rz + v * uz) * invN * t;
+      }
       const n = sdfNormal(root, px, py, pz, nh);
       normal[idx * 3] = n[0]; normal[idx * 3 + 1] = n[1]; normal[idx * 3 + 2] = n[2];
     }
@@ -1038,36 +1620,49 @@ function sdfOutlines(field, cam, opt = {}) {
   for (let j = 0; j < h; j++) ys[j] = fy0 + j / rows * fh;
   const grid = marchGrid(root, cd, xs, ys, { near, far, eps, maxSteps, lipschitz, prune: true, tile: 32 });
   const { hit, depth, normal } = grid;
-  const { eye, fwd, right, up, focal, cx, cy } = cd;
+  const { eye, fwd, right, up, focal, scale, ortho, cx, cy } = cd;
   const [ex, ey, ez] = eye;
   const invL = 1 / lipschitz, nh = Math.max(1e-4, eps * 0.5);
+  const orthoView = ortho ? [-fwd[0], -fwd[1], -fwd[2]] : null;
 
-  const rayDir = (x, y) => {
+  const rayAt = (x, y) => {
+    if (ortho) {
+      const u = (x - cx) / scale, v = -(y - cy) / scale;
+      return {
+        o: [ex + u * right[0] + v * up[0], ey + u * right[1] + v * up[1], ez + u * right[2] + v * up[2]],
+        d: fwd,
+      };
+    }
     const u = (x - cx) / focal, v = -(y - cy) / focal, invN = 1 / Math.sqrt(1 + u * u + v * v);
-    return [
-      (fwd[0] + u * right[0] + v * up[0]) * invN,
-      (fwd[1] + u * right[1] + v * up[1]) * invN,
-      (fwd[2] + u * right[2] + v * up[2]) * invN,
-    ];
+    return {
+      o: eye,
+      d: [
+        (fwd[0] + u * right[0] + v * up[0]) * invN,
+        (fwd[1] + u * right[1] + v * up[1]) * invN,
+        (fwd[2] + u * right[2] + v * up[2]) * invN,
+      ],
+    };
   };
+  const footAt = (t) => (ortho ? step / scale : t * step / focal);
+  const viewAt = (p) => (ortho ? orthoView : unit(sub(eye, p)));
   const posAt = (idx) => {
-    const i = idx % w, j = (idx - i) / w, d = rayDir(xs[i], ys[j]), t = depth[idx];
-    return [ex + d[0] * t, ey + d[1] * t, ez + d[2] * t];
+    const i = idx % w, j = (idx - i) / w, { o, d } = rayAt(xs[i], ys[j]), t = depth[idx];
+    return [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
   };
   const isAirGap = (qa, qb) => {
     if (!hit[qa] || !hit[qb]) return hit[qa] !== hit[qb];
     const ta = depth[qa], tb = depth[qb], diff = Math.abs(tb - ta);
-    const foot = Math.min(ta, tb) * step / focal;
+    const foot = footAt(Math.min(ta, tb));
     if (diff <= 3 * foot + 4 * eps) return false;
     const pa = posAt(qa), pb = posAt(qb);
     const dMid = root((pa[0] + pb[0]) * 0.5, (pa[1] + pb[1]) * 0.5, (pa[2] + pb[2]) * 0.5) * invL;
     return dMid > Math.max(1.5 * foot, 0.15 * diff);
   };
   const marchCap = (x, y, tMin, tMax) => {
-    const d = rayDir(x, y);
+    const { o, d } = rayAt(x, y);
     let t = Math.max(near, tMin);
     for (let s = 0; s < maxSteps && t <= tMax; s++) {
-      const dist = root(ex + d[0] * t, ey + d[1] * t, ez + d[2] * t) * invL;
+      const dist = root(o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t) * invL;
       if (dist <= eps) return t;
       t += dist;
     }
@@ -1083,7 +1678,7 @@ function sdfOutlines(field, cam, opt = {}) {
     const i0 = inQ % w, j0 = (inQ - i0) / w, i1 = outQ % w, j1 = (outQ - i1) / w;
     let ax = xs[i0], ay = ys[j0], bx = xs[i1], by = ys[j1];
     let tHit = depth[inQ];
-    const foot = tHit * step / focal;
+    const foot = footAt(tHit);
     const tCap = hit[outQ] ? (tHit + depth[outQ]) * 0.5 : Math.min(far, tHit + Math.max(8 * foot, 0.5));
     const tStart = Math.max(near, tHit - Math.max(6 * foot, 0.25));
     for (let it = 0; it < 6; it++) {
@@ -1159,7 +1754,7 @@ function sdfOutlines(field, cam, opt = {}) {
     kr.fill(NaN);
     const radialK = (p, delta) => {
       const n = sdfNormal(root, p[0], p[1], p[2], nh);
-      const v = unit(sub(eye, p));
+      const v = viewAt(p);
       const nv = dot(n, v);
       const wp = [v[0] - nv * n[0], v[1] - nv * n[1], v[2] - nv * n[2]];
       const wl = Math.hypot(wp[0], wp[1], wp[2]);
@@ -1171,7 +1766,7 @@ function sdfOutlines(field, cam, opt = {}) {
     };
     for (let q = 0; q < w * h; q++) {
       if (!hit[q]) continue;
-      const p = posAt(q), delta = Math.max(2 * eps, 0.5 * depth[q] * step / focal);
+      const p = posAt(q), delta = Math.max(2 * eps, 0.5 * footAt(depth[q]));
       const r = radialK(p, delta);
       kr[q] = r.k; nvArr[q] = r.nv;
     }
@@ -1183,11 +1778,11 @@ function sdfOutlines(field, cam, opt = {}) {
     };
     const pushSc = (a, b) => {
       const mx = (a.pt[0] + b.pt[0]) * 0.5, my = (a.pt[1] + b.pt[1]) * 0.5;
-      const md = (a.depth + b.depth) * 0.5, foot = md * step / focal;
+      const md = (a.depth + b.depth) * 0.5, foot = footAt(md);
       const tm = marchCap(mx, my, Math.max(near, md - 3 * foot), Math.min(far, md + 3 * foot));
       if (!(tm < Infinity)) return;
-      const dir = rayDir(mx, my), mp = [ex + dir[0] * tm, ey + dir[1] * tm, ez + dir[2] * tm];
-      const delta = Math.max(2 * eps, 0.5 * tm * step / focal);
+      const { o, d } = rayAt(mx, my), mp = [o[0] + d[0] * tm, o[1] + d[1] * tm, o[2] + d[2] * tm];
+      const delta = Math.max(2 * eps, 0.5 * footAt(tm));
       const r0 = radialK(mp, delta);
       if (!r0.wHat || !(r0.nv > 0.08 && r0.nv < 0.96)) return;
       const dStep = Math.max(delta, 4 * eps);
@@ -1260,10 +1855,10 @@ function sdfOutlines(field, cam, opt = {}) {
     for (let q = 0; q < w * h; q++) {
       if (!hit[q]) continue;
       const n = [normal[q * 3], normal[q * 3 + 1], normal[q * 3 + 2]];
-      const p = posAt(q), v = unit(sub(eye, p));
+      const p = posAt(q), v = viewAt(p);
       if (dot(n, v) <= 0.06) continue;
       const [e1, e2] = across(n);
-      const delta = Math.max(2 * eps, 0.5 * depth[q] * step / focal);
+      const delta = Math.max(2 * eps, 0.5 * footAt(depth[q]));
       const n1p = sdfNormal(root, p[0] + delta * e1[0], p[1] + delta * e1[1], p[2] + delta * e1[2], nh);
       const n1m = sdfNormal(root, p[0] - delta * e1[0], p[1] - delta * e1[1], p[2] - delta * e1[2], nh);
       const n2p = sdfNormal(root, p[0] + delta * e2[0], p[1] + delta * e2[1], p[2] + delta * e2[2], nh);
@@ -1339,6 +1934,6 @@ function sdfOutlines(field, cam, opt = {}) {
 }
 
 module.exports = {
-  box, prism, cylinder, loft, place, camera, outlines, ellipsoid, hullOutline, bvh,
+  box, prism, cylinder, loft, tube, place, clipSolid, camera, outlines, ellipsoid, hullOutline, bvh,
   sdfSphere, sdfBox, sdfCapsule, sdfTorus, sdfPlace, sdfSmooth, marchSdf, sdfOutlines,
 };
