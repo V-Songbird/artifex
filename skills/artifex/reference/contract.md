@@ -140,8 +140,8 @@ piece gets the sample itself.
 **A build stage can declare the params it reads**, as a third item:
 `['push', fn, ['spread']]`. `[]` says it reads none, and a stage without the
 item can read any. A stage that declares gets `state.params` as a frozen copy
-that holds only its names, in every solve: reading another declared param
-throws, naming the stage and the param, and the error comes back in
+in every solve, with its names as plain values: reading any other declared
+param throws, naming the stage and the param, and the error comes back in
 `stages.error`. Beyond those params it must depend only on the state and the
 seed. `validate` refuses a name the piece does not declare or lists twice.
 
