@@ -242,7 +242,10 @@ it. The finished contour and marks are still the piece's own.
   over the face; as the head turns it crosses the far cheek and becomes
   `'outside'`, and from there it is the contour of the profile. A larger `out`
   at the tip moves that crossing to a smaller turn. A flat mark, with `out` 0,
-  is cut at the outline and never goes past it.
+  is cut at the outline and never goes past it. Start and end the nose on the
+  skin, with `out` 0 at the bridge and at the base: its `'outside'` run then
+  begins and ends on the outline in every view. An end that stands off the
+  skin leaves the line in the air near profile.
 - **The cheek and the turn of the face cut the far side.** A lip curve, a brow
   or a lid crease run through `trace` ends at the point where the head hides
   it, so a mouth in three-quarter keeps its near corner and loses the far one
@@ -255,11 +258,17 @@ it. The finished contour and marks are still the piece's own.
 - **Traced curves hide nothing.** A curve says where a nose is, not that the
   nose covers the eye behind it. Paint the nose as its own mass after the far
   eye and the cheek: the ridge, the underside, and back up the wing on the
-  side that shows, with the wing's points well inside the face so that the
-  fill covers the face's outline behind it. Then stroke only the ridge's
-  `'outside'` runs as the contour and leave its front to the shading of
-  [the nose](#nose). An ear works the same way: behind the head while its side
-  faces away, over it once that side turns to the viewer.
+  side that shows. Near profile the whole ridge stands past the face, so the
+  wing's points are what joins the fill to it: keep them on the skin, around
+  the head towards the viewer, well inside the outline, so that the fill also
+  covers the face's outline behind the nose. Build the fill from the points of
+  the ridge's runs, which bend between two addresses. Straight sides from
+  address to address leave a strip of background between the fill and its
+  line. Then stroke only the `'outside'` runs as the contour and leave the
+  ridge's front to the shading of [the nose](#nose). Paint the near eye last:
+  the wing can pass under its inner corner. Past profile the order turns round:
+  paint the nose before the face. An ear is behind the head while its side
+  faces away, and over it once that side turns to the viewer.
 - **The eyeball is a ball in a recess, and the lids are its rim.** From the
   front the opening is the rim's own almond. As the head turns, the ball's
   edge cuts the far corner off, the almond shortens, and in profile what is
@@ -283,9 +292,18 @@ it. The finished contour and marks are still the piece's own.
     thickness along `rim`. When the gap grows, bring the points closer together
     to keep the same eye from the front.
   - The rim's points set the almond. The higher point of the upper lid can sit
-    nearer the nose and the lower one's lowest point further out. Closing the
-    eye lowers the upper points towards the lower ones, and the line bends
-    over the ball by itself.
+    nearer the nose and the lower one's lowest point further out.
+  - To close the eye, keep the two corner points and move the points of both
+    lids towards the straight line between the corners: each keeps its azimuth
+    and covers the same share of the way to the line's elevation there. Stop
+    short of the line, at 0.8 of the way for the rim below. For the shut eye,
+    keep the rim there, fill `rings` with the lid line's colour, and leave out
+    the white, the iris and the strokes along `rim`. That thin shape is the
+    closed lid: one line that bends over the ball and is cut as the open eye
+    was. A far eye that the head already half hides can lose it sooner. Two
+    paths fail. `recess` refuses a flat rim, which encloses no area. Upper
+    points lowered onto the lower lid make a crescent, which it also refuses,
+    from about three quarters of the way with this rim.
 - **The iris turns with the ball.** `frame` gives the ball's centre and
   forward direction. The iris is a circle around the gaze: pass `project` a
   short segment along the gaze from the middle of that circle, and the
@@ -294,8 +312,9 @@ it. The finished contour and marks are still the piece's own.
   the lids where they are.
 - **Yaw picks the far side.** A positive yaw turns the face towards the
   picture's right, so the right cheek is the far outline; a negative one
-  mirrors it. The far eye goes first, then the far corner of the mouth, then
-  the far nostril.
+  mirrors it. The far eye starts to narrow first, but on the head below the far
+  corner of the mouth is hidden before that eye disappears. The order depends
+  on the depth of the eye and the width of the mouth.
 - **Pitch bends every level line.** Looking up, the lines of the eyes and the
   mouth arch upwards in the middle, the underside of the chin, the nose and
   the upper lids shows, the forehead shortens and the ears drop. Looking down,
@@ -327,12 +346,15 @@ const head = {
   turn: { yaw: 1, pitch: 0.1, roll: 0.05 },
 };
 const face = volumeOutline(head);
-// Standing off the skin: the bridge of the nose, and the seam of the lips.
-const nose = trace(head, [[0, -0.05, 0.03], [0, 0.3, 0.17], [0, 0.6, 0.45], [0, 0.78, 0.05]]);
+const near = head.turn.yaw < 0 ? 1 : -1;         // the side turned towards the viewer
+// The ridge of the nose stands off the skin and starts and ends on it; its wing lies on the near cheek.
+const nose = trace(head, [[0, -0.05, 0], [0, 0.3, 0.17], [0, 0.6, 0.45], [0, 0.78, 0]]);
+const wing = trace(head, [[near * 0.35, 0.78], [near * 0.4, 0.4], [near * 0.35, -0.05]]).points.map((p) => p.at);
+// The seam of the lips stands off it too, most at its middle.
 const seam = trace(head, [-0.6, -0.3, 0, 0.3, 0.6].map((a) => [a, 1.15, 0.035 * (1 - (a / 0.6) ** 2)]));
 // One lid rim, mirrored for the other side. A point's azimuth is positive towards the picture's right.
 const LIDS = [[-0.9, -0.1], [-0.5, 0.25], [0, 0.4], [0.5, 0.3], [0.9, 0], [0.4, -0.25], [-0.3, -0.3]];
-const eyes = [1, -1].map((side) => recess(head, {
+const eyes = [-near, near].map((side) => recess(head, {   // the far eye, then the near one
   centre: [side * 0.5, 0, -0.42], radius: 0.32, lip: 0.04, facing: [side * 0.2, 0, -1],
   rim: LIDS.map(([a, e]) => [side * a, e]),
 }));
@@ -343,14 +365,14 @@ const iris = project([{ start: along(0.32 * Math.cos(0.5)), end: along(0.5), rad
 
 const size = (rings) => rings.flat().reduce((m, [x]) => [Math.min(m[0], x), Math.max(m[1], x)], [Infinity, -Infinity]).reduce((a, b) => b - a);
 if (!nose.runs.some((run) => run.state === 'outside')) throw new Error('the nose does not break the outline');
+if (!wing.every((p) => pointInPoly(p, face))) throw new Error('the nose fill does not reach into the face');
 if (seam.points[4].state !== 'hidden') throw new Error('the far corner of the mouth shows');
 if (!(size(eyes[0].rings) < 0.8 * size(eyes[1].rings))) throw new Error('the far eye is not narrower');
 if (!eyes[0].rings.flat().every((p) => pointInPoly(p, face))) throw new Error('the far eye stands past the outline: set its ball deeper');
 
-// In draw, in head units: the face, the eyes, the marks on the face, and the nose last.
+// In draw, in head units: the face, the far eye, the marks on the face, the nose, and the near eye last.
 const path = (points) => points.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
-g.beginPath(); path(face); g.fill();
-for (const eye of eyes) {
+const drawEye = (eye) => {
   g.save();
   g.beginPath();
   for (const ring of eye.rings) { path(ring); g.closePath(); }
@@ -362,10 +384,14 @@ for (const eye of eyes) {
   }
   g.restore();
   for (const lid of eye.rim) { g.beginPath(); path(lid); g.stroke(); }
-}
+};
+g.beginPath(); path(face); g.fill();
+drawEye(eyes[0]);
 for (const run of seam.runs) if (run.state !== 'hidden') { g.beginPath(); path(run.points); g.stroke(); }
-g.beginPath(); path(nose.points.map((p) => p.at)); g.fill();
+// The fill follows the same run points as the line, and the wing carries it into the face.
+g.beginPath(); path([...nose.runs.flatMap((run) => run.points), ...wing]); g.fill();
 for (const run of nose.runs) if (run.state === 'outside') { g.beginPath(); path(run.points); g.stroke(); }
+drawEye(eyes[1]);
 ```
 
 To judge a turn, draw the same head at every 15 degrees of yaw, level, looking

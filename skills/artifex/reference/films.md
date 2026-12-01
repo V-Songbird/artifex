@@ -3708,7 +3708,9 @@ const { volumeOutline, trace } = require('artifex/core/armature.js');
 const RAD = Math.PI / 180;
 const CHEST = { sections: [{ y: -0.45, half: [0.6, 0.3], power: 2.4 }, { y: 0.1, half: [0.67, 0.4], power: 2.4, shift: [0, -0.03] }, { y: 0.5, half: [0.54, 0.33] }], round: [0.2, 0.2] };
 const PELVIS = { sections: [{ y: -0.3, half: [0.5, 0.3] }, { y: 0.25, half: [0.6, 0.36], power: 2.4, shift: [0, 0.03] }], round: [0.2, 0.4] };
-// The chest of a pose-table row against its pelvis, its angles in degrees.
+// Two turns in the world, each set on its own, and both `at` set by hand. The chest takes
+// its turn from these angles, in degrees, and nothing from the pelvis. A posed figure instead
+// combines the pelvis's turn with the row's, and places the chest with `trunkPoint`.
 const row = { lean: 12, roll: 5, twist: -35 };
 const chest = { ...CHEST, at: [0, 1.9, 0], turn: { pitch: -row.lean * RAD, roll: row.roll * RAD, yaw: -row.twist * RAD } };
 const pelvis = { ...PELVIS, at: [0, 3.4, 0.05], turn: { yaw: -0.2 } };
