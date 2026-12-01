@@ -898,6 +898,41 @@ const MUTATIONS = [
     expect: 'the dispersion is nothing on the axis and grows to the corners, red out and blue in',
   },
   {
+    why: 'the dispersion moves red twice as far and leaves blue where it was',
+    file: 'core/finish.js',
+    from: '[[0, 1 - k], [2, 1 + k]]',
+    to: '[[0, 1 - 2 * k], [2, 1]]',
+    expect: 'the dispersion is nothing on the axis and grows to the corners, red out and blue in',
+  },
+  {
+    why: 'a white balance at 6500 K still takes the floating-point pass, which rounds the curves and tints differently',
+    file: 'core/finish.js',
+    from: ' && d.kelvin.tempK !== 6500;',
+    to: ';',
+    expect: 'a grade without the new parts gives the bytes it gave before them',
+  },
+  {
+    why: 'the grade drops its white balance\'s mix, so a partial one is drawn at full strength',
+    file: 'core/finish.js',
+    from: 'kelvinLinear(d.kelvin.tempK, d.kelvin.mix) : null',
+    to: 'kelvinLinear(d.kelvin.tempK) : null',
+    expect: 'a white balance\'s mix is its share of the way in linear light',
+  },
+  {
+    why: 'a grade that balances or moves saturation loses its curves',
+    file: 'core/finish.js',
+    from: 'const r = through(rawCurves[0], c[0]), gr = through(rawCurves[1], c[1]), b = through(rawCurves[2], c[2]);',
+    to: 'const [r, gr, b] = c;',
+    expect: 'a grade with every part balances, moves saturation, curves and then tints',
+  },
+  {
+    why: 'a grade that balances or moves saturation loses its tints',
+    file: 'core/finish.js',
+    from: '{ rawCurves, rawOffsets: [or, og, ob], light, vibrance }, blue, amount) {\n',
+    to: '{ rawCurves, light, vibrance }, blue, amount) {\n  const or = new Float64Array(256), og = or, ob = or;\n',
+    expect: 'a grade with every part balances, moves saturation, curves and then tints',
+  },
+  {
     why: 'the vibrance moves saturated colours most, as a plain saturation does',
     file: 'core/finish.js',
     from: '1 + vibrance * (1 - s)',
@@ -1169,9 +1204,23 @@ const MUTATIONS = [
   {
     why: 'sharpen counts a transparent neighbour in full, so the colour it stores shows beside a cut-out',
     file: 'core/image.js',
-    from: 'const a = n === 4 ? src[o + 3] / 255 : 1;',
-    to: 'const a = 1;',
+    from: 'sum += beside(o, q, centre);',
+    to: 'sum += src[o + q];',
     expect: 'sharpen keeps alpha and never reads the colour of a transparent pixel',
+  },
+  {
+    why: 'sharpen takes every visible neighbour into its range in full, so one nearly invisible pixel sets how far a visible one moves',
+    file: 'core/image.js',
+    from: 'const v = beside(r + c, q, centre);',
+    to: 'const v = n === 4 && src[r + c + 3] === 0 ? centre : src[r + c + q];',
+    expect: 'sharpen takes its range by alpha, so a nearly invisible neighbour changes almost nothing',
+  },
+  {
+    why: 'sharpen adapts near black alone, so it sharpens in full near white',
+    file: 'core/image.js',
+    from: 'Math.sqrt(Math.min(lo, 255 - hi) / hi)',
+    to: 'Math.sqrt(lo / hi)',
+    expect: 'sharpen steepens a soft edge and never passes its 3 x 3 minimum or maximum',
   },
 
   // --- maps ------------------------------------------------------------------

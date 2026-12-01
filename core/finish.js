@@ -188,11 +188,11 @@ function check(v) {
   return null;
 }
 
-/** Whether the grade `d` balances or moves saturation, rather than declaring it at nothing. */
-const balances = (d) => !!d.vibrance || !!(d.kelvin && d.kelvin.mix !== 0);
+/** Whether the grade `d` has a white balance that changes colours: mix 0 and 6500 K, kelvinLinear's neutral, do not. */
+const balances = (d) => !!d.kelvin && d.kelvin.mix !== 0 && d.kelvin.tempK !== 6500;
 
 /** Whether the grade `d`, which may be missing, reads the frame's pixels. */
-const prints = (d) => !!d && ([...CHANNELS, ...TONES].some((k) => k in d) || balances(d));
+const prints = (d) => !!d && ([...CHANNELS, ...TONES].some((k) => k in d) || balances(d) || !!d.vibrance);
 
 /** Why `v`, declared at `name`, is not an object of `known` keys, or null. */
 function shape(v, known, name) {
@@ -353,7 +353,7 @@ function print(g, d, s, w, h, part = 'grade', map = (px, pw, ph) => {
  * amount x L^2 at luminance L in [0, 1], and each moves a pixel by its tint's
  * difference from its own luminance, so the tint changes the hue and not the
  * lightness. Every value is in levels of 255. `light` is the white balance of
- * linear light, or null, and `vibrance` its amount, 0 when undeclared.
+ * linear light, or null when it is off, and `vibrance` its amount, 0 when undeclared.
  */
 function tables(d) {
   const tint = (k, weigh) => {
@@ -372,7 +372,7 @@ function tables(d) {
     offsets: rawOffsets.map((o) => Int16Array.from(o, Math.round)),
     rawCurves,
     rawOffsets,
-    light: d.kelvin && d.kelvin.mix !== 0 ? kelvinLinear(d.kelvin.tempK, d.kelvin.mix) : null,
+    light: balances(d) ? kelvinLinear(d.kelvin.tempK, d.kelvin.mix) : null,
     vibrance: d.vibrance || 0,
   };
 }

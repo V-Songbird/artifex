@@ -193,6 +193,8 @@ test('sharpen steepens a soft edge and never passes its 3 x 3 minimum or maximum
   assert.ok(half[1] > soft[1] && half[1] < 100, `the default amount, one half, sharpens less: ${half}`);
   const dark = middle(columns([10, 20, 45, 70, 80]), 1);
   assert.ok(20 - dark[1] < 100 - soft[1] && dark[1] < 20, `the same step near black changes less: ${dark}`);
+  const light = middle(columns([175, 185, 210, 235, 245]), 1);
+  assert.ok(185 - light[1] < 100 - soft[1] && light[1] < 185, `the same step near white changes less: ${light}`);
   assert.deepEqual(middle(columns([100, 100, 100, 160, 160, 160]), 1), [100, 100, 100, 160, 160, 160], 'a hard step has no halo to take');
   for (const n of [1, 3, 4]) {
     // Busy bytes whose alpha, with four channels, runs from 0 up.
@@ -230,6 +232,19 @@ test('sharpen keeps alpha and never reads the colour of a transparent pixel', ()
   const beside = (alphaOf) => sharpen(solvedOf(3, 3, 4, [60, 110, 200, 110, 110, 125, 60, 110, 200]
     .flatMap((v, p) => [v, v, v, p === 5 ? alphaOf : 255])), 1).data[16];
   assert.ok(beside(255) < beside(128) && beside(128) < 110 && beside(255) > 60, `the neighbour counts by its alpha: ${beside(255)} opaque, ${beside(128)} at half`);
+});
+
+test('sharpen takes its range by alpha, so a nearly invisible neighbour changes almost nothing', () => {
+  const middle = (levels, faint, alpha) => sharpen(solvedOf(3, 3, 4, levels
+    .flatMap((v, p) => [v, v, v, faint.includes(p) ? alpha : 255])), 1).data[16];
+  // The hold: the faint column is the darkest, and would let the middle go as low as itself.
+  const held = (alpha) => middle([100, 110, 125, 100, 110, 125, 100, 110, 125], [0, 3, 6], alpha);
+  // The weight: a faint corner of black or white would turn the middle's sharpening off.
+  const weighed = (hidden, alpha) => middle([60, 110, 200, 110, 110, 125, 60, 110, hidden], [8], alpha);
+  assert.ok(weighed(0, 0) <= 107, `the middle has something to sharpen: ${weighed(0, 0)}`);
+  for (const [what, of] of [['darkest', held], ['black', (a) => weighed(0, a)], ['white', (a) => weighed(255, a)]]) {
+    assert.ok(Math.abs(of(1) - of(0)) <= 1, `a ${what} neighbour: ${of(1)} at alpha 1, ${of(0)} at alpha 0`);
+  }
 });
 
 /** Ink a line of cells joined by their sides, one cell thick, on the part of it that lies on the map. */

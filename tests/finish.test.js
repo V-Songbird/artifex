@@ -12,7 +12,7 @@ const assert = require('node:assert');
 const { validate, solve } = require('../core/piece.js');
 const { drawFrame, renderVector } = require('../core/render.js');
 const { check: finishCheck, gate, glow, halo, curve, dither, dof, shutterSpec, shutterValue, FLICKER } = require('../core/finish.js');
-const { rgb, toLinear } = require('../core/colour.js');
+const { rgb, toLinear, toSRGB, kelvinLinear } = require('../core/colour.js');
 const { digest } = require('../core/image.js');
 
 // Each block of a w x h grid over n samples: its first and one past its last.
@@ -352,8 +352,8 @@ const DARK = [20, 20, 30];
 const glowsOf = (fills) => fills.filter((x) => x.image);
 
 test('a finish without bloom reads no pixels', () => {
-  const off = { dispersion: 0, grade: { ...FULL.grade, vibrance: 0, kelvin: { tempK: 3000, mix: 0 } } };
-  for (const finish of [FULL, { ...FULL, bloom: 0, halation: 0 }, { ...FULL, ...off }]) {
+  const off = [{ tempK: 3000, mix: 0 }, { tempK: 6500 }].map((kelvin) => ({ ...FULL, dispersion: 0, grade: { ...FULL.grade, vibrance: 0, kelvin } }));
+  for (const finish of [FULL, { ...FULL, bloom: 0, halation: 0 }, ...off]) {
     const p = piece(finish);
     const g = new Surface(W, H);
     g.canvas.bytes = pixels(W, H, () => [255, 255, 255]);
@@ -566,7 +566,55 @@ test('the white balance keeps each pixel\'s lightness and leaves 6500 K as it wa
     const [r, g, b] = pairs.find(([a]) => a.every((c) => c === 110))[1];
     assert.ok(tempK < 6500 ? r > g && g > b : b > g && g > r, `${tempK} K turns a mid grey to ${[r, g, b]}`);
   }
-  assert.equal(changed(chartAt({ kelvin: { tempK: 6500 } })), 0, 'colours 6500 K changed');
+  // 6500 K alone is off and draws nothing; with a vibrance it must add nothing to it.
+  const alone = chartAt({ vibrance: 0.4 }), beside = chartAt({ vibrance: 0.4, kelvin: { tempK: 6500 } });
+  assert.equal(alone.filter(([, a], i) => a.some((v, q) => v !== beside[i][1][q])).length, 0, 'colours 6500 K changed');
+});
+
+test('a white balance\'s mix is its share of the way in linear light', () => {
+  const grey = [128, 128, 128], at = (mix) => graded({ kelvin: { tempK: 3000, mix } }, () => grey).at(3, 3);
+  const [half, full] = [at(0.5), at(1)];
+  const want = full.map((v, q) => 255 * toSRGB((toLinear(v / 255) + toLinear(grey[q] / 255)) / 2));
+  assert.ok(Math.max(...want.map((v, q) => Math.abs(v - full[q]))) > 10, `half the way is well short of ${full}: ${want}`);
+  assert.ok(half.every((v, q) => Math.abs(v - want[q]) <= 1), `mix 0.5 gives ${half}, the middle in linear light ${want}`);
+});
+
+test('a grade with every part balances, moves saturation, curves and then tints', () => {
+  const grade = {
+    kelvin: { tempK: 3200, mix: 0.6 }, vibrance: 0.8,
+    red: { mid: 0.35 }, green: { mid: 0.6, toe: 0.5 }, blue: { mid: 0.7, shoulder: 0.5 },
+    shadows: { tint: '#4060a0', amount: 0.6 }, highlights: { tint: '#ffa040', amount: 0.5 },
+  };
+  const balance = kelvinLinear(3200, 0.6);
+  const curves = [grade.red, grade.green, grade.blue].map(curve);
+  const tinted = (c, { tint, amount }, weight) => {
+    const t = rgb(tint).map((v) => 255 * v);
+    return c.map((v, q) => v + amount * weight * (t[q] - Y(t)));
+  };
+  const order = [
+    function kelvin(c) { return balance(...c.map((v) => toLinear(v / 255))).map((v) => 255 * toSRGB(v)); },
+    function vibrance(c) {
+      const l = Y(c), s = (Math.max(...c) - Math.min(...c)) / Math.max(...c);
+      return c.map((v) => l + (1 + 0.8 * (1 - s)) * (v - l));
+    },
+    function curved(c) { return c.map((v, q) => curves[q][Math.floor(v)] + (v % 1) * (curves[q][Math.floor(v) + 1] - curves[q][Math.floor(v)])); },
+    function tints(c) {
+      const L = Y(c) / 255;
+      return tinted(tinted(c, grade.shadows, (1 - L) ** 2), grade.highlights, L * L);
+    },
+  ];
+  // Colours dull enough that no step, in any order below, reaches black or white.
+  const colours = [[130, 120, 110], [90, 110, 120], [150, 140, 165]];
+  const through = (steps) => colours.map((c) => steps.reduce((v, step) => step(v), c));
+  const want = through(order), got = colours.map((c) => graded(grade, () => c).at(3, 3));
+  const apart = (a) => Math.max(...a.flat().map((v, i) => Math.abs(v - want.flat()[i])));
+  assert.ok(apart(got) <= 1, `the finish gives ${JSON.stringify(got)}, the steps in order ${JSON.stringify(want)}`);
+  // Dropping a step, or swapping two that follow each other, gives other pixels.
+  const wrong = [
+    ...order.map((step) => order.filter((s) => s !== step)),
+    ...[0, 1, 2].map((i) => [...order.slice(0, i), order[i + 1], order[i], ...order.slice(i + 2)]),
+  ];
+  for (const steps of wrong) assert.ok(apart(through(steps)) > 2.5, `${steps.map((s) => s.name).join(', ')}: only ${apart(through(steps))} levels from the right order`);
 });
 
 test('vibrance changes dull colours more than saturated ones and keeps their luma', () => {
@@ -592,9 +640,9 @@ test('a grade without the new parts gives the bytes it gave before them', () => 
     return frame(p, solve(p, 1), 0, 1, g);
   };
   const before = drawn({ grade });
-  const off = drawn({ dispersion: 0, grade: { ...grade, vibrance: 0, kelvin: { tempK: 3000, mix: 0 } } });
+  const off = [{ tempK: 3000, mix: 0 }, { tempK: 6500 }].map((kelvin) => drawn({ dispersion: 0, grade: { ...grade, vibrance: 0, kelvin } }));
   // The digest core/finish.js gave at 0282221, before it had these parts.
-  for (const fills of [before, off]) {
+  for (const fills of [before, ...off]) {
     assert.deepEqual(fills.map((x) => x.op), ['source-over', 'copy']);
     assert.equal(digest(fills[1].bytes), 'fnv1a32:255d0a9d');
   }
@@ -640,6 +688,10 @@ test('the dispersion is nothing on the axis and grows to the corners, red out an
   for (const at of [...dots[0].red, ...dots[0].blue]) assert.ok(Math.abs(at) < 1e-6, `the dot on the axis stays centred: ${at}`);
   for (const [i, d] of dots.entries()) {
     if (i) assert.ok(Math.abs(d.apart - 2 * k * d.from) < 0.35, `dot ${i}: red lies ${d.apart} px past blue, ${d.from} px from the middle`);
+    for (const [name, at, move] of [['red', d.red, k * d.from], ['blue', d.blue, -k * d.from]]) {
+      const moved = Math.hypot(...at) - d.from;
+      if (i) assert.ok(Math.abs(moved - move) < 0.3, `dot ${i}: ${name} moved ${moved} px out, not ${move}`);
+    }
     if (i > 1 && i < 4) assert.ok(d.apart > dots[i - 1].apart, `dot ${i}: further out, further apart: ${d.apart} after ${dots[i - 1].apart}`);
   }
   assert.ok(dots[4].red[0] < dots[4].blue[0] && dots[1].red[0] > dots[1].blue[0], 'red lies outside blue on both sides');

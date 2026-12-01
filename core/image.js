@@ -248,17 +248,23 @@ function pixelCanvas(g, img) {
  * less where its 3 x 3 neighbourhood already comes near black or white, and is
  * then held within that neighbourhood's lowest and highest value: so an edge
  * gets steeper and no halo lies beside it. Values are sRGB, and the edge pixel
- * is held outside the image. Alpha is copied; a pixel of alpha 0 is copied
- * whole and its colour never read, and a neighbour counts by its alpha.
+ * is held outside the image. Alpha is copied, and a pixel of alpha 0 is copied
+ * whole. In every step a neighbour's value is taken its alpha's share of the
+ * way from the pixel's own value to the neighbour's: opaque it counts in full,
+ * nearly invisible it changes almost nothing, and at alpha 0 its colour never
+ * shows.
  *
  * The weighting follows AMD's FidelityFX CAS (contrast adaptive sharpening),
  * written here from its formula without its code; the hold within the
- * neighbourhood's range and the alpha rule are added.
+ * neighbourhood's range and the alpha rule are added. The weight and the hold
+ * both read the range, so the alpha rule applies to the range too: otherwise
+ * one nearly invisible pixel would set them.
  */
 function sharpen(img, amount = 0.5) {
   pixelsOf(img, 'sharpen');
   if (!(Number.isFinite(amount) && amount >= 0 && amount <= 1)) throw new RangeError(`sharpen: amount must be a number in [0, 1], got ${amount}`);
   const { w, h, channels: n, data: src } = img, data = src.slice(), colours = n === 4 ? 3 : n;
+  const beside = (o, q, centre) => centre + (src[o + q] - centre) * (n === 4 ? src[o + 3] / 255 : 1);
   for (let y = 0, i = 0; amount > 0 && y < h; y++) {
     const up = n * w * Math.max(0, y - 1), row = n * w * y, down = n * w * Math.min(h - 1, y + 1);
     for (let x = 0; x < w; x++, i += n) {
@@ -269,17 +275,12 @@ function sharpen(img, amount = 0.5) {
         let lo = centre, hi = centre, sum = 0;
         for (const r of [up, row, down]) {
           for (const c of [left, mid, right]) {
-            const o = r + c;
-            if (n === 4 && src[o + 3] === 0) continue;
-            const v = src[o + q];
+            const v = beside(r + c, q, centre);
             if (v < lo) lo = v;
             if (v > hi) hi = v;
           }
         }
-        for (const o of [up + mid, down + mid, row + left, row + right]) {
-          const a = n === 4 ? src[o + 3] / 255 : 1;
-          sum += centre + (src[o + q] - centre) * a;
-        }
+        for (const o of [up + mid, down + mid, row + left, row + right]) sum += beside(o, q, centre);
         const weight = hi > 0 ? (-amount / 5) * Math.sqrt(Math.min(lo, 255 - hi) / hi) : 0;
         let value = (centre + weight * sum) / (1 + 4 * weight);
         value = Math.min(hi, Math.max(lo, value));
