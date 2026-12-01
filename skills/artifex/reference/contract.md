@@ -62,8 +62,9 @@ draw(g, s, t, clock) {
   instead of hand-written recoil arrays and decays.
 - **`looped`, `palindrome` and `cadence` close loops and pace drawings.**
   `looped(f, length, blend)` eases the last `blend` of a cycle into `f` before
-  0; `palindrome(length, rate)` runs 0 to 1 and back over one path (both take
-  `length` as `clock.frames / clock.hz`, not `clock.duration`). `cadence(clock, rate)`
+  0; `palindrome(length, rate)` runs 0 to 1 and back over one path (in seconds,
+  both take `length` as `clock.frames / clock.hz`, not `clock.duration`, and in
+  frames as `clock.frames`). `cadence(clock, rate)`
   counts drawings a second at any frame rate, rounding on a looping clock to a
   whole number of drawings
   ([authored time](../../../docs/apis/piece-api.md#authored-time)).

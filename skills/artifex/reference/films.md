@@ -71,7 +71,8 @@ finish: {
   let the ends do most of the work. `grade` also accepts `kelvin`
   (`{ tempK, mix }` for white balance), `vibrance` (moves dull colours most),
   channel curves and shadow/highlight tints, and `finish` accepts `dispersion`
-  (red out, blue in toward the corners); see [the contract](contract.md) and the
+  (moves red out and blue in by a share of the distance from the middle,
+  growing toward the corners); see [the contract](contract.md) and the
   [piece API](../../../docs/apis/piece-api.md#film-finish).
 - **One treatment, the whole film.** One print over all lets scenes in their
   own marks and palettes read as one film; a different grain or tint baked
