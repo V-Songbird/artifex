@@ -10148,6 +10148,48 @@ const MUTATIONS = [
     to: '    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 1; tries++) {',
     expect: 'inspectFilm retries InvalidStateError up to 100 times, refuses by name when never ready, and fails at once on other errors',
   },
+  {
+    why: 'speechTrack splits diphthongs 25/75 instead of 60/40',
+    file: 'core/time.js',
+    from: '      const nucleus = Math.max(hold, Math.min(frames - hold, Math.round(frames * 0.6)));',
+    to: '      const nucleus = Math.max(hold, Math.min(frames - hold, Math.round(frames * 0.25)));',
+    expect: 'speechTrack 60/40 diphthong split allocates ~60% to nucleus and ~40% to off-glide on whole frames',
+  },
+  {
+    why: 'speechTrack drops pre-vowel MBP closure enforcement and leaves the mouth open',
+    file: 'core/time.js',
+    from: '          if (prev.isBilabial) {\n            base.open = 0;\n            base.closure = prev.level;\n          }',
+    to: '          if (prev.isBilabial) {\n            base.open = 0.8;\n            base.closure = 0;\n          }',
+    expect: 'speechTrack pre-vowel M/B/P bilabial closure holds open=0 and closure=1 for >= hold frames even in fast speech',
+  },
+  {
+    why: 'speechTrack collapses the medium pause tier straight to full REST',
+    file: 'core/time.js',
+    from: 'const PAUSE_MED_MAX = 0.35;',
+    to: 'const PAUSE_MED_MAX = 0.12;',
+    expect: 'speechTrack 3-tier pause relaxation distinguishes <120 ms, 120-350 ms, and >=350 ms gaps',
+  },
+  {
+    why: 'speechTrack allows vowel anticipation past the 200 ms cap',
+    file: 'core/time.js',
+    from: 'const MAX_ANTICIPATION = 0.2;',
+    to: 'const MAX_ANTICIPATION = 1.0;',
+    expect: 'speechTrack refuses invalid cues, timings, options and query moments by name',
+  },
+  {
+    why: 'speechTrack rounds instead of flooring frame queries, splitting one frame into two outputs',
+    file: 'core/time.js',
+    from: '    return sampleFrame(Math.floor(seconds * hz + 1e-9));',
+    to: '    return sampleFrame(Math.round(seconds * hz));',
+    expect: 'speechTrack frame quantization returns identical weights inside [f/hz, (f+1)/hz) and across scrubbing',
+  },
+  {
+    why: 'formantVisemes ignores hold when deriving vocal duration from a formant spec',
+    file: 'core/sound.js',
+    from: '      length = attack + hold;',
+    to: '      length = attack;',
+    expect: 'formantVisemes syncs attack+hold timing, to glides and onset closures with formant() cues',
+  },
 
 ];
 

@@ -222,7 +222,7 @@ require('artifex/core/image.js')   // sample, tone, toneField, fit, show (read a
   // solved, describe, digest, clusters, MAX_PIXELS
   // (the contract's own; see images in)
 require('artifex/core/time.js')    // span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars,
-  // shots, shotAt, spring, follow, recoil, looped, palindrome, cadence
+  // shots, shotAt, spring, follow, recoil, looped, palindrome, cadence, speechTrack
 require('artifex/core/instruments.js') // recipe, play, INSTRUMENTS (acoustic
   // voices by name, each from its physics)
 require('artifex/core/score.js')   // euclid, tones, shift, lead, barCuts, extendChord, scale, express, phraseGrid
@@ -234,7 +234,7 @@ require('artifex/core/sim.js')     // simulate, chain, ring, grid, fluid, contac
 require('artifex/core/particles.js') // particles (seeded emitters by time: subs, ribbons, warm loops)
 require('artifex/core/medium.js')  // medium, pigment (watercolour and body paint sheet:
   // wash, stroke, tilt, dry, paint, knife; raster only)
-require('artifex/core/sound.js')   // sumInto, voice, ambience, room, reverb, pluck, formant,
+require('artifex/core/sound.js')   // sumInto, voice, ambience, room, reverb, pluck, formant, formantVisemes,
   // bowed, reed, modes, impact, shaker, friction, bubble, wind, chip, foley, ducking, duck, hertz, scoreCurves
 require('artifex/core/play.js')    // session, rerun, checkSession, digest, film,
   // cueNode, renderCues, MAX_EVENTS, MAX_TICKS (play sessions)

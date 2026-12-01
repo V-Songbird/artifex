@@ -10,7 +10,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars, shots, shotAt, spring, follow, recoil, looped, palindrome, cadence } = require('../core/time.js');
+const { span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars, shots, shotAt, spring, follow, recoil, looped, palindrome, cadence, speechTrack } = require('../core/time.js');
 const { rig } = require('../core/camera.js');
 const { validate, clockAt } = require('../core/piece.js');
 const { playheads, renderSound } = require('../core/render.js');
@@ -978,4 +978,241 @@ test('gaitAt refuses what it cannot read', () => {
   assert.throws(() => gaitAt(walk, 1, { duty: 1 }), /gaitAt: duty must be a number in \(0, 1\)/);
   assert.throws(() => gaitAt(walk, 1, { duty: 0 }), /gaitAt: duty must be a number in \(0, 1\)/);
   assert.throws(() => gaitAt(walk, 1, { duty: [0.5] }), /gaitAt: duty must be a number in \(0, 1\) or a list of 2/);
+});
+
+// ---------------------------------------------------------------------------
+// speechTrack
+// ---------------------------------------------------------------------------
+
+test('speechTrack empty cues returns neutral REST with relax=1 everywhere and frozen output', () => {
+  const track = speechTrack([]);
+  assert.ok(Object.isFrozen(track) && Object.isFrozen(track.events));
+  assert.equal(track.hz, 24);
+  assert.equal(track.hold, 2);
+  assert.equal(track.events.length, 0);
+  for (const s of [-0.5, 0, 1.25, 10]) {
+    const out = track(s);
+    assert.ok(Object.isFrozen(out));
+    assert.equal(out.viseme, 'REST');
+    assert.equal(out.relax, 1);
+    for (const k of ['open', 'wide', 'round', 'closure', 'bite', 'tongue']) {
+      assert.equal(out[k], 0, `weight ${k} at ${s} s`);
+    }
+  }
+});
+
+test('speechTrack frame quantization returns identical weights inside [f/hz, (f+1)/hz) and across scrubbing', () => {
+  const hz = 24;
+  const track = speechTrack([
+    { at: 0.25, length: 0.5, phonemes: ['P', 'AY1', 'T'] },
+    { at: 1.0, length: 0.5, formants: 'o', to: 'u' },
+  ], { hz, hold: 2 });
+
+  const forward = [];
+  for (let f = 0; f < 42; f++) {
+    const a = track(f / hz);
+    const b = track((f + 0.35) / hz);
+    const c = track((f + 0.92) / hz);
+    assert.equal(a.frame, f);
+    assert.deepEqual(b, a, `frame ${f} mid matches frame start`);
+    assert.deepEqual(c, a, `frame ${f} late matches frame start`);
+    assert.ok(Object.isFrozen(a));
+    for (const k of ['open', 'wide', 'round', 'closure', 'bite', 'tongue', 'relax']) {
+      assert.ok(a[k] >= 0 && a[k] <= 1, `frame ${f} ${k}=${a[k]} out of [0, 1]`);
+    }
+    forward.push(a);
+  }
+  for (let f = 41; f >= 0; f--) {
+    assert.deepEqual(track((f + 0.5) / hz), forward[f], `backward scrub frame ${f}`);
+  }
+  for (const f of [31, 7, 19, 0, 41, 12, 26, 5]) {
+    assert.deepEqual(track((f + 0.1) / hz), forward[f], `random scrub frame ${f}`);
+  }
+});
+
+test('speechTrack G2P fallback translates multi-graphs and context rules into expected visemes', () => {
+  const visemesOf = (text, length = 1.5) => speechTrack([{ at: 0, length, text }], { hz: 24, hold: 2 }).events.map((e) => e.viseme);
+
+  // Multi-graphs: ph->FV, magic-e o->OH+OO, n->TDN
+  const phone = visemesOf('phone', 1.0);
+  assert.equal(phone[0], 'FV');
+  assert.ok(phone.includes('OH') && phone.includes('OO'), `phone includes rounded O/U: ${phone}`);
+
+  // oo->OO rounding + b/m->MBP closure
+  const boomTrack = speechTrack([{ at: 0, length: 0.75, text: 'boom' }], { hz: 24, hold: 2 });
+  const boomVis = boomTrack.events.map((e) => e.viseme);
+  assert.deepEqual(boomVis, ['MBP', 'OO', 'MBP']);
+  const ooEv = boomTrack.events[1];
+  assert.ok(boomTrack(ooEv.start).round >= 0.9, 'OO rounds lips strongly');
+
+  // sh, ch, th, ee, ai, ou, tion, igh, magic-e, soft c/g, silent kn/wr/mb
+  assert.equal(visemesOf('shine', 1.0)[0], 'SZ');
+  assert.equal(visemesOf('check', 1.0)[0], 'SZ');
+  assert.equal(visemesOf('thing', 1.0)[0], 'L');
+  assert.ok(visemesOf('see', 0.6).includes('IY'));
+  assert.ok(visemesOf('rain', 1.0).includes('EH') && visemesOf('rain', 1.0).includes('IY'));
+  assert.ok(visemesOf('out', 0.8).includes('AA') && visemesOf('out', 0.8).includes('OO'));
+  assert.ok(visemesOf('nation', 1.4).includes('SZ'));
+  assert.ok(visemesOf('night', 1.0).includes('AA') && visemesOf('night', 1.0).includes('IY'));
+  assert.deepEqual(visemesOf('face', 1.0), ['FV', 'EH', 'IY', 'SZ']);
+  assert.equal(visemesOf('gem', 0.8)[0], 'SZ');
+  assert.equal(visemesOf('knob', 0.8)[0], 'TDN');
+  assert.equal(visemesOf('wrap', 0.8)[0], 'L');
+  assert.equal(visemesOf('lamb', 0.8).at(-1), 'MBP');
+
+  // F/V bite weight and O/U rounding vs AA/IY
+  const fvTrack = speechTrack([{ at: 0, length: 0.4, text: 'five' }], { hz: 24, hold: 2 });
+  assert.equal(fvTrack(0).viseme, 'FV');
+  assert.equal(fvTrack(0).bite, 1);
+  const vowels = speechTrack([
+    { at: 0, length: 0.25, formants: 'a' },
+    { at: 0.7, length: 0.25, formants: 'i' },
+    { at: 1.4, length: 0.25, formants: 'o' },
+    { at: 2.1, length: 0.25, formants: 'u' },
+  ], { hz: 24, hold: 2 });
+  assert.ok(vowels(1.45).round > 0.8 && vowels(2.15).round > 0.9);
+  assert.ok(vowels(1.45).round > vowels(0.05).round * 5);
+  assert.ok(vowels(2.15).round > vowels(0.75).round + 0.9);
+});
+
+test('speechTrack vowel anticipation ramps round and wide within <= 200 ms and stays 0 earlier', () => {
+  const hz = 24;
+  const roundTrack = speechTrack([{ at: 1.0, length: 0.4, formants: 'u' }], { hz, hold: 2, anticipation: 0.2 });
+  // Strictly earlier than 200 ms before onset (frame 24 -> frame 18 is 0.25 s early, frame 19 is 0.208 s early).
+  for (const f of [0, 12, 18, 19]) {
+    const m = roundTrack(f / hz);
+    assert.equal(m.round, 0, `frame ${f} (> 200 ms early) must have round=0`);
+    assert.equal(m.open, 0, `frame ${f} (> 200 ms early) must have open=0`);
+    assert.equal(m.relax, 1, `frame ${f} (> 200 ms early) must be at full relax`);
+  }
+  // Inside <= 200 ms window (frames 20..23): round ramps monotonically upward.
+  const r20 = roundTrack(20 / hz).round;
+  const r22 = roundTrack(22 / hz).round;
+  const r23 = roundTrack(23 / hz).round;
+  assert.ok(r20 > 0 && r22 > r20 && r23 > r22 && r23 < roundTrack(24 / hz).round,
+    `round anticipation should ramp cleanly: ${r20}, ${r22}, ${r23}`);
+
+  const wideTrack = speechTrack([{ at: 1.0, length: 0.4, formants: 'i' }], { hz, hold: 2, anticipation: 0.12 });
+  assert.equal(wideTrack(20 / hz).wide, 0, '4 frames (167 ms) before onset is outside 120 ms anticipation');
+  assert.ok(wideTrack(22 / hz).wide > 0 && wideTrack(23 / hz).wide > wideTrack(22 / hz).wide, 'wide ramps inside 120 ms');
+});
+
+test('speechTrack pre-vowel M/B/P bilabial closure holds open=0 and closure=1 for >= hold frames even in fast speech', () => {
+  const hz = 24;
+  // Fast speech with extra consonants: T and K are absorbed so MBP keeps >= 2 frames before AA.
+  const fast = speechTrack([{ at: 0.5, length: 5 / hz, phonemes: ['P', 'T', 'K', 'AA'] }], { hz, hold: 2 });
+  assert.equal(fast.events[0].viseme, 'MBP');
+  assert.ok(fast.events[0].endFrame - fast.events[0].startFrame >= 2, 'MBP holds >= 2 frames');
+  assert.equal(fast.events[1].viseme, 'AA');
+  assert.equal(fast.events[1].startFrame, fast.events[0].endFrame, 'MBP ends immediately before vowel opening');
+  for (let f = fast.events[0].startFrame; f < fast.events[0].endFrame; f++) {
+    const m = fast(f / hz);
+    assert.equal(m.viseme, 'MBP');
+    assert.equal(m.open, 0);
+    assert.equal(m.closure, 1);
+  }
+
+  // Pre-vowel B before O/U keeps open=0, closure=1 while allowing lip pre-rounding.
+  const boo = speechTrack([{ at: 0.5, length: 10 / hz, formants: 'u', onset: 'B' }], { hz, hold: 2, anticipation: 0.15 });
+  assert.equal(boo.events[0].viseme, 'MBP');
+  assert.equal(boo.events[1].viseme, 'OO');
+  assert.ok(boo.events[0].endFrame - boo.events[0].startFrame >= 2);
+  const mbpLast = boo((boo.events[0].endFrame - 1) / hz);
+  assert.equal(mbpLast.viseme, 'MBP');
+  assert.equal(mbpLast.open, 0, 'MBP keeps lips closed during pre-rounding');
+  assert.equal(mbpLast.closure, 1);
+  assert.ok(mbpLast.round > 0, `lips pre-round for upcoming OO during MBP closure, got ${mbpLast.round}`);
+});
+
+test('speechTrack 60/40 diphthong split allocates ~60% to nucleus and ~40% to off-glide on whole frames', () => {
+  const hz = 24;
+  // 10 frames total -> 6 frames nucleus, 4 frames off-glide.
+  const dip = speechTrack([{ at: 0, length: 10 / hz, phonemes: ['AY1'] }], { hz, hold: 2 });
+  assert.equal(dip.events.length, 2);
+  assert.equal(dip.events[0].viseme, 'AA');
+  assert.equal(dip.events[1].viseme, 'IY');
+  assert.equal(dip.events[0].endFrame - dip.events[0].startFrame, 6);
+  assert.equal(dip.events[1].endFrame - dip.events[1].startFrame, 4);
+
+  // formants -> to glide over 10 frames -> 6 frames OH, 4 frames OO.
+  const glide = speechTrack([{ at: 0.5, length: 10 / hz, formants: 'o', to: 'u' }], { hz, hold: 2 });
+  assert.equal(glide.events.length, 2);
+  assert.equal(glide.events[0].viseme, 'OH');
+  assert.equal(glide.events[1].viseme, 'OO');
+  assert.equal(glide.events[0].endFrame - glide.events[0].startFrame, 6);
+  assert.equal(glide.events[1].endFrame - glide.events[1].startFrame, 4);
+
+  // Short diphthong (4 frames, hold=2) still honors >= hold on both halves.
+  const shortDip = speechTrack([{ at: 0, length: 4 / hz, phonemes: ['OW'] }], { hz, hold: 2 });
+  assert.equal(shortDip.events.length, 2);
+  assert.equal(shortDip.events[0].endFrame - shortDip.events[0].startFrame, 2);
+  assert.equal(shortDip.events[1].endFrame - shortDip.events[1].startFrame, 2);
+});
+
+test('speechTrack 3-tier pause relaxation distinguishes <120 ms, 120-350 ms, and >=350 ms gaps', () => {
+  const hz = 24;
+  // Gap 1: 2 frames (0.083 s < 0.12 s) -> coarticulate, relax=0, never REST.
+  // Gap 2: 6 frames (0.25 s in [0.12, 0.35)) -> partial relaxation, 0 < relax < 1, gentle close.
+  // Gap 3: 12 frames (0.50 s >= 0.35 s) -> full neutral rest, viseme='REST', relax=1.
+  const track = speechTrack([
+    { at: 0, length: 6 / hz, formants: 'a' },
+    { at: 8 / hz, length: 6 / hz, formants: 'i' },
+    { at: 20 / hz, length: 6 / hz, formants: 'a' },
+    { at: 38 / hz, length: 6 / hz, formants: 'o' },
+  ], { hz, hold: 2, anticipation: 0.12 });
+
+  const shortMid = track(6 / hz);
+  assert.equal(shortMid.relax, 0, 'short gap (< 120 ms) does not relax');
+  assert.notEqual(shortMid.viseme, 'REST');
+  assert.ok(shortMid.open > 0.2, 'short gap keeps mouth articulated');
+
+  const medMid = track(16 / hz);
+  assert.ok(medMid.relax > 0.2 && medMid.relax < 0.8, `medium gap (250 ms) relaxes partway, got ${medMid.relax}`);
+  assert.notEqual(medMid.viseme, 'REST');
+  assert.ok(medMid.open > 0 && medMid.open < track(13 / hz).open, 'medium gap closes gently without full rest');
+
+  const longMid = track(30 / hz);
+  assert.equal(longMid.viseme, 'REST');
+  assert.equal(longMid.relax, 1);
+  assert.equal(longMid.open, 0);
+  assert.equal(longMid.round, 0);
+
+  // After last cue: full REST.
+  const tail = track(50 / hz);
+  assert.equal(tail.viseme, 'REST');
+  assert.equal(tail.relax, 1);
+});
+
+test('speechTrack enforces >= hold-frame minimum holds across all events in track.events', () => {
+  for (const hold of [2, 3]) {
+    const track = speechTrack([
+      { at: 0, length: 0.6, text: 'strictly crisp rapid speech' },
+      { at: 0.8, length: 0.35, phonemes: 'S T R IY T S P AA T' },
+    ], { hz: 24, hold });
+    assert.ok(track.events.length > 0);
+    for (let i = 0; i < track.events.length; i++) {
+      const ev = track.events[i];
+      assert.ok(Object.isFrozen(ev));
+      assert.ok(ev.endFrame - ev.startFrame >= hold, `hold=${hold}: event ${i} (${ev.viseme}) lasted ${ev.endFrame - ev.startFrame} frames`);
+      if (i > 0) assert.ok(ev.startFrame >= track.events[i - 1].endFrame, 'events do not overlap');
+    }
+  }
+});
+
+test('speechTrack refuses invalid cues, timings, options and query moments by name', () => {
+  assert.throws(() => speechTrack('hello'), /speechTrack: cues must be a list/);
+  assert.throws(() => speechTrack([], null), /speechTrack: options must be/);
+  assert.throws(() => speechTrack([], { hz: 0 }), /speechTrack: hz must be/);
+  assert.throws(() => speechTrack([], { hold: 0 }), /speechTrack: hold must be/);
+  assert.throws(() => speechTrack([], { hold: 1.5 }), /speechTrack: hold must be/);
+  assert.throws(() => speechTrack([], { anticipation: 0.25 }), /speechTrack: anticipation must be/);
+  assert.throws(() => speechTrack([], { anticipation: -0.01 }), /speechTrack: anticipation must be/);
+  assert.throws(() => speechTrack([{ at: -0.1, length: 0.3, text: 'hi' }]), /speechTrack: cue 0 start time/);
+  assert.throws(() => speechTrack([{ at: 1, length: 0.2, text: 'a' }, { at: 0.5, length: 0.2, text: 'b' }]), /speechTrack: cue 1 at 0\.5 comes before cue 0 at 1/);
+  assert.throws(() => speechTrack([{ at: 0, length: 0, text: 'a' }]), /speechTrack: cue 0 length must be/);
+  assert.throws(() => speechTrack([{ at: 0, length: 0.2, level: 2, text: 'a' }]), /speechTrack: cue 0 level must be/);
+  assert.throws(() => speechTrack([{ at: 0, length: 0.2 }]), /speechTrack: cue 0 must provide phonemes, formants or text/);
+  assert.throws(() => speechTrack([{ at: 0, length: 0.2, phonemes: ['???'] }]), /speechTrack: cue 0: unknown phoneme token/);
+  const t = speechTrack([{ at: 0, length: 0.2, formants: 'a' }]);
+  assert.throws(() => t(Number.NaN), /speechTrack: the moment must be a finite number/);
 });

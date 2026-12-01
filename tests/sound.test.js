@@ -3697,3 +3697,85 @@ test('foley renders impact and moving-pan friction cues deterministically with a
   assert.deepEqual(empty.duck, []);
   assert.throws(() => foley(ctx0, rng(1), [{ name: 'bad', at: 0 }], {}), /foley: cue 0 must hold impact or friction/);
 });
+
+test('formantVisemes maps all five VOWELS and custom F1/F2 formant triples with O/U rounding > AA/IY', () => {
+  const { formantVisemes } = require('../core/sound.js');
+  const named = formantVisemes([
+    { at: 0, length: 0.25, formants: 'a' },
+    { at: 0.7, length: 0.25, formants: 'e' },
+    { at: 1.4, length: 0.25, formants: 'i' },
+    { at: 2.1, length: 0.25, formants: 'o' },
+    { at: 2.8, length: 0.25, formants: 'u' },
+  ], { hz: 24, hold: 2 });
+  assert.deepEqual(named.events.map((e) => e.viseme), ['AA', 'EH', 'IY', 'OH', 'OO']);
+  assert.ok(named(2.15).round > named(0.05).round && named(2.85).round > named(1.45).round,
+    'O and U vowels carry stronger lip rounding than AA and IY');
+
+  // Custom F1/F2 formant triples (shifted speaker register) classify to nearest (log F1, log F2) vowel.
+  const custom = formantVisemes([
+    { at: 0, length: 0.25, formants: [[780, 90, 1], [1150, 100, 0.5], [2500, 130, 0.2]] },
+    { at: 0.7, length: 0.25, formants: [[520, 75, 1], [1880, 100, 0.45]] },
+    { at: 1.4, length: 0.25, formants: [[310, 60, 1], [2350, 100, 0.38]] },
+    { at: 2.1, length: 0.25, formants: [[580, 80, 1], [860, 90, 0.48]] },
+    { at: 2.8, length: 0.25, formants: [[320, 70, 1], [850, 85, 0.35]] },
+  ], { hz: 24, hold: 2 });
+  assert.deepEqual(custom.events.map((e) => e.viseme), ['AA', 'EH', 'IY', 'OH', 'OO']);
+  assert.ok(custom(2.85).round >= 0.95 && custom(2.15).round >= 0.8);
+});
+
+test('formantVisemes syncs attack+hold timing, to glides and onset closures with formant() cues', () => {
+  const { formant, formantVisemes } = require('../core/sound.js');
+  const hz = 24;
+  // Shared vocal cue table: mix of flat formant cue and { at, spec } style.
+  const cues = [
+    { at: 0.5, onset: 'P', pitch: 180, formants: 'a', to: 'i', attack: 0.05, hold: 0.45, decay: 0.2 },
+    { at: 1.5, onset: 'M', spec: { pitch: 190, formants: 'o', attack: 0.04, hold: 0.36, decay: 0.2 } },
+  ];
+  const track = formantVisemes(cues, { hz, hold: 2 });
+  // Cue 0: 0.5 s active duration = 12 frames [12..24): 2 frames MBP, then 10 frames AA->IY split 60/40 (6 + 4).
+  assert.equal(track.events[0].viseme, 'MBP');
+  assert.equal(track.events[0].startFrame, 12);
+  assert.equal(track.events[0].endFrame, 14);
+  assert.equal(track.events[1].viseme, 'AA');
+  assert.equal(track.events[1].endFrame - track.events[1].startFrame, 6);
+  assert.equal(track.events[2].viseme, 'IY');
+  assert.equal(track.events[2].endFrame - track.events[2].startFrame, 4);
+  assert.equal(track.events[2].endFrame, 24);
+
+  // Cue 1: { at, spec } with attack + hold = 0.40 s = 10 frames [36..46): 2 frames MBP + 8 frames OH.
+  assert.equal(track.events[3].viseme, 'MBP');
+  assert.equal(track.events[3].startFrame, 36);
+  assert.equal(track.events[4].viseme, 'OH');
+  assert.equal(track.events[4].endFrame, 46);
+  assert.equal(track(36 / hz).open, 0);
+  assert.equal(track(36 / hz).closure, 1);
+  assert.ok(track(37 / hz).round > 0, 'lips pre-round for OH during M closure');
+
+  // Rendering audio with the exact same cue objects leaves formant() output identical to a plain spec.
+  const renderOne = (spec) => {
+    const { Context } = fakeAudio();
+    return formant(new Context(1, RATE * 2, RATE), rng(3), 'vox', 0.5, spec).buffer.getChannelData(0);
+  };
+  const fromCue = renderOne(cues[0]);
+  const plain = renderOne({ pitch: 180, formants: 'a', to: 'i', attack: 0.05, hold: 0.45, decay: 0.2 });
+  assert.equal(hashSamples(fromCue), hashSamples(plain), 'formant() audio is unchanged by shared viseme cue fields');
+});
+
+test('formantVisemes accepts empty cues and refuses malformed cues or unknown formant specs by name', () => {
+  const { formantVisemes } = require('../core/sound.js');
+  const empty = formantVisemes([]);
+  assert.equal(empty(0.5).viseme, 'REST');
+  assert.equal(empty(0.5).relax, 1);
+
+  assert.throws(() => formantVisemes('bad'), /formantVisemes: cues must be a list/);
+  assert.throws(() => formantVisemes([], null), /formantVisemes: opts must be/);
+  assert.throws(() => formantVisemes([null]), /formantVisemes: cue 0/);
+  assert.throws(() => formantVisemes([{ at: -1, formants: 'a' }]), /formantVisemes: cue 0: at must be/);
+  assert.throws(() => formantVisemes([{ at: 1, formants: 'a' }, { at: 0.5, formants: 'e' }]), /formantVisemes: cue 1 at 0\.5 comes before cue 0 at 1/);
+  assert.throws(() => formantVisemes([{ at: 0, formants: 'z' }]), /formantVisemes: cue 0: formants must be one of a, e, i, o, u/);
+  assert.throws(() => formantVisemes([{ at: 0, formants: [] }]), /formantVisemes: cue 0: formants must be one of/);
+  assert.throws(() => formantVisemes([{ at: 0, formants: [[10, 80, 1]] }]), /formantVisemes: cue 0: formants 0 frequency/);
+  assert.throws(() => formantVisemes([{ at: 0, spec: { formants: 'a', to: 'x' } }]), /formantVisemes: cue 0: to must be one of/);
+  assert.throws(() => formantVisemes([{ at: 0, formants: 'a', onset: '' }]), /formantVisemes: cue 0: onset must be/);
+  assert.throws(() => formantVisemes([{ at: 0, formants: 'a', length: 0 }]), /formantVisemes: cue 0: length must be/);
+});

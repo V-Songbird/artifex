@@ -192,7 +192,9 @@ const hall = room(ctx, R, 'room', { size: 1.6 });     // a convolver of seeded n
   `pluck(ctx, R, name, at, { pitch, decay, level })` renders a plucked string
   offline, its highs dying first as a real one's do; `formant` keeps vowel
   formant peaks fixed while `pitch` moves so a voice keeps its size across a
-  melody, and `bowed` and `reed` sustain on waveguides instead of turning every
+  melody (pass the same vocal cue list to `formantVisemes(cues, { hz, hold })`
+  so `draw` reads frame-locked articulated mouth curves without duplicating
+  timings), and `bowed` and `reed` sustain on waveguides instead of turning every
   score into guitar-like plucks. In the film scaffold, a row with `pluck` in
   place of `voice` plays one, centred, at the room's `SEND` unless the row
   gives `wet`.

@@ -12,6 +12,7 @@
 'use strict';
 
 const { noise2 } = require('./rand.js');
+const { speechTrack } = require('./time.js');
 
 /**
  * Connect every node in `nodes` to `into` through a balanced tree of gain nodes
@@ -2228,7 +2229,105 @@ function foley(ctx, R, cues, opts = {}) {
   return Object.freeze({ node: out, duck: Object.freeze(duckList) });
 }
 
+const VOWEL_LOG_CENTROIDS = Object.entries(VOWELS).map(([vowel, bands]) => [
+  vowel,
+  Math.log(bands[0][0]),
+  Math.log(bands[1][0]),
+]);
+
+function classifyFormantVowel(who, key, value) {
+  if (typeof value === 'string') {
+    const low = value.toLowerCase();
+    if (Object.hasOwn(VOWELS, low)) return low;
+    throw new RangeError(`${who}: ${key} must be one of a, e, i, o, u or a list of [hertz, bandwidth, level] triples, got ${JSON.stringify(value)}`);
+  }
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new RangeError(`${who}: ${key} must be one of a, e, i, o, u or a list of [hertz, bandwidth, level] triples`);
+  }
+  for (let i = 0; i < value.length; i++) {
+    const f = value[i];
+    if (!Array.isArray(f)) throw new RangeError(`${who}: ${key} ${i} must be a [hertz, bandwidth, level] triple`);
+    need(who, `${key} ${i} frequency`, f[0], (x) => x >= 50 && x <= 24000, 'hertz from 50 to 24000');
+    need(who, `${key} ${i} bandwidth`, f[1], (x) => x >= 10 && x <= 4000, 'hertz from 10 to 4000');
+    need(who, `${key} ${i} level`, f[2] === undefined ? 1 : f[2], (x) => x >= 0, 'a linear level, 0 or more');
+  }
+  const lf1 = Math.log(value[0][0]);
+  const hasF2 = value.length >= 2;
+  const lf2 = hasF2 ? Math.log(value[1][0]) : 0;
+  let best = 'a';
+  let bestDist = Infinity;
+  for (const [vowel, c1, c2] of VOWEL_LOG_CENTROIDS) {
+    const d = hasF2 ? Math.hypot(lf1 - c1, lf2 - c2) : Math.abs(lf1 - c1);
+    if (d < bestDist) { bestDist = d; best = vowel; }
+  }
+  return best;
+}
+
+/**
+ * Frame-locked viseme track coupled to `formant()` vocal cues: takes an array of
+ * flat cues `{ at, formants, to, attack, hold, decay, length, onset, text, phonemes, level }`
+ * or `{ at, spec, onset, length }` objects (matching `scoreCurves` style), maps vowel
+ * presets (`'a'..'u'`) and custom `[F1, bw, level]` formant triples via nearest
+ * `(log F1, log F2)` centroid against `VOWELS`, preserves `to` as a 60/40 glide and
+ * `onset` for pre-vowel closure, and delegates to `speechTrack(mapped, opts)`.
+ */
+function formantVisemes(cues, opts = {}) {
+  const who = 'formantVisemes';
+  if (!Array.isArray(cues)) {
+    throw new TypeError(`${who}: cues must be a list of formant cue objects`);
+  }
+  group(who, 'opts', opts);
+  const mapped = [];
+  for (let i = 0; i < cues.length; i++) {
+    const c = cues[i];
+    const label = `${who}: cue ${i}`;
+    group(label, 'cue', c);
+    need(label, 'at', c.at, (v) => v >= 0, 'a time in seconds, 0 or later');
+    if (i > 0 && c.at < cues[i - 1].at) {
+      throw new RangeError(`${label} at ${c.at} comes before cue ${i - 1} at ${cues[i - 1].at}; list cues in time order`);
+    }
+    const spec = c.spec !== undefined ? c.spec : c;
+    if (c.spec !== undefined) group(label, 'spec', spec);
+    let length;
+    if (c.length !== undefined) {
+      need(label, 'length', c.length, (v) => v > 0, 'seconds above 0');
+      length = c.length;
+    } else {
+      const attack = spec.attack === undefined ? 0.05 : spec.attack;
+      const hold = spec.hold === undefined ? 0.45 : spec.hold;
+      need(label, 'attack', attack, (v) => v > 0 && v <= 10, 'seconds above 0, at most 10');
+      need(label, 'hold', hold, (v) => v >= 0 && v <= 600, 'seconds from 0 to 600');
+      length = attack + hold;
+    }
+    const rawLevel = c.level !== undefined ? c.level : spec.level;
+    const rawVel = c.velocity !== undefined ? c.velocity : spec.velocity;
+    if (rawLevel !== undefined) need(label, 'level', rawLevel, (v) => v >= 0, 'a linear level, 0 or more');
+    if (rawVel !== undefined) need(label, 'velocity', rawVel, (v) => v >= 0 && v <= 1, 'from 0 to 1');
+    const level = Math.min(1, (rawLevel === undefined ? 1 : rawLevel) * (rawVel === undefined ? 1 : rawVel));
+    const onset = c.onset !== undefined ? c.onset : spec.onset;
+    if (onset !== undefined && (typeof onset !== 'string' || !onset.trim())) {
+      throw new TypeError(`${label}: onset must be a non-empty phoneme string, got ${String(onset)}`);
+    }
+    const phonemes = c.phonemes !== undefined ? c.phonemes : spec.phonemes;
+    const text = c.text !== undefined ? c.text : spec.text;
+    const entry = { at: c.at, length, level };
+    if (onset !== undefined) entry.onset = onset;
+    if (phonemes !== undefined) {
+      entry.phonemes = phonemes;
+    } else if (text !== undefined) {
+      entry.text = text;
+    } else {
+      const rawFormants = spec.formants !== undefined ? spec.formants : (c.formants !== undefined ? c.formants : 'a');
+      entry.formants = classifyFormantVowel(label, 'formants', rawFormants);
+      const rawTo = spec.to !== undefined ? spec.to : c.to;
+      if (rawTo !== undefined) entry.to = classifyFormantVowel(label, 'to', rawTo);
+    }
+    mapped.push(entry);
+  }
+  return speechTrack(mapped, opts);
+}
+
 module.exports = {
-  sumInto, voice, ambience, room, reverb, pluck, formant, bowed, reed,
+  sumInto, voice, ambience, room, reverb, pluck, formant, formantVisemes, bowed, reed,
   hertz, ducking, duck, modes, impact, shaker, friction, bubble, wind, chip, foley, scoreCurves,
 };

@@ -737,4 +737,670 @@ function recoil(events, opts) {
   return Object.freeze(move);
 }
 
-module.exports = { span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars, shots, shotAt, spring, follow, recoil, looped, palindrome, cadence };
+// Canonical viseme weight targets: pure numeric articulation curves in [0, 1],
+// independent of any face geometry or drawing style.
+const VISEME_WEIGHTS = Object.freeze({
+  REST: Object.freeze({ open: 0, wide: 0, round: 0, closure: 0, bite: 0, tongue: 0 }),
+  MBP: Object.freeze({ open: 0, wide: 0, round: 0, closure: 1, bite: 0, tongue: 0 }),
+  FV: Object.freeze({ open: 0.12, wide: 0.25, round: 0, closure: 0.2, bite: 1, tongue: 0 }),
+  AA: Object.freeze({ open: 1, wide: 0.2, round: 0.05, closure: 0, bite: 0, tongue: 0.1 }),
+  EH: Object.freeze({ open: 0.65, wide: 0.55, round: 0.05, closure: 0, bite: 0, tongue: 0.25 }),
+  IY: Object.freeze({ open: 0.35, wide: 1, round: 0, closure: 0, bite: 0, tongue: 0.4 }),
+  OH: Object.freeze({ open: 0.72, wide: 0, round: 0.85, closure: 0, bite: 0, tongue: 0.15 }),
+  OO: Object.freeze({ open: 0.35, wide: 0, round: 1, closure: 0, bite: 0, tongue: 0.2 }),
+  L: Object.freeze({ open: 0.42, wide: 0.2, round: 0.1, closure: 0, bite: 0, tongue: 1 }),
+  SZ: Object.freeze({ open: 0.2, wide: 0.5, round: 0.15, closure: 0.15, bite: 0.15, tongue: 0.45 }),
+  TDN: Object.freeze({ open: 0.28, wide: 0.25, round: 0.05, closure: 0.1, bite: 0, tongue: 0.65 }),
+});
+
+// Reference (F1, F2) centroids matching core/sound.js VOWELS for custom formant classification.
+const FORMANT_CENTROIDS = [
+  ['a', Math.log(730), Math.log(1090), 'AA'],
+  ['e', Math.log(530), Math.log(1840), 'EH'],
+  ['i', Math.log(270), Math.log(2290), 'IY'],
+  ['o', Math.log(570), Math.log(840), 'OH'],
+  ['u', Math.log(300), Math.log(870), 'OO'],
+];
+
+const VOWEL_TO_VISEME = { a: 'AA', e: 'EH', i: 'IY', o: 'OH', u: 'OO' };
+
+const DIPHTHONGS = {
+  AY: ['AA', 'IY'],
+  AW: ['AA', 'OO'],
+  OY: ['OH', 'IY'],
+  EY: ['EH', 'IY'],
+  OW: ['OH', 'OO'],
+};
+
+const PHONEME_INFO = {
+  AA: { viseme: 'AA', kind: 'vowel' }, AE: { viseme: 'AA', kind: 'vowel' }, AH: { viseme: 'AA', kind: 'vowel' }, A: { viseme: 'AA', kind: 'vowel' },
+  EH: { viseme: 'EH', kind: 'vowel' }, IH: { viseme: 'EH', kind: 'vowel' }, ER: { viseme: 'EH', kind: 'vowel' }, E: { viseme: 'EH', kind: 'vowel' },
+  IY: { viseme: 'IY', kind: 'vowel' }, I: { viseme: 'IY', kind: 'vowel' },
+  AO: { viseme: 'OH', kind: 'vowel' }, OH: { viseme: 'OH', kind: 'vowel' }, O: { viseme: 'OH', kind: 'vowel' },
+  UW: { viseme: 'OO', kind: 'vowel' }, UH: { viseme: 'OO', kind: 'vowel' }, OO: { viseme: 'OO', kind: 'vowel' }, U: { viseme: 'OO', kind: 'vowel' },
+  M: { viseme: 'MBP', kind: 'bilabial' }, B: { viseme: 'MBP', kind: 'bilabial' }, P: { viseme: 'MBP', kind: 'bilabial' }, MBP: { viseme: 'MBP', kind: 'bilabial' },
+  F: { viseme: 'FV', kind: 'consonant' }, V: { viseme: 'FV', kind: 'consonant' }, FV: { viseme: 'FV', kind: 'consonant' },
+  L: { viseme: 'L', kind: 'consonant' }, R: { viseme: 'L', kind: 'consonant' }, TH: { viseme: 'L', kind: 'consonant' }, DH: { viseme: 'L', kind: 'consonant' },
+  S: { viseme: 'SZ', kind: 'consonant' }, Z: { viseme: 'SZ', kind: 'consonant' }, SH: { viseme: 'SZ', kind: 'consonant' },
+  ZH: { viseme: 'SZ', kind: 'consonant' }, CH: { viseme: 'SZ', kind: 'consonant' }, JH: { viseme: 'SZ', kind: 'consonant' },
+  J: { viseme: 'SZ', kind: 'consonant' }, SZ: { viseme: 'SZ', kind: 'consonant' },
+  T: { viseme: 'TDN', kind: 'consonant' }, D: { viseme: 'TDN', kind: 'consonant' }, N: { viseme: 'TDN', kind: 'consonant' },
+  K: { viseme: 'TDN', kind: 'consonant' }, G: { viseme: 'TDN', kind: 'consonant' }, NG: { viseme: 'TDN', kind: 'consonant' },
+  HH: { viseme: 'TDN', kind: 'consonant' }, H: { viseme: 'TDN', kind: 'consonant' }, TDN: { viseme: 'TDN', kind: 'consonant' },
+  W: { viseme: 'OO', kind: 'consonant' }, Y: { viseme: 'IY', kind: 'consonant' },
+  REST: { viseme: 'REST', kind: 'pause' }, SIL: { viseme: 'REST', kind: 'pause' }, SP: { viseme: 'REST', kind: 'pause' }, PAU: { viseme: 'REST', kind: 'pause' },
+};
+
+const PAUSE_SHORT_MAX = 0.12;
+const PAUSE_MED_MAX = 0.35;
+const MAX_ANTICIPATION = 0.2;
+
+function classifyFormantViseme(who, key, value) {
+  if (typeof value === 'string') {
+    const low = value.toLowerCase();
+    if (Object.hasOwn(VOWEL_TO_VISEME, low)) return VOWEL_TO_VISEME[low];
+    throw new RangeError(`${who}: ${key} must be one of a, e, i, o, u or a list of [hertz, bandwidth, level] triples, got ${JSON.stringify(value)}`);
+  }
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new RangeError(`${who}: ${key} must be one of a, e, i, o, u or a list of [hertz, bandwidth, level] triples`);
+  }
+  for (let i = 0; i < value.length; i++) {
+    const f = value[i];
+    if (!Array.isArray(f) || !Number.isFinite(f[0]) || f[0] <= 0) {
+      throw new RangeError(`${who}: ${key} ${i} must start with a positive, finite frequency in hertz`);
+    }
+  }
+  const lf1 = Math.log(value[0][0]);
+  const hasF2 = value.length >= 2;
+  const lf2 = hasF2 ? Math.log(value[1][0]) : 0;
+  let best = 'AA';
+  let bestDist = Infinity;
+  for (const [, c1, c2, viseme] of FORMANT_CENTROIDS) {
+    const d = hasF2 ? Math.hypot(lf1 - c1, lf2 - c2) : Math.abs(lf1 - c1);
+    if (d < bestDist) { bestDist = d; best = viseme; }
+  }
+  return best;
+}
+
+function parsePhonemeToken(who, raw) {
+  if (typeof raw !== 'string') throw new TypeError(`${who}: phoneme token must be a string, got ${String(raw)}`);
+  const clean = raw.trim().toUpperCase().replace(/[012]$/, '');
+  if (!clean) return null;
+  if (Object.hasOwn(DIPHTHONGS, clean)) {
+    const [from, to] = DIPHTHONGS[clean];
+    return { kind: 'diphthong', from, to, phoneme: clean, weight: 2.2 };
+  }
+  if (Object.hasOwn(PHONEME_INFO, clean)) {
+    const { viseme, kind } = PHONEME_INFO[clean];
+    const weight = kind === 'vowel' ? 1.8 : kind === 'bilabial' ? 0.45 : kind === 'pause' ? 1.0 : 0.55;
+    return { kind, viseme, phoneme: clean, weight };
+  }
+  throw new RangeError(`${who}: unknown phoneme token ${JSON.stringify(raw)}`);
+}
+
+// Compact ~60-rule deterministic English orthographic G2P fallback for `text` cues.
+const G2P_VOWELS = new Set(['a', 'e', 'i', 'o', 'u', 'y']);
+const G2P_SOFT_NEXT = new Set(['e', 'i', 'y']);
+const G2P_MULTI = [
+  ['tion', ['SH', 'AH', 'N']],
+  ['sion', ['ZH', 'AH', 'N']],
+  ['ought', ['AO', 'T']],
+  ['ough', ['OW']],
+  ['augh', ['AO']],
+  ['eigh', ['EY']],
+  ['dge', ['JH']],
+  ['tch', ['CH']],
+  ['igh', ['AY']],
+  ['sch', ['S', 'K']],
+  ['ch', ['CH']],
+  ['sh', ['SH']],
+  ['th', ['TH']],
+  ['ph', ['F']],
+  ['wh', ['W']],
+  ['ng', ['NG']],
+  ['ck', ['K']],
+  ['qu', ['K', 'W']],
+  ['ee', ['IY']],
+  ['ea', ['IY']],
+  ['oo', ['UW']],
+  ['ou', ['AW']],
+  ['ow', ['OW']],
+  ['oi', ['OY']],
+  ['oy', ['OY']],
+  ['ai', ['EY']],
+  ['ay', ['EY']],
+  ['au', ['AO']],
+  ['aw', ['AO']],
+  ['ei', ['EY']],
+  ['ey', ['EY']],
+  ['ie', ['IY']],
+  ['oa', ['OW']],
+  ['oe', ['OW']],
+  ['ue', ['UW']],
+  ['ui', ['UW']],
+  ['eu', ['UW']],
+  ['ew', ['UW']],
+  ['ar', ['AA', 'R']],
+  ['er', ['ER']],
+  ['ir', ['ER']],
+  ['or', ['AO', 'R']],
+  ['ur', ['ER']],
+];
+const G2P_SINGLE = {
+  a: ['AA'], b: ['B'], c: ['K'], d: ['D'], e: ['EH'], f: ['F'], g: ['G'],
+  h: ['HH'], i: ['IH'], j: ['JH'], k: ['K'], l: ['L'], m: ['M'], n: ['N'],
+  o: ['AO'], p: ['P'], q: ['K'], r: ['R'], s: ['S'], t: ['T'], u: ['AH'],
+  v: ['V'], w: ['W'], x: ['K', 'S'], y: ['IH'], z: ['Z'],
+};
+const G2P_MAGIC_E = { a: 'EY', e: 'IY', i: 'AY', o: 'OW', u: 'UW' };
+
+function wordToPhonemes(rawWord) {
+  const w = rawWord.toLowerCase().replace(/[^a-z]/g, '');
+  if (!w) return [];
+  const len = w.length;
+  const isVowel = (ch) => G2P_VOWELS.has(ch);
+  let vowelCount = 0;
+  for (let i = 0; i < len; i++) if (isVowel(w[i])) vowelCount++;
+  const hasSilentFinalE = len >= 3 && w[len - 1] === 'e' && vowelCount >= 2
+    && !['ee', 'oe', 'ue', 'ie', 'ye'].includes(w.slice(len - 2));
+  const magicPos = hasSilentFinalE && !isVowel(w[len - 2]) && len >= 3 && Object.hasOwn(G2P_MAGIC_E, w[len - 3])
+    && (len === 3 || !isVowel(w[len - 4])) ? len - 3 : -1;
+
+  const out = [];
+  let p = 0;
+  while (p < len) {
+    // Word-boundary silent clusters: kn-, wr-, gn-, -gn, -mb, gh.
+    if (p === 0 && (w.startsWith('kn') || w.startsWith('gn'))) { out.push('N'); p += 2; continue; }
+    if (p === 0 && w.startsWith('wr')) { out.push('R'); p += 2; continue; }
+    if (p + 2 === len && w.endsWith('mb')) { out.push('M'); p += 2; continue; }
+    if (p + 2 === len && w.endsWith('gn')) { out.push('N'); p += 2; continue; }
+    if (w.startsWith('gh', p)) { if (p === 0) out.push('G'); p += 2; continue; }
+
+    // Silent final e (after soft c/g has already read it as lookahead).
+    if (hasSilentFinalE && p === len - 1) { p++; continue; }
+
+    // Magic-e vowel lengthening (e.g. make, time, hope, cube, these).
+    if (p === magicPos) { out.push(G2P_MAGIC_E[w[p]]); p++; continue; }
+
+    // Ordered multi-graph rules (4-, 3- and 2-letter sequences).
+    let matched = false;
+    for (let r = 0; r < G2P_MULTI.length; r++) {
+      const [pat, phones] = G2P_MULTI[r];
+      if (w.startsWith(pat, p)) {
+        for (const ph of phones) out.push(ph);
+        p += pat.length;
+        matched = true;
+        break;
+      }
+    }
+    if (matched) continue;
+
+    const ch = w[p];
+    const next = p + 1 < len ? w[p + 1] : '';
+
+    // Soft c/g before e, i, y.
+    if (ch === 'c' && G2P_SOFT_NEXT.has(next)) { out.push('S'); p++; continue; }
+    if (ch === 'g' && G2P_SOFT_NEXT.has(next)) { out.push('JH'); p++; continue; }
+
+    // Context-sensitive y, open-syllable final o/e/u.
+    if (ch === 'y') {
+      if (p === 0 && next && isVowel(next)) out.push('Y');
+      else if (p === len - 1) out.push(vowelCount > 1 ? 'IY' : 'AY');
+      else out.push('IH');
+      p++;
+      continue;
+    }
+    if (ch === 'o' && p === len - 1) { out.push('OW'); p++; continue; }
+    if (ch === 'e' && p === len - 1 && vowelCount === 1) { out.push('IY'); p++; continue; }
+    if (ch === 'u' && (p === len - 1 || (p + 2 < len && !isVowel(next) && isVowel(w[p + 2])))) {
+      out.push('UW'); p++; continue;
+    }
+
+    // Collapse double consonants (e.g. ll, bb, tt, ss).
+    if (!isVowel(ch) && next === ch) {
+      for (const ph of G2P_SINGLE[ch]) out.push(ph);
+      p += 2;
+      continue;
+    }
+
+    for (const ph of G2P_SINGLE[ch]) out.push(ph);
+    p++;
+  }
+  return out;
+}
+
+function textToUnits(who, text) {
+  const units = [];
+  const parts = text.trim().split(/([,.;:!?—]+|\s+)/).filter(Boolean);
+  for (const part of parts) {
+    if (/^\s+$/.test(part)) continue;
+    if (/^[,.;:!?—]+$/.test(part)) {
+      const strong = /[.!?]/.test(part);
+      if (units.length > 0 && units[units.length - 1].kind !== 'pause') {
+        units.push({ kind: 'pause', viseme: 'REST', phoneme: 'REST', pauseSec: strong ? 0.38 : 0.2, weight: strong ? 2.4 : 1.2 });
+      }
+      continue;
+    }
+    const clean = part.replace(/'/g, '');
+    for (const ph of wordToPhonemes(clean)) {
+      const parsed = parsePhonemeToken(who, ph);
+      if (parsed) units.push(parsed);
+    }
+  }
+  while (units.length > 0 && units[units.length - 1].kind === 'pause') units.pop();
+  return units;
+}
+
+function cueToUnits(cue, index) {
+  const who = `speechTrack: cue ${index}`;
+  const hasPhonemes = cue.phonemes !== undefined;
+  const hasFormants = cue.formants !== undefined;
+  const hasText = cue.text !== undefined;
+  if (!hasPhonemes && !hasFormants && !hasText) {
+    throw new TypeError(`${who} must provide phonemes, formants or text`);
+  }
+  const units = [];
+  if (cue.onset !== undefined) {
+    if (typeof cue.onset !== 'string' || !cue.onset.trim()) {
+      throw new TypeError(`${who}: onset must be a non-empty phoneme string, got ${String(cue.onset)}`);
+    }
+    for (const tok of cue.onset.trim().split(/[\s,]+/)) {
+      const parsed = parsePhonemeToken(who, tok);
+      if (parsed) units.push(parsed);
+    }
+  }
+  if (hasPhonemes) {
+    const rawList = typeof cue.phonemes === 'string'
+      ? cue.phonemes.trim().split(/[\s,]+/).filter(Boolean)
+      : Array.isArray(cue.phonemes) ? cue.phonemes : null;
+    if (!rawList || rawList.length === 0) {
+      throw new TypeError(`${who}: phonemes must be a non-empty list or space-separated string of phoneme tokens`);
+    }
+    for (const tok of rawList) {
+      const parsed = parsePhonemeToken(who, tok);
+      if (parsed) units.push(parsed);
+    }
+  } else if (hasFormants) {
+    const fromV = classifyFormantViseme(who, 'formants', cue.formants);
+    const toV = cue.to !== undefined ? classifyFormantViseme(who, 'to', cue.to) : null;
+    if (toV && toV !== fromV) {
+      units.push({ kind: 'diphthong', from: fromV, to: toV, phoneme: `${fromV}_${toV}`, weight: 2.2 });
+    } else {
+      units.push({ kind: 'vowel', viseme: fromV, phoneme: fromV, weight: 1.8 });
+    }
+  } else {
+    if (typeof cue.text !== 'string') throw new TypeError(`${who}: text must be a string, got ${String(cue.text)}`);
+    for (const u of textToUnits(who, cue.text)) units.push(u);
+  }
+  return units;
+}
+
+// Allocate `totalFrames` across a contiguous run of non-pause units, honoring:
+// - >= `hold` frames per emitted viseme segment
+// - protected `MBP` bilabial closures before vowels (dropping non-bilabial consonants first when tight)
+// - 60/40 nucleus/off-glide splits on diphthongs when allocated >= `2 * hold` frames.
+function allocateClause(rawUnits, startFrame, totalFrames, hold, hz, level) {
+  // Collapse consecutive identical non-diphthong visemes within the same clause.
+  const collapsed = [];
+  for (const u of rawUnits) {
+    const prev = collapsed[collapsed.length - 1];
+    if (prev && prev.kind !== 'diphthong' && u.kind !== 'diphthong' && prev.viseme === u.viseme) {
+      if (u.kind === 'bilabial') prev.kind = 'bilabial';
+      continue;
+    }
+    collapsed.push({ ...u });
+  }
+  if (collapsed.length === 0) return [];
+
+  const maxSlots = Math.max(1, Math.floor(totalFrames / hold));
+  const kept = collapsed.slice();
+
+  // If tight, drop non-bilabial consonants first (TDN before SZ/L/FV) to protect MBP and vowels.
+  const dropPriority = (u) => {
+    if (u.kind === 'consonant') return u.viseme === 'TDN' ? 1 : u.viseme === 'SZ' ? 2 : 3;
+    if (u.kind === 'vowel' || u.kind === 'diphthong') return 5;
+    if (u.kind === 'bilabial') return 6;
+    return 4;
+  };
+  while (kept.length > maxSlots) {
+    let worst = -1;
+    let worstScore = Infinity;
+    for (let i = 0; i < kept.length; i++) {
+      const s = dropPriority(kept[i]);
+      if (s < worstScore) { worstScore = s; worst = i; }
+    }
+    if (worst < 0) break;
+    kept.splice(worst, 1);
+  }
+
+  // Decide which diphthongs have budget to split into 2 segments (>= 2 * hold frames each).
+  const splitFlags = kept.map((u) => u.kind === 'diphthong');
+  const minNeeded = () => kept.reduce((sum, _, i) => sum + (splitFlags[i] ? 2 * hold : hold), 0);
+  while (minNeeded() > totalFrames) {
+    const idx = splitFlags.lastIndexOf(true);
+    if (idx < 0) break;
+    splitFlags[idx] = false;
+  }
+
+  const mins = kept.map((_, i) => (splitFlags[i] ? 2 * hold : hold));
+  const hasVowel = kept.some((u) => u.kind === 'vowel' || u.kind === 'diphthong');
+  // Cap consonant duration when sharing a clause with vowels so stops stay crisp while vowels carry duration.
+  const consCap = Math.max(hold, Math.round(0.09 * hz));
+  const caps = kept.map((u) => (hasVowel && (u.kind === 'bilabial' || u.kind === 'consonant') ? consCap : Infinity));
+  const alloc = mins.slice();
+  let rem = Math.max(0, totalFrames - alloc.reduce((a, b) => a + b, 0));
+
+  while (rem > 0) {
+    let weightSum = 0;
+    for (let i = 0; i < kept.length; i++) if (alloc[i] < caps[i]) weightSum += kept[i].weight;
+    if (weightSum === 0) {
+      // Every unit hit its cap (all-consonant or very long syllable); lift caps.
+      for (let i = 0; i < caps.length; i++) caps[i] = Infinity;
+      continue;
+    }
+    let given = 0;
+    const fracs = [];
+    for (let i = 0; i < kept.length; i++) {
+      if (alloc[i] >= caps[i]) continue;
+      const room = caps[i] - alloc[i];
+      const exact = Math.min(room, (rem * kept[i].weight) / weightSum);
+      const whole = Math.floor(exact);
+      alloc[i] += whole;
+      given += whole;
+      if (alloc[i] < caps[i]) fracs.push([exact - whole, i]);
+    }
+    rem -= given;
+    if (rem > 0 && given === 0) {
+      fracs.sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+      for (let k = 0; k < fracs.length && rem > 0; k++) {
+        const idx = fracs[k][1];
+        if (alloc[idx] < caps[idx]) { alloc[idx]++; rem--; }
+      }
+    }
+  }
+
+  const out = [];
+  let cursor = startFrame;
+  for (let i = 0; i < kept.length; i++) {
+    const u = kept[i];
+    const frames = alloc[i];
+    if (u.kind === 'diphthong' && splitFlags[i] && frames >= 2 * hold) {
+      const nucleus = Math.max(hold, Math.min(frames - hold, Math.round(frames * 0.6)));
+      out.push({ viseme: u.from, phoneme: u.phoneme, startFrame: cursor, endFrame: cursor + nucleus, isVowel: true, isBilabial: false, level });
+      out.push({ viseme: u.to, phoneme: u.phoneme, startFrame: cursor + nucleus, endFrame: cursor + frames, isVowel: true, isBilabial: false, level });
+    } else if (u.kind === 'diphthong') {
+      out.push({ viseme: u.from, phoneme: u.phoneme, startFrame: cursor, endFrame: cursor + frames, isVowel: true, isBilabial: false, level });
+    } else {
+      out.push({
+        viseme: u.viseme,
+        phoneme: u.phoneme,
+        startFrame: cursor,
+        endFrame: cursor + frames,
+        isVowel: u.kind === 'vowel',
+        isBilabial: u.kind === 'bilabial',
+        level,
+      });
+    }
+    cursor += frames;
+  }
+  return out;
+}
+
+/**
+ * Deterministic frame-quantized viseme speech track: `speechTrack(cues, opts)(seconds)`
+ * returns frozen `{ frame, viseme, open, wide, round, closure, bite, tongue, relax }`
+ * weights in [0, 1] without assuming any face geometry or drawing style.
+ *
+ * `cues` are `{ at, length, level?, phonemes | formants (+ to, onset) | text }` in
+ * non-decreasing `at` order. Enforces 60/40 diphthong splits, pre-vowel M/B/P bilabial
+ * closures (`open: 0, closure: 1` for >= `hold` frames), `<= 200 ms` vowel anticipation,
+ * 3-tier pause relaxation (`< 0.12 s` hold/coarticulate, `0.12..0.35 s` partial relax,
+ * `>= 0.35 s` full neutral rest), and `>= hold`-frame minimum holds (default 2).
+ */
+function speechTrack(cues, opts = {}) {
+  if (!Array.isArray(cues)) {
+    throw new TypeError('speechTrack: cues must be a list of { at, length, phonemes | formants | text } objects');
+  }
+  if (opts === null || typeof opts !== 'object' || Array.isArray(opts)) {
+    throw new TypeError(`speechTrack: options must be { hz, hold, anticipation }, got ${Array.isArray(opts) ? '[...]' : opts}`);
+  }
+  const { hz = 24, hold = 2, anticipation = 0.12 } = opts;
+  if (!Number.isFinite(hz) || hz <= 0) {
+    throw new RangeError(`speechTrack: hz must be a positive, finite frame rate, got ${hz}`);
+  }
+  if (!Number.isSafeInteger(hold) || hold < 1) {
+    throw new RangeError(`speechTrack: hold must be a whole number of frames >= 1, got ${hold}`);
+  }
+  if (!Number.isFinite(anticipation) || anticipation < 0 || anticipation > MAX_ANTICIPATION) {
+    throw new RangeError(`speechTrack: anticipation must be a finite number of seconds in [0, 0.2], got ${anticipation}`);
+  }
+
+  const parsedCues = [];
+  for (let i = 0; i < cues.length; i++) {
+    const c = cues[i];
+    if (c === null || typeof c !== 'object' || Array.isArray(c)) {
+      throw new TypeError(`speechTrack: cue ${i} must be an object`);
+    }
+    if (!Number.isFinite(c.at)) throw new TypeError(`speechTrack: cue ${i} needs a finite start time at, got ${c.at}`);
+    if (c.at < 0) throw new RangeError(`speechTrack: cue ${i} start time at must be >= 0, got ${c.at}`);
+    if (i > 0 && c.at < parsedCues[i - 1].at) {
+      throw new RangeError(`speechTrack: cue ${i} at ${c.at} comes before cue ${i - 1} at ${parsedCues[i - 1].at}; list cues in time order`);
+    }
+    if (!Number.isFinite(c.length) || c.length <= 0) {
+      throw new RangeError(`speechTrack: cue ${i} length must be a positive, finite number of seconds, got ${c.length}`);
+    }
+    const level = c.level === undefined ? 1 : c.level;
+    if (!Number.isFinite(level) || level < 0 || level > 1) {
+      throw new RangeError(`speechTrack: cue ${i} level must be a finite number in [0, 1], got ${level}`);
+    }
+    const units = cueToUnits(c, i);
+    parsedCues.push({ at: c.at, length: c.length, level, units });
+  }
+
+  const events = [];
+  for (let ci = 0; ci < parsedCues.length; ci++) {
+    const c = parsedCues[ci];
+    if (c.units.length === 0) continue;
+    const rawStart = Math.round(c.at * hz);
+    const prevEnd = events.length > 0 ? events[events.length - 1].endFrame : -Infinity;
+    const cueStart = Math.max(rawStart, prevEnd);
+    const nextStart = ci + 1 < parsedCues.length ? Math.round(parsedCues[ci + 1].at * hz) : Infinity;
+    let cueEnd = Math.max(cueStart + hold, Math.round((c.at + c.length) * hz));
+    if (cueEnd > nextStart) cueEnd = nextStart;
+    const totalFrames = cueEnd - cueStart;
+    if (totalFrames < hold) continue;
+
+    // Split cue units on explicit pause markers (from clause punctuation or REST tokens).
+    const clauses = [];
+    const pauses = [];
+    let cur = [];
+    for (const u of c.units) {
+      if (u.kind === 'pause') {
+        if (cur.length > 0) { clauses.push(cur); pauses.push(u.pauseSec || 0.2); cur = []; }
+      } else {
+        cur.push(u);
+      }
+    }
+    if (cur.length > 0) clauses.push(cur);
+    if (clauses.length === 0) continue;
+
+    if (clauses.length === 1) {
+      for (const ev of allocateClause(clauses[0], cueStart, totalFrames, hold, hz, c.level)) events.push(ev);
+    } else {
+      const minClauseFrames = clauses.map((cl) => Math.max(hold, Math.min(cl.length * hold, hold)));
+      const minSpeech = minClauseFrames.reduce((a, b) => a + b, 0);
+      const pauseFrames = pauses.map((sec) => Math.max(1, Math.round(sec * hz)));
+      let pauseSum = pauseFrames.reduce((a, b) => a + b, 0);
+      if (minSpeech + pauseSum > totalFrames) {
+        const availPause = Math.max(0, totalFrames - minSpeech);
+        const scale = pauseSum > 0 ? availPause / pauseSum : 0;
+        for (let k = 0; k < pauseFrames.length; k++) pauseFrames[k] = Math.floor(pauseFrames[k] * scale);
+        pauseSum = pauseFrames.reduce((a, b) => a + b, 0);
+      }
+      const speechBudget = totalFrames - pauseSum;
+      const clauseWeights = clauses.map((cl) => cl.reduce((s, u) => s + u.weight, 0));
+      const wSum = clauseWeights.reduce((a, b) => a + b, 0);
+      const clauseFrames = minClauseFrames.slice();
+      let rem = Math.max(0, speechBudget - minSpeech);
+      for (let k = 0; k < clauses.length; k++) {
+        const share = k === clauses.length - 1 ? rem : Math.floor((rem * clauseWeights[k]) / Math.max(1e-9, wSum));
+        clauseFrames[k] += share;
+        rem -= share;
+      }
+      let cursor = cueStart;
+      for (let k = 0; k < clauses.length; k++) {
+        for (const ev of allocateClause(clauses[k], cursor, clauseFrames[k], hold, hz, c.level)) events.push(ev);
+        cursor += clauseFrames[k] + (k < pauseFrames.length ? pauseFrames[k] : 0);
+      }
+    }
+  }
+
+  const starts = events.map((e) => e.startFrame);
+  const publicEvents = Object.freeze(events.map((e) => Object.freeze({
+    viseme: e.viseme,
+    phoneme: e.phoneme,
+    startFrame: e.startFrame,
+    endFrame: e.endFrame,
+    start: e.startFrame / hz,
+    end: e.endFrame / hz,
+  })));
+
+  const scaledWeights = (viseme, lvl) => {
+    const w = VISEME_WEIGHTS[viseme];
+    return {
+      open: w.open * lvl,
+      wide: w.wide * lvl,
+      round: w.round * lvl,
+      closure: w.closure * lvl,
+      bite: w.bite * lvl,
+      tongue: w.tongue * lvl,
+    };
+  };
+
+  // Find the nearest upcoming vowel event within `anticipation` seconds (strictly <= 0.2 s),
+  // stopping if a full-rest gap (>= 0.35 s) or another vowel comes first.
+  const upcomingVowel = (fromIndex, frame) => {
+    if (anticipation <= 0) return null;
+    for (let k = fromIndex; k < events.length; k++) {
+      const ev = events[k];
+      const dt = (ev.startFrame - frame) / hz;
+      if (dt <= 0) continue;
+      if (dt > anticipation + 1e-9) return null;
+      if (k > fromIndex && (ev.startFrame - events[k - 1].endFrame) / hz >= PAUSE_MED_MAX) return null;
+      if (ev.isVowel) return { ev, dt };
+    }
+    return null;
+  };
+
+  const applyAnticipation = (state, fromIndex, frame, blockOpen, allowPreOpen) => {
+    const nextV = upcomingVowel(fromIndex, frame);
+    if (!nextV) return;
+    const u = clamp01(1 - nextV.dt / anticipation);
+    if (u <= 0) return;
+    const easeU = smoothstep(0, 1, u);
+    const vw = scaledWeights(nextV.ev.viseme, nextV.ev.level);
+    state.round = Math.max(state.round, vw.round * easeU * 0.8);
+    state.wide = Math.max(state.wide, vw.wide * easeU * 0.8);
+    if (!blockOpen && allowPreOpen) {
+      state.open = Math.max(state.open, vw.open * easeU * 0.35);
+      state.relax = state.relax * (1 - 0.5 * easeU);
+    }
+  };
+
+  const sampleFrame = (frame) => {
+    const base = { viseme: 'REST', open: 0, wide: 0, round: 0, closure: 0, bite: 0, tongue: 0, relax: 1 };
+    if (events.length === 0) {
+      return Object.freeze({ frame, ...base });
+    }
+    const idx = lastAtOrBefore(starts, frame);
+    if (idx < 0) {
+      // Before the first event: full rest, with <= 200 ms vowel anticipation into the opening vowel.
+      applyAnticipation(base, 0, frame, false, true);
+    } else {
+      const prev = events[idx];
+      if (frame < prev.endFrame) {
+        // Inside an active viseme event.
+        const w = scaledWeights(prev.viseme, prev.level);
+        base.viseme = prev.viseme;
+        base.open = w.open;
+        base.wide = w.wide;
+        base.round = w.round;
+        base.closure = w.closure;
+        base.bite = w.bite;
+        base.tongue = w.tongue;
+        base.relax = 0;
+        if (!prev.isVowel) {
+          applyAnticipation(base, idx + 1, frame, prev.isBilabial, false);
+          if (prev.isBilabial) {
+            base.open = 0;
+            base.closure = prev.level;
+          }
+        }
+      } else if (idx + 1 < events.length) {
+        // Inter-event gap: 3-tier pause relaxation (< 0.12 s, 0.12..0.35 s, >= 0.35 s).
+        const next = events[idx + 1];
+        const gapFrames = next.startFrame - prev.endFrame;
+        const gapSec = gapFrames / hz;
+        const p = (frame - prev.endFrame + 0.5) / gapFrames;
+        if (gapSec < PAUSE_SHORT_MAX) {
+          const pw = scaledWeights(prev.viseme, prev.level);
+          const nw = scaledWeights(next.viseme, next.level);
+          const blend = smoothstep(0, 1, p);
+          base.viseme = p < 0.5 ? prev.viseme : next.viseme;
+          base.open = lerp(pw.open, nw.open, blend);
+          base.wide = lerp(pw.wide, nw.wide, blend);
+          base.round = lerp(pw.round, nw.round, blend);
+          base.closure = lerp(pw.closure, nw.closure, blend);
+          base.bite = lerp(pw.bite, nw.bite, blend);
+          base.tongue = lerp(pw.tongue, nw.tongue, blend);
+          base.relax = 0;
+          applyAnticipation(base, idx + 1, frame, base.viseme === 'MBP', false);
+        } else if (gapSec < PAUSE_MED_MAX) {
+          const gFrac = (gapSec - PAUSE_SHORT_MAX) / (PAUSE_MED_MAX - PAUSE_SHORT_MAX);
+          const peakRelax = 0.35 + 0.35 * gFrac;
+          const arch = 0.65 + 0.35 * Math.sin(Math.PI * p);
+          const relax = clamp01(peakRelax * arch);
+          const keep = 1 - relax;
+          const pw = scaledWeights(prev.viseme, prev.level);
+          base.viseme = prev.viseme;
+          base.open = pw.open * keep;
+          base.wide = pw.wide * keep;
+          base.round = pw.round * keep;
+          base.closure = pw.closure * keep;
+          base.bite = pw.bite * keep;
+          base.tongue = pw.tongue * keep;
+          base.relax = relax;
+          applyAnticipation(base, idx + 1, frame, false, false);
+        } else {
+          // Long pause >= 0.35 s: full neutral rest, with <= 200 ms anticipation into the next vowel.
+          applyAnticipation(base, idx + 1, frame, false, true);
+        }
+      }
+      // After last event: stays full neutral rest (`base`).
+    }
+    return Object.freeze({
+      frame,
+      viseme: base.viseme,
+      open: clamp01(base.open),
+      wide: clamp01(base.wide),
+      round: clamp01(base.round),
+      closure: clamp01(base.closure),
+      bite: clamp01(base.bite),
+      tongue: clamp01(base.tongue),
+      relax: clamp01(base.relax),
+    });
+  };
+
+  const track = (seconds) => {
+    if (!Number.isFinite(seconds)) {
+      throw new TypeError(`speechTrack: the moment must be a finite number, got ${seconds}`);
+    }
+    return sampleFrame(Math.floor(seconds * hz + 1e-9));
+  };
+  track.hz = hz;
+  track.hold = hold;
+  track.events = publicEvents;
+  return Object.freeze(track);
+}
+
+module.exports = { span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars, shots, shotAt, spring, follow, recoil, looped, palindrome, cadence, speechTrack };
