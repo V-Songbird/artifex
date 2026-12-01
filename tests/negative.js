@@ -9892,6 +9892,13 @@ const MUTATIONS = [
     expect: 'a distance birth due where its source sets off slowly does not wait for the next frame',
   },
   {
+    why: 'a distance birth due where the source sets off slowly far from the origin ignores coordinate rounding',
+    file: 'core/particles.js',
+    from: '4 * Number.EPSILON * (moved + 2 * want)',
+    to: '4 * Number.EPSILON * (2 * want)',
+    expect: 'a distance birth due where its source sets off slowly does not wait for the next frame',
+  },
+  {
     why: 'a birth reached by rounding has an age below 0',
     file: 'core/particles.js',
     from: 'const age = Math.max(0, now - times[k]);',

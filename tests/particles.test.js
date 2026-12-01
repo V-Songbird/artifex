@@ -801,6 +801,26 @@ test('a distance birth due where its source sets off slowly does not wait for th
       }
     }
   }
+  // Small travel far from the origin (well above 1/100,000 of the coordinates per second): coordinate rounding dominates the travel sum.
+  for (const [how, go] of [['in', ease.in], ['inOut', ease.inOut]]) {
+    for (const [from, vx, vy] of [[960, 0.3, -0.2], [1e4, 0.3, -0.2], [1e4, 0.5, 0.2], [1e5, 3, -2]]) {
+      for (const moving of [1, 2]) {
+        const path = (t) => {
+          const i = Math.min(moves - 1, Math.floor(t / moving));
+          return i + go((t - i * moving) / moving);
+        };
+        const spec = { name: 'p', length: moves * moving, position: (t) => [from + vx * path(t), from + vy * path(t)], distance: Math.hypot(vx, vy), life: 2 / 24 };
+        for (const loop of [false, true]) {
+          const source = make({ ...spec, loop });
+          for (let k = 1; k < moves; k++) {
+            for (const [after, expected] of [[-1, ''], [0, 'p0'], [1, 'p1'], [2, '']]) {
+              cases.push([`${how} far, [${vx}, ${vy}] from ${from} by ${moving} s${loop ? ' in a loop' : ''}, move ${k}, ${after} frames on`, showing(source, 24 * k * moving + after, 24), expected]);
+            }
+          }
+        }
+      }
+    }
+  }
   // Control: steady slow routes and births due between frames keep their own frames.
   for (const speed of [1, 0.1, 0.01]) {
     const steady = make({ name: 'p', length: 60, position: (t) => [960 + speed * t, 540], distance: speed / 24, life: 1 / 24 });
