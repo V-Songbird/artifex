@@ -63,9 +63,41 @@ test('a static layer is copied from its second draw, and every frame equals draw
   assert.equal(paint.calls, 3, 'painted on the first frame, then on the second with its opacity check, then copied');
 });
 
-test('a frame worker\'s canvas shows the layer\'s copy from its first draw, so a layer in one place looks the same whichever frame it drew first', (t) => {
-  t.after(() => { delete globalThis.OffscreenCanvas; });
+/** OffscreenCanvas for one test, and unless `signal` is false the name core/film.js sets in its frame workers. */
+function frameWorker(t, signal = true) {
+  t.after(() => { delete globalThis.OffscreenCanvas; delete globalThis.__artifexFrameWorker; });
   globalThis.OffscreenCanvas = class { constructor(w, h) { this.width = w; this.height = h; fakeCanvas(this, nullSurface); } };
+  if (signal) globalThis.__artifexFrameWorker = true;
+}
+
+test('outside a frame worker an OffscreenCanvas draws and copies a layer as a page canvas does', (t) => {
+  frameWorker(t, false);
+  const bleed = (g) => { g.fillStyle = '#e8e0d0'; g.fillRect(-9, -9, 60, 60); };
+  // Each draw as [scale, x]: how often it ran paint, 0 where it put a copy back.
+  const paints = (c, draws) => {
+    const g = c.getContext('2d'), state = {};
+    return draws.map(([k, x]) => {
+      const paint = counted(bleed);
+      g.setTransform(k, 0, 0, k, x, 0);
+      layer(g, state, 'ground', [0, 0, 10, 6], paint);
+      return paint.calls;
+    });
+  };
+  for (const [what, draws, calls] of [
+    ['in one place: direct, direct and judged, put', [[1, 0], [1, 0], [1, 0]], [1, 2, 0]],
+    ['partly off the canvas: its copy is put in another place too', [[1, 14], [1, 14], [1, 14], [1, 0], [1, -4]], [1, 2, 0, 0, 0]],
+    ['at two scales: each keeps its copy', [[1, 0], [1, 0], [2, 0], [2, 0], [1, 0], [2, 0]], [1, 2, 1, 2, 0, 0]],
+  ]) {
+    assert.deepEqual(paints(new OffscreenCanvas(20, 12), draws), calls, what);
+    assert.deepEqual(paints(canvas(20, 12), draws), calls, 'a page canvas, ' + what);
+  }
+});
+
+test('a frame worker\'s canvas shows the layer\'s copy from its first draw, so a layer in one place looks the same whichever frame it drew first', (t) => {
+  const page = canvas(10, 6).getContext('2d'), kept = {};
+  const onPage = [0, 1, 2].map(() => { const paint = counted(ground); layer(page, kept, 'ground', [0, 0, 10, 6], paint); return paint.calls; });
+  assert.deepEqual(onPage, [1, 2, 0], 'a page canvas draws its first two directly');
+  frameWorker(t);
   // What a surface does for one layer: 'paint', or 'put' where drawImage lays a copy at (0, 0).
   const draw = (g, state, paint, log) => {
     const { drawImage } = g;
@@ -77,8 +109,7 @@ test('a frame worker\'s canvas shows the layer\'s copy from its first draw, so a
     const g = c.getContext('2d'), state = {};
     return [0, 1, 2].map(() => { const log = []; draw(g, state, paint, log); return log.join(' '); });
   };
-  assert.deepEqual(ops(new OffscreenCanvas(10, 6), ground), ['paint put', 'put', 'put'], 'without a document every draw ends with the copy');
-  assert.deepEqual(ops(canvas(10, 6), ground), ['paint', 'paint', 'put'], 'a page canvas draws its first two directly');
+  assert.deepEqual(ops(new OffscreenCanvas(10, 6), ground), ['paint put', 'put', 'put'], 'every draw ends with the copy');
   const sheer = (g) => { g.fillStyle = '#ffffff80'; g.fillRect(0, 0, 10, 6); };
   assert.deepEqual(ops(new OffscreenCanvas(10, 6), sheer), ['paint', 'paint', 'paint'], 'a translucent layer is never copied');
   // The frames themselves: the stand-in has no antialiasing, so each equals drawing it.
@@ -88,8 +119,7 @@ test('a frame worker\'s canvas shows the layer\'s copy from its first draw, so a
 });
 
 test('a frame worker\'s canvas puts back a copy of a layer partly off it only in the same place', (t) => {
-  t.after(() => { delete globalThis.OffscreenCanvas; });
-  globalThis.OffscreenCanvas = class { constructor(w, h) { this.width = w; this.height = h; fakeCanvas(this, nullSurface); } };
+  frameWorker(t);
   // The layer is painted twice, once to judge its opacity, wherever it is copied, and never where its copy is put.
   for (const [offsets, calls] of [[[4, 0, 0], 4], [[-4, 0, 0], 4], [[4, 4, 0, 0], 4], [[0, 4, 0, -4], 8]]) {
     const g = new OffscreenCanvas(10, 6).getContext('2d'), state = {}, paint = counted(ground);
@@ -110,8 +140,6 @@ test('a frame worker\'s canvas puts back a copy of a layer partly off it only in
 });
 
 test('a ground a pixel larger than a rounded-down film canvas is put from its copy in a frame worker, as on the page', (t) => {
-  t.after(() => { delete globalThis.OffscreenCanvas; });
-  globalThis.OffscreenCanvas = class { constructor(w, h) { this.width = w; this.height = h; fakeCanvas(this, nullSurface); } };
   // Painted past its box, so its last row is opaque although the canvas cuts that row off.
   const bleed = (g) => { g.fillStyle = '#e8e0d0'; g.fillRect(-2, -2, 14, 10); };
   const direct = (c) => {
@@ -119,12 +147,12 @@ test('a ground a pixel larger than a rounded-down film canvas is put from its co
     return [0, 1, 2, 3].map(() => { let n = 0; layer(g, state, 'ground', [0, 0, 10, 6], (s) => { if (s === g) n++; bleed(s); }); return n; });
   };
   assert.deepEqual(direct(canvas(10, 5)), [1, 1, 0, 0], 'the page draws it directly twice');
+  frameWorker(t);
   assert.deepEqual(direct(new OffscreenCanvas(10, 5)), [1, 0, 0, 0], 'and a worker once, to take the copy it shows');
 });
 
 test('a layer drawn at many scales in a frame worker leaves room under the cap for a later static layer', (t) => {
-  t.after(() => { delete globalThis.OffscreenCanvas; });
-  globalThis.OffscreenCanvas = class { constructor(w, h) { this.width = w; this.height = h; fakeCanvas(this, nullSurface); } };
+  frameWorker(t);
   const g = new OffscreenCanvas(20, 12).getContext('2d'), state = {};
   const bleed = (s) => { s.fillStyle = '#e8e0d0'; s.fillRect(-2, -2, 14, 10); };
   const draw = (key, scale) => {

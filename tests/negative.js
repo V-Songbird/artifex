@@ -504,9 +504,23 @@ const MUTATIONS = [
   {
     why: 'a frame worker draws a layer direct on its first two frames, so a pooled film depends on which frames each worker took',
     file: 'core/layer.js',
-    from: '  const detached = !g.canvas.ownerDocument;',
-    to: '  const detached = false;',
+    from: '  const inWorker = globalThis.__artifexFrameWorker === true;',
+    to: '  const inWorker = false;',
     expect: 'a frame worker\'s canvas shows the layer\'s copy from its first draw, so a layer in one place looks the same whichever frame it drew first',
+  },
+  {
+    why: 'a one-thread film\'s layer on an OffscreenCanvas is copied and put as in a frame worker, which changes the film',
+    file: 'core/layer.js',
+    from: '  const inWorker = globalThis.__artifexFrameWorker === true;',
+    to: '  const inWorker = !g.canvas.ownerDocument;',
+    expect: 'outside a frame worker an OffscreenCanvas draws and copies a layer as a page canvas does',
+  },
+  {
+    why: 'a frame worker never tells layer() it is one, so its layers are drawn direct on its first two frames',
+    file: 'core/film.js',
+    from: '  scope.__artifexFrameWorker = true;\n',
+    to: '',
+    expect: 'a frame worker\'s layers show their copy from the first draw, on its frame and on an OffscreenCanvas the piece makes, and a library loaded elsewhere never does',
   },
   {
     why: 'the workers draw a pooled film\'s first frames, where the page draws a layer direct',
@@ -602,7 +616,7 @@ const MUTATIONS = [
   {
     why: 'a frame worker shows a copy taken partly off its canvas in another place, and leaves blank strips there',
     file: 'core/layer.js',
-    from: '  const clipped = detached && !(at.dx >= 0 &&',
+    from: '  const clipped = inWorker && !(at.dx >= 0 &&',
     to: '  const clipped = false && !(at.dx >= 0 &&',
     expect: 'a frame worker\'s canvas puts back a copy of a layer partly off it only in the same place',
   },
@@ -616,7 +630,7 @@ const MUTATIONS = [
   {
     why: 'a layer that zooms fills a frame worker\'s cap with copies it shows once, so later static layers are drawn directly',
     file: 'core/layer.js',
-    from: '  if (detached && last !== undefined) {',
+    from: '  if (inWorker && last !== undefined) {',
     to: '  if (false && last !== undefined) {',
     expect: 'a layer drawn at many scales in a frame worker leaves room under the cap for a later static layer',
   },

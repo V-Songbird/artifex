@@ -2994,3 +2994,45 @@ test('a frame worker\'s sprites ask for the canvas the page\'s sprites do on eve
     assert.deepEqual(bake && bake.asked, { colorSpace: 'srgb', willReadFrequently: baked }, `route: ${route}, memory: ${memory}, rasterizer: ${rasterizer}`);
   }
 });
+
+test('a frame worker\'s layers show their copy from the first draw, on its frame and on an OffscreenCanvas the piece makes, and a library loaded elsewhere never does', async () => {
+  const vm = require('node:vm');
+  const { bundle } = require('../tools/build-page.js');
+  // Each draw logs how often the layer on the frame and the layer on the piece's own canvas ran paint.
+  const source = `${bundle()}
+    __def("examples/index.js", function (module, exports, require) {
+      const { layer } = require("../core/layer.js");
+      module.exports = { own: {
+        name: "own", size: { w: 64, h: 48 }, time: { duration: 1, hz: 4 }, outputs: ["raster"],
+        draw(g, s) {
+          s.own = s.own || new OffscreenCanvas(64, 48);
+          painted.push([g, s.own.getContext("2d")].map((b) => {
+            let n = 0;
+            layer(b, s, "ground", [0, 0, 64, 48], (q) => { n++; q.fillStyle = "#e8e0d0"; q.fillRect(0, 0, 64, 48); });
+            return n;
+          }).join(" "));
+        },
+      } };
+    });\n`;
+  const realm = () => {
+    const scope = {
+      painted: [], createImageBitmap: async () => ({ close() {} }), postMessage: (msg) => { scope.said = msg; },
+      OffscreenCanvas: class { constructor(w, h) { this.width = w; this.height = h; fakeCanvas(this, nullSurface); } },
+    };
+    return Object.assign(scope, { self: scope });
+  };
+  // The frame worker, started as exportFilm starts one.
+  const worker = realm();
+  vm.runInNewContext(`${source}(${workerMain.toString()})(self, __require("")("core/piece.js"), __require("")("core/render.js"), __require("")("examples/index.js"), __require("")("core/film.js").rgbaToNV12);`, worker);
+  await worker.onmessage({ data: { kind: 'init', name: 'own', seed: 1, state: {}, heads: [0, 0.25, 0.5], width: 64, height: 48, scale: 1, route: 'gpu', memory: false, rasterizer: null, fw: 16, fh: 12 } });
+  await worker.onmessage({ data: { kind: 'batch', start: 0, count: 3 } });
+  assert.deepEqual([worker.said.kind, worker.said.items.some((item) => item.error)], ['batchDone', false]);
+  assert.deepEqual(worker.painted, ['2 2', '0 0', '0 0'], 'painted and judged once, then put');
+  // Any other realm without a document, such as a caller's own worker that draws the film on one thread.
+  const other = realm();
+  vm.runInNewContext(`${source}
+    const piece = __require("")("core/piece.js").validate(__require("")("examples/index.js").own);
+    const solved = { seed: 1, state: {} }, g = new OffscreenCanvas(64, 48).getContext("2d");
+    for (const t of [0, 0.25, 0.5]) __require("")("core/render.js").drawFrame(g, piece, solved, t, { scale: 1, createCanvas: (w, h) => new OffscreenCanvas(w, h) });`, other);
+  assert.deepEqual(other.painted, ['1 1', '2 2', '0 0'], 'two direct draws, then put');
+});

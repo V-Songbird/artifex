@@ -6,16 +6,20 @@
 // On any other surface it runs `paint`, so an SVG keeps every path and the
 // benchmark's null surface measures the piece's own calls.
 //
-// THE COPY IS EXACT, OR THERE IS NO COPY. The copy is taken from the surface
+// WHEN A COPY IS KEPT, AND WHAT IT HOLDS. The copy is taken from the surface
 // itself, just after it drew the layer, so it holds the pixels that surface's
 // own rasteriser made. It is kept only when the layer alone is opaque across
-// its box -- then nothing under it shows through, and putting the copy back on
-// whole device pixels leaves what drawing the layer alone would. Drawn directly
-// with the frame's other marks, though, a GPU may rasterise the layer's edges
-// differently: installed Edge does, by up to 10 levels on readout, so a frame
-// drawn direct and the same frame drawn from a copy are not the same pixels. A
-// translucent layer is drawn directly instead, and so is a rotated or skewed
-// surface, a box off the pixel grid, and anything past the cap.
+// its box, so nothing under it shows through. Put back on whole device pixels,
+// it leaves what drawing the layer alone would, as long as `paint` keeps to its
+// box and the whole box was on the canvas, or the copy goes back where it was
+// taken. Paint past the box is not in the copy, and neither is a part of the box
+// off the canvas. Outside a frame worker such a copy is put in other places too,
+// where that part is left blank. Drawn directly with the frame's other marks, a
+// GPU may also rasterise the layer's edges differently: installed Edge does, by
+// up to 10 levels on readout, so there a frame drawn direct and the same frame
+// drawn from a copy are not the same pixels. A translucent layer is drawn
+// directly instead, and so is a rotated or skewed surface, a box off the pixel
+// grid, and anything past the cap.
 //
 // WHAT PAINT MAY READ: the surface it is handed and the solved state, never the
 // playhead. A copy does not change between frames, so a paint that read the
@@ -31,10 +35,10 @@ const CAP = 2 ** 25;
 
 // One cache per canvas and solve, released with either: a copy holds the pixels
 // of the canvas it was taken from, so it is never put on another. Entry per
-// layer, scale, box and canvas size, and off a document for each place partly
-// off the canvas: 'seen' after its first draw on a document's canvas, 'direct'
+// layer, scale, box and canvas size, and in a frame worker for each place partly
+// off the canvas: 'seen' after its first draw outside a frame worker, 'direct'
 // when it cannot be kept, or the copy's canvas. `last` is the entry of each
-// layer's one copy off a document.
+// layer's one copy in a frame worker.
 const caches = new WeakMap();
 
 /**
@@ -43,18 +47,21 @@ const caches = new WeakMap();
  *
  * On a raster surface the first draw at a device scale paints directly; the
  * second paints directly again and keeps a copy; every later draw puts the copy
- * back. A frame drawn once costs nothing extra, and `paint` runs at most three
- * times per layer and scale.
+ * back. A frame drawn once costs nothing extra, and `paint` runs three times for
+ * a layer kept at a scale on one canvas in one solve. A layer that cannot be kept
+ * is painted on every draw.
  *
- * A canvas outside a document, such as an OffscreenCanvas, paints, judges and
- * copies the layer on its first draw and puts the copy back at once, so a layer
- * whose paint keeps to its box and stays at one scale in one place, within the
- * cap, looks the same whichever frame that canvas drew first. There a copy taken
- * with the box partly off the canvas is put back only in the same place, and a
- * new copy replaces that layer's last one. So a layer drawn at a new scale on
- * every frame, or at two scales in each, is copied every time, and where a page
- * draws it directly the pixels can differ: in Edge, the pooled film of such a
- * zoom held other bytes than one thread's. A copy still uses its part of the cap.
+ * In a frame worker of a pooled film (core/film.js), every canvas instead
+ * paints, judges and copies the layer on its first draw and puts the copy back
+ * at once, so a layer whose paint keeps to its box and stays at one scale in one
+ * place, within the cap, looks the same whichever frame that canvas drew first.
+ * There a copy taken with the box partly off the canvas is put back only in the
+ * same place, and a new copy replaces that layer's last one. So a layer drawn at
+ * a new scale on every frame, or at two scales in each, is copied every time, and
+ * where a page draws it directly the pixels can differ: in Edge, the pooled film
+ * of such a zoom held other bytes than one thread's. A copy still uses its part
+ * of the cap. An OffscreenCanvas anywhere else, such as one a piece draws on in
+ * a one-thread film, follows the first rule.
  *
  * `key` names the layer within its solve; `opt.cap` replaces the pixel cap.
  * Drawing state set by `paint` does not leak into the frame.
@@ -65,13 +72,16 @@ function layer(g, state, key, box, paint, opt = {}) {
   }
   const at = place(g, box);
   if (!at) return direct(g, state, paint);
-  // A canvas outside a document is a frame worker's (core/film.js), which draws
-  // whichever frames it is handed, so its first draw already shows the copy. A
-  // copy holds only what was on the canvas, so there one taken partly off it is
-  // put back only in the same place. That is also where a ground larger than a
+  // workerMain in core/film.js sets this name in each frame worker. A worker
+  // draws whichever frames it is handed, so the first draw on each canvas there,
+  // its own or one the piece makes, already shows the copy. A missing document
+  // is no sign of one: an OffscreenCanvas in a one-thread film has none either,
+  // on the page or in a worker of the caller's own, and keeps the page's rule. A
+  // copy holds only what was on the canvas, so in a frame worker one taken partly
+  // off it is put back only in the same place. That is also where a ground larger than a
   // film's rounded-down canvas by a pixel lies, on every frame.
-  const detached = !g.canvas.ownerDocument;
-  const clipped = detached && !(at.dx >= 0 && at.dy >= 0 && at.dx + at.w <= g.canvas.width && at.dy + at.h <= g.canvas.height);
+  const inWorker = globalThis.__artifexFrameWorker === true;
+  const clipped = inWorker && !(at.dx >= 0 && at.dy >= 0 && at.dx + at.w <= g.canvas.width && at.dy + at.h <= g.canvas.height);
   let solves = caches.get(g.canvas);
   if (!solves) caches.set(g.canvas, solves = new WeakMap());
   let cache = solves.get(state);
@@ -79,17 +89,17 @@ function layer(g, state, key, box, paint, opt = {}) {
   const name = `${key}:${box.join(',')}`;
   const id = `${key}@${at.scale}:${box.join(',')}:${g.canvas.width}x${g.canvas.height}${clipped ? `:${at.dx},${at.dy}` : ''}`;
   const entry = cache.entries.get(id);
-  if (entry === 'direct' || (entry === undefined && !detached)) {
+  if (entry === 'direct' || (entry === undefined && !inWorker)) {
     if (entry === undefined) cache.entries.set(id, 'seen');
     return direct(g, state, paint);
   }
   if (entry !== undefined && entry !== 'seen') return put(g, entry, at);
   direct(g, state, paint);
-  // A detached canvas copies a layer at every new scale or clipped place, where
-  // a page copies none it draws there once, so each copy replaces the layer's
+  // A frame worker copies a layer at every new scale or clipped place, where a
+  // page copies none it draws there once, so each copy replaces the layer's
   // last, or a layer that zooms would leave no room under the cap for others.
   const last = cache.last.get(name);
-  if (detached && last !== undefined) {
+  if (inWorker && last !== undefined) {
     const old = cache.entries.get(last);
     cache.entries.delete(last);
     cache.last.delete(name);
@@ -99,7 +109,7 @@ function layer(g, state, key, box, paint, opt = {}) {
   const copy = cache.pixels + at.w * at.h <= cap ? keep(g, state, at, paint) : null;
   cache.entries.set(id, copy || 'direct');
   if (copy) cache.pixels += at.w * at.h;
-  if (copy && detached) {
+  if (copy && inWorker) {
     cache.last.set(name, id);
     put(g, copy, at);
   }

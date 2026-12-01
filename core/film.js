@@ -1622,8 +1622,9 @@ const FLASH_LONG = 300;
 // The frames a pooled film still draws on the page. A page canvas draws a static
 // layer directly twice at a scale and from a copy after (core/layer.js), and a
 // worker's shows the copy from its first draw, so a layer drawn on both of these
-// frames, at one scale and place, leaves no direct draw for the workers to
-// differ from, and a later frame drawn again here finds its copy kept.
+// frames, on one canvas at one scale and place, with its paint inside its box,
+// leaves no direct draw for the workers to differ from, and a later frame drawn
+// again here finds its copy kept.
 const POOL_LEAD = 2;
 
 /** `promise`, or a rejection saying `what` once STALL_MS pass without it settling. */
@@ -1684,6 +1685,8 @@ function cloneable(state) {
  * coordinator; a frame whose draw throws comes back as `{ i, error }`.
  */
 function workerMain(scope, pieceMod, renderMod, examples, toNV12) {
+  // Read by layer() (core/layer.js) on every canvas drawn on in this worker, and set nowhere else.
+  scope.__artifexFrameWorker = true;
   let p = null, solved = null, heads = null, surface = null, wg = null;
   let width = 0, height = 0, scale = 1, shutter, route = 'gpu', watched = false, lost = false;
   let sc = null, sg = null, kg = null, fw = 1, fh = 1, failed = null;
@@ -1858,10 +1861,12 @@ async function exportFilm(piece, solved, env, opt = {}) {
   // The cause is inferred, not found: Edge's GPU rasterizing differently while eight workers draw.
   // Other pooled films measured in Edge 2026-12-01 to differ, with WebGL2 and without: a layer drawn
   // at a new scale on every frame, which a worker copies and shows where the page draws it directly
-  // (core/layer.js), one that moves by whole pixels, inside the canvas or partly off it, bloom,
-  // halation, and a canvas of the GPU drawn under a shutter. From the code, so can a layer the page
-  // has not drawn twice at its scale by the pool's first frame, one the pixel cap keeps only on one
-  // side, and one painted past its box. In a test of CPU-route canvases, not of films, a canvas of
+  // (core/layer.js), one that moves by whole pixels, inside the canvas or partly off it, one that
+  // stays in place but is painted past its box, at two scales in every frame or partly off the
+  // canvas, bloom, halation, and a canvas of the GPU drawn under a shutter. Where the paint kept to
+  // its box, those two still layers matched. From the code, so can a layer the page has not drawn
+  // twice on one canvas at one scale by the pool's first frame, and one the pixel cap keeps only on
+  // one side. In a test of CPU-route canvases, not of films, a canvas of
   // the GPU drawn into a sprite differed too: it moved the page's sprite canvas to the GPU and not
   // a worker's. That the same happens to the frequently read canvases of bloom, halation and the
   // shutter is inferred. A film that usually matches can differ once: one pooled film in ten did at
