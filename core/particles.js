@@ -21,6 +21,8 @@ const { outline } = require('./path.js');
 const STEP = 1 / 120;
 // How often a second a moving source is read to measure how far it travelled.
 const TRAVEL_HZ = 240;
+// How finely the drawing order tells births apart: under a microsecond in the longest loop.
+const TICKS = 2 ** 32;
 const MAX_BIRTHS = 1000000;
 const MAX_DEPTH = 4;
 const MAX_LENGTH = 3600;
@@ -369,7 +371,7 @@ function compile(R, spec, path, parent, depth) {
 
 /** How long after its birth a particle, its ribbon or anything that came from it can still show. */
 function reach(level, kind, after) {
-  return level.life[1] + after + level.subs.reduce((most, sub) => Math.max(most, (sub.on === 'death' ? sub.level.last : 0) + sub.level[kind]), 0);
+  return level.life[1] + level.subs.reduce((most, sub) => Math.max(most, (sub.on === 'death' ? sub.level.last : 0) + sub.level[kind]), after);
 }
 
 function capped(births) {
@@ -393,33 +395,63 @@ function child(id, k) {
   return Math.imul(h, 0xc2b2ae35) | 0;
 }
 
-/** Own velocity held to the limit at u, over a step of dt. */
-function limited({ cap, drag }, vx, vy, u, dt) {
-  const speed = Math.hypot(vx, vy);
-  const most = cap(u);
-  if (!(speed > most)) return [vx, vy];
-  // Infinity * 0 is not a number, so a hard cap keeps none of the excess itself.
-  const kept = drag === Infinity ? 0 : Math.exp(-drag * dt);
-  const k = (most + (speed - most) * kept) / speed;
-  return [vx * k, vy * k];
+/**
+ * A velocity with (gx, gy) added, held to a limit that goes from `first` to
+ * `last`. What was above the limit keeps `old` of itself, along the way it was
+ * going; what is added above it or taken from that keeps `fresh`.
+ */
+function held(first, last, [vx, vy], [gx, gy], old, fresh) {
+  const before = Math.hypot(vx, vy);
+  const left = Math.max(0, before - first) * old;
+  const k = before > first ? (first + left) / before : 1;
+  const [x, y] = [vx * k + gx, vy * k + gy];
+  const speed = Math.hypot(x, y);
+  const over = speed - last;
+  if (!(over > 0)) return [x, y];
+  const most = (last + left + (over - left) * fresh) / speed;
+  return [x * most, y * most];
 }
 
-/** The state [x, y, vx, vy, angle] at `age`, moved on by dt: path and own velocity before orbit and noise. */
+/**
+ * The state [x, y, vx, vy, angle] at `age`, the start of a step, moved on by
+ * dt: path and own velocity before orbit and noise. What moves the path is read
+ * at the start, middle and end of the whole step however little of it dt takes,
+ * so a curve that jumps never makes the path jump.
+ */
 function advance(level, life, [x, y, vx, vy, angle], age, dt) {
-  const u0 = Math.min(1, age / life);
-  const u1 = Math.min(1, (age + dt) / life);
-  let [nx, ny] = [vx + level.gravity[0] * dt, vy + level.gravity[1] * dt];
-  if (level.limit) [nx, ny] = limited(level.limit, nx, ny, u1, dt);
-  const [mx, my] = [(vx + nx) / 2, (vy + ny) / 2];
+  const step = Math.min(STEP, life - age);
+  const at = (since) => Math.min(1, (age + since) / life);
+  const [gx, gy] = level.gravity;
+  const [all, half] = [[gx * dt, gy * dt], [(gx * dt) / 2, (gy * dt) / 2]];
+  let end = [vx + all[0], vy + all[1]];
+  let mean = [vx + half[0], vy + half[1]];
+  if (level.limit) {
+    // What is above the limit falls as e^(-drag t) while gravity adds to it
+    // evenly, so each has its own share left at the end and on average. All
+    // are 0 for a hard cap. The last loses its digits in a weak drag, where
+    // the start of its series is closer.
+    const { cap, drag } = level.limit;
+    const fall = drag * dt;
+    const some = fall > 0 ? -Math.expm1(-fall) / fall : 1;
+    const less = fall > 1e-4 ? (2 * (1 - some)) / fall : 1 - fall / 3;
+    const middle = cap(at(step / 2));
+    end = held(cap(at(0)), cap(at(dt)), [vx, vy], all, Math.exp(-fall), some);
+    mean = held(middle, middle, [vx, vy], half, some, less);
+  }
+  const [mx, my] = mean;
   let [dx, dy] = [mx * dt, my * dt];
   if (level.curl) {
-    const a = level.curl(x, y, u0);
-    const b = level.curl(x + ((mx + a[0]) * dt) / 2, y + ((my + a[1]) * dt) / 2, (u0 + u1) / 2);
+    const a = level.curl(x, y, at(0));
+    const b = level.curl(x + ((mx + a[0]) * dt) / 2, y + ((my + a[1]) * dt) / 2, at(step / 2));
     dx += b[0] * dt;
     dy += b[1] * dt;
   }
-  const turned = level.orbit ? ((level.orbit(u0) + level.orbit(u1)) / 2) * dt : 0;
-  return [x + dx, y + dy, nx, ny, angle + turned];
+  let turned = 0;
+  if (level.orbit) {
+    const [from, to] = [level.orbit(at(0)), level.orbit(at(step))];
+    turned = (from + ((to - from) * dt) / (2 * step)) * dt;
+  }
+  return [x + dx, y + dy, ...end, angle + turned];
 }
 
 /**
@@ -432,11 +464,16 @@ function walk(R, level, p, ages) {
   const { id, life, pivot } = p;
   let state = p.start;
   let k = 0;
+  // A particle reads its own pair of lattice rows from its own column, both
+  // from its id, at its own height between them: the lattice repeats every
+  // 65,536 cells, so rows and columns alone cannot tell every id apart.
+  const column = id >>> 15;
+  const row = level.noise ? 2 * (id & 0x7fff) + 0.25 + R(level.name, 'noise row', id) / 2 : 0;
   const offset = (age, axis) => {
     const { amplitude, frequency, fields } = level.noise;
     const fade = ease.bump(age / life);
     // gradient2 stays within half of sqrt(1/2) of its middle, so this stays within the amplitude.
-    return fade === 0 ? 0 : amplitude * fade * Math.SQRT2 * (2 * gradient2(R, age * frequency, 2 * (id & 0x7fff) + 0.5, fields[axis]) - 1);
+    return fade === 0 ? 0 : amplitude * fade * Math.SQRT2 * (2 * gradient2(R, column + age * frequency, row, fields[axis]) - 1);
   };
   return ages.map((age) => {
     if (level.stepped) {
@@ -484,7 +521,7 @@ function born(R, level, id, b, source) {
   const life = draw('life', level.life);
   const speed = draw('speed', level.speed);
   let [vx, vy] = [Math.cos(heading) * speed + source.vx, Math.sin(heading) * speed + source.vy];
-  if (level.limit) [vx, vy] = limited(level.limit, vx, vy, 0, 0);
+  if (level.limit && level.limit.drag === Infinity) [vx, vy] = held(Infinity, level.limit.cap(0), [vx, vy], [0, 0], 0, 0);
   return { id, life, size: draw('size', level.size), pivot: [source.x, source.y], start: [source.x + ox, source.y + oy, vx, vy, 0] };
 }
 
@@ -526,9 +563,10 @@ function particles(R, spec) {
   fill(top);
 
   // Shows every particle of a level born in reach of `now`, and all that came
-  // from each. `base` is where its ids start, `until` the moment its source
-  // stops and `sources` what the source is at each of a list of births.
-  function visit(level, now, base, until, sources, trails, show) {
+  // from each. `zero` is the level's second 0 on its cycle's clock, `base` is
+  // where its ids start, `until` the moment its source stops and `sources`
+  // what the source is at each of a list of births.
+  function visit(level, now, zero, base, until, sources, trails, show) {
     const keep = trails ? level.keepTrails : level.keep;
     for (const { slot, times } of level.streams) {
       const stream = child(base, slot);
@@ -540,7 +578,8 @@ function particles(R, spec) {
       for (let k = from; k < to; k++) {
         const p = born(R, level, child(stream, k), times[k], found[k - from]);
         const age = now - times[k];
-        show(level, p, age);
+        const birth = zero + times[k];
+        show(level, p, age, birth);
         level.subs.forEach((sub, i) => {
           const since = sub.on === 'death' ? age - p.life : age;
           if (since < 0 || (trails && !sub.level.trails)) return;
@@ -553,20 +592,28 @@ function particles(R, spec) {
               return births.map(() => end);
             };
           const stop = sub.on === 'birth' ? p.life : Infinity;
-          visit(sub.level, since, child(p.id, i), stop, follow, trails, show);
+          visit(sub.level, since, sub.on === 'death' ? birth + p.life : birth, child(p.id, i), stop, follow, trails, show);
         });
       }
     }
   }
 
-  // Oldest first, so a new particle never goes under one already drawn.
+  // Oldest first, so a new particle never goes under one already drawn. The
+  // order comes from births, not ages: an age is rounded anew at each moment,
+  // so two born together could change places. A birth is a whole number of
+  // ticks, TICKS to a cycle or a second. Different sums for one birth then come
+  // to one tick, unless it lies within their rounding of a half tick, and a
+  // cycle earlier is exactly TICKS less. Those born in one tick stay in the
+  // order of their cycles and then of the walk from the top emitter, which the
+  // sort keeps. None of it depends on the moment, so no two ever change places.
   function collect(who, seconds, trails, item) {
     if (!Number.isFinite(seconds)) throw mustBe(TypeError, `${who}'s time`, 'a finite number of seconds', seconds);
     const out = [];
     if (top.streams.length === 0 || (trails && !top.trails)) return out;
-    const show = (level, p, age) => {
+    const span = top.loop ? top.length : 1;
+    const show = (cycle) => (level, p, age, birth) => {
       const made = item(level, p, age);
-      if (made) out.push(made);
+      if (made) out.push({ made, cycle, tick: Math.round((birth / span) * TICKS) - cycle * TICKS });
     };
     const source = (births) => births.map((b) => {
       const [x, y] = top.position(b);
@@ -580,10 +627,10 @@ function particles(R, spec) {
       // An earlier cycle's births are this one's, whole lengths older. The
       // newest birth of cycle c is at least now + (c - 1) * length old.
       for (let c = 0; now + (c - 1) * length < keep; c++) {
-        visit(top, now + c * length, 0, Infinity, source, trails, show);
+        visit(top, now + c * length, 0, 0, Infinity, source, trails, show(c));
       }
-    } else visit(top, seconds, 0, Infinity, source, trails, show);
-    return out.sort((a, b) => b.age - a.age);
+    } else visit(top, seconds, 0, 0, Infinity, source, trails, show(0));
+    return out.sort((a, b) => a.tick - b.tick || b.cycle - a.cycle).map(({ made }) => made);
   }
 
   const look = (level, u) => ({ alpha: level.alphaAt(u), colour: level.colourAt(u) });

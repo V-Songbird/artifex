@@ -1062,7 +1062,7 @@ To couple rigid `bodies` two-way with a fluid grid, pass `fluid: { cols, rows, b
 
 `particles(R, spec)` in [`core/particles.js`](../../core/particles.js) computes particles from the seed and the time alone. A spec says where they leave, when, how long each one lives and what moves it. You can draw any frame by itself, in any order and on any worker. The module draws nothing. Its particles never collide; the particles of [`simulate`](#simulation) are solved bodies that do.
 
-`R` is the function `rng(seed)` returns. The frozen result has two functions of seconds. Each call returns new lists, oldest first, so drawing them in order puts the newest on top.
+`R` is the function `rng(seed)` returns. The frozen result has two functions of seconds. Each call returns new lists, oldest first, so drawing them in order puts the newest on top. Particles born at the same moment keep one order in every frame. Births less than a microsecond apart can count as the same moment.
 
 | Member | Contract |
 | --- | --- |
@@ -1119,8 +1119,8 @@ A curve below is a number, or a function of `u` from 0 at birth to 1 at the end 
 | `alphaOverLife` | `1` | A curve from 0 to 1. |
 | `colourOverLife` | `'#000000'` | A non-empty string, or a function of `u` that returns one. The function chooses the mix: `(u) => mixOklch(a, b, u)`. |
 | `gravity` | `[0, 0]` | An `[x, y]` acceleration. |
-| `limitSpeedOverLife` | none | `{ speed, drag }`: a speed limit on a particle's own velocity. `speed` is a curve of 0 or more. `drag` is the rate a second, above 0, at which the speed above the limit dies away. The default, `Infinity`, makes the limit a hard cap. |
-| `noise` | none | `{ amplitude, frequency }`: a seeded offset from the path. `amplitude` is the most it can reach on each axis, 0 or more. `frequency` is how many noise cells pass in a second, above 0. |
+| `limitSpeedOverLife` | none | `{ speed, drag }`: a speed limit on a particle's own velocity. `speed` is a curve of 0 or more. `drag` is the rate a second, above 0, at which the speed above the limit dies away: after `1 / drag` seconds, about 37% of it is left. The larger it is, the closer the motion comes to a hard cap. The default, `Infinity`, makes the limit a hard cap. |
+| `noise` | none | `{ amplitude, frequency }`: a seeded offset from the path, different for each particle. `amplitude` is the most it can reach on each axis, 0 or more. `frequency` is how many noise cells pass in a second, above 0. |
 | `curl` | none | `{ scale, strength }`: a seeded flow that swirls without gathering or spreading particles. `scale` is the size of one noise cell, above 0. `strength` is a curve, and can be negative. It multiplies the flow's speed and is not a maximum. |
 | `orbit` | none | A curve of radians a second about the emitter's position at the particle's birth. A positive value turns clockwise. |
 
@@ -1129,6 +1129,7 @@ A curve below is a number, or a function of `u` from 0 at birth to 1 at the end 
 - **Curl.** The particle is carried by the flow as well as moved by its own velocity. Its path therefore changes for good. The field does not change with the film's time. It is free of gathering and spreading where every particle has one strength.
 - **Orbit.** It turns the whole path: the launch, gravity and the path through the curl. The curl is read before the turn, so its flow turns too. Noise is added after the turn, so it still returns.
 - **Steps.** Gravity and a constant orbit use exact formulas, and noise is read directly from the age. A path with `curl`, `limitSpeedOverLife` or an `orbit` function moves in steps of 1/120 s from the particle's birth, plus a shorter step to the moment asked for. Frame order and frame rate change nothing, but the result approximates continuous motion. On these paths, the slope can change slightly at each step, and `vx` and `vy` differ from it by an amount of the order of the step.
+- **Curves that jump.** A step reads the limit, the curl's strength and the orbit only at a few fixed moments, so it can miss a change much shorter than itself. If one of these curves jumps, the path bends but does not jump. It can respond up to one step early or late. `vx` and `vy` follow the curve at the moment asked for, so within a step of the jump they can differ from the slope by as much as the jump changes it.
 
 ### Sub-emitters
 

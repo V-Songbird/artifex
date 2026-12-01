@@ -99,6 +99,52 @@ test('particles are the same in any frame order and from a fresh source', () => 
   assert.equal(lost(one, draws({ ...ring, subs: [first, first] })), 0, 'a second sub');
 });
 
+test('particles and ribbons keep one drawing order from frame to frame', () => {
+  // Parents and children ten a second each, so many are born at one moment by
+  // different routes. The position tells when each one's parent was born.
+  const base = { length: 3, rate: 10, life: 1, position: (t) => [t, 0], ribbon: { seconds: 0.5 } };
+  const child = { rate: 10, life: 0.6, speed: 40, ribbon: { seconds: 0.3 } };
+  const cases = {
+    'birth children': { ...base, subs: [{ on: 'birth', emitter: child }] },
+    'death children': { ...base, life: 0.7, subs: [{ on: 'death', emitter: { ...child, length: 0.6 } }] },
+    'a loop': { ...base, loop: true, life: 1.4, subs: [{ on: 'birth', emitter: { ...child, life: 4 } }, { on: 'death', emitter: { ...child, length: 1.3 } }] },
+  };
+  for (const [why, spec] of Object.entries(cases)) {
+    for (const call of ['at', 'ribbons']) {
+      const source = make(spec);
+      const frame = (f) => source[call](f / 24);
+      // An id repeats every cycle, so the moment of birth is part of the name.
+      const names = (list, f) => list.map((p) => `${p.emitter} ${p.id} ${Math.round((f / 24 - p.age) * 1e6)}`);
+      let tied = 0;
+      let before = names(frame(24), 24);
+      for (let f = 25; f < 24 + 72; f++) {
+        const list = frame(f);
+        const now = names(list, f);
+        tied += list.filter((p, i) => i > 0 && Math.abs(list[i - 1].age - p.age) < 1e-9).length;
+        const [here, there] = [new Set(now), new Set(before)];
+        const stayed = before.filter((name) => here.has(name));
+        assert.equal(firstDifference(now.filter((name) => there.has(name)), stayed), null, `${why}, ${call}: order into frame ${f}`);
+        assert.equal(list.findIndex((p, i) => i > 0 && p.age > list[i - 1].age + 1e-6), -1, `${why}, ${call}: oldest first in frame ${f}`);
+        before = now;
+      }
+      assert.ok(tied > 200, `${why}, ${call}: only ${tied} are born with the one before them`);
+    }
+  }
+
+  // A particle goes over an older parent's child born with it, however the two
+  // births were added up and on both sides of a loop's seam. A child stays
+  // where its parent was born, so its place tells its own parent from others.
+  for (const loop of [false, true]) {
+    const source = make({ loop, length: loop ? 1 : 3, rate: 10, life: 1.95, position: (b) => [b, 0], subs: [{ on: 'birth', emitter: { rate: 10, life: 2 } }] });
+    for (const t of [0.43, 2.97]) {
+      const tenths = source.at(t).map((p, i) => ({ i, top: p.emitter === 'particles', born: Math.round((t - p.age) * 10), x: Math.round(p.x * 10) }));
+      const pairs = tenths.filter((p) => p.top).flatMap((p) => tenths.filter((q) => !q.top && q.born === p.born && q.x !== p.x).map((q) => [p, q]));
+      assert.ok(pairs.length >= (loop || t > 1 ? 100 : 10), `${pairs.length} pairs at ${t}, loop ${loop}`);
+      assert.equal(pairs.filter(([p, q]) => p.i < q.i).length, 0, `under an older parent's child at ${t}, loop ${loop}`);
+    }
+  }
+});
+
 /** The particle that leaves `shape` at `s` of the way round: [x, y, heading]. */
 function leaves(shape, s, speed = 1) {
   const [p] = make({ shape, sweep: { mode: 'loop', period: 1 }, bursts: burst(1, s), life: 1, speed }).at(s);
@@ -255,15 +301,60 @@ test('the speed limit caps own speed, and drag lets an excess die away', () => {
   const [still] = one({ gravity, limitSpeedOverLife: { speed: 0 } }).at(1);
   nearAll([still.x, still.y, still.vx, still.vy], [0, 0, 0, 0], 'a cap of 0');
 
-  // Launched 90 over a cap of 10: the excess falls as e^(-3 age), and the
-  // distance is its integral. The trapezoid on 1/120 s steps is out by at most
-  // step^2 / 12 times the fall of the slope, 270: 0.0016.
-  const soft = one({ limitSpeedOverLife: { speed: 10, drag: 3 } });
-  for (const age of [0, 0.31, 1, 1.777]) {
-    near(soft.at(age)[0].vx, 10 + 90 * Math.exp(-3 * age), `the speed at ${age}`);
-    near(soft.at(age)[0].x, 10 * age + 30 * (1 - Math.exp(-3 * age)), `the distance at ${age}`, 0.0016);
+  // Launched 90 over a cap of 10: the excess falls as e^(-drag age), and the
+  // distance is its integral, from a drag too weak to see to one that stops it at once.
+  for (const drag of [5e-324, 1e-9, 3, 240, 500, 1e6, 1e300]) {
+    const soft = one({ limitSpeedOverLife: { speed: 10, drag } });
+    for (const age of [0.001, 0.31, 1, 1.777]) {
+      near(soft.at(age)[0].vx, 10 + 90 * Math.exp(-drag * age), `drag ${drag}, the speed at ${age}`, 1e-7);
+      const fall = drag * age;
+      near(soft.at(age)[0].x, 10 * age + 90 * age * (fall > 0 ? -Math.expm1(-fall) / fall : 1), `drag ${drag}, the distance at ${age}`, 1e-7);
+    }
   }
   assert.ok(one({ gravity, limitSpeedOverLife: { speed: 10, drag: 3 } }).at(1.9)[0].vy > 50, 'a drag alone is not a maximum');
+  // Dropped from rest with no speed allowed, or thrown down or up, v' = 300 - drag v.
+  for (const drag of [1e-9, 0.5, 3, 240, 1e6]) {
+    for (const from of [0, 200, -200]) {
+      for (const age of [0.004, 0.31, 1.777]) {
+        const p = one({ shape: { type: 'cone', direction: Math.PI / 2 }, speed: from, gravity, limitSpeedOverLife: { speed: 0, drag } }).at(age)[0];
+        const why = `thrown at ${from} under drag ${drag}, at ${age}`;
+        const [gone, some] = [Math.exp(-drag * age), -Math.expm1(-drag * age) / drag];
+        // Thrown up, the turn at the top falls inside a step, so its one step is out by up to its gravity.
+        const slack = from < 0 ? 2.5 : 1e-6;
+        near(p.vy, from * gone + 300 * some, `${why}, the speed`, slack);
+        if (drag > 1e-3) near(p.y, from * some + (300 * (age - some)) / drag, `${why}, the distance`, slack);
+      }
+    }
+  }
+  // So a strong drag comes to the hard cap, with gravity and a falling limit too.
+  const falling = (drag) => one({ gravity, limitSpeedOverLife: { speed: (u) => 80 - 40 * u, drag } }).at(1.9)[0];
+  const [hard, strong, weak] = [Infinity, 1e6, 3].map(falling);
+  nearAll([strong.x, strong.y, strong.vx, strong.vy], [hard.x, hard.y, hard.vx, hard.vy], 'a strong drag', 0.01);
+  assert.ok(Math.hypot(weak.x - hard.x, weak.y - hard.y) > 10, 'control: a weak one is elsewhere');
+
+  // A limit that jumps between two steps, down or up, never throws a particle
+  // back or on: between close moments it moves no more than its speed allows.
+  for (const [why, cap] of [['falls', (u) => (u < 0.502 ? 1000 : 10)], ['rises', (u) => (u < 0.502 ? 10 : 1000)]]) {
+    for (const drag of [Infinity, 240, 2]) {
+      const source = one({ speed: 1000, limitSpeedOverLife: { speed: cap, drag } });
+      const xs = Array.from({ length: 2001 }, (_, k) => source.at(0.99 + k * 1e-5)[0].x);
+      const off = xs.findIndex((x, i) => i > 0 && !(x >= xs[i - 1] - 1e-9 && x <= xs[i - 1] + 0.01 + 1e-9));
+      assert.equal(off, -1, `a limit that ${why}, drag ${drag}: from ${xs[off - 1]} to ${xs[off]}`);
+    }
+  }
+});
+
+test('a curl strength or an orbit that jumps never makes a path jump', () => {
+  const jump = (u) => (u < 0.502 ? 0 : 60);
+  const base = { shape: RIGHT, bursts: burst(), life: 2, speed: 100, position: [12, -7] };
+  for (const [why, spec, most] of [['curl', { curl: { scale: 40, strength: jump } }, 300], ['orbit', { orbit: jump }, 60 * 110]]) {
+    const source = make({ ...base, ...spec });
+    const path = Array.from({ length: 2001 }, (_, k) => source.at(0.99 + k * 1e-5)[0]);
+    const far = Math.max(...path.slice(1).map((p, i) => Math.hypot(p.x - path[i].x, p.y - path[i].y)));
+    assert.ok(far < most * 1e-5, `${why}: ${far} between moments 1e-5 s apart`);
+    const plain = make(base).at(1.01)[0];
+    assert.ok(Math.hypot(path[2000].x - plain.x, path[2000].y - plain.y) > 0.05, `${why}: it acts after the jump`);
+  }
 });
 
 test('noise leaves the path and returns to it with no drift', () => {
@@ -289,6 +380,44 @@ test('noise leaves the path and returns to it with no drift', () => {
   const [a, b] = [{ ...base, noise, subs }, { ...base, subs }].map((spec) => make(spec).at(2.5));
   assert.equal(a.length, 24);
   assert.equal(firstDifference(a, b), null, 'where and how fast each one died');
+});
+
+test('each particle has its own noise on each axis, at the frequency asked for', () => {
+  const still = (noise, count = 2000) => make({ bursts: burst(count), life: 4, noise: { amplitude: 20, ...noise } });
+  // Pairs whose ids differ only in their high bits are like any other pair.
+  const alike = (list) => {
+    const seen = new Map();
+    const out = [];
+    for (const p of list) {
+      const low = p.id & 0x7fff;
+      if (seen.has(low)) out.push([seen.get(low), p]);
+      seen.set(low, p);
+    }
+    return out;
+  };
+  for (const frequency of [0.2, 1]) {
+    const source = still({ frequency });
+    for (const t of [0.7, 1.3, 2.9]) {
+      const list = source.at(t);
+      const why = `frequency ${frequency} at ${t}`;
+      assert.equal(new Set(list.map((p) => p.id)).size, 2000);
+      assert.equal(new Set(list.map((p) => `${p.x} ${p.y}`)).size, 2000, `${why}: two particles share a place`);
+      // As many go one way as the other on each axis, and one axis does not follow the other.
+      for (const [axis, side] of [['x', (p) => p.x], ['y', (p) => p.y], ['x times y', (p) => p.x * p.y]]) {
+        const right = list.filter((p) => side(p) > 0).length;
+        assert.ok(right > 800 && right < 1200, `${why}: ${right} of 2000 have a positive ${axis}`);
+      }
+      const apart = (pairs) => pairs.reduce((sum, [p, q]) => sum + Math.hypot(p.x - q.x, p.y - q.y), 0) / pairs.length;
+      const close = alike(list);
+      assert.ok(close.length > 40, `${close.length} pairs share their low id bits`);
+      const usual = apart(list.slice(1).map((p, i) => [list[i], p]));
+      assert.ok(apart(close) > 0.7 * usual, `${why}: ${apart(close)} apart, against ${usual} for any two`);
+    }
+  }
+  // Twice the frequency is the same offset at half the age, but for the envelope.
+  const offset = (frequency, age) => still({ frequency }, 20).at(age).flatMap((p) => [p.x, p.y].map((v) => v / ease.bump(age / 4)));
+  nearAll(offset(2, 1.1), offset(1, 2.2), 'the frequency', 1e-7);
+  assert.ok(offset(1, 1.1).some((v, i) => Math.abs(v - offset(2, 1.1)[i]) > 5), 'control: another age differs');
 });
 
 const FLOW = { curl: { scale: 40, strength: 30 }, bursts: burst(), life: 4 };
@@ -317,17 +446,30 @@ test('curl carries particles without gathering them, and orbit turns the whole p
   assert.ok(worst < 1e-4 * slopes, `no place gathers or spreads: ${worst}`);
   assert.ok(gathered > 0.5 * slopes, `control: the field's slope does gather: ${gathered}`);
 
-  // The path against a walk four times finer through the same flow.
-  let [x, y] = [12, -7];
-  const h = 1 / 480;
-  for (let k = 0; k < 480; k++) {
-    const a = flowAt(x, y);
-    const b = flowAt(x + (a[0] * h) / 2, y + (a[1] * h) / 2);
-    [x, y] = [x + b[0] * h, y + b[1] * h];
+  // The path against a walk four times finer through the same flow, times the strength's share of 30.
+  const walked = (share) => {
+    let [x, y] = [12, -7];
+    const h = 1 / 480;
+    for (let k = 0; k < 480; k++) {
+      const [a, b] = [share((k * h) / 4), share(((k + 0.5) * h) / 4)];
+      const f = flowAt(x, y);
+      const m = flowAt(x + (f[0] * a * h) / 2, y + (f[1] * a * h) / 2);
+      [x, y] = [x + m[0] * b * h, y + m[1] * b * h];
+    }
+    return [x, y];
+  };
+  const carriedBy = (strength) => make({ ...FLOW, position: [12, -7], curl: { scale: 40, strength } }).at(1)[0];
+  const carried = carriedBy(30);
+  const steady = walked(() => 1);
+  assert.ok(Math.hypot(steady[0] - 12, steady[1] + 7) > 5, 'the flow carries it');
+  nearAll([carried.x, carried.y], steady, 'a finer walk', 1e-3);
+  // A quarter of its life in, with a strength that fades, rises or turns round.
+  for (const [why, share] of [['fades', (u) => 1 - 2 * u], ['rises', (u) => 4 * u], ['turns round', (u) => 1 - 8 * u]]) {
+    const p = carriedBy((u) => 30 * share(u));
+    nearAll([p.x, p.y], walked(share), `a strength that ${why}`, 1e-3);
+    nearAll([p.vx, p.vy], flowAt(p.x, p.y).map((v) => v * share(0.25)), `its velocity as it ${why}`);
+    assert.ok(Math.hypot(p.x - carried.x, p.y - carried.y) > 1, `control: a steady strength ends elsewhere than one that ${why}`);
   }
-  const [carried] = make({ ...FLOW, position: [12, -7] }).at(1);
-  assert.ok(Math.hypot(x - 12, y + 7) > 5, 'the flow carries it');
-  nearAll([carried.x, carried.y], [x, y], 'a finer walk', 1e-3);
   const [held] = make({ ...FLOW, position: [12, -7], speed: 50, limitSpeedOverLife: { speed: 0 } }).at(1);
   nearAll([held.x, held.y], [carried.x, carried.y], 'the limit does not hold the flow');
 
@@ -689,6 +831,12 @@ test('bad input is refused by its option name', async (t) => {
   await spec('too many births', { bursts: burst(1e15) }, 'RangeError', births(1e15));
   await spec('too many children', { bursts: burst(2000), subs: [{ on: 'birth', emitter: { ...good, bursts: burst(1000) } }] }, 'RangeError', births(2002000));
   await spec('too many cycles', { loop: true, length: 0.001, bursts: burst(10), life: 600 }, 'RangeError', births(6000010));
+  // A ribbon trails while the death children wait, so the reach is the longer
+  // of the two, not their sum: 1 + 81 s is 83 cycles of 12,000 births.
+  const waits = (at) => ({ loop: true, length: 1, rate: 6000, ribbon: { seconds: 80 }, subs: [{ on: 'death', emitter: { bursts: burst(1, at), life: 1 } }] });
+  await t.test('as many cycles as the longer of a ribbon and its children', () => assert.doesNotThrow(() => make({ ...good, bursts: undefined, ...waits(80) })));
+  await spec('one cycle more', { bursts: undefined, ...waits(81) }, 'RangeError', births(1008000));
+  await spec('a ribbon longer than its children', { bursts: undefined, ...waits(0), ribbon: { seconds: 82 } }, 'RangeError', births(1008000));
   await spec('a rate past every number', { rate: 1e308, length: 3600 }, 'RangeError', births(Infinity));
 
   // What a function returns is checked where it is read.
