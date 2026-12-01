@@ -26,12 +26,12 @@ A solid is `{ points, faces }`: plain data, so a piece may build one of its own,
 
 `camera({ eye, target, lens, frame, preset, fit, scale, margin })` looks from `eye` at `target`, z up, onto `frame` (`[x, y, w, h]` in design units) with `target` at its middle. A camera cannot look straight up or down.
 
-- **Perspective** (default): `lens` (default `50`) is the focal length for a frame 36 wide (24 is wide, 100 is long). `project(p)` gives `[x, y, depth]` with depth the distance in front of `eye`, and `matrix` times `[p, 1]` gives `[x * depth, y * depth, depth]`.
+- **Perspective** (default): `lens` (default `50`) is the focal length for a frame 36 wide (24 is wide, 100 is long). `project(p)` gives `[x, y, depth]` with depth the distance in front of `eye`, and `matrix` times `[p, 1]` gives `[x * depth, y * depth, depth]`. `fit` and `scale` are orthographic-only and are refused with a finite `lens`.
 - **Orthographic**: pass `lens: Infinity` or `lens: 'ortho'`. Parallel edges project with zero perspective skew, `project(p)` gives `[cx + scale * dot(v, right), cy - scale * dot(v, up), dot(v, fwd)]`, and `matrix` times `[p, 1]` gives `[x, y, 1]`. `scale` sets design units per world unit directly; if omitted, `fit` computes it with `margin` (default `0.1`, from `0` to under `0.5`), or it defaults to `(50 / 36 * frame[2]) / |target - eye|` so the target matches a 50 mm lens.
 - **Axonometric presets**: `preset: 'isometric'` (azimuth 45 degrees, elevation `atan(1 / sqrt(2))`; equal x, y and z axis lengths `sqrt(2 / 3) * scale` at 120-degree separation) or `preset: 'dimetric'` (azimuth 45 degrees, elevation 30 degrees; equal x and y axes at a 2:1 horizontal screen slope). When `preset` is set and `lens` is omitted, `lens` defaults to `Infinity`; when `eye` is omitted, `target` comes from `fit` (or `[0, 0, 0]`) and `eye` sits along the preset direction ahead of the subject.
-- **Framing with `fit`**: accepts a solid, a non-empty list of solids or `[x, y, z]` points, `{ min, max }` bounds, or a positive bounding radius number.
+- **Framing with `fit`** (orthographic only): accepts a solid, a non-empty list of solids or `[x, y, z]` points, `{ min, max }` bounds, or a positive bounding radius number. When `fit` is used, `marchSdf` and `sdfOutlines` automatically extend their default `far` beyond `100` when needed to cover the fitted subject.
 
-Returns `{ eye, project, matrix }`. All downstream helpers (`outlines`, `hullOutline`, `marchSdf` and `sdfOutlines`) support both perspective and orthographic cameras.
+Returns `{ eye, project, matrix }`. All downstream helpers (`outlines`, `hullOutline`, `marchSdf` and `sdfOutlines`) support both perspective and orthographic cameras; `outlines`, `marchSdf` and `sdfOutlines` clip at the eye plane (`depth > 0`) in both modes.
 
 ## Lines
 

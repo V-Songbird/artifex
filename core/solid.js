@@ -581,10 +581,10 @@ function parseCameraFit(fit) {
  * A camera at `eye` looking at `target`, z up. `lens` (default 50, or
  * `Infinity` when `preset` is set) is the focal length for a frame 36 wide, or
  * `Infinity` / `'ortho'` for an orthographic projection. `preset` may be
- * `'isometric'` or `'dimetric'`; `fit` (solid, list of solids or points,
- * `{ min, max }` bounds or radius) frames the subject inside `frame` with
- * `margin` (default 0.1), and `scale` sets orthographic design units per world
- * unit directly. Returns `{ eye, project, matrix }`.
+ * `'isometric'` or `'dimetric'`. Orthographic cameras also accept `fit` (solid,
+ * list of solids or points, `{ min, max }` bounds or radius) to frame the
+ * subject inside `frame` with `margin` (default 0.1), and `scale` (design units
+ * per world unit). Returns `{ eye, project, matrix }`.
  */
 function camera(opt = {}) {
   const { eye, target, lens, frame, preset, fit, scale, margin = 0.1 } = opt;
@@ -596,33 +596,43 @@ function camera(opt = {}) {
   if (!ortho && !(typeof resolvedLens === 'number' && resolvedLens > 0 && Number.isFinite(resolvedLens))) {
     throw new RangeError(`camera: lens must be a focal length over 0, Infinity or 'ortho', got ${resolvedLens}`);
   }
-  if (scale !== undefined && !(typeof scale === 'number' && scale > 0 && Number.isFinite(scale))) {
-    throw new RangeError(`camera: scale must be a finite number over 0, got ${scale}`);
+  if (scale !== undefined) {
+    if (!ortho) throw new RangeError("camera: scale applies only to orthographic cameras (lens: Infinity or 'ortho')");
+    if (!(typeof scale === 'number' && scale > 0 && Number.isFinite(scale))) {
+      throw new RangeError(`camera: scale must be a finite number over 0, got ${scale}`);
+    }
+  }
+  if (fit !== undefined && !ortho) {
+    throw new RangeError("camera: fit applies only to orthographic cameras (lens: Infinity or 'ortho')");
   }
   if (!(typeof margin === 'number' && Number.isFinite(margin) && margin >= 0 && margin < 0.5)) {
     throw new RangeError(`camera: margin must be a finite number from 0 to under 0.5, got ${margin}`);
   }
   const fitInfo = fit !== undefined ? parseCameraFit(fit) : null;
 
-  let resolvedEye, resolvedTarget;
+  let resolvedEye, resolvedTarget, fitR = 0;
   if (preset) {
     resolvedTarget = target !== undefined ? point3('camera', 'target', target) : (fitInfo && fitInfo.center ? fitInfo.center : [0, 0, 0]);
+    if (fitInfo) {
+      if (fitInfo.points) {
+        for (const p of fitInfo.points) fitR = Math.max(fitR, Math.hypot(p[0] - resolvedTarget[0], p[1] - resolvedTarget[1], p[2] - resolvedTarget[2]));
+      } else fitR = fitInfo.radius;
+    }
     if (eye !== undefined) {
       resolvedEye = point3('camera', 'eye', eye);
     } else {
-      let fitR = 0;
-      if (fitInfo) {
-        if (fitInfo.points) {
-          for (const p of fitInfo.points) fitR = Math.max(fitR, Math.hypot(p[0] - resolvedTarget[0], p[1] - resolvedTarget[1], p[2] - resolvedTarget[2]));
-        } else fitR = fitInfo.radius;
-      }
-      const dist = fitR > 0 ? Math.max(10, fitR * 3) : 10;
+      const dist = fitR > 0 ? Math.max(10, fitR + Math.max(1, fitR * 0.25)) : 10;
       const dir = CAMERA_PRESETS[preset];
       resolvedEye = [resolvedTarget[0] + dir[0] * dist, resolvedTarget[1] + dir[1] * dist, resolvedTarget[2] + dir[2] * dist];
     }
   } else {
     resolvedEye = point3('camera', 'eye', eye);
     resolvedTarget = target !== undefined ? point3('camera', 'target', target) : (fitInfo && fitInfo.center ? fitInfo.center : point3('camera', 'target', target));
+    if (fitInfo) {
+      if (fitInfo.points) {
+        for (const p of fitInfo.points) fitR = Math.max(fitR, Math.hypot(p[0] - resolvedTarget[0], p[1] - resolvedTarget[1], p[2] - resolvedTarget[2]));
+      } else fitR = fitInfo.radius;
+    }
   }
   if (!(Array.isArray(frame) && frame.length === 4 && frame.every(Number.isFinite) && frame[2] > 0 && frame[3] > 0)) {
     throw new RangeError('camera: frame must be [x, y, w, h] with a positive size');
@@ -666,8 +676,9 @@ function camera(opt = {}) {
       [-resolvedScale * up[0], -resolvedScale * up[1], -resolvedScale * up[2], cy + resolvedScale * dot(up, resolvedEye)],
       [0, 0, 0, 1],
     ];
+    const fitFar = fitR > 0 ? dist + fitR + Math.max(1, fitR * 0.25) : 0;
     const cam = { eye: [...resolvedEye], project, matrix };
-    CAMERAS.set(cam, { eye: [...resolvedEye], fwd, right, up, focal: null, scale: resolvedScale, ortho: true, cx, cy, frame: [...frame] });
+    CAMERAS.set(cam, { eye: [...resolvedEye], fwd, right, up, focal: null, scale: resolvedScale, ortho: true, fitFar, cx, cy, frame: [...frame] });
     return cam;
   }
 
@@ -679,7 +690,7 @@ function camera(opt = {}) {
   // The same projection as a 3x4 matrix: [x * depth, y * depth, depth] = matrix * [p, 1].
   const row = (axis, c, sign) => { const r = axis.map((v, i) => sign * focal * v + c * fwd[i]); return [...r, -dot(r, resolvedEye)]; };
   const cam = { eye: [...resolvedEye], project, matrix: [row(right, cx, 1), row(up, cy, -1), [...fwd, -dot(fwd, resolvedEye)]] };
-  CAMERAS.set(cam, { eye: [...resolvedEye], fwd, right, up, focal, scale: null, ortho: false, cx, cy, frame: [...frame] });
+  CAMERAS.set(cam, { eye: [...resolvedEye], fwd, right, up, focal, scale: null, ortho: false, fitFar: 0, cx, cy, frame: [...frame] });
   return cam;
 }
 
@@ -809,7 +820,7 @@ function outlines(solids, cam, opt = {}) {
       const info = { normal, front: ortho ? dot(normal, cd.fwd) < 0 : dot(normal, sub(eye, pts[0])) > 0, soft: face.soft, id: `${s}:${f}` };
       for (const t of faceTriangles(pts, normal)) {
         const q = t.map(cam.project);
-        if (!ortho && q.some((p) => p[2] <= NEAR)) continue;
+        if (q.some((p) => p[2] <= NEAR)) continue;
         tris.push({ a: t[0], ab: sub(t[1], t[0]), ac: sub(t[2], t[0]), face: info.id, x0: Math.min(q[0][0], q[1][0], q[2][0]), x1: Math.max(q[0][0], q[1][0], q[2][0]), y0: Math.min(q[0][1], q[1][1], q[2][1]), y1: Math.max(q[0][1], q[1][1], q[2][1]) });
       }
       face.ring.forEach((a, i) => {
@@ -829,7 +840,7 @@ function outlines(solids, cam, opt = {}) {
   });
 
   // A point is hidden when a triangle of another face crosses the line from the eye to it.
-  const seen = (p, x, y, own) => {
+  const seen = (p, x, y, own, depth) => {
     const ray = ortho ? backRay : sub(p, eye);
     const origin = ortho ? p : eye;
     for (const t of tris) {
@@ -841,7 +852,7 @@ function outlines(solids, cam, opt = {}) {
       const q = cross(s, t.ab), v = dot(ray, q) / det;
       if (v < 0 || u + v > 1) continue;
       const along = dot(t.ac, q) / det;
-      if (ortho ? along > 1e-6 : (along > 1e-9 && along < 1 - 1e-6)) return false;
+      if (ortho ? (along > 1e-6 && along < depth - NEAR) : (along > 1e-9 && along < 1 - 1e-6)) return false;
     }
     return true;
   };
@@ -849,14 +860,14 @@ function outlines(solids, cam, opt = {}) {
   const runs = { silhouette: [[], []], crease: [[], []], boundary: [[], []] }, depths = new Map();
   for (const e of edges) {
     const pa = cam.project(e.a), pb = cam.project(e.b);
-    if (!ortho && (pa[2] <= NEAR || pb[2] <= NEAR)) continue;
+    if (pa[2] <= NEAR || pb[2] <= NEAR) continue;
     const n = Math.max(1, Math.ceil(Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) / step));
     const at = (k) => { const t = k / n, p = [e.a[0] + (e.b[0] - e.a[0]) * t, e.a[1] + (e.b[1] - e.a[1]) * t, e.a[2] + (e.b[2] - e.a[2]) * t]; return { q: k === 0 ? pa : k === n ? pb : cam.project(p), p }; };
     // The middle of each piece decides whether the piece shows.
     let from = at(0), open = null, state = null;
     const close = (end) => { if (open) { const seg = [[open.q[0], open.q[1]], [end.q[0], end.q[1]]]; depths.set(seg, (open.q[2] + end.q[2]) / 2); runs[e.kind][state ? 0 : 1].push(seg); } };
     for (let k = 1; k <= n; k++) {
-      const to = at(k), mid = at(k - 0.5), show = seen(mid.p, mid.q[0], mid.q[1], e.own);
+      const to = at(k), mid = at(k - 0.5), show = seen(mid.p, mid.q[0], mid.q[1], e.own, mid.q[2]);
       if (show !== state) { close(from); open = from; state = show; }
       from = to;
     }
@@ -1554,7 +1565,7 @@ function marchSdf(field, cam, opt = {}) {
     w = Math.max(1, Math.round(cd.frame[2])),
     h = Math.max(1, Math.round(cd.frame[3])),
     near = 1e-3,
-    far = 100,
+    far = Math.max(100, cd.fitFar || 0),
     eps = 1e-3,
     maxSteps = 96,
     lipschitz = 1,
@@ -1591,7 +1602,7 @@ function sdfOutlines(field, cam, opt = {}) {
   const {
     step = 2,
     near = 1e-3,
-    far = 100,
+    far = Math.max(100, cd.fitFar || 0),
     eps = 1e-3,
     maxSteps = 96,
     lipschitz = 1,

@@ -642,6 +642,21 @@ test('orthographic camera works across outlines, hullOutline, marchSdf and sdfOu
   const dashed = outlines([wall, box([3, 1, 1], [0.5, 2, -0.5])], oc, { step: 1, hidden: true }).filter((p) => p.hidden);
   assert.ok(dashed.some((p) => p.points.every(inside)), 'ortho outlines marks hidden stretches behind wall');
 
+  // Ortho eye-plane clipping consistency: geometry behind eye draws 0 paths in outlines and 0 hits in marchSdf, and cannot occlude front geometry.
+  const closeOc = camera({ eye: [0, -1, 0], target: [0, 0, 0], lens: Infinity, scale: 50, frame: [0, 0, 120, 90] });
+  const behindEye = box([2, 1, 2], [-1, -4, -1]);
+  const frontEye = box([1, 1, 1], [-0.5, 1, -0.5]);
+  assert.equal(outlines([behindEye], closeOc, { step: 2 }).length, 0, 'ortho outlines clips geometry behind eye plane');
+  assert.equal(marchSdf(sdfBox([2, 1, 2], [-1, -4, -1]), closeOc, { w: 30, h: 20 }).hit.some((v) => v === 1), false, 'ortho marchSdf clips geometry behind eye plane');
+  assert.equal(outlines([behindEye, frontEye], closeOc, { step: 2 }).length, outlines([frontEye], closeOc, { step: 2 }).length, 'behind-eye solid never occludes front solid');
+
+  // Large fitted subject renders with default far in both marchSdf and sdfOutlines.
+  const bigBox = box([100, 100, 100], [-50, -50, -50]);
+  const bigCam = camera({ preset: 'isometric', fit: bigBox, frame: [0, 0, 120, 90] });
+  const bigSdf = sdfBox([100, 100, 100], [-50, -50, -50]);
+  assert.ok(marchSdf(bigSdf, bigCam, { w: 40, h: 30 }).hit.some((v) => v === 1), 'preset fit on 100-wide box hits with default marchSdf far');
+  assert.ok(sdfOutlines(bigSdf, bigCam, { step: 4, suggestive: false }).some((p) => p.kind === 'silhouette'), 'preset fit on 100-wide box emits silhouettes with default sdfOutlines far');
+
   // Ortho hullOutline: exact circle of radius scale * r even off-axis, and multi-ellipsoid hull matches surface cloud.
   const offSphere = ellipsoid([2.5, 0, -1], [1.5, 1.5, 1.5]);
   const ring = hullOutline([offSphere], oc, { step: 1 });
@@ -727,18 +742,47 @@ test('tube sweeps open curves with variable radius and closes 3D trefoil knots w
   assert.equal(knotDup.points.length, knot.points.length);
   assert.equal(knotDup.faces.length, knot.faces.length);
 
-  // Verify zero seam twist jump: compare longitudinal edge lengths across the seam (station N-1 -> 0)
-  // against adjacent stations (station 0 -> 1 and N-2 -> N-1). Without holonomy closure (-127.5 deg),
-  // seam longitudinal edges stretch by > 2*R*sin(63.7 deg) ~ 0.45 over the ~0.35 center step!
-  const seamRatio = [];
-  for (let i = 0; i < sides; i++) {
-    const a = knot.points[(N - 1) * sides + i], b = knot.points[i];
-    const c = knot.points[sides + i];
-    const dSeam = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-    const dNext = Math.hypot(c[0] - b[0], c[1] - b[1], c[2] - b[2]);
-    seamRatio.push(Math.abs(dSeam - dNext) / dNext);
+  // Verify exact 0 deg seam twist error: measure the parallel-transported frame twist per unit arc length
+  // across every step (0->1, ..., N-2->N-1, and the closing seam N-1->0) directly from emitted ring vertices.
+  const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const unit3 = (a) => { const l = Math.hypot(...a); return [a[0] / l, a[1] / l, a[2] / l]; };
+  const segDirs = trefoil.map((p, i) => unit3(sub3(trefoil[(i + 1) % N], p)));
+  const segLens = trefoil.map((p, i) => Math.hypot(...sub3(trefoil[(i + 1) % N], p)));
+  const tangents = trefoil.map((_, i) => {
+    const a = segDirs[(i - 1 + N) % N], b = segDirs[i];
+    return unit3([a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
+  });
+  const normals = trefoil.map((c, i) => unit3(sub3(knot.points[i * sides], c)));
+  const transport = (v, t0, t1) => {
+    const c = Math.max(-1, Math.min(1, dot3(t0, t1)));
+    const ax = cross3(t0, t1), s = Math.hypot(...ax);
+    let r = v;
+    if (s > 1e-12) {
+      const k = [ax[0] / s, ax[1] / s, ax[2] / s], kv = dot3(k, v), kxv = cross3(k, v), omc = 1 - c;
+      r = [v[0] * c + kxv[0] * s + k[0] * kv * omc, v[1] * c + kxv[1] * s + k[1] * kv * omc, v[2] * c + kxv[2] * s + k[2] * kv * omc];
+    }
+    const pr = dot3(r, t1);
+    return unit3([r[0] - pr * t1[0], r[1] - pr * t1[1], r[2] - pr * t1[2]]);
+  };
+  const stepTwists = [];
+  const twistRates = [];
+  for (let i = 0; i < N; i++) {
+    const nxt = (i + 1) % N;
+    const nt = transport(normals[i], tangents[i], tangents[nxt]);
+    const bt = cross3(tangents[nxt], nt);
+    const dPhi = Math.atan2(dot3(normals[nxt], bt), dot3(normals[nxt], nt));
+    stepTwists.push(dPhi);
+    twistRates.push(dPhi / segLens[i]);
   }
-  assert.ok(Math.max(...seamRatio) < 0.08, `seam longitudinal edges must match neighbor spacing, max rel diff ${Math.max(...seamRatio)}`);
+  const totalArc = segLens.reduce((a, b) => a + b, 0);
+  const meanRate = stepTwists.reduce((a, b) => a + b, 0) / totalArc;
+  for (let i = 0; i < N; i++) {
+    const residual = Math.abs(stepTwists[i] - meanRate * segLens[i]);
+    assert.ok(residual < 1e-6, `station ${i} -> ${(i + 1) % N} twist residual ${residual} rad exceeds 1e-6 rad`);
+  }
+  assert.ok(Math.abs(twistRates[N - 1] - twistRates[0]) < 1e-6, `seam twist rate ${twistRates[N - 1]} differs from interior ${twistRates[0]}`);
 
   // Verify outward normals on closed tube.
   let inward = 0;
@@ -852,6 +896,8 @@ test('orthographic camera, tube and clipSolid refuse invalid arguments by name',
   assert.throws(() => camera({ preset: 'isometric', fit: 0, frame }), /camera: fit/);
   assert.throws(() => camera({ preset: 'isometric', fit: [], frame }), /camera: fit/);
   assert.throws(() => camera({ preset: 'isometric', fit: { min: [2, 0, 0], max: [1, 0, 0] }, frame }), /camera: fit/);
+  assert.throws(() => camera({ eye: [0, -5, 0], target: [0, 0, 0], lens: 50, fit: b, frame }), /camera: fit applies only to orthographic/);
+  assert.throws(() => camera({ eye: [0, -5, 0], target: [0, 0, 0], lens: 50, scale: 50, frame }), /camera: scale applies only to orthographic/);
 
   assert.throws(() => tube([[0, 0, 0]], 0.5), /tube:/);
   assert.throws(() => tube([[0, 0, 0], [1, 0, 0]], 0.5, { closed: true }), /tube:/);

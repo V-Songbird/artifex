@@ -10302,6 +10302,34 @@ const MUTATIONS = [
     to: '    const decorSide = width * sideBuf[i];\n    left[i] = mid + decorSide;\n    right[i] = mid + decorSide;',
     expect: 'decorrelate phase-spreads stereo channels deterministically with exact mono-sum preservation and bass-mono centering',
   },
+  {
+    why: 'tube under-corrects closed-curve holonomy to 0.8x, leaving residual twist across the seam',
+    file: 'core/solid.js',
+    from: '      const phi = -theta * (arc[i] / totalLen), cp = Math.cos(phi), sp = Math.sin(phi);',
+    to: '      const phi = -0.8 * theta * (arc[i] / totalLen), cp = Math.cos(phi), sp = Math.sin(phi);',
+    expect: 'tube sweeps open curves with variable radius and closes 3D trefoil knots with zero holonomy seam twist',
+  },
+  {
+    why: 'clipSolid omits planar cap faces and leaves a capped cutaway open',
+    file: 'core/solid.js',
+    from: '  if (cap && outFaces.length > 0) {',
+    to: '  if (false && cap && outFaces.length > 0) {',
+    expect: 'clipSolid clips convex, concave, and multi-loop/holed solids into watertight manifolds or open shells',
+  },
+  {
+    why: 'orthographic camera divides by depth and introduces perspective skew on parallel edges',
+    file: 'core/solid.js',
+    from: '      return [cx + resolvedScale * dot(v, right), cy - resolvedScale * dot(v, up), dot(v, fwd)];',
+    to: '      const z = dot(v, fwd); return [cx + resolvedScale * dot(v, right) / (1 + z * 0.05), cy - resolvedScale * dot(v, up) / (1 + z * 0.05), z];',
+    expect: 'orthographic camera projects parallel cube edges with zero length and angular skew and consistent matrix',
+  },
+  {
+    why: 'marchGrid shoots diverging perspective rays under an orthographic camera instead of parallel rays',
+    file: 'core/solid.js',
+    from: '          ox = ex + u * rx + v * ux; oy = ey + u * ry + v * uy; oz = ez + u * rz + v * uz;\n          dx = fx; dy = fy; dz = fz;',
+    to: '          const invN = 1 / Math.sqrt(1 + u * u + v * v); ox = ex; oy = ey; oz = ez;\n          dx = (fx + u * rx + v * ux) * invN; dy = (fy + u * ry + v * uy) * invN; dz = (fz + u * rz + v * uz) * invN;',
+    expect: 'orthographic camera works across outlines, hullOutline, marchSdf and sdfOutlines',
+  },
 
 ];
 
