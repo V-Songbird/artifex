@@ -313,7 +313,7 @@ test('the speed limit caps own speed, and drag lets an excess die away', () => {
   }
   assert.ok(one({ gravity, limitSpeedOverLife: { speed: 10, drag: 3 } }).at(1.9)[0].vy > 50, 'a drag alone is not a maximum');
   // Dropped from rest with no speed allowed, or thrown down or up, v' = 300 - drag v.
-  for (const drag of [1e-9, 0.5, 3, 240, 1e6]) {
+  for (const drag of [1e-14, 0.5, 3, 240, 1e6]) {
     for (const from of [0, 200, -200]) {
       for (const age of [0.004, 0.31, 1.777]) {
         const p = one({ shape: { type: 'cone', direction: Math.PI / 2 }, speed: from, gravity, limitSpeedOverLife: { speed: 0, drag } }).at(age)[0];
@@ -322,10 +322,13 @@ test('the speed limit caps own speed, and drag lets an excess die away', () => {
         // Thrown up, the turn at the top falls inside a step, so its one step is out by up to its gravity.
         const slack = from < 0 ? 2.5 : 1e-6;
         near(p.vy, from * gone + 300 * some, `${why}, the speed`, slack);
-        if (drag > 1e-3) near(p.y, from * some + (300 * (age - some)) / drag, `${why}, the distance`, slack);
+        // The weakest drag changes nothing to see, and this sum would lose its digits.
+        near(p.y, drag > 1e-3 ? from * some + (300 * (age - some)) / drag : from * age + 150 * age * age, `${why}, the distance`, slack);
       }
     }
   }
+  // A cap that falls as 80 (1 - u)^2 over 2 s: at 1.5 s, 160 (1 - 1 / 64) / 3.
+  near(one({ limitSpeedOverLife: { speed: (u) => 80 * (1 - u) ** 2 } }).at(1.5)[0].x, 52.5, 'the distance under a falling cap', 1e-3);
   // So a strong drag comes to the hard cap, with gravity and a falling limit too.
   const falling = (drag) => one({ gravity, limitSpeedOverLife: { speed: (u) => 80 - 40 * u, drag } }).at(1.9)[0];
   const [hard, strong, weak] = [Infinity, 1e6, 3].map(falling);
@@ -384,14 +387,13 @@ test('noise leaves the path and returns to it with no drift', () => {
 
 test('each particle has its own noise on each axis, at the frequency asked for', () => {
   const still = (noise, count = 2000) => make({ bursts: burst(count), life: 4, noise: { amplitude: 20, ...noise } });
-  // Pairs whose ids differ only in their high bits are like any other pair.
-  const alike = (list) => {
+  // Pairs whose ids share their low bits, or their high ones, are like any other pair.
+  const alike = (list, part) => {
     const seen = new Map();
     const out = [];
     for (const p of list) {
-      const low = p.id & 0x7fff;
-      if (seen.has(low)) out.push([seen.get(low), p]);
-      seen.set(low, p);
+      if (seen.has(part(p.id))) out.push([seen.get(part(p.id)), p]);
+      seen.set(part(p.id), p);
     }
     return out;
   };
@@ -408,10 +410,12 @@ test('each particle has its own noise on each axis, at the frequency asked for',
         assert.ok(right > 800 && right < 1200, `${why}: ${right} of 2000 have a positive ${axis}`);
       }
       const apart = (pairs) => pairs.reduce((sum, [p, q]) => sum + Math.hypot(p.x - q.x, p.y - q.y), 0) / pairs.length;
-      const close = alike(list);
-      assert.ok(close.length > 40, `${close.length} pairs share their low id bits`);
       const usual = apart(list.slice(1).map((p, i) => [list[i], p]));
-      assert.ok(apart(close) > 0.7 * usual, `${why}: ${apart(close)} apart, against ${usual} for any two`);
+      for (const [bits, part] of [['low', (id) => id & 0x7fff], ['high', (id) => (id >>> 15) & 0xffff]]) {
+        const close = alike(list, part);
+        assert.ok(close.length > 20, `${close.length} pairs share their ${bits} id bits`);
+        assert.ok(apart(close) > 0.7 * usual, `${why}, the same ${bits} bits: ${apart(close)} apart, against ${usual} for any two`);
+      }
     }
   }
   // Twice the frequency is the same offset at half the age, but for the envelope.
