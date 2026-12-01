@@ -3,11 +3,11 @@
 // core/image.js: the decoded bytes a solve hands out, the readers sample, tone,
 // toneField and fit, and show, which puts the pixels on a raster surface once
 // per solve and canvas, refuses on a vector surface and skips a stand-in. Also
-// inkRegions, which cuts the ink map of a line drawing into areas.
+// sharpen, and inkRegions, which cuts the ink map of a line drawing into areas.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { solved, describe, sample, tone, toneField, fit, show, inkRegions } = require('../core/image.js');
+const { solved, describe, sample, tone, toneField, fit, show, sharpen, inkRegions } = require('../core/image.js');
 const { fill, distance } = require('../core/maps.js');
 const { VectorSurface } = require('../core/surface-vector.js');
 
@@ -158,6 +158,78 @@ test('npm run image writes a file name with a line break in it escaped, so the h
     assert.equal(context.module.exports.w, 1);
     assert.match(text.split('\n')[0], /^\/\/ a\\u000[ad]|^\/\/ a\\u202[89]/);
   }
+});
+
+/** How many colour bytes of `out` lie outside the range of their 3 x 3 visible pixels in `img`. */
+function outside(img, out) {
+  const { w, h, channels: n, data } = img, colours = n === 4 ? 3 : n;
+  let count = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      for (let q = 0; q < colours; q++) {
+        let lo = 255, hi = 0;
+        for (let v = Math.max(0, y - 1); v <= Math.min(h - 1, y + 1); v++) {
+          for (let u = Math.max(0, x - 1); u <= Math.min(w - 1, x + 1); u++) {
+            const o = (v * w + u) * n;
+            if (n === 4 && data[o + 3] === 0) continue;
+            lo = Math.min(lo, data[o + q]);
+            hi = Math.max(hi, data[o + q]);
+          }
+        }
+        const got = out.data[(y * w + x) * n + q];
+        if (!(n === 4 && data[(y * w + x) * n + 3] === 0) && (got < lo || got > hi)) count++;
+      }
+    }
+  }
+  return count;
+}
+
+test('sharpen steepens a soft edge and never passes its 3 x 3 minimum or maximum', () => {
+  const columns = (levels) => solvedOf(levels.length, 5, 1, Array.from({ length: 5 }, () => levels).flat());
+  const middle = (img, amount) => [...sharpen(img, amount).data.slice(2 * img.w, 3 * img.w)];
+  const soft = middle(columns([90, 100, 125, 150, 160]), 1);
+  assert.ok(soft[1] < 96 && soft[3] > 154, `the edge steepens: ${soft}`);
+  const half = middle(columns([90, 100, 125, 150, 160]));
+  assert.ok(half[1] > soft[1] && half[1] < 100, `the default amount, one half, sharpens less: ${half}`);
+  const dark = middle(columns([10, 20, 45, 70, 80]), 1);
+  assert.ok(20 - dark[1] < 100 - soft[1] && dark[1] < 20, `the same step near black changes less: ${dark}`);
+  assert.deepEqual(middle(columns([100, 100, 100, 160, 160, 160]), 1), [100, 100, 100, 160, 160, 160], 'a hard step has no halo to take');
+  for (const n of [1, 3, 4]) {
+    // Busy bytes whose alpha, with four channels, runs from 0 up.
+    const img = solvedOf(23, 17, n, Array.from({ length: 23 * 17 * n }, (_, i) => ((i * i * 31 + i * 7) >> 2) % 256));
+    if (n === 4) for (let p = 0; p < 23 * 17; p += 5) img.data[4 * p + 3] = 0;
+    const before = img.data.slice(), out = sharpen(img, 1);
+    assert.deepEqual([out.w, out.h, out.channels, out.data.length], [23, 17, n, before.length]);
+    assert.equal(outside(img, out), 0, `${n} channels: values past the range around them`);
+    assert.ok(out.data.filter((v, i) => v !== before[i]).length > 100, `${n} channels: the image changes`);
+    assert.equal(img.data.filter((v, i) => v !== before[i]).length, 0, `${n} channels: bytes of the input that changed`);
+    const same = sharpen(img, 0);
+    assert.notEqual(same.data, img.data, 'a copy of its own');
+    assert.equal(same.data.filter((v, i) => v !== before[i]).length, 0, `${n} channels: bytes amount 0 changed`);
+  }
+  assert.deepEqual(sharpen(solvedOf(1, 1, 3, [9, 90, 250]), 1), { w: 1, h: 1, channels: 3, data: Uint8Array.of(9, 90, 250) });
+  for (const bad of [-0.1, 1.1, NaN, '1']) {
+    assert.throws(() => sharpen(columns([1, 2]), bad), { name: 'RangeError', message: `sharpen: amount must be a number in [0, 1], got ${bad}` });
+  }
+  assert.throws(() => sharpen(declared(1, 1, 1, [0])), /^TypeError: sharpen: takes an image of the solved state, such as state\.images\.photo$/);
+});
+
+test('sharpen keeps alpha and never reads the colour of a transparent pixel', () => {
+  // Every third pixel is transparent and holds `hidden`.
+  const holed = (hidden) => solvedOf(12, 9, 4, Array.from({ length: 108 }, (_, p) => (p % 3 ? [(p * 37) % 256, (p * 91) % 256, 120, 40 + p] : [hidden, 255 - hidden, hidden, 0])).flat());
+  const a = holed(0), b = holed(255), [x, y] = [sharpen(a, 1), sharpen(b, 1)];
+  let leaked = 0, alpha = 0, hidden = 0;
+  for (let i = 0; i < a.data.length; i++) {
+    const seen = a.data[i | 3] !== 0;
+    if (seen && x.data[i] !== y.data[i]) leaked++;
+    if (i % 4 === 3 && x.data[i] !== a.data[i]) alpha++;
+    if (!seen && (x.data[i] !== a.data[i] || y.data[i] !== b.data[i])) hidden++;
+  }
+  assert.deepEqual([leaked, alpha, hidden], [0, 0, 0], 'visible bytes a hidden colour changed, alphas changed and transparent bytes changed');
+  // A neighbour of 125 beside 110, at two alphas, with the corners wide enough that nothing is held.
+  const beside = (alphaOf) => sharpen(solvedOf(3, 3, 4, [60, 110, 200, 110, 110, 125, 60, 110, 200]
+    .flatMap((v, p) => [v, v, v, p === 5 ? alphaOf : 255])), 1).data[16];
+  assert.ok(beside(255) < beside(128) && beside(128) < 110 && beside(255) > 60, `the neighbour counts by its alpha: ${beside(255)} opaque, ${beside(128)} at half`);
 });
 
 /** Ink a line of cells joined by their sides, one cell thick, on the part of it that lies on the map. */
@@ -328,7 +400,9 @@ test('inkRegions keeps a band whose width wavers round the ball in one piece, an
     wall(m, far, 14, far, 15 + size);
     m.data[16 * 60 + far] = m.data[17 * 60 + far] = 0;
     assert.equal(inkRegions(m, { gap: 4, pyramid: 4 }).regions.length, 2, `a smaller ball parts the pocket ${size} across`);
-    assert.equal(inkRegions(m, { gap: 4, pyramid: 1 }).regions.length, 1, `the first ball alone does not, ${size} across`);
+    const first = inkRegions(m, { gap: 4, pyramid: 1 });
+    assert.equal(first.regions.length, 1, `the first ball alone does not, ${size} across`);
+    assert.equal(first.label.filter((k) => k === -1).length, 0, `cells with no region, the pocket ${size} across filled through its narrower opening`);
   }
 });
 

@@ -11,7 +11,15 @@
 // a rectangle to fit, and the pixels themselves shown on a raster surface. It
 // also reads the image as a whole, for a piece drawn after it: its dominant
 // colours, its values, the way its structure runs and its blocks of colour.
-// And it cuts the ink map of a line drawing into the areas its lines enclose.
+// It sharpens an image (`sharpen`), and it cuts the ink map of a line drawing
+// into the areas its lines enclose.
+//
+// STRAIGHT ALPHA. RGBA bytes are straight, not premultiplied: a transparent
+// pixel still stores a colour, which means nothing and is often black. To
+// resample such an image, weight each neighbour's colour, in linear light, by
+// its filter weight times its alpha and divide by the sum of those weights;
+// filter alpha on its own, by the filter weights; and where no neighbour is
+// visible, keep alpha 0. Resize first and sharpen after.
 
 'use strict';
 
@@ -110,7 +118,9 @@ function pixelsOf(img, who) {
 /**
  * The colour at (u, v), each in [0, 1] across the image, as [r, g, b, a] in
  * 0-255: read bilinearly between pixel centres and clamped at the edges. A grey
- * image gives r = g = b, and one with no alpha channel a = 255.
+ * image gives r = g = b, and one with no alpha channel a = 255. It reads the
+ * four channels apart, so beside a transparent pixel that pixel's stored
+ * colour bleeds in: to resample an image with alpha, see STRAIGHT ALPHA above.
  */
 function sample(img, u, v) {
   pixelsOf(img, 'sample');
@@ -227,6 +237,57 @@ function pixelCanvas(g, img) {
   }
   cg.putImageData(out, 0, 0);
   return c;
+}
+
+/**
+ * A sharper copy of the image, as `{ w, h, channels, data }` that show can
+ * draw: `img` is a solved image, or one toImage or over made, and does not
+ * change. `amount`, from 0 (the same bytes) to 1, is how strongly.
+ *
+ * Each colour channel of each pixel moves away from its four side neighbours,
+ * less where its 3 x 3 neighbourhood already comes near black or white, and is
+ * then held within that neighbourhood's lowest and highest value: so an edge
+ * gets steeper and no halo lies beside it. Values are sRGB, and the edge pixel
+ * is held outside the image. Alpha is copied; a pixel of alpha 0 is copied
+ * whole and its colour never read, and a neighbour counts by its alpha.
+ *
+ * The weighting follows AMD's FidelityFX CAS (contrast adaptive sharpening),
+ * written here from its formula without its code; the hold within the
+ * neighbourhood's range and the alpha rule are added.
+ */
+function sharpen(img, amount = 0.5) {
+  pixelsOf(img, 'sharpen');
+  if (!(Number.isFinite(amount) && amount >= 0 && amount <= 1)) throw new RangeError(`sharpen: amount must be a number in [0, 1], got ${amount}`);
+  const { w, h, channels: n, data: src } = img, data = src.slice(), colours = n === 4 ? 3 : n;
+  for (let y = 0, i = 0; amount > 0 && y < h; y++) {
+    const up = n * w * Math.max(0, y - 1), row = n * w * y, down = n * w * Math.min(h - 1, y + 1);
+    for (let x = 0; x < w; x++, i += n) {
+      if (n === 4 && src[i + 3] === 0) continue;
+      const left = n * Math.max(0, x - 1), mid = n * x, right = n * Math.min(w - 1, x + 1);
+      for (let q = 0; q < colours; q++) {
+        const centre = src[i + q];
+        let lo = centre, hi = centre, sum = 0;
+        for (const r of [up, row, down]) {
+          for (const c of [left, mid, right]) {
+            const o = r + c;
+            if (n === 4 && src[o + 3] === 0) continue;
+            const v = src[o + q];
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+          }
+        }
+        for (const o of [up + mid, down + mid, row + left, row + right]) {
+          const a = n === 4 ? src[o + 3] / 255 : 1;
+          sum += centre + (src[o + q] - centre) * a;
+        }
+        const weight = hi > 0 ? (-amount / 5) * Math.sqrt(Math.min(lo, 255 - hi) / hi) : 0;
+        let value = (centre + weight * sum) / (1 + 4 * weight);
+        value = Math.min(hi, Math.max(lo, value));
+        data[i + q] = Math.round(value);
+      }
+    }
+  }
+  return { w, h, channels: n, data };
 }
 
 // A colour seeds a cluster only when its neighbourhood of bins holds this share
@@ -640,10 +701,11 @@ function regions(img, n = 64, opt = {}) {
  * tried, each half the size of the one before, none under a radius of 0.5:
  * the smaller ones close smaller openings into smaller areas by the same
  * rule. Paper no ball marks is one region for each enclosed area. A neck in a
- * shape is an opening too and is cut by the same rule, and the map's border
- * closes nothing. The rest is flooded widest first, paper before ink (a
- * watershed), so areas meet where an opening is narrowest. Cost: w x h for
- * each ball.
+ * shape is an opening too and is cut by the same rule. The map's border is
+ * not ink: between it and a line that points straight at it, only up to
+ * floor((gap + 1) / 2) empty cells close. The rest is flooded widest first,
+ * paper before ink (a watershed), so areas meet where an opening is
+ * narrowest. Cost: w x h for each ball.
  */
 function inkRegions(inkMap, opt = {}) {
   const { w, h, data } = inkMap || {};
@@ -745,4 +807,4 @@ function floodInk(s, label, w, h, gap, expandToSpine, pyramid) {
   return count;
 }
 
-module.exports = { check, digest, solved, describe, sample, tone, toneField, fit, show, clusters, palette, values, structureField, regions, inkRegions, MAX_PIXELS };
+module.exports = { check, digest, solved, describe, sample, tone, toneField, fit, show, sharpen, clusters, palette, values, structureField, regions, inkRegions, MAX_PIXELS };

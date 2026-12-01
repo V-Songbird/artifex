@@ -81,8 +81,9 @@ const FIELDS = {
        + 'build that reports only the stages it finished can hide one it skipped. '
        + 'A stage may add a third item, the declared params it reads: [name, fn, '
        + '[\'a\']]; [] reads none and a stage without the item reads them all. A '
-       + 'stage that declares gets state.params as a read-only view of those names '
-       + 'alone, in every solve, and reading another declared param throws naming '
+       + 'stage that declares gets state.params, in every solve, as a read-only '
+       + 'view of every declared param, its own names as plain values; reading '
+       + 'any other one throws, naming '
        + 'the stage and the param. Beyond that it must depend only on the state, '
        + 'the seed and those params. Given options.cache, solve then keeps the '
        + 'state before each stage that reads a param and, when only params change, '
@@ -250,8 +251,11 @@ const FIELDS = {
     default: () => null,
     check: finish.check,
     doc: 'null, or a film finish drawFrame applies to every raster frame: '
-       + '{ grain, grainSize, weave, flicker, vignette, grade, bloom, halation, linear, dither, shutter }, each off unless declared; '
-       + 'grade takes { black, white, tone, toning, red, green, blue, shadows, highlights }; '
+       + '{ grain, grainSize, weave, flicker, vignette, grade, bloom, halation, linear, dispersion, dither, shutter }, each off unless declared; '
+       + 'grade takes { black, white, tone, toning, red, green, blue, shadows, highlights, kelvin, vibrance }; '
+       + 'kelvin takes { tempK, mix }, the temperature in kelvins of the light the picture is seen under, 2000..25000 (6500 is neutral, below it warms), and how far toward it, 0..1; '
+       + 'vibrance is -1..1, strongest on dull colours; '
+       + 'dispersion is 0..0.05, the share of its distance from the middle of the frame that red moves out and blue moves in; '
        + 'shutter takes 2..16, that many instants across the first half of each frame averaged in linear light, or { samples, angle, jitter } for centred instants over angle degrees with sub-pixel jitter; export only (live preview stays at S=1). '
        + 'Pure in (seed, frame), so replay reproduces it. Films only: a still '
        + 'keeps its texture on its marks, and an SVG has no pixels to finish.',

@@ -182,7 +182,7 @@ require('artifex/core/rand.js')    // rng(seed) -> R(entity, property, index), n
 require('artifex/core/num.js')     // clamp, clamp01, lerp, unlerp, remap, smoothstep,
   // turn, pick, chance, centred
 require('artifex/core/colour.js')  // rgb, hex, mix, mixOklch, mixPigment, mixSpectral, oklch,
-  // gradientStops, oklabOfLinear, luma, contrast, readableOn, toLinear, toSRGB, reinhard, toneMap
+  // kelvin, kelvinLinear, gradientStops, oklabOfLinear, luma, contrast, readableOn, toLinear, toSRGB, reinhard, toneMap
 require('artifex/core/path.js')    // poly, stroke, fill, outline (variable-width
   // stroke to fill), broadNib, pointedNib, skeletal, crossContours,
   // clipPolyline, clipSegment, clipPolygon, grow (partial path + tip), boxOf
@@ -216,7 +216,7 @@ require('artifex/core/maps.js')    // fill, noise, cells, warp, levels, steps, b
   // guidedFilter, slopeBlur, combine, shade, relief, distance, summedArea, coc, variableBlur,
   // toImage, over (height, light and colour maps)
 require('artifex/core/image.js')   // sample, tone, toneField, fit, show (read and show
-  // state.images.<name>), palette, values,
+  // state.images.<name>), sharpen, palette, values,
   // structureField, regions (read it whole), inkRegions, check,
   // solved, describe, digest, clusters, MAX_PIXELS
   // (the contract's own; see images in)
@@ -293,7 +293,7 @@ contract fields.
   preview: null,                  // optional explicit webgpu-pixels descriptor
   boxes: null,                    // or { w: [min, max], h: [min, max] }: it recomposes to its box
   reframe: null,                  // or [{ t, w, h }, ...]: a box timeline; needs boxes and time, size is the largest box
-  finish: null,                   // or a film's finish: grain, weave, flicker (<= 0.025), vignette, grade (ends, tone, per-channel toe/mid/shoulder curves, shadow and highlight tints), bloom, halation, linear (light on dark), dither, shutter (n blurs; {samples} adds Halton AA); never flash large-area brightness or saturated red more than 3 times a second (the film export warns, report `flashes`)
+  finish: null,                   // or a film's finish: grain, weave, flicker (<= 0.025), vignette, grade (ends, tone, per-channel toe/mid/shoulder curves, shadow and highlight tints, kelvin white balance, vibrance), bloom, halation, linear (light on dark), dispersion, dither, shutter (n blurs; {samples} adds Halton AA); never flash large-area brightness or saturated red more than 3 times a second (the film export warns, report `flashes`)
   images: null,                   // or { name: require('./photo.image.js') }: decoded pixels with source and rights (see images in)
   play: null,                     // or { hz, inputs, step(state, inputs, tick, R), describe }: interactive, no time
 }

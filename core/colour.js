@@ -259,6 +259,15 @@ const PRIMARY = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   ],
 ];
+// The CIE D65 illuminant at the same wavelengths, the light OBSERVER is under.
+const D65 = [
+  49.98, 54.65, 82.75, 91.49, 93.43, 86.68, 104.86, 117.01, 117.81, 114.86, 115.92, 108.81,
+  109.35, 107.8, 104.79, 107.69, 104.41, 104.05, 100, 96.33, 95.79, 88.69, 90.01, 89.6,
+  87.7, 83.29, 83.7, 80.03, 80.21, 82.28, 78.28, 69.72, 71.61, 74.35, 61.6, 69.89,
+];
+// The temperatures kelvin takes, and the one that changes nothing.
+const KELVIN = [2000, 25000];
+const NEUTRAL = 6500;
 // No paint reflects nothing: every curve is lifted to this floor before mixing
 // and lowered again after, so a colour mixed with itself is still itself.
 const PAINT_FLOOR = 0.003;
@@ -312,6 +321,69 @@ function mixSpectral(a, b, u) {
     lin = linearOf(L, lo, h);
   }
   return hex([...lin.map(toSRGB), lerp(x[3], y[3], k)]);
+}
+
+/**
+ * A black body at T kelvins in linear sRGB, by Planck's law. OBSERVER holds the
+ * observer under D65, so each sample is divided by D65 first; each channel
+ * keeps its row's own scale, which cancels against another temperature's.
+ */
+function planckian(T) {
+  return OBSERVER.map((row) => row.reduce((sum, v, i) => {
+    const l = 380 + 10 * i;
+    return sum + (v / D65[i]) * l ** -5 / (Math.exp(1.4387769e7 / (l * T)) - 1);
+  }, 0));
+}
+
+/**
+ * The white balance of `kelvin` for linear light, for a pass over many
+ * colours: returns `(r, g, b, out = [0, 0, 0]) => out`, which takes channels in
+ * [0, 1], writes the balanced ones into `out` and returns it.
+ */
+function kelvinLinear(tempK, mix = 1) {
+  if (!(Number.isFinite(tempK) && tempK >= KELVIN[0] && tempK <= KELVIN[1])) {
+    throw new RangeError(`kelvin: tempK must be a number of kelvins from ${KELVIN[0]} to ${KELVIN[1]}, got ${tempK}`);
+  }
+  if (!(Number.isFinite(mix) && mix >= 0 && mix <= 1)) throw new RangeError(`kelvin: mix must be a number in [0, 1], got ${mix}`);
+  const neutral = planckian(NEUTRAL);
+  const [gr, gg, gb] = planckian(tempK).map((v, i) => v / neutral[i]);
+  return (r, g, b, out = [0, 0, 0]) => {
+    const Y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    if (Y === 0) {
+      out[0] = r; out[1] = g; out[2] = b;
+      return out;
+    }
+    const k = Y / (0.2126 * (r * gr) + 0.7152 * (g * gg) + 0.0722 * (b * gb));
+    const x = r * gr * k, y = g * gg * k, z = b * gb * k;
+    // Each channel passes white at its own rate, so all three move toward the grey of the same luminance together.
+    const top = Math.max(x, y, z);
+    const t = top > 1 ? Math.max(0, (1 - Y) / (top - Y)) : 1;
+    out[0] = r + mix * (Y + t * (x - Y) - r);
+    out[1] = g + mix * (Y + t * (y - Y) - g);
+    out[2] = b + mix * (Y + t * (z - Y) - b);
+    return out;
+  };
+}
+
+/**
+ * White balance: returns `(colour) => hex`, the colour under a black body's
+ * light (the Planckian locus) of `tempK` kelvins, 2000 to 25000, instead of
+ * 6500, and `mix` in [0, 1] of the way there in linear light. Below 6500 K it
+ * warms and above it cools: a camera's setting, which corrects for the light,
+ * runs the other way. Alpha is kept. Call it once and reuse what it returns.
+ *
+ * Every colour keeps its relative luminance, and so its CIE lightness L*, at
+ * any `mix`; its OKLab lightness can move. Where the result leaves sRGB, its
+ * colour gives way toward the grey of that luminance. So black, white and the
+ * pure sRGB primaries do not change, and a colour near white takes little
+ * tint. At 6500 K, or `mix` 0, nothing changes.
+ */
+function kelvin(tempK, mix = 1) {
+  const balance = kelvinLinear(tempK, mix);
+  return (colour) => {
+    const c = rgb(colour);
+    return hex([...balance(toLinear(c[0]), toLinear(c[1]), toLinear(c[2])).map(toSRGB), c[3]]);
+  };
 }
 
 /** Relative luminance, as WCAG defines it: linear light, weighted. */
@@ -387,4 +459,4 @@ function toneMap(values, { key = 0.5, exposure = 1, white } = {}) {
   return (v) => (v > 0 ? clamp01(reinhard(v * scale, top)) : 0);
 }
 
-module.exports = { rgb, hex, mix, mixOklch, mixPigment, mixSpectral, gradientStops, oklch, oklabOfLinear, luma, contrast, readableOn, toLinear, toSRGB, reinhard, toneMap };
+module.exports = { rgb, hex, mix, mixOklch, mixPigment, mixSpectral, kelvin, kelvinLinear, gradientStops, oklch, oklabOfLinear, luma, contrast, readableOn, toLinear, toSRGB, reinhard, toneMap };

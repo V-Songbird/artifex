@@ -1,4 +1,5 @@
 // mixSpectral: a Kubelka-Munk mix across the spectrum, and the tables it reads.
+// kelvin and kelvinLinear: a white balance that reads one of them.
 
 'use strict';
 
@@ -7,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { mix, mixOklch, mixPigment, mixSpectral, oklch, luma } = require('../core/colour.js');
+const { mix, mixOklch, mixPigment, mixSpectral, kelvin, kelvinLinear, oklch, luma } = require('../core/colour.js');
 const { derive, source } = require('./fixtures/spectral-tables.js');
 
 const deg = (c) => ((oklch(c)[2] * 180) / Math.PI + 360) % 360;
@@ -89,4 +90,63 @@ test('where mixSpectral leaves sRGB, chroma gives way, never the hue', () => {
   assert.equal(tint, '#ff505b');
   assert.ok(Math.abs(deg(tint) - deg('#ff0000')) < 12, `hue ${deg(tint).toFixed(1)} against ${deg('#ff0000').toFixed(1)}`);
   assert.notEqual(tint, mixOklch('#ff0000', '#ffffff', 0.5));
+});
+
+const weigh = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+test('kelvin keeps the luminance of every colour, warms it below 6500 K and cools it above', () => {
+  const steps = [0, 0.0005, 0.01, 0.1, 0.35, 0.7, 0.97, 1];
+  const grid = steps.flatMap((r) => steps.flatMap((g) => steps.map((b) => [r, g, b])));
+  for (const tempK of [2000, 3000, 9000, 25000]) {
+    for (const mix of [0.35, 1]) {
+      const balance = kelvinLinear(tempK, mix);
+      let moved = 0, left = 0;
+      for (const c of grid) {
+        const out = balance(...c);
+        if (Math.abs(weigh(out) - weigh(c)) > 1e-9) moved++;
+        if (out.some((v) => !(v >= -1e-9 && v <= 1 + 1e-9))) left++;
+      }
+      assert.deepEqual([moved, left], [0, 0], `${tempK} K, mix ${mix}: colours whose luminance moved, and colours outside sRGB`);
+    }
+  }
+  const warm = kelvinLinear(3000)(0.2, 0.2, 0.2), cool = kelvinLinear(12000)(0.2, 0.2, 0.2), half = kelvinLinear(3000, 0.5)(0.2, 0.2, 0.2);
+  assert.ok(warm[0] > warm[1] && warm[1] > warm[2], `3000 K: ${warm}`);
+  assert.ok(cool[2] > cool[1] && cool[1] > cool[0], `12000 K: ${cool}`);
+  assert.ok(Math.abs(half[0] - (0.2 + warm[0]) / 2) < 1e-12 && half[0] > 0.2, `half way is half way in linear light: ${half}`);
+  const same = (fn, c) => fn(...c).every((v, q) => Math.abs(v - c[q]) < 1e-12);
+  for (const c of grid) assert.ok(same(kelvinLinear(6500), c) && same(kelvinLinear(3000, 0), c), `6500 K or mix 0 moved ${c}`);
+  for (const c of [[0, 0, 0], [1, 1, 1], [1, 0, 0], [0, 1, 0], [0, 0, 1]]) assert.ok(same(kelvinLinear(3000), c), `3000 K moved ${c}`);
+  const out = [9, 9, 9];
+  assert.equal(kelvinLinear(3000)(0.2, 0.2, 0.2, out), out);
+  assert.deepEqual(out, warm);
+
+  assert.equal(kelvin(6500)('#3d5a80'), '#3d5a80');
+  assert.equal(kelvin(3000)('#80808040').slice(7), '40', 'alpha is kept');
+  const lit = kelvin(3000)('#808080');
+  assert.match(lit, /^#[0-9a-f]{6}$/);
+  assert.ok(Math.abs(luma(lit) - luma('#808080')) < 0.003 && lit !== '#808080', lit);
+});
+
+test('kelvin follows the Planckian locus, and refuses a temperature or a mix out of range by name', () => {
+  // Published chromaticities: CIE standard illuminant A, 2856 K (CIE 15), and the
+  // 6500 K point of the Planckian locus, through the XYZ to linear sRGB matrix of
+  // IEC 61966-2-1. Their ratio, channel by channel, is what a grey should take.
+  const light = (x, y) => [[3.2404542, -1.5371385, -0.4985314], [-0.969266, 1.8760108, 0.041556], [0.0556434, -0.2040259, 1.0572252]]
+    .map((row) => (row[0] * x + row[1] * y + row[2] * (1 - x - y)) / y);
+  const a = light(0.44757, 0.40745), neutral = light(0.3135, 0.3236);
+  const want = a.map((v, q) => v / neutral[q]);
+  const got = kelvinLinear(2856)(0.1, 0.1, 0.1);
+  for (const q of [0, 2]) {
+    const [have, should] = [got[q] / got[1], want[q] / want[1]];
+    assert.ok(Math.abs(have / should - 1) < 0.05, `channel ${q} over green is ${have.toFixed(4)}, published ${should.toFixed(4)}`);
+  }
+  for (const fn of [kelvin, kelvinLinear]) {
+    for (const bad of [1999, 25001, NaN, '3000', undefined]) {
+      assert.throws(() => fn(bad), { name: 'RangeError', message: `kelvin: tempK must be a number of kelvins from 2000 to 25000, got ${bad}` });
+    }
+    for (const bad of [-0.1, 1.1, NaN, '1', null]) {
+      assert.throws(() => fn(3000, bad), { name: 'RangeError', message: `kelvin: mix must be a number in [0, 1], got ${bad}` });
+    }
+    for (const end of [2000, 25000]) assert.equal(typeof fn(end), 'function');
+  }
 });

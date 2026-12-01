@@ -1,7 +1,7 @@
 ---
 type: knowledge
-summary: "The Artifex piece contract past its field list: the normalised playhead and the clock, authored motion, build stages and the params they read, declared parameters, boxes and reframing, and the WebGPU preview; read with the core skill when writing a piece's fields."
-related_files: ["skills/artifex/SKILL.md", "core/piece.js", "core/time.js", "docs/apis/piece-api.md"]
+summary: "The Artifex piece contract past its field list: the normalised playhead and the clock, authored motion, build stages and the params they read, declared parameters, boxes and reframing, a finish's white balance, vibrance and dispersion, sharpening and resizing an image, and the WebGPU preview; read with the core skill when writing a piece's fields."
+related_files: ["skills/artifex/SKILL.md", "core/piece.js", "core/time.js", "core/finish.js", "core/colour.js", "core/image.js", "docs/apis/piece-api.md"]
 ---
 
 # The contract
@@ -231,6 +231,35 @@ and check that every cell reads as composed for its shape. A `reframe`
 timeline changes the box with the feeling, narrowing over a beat that
 confines and opening on the release, and holds it still around each change;
 see [films](films.md#camera-and-framing).
+
+**A film's `finish` can balance, enrich and disperse its colour.** Each part is
+off unless declared, and the [piece API](../../../docs/apis/piece-api.md#film-finish)
+has the ranges, the order and the costs:
+
+- `grade.kelvin: { tempK, mix }` shows the frame under light of that
+  temperature: below 6500 K warms, 6500 K changes nothing and above it cools.
+  A camera's setting runs the other way. Each pixel keeps its luminance and
+  CIE L\*, so the values hold. Black, white and the pure sRGB primaries keep
+  their colour, a near-white takes little tint, and a light saturated colour
+  can turn pale, so lower `mix` when one must hold. For one colour rather than
+  the frame, reuse the function that `kelvin(tempK, mix)` of `core/colour.js`
+  returns; `kelvinLinear` is the same for linear light.
+- `grade.vibrance` scales a colour's distance from its own grey by
+  `1 + vibrance * (1 - saturation)`: dull colours move most, saturated ones
+  least. Greys stay grey, and below 0 it drains dull colours first.
+- `dispersion` moves red out and blue in, by a share of the distance from the
+  middle of the frame. Red and blue meet at the middle and part most in the
+  corners, where fine lines and small text break into colours first, so look at
+  a corner at full size.
+
+**Sharpen an image after resizing it, never before.** `sharpen(img, amount)` of
+`core/image.js` returns a sharper copy for `show`, where no channel passes the
+range of the 3 x 3 pixels around it, so no halo forms. RGBA bytes are
+straight: a transparent pixel still stores a colour, and `sample` reads it. To
+resize an image with alpha, weight each neighbour's colour, in linear light, by its filter weight
+times its alpha and divide by the sum of those weights; filter alpha on its
+own, and keep alpha 0 where no neighbour is visible. See
+[reading an image](../../../docs/apis/piece-api.md#reading-an-image).
 
 For a costly opaque per-pixel field, an author may add
 `preview: { kind: 'webgpu-pixels', wgsl, uniforms }` to a raster-only piece.

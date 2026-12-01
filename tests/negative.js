@@ -886,9 +886,30 @@ const MUTATIONS = [
   {
     why: 'a grade reads the frame back whatever it declares, so a grade of black, white and tone alone pays for a pixel pass',
     file: 'core/finish.js',
-    from: '    if (d && [...CHANNELS, ...TONES].some((k) => k in d)) print(g, d, s, w, h);',
+    from: '    if (prints(d)) print(g, d, s, w, h);',
     to: '    if (d) print(g, d, s, w, h);',
     expect: 'a finish without bloom reads no pixels',
+  },
+  {
+    why: 'the dispersion shifts each colour the same way across the frame, with nothing held still in the middle',
+    file: 'core/finish.js',
+    from: 'c + (i - c) * factor));',
+    to: 'i + c * (factor - 1)));',
+    expect: 'the dispersion is nothing on the axis and grows to the corners, red out and blue in',
+  },
+  {
+    why: 'the vibrance moves saturated colours most, as a plain saturation does',
+    file: 'core/finish.js',
+    from: '1 + vibrance * (1 - s)',
+    to: '1 + vibrance * s',
+    expect: 'vibrance changes dull colours more than saturated ones and keeps their luma',
+  },
+  {
+    why: 'a dither misses the pass of a grade that only balances or moves saturation, and reads the frame again for one of its own',
+    file: 'core/finish.js',
+    from: "  if (prints(f.grade)) return 'grade';",
+    to: "  if (f.grade && [...CHANNELS, ...TONES].some((k) => k in f.grade)) return 'grade';",
+    expect: 'finish.dither is added exactly once, after the vignette, when a grade curve or a linear glow comes with it',
   },
   {
     why: 'the graded frame is laid over the frame instead of replacing it, so a translucent pixel takes its old colour too',
@@ -1130,6 +1151,27 @@ const MUTATIONS = [
     from: 'const levelOf = (p) => Math.floor((top - s[p]) * scale);',
     to: 'const levelOf = (p) => Math.floor((top - Math.max(-0.5, s[p])) * scale);',
     expect: 'inkRegions meets on the spine of a thick line with one wavy side',
+  },
+  {
+    why: 'the flood puts a wider pocket behind a narrower opening into a level already past, so its cells stay unfilled',
+    file: 'core/image.js',
+    from: 'push(q, Math.max(level, levelOf(q)));',
+    to: 'push(q, levelOf(q));',
+    expect: 'inkRegions keeps a band whose width wavers round the ball in one piece, and pyramid closes the opening of a small pocket',
+  },
+  {
+    why: 'sharpen passes the range of the pixels around it, so a halo lies beside each edge',
+    file: 'core/image.js',
+    from: '        value = Math.min(hi, Math.max(lo, value));\n',
+    to: '',
+    expect: 'sharpen steepens a soft edge and never passes its 3 x 3 minimum or maximum',
+  },
+  {
+    why: 'sharpen counts a transparent neighbour in full, so the colour it stores shows beside a cut-out',
+    file: 'core/image.js',
+    from: 'const a = n === 4 ? src[o + 3] / 255 : 1;',
+    to: 'const a = 1;',
+    expect: 'sharpen keeps alpha and never reads the colour of a transparent pixel',
   },
 
   // --- maps ------------------------------------------------------------------
@@ -1402,6 +1444,13 @@ const MUTATIONS = [
     from: '  if (!inGamut(linearOf(L, C, h))) {',
     to: '  if (false) {',
     expect: 'where mixOklch leaves sRGB, chroma gives way, never lightness or hue',
+  },
+  {
+    why: 'the white balance scales each channel and keeps no luminance, so a warmer colour is also lighter or darker',
+    file: 'core/colour.js',
+    from: '    const k = Y / (0.2126 * (r * gr) + 0.7152 * (g * gg) + 0.0722 * (b * gb));',
+    to: '    const k = 1;',
+    expect: 'kelvin keeps the luminance of every colour, warms it below 6500 K and cools it above',
   },
   {
     why: 'the white term is dropped, so tone mapping never reaches white and the peak prints grey',

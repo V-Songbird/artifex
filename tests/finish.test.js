@@ -13,6 +13,7 @@ const { validate, solve } = require('../core/piece.js');
 const { drawFrame, renderVector } = require('../core/render.js');
 const { check: finishCheck, gate, glow, halo, curve, dither, dof, shutterSpec, shutterValue, FLICKER } = require('../core/finish.js');
 const { rgb, toLinear } = require('../core/colour.js');
+const { digest } = require('../core/image.js');
 
 // Each block of a w x h grid over n samples: its first and one past its last.
 const block = (i, n, of) => [Math.floor((i * n) / of), Math.max(Math.floor((i * n) / of) + 1, Math.floor(((i + 1) * n) / of))];
@@ -158,7 +159,14 @@ test('a finish is validated by name', () => {
     [{ bloom: true }, /finish\.bloom must be a number in \[0, 1\]/],
     [{ weave: -1 }, /finish\.weave must be a non-negative number of design units/],
     [{ halation: 2 }, /finish\.halation must be a number in \[0, 1\]/],
-    [{ grade: '#fff' }, /finish\.grade must be \{ black, white, tone, toning, red, green, blue, shadows, highlights \}/],
+    [{ grade: '#fff' }, /finish\.grade must be \{ black, white, tone, toning, red, green, blue, shadows, highlights, kelvin, vibrance \}/],
+    ...[-0.01, 0.06, true].map((v) => [{ dispersion: v }, /finish\.dispersion must be a number in \[0, 0\.05\]: the share of its distance from the middle of the frame that red and blue each move/]),
+    [{ grade: { kelvin: 3000 } }, /finish\.grade\.kelvin must be \{ tempK, mix \}/],
+    [{ grade: { kelvin: {} } }, /finish\.grade\.kelvin\.tempK must be a number of kelvins from 2000 to 25000, got undefined/],
+    ...[1500, 30000, '3000'].map((v) => [{ grade: { kelvin: { tempK: v } } }, new RegExp(`finish\\.grade\\.kelvin\\.tempK must be a number of kelvins from 2000 to 25000, got ${v}`)]),
+    [{ grade: { kelvin: { tempK: 3000, mix: 2 } } }, /finish\.grade\.kelvin\.mix must be a number in \[0, 1\], got 2/],
+    [{ grade: { kelvin: { tempK: 3000, tint: 1 } } }, /unknown key\(s\) in finish\.grade\.kelvin: tint; known: tempK, mix/],
+    ...[-1.5, 1.5, '0.5'].map((v) => [{ grade: { vibrance: v } }, /finish\.grade\.vibrance must be a number in \[-1, 1\]/]),
     [{ grade: { red: 0.5 } }, /finish\.grade\.red must be \{ toe, mid, shoulder \}/],
     [{ grade: { green: { knee: 0.5 } } }, /unknown key\(s\) in finish\.grade\.green: knee; known: toe, mid, shoulder/],
     [{ grade: { blue: { toe: 1.5 } } }, /finish\.grade\.blue\.toe must be a number in \[0, 1\]/],
@@ -311,7 +319,8 @@ test('the deepest flicker cannot flash any picture', () => {
 
 test('the finish leaves the surface as it found it', () => {
   const graded = { ...FULL, bloom: 0.5, halation: 0.4, grade: { ...FULL.grade, red: { mid: 0.6 }, shadows: { tint: '#405070', amount: 0.3 } } };
-  for (const finish of [FULL, { ...FULL, bloom: 0.5 }, graded]) {
+  const optical = { ...graded, dispersion: 0.01, grade: { ...graded.grade, kelvin: { tempK: 3000 }, vibrance: 0.5 } };
+  for (const finish of [FULL, { ...FULL, bloom: 0.5 }, graded, optical]) {
     const p = piece(finish);
     const g = new Surface(W * 3, H * 3);
     g.canvas.bytes = pixels(W * 3, H * 3, () => [20, 20, 30]);
@@ -343,7 +352,8 @@ const DARK = [20, 20, 30];
 const glowsOf = (fills) => fills.filter((x) => x.image);
 
 test('a finish without bloom reads no pixels', () => {
-  for (const finish of [FULL, { ...FULL, bloom: 0, halation: 0 }]) {
+  const off = { dispersion: 0, grade: { ...FULL.grade, vibrance: 0, kelvin: { tempK: 3000, mix: 0 } } };
+  for (const finish of [FULL, { ...FULL, bloom: 0, halation: 0 }, { ...FULL, ...off }]) {
     const p = piece(finish);
     const g = new Surface(W, H);
     g.canvas.bytes = pixels(W, H, () => [255, 255, 255]);
@@ -440,7 +450,10 @@ test('a surface that cannot make a canvas refuses the bloom by name', () => {
   const g = new Surface(W, H);
   delete g.canvas.ownerDocument;
   assert.throws(() => frame(p, solve(p, 1), 0, 1, g), /finish: this surface has a canvas but no way to make another, so its bloom cannot be drawn/);
-  for (const [finish, part] of [[{ halation: 0.5 }, 'halation'], [{ grade: { red: { mid: 0.6 } } }, 'grade']]) {
+  for (const [finish, part] of [
+    [{ halation: 0.5 }, 'halation'], [{ dispersion: 0.01 }, 'dispersion'],
+    ...[{ red: { mid: 0.6 } }, { vibrance: 0.5 }, { kelvin: { tempK: 3000 } }].map((grade) => [{ grade }, 'grade']),
+  ]) {
     const q = piece(finish);
     const bare = new Surface(W, H);
     delete bare.canvas.ownerDocument;
@@ -525,6 +538,129 @@ test('split tints change the hue of shadows and highlights, not their lightness'
   }
   const [mid] = [at(40, 0)];
   assert.ok(mid[2] > mid[0], `a dark middle tone leans to the shadow tint: ${mid}`);
+});
+
+/** A chart of every mix of nine levels a channel, one pixel each, and black after them. */
+const LEVELS = [0, 6, 30, 70, 110, 160, 210, 245, 255];
+const chart = (x, y) => {
+  const i = y * W + x;
+  return i < 729 ? [LEVELS[i % 9], LEVELS[Math.floor(i / 9) % 9], LEVELS[Math.floor(i / 81)]] : [0, 0, 0];
+};
+const chartAt = (grade) => {
+  const { at } = graded(grade, chart);
+  return Array.from({ length: 729 }, (_, i) => [chart(i % W, Math.floor(i / W)), at(i % W, Math.floor(i / W))]);
+};
+
+test('the white balance keeps each pixel\'s lightness and leaves 6500 K as it was', () => {
+  const lightness = (c) => {
+    const [r, g, b] = c.map((v) => toLinear(v / 255));
+    const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return y > 216 / 24389 ? 116 * Math.cbrt(y) - 16 : (24389 / 27) * y;
+  };
+  const changed = (pairs) => pairs.filter(([a, b]) => a.some((v, q) => v !== b[q])).length;
+  for (const tempK of [2700, 9000]) {
+    const pairs = chartAt({ kelvin: { tempK } });
+    assert.equal(pairs.filter(([a, b]) => Math.abs(lightness(a) - lightness(b)) > 0.5).length, 0, `${tempK} K: colours whose L* moved by over 0.5`);
+    assert.ok(changed(pairs) > 600, `${tempK} K changes ${changed(pairs)} of the 729 colours`);
+    for (const v of [0, 255]) assert.deepEqual(pairs.find(([a]) => a.every((c) => c === v))[1], [v, v, v], `${tempK} K: level ${v} stays`);
+    const [r, g, b] = pairs.find(([a]) => a.every((c) => c === 110))[1];
+    assert.ok(tempK < 6500 ? r > g && g > b : b > g && g > r, `${tempK} K turns a mid grey to ${[r, g, b]}`);
+  }
+  assert.equal(changed(chartAt({ kelvin: { tempK: 6500 } })), 0, 'colours 6500 K changed');
+});
+
+test('vibrance changes dull colours more than saturated ones and keeps their luma', () => {
+  const spread = (c) => Math.max(...c) - Math.min(...c);
+  const ratio = (colour, vibrance) => spread(graded({ vibrance }, () => colour).at(3, 3)) / spread(colour);
+  const dull = [140, 120, 110], strong = [200, 60, 40];
+  assert.ok(ratio(dull, 1) > ratio(strong, 1) + 0.3 && ratio(strong, 1) > 1.1, `at 1 the dull colour spreads ${ratio(dull, 1)} times, the saturated one ${ratio(strong, 1)}`);
+  assert.ok(ratio(dull, -1) < ratio(strong, -1) - 0.3 && ratio(strong, -1) < 1, `at -1 the dull colour keeps ${ratio(dull, -1)}, the saturated one ${ratio(strong, -1)}`);
+  for (const vibrance of [1, -1]) {
+    for (const still of [[128, 128, 128], [0, 0, 0], [255, 255, 255], [255, 0, 0]]) assert.deepEqual(graded({ vibrance }, () => still).at(3, 3), still);
+    const pairs = [...chartAt({ vibrance }), [[250, 240, 255], graded({ vibrance }, () => [250, 240, 255]).at(3, 3)]];
+    assert.equal(pairs.filter(([a, b]) => Math.abs(Y(a) - Y(b)) > 1).length, 0, `at ${vibrance}, colours whose luma moved by over a level`);
+  }
+});
+
+test('a grade without the new parts gives the bytes it gave before them', () => {
+  const grade = { red: { toe: 0.3, mid: 0.6 }, blue: { shoulder: 0.5 }, shadows: { tint: '#4060a0', amount: 0.5 }, highlights: { tint: '#ffa040', amount: 0.4 } };
+  const at = (x, y) => [x % 256, (3 * y) % 256, (x + y) % 256];
+  const drawn = (finish) => {
+    const p = piece(finish);
+    const g = new Surface(W, H);
+    g.canvas.bytes = pixels(W, H, at);
+    return frame(p, solve(p, 1), 0, 1, g);
+  };
+  const before = drawn({ grade });
+  const off = drawn({ dispersion: 0, grade: { ...grade, vibrance: 0, kelvin: { tempK: 3000, mix: 0 } } });
+  // The digest core/finish.js gave at 0282221, before it had these parts.
+  for (const fills of [before, off]) {
+    assert.deepEqual(fills.map((x) => x.op), ['source-over', 'copy']);
+    assert.equal(digest(fills[1].bytes), 'fnv1a32:255d0a9d');
+  }
+});
+
+test('the dispersion is nothing on the axis and grows to the corners, red out and blue in', () => {
+  const k = 0.02, w = 161, h = 91;
+  const dispersed = (bytes, scale = 1, finish = {}) => {
+    const p = validate({ ...piece({ dispersion: k, ...finish }), size: { w, h } });
+    const g = new Surface(w * scale, h * scale);
+    g.canvas.bytes = bytes;
+    return frame(p, solve(p, 1), 0, scale, g);
+  };
+  const copyOf = (fills) => fills.find((x) => x.op === 'copy').bytes;
+  const DOTS = [[80, 45], [110, 45], [150, 45], [150, 85], [50, 45]];
+  /** Each dot's red and blue distance from the middle of the frame, by the centroid of their light, in pixels. */
+  const measure = (scale) => {
+    const sw = w * scale, sh = h * scale, mx = (sw - 1) / 2, my = (sh - 1) / 2;
+    const dot = (x, y) => DOTS.some(([dx, dy]) => Math.abs(Math.floor(x / scale) - dx) <= 1 && Math.abs(Math.floor(y / scale) - dy) <= 1);
+    const src = pixels(sw, sh, (x, y) => (dot(x, y) ? [255, 255, 255] : [0, 0, 0]));
+    const out = copyOf(dispersed(src, scale));
+    let kept = 0;
+    for (let i = 0; i < src.length; i += 4) if (out[i + 1] !== src[i + 1] || out[i + 3] !== src[i + 3]) kept++;
+    assert.equal(kept, 0, 'pixels whose green or alpha changed');
+    const dots = DOTS.map(([dx, dy]) => {
+      const cx = (dx + 0.5) * scale - 0.5, cy = (dy + 0.5) * scale - 0.5;
+      const [red, blue] = [0, 2].map((q) => {
+        let sum = 0, X = 0, Yy = 0;
+        for (let y = Math.max(0, Math.round(cy - 8 * scale)); y <= Math.min(sh - 1, cy + 8 * scale); y++) {
+          for (let x = Math.max(0, Math.round(cx - 8 * scale)); x <= Math.min(sw - 1, cx + 8 * scale); x++) {
+            const v = toLinear(out[4 * (y * sw + x) + q] / 255);
+            sum += v; X += v * x; Yy += v * y;
+          }
+        }
+        return [X / sum - mx, Yy / sum - my];
+      });
+      return { from: Math.hypot(cx - mx, cy - my), red, blue, apart: Math.hypot(...red) - Math.hypot(...blue) };
+    });
+    return { out, dots };
+  };
+  const { out, dots } = measure(1);
+  assert.deepEqual([...out.slice(4 * (45 * w + 80), 4 * (45 * w + 80) + 4)], [255, 255, 255, 255], 'the pixel on the axis keeps its bytes');
+  for (const at of [...dots[0].red, ...dots[0].blue]) assert.ok(Math.abs(at) < 1e-6, `the dot on the axis stays centred: ${at}`);
+  for (const [i, d] of dots.entries()) {
+    if (i) assert.ok(Math.abs(d.apart - 2 * k * d.from) < 0.35, `dot ${i}: red lies ${d.apart} px past blue, ${d.from} px from the middle`);
+    if (i > 1 && i < 4) assert.ok(d.apart > dots[i - 1].apart, `dot ${i}: further out, further apart: ${d.apart} after ${dots[i - 1].apart}`);
+  }
+  assert.ok(dots[4].red[0] < dots[4].blue[0] && dots[1].red[0] > dots[1].blue[0], 'red lies outside blue on both sides');
+  const twice = measure(2).dots;
+  for (const i of [1, 2, 3, 4]) assert.ok(Math.abs(twice[i].apart - 2 * dots[i].apart) < 0.7, `dot ${i}: ${twice[i].apart} px at scale 2, ${dots[i].apart} at 1`);
+
+  const count = (a, b, of = () => true) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && of(i)) n++; return n; };
+  const flat = pixels(w, h, () => [200, 90, 30]);
+  assert.equal(count(copyOf(dispersed(flat)), flat), 0, 'bytes of a flat frame that changed');
+  // A hole in the frame: the colour it stores shows nowhere.
+  const holed = (colour) => {
+    const bytes = pixels(w, h, (x, y) => [(x * 5) % 256, 120, (y * 7) % 256]);
+    for (let y = 60; y < 80; y++) for (let x = 120; x < 150; x++) bytes.set([...colour, 0], 4 * (y * w + x));
+    return bytes;
+  };
+  const a = holed([255, 0, 255]), b = holed([0, 255, 0]);
+  assert.equal(count(copyOf(dispersed(a)), copyOf(dispersed(b)), (i) => a[i | 3] !== 0), 0, 'visible bytes that a transparent pixel\'s colour changed');
+
+  const lit = pixels(w, h, () => [230, 220, 210]);
+  const ops = dispersed(lit, 1, { bloom: 0.5, grain: 0.3, grade: { vibrance: 0.5 } }).map((x) => x.op);
+  assert.deepEqual(ops, ['source-over', 'copy', 'lighter', 'soft-light', 'copy'], 'the lens, then the glow, the grain and the grade');
 });
 
 /** The cw x ch halation of a sw x sh frame, as rows of [r, g, b]. */
@@ -671,7 +807,10 @@ test('finish.dither is added exactly once, after the vignette, when a grade curv
     g.canvas.bytes = bytes;
     return frame(p, solve(p, 3), 0, 1, g).filter((x) => x.op === 'copy').map((x) => x.bytes);
   };
+  const tinted = () => pixels(W, H, (x) => { const v = 20 + Math.floor((x / (W - 1)) * 200); return [v + 20, v + 8, v]; });
+  const balanced = [['a vibrance', { grade: { vibrance: 0.5 } }], ['a white balance', { grade: { kelvin: { tempK: 4000 } } }]];
   for (const [what, finish, bytes] of [
+    ...balanced.map(([what, finish]) => [what, { ...finish, vignette: 0.3 }, tinted]),
     ['a grade curve', { grade: { red: { mid: 0.56 } }, vignette: 0.3 }, ramp],
     ['a linear bloom', { bloom: 0.6, linear: true, vignette: 0.3 }, spot],
   ]) {
@@ -685,6 +824,11 @@ test('finish.dither is added exactly once, after the vignette, when a grade curv
   // Without a vignette the grade or the linear glow takes the dither, and no pass after it.
   assert.equal(copies({ grade: { red: { mid: 0.56 } }, dither: 1 }, ramp()).length, 1);
   assert.equal(copies({ bloom: 0.6, linear: true, dither: 1 }, spot()).length, 1);
+  for (const [what, finish] of balanced) {
+    const [plain] = copies(finish, tinted()), dithered = copies({ ...finish, dither: 1 }, tinted());
+    assert.equal(dithered.length, 1, `${what}: it takes the dither`);
+    assert.notEqual(dithered[0].findIndex((v, i) => v !== plain[i]), -1, `${what}: its own pass is dithered`);
+  }
   // A linear finish always has a bloom or a halation, so its dither always has a pass.
   assert.match(finishCheck({ linear: true, dither: 1 }), /finish\.linear changes how bloom and halation add/);
 });

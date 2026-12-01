@@ -11,8 +11,11 @@
 //   flicker   the exposure dipping a little on some frames;
 //   vignette  the corners falling off;
 //   grade     one print: where black and white land, a tone every hue is
-//             pulled toward while each pixel keeps its lightness, a tone
-//             curve per channel, and tints for the shadows and highlights;
+//             pulled toward while each pixel keeps its lightness, a white
+//             balance, a vibrance that moves dull colours most, a tone curve
+//             per channel, and tints for the shadows and highlights;
+//   dispersion  a lens that draws red a little larger and blue a little
+//             smaller about the middle, so edges part in colour further out;
 //   bloom     the brightest light spreading into a glow around it, as it
 //             scatters in the lens and the emulsion;
 //   halation  a reddish fringe past the edges of the brightest light, as it
@@ -22,8 +25,8 @@
 //
 // EVERY PART IS A FUNCTION OF (SEED, FRAME). Nothing reads a clock or counts
 // calls, so a frame drawn again -- by a scrub, an export or a replay -- is the
-// frame it was. The bloom, the halation and the grade's curves and tints are
-// functions of the frame's own pixels, which are.
+// frame it was. The dispersion, the bloom, the halation and the grade's balance,
+// vibrance, curves and tints are functions of the frame's own pixels, which are.
 //
 // PIXELS ONLY. drawFrame applies it on a surface with a canvas. The vector
 // surface, the benchmark's null surface and recording stand-ins draw the
@@ -33,17 +36,22 @@
 'use strict';
 
 const { rng, noise2, blueTile } = require('./rand.js');
-const { rgb, hex, toLinear, toSRGB } = require('./colour.js');
+const { rgb, hex, toLinear, toSRGB, kelvinLinear } = require('./colour.js');
 const { sibling } = require('./layer.js');
 const { coc, variableBlur } = require('./maps.js');
 
-const PARTS = ['grain', 'grainSize', 'weave', 'flicker', 'vignette', 'grade', 'bloom', 'halation', 'linear', 'dither', 'shutter'];
+const PARTS = ['grain', 'grainSize', 'weave', 'flicker', 'vignette', 'grade', 'bloom', 'halation', 'linear', 'dispersion', 'dither', 'shutter'];
 const SHUTTER_KEYS = ['samples', 'angle', 'jitter'];
-const GRADE = ['black', 'white', 'tone', 'toning', 'red', 'green', 'blue', 'shadows', 'highlights'];
+const GRADE = ['black', 'white', 'tone', 'toning', 'red', 'green', 'blue', 'shadows', 'highlights', 'kelvin', 'vibrance'];
 const CHANNELS = ['red', 'green', 'blue'];
 const CURVE = ['toe', 'mid', 'shoulder'];
 const TONES = ['shadows', 'highlights'];
 const TINT = ['tint', 'amount'];
+const BALANCE = ['tempK', 'mix'];
+
+// The most a dispersion may move red out and blue in, as a share of a point's
+// distance from the middle of the frame.
+const DISPERSION = 0.05;
 
 // The bloom's copy of the frame holds GLOW pixels on its shorter side at any
 // output scale, so the glow spreads over the same share of the frame in a
@@ -73,10 +81,14 @@ const ENCODE = 1 << 14;
 // columns there too. ROOT columns span one unit of root, up to 4 units of light.
 const ROOT = 512;
 const ROOTS = 1024;
-let decoded = null, shoulder = null;
+// Linear light back to levels of 255, unrounded, at FINE even steps of light:
+// near black, where sRGB is steepest, one step is a twentieth of a level.
+const FINE = 1 << 16;
+let decoded = null, shoulder = null, display = null;
 
 function linearTables() {
   decoded = Float64Array.from({ length: 256 }, (_, v) => toLinear(v / 255));
+  display = Float32Array.from({ length: FINE + 1 }, (_, i) => 255 * toSRGB(i / FINE));
   const encoded = Uint8Array.from({ length: ENCODE + 1 }, (_, i) => Math.round(255 * toSRGB(i / ENCODE)));
   shoulder = new Uint8Array(256 * ROOTS);
   for (let v = 0; v < 256; v++) {
@@ -134,6 +146,9 @@ function check(v) {
   }
   if ('linear' in v && typeof v.linear !== 'boolean') return 'finish.linear must be true or false';
   if (v.linear && !v.bloom && !v.halation) return 'finish.linear changes how bloom and halation add, so it needs one of them above 0';
+  if ('dispersion' in v && !(unit(v.dispersion) && v.dispersion <= DISPERSION)) {
+    return `finish.dispersion must be a number in [0, ${DISPERSION}]: the share of its distance from the middle of the frame that red and blue each move`;
+  }
   if (!('grade' in v)) return null;
   const d = v.grade;
   if (!d || typeof d !== 'object' || Array.isArray(d)) return `finish.grade must be { ${GRADE.join(', ')} }`;
@@ -160,8 +175,24 @@ function check(v) {
     if (!/^#[0-9a-f]{6}$/i.test(t.tint)) return `${name}.tint must be a #rrggbb colour`;
     if (!unit(t.amount)) return `${name}.amount must be a number in [0, 1]`;
   }
+  if ('kelvin' in d) {
+    const why = shape(d.kelvin, BALANCE, 'finish.grade.kelvin');
+    if (why) return why;
+    try {
+      kelvinLinear(d.kelvin.tempK, d.kelvin.mix);
+    } catch (e) {
+      return 'finish.grade.' + e.message.replace(/^kelvin: /, 'kelvin.');
+    }
+  }
+  if ('vibrance' in d && !(Number.isFinite(d.vibrance) && Math.abs(d.vibrance) <= 1)) return 'finish.grade.vibrance must be a number in [-1, 1]';
   return null;
 }
+
+/** Whether the grade `d` balances or moves saturation, rather than declaring it at nothing. */
+const balances = (d) => !!d.vibrance || !!(d.kelvin && d.kelvin.mix !== 0);
+
+/** Whether the grade `d`, which may be missing, reads the frame's pixels. */
+const prints = (d) => !!d && ([...CHANNELS, ...TONES].some((k) => k in d) || balances(d));
 
 /** Why `v`, declared at `name`, is not an object of `known` keys, or null. */
 function shape(v, known, name) {
@@ -204,13 +235,14 @@ function weave(g, piece, solved, frame) {
 }
 
 /**
- * After `draw`: bloom and halation, grain, the print grade, flicker and the
- * vignette, in design units at `scale`. The bloom and the halation come first,
- * from the picture's own light as the lens and the emulsion spread it: so the
- * grain's boil never reaches their knee and the glow changes only as the
- * picture does, and the grade, flicker and vignette then treat the glow as they
- * treat the rest of the picture. The grade tones, then curves and tints, then
- * lands black and white, so its ends stay where it declares them.
+ * After `draw`: dispersion, bloom and halation, grain, the print grade, flicker
+ * and the vignette, in design units at `scale`. The dispersion comes first,
+ * where the lens bends the light, and then the bloom and the halation, from the
+ * light as the lens and the emulsion spread it: so the grain's boil never
+ * reaches their knee and the glow changes only as the picture does, and the
+ * grade, flicker and vignette then treat the glow as they treat the rest of the
+ * picture. The grade tones, then in one pass balances, moves saturation, curves
+ * and tints, then lands black and white, so its ends stay where it declares them.
  */
 function develop(g, piece, solved, frame, scale) {
   const f = piece.finish;
@@ -228,6 +260,7 @@ function develop(g, piece, solved, frame, scale) {
     s.dither = f.dither || 0;
     s.ditherAt = ditherAt(f);
     g.scale(scale, scale);
+    if (f.dispersion) print(g, null, s, w, h, 'dispersion', (px, pw, ph) => disperse(px, pw, ph, f.dispersion));
     if (f.bloom || f.halation) bloom(g, f, s, w, h);
     if (f.grain) {
       if (!s.tile) s.tile = tile(g, s.R);
@@ -242,7 +275,7 @@ function develop(g, piece, solved, frame, scale) {
     }
     const d = f.grade;
     if (d && d.toning) pass('color', d.toning, d.tone);
-    if (d && [...CHANNELS, ...TONES].some((k) => k in d)) print(g, d, s, w, h);
+    if (prints(d)) print(g, d, s, w, h);
     if (d && (d.black || d.white)) {
       // Multiply by (white - black) / (1 - black), then screen black: each
       // channel's 0 lands on black and its 1 on white, straight between.
@@ -272,16 +305,20 @@ function develop(g, piece, solved, frame, scale) {
 }
 
 /**
- * The grade's curves and tints, on the frame's own pixels: copied 1:1 into a
- * canvas kept for reading, so the frame's own canvas stays where the browser
- * keeps it, mapped through the solve's tables, and drawn back in place. Both
- * copies are of whole device pixels, at no transform: at a scale that does not
- * divide the design size, w x h covers the canvas's last row and column only
- * in part, and a 'copy' drawn back in design units would half clear them.
+ * A pass over the frame's own pixels, by default the grade's balance, vibrance,
+ * curves and tints: copied 1:1 into a canvas kept for reading, so the frame's
+ * own canvas stays where the browser keeps it, changed in place by `map`, and
+ * drawn back. Both copies are of whole device pixels, at no transform: at a
+ * scale that does not divide the design size, w x h covers the canvas's last
+ * row and column only in part, and a 'copy' drawn back in design units would
+ * half clear them.
  */
-function print(g, d, s, w, h, part = 'grade', map = (px, pw, ph) => (s.ditherAt === 'grade'
-  ? gradedDither(px, pw, ph, s.tables, blueAt(s, s.frame || 0), s.dither)
-  : graded(px, s.tables))) {
+function print(g, d, s, w, h, part = 'grade', map = (px, pw, ph) => {
+  const blue = s.ditherAt === 'grade' ? blueAt(s, s.frame || 0) : null;
+  if (s.tables.light || s.tables.vibrance) balanced(px, pw, ph, s.tables, blue, s.dither);
+  else if (blue) gradedDither(px, pw, ph, s.tables, blue, s.dither);
+  else graded(px, s.tables);
+}) {
   const m = g.getTransform();
   const x = Math.round(m.e), y = Math.round(m.f);
   const pw = Math.max(1, Math.round(w * m.a));
@@ -315,7 +352,8 @@ function print(g, d, s, w, h, part = 'grade', map = (px, pw, ph) => (s.ditherAt 
  * luminance: a shadow tint weighs amount x (1 - L)^2 and a highlight tint
  * amount x L^2 at luminance L in [0, 1], and each moves a pixel by its tint's
  * difference from its own luminance, so the tint changes the hue and not the
- * lightness. Every value is in levels of 255.
+ * lightness. Every value is in levels of 255. `light` is the white balance of
+ * linear light, or null, and `vibrance` its amount, 0 when undeclared.
  */
 function tables(d) {
   const tint = (k, weigh) => {
@@ -334,6 +372,8 @@ function tables(d) {
     offsets: rawOffsets.map((o) => Int16Array.from(o, Math.round)),
     rawCurves,
     rawOffsets,
+    light: d.kelvin && d.kelvin.mix !== 0 ? kelvinLinear(d.kelvin.tempK, d.kelvin.mix) : null,
+    vibrance: d.vibrance || 0,
   };
 }
 
@@ -370,13 +410,13 @@ function graded(px, { curves: [R, G, B], offsets: [or, og, ob] }) {
 /**
  * The one pass a declared `dither` runs in, so it is added exactly once: 'end'
  * after the vignette when there is one (its gradient comes last), else 'grade'
- * in the grade's curves and tints, else 'glow' in linear bloom or halation,
- * else 'end'; null without a dither.
+ * in the grade's pass over the frame's pixels, else 'glow' in linear bloom or
+ * halation, else 'end'; null without a dither.
  */
 function ditherAt(f) {
   if (!f.dither) return null;
   if (f.vignette) return 'end';
-  if (f.grade && [...CHANNELS, ...TONES].some((k) => k in f.grade)) return 'grade';
+  if (prints(f.grade)) return 'grade';
   if (f.linear && (f.bloom || f.halation)) return 'glow';
   return 'end';
 }
@@ -400,6 +440,87 @@ function gradedDither(px, pw, ph, { rawCurves: [R, G, B], rawOffsets: [or, og, o
       px[i] = Math.min(255, Math.max(0, Math.round(r + or[l] + n)));
       px[i + 1] = Math.min(255, Math.max(0, Math.round(gr + og[l] + n)));
       px[i + 2] = Math.min(255, Math.max(0, Math.round(b + ob[l] + n)));
+    }
+  }
+}
+
+/**
+ * The RGBA `px` through a grade that balances or moves saturation, in place and
+ * in fractions of a level until the one rounding at the end: the white balance
+ * in linear light, the vibrance, the curves, then the tints at the result's
+ * luminance, with the dither of `blue`, or none when it is null.
+ *
+ * The vibrance scales a pixel's distance from the grey of its own luma by
+ * 1 + vibrance x (1 - saturation), with saturation (max - min) / max, and never
+ * so far that a channel passes black or white: so the luma stays.
+ */
+function balanced(px, pw, ph, { rawCurves, rawOffsets: [or, og, ob], light, vibrance }, blue, amount) {
+  if (!decoded) linearTables();
+  const c = [0, 0, 0];
+  const through = (curve, v) => {
+    const at = Math.floor(v);
+    return at < 255 ? curve[at] + (v - at) * (curve[at + 1] - curve[at]) : curve[255];
+  };
+  for (let y = 0, i = 0; y < ph; y++) {
+    const row = blue ? ((y + blue.oy) & 63) << 6 : 0;
+    for (let x = 0; x < pw; x++, i += 4) {
+      if (light) {
+        light(decoded[px[i]], decoded[px[i + 1]], decoded[px[i + 2]], c);
+        for (let q = 0; q < 3; q++) c[q] = display[Math.min(FINE, Math.max(0, Math.round(c[q] * FINE)))];
+      } else {
+        for (let q = 0; q < 3; q++) c[q] = px[i + q];
+      }
+      const max = Math.max(c[0], c[1], c[2]), min = Math.min(c[0], c[1], c[2]);
+      if (vibrance && max > min) {
+        const l = (54 * c[0] + 183 * c[1] + 19 * c[2]) / 256, s = (max - min) / max;
+        const k = Math.min(1 + vibrance * (1 - s), Math.max(1, Math.min((255 - l) / (max - l), l / (l - min))));
+        for (let q = 0; q < 3; q++) c[q] = Math.min(255, Math.max(0, l + k * (c[q] - l)));
+      }
+      const r = through(rawCurves[0], c[0]), gr = through(rawCurves[1], c[1]), b = through(rawCurves[2], c[2]);
+      const l = Math.min(255, Math.max(0, Math.round((54 * r + 183 * gr + 19 * b) / 256)));
+      const n = blue ? amount * (blue.tile[row | ((x + blue.ox) & 63)] - 0.5) : 0;
+      px[i] = Math.min(255, Math.max(0, Math.round(r + or[l] + n)));
+      px[i + 1] = Math.min(255, Math.max(0, Math.round(gr + og[l] + n)));
+      px[i + 2] = Math.min(255, Math.max(0, Math.round(b + ob[l] + n)));
+    }
+  }
+}
+
+/**
+ * The RGBA `px` as a lens with lateral colour draws it, in place: red larger by
+ * the share `k` of its distance from the frame's middle and blue smaller by it,
+ * green and alpha as they were. So a point's red and blue part by nothing at
+ * the middle and by 2 k of its distance elsewhere. Each is read between pixels
+ * in linear light, weighted by alpha so a transparent pixel's stored colour
+ * never shows, and past the frame's edge, which only blue passes, at the edge.
+ */
+function disperse(px, w, h, k) {
+  if (!decoded) linearTables();
+  const src = px.slice();
+  const axis = (n, factor) => {
+    const at = new Int32Array(n), part = new Float64Array(n), c = (n - 1) / 2;
+    for (let i = 0; i < n; i++) {
+      const v = Math.min(n - 1, Math.max(0, c + (i - c) * factor));
+      at[i] = Math.floor(v);
+      part[i] = v - at[i];
+    }
+    return [at, part];
+  };
+  for (const [q, factor] of [[0, 1 - k], [2, 1 + k]]) {
+    const [X, FX] = axis(w, factor), [Y, FY] = axis(h, factor);
+    for (let y = 0, i = 0; y < h; y++) {
+      const top = 4 * w * Y[y], low = Y[y] < h - 1 ? top + 4 * w : top, fy = FY[y];
+      for (let x = 0; x < w; x++, i += 4) {
+        if (src[i + 3] === 0) continue;
+        const left = 4 * X[x], right = X[x] < w - 1 ? left + 4 : left, fx = FX[x];
+        const a = top + left, b = top + right, c = low + left, d = low + right;
+        const wa = (1 - fx) * (1 - fy) * src[a + 3], wb = fx * (1 - fy) * src[b + 3];
+        const wc = (1 - fx) * fy * src[c + 3], wd = fx * fy * src[d + 3];
+        const sum = wa + wb + wc + wd;
+        if (sum === 0) continue;
+        const v = (wa * decoded[src[a + q]] + wb * decoded[src[b + q]] + wc * decoded[src[c + q]] + wd * decoded[src[d + q]]) / sum;
+        px[i + q] = Math.round(display[Math.round(v * FINE)]);
+      }
     }
   }
 }
