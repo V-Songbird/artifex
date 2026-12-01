@@ -61,6 +61,14 @@ in a build stage or in `draw`:
   its `colour`, `share`, `centre` and `box`, and `at(u, v)` names the block at
   a point. Few blocks give the big shapes of light and dark to block in
   first; many give facets.
+- `inkRegions(inkMap, { gap })` cuts a line drawing into the areas its lines
+  enclose, closing openings up to `gap` cells between areas wide enough. It
+  takes a map of `core/maps.js` where 0.5 or more is ink, such as
+  `fill(img.w, img.h, (x, y) => 1 - tone(img, (x + 0.5) / img.w, (y + 0.5) / img.h))`.
+  Its areas meet under the line: lay the fills first and the line last, and
+  no bare cells show beside the ink. A narrow neck in a shape is cut as an
+  opening is, so keep `gap` near the drawing's real openings
+  ([regions of a line drawing](../../../docs/apis/piece-api.md#regions-of-a-line-drawing)).
 - `img.data` is the raw bytes, for any other measure: `img.w` x
   `img.h` pixels, row by row from the top left, `img.channels` bytes each
   (1 grey, 3 RGB, 4 RGBA), from 0 to 255.

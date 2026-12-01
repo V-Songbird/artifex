@@ -1107,13 +1107,54 @@ draw(g, state) {
 }
 ```
 
+### Regions of a line drawing
+
+`inkRegions(inkMap, opt)` from [`core/image.js`](../../core/image.js) cuts a line drawing into the areas its lines enclose. It closes small openings in the lines, and its areas reach under the lines, so a fill leaves no unfilled cells beside the ink. `regions` cuts an image by colour and closes no openings.
+
+`inkMap` is a map, `{ w, h, data }` with `data` a `Float32Array` ([map helpers](maps.md)). A cell of 0.5 or more is ink, and any other cell is paper. All sizes are in cells of that map. The result is the same on every run. `inkRegions` refuses, by name, an invalid map or option and any cell that is not finite.
+
+| Option | Meaning |
+| --- | --- |
+| `gap` | The widest opening to close, in empty cells between ink (default 4, a finite number, 0 or more). |
+| `expandToSpine` | `true` (default) grows the areas under the ink until they meet, on the middle of a line that separates two areas. `false` leaves every ink cell out of the areas. |
+| `pyramid` | The number of ball sizes to try, from 1 to 8 (default 4). Each is half the size of the one before. None has a radius under 0.5, so a small `gap` uses fewer. |
+
+`inkRegions` returns `{ cols, rows, label, regions, at }`. `cols` and `rows` are the map's size. `label` is an `Int32Array` that gives each cell its region's index, and `at(u, v)` gives the index at a point of the map, held at its edges. `regions` lists each region's `{ share, centre: [u, v], box: [u0, v0, u1, v1] }`, numbered by its first cell, row by row. `share` is the region's part of all the cells. Each region is one piece whose cells join by their sides. A cell in no region is `-1`: each ink cell when `expandToSpine` is `false`, and every cell of a map that is all ink, whose `regions` is then `[]`. A map without ink is one region.
+
+The areas start from a ball of radius `r = gap / 2`. A ball fits where the signed distance from the ink (`distance` with `signed: true`) is over `r`. These rules decide which openings close:
+
+- **Width.** Openings up to `gap` cells close in every direction, and openings of `gap + 2` or more stay open. An opening between those widths can do either, depending on how it lies on the grid. Measure an opening as the distance between the centres of the nearest ink cells, minus 1. Where a line fades out, the cells under 0.5 belong to the opening.
+- **Room on both sides.** An opening closes only between two areas that each reach a signed distance over `r + max(1.25, r / 2)`. With the default `gap`, the first ball needs about 7 cells across on each side. The limit keeps a band of about one width in one piece, including where it slants or curves on the grid. A band with clearly wider and narrower parts follows the rule for narrow parts below.
+- **Smaller balls.** Each smaller ball applies both rules with its own size. With a `gap` of 4, the second ball closes openings up to 2 cells into areas about 5 cells across. Paper that no ball marks becomes one region for each enclosed area.
+- **Narrow parts of a shape.** The rules treat a narrow neck as an opening, for each ball. At a `gap` of 4, a neck 4 cells wide between two parts 7 cells across is cut, while a neck 10 cells wide is not. Use a smaller `gap` to keep a neck whole, or a smaller `pyramid` when a smaller ball cuts it.
+- **The map's border.** The border is not a line. Between the border and a line that points straight at it, only up to `floor((gap + 1) / 2)` empty cells close. Draw a frame where the border must close an area.
+
+The areas then grow from their widest places to their narrowest, over paper first and under the ink last. Two areas therefore meet at the narrowest place of an opening. The time grows with the number of cells, once for each ball and once for this growth.
+
+This example fills a drawing declared as an image. It writes each region's colour in one pass, then lays the line on top:
+
+```js
+const { tone, inkRegions } = require('artifex/core/image.js');
+const { fill, over } = require('artifex/core/maps.js');
+
+// In a build stage. `colours` is a list of [r, g, b], each from 0 to 255.
+function coloured(img, colours) {
+  const ink = fill(img.w, img.h, (x, y) => 1 - tone(img, (x + 0.5) / img.w, (y + 0.5) / img.h));
+  const { label } = inkRegions(ink, { gap: 6 });
+  const flats = { w: img.w, h: img.h, channels: 3, data: new Uint8Array(label.length * 3) };
+  label.forEach((k, p) => { if (k !== -1) flats.data.set(colours[k % colours.length], p * 3); });
+  return over(flats, '#1d2430', ink);
+}
+// In draw, with the result kept in the state: show(g, state.filled, 0, 0, 640, 360);
+```
+
 ### Records of an image
 
 The replay manifest of every saved file names each image under `images`: its `w`, `h`, `channels`, `source`, `rights` and `digest`, never its pixels. The digest is `fnv1a32:` and 8 hexadecimal digits, the 32-bit FNV-1a hash of the decoded bytes. It tells one image from another. It does not prove that an image was not forged. `npm run replay` refuses a file drawn with another image, or without an image the piece now declares, and names the image and the key that changed.
 
 The page built by `npm run page` shows an **Images** group for a piece that declares images, with each image's name, size, source and rights. The page's `read()` returns them as `images`, a list of `{ name, w, h, channels, source, rights }`, empty for a piece without images.
 
-Run `node --test tests/image.test.js` for the readers and `show`, and `node --test tests/piece.test.js` for the refusals, the copy per solve and the digest. [`tools/fixtures/image-piece.cjs`](../../tools/fixtures/image-piece.cjs) draws discs sized by the tones of an image made in code; `npm run browser` draws it in installed Edge and replays its PNG and its film.
+Run `node --test tests/image.test.js` for the pixel readers, `show` and `inkRegions`, and `node --test tests/piece.test.js` for the refusals, the copy per solve and the digest. [`tools/fixtures/image-piece.cjs`](../../tools/fixtures/image-piece.cjs) draws discs sized by the tones of an image made in code; `npm run browser` draws it in installed Edge and replays its PNG and its film.
 
 ## Soundtrack
 

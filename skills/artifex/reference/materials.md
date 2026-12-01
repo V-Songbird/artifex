@@ -481,10 +481,21 @@ of numbers composed in this order, with `core/maps.js`:
   scale near one cell; one value per cell,
   `fill(w, h, (x, y) => R('grain', 'cell', (x << 16) | y))`, gives the
   crisp speckle that keeps a surface from looking blurred.
+- **Smooth a tone without losing its edges.** `blur` softens edges with the
+  grain. `guidedFilter(map, guide, radius, eps)` smooths a tone or a mask
+  and keeps the edges of `guide`, such as the height or a clean mask.
+  `radius` is the reach in whole cells. `eps` is in the guide's squared
+  units: changes in the guide well over `Math.sqrt(eps)` stay as edges, and
+  those well under it are smoothed. `radius` and `eps` have no defaults,
+  and the cost does not grow with `radius`.
+- **Steps read directly need soft stairs.** When the levels of `steps` are
+  the tone or a mask, not a height for `shade`, pass
+  `steps(m, n, 0, { antialias: true })`. Cells next to another step take
+  their edge's coverage; every other cell keeps its exact value.
 
 Build the image once, in a build stage, and draw it with `show`; the
-[map helpers](../../../docs/apis/maps.md) list every function. Then judge it
-as any material: beside the reference, at 100%.
+[map helpers](../../../docs/apis/maps.md) explain maps and the rest of the
+functions. Then judge it as any material: beside the reference, at 100%.
 
 ## Materials
 

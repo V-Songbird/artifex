@@ -192,18 +192,45 @@ function levels(m, lo = 0, hi = 1, gamma = 1) {
  * `m` cut into `n` flat steps to a unit of height, as layers or terraces: a
  * height read through `shade` and `relief` then has a lit or dark riser where
  * each layer ends. `soft` (default 0.1, from 0 to 1) is the share of a step
- * its riser takes; 0 makes a wall.
+ * its riser takes; 0 makes a wall. With `opt.antialias: true` (default
+ * false), a cell beside another step, in its 3 x 3 neighbourhood, takes the
+ * mean of 4 x 4 places read between cells, so the edge carries its coverage;
+ * every other cell keeps its exact value.
  */
-function steps(m, n, soft = 0.1) {
+function steps(m, n, soft = 0.1, opt = {}) {
   mapOf(m, 'steps');
   if (!(n > 0 && Number.isFinite(n))) throw new RangeError(`steps: n must be a positive number of steps, got ${n}`);
   if (!(soft >= 0 && soft <= 1)) throw new RangeError(`steps: soft must be a share from 0 to 1, got ${soft}`);
-  const out = new Float32Array(m.data.length);
-  for (let p = 0; p < out.length; p++) {
-    const t = m.data[p] * n, floor = Math.floor(t), r = soft === 0 ? 0 : Math.max(0, (t - floor - 1 + soft) / soft);
-    out[p] = (floor + r * r * (3 - 2 * r)) / n;
+  const { antialias = false } = opt;
+  if (typeof antialias !== 'boolean') throw new TypeError(`steps: antialias must be true or false, got ${typeof antialias}`);
+  const { w, h, data } = m, out = new Float32Array(data.length);
+  const profile = (value) => {
+    const t = value * n, floor = Math.floor(t), r = soft === 0 ? 0 : Math.max(0, (t - floor - 1 + soft) / soft);
+    return (floor + r * r * (3 - 2 * r)) / n;
+  };
+  for (let p = 0; p < out.length; p++) out[p] = profile(data[p]);
+  if (!antialias) return { w, h, data: out };
+  for (let y = 0, p = 0; y < h; y++) {
+    const up = Math.max(0, y - 1), down = Math.min(h - 1, y + 1);
+    for (let x = 0; x < w; x++, p++) {
+      const left = Math.max(0, x - 1), right = Math.min(w - 1, x + 1), own = Math.floor(data[p] * n);
+      // Where all nine cells lie on one step, no place read between them crosses a level.
+      let edge = false;
+      for (let j = up; j <= down && !edge; j++) for (let i = left; i <= right && !edge; i++) edge = Math.floor(data[j * w + i] * n) !== own;
+      if (!edge) continue;
+      let sum = 0;
+      for (let sy = -0.375; sy < 0.5; sy += 0.25) {
+        const v = Math.min(h - 1, Math.max(0, y + sy)), y0 = Math.floor(v), top = y0 * w, low = Math.min(h - 1, y0 + 1) * w;
+        for (let sx = -0.375; sx < 0.5; sx += 0.25) {
+          const u = Math.min(w - 1, Math.max(0, x + sx)), x0 = Math.floor(u), x1 = Math.min(w - 1, x0 + 1), tx = u - x0;
+          const a = data[top + x0] + (data[top + x1] - data[top + x0]) * tx, b = data[low + x0] + (data[low + x1] - data[low + x0]) * tx;
+          sum += profile(a + (b - a) * (v - y0));
+        }
+      }
+      out[p] = sum / 16;
+    }
   }
-  return { w: m.w, h: m.h, data: out };
+  return { w, h, data: out };
 }
 
 // One running mean of 2r + 1 cells along each of `count` lines, edges held.
@@ -235,6 +262,46 @@ function blur(m, sigma) {
     boxPass(b, a, w, h, w, 1, r);
   }
   return { w, h, data: a };
+}
+
+/**
+ * `map` smoothed along the edges of `guide`, a map of its size that may be
+ * `map` itself (the guided filter, He, Sun and Tang 2010): within each square
+ * window of 2 * `radius` + 1 cells, the result is the straight line of
+ * `guide` that fits `map` best, and a cell takes the mean of its windows'
+ * lines. `eps` is in the guide's squared units: where the guide's variance in
+ * a window is well over it, as across an edge, the edge is kept; well under
+ * it, the map is smoothed to about its box mean taken twice. `radius` is a
+ * whole number of cells, 0 for a copy. Edges held, and a window reaches no
+ * further along an axis than the map is long. Running means, so the cost
+ * does not grow with `radius`.
+ */
+function guidedFilter(map, guide, radius, eps) {
+  alike(map, guide, 'guidedFilter');
+  if (!(Number.isInteger(radius) && radius >= 0)) throw new RangeError(`guidedFilter: radius must be a whole number of cells, 0 or more, got ${radius}`);
+  if (!(eps > 0 && Number.isFinite(eps))) throw new RangeError(`guidedFilter: eps must be a positive finite number, got ${eps}`);
+  const { w, h } = map, P = map.data, I = guide.data, n = P.length;
+  for (const [what, data] of [['map', P], ['guide', I]]) {
+    for (let p = 0; p < n; p++) if (!Number.isFinite(data[p])) throw new RangeError(`guidedFilter: ${what} cell (${p % w}, ${Math.floor(p / w)}) must be finite, got ${data[p]}`);
+  }
+  if (radius === 0) return { w, h, data: Float32Array.from(P) };
+  // boxPass sets up over its radius on every line; held to the map, that set-up stays within the cells.
+  const rx = Math.min(radius, w - 1), ry = Math.min(radius, h - 1), across = new Float64Array(n);
+  const box = (a) => { boxPass(a, across, h, w, 1, w, rx); boxPass(across, a, w, h, w, 1, ry); return a; };
+  const meanI = box(Float64Array.from(I)), meanP = box(Float64Array.from(P));
+  const a = new Float64Array(n), b = new Float64Array(n);
+  for (let p = 0; p < n; p++) { a[p] = I[p] * P[p]; b[p] = I[p] * I[p]; }
+  box(a);
+  box(b);
+  for (let p = 0; p < n; p++) {
+    a[p] = (a[p] - meanI[p] * meanP[p]) / (Math.max(0, b[p] - meanI[p] * meanI[p]) + eps);
+    b[p] = meanP[p] - a[p] * meanI[p];
+  }
+  box(a);
+  box(b);
+  const out = new Float32Array(n);
+  for (let p = 0; p < n; p++) out[p] = a[p] * I[p] + b[p];
+  return { w, h, data: out };
 }
 
 /**
@@ -608,4 +675,4 @@ function over(img, colour, mask, opt) {
   return { w: img.w, h: img.h, channels: 3, data };
 }
 
-module.exports = { fill, noise, cells, warp, levels, steps, blur, slopeBlur, combine, shade, relief, distance, summedArea, coc, variableBlur, toImage, over };
+module.exports = { fill, noise, cells, warp, levels, steps, blur, guidedFilter, slopeBlur, combine, shade, relief, distance, summedArea, coc, variableBlur, toImage, over };

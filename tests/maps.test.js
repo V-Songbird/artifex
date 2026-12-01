@@ -3,7 +3,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { fill, noise, cells, warp, levels, steps, blur, slopeBlur, combine, shade, relief, distance, summedArea, coc, variableBlur, toImage, over } = require('../core/maps.js');
+const { fill, noise, cells, warp, levels, steps, blur, guidedFilter, slopeBlur, combine, shade, relief, distance, summedArea, coc, variableBlur, toImage, over } = require('../core/maps.js');
 const { rng } = require('../core/rand.js');
 const { toLinear, toSRGB } = require('../core/colour.js');
 
@@ -87,6 +87,109 @@ test('blur keeps the mean, spreads a point about as a Gaussian of its sigma, and
   assert.deepEqual(blur(point, 0), point);
   assert.notEqual(blur(point, 0).data, point.data, 'a new map even when nothing moves');
   assert.throws(() => blur(point, -1), /blur: sigma must be a finite number of cells, 0 or more, got -1/);
+});
+
+test('steps antialias changes only cells at a boundary and follows the edge\'s coverage', () => {
+  const n = 3, N = 64, height = (x, y) => 0.05 + 0.0311 * x + 0.0107 * y, m = fill(N, N, height), index = (v) => Math.floor(v * n);
+  for (const soft of [0, 0.5]) {
+    // The profile as steps has always computed it.
+    const profile = (v) => { const t = v * n, r = soft === 0 ? 0 : Math.max(0, (t - Math.floor(t) - 1 + soft) / soft); return (Math.floor(t) + r * r * (3 - 2 * r)) / n; };
+    const plain = steps(m, n, soft), smooth = steps(m, n, soft, { antialias: true });
+    for (const opt of [undefined, {}, { antialias: false }]) {
+      const got = steps(m, n, soft, opt).data;
+      assert.equal(got.filter((v, p) => v !== Math.fround(profile(m.data[p]))).length, 0, `cells off the plain profile, soft ${soft}`);
+    }
+    let away = 0, risers = 0, changed = 0, outside = 0, edges = 0, errPlain = 0, errSmooth = 0;
+    for (let y = 0; y < N; y++) {
+      for (let x = 0; x < N; x++) {
+        const p = y * N + x;
+        let lo = Infinity, hi = -Infinity;
+        for (let j = Math.max(0, y - 1); j <= Math.min(N - 1, y + 1); j++) {
+          for (let i = Math.max(0, x - 1); i <= Math.min(N - 1, x + 1); i++) { lo = Math.min(lo, m.data[j * N + i]); hi = Math.max(hi, m.data[j * N + i]); }
+        }
+        if (index(lo) === index(hi)) {
+          if (profile(m.data[p]) !== index(lo) / n) risers++;
+          if (smooth.data[p] !== plain.data[p]) away++;
+          continue;
+        }
+        if (smooth.data[p] !== plain.data[p]) changed++;
+        if (smooth.data[p] < profile(lo) - 1e-6 || smooth.data[p] > profile(hi) + 1e-6) outside++;
+        if (soft > 0 || x === 0 || y === 0 || x === N - 1 || y === N - 1) continue;
+        let coverage = 0;
+        for (let j = 0; j < 64; j++) for (let i = 0; i < 64; i++) coverage += profile(height(x - 0.5 + (i + 0.5) / 64, y - 0.5 + (j + 0.5) / 64)) / 4096;
+        errPlain += (plain.data[p] - coverage) ** 2;
+        errSmooth += (smooth.data[p] - coverage) ** 2;
+        edges++;
+      }
+    }
+    assert.equal(away, 0, `cells away from a boundary that changed, soft ${soft}`);
+    assert.ok(changed > 100 && outside === 0, `${changed} cells changed at a boundary and ${outside} left its range, soft ${soft}`);
+    if (soft > 0) assert.ok(risers > 100, `${risers} riser cells away from a boundary kept their bits`);
+    else assert.ok(edges > 100 && Math.sqrt(errSmooth) * 3 < Math.sqrt(errPlain), `the error from the coverage falls from ${Math.sqrt(errPlain / edges)} to ${Math.sqrt(errSmooth / edges)}`);
+  }
+  assert.throws(() => steps(m, n, 0, { antialias: 1 }), /^TypeError: steps: antialias must be true or false, got number$/);
+});
+
+test('guidedFilter keeps an edge of its guide that a blur of the same reach loses, and smooths what lies under eps', () => {
+  const R = rng(5), N = 64, guide = fill(N, N, (x) => (x >= 32 ? 1 : 0));
+  const noisy = fill(N, N, (x, y) => (x >= 32 ? 1 : 0) + 0.2 * (R('noise', 'cell', (x << 16) | y) - 0.5));
+  const before = [noisy.data.slice(), guide.data.slice()];
+  const kept = guidedFilter(noisy, guide, 8, 0.001);
+  assert.equal(noisy.data.filter((v, p) => v !== before[0][p] || guide.data[p] !== before[1][p]).length, 0, 'the maps given do not change');
+  const column = (m, x) => { let sum = 0; for (let y = 16; y < 48; y++) sum += m.data[y * N + x] / 32; return sum; };
+  const jump = (m) => column(m, 32) - column(m, 31), full = jump(noisy);
+  assert.ok(jump(kept) > 0.9 * full, `the edge keeps ${jump(kept)} of ${full}`);
+  assert.ok(jump(blur(noisy, 4.9)) < 0.5 * full, `a blur of the same reach keeps ${jump(blur(noisy, 4.9))}`);
+  assert.ok(jump(guidedFilter(noisy, guide, 8, 10)) < 0.5 * full, 'an eps well over the guide\'s variance smooths the edge too');
+  // The map as its own guide keeps the edge as well.
+  assert.ok(jump(guidedFilter(noisy, noisy, 8, 0.02)) > 0.8 * full);
+  const deviation = (m) => {
+    let sum = 0, square = 0, n = 0;
+    for (let y = 16; y < 48; y++) for (const x of [16, 17, 46, 47]) { const v = m.data[y * N + x] - guide.data[y * N + x]; sum += v; square += v * v; n++; }
+    return Math.sqrt(square / n - (sum / n) ** 2);
+  };
+  assert.ok(deviation(kept) * 2 < deviation(noisy), `noise away from the edge falls from ${deviation(noisy)} to ${deviation(kept)}`);
+  assert.equal(guidedFilter(fill(20, 12, 0.3), fill(20, 12, (x, y) => x * y), 3, 0.1).data.filter((v) => Math.abs(v - 0.3) > 1e-6).length, 0, 'a flat map stays flat');
+  // A flat guide leaves the box mean taken twice, so a point spreads as a triangle.
+  const soft = guidedFilter(fill(21, 1, (x) => (x === 10 ? 1 : 0)), fill(21, 1, 0.5), 2, 0.1);
+  for (let x = 0; x < 21; x++) near(soft.data[x], Math.max(0, 5 - Math.abs(x - 10)) / 25, 1e-6);
+});
+
+test('guidedFilter costs the same for any radius, takes time in step with the cells, and refuses what it cannot use', async (t) => {
+  // The fastest of up to seven alternating runs, so warm-up and load even out;
+  // a run over two seconds already shows the cost and stops the repeats. A
+  // width that is a power of two would lay a whole column on few cache lines.
+  const maps = [300, 600].map((n) => fill(n, n, (x, y) => ((x ^ y) & 31) / 31)), runs = [[0, 4], [1, 4], [1, 200]], best = runs.map(() => Infinity);
+  for (let round = 0; round < 7 && (!round || Math.max(...best) < 2e9); round++) {
+    runs.forEach(([k, radius], i) => {
+      const start = process.hrtime.bigint();
+      guidedFilter(maps[k], maps[k], radius, 0.01);
+      best[i] = Math.min(best[i], Number(process.hrtime.bigint() - start));
+    });
+  }
+  assert.ok(best[1] / best[0] < 8, `four times the cells took ${(best[1] / best[0]).toFixed(2)} times as long`);
+  assert.ok(best[2] / best[1] < 3, `fifty times the radius took ${(best[2] / best[1]).toFixed(2)} times as long`);
+  for (const [w, h] of [[1, 40], [60, 7]]) {
+    const m = fill(w, h, (x, y) => Math.sin(x * 3 + y)), far = guidedFilter(m, m, 1e9, 0.1).data, wide = guidedFilter(m, m, Math.max(w, h), 0.1).data;
+    assert.equal(far.filter((v, p) => v !== wide[p]).length, 0, `a window past a ${w} x ${h} map reaches no further`);
+  }
+  const m = fill(4, 3, (x, y) => x + y), same = guidedFilter(m, fill(4, 3, 1), 0, 1);
+  assert.deepEqual(same, m);
+  assert.notEqual(same.data, m.data, 'radius 0 gives a new map');
+  const holed = fill(4, 3, (x, y) => (x === 2 && y === 1 ? Infinity : 0));
+  const refusals = [
+    ['a size mismatch', [m, fill(3, 4), 1, 1], /^RangeError: guidedFilter: its maps must have one size, got 4 x 3 and 3 x 4$/],
+    ['no guide', [m, undefined, 1, 1], /^TypeError: guidedFilter: takes a map/],
+    ['radius missing', [m, m], /^RangeError: guidedFilter: radius must be a whole number of cells, 0 or more, got undefined$/],
+    ['radius -1', [m, m, -1, 1], /^RangeError: guidedFilter: radius must be .*, got -1$/],
+    ['radius 1.5', [m, m, 1.5, 1], /^RangeError: guidedFilter: radius must be .*, got 1\.5$/],
+    ['eps missing', [m, m, 1], /^RangeError: guidedFilter: eps must be a positive finite number, got undefined$/],
+    ['eps 0', [m, m, 1, 0], /^RangeError: guidedFilter: eps must be .*, got 0$/],
+    ['eps NaN', [m, m, 1, NaN], /^RangeError: guidedFilter: eps must be .*, got NaN$/],
+    ['a map cell', [holed, m, 1, 1], /^RangeError: guidedFilter: map cell \(2, 1\) must be finite, got Infinity$/],
+    ['a guide cell', [m, holed, 0, 1], /^RangeError: guidedFilter: guide cell \(2, 1\) must be finite, got Infinity$/],
+  ];
+  for (const [name, args, message] of refusals) await t.test(name, () => assert.throws(() => guidedFilter(...args), message));
 });
 
 test('cells cuts the map into cells with one value each, a distance to the border and a place in the cell', () => {

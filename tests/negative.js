@@ -1096,6 +1096,43 @@ const MUTATIONS = [
     to: '  if (false) throw new Error(`replay: ${changed}`);',
     expect: 'a file drawn with another image, or without one the piece declares, is refused naming the image',
   },
+  {
+    why: 'the ball passes an opening exactly as wide as itself, so an opening of gap leaks',
+    file: 'core/image.js',
+    from: 'if (seen[q] !== pass && s[q] > r) {',
+    to: 'if (seen[q] !== pass && s[q] >= r) {',
+    expect: 'inkRegions closes every opening up to gap and leaves one of gap + 2 open, whichever way it faces',
+  },
+  {
+    why: 'a piece of any size marks an area, so a band whose width wavers round the ball is cut into pieces',
+    file: 'core/image.js',
+    from: 'if (marked || !(top > peak)) continue;',
+    to: 'if (marked) continue;',
+    expect: 'inkRegions keeps a band whose width wavers round the ball in one piece, and pyramid closes the opening of a small pocket',
+  },
+  {
+    why: 'the flood ignores the distance, so an area crosses a thin line before another fills its own far corner',
+    file: 'core/image.js',
+    from: 'const levelOf = (p) => Math.floor((top - s[p]) * scale);',
+    to: 'const levelOf = () => 0;',
+    expect: 'inkRegions never leaks across a closed line, even into a long acute wedge',
+  },
+
+  // --- maps ------------------------------------------------------------------
+  {
+    why: 'guidedFilter drops its guide, so it blurs the edges it should keep',
+    file: 'core/maps.js',
+    from: 'a[p] = (a[p] - meanI[p] * meanP[p]) / (Math.max(0, b[p] - meanI[p] * meanI[p]) + eps);',
+    to: 'a[p] = 0;',
+    expect: 'guidedFilter keeps an edge of its guide that a blur of the same reach loses, and smooths what lies under eps',
+  },
+  {
+    why: 'anti-aliased steps resample every cell, so a riser away from a boundary changes',
+    file: 'core/maps.js',
+    from: '      if (!edge) continue;\n',
+    to: '',
+    expect: 'steps antialias changes only cells at a boundary and follows the edge\'s coverage',
+  },
 
   // --- the frame lattice --------------------------------------------------
   {

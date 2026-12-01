@@ -2,11 +2,13 @@
 
 // core/image.js: the decoded bytes a solve hands out, the readers sample, tone,
 // toneField and fit, and show, which puts the pixels on a raster surface once
-// per solve and canvas, refuses on a vector surface and skips a stand-in.
+// per solve and canvas, refuses on a vector surface and skips a stand-in. Also
+// inkRegions, which cuts the ink map of a line drawing into areas.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { solved, describe, sample, tone, toneField, fit, show } = require('../core/image.js');
+const { solved, describe, sample, tone, toneField, fit, show, inkRegions } = require('../core/image.js');
+const { fill } = require('../core/maps.js');
 const { VectorSurface } = require('../core/surface-vector.js');
 
 /** A declared image whose bytes are `bytes`, row by row. */
@@ -156,4 +158,197 @@ test('npm run image writes a file name with a line break in it escaped, so the h
     assert.equal(context.module.exports.w, 1);
     assert.match(text.split('\n')[0], /^\/\/ a\\u000[ad]|^\/\/ a\\u202[89]/);
   }
+});
+
+/** Ink a line of cells joined by their sides, one cell thick, on the part of it that lies on the map. */
+function wall(m, x0, y0, x1, y1) {
+  const dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0), sx = Math.sign(x1 - x0), sy = Math.sign(y1 - y0);
+  for (let i = 0, j = 0; ;) {
+    const x = x0 + sx * i, y = y0 + sy * j;
+    if (x >= 0 && y >= 0 && x < m.w && y < m.h) m.data[y * m.w + x] = 1;
+    if (i === dx && j === dy) return;
+    if ((1 + 2 * i) * dy < (1 + 2 * j) * dx) i++; else j++;
+  }
+}
+
+/** The pieces, joined by cells' sides, of the cells with one value of `of(p)`: each cell's piece, or -1 where `of` gives null, and how many there are. */
+function pieces(w, h, of) {
+  const piece = new Int32Array(w * h).fill(-1);
+  let count = 0;
+  for (let first = 0; first < w * h; first++) {
+    if (piece[first] !== -1 || of(first) === null) continue;
+    const open = [first];
+    piece[first] = count;
+    while (open.length) {
+      const p = open.pop(), x = p % w;
+      for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w < w * h ? p + w : -1]) {
+        if (q >= 0 && piece[q] === -1 && of(q) === of(p)) { piece[q] = count; open.push(q); }
+      }
+    }
+    count++;
+  }
+  return { piece, count };
+}
+
+test('inkRegions closes every opening up to gap and leaves one of gap + 2 open, whichever way it faces', () => {
+  const N = 91, mid = 45, tried = { closed: 0, open: 0 };
+  let wrong = 0, first = '';
+  for (const gap of [3, 4, 7]) {
+    for (let a = 0; a <= gap + 4; a++) {
+      for (let b = 0; b <= gap + 4; b++) {
+        // A wall along (a, b) across the whole map, missing between two ends that far apart.
+        const long = Math.hypot(a, b);
+        if (long < gap || long >= gap + 4) continue;
+        const m = fill(N, N, 0), ax = mid - (a >> 1), ay = mid - (b >> 1), k = Math.ceil(70 / long);
+        wall(m, ax - a * k, ay - b * k, ax, ay);
+        wall(m, ax + a, ay + b, ax + a * (k + 1), ay + b * (k + 1));
+        // The opening is what the nearest ink of the two ends leaves, whatever the steps of a slanted wall do.
+        const ends = [[], []];
+        for (let y = mid - 15; y <= mid + 15; y++) {
+          for (let x = mid - 15; x <= mid + 15; x++) if (m.data[y * N + x]) ends[(x - ax - a / 2) * a + (y - ay - b / 2) * b < 0 ? 0 : 1].push([x, y]);
+        }
+        const opening = Math.min(...ends[0].map(([x, y]) => Math.min(...ends[1].map(([u, v]) => Math.hypot(x - u, y - v))))) - 1;
+        if (opening > gap && opening < gap + 2) continue;
+        const closed = opening <= gap, found = inkRegions(m, { gap, pyramid: 1 });
+        const side = (s) => found.label[Math.round(mid + s * 20 * a / long) * N + Math.round(mid - s * 20 * b / long)];
+        tried[closed ? 'closed' : 'open']++;
+        if ((side(1) !== side(-1)) !== closed) { wrong++; first = first || `gap ${gap}, ends (${a}, ${b}) apart, opening ${opening}`; }
+      }
+    }
+  }
+  assert.ok(tried.closed >= 20 && tried.open >= 20, JSON.stringify(tried));
+  assert.equal(wrong, 0, `${wrong} openings were wrong, first: ${first}`);
+});
+
+test('inkRegions fills every cell under a tapered, open line, each region in one piece, meeting on its spine', () => {
+  // A line about row 30 that tapers from nine cells to one, an opening of four, then a stub, inside a frame.
+  const w = 140, h = 61, spine = 30, gap = 4;
+  const m = fill(w, h, (x, y) => {
+    if (x === 0 || y === 0 || x === w - 1 || y === h - 1) return 1;
+    if (x < 110) return Math.abs(y - spine) <= 4.4 * (1 - x / 110) ? 1 : 0;
+    return x >= 110 + gap && y === spine ? 1 : 0;
+  });
+  const { cols, rows, label, regions } = inkRegions(m, { gap });
+  assert.deepEqual([cols, rows, regions.length], [w, h, 2], 'the line parts the frame in two across its opening');
+  assert.equal(label.filter((k) => k === -1).length, 0, 'cells with no region under the line');
+  assert.equal(pieces(w, h, (p) => label[p]).count, 2, 'each region is one piece');
+  let strayed = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 1; x < w - 1; x++) if (Math.abs(y - spine) > 1 && label[y * w + x] !== (y < spine ? 0 : 1)) strayed++;
+  }
+  assert.equal(strayed, 0, 'cells more than a row past the spine, or past the line across the opening, with the other side\'s region');
+  const bare = inkRegions(m, { gap, expandToSpine: false });
+  let differ = 0;
+  for (let p = 0; p < label.length; p++) if (bare.label[p] !== (m.data[p] >= 0.5 ? -1 : label[p])) differ++;
+  assert.equal(differ, 0, 'without expandToSpine only the ink cells change, to -1');
+});
+
+test('inkRegions never leaks across a closed line, even into a long acute wedge', () => {
+  const w = 180, h = 60, m = fill(w, h, 0);
+  wall(m, 5, 20, 170, 30);
+  wall(m, 5, 40, 170, 30);
+  wall(m, 5, 20, 5, 40);
+  // A corner cut off by a line of cells that touch only at their corners.
+  for (let i = 0; i < 15; i++) m.data[i * w + 14 - i] = 1;
+  const paper = pieces(w, h, (p) => (m.data[p] ? null : 0));
+  assert.equal(paper.count, 3);
+  for (const gap of [0, 4]) {
+    for (const pyramid of [1, 4]) {
+      const { label, regions } = inkRegions(m, { gap, pyramid }), owner = [];
+      let leaked = 0;
+      for (let p = 0; p < label.length; p++) {
+        if (paper.piece[p] === -1) continue;
+        if (owner[label[p]] === undefined) owner[label[p]] = paper.piece[p];
+        else if (owner[label[p]] !== paper.piece[p]) leaked++;
+      }
+      assert.equal(leaked, 0, `paper cells with another area's region, gap ${gap}, pyramid ${pyramid}`);
+      assert.equal(pieces(w, h, (p) => label[p]).count, regions.length, 'each region is one piece');
+      if (gap === 0) assert.equal(regions.length, 3, 'with no gap each area of paper is one region');
+    }
+  }
+});
+
+test('inkRegions keeps a band whose width wavers round the ball in one piece, and pyramid closes the opening of a small pocket', () => {
+  const band = fill(130, 20, (x, y) => (x >= 5 && x < 125 && y >= 5 && y < (Math.floor((x - 5) / 15) % 2 ? 11 : 9) ? 0 : 1));
+  assert.equal(inkRegions(band).regions.length, 1, 'a band four and six cells wide in turn');
+  // Bands and rings of one width, whose distance wavers on the grid where they slant.
+  let cut = 0;
+  for (const wide of [3, 5]) {
+    for (let turn = 5; turn < 90; turn += 10) {
+      const c = Math.cos(turn * Math.PI / 180), s = Math.sin(turn * Math.PI / 180);
+      const slant = fill(90, 90, (x, y) => (Math.abs((x - 45) * c + (y - 45) * s) < 38 && Math.abs((y - 45) * c - (x - 45) * s) < wide / 2 ? 0 : 1));
+      for (const gap of [4, 6]) if (inkRegions(slant, { gap }).regions.length !== 1) cut++;
+    }
+  }
+  const ring = fill(60, 60, (x, y) => (Math.abs(Math.hypot(x - 30, y - 30) - 22) < 1.5 ? 0 : 1));
+  if (inkRegions(ring).regions.length !== inkRegions(ring, { gap: 0 }).regions.length) cut++;
+  assert.equal(cut, 0, 'bands and rings of one width cut across');
+  for (const size of [5, 6]) {
+    // A frame round a room, with a pocket `size` cells across that opens into it by two cells.
+    const m = fill(60, 40, (x, y) => (x === 0 || y === 0 || x === 59 || y === 39 ? 1 : 0)), far = 11 + size;
+    wall(m, 10, 14, far, 14);
+    wall(m, 10, 15 + size, far, 15 + size);
+    wall(m, 10, 14, 10, 15 + size);
+    wall(m, far, 14, far, 15 + size);
+    m.data[16 * 60 + far] = m.data[17 * 60 + far] = 0;
+    assert.equal(inkRegions(m, { gap: 4, pyramid: 4 }).regions.length, 2, `a smaller ball parts the pocket ${size} across`);
+    assert.equal(inkRegions(m, { gap: 4, pyramid: 1 }).regions.length, 1, `the first ball alone does not, ${size} across`);
+  }
+});
+
+test('inkRegions handles empty, full and one-row maps, is deterministic, and refuses bad options by name', async (t) => {
+  const none = inkRegions(fill(4, 3, 0.49));
+  assert.deepEqual(none.regions, [{ share: 1, centre: [0.5, 0.5], box: [0, 0, 1, 1] }]);
+  assert.deepEqual([...new Set(none.label)], [0]);
+  const full = inkRegions(fill(4, 3, 0.5));
+  assert.deepEqual([full.regions, [...new Set(full.label)], full.at(0.5, 0.5)], [[], [-1], -1]);
+  const row = fill(9, 1, (x) => (x === 2 || x === 6 ? 1 : 0)), bare = inkRegions(row, { expandToSpine: false });
+  assert.deepEqual([...bare.label], [0, 0, -1, 1, 1, 1, -1, 2, 2], 'numbered by first cell, though the middle is widest');
+  assert.deepEqual(bare.regions[1], { share: 3 / 9, centre: [0.5, 0.5], box: [3 / 9, 0, 6 / 9, 1] });
+  for (const gap of [0, 1e300]) assert.equal(inkRegions(row, { gap }).regions.length, 3, `gap ${gap}`);
+  // The numbers follow the first cells on a whole map too, and at and the shares agree with the labels.
+  const m = fill(50, 40, 0);
+  wall(m, 0, 30, 49, 5);
+  wall(m, 10, 0, 30, 39);
+  const before = m.data.slice(), got = inkRegions(m), again = inkRegions(m);
+  const firsts = [...new Set(got.label)];
+  assert.ok(got.regions.length >= 4);
+  assert.deepEqual(firsts, firsts.map((_, k) => k));
+  assert.ok(Math.abs(got.regions.reduce((sum, r) => sum + r.share, 0) - 1) < 1e-9, 'the shares add up to 1');
+  let off = 0, changed = 0;
+  for (let p = 0; p < got.label.length; p++) {
+    if (got.at((p % 50 + 0.5) / 50, (Math.floor(p / 50) + 0.5) / 40) !== got.label[p]) off++;
+    if (again.label[p] !== got.label[p] || m.data[p] !== before[p]) changed++;
+  }
+  assert.deepEqual([off, changed], [0, 0], 'cells where at differs from label, and cells another run or the input changed');
+  assert.equal(got.at(-1, 9), got.label[39 * 50], 'at is held at the edges');
+  const refusals = [
+    ['a map of plain numbers', [{ w: 2, h: 1, data: [0, 0] }], /^TypeError: inkRegions: inkMap must be a map/],
+    ['no map', [], /^TypeError: inkRegions: inkMap must be a map/],
+    ['a map of the wrong size', [{ w: 3, h: 1, data: new Float32Array(2) }], /^TypeError: inkRegions: inkMap must be a map/],
+    ['gap NaN', [row, { gap: NaN }], /^RangeError: inkRegions: gap must be a finite number of cells, 0 or more, got NaN$/],
+    ['gap -1', [row, { gap: -1 }], /^RangeError: inkRegions: gap must be a finite number of cells, 0 or more, got -1$/],
+    ['expandToSpine 1', [row, { expandToSpine: 1 }], /^TypeError: inkRegions: expandToSpine must be true or false, got number$/],
+    ['pyramid 0', [row, { pyramid: 0 }], /^RangeError: inkRegions: pyramid must be a whole number from 1 to 8, got 0$/],
+    ['pyramid 9', [row, { pyramid: 9 }], /^RangeError: inkRegions: pyramid must be a whole number from 1 to 8, got 9$/],
+    ['pyramid 1.5', [row, { pyramid: 1.5 }], /^RangeError: inkRegions: pyramid must be a whole number from 1 to 8, got 1\.5$/],
+    ['a NaN cell', [fill(3, 2, (x, y) => (x === 1 && y === 1 ? NaN : 0))], /^RangeError: inkRegions: cell \(1, 1\) must be finite, got NaN$/],
+  ];
+  for (const [name, args, message] of refusals) await t.test(name, () => assert.throws(() => inkRegions(...args), message));
+});
+
+test('inkRegions takes time in step with the cells', () => {
+  // The same drawing at two sizes. The fastest of up to seven alternating runs, so
+  // warm-up and load even out; a run over two seconds already shows the cost.
+  const maps = [256, 512].map((n) => fill(n, n, (x, y) => ((x * 256 / n) % 37 < 2 || (y * 256 / n) % 53 < 2 ? 1 : 0)));
+  const best = [Infinity, Infinity];
+  for (let round = 0; round < 7 && (!round || Math.max(...best) < 2e9); round++) {
+    for (const k of [0, 1]) {
+      const start = process.hrtime.bigint();
+      assert.equal(inkRegions(maps[k]).regions.length, 35);
+      best[k] = Math.min(best[k], Number(process.hrtime.bigint() - start));
+    }
+  }
+  const ratio = best[1] / best[0];
+  assert.ok(ratio < 8, `four times the cells took ${ratio.toFixed(2)} times as long`);
 });

@@ -11,11 +11,13 @@
 // a rectangle to fit, and the pixels themselves shown on a raster surface. It
 // also reads the image as a whole, for a piece drawn after it: its dominant
 // colours, its values, the way its structure runs and its blocks of colour.
+// And it cuts the ink map of a line drawing into the areas its lines enclose.
 
 'use strict';
 
 const { sibling } = require('./layer.js');
 const { hex, toLinear, toSRGB, oklabOfLinear } = require('./colour.js');
+const { distance } = require('./maps.js');
 
 const KEYS = ['w', 'h', 'channels', 'pixels', 'source', 'rights'];
 // A name `state.images.<name>` can be written with a dot.
@@ -618,4 +620,129 @@ function regions(img, n = 64, opt = {}) {
   return { cols, rows, label, regions: found, at };
 }
 
-module.exports = { check, digest, solved, describe, sample, tone, toneField, fit, show, clusters, palette, values, structureField, regions, MAX_PIXELS };
+/**
+ * The areas a line drawing encloses, across its gaps and up to the middle of
+ * its lines. `inkMap` is a map of core/maps.js; a cell of 0.5 or more is ink,
+ * any other is paper. Returns `{ cols, rows, label, regions, at }` as
+ * `regions` does, on the map's own cells and without colour, numbered by
+ * first cell, row by row. Each region is one 4-connected piece. A cell in no
+ * region is -1: every cell of a map that is all ink, and with
+ * `opt.expandToSpine: false` every ink cell. By default (true) areas grow
+ * under the ink until they meet, on its spine where a line parts two.
+ *
+ * `opt.gap` (default 4, 0 or more) is the widest opening to close, in empty
+ * cells between ink. A ball of radius r = gap / 2 finds the areas, by its
+ * reach in the signed distance from the ink (the trapped ball): an opening up
+ * to `gap` closes, one of `gap` + 2 or more stays open, and one between may
+ * do either. It closes only between areas that each reach a signed distance
+ * over r + max(1.25, r / 2), so a band of about one width holds together
+ * where it slants or curves. `opt.pyramid` (default 4, from 1 to 8) is how many balls are
+ * tried, each half the size of the one before, none under a radius of 0.5:
+ * the smaller ones close smaller openings into smaller areas by the same
+ * rule. Paper no ball marks is one region for each enclosed area. A neck in a
+ * shape is an opening too and is cut by the same rule, and the map's border
+ * closes nothing. The rest is flooded widest first, paper before ink (a
+ * watershed), so areas meet where an opening is narrowest. Cost: w x h for
+ * each ball.
+ */
+function inkRegions(inkMap, opt = {}) {
+  const { w, h, data } = inkMap || {};
+  if (!(Number.isInteger(w) && w >= 1 && Number.isInteger(h) && h >= 1 && data instanceof Float32Array && data.length === w * h)) {
+    throw new TypeError('inkRegions: inkMap must be a map, such as fill(w, h, 0) of core/maps.js makes');
+  }
+  const { gap = 4, expandToSpine = true, pyramid = 4 } = opt;
+  if (!(Number.isFinite(gap) && gap >= 0)) throw new RangeError(`inkRegions: gap must be a finite number of cells, 0 or more, got ${gap}`);
+  if (typeof expandToSpine !== 'boolean') throw new TypeError(`inkRegions: expandToSpine must be true or false, got ${typeof expandToSpine}`);
+  if (!(Number.isInteger(pyramid) && pyramid >= 1 && pyramid <= 8)) throw new RangeError(`inkRegions: pyramid must be a whole number from 1 to 8, got ${pyramid}`);
+  const n = w * h;
+  for (let p = 0; p < n; p++) if (!Number.isFinite(data[p])) throw new RangeError(`inkRegions: cell (${p % w}, ${Math.floor(p / w)}) must be finite, got ${data[p]}`);
+  const s = distance(inkMap, { signed: true }).data, label = new Int32Array(n).fill(-1);
+  let count = 0;
+  // With one kind of cell every distance is infinite, and nothing is left to cut.
+  if (s[0] === Infinity) { label.fill(0); count = 1; }
+  else if (s[0] !== -Infinity) count = floodInk(s, label, w, h, gap, expandToSpine, pyramid);
+  const order = new Int32Array(count).fill(-1), held = [];
+  for (let y = 0, p = 0; y < h; y++) {
+    for (let x = 0; x < w; x++, p++) {
+      if (label[p] === -1) continue;
+      let k = order[label[p]];
+      if (k === -1) { k = order[label[p]] = held.length; held.push({ cells: 0, x: 0, y: 0, x0: x, y0: y, x1: x, y1: y }); }
+      label[p] = k;
+      const r = held[k];
+      r.cells++; r.x += x; r.y += y; r.y1 = y;
+      if (x < r.x0) r.x0 = x;
+      if (x > r.x1) r.x1 = x;
+    }
+  }
+  const found = held.map((r) => ({
+    share: r.cells / n,
+    centre: [(r.x / r.cells + 0.5) / w, (r.y / r.cells + 0.5) / h],
+    box: [r.x0 / w, r.y0 / h, (r.x1 + 1) / w, (r.y1 + 1) / h],
+  }));
+  const at = (u, v) => label[Math.min(h - 1, Math.max(0, Math.floor(v * h))) * w + Math.min(w - 1, Math.max(0, Math.floor(u * w)))];
+  return { cols: w, rows: h, label, regions: found, at };
+}
+
+/** Write inkRegions' areas into `label` (-1 at every cell) from the finite signed distance `s`, and return how many there are. */
+function floodInk(s, label, w, h, gap, expandToSpine, pyramid) {
+  const n = w * h, queue = new Int32Array(n), seen = new Uint8Array(n);
+  let count = 0, pass = 0;
+  // Mark the pieces of {s > r} that hold no area yet and reach past `peak`:
+  // on the grid, s wavers by over 1 along a slanted or curved band of one
+  // width, which must not cut it. Cells join through their sides: corners leak through diagonal lines.
+  const mark = (r, peak) => {
+    pass++;
+    for (let first = 0; first < n; first++) {
+      if (seen[first] === pass || !(s[first] > r)) continue;
+      let end = 0, top = 0, marked = false;
+      const add = (q) => { if (seen[q] !== pass && s[q] > r) { seen[q] = pass; queue[end++] = q; } };
+      add(first);
+      for (let i = 0; i < end; i++) {
+        const p = queue[i], x = p % w;
+        if (s[p] > top) top = s[p];
+        if (label[p] !== -1) marked = true;
+        if (x > 0) add(p - 1);
+        if (x < w - 1) add(p + 1);
+        if (p >= w) add(p - w);
+        if (p < n - w) add(p + w);
+      }
+      if (marked || !(top > peak)) continue;
+      for (let i = 0; i < end; i++) label[queue[i]] = count;
+      count++;
+    }
+  };
+  for (let k = 0, r = gap / 2; k < pyramid && r >= 0.5; k++, r /= 2) mark(r, r + Math.max(1.25, r / 2));
+  mark(0, 0);
+
+  // Grow the areas through one queue for each level of distance, first in
+  // first out. Levels only rise and a cell enters once, so the cost is linear.
+  let top = -Infinity, low = Infinity;
+  for (let p = 0; p < n; p++) { if (s[p] > top) top = s[p]; if (s[p] < low) low = s[p]; }
+  const scale = Math.min(8, 2 * n / Math.max(1, top - low));
+  const levelOf = (p) => Math.floor((top - s[p]) * scale);
+  const last = Math.floor((top - low) * scale), head = new Int32Array(last + 1).fill(-1), tail = new Int32Array(last + 1), next = queue;
+  const push = (p, level) => {
+    next[p] = -1;
+    if (head[level] === -1) head[level] = p; else next[tail[level]] = p;
+    tail[level] = p;
+  };
+  for (let p = 0; p < n; p++) if (label[p] !== -1) push(p, levelOf(p));
+  let level = 0;
+  const grow = (p, q) => {
+    if (label[q] !== -1 || (!expandToSpine && s[q] < 0)) return;
+    label[q] = label[p];
+    push(q, Math.max(level, levelOf(q)));
+  };
+  for (; level <= last; level++) {
+    for (let p = head[level]; p !== -1; p = next[p]) {
+      const x = p % w;
+      if (x > 0) grow(p, p - 1);
+      if (x < w - 1) grow(p, p + 1);
+      if (p >= w) grow(p, p - w);
+      if (p < n - w) grow(p, p + w);
+    }
+  }
+  return count;
+}
+
+module.exports = { check, digest, solved, describe, sample, tone, toneField, fit, show, clusters, palette, values, structureField, regions, inkRegions, MAX_PIXELS };

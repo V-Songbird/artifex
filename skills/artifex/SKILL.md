@@ -213,11 +213,11 @@ require('artifex/core/solid.js')   // box, prism, cylinder, loft, place, camera,
   // ellipsoid, hullOutline, bvh, sdfSphere, sdfBox, sdfCapsule, sdfTorus,
   // sdfPlace, sdfSmooth, marchSdf, sdfOutlines (3D meshes, rays, smooth SDFs & contours)
 require('artifex/core/maps.js')    // fill, noise, cells, warp, levels, steps, blur,
-  // slopeBlur, combine, shade, relief, distance, summedArea, coc, variableBlur,
+  // guidedFilter, slopeBlur, combine, shade, relief, distance, summedArea, coc, variableBlur,
   // toImage, over (height, light and colour maps)
 require('artifex/core/image.js')   // sample, tone, toneField, fit, show (read and show
   // state.images.<name>), palette, values,
-  // structureField, regions (read it whole), check,
+  // structureField, regions (read it whole), inkRegions, check,
   // solved, describe, digest, clusters, MAX_PIXELS
   // (the contract's own; see images in)
 require('artifex/core/time.js')    // span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars,
