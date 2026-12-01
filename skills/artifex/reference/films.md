@@ -4445,7 +4445,7 @@ const take = keys([
 - **A texture read once per pixel shimmers as the camera turns.** A texture
   smaller on screen than its texels puts many texels under each pixel; one
   read keeps one of them and the next frame keeps another, so the surface
-  twinkles over a large area, which can pass the
+  twinkles over a large area, which can break the
   [flash limit](#what-every-scene-holds). Reading at the level of a mip chain
   that matches each pixel's footprint, bilinearly, calms it; a coarser bias
   calms it more, and fine normal detail fades with the level

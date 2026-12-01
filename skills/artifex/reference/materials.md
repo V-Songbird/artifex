@@ -462,8 +462,11 @@ choices do:
   carries them average toward flat as texels are merged: a tilt that pointed
   both ways cancels, so the surface lights as a smooth one. Shortening the
   averaged normal, or letting the fine relief's weight fall with the level,
-  does what the eye expects of distance; leaving it at full strength keeps
-  glints alive that no pixel can resolve.
+  calms the glints; leaving it at full strength keeps glints alive that no
+  pixel can resolve. On a glossy surface, fading the relief while the gloss
+  stays the same makes a tight, bright highlight, a rough surface that looks
+  polished; the variation the averaged normals lost shows up as a broader,
+  dimmer highlight, so widen and dim the highlight with the level.
 - **The fault shows in motion.** A still frame looks sharp. A camera turn or
   a slow drift makes each pixel's texel change at a different frame, and the
   twinkle reads as shimmer. Where a bright texel against a dark one flips
@@ -525,15 +528,16 @@ of numbers composed in this order, with `core/maps.js`:
   and the cost does not grow with `radius`.
 - **Steps read directly need soft stairs.** When the levels of `steps` are
   the tone or a mask, not a height for `shade`, pass
-  `steps(m, n, 0, { antialias: true })` on a mask cut from a height that
-  crosses its levels smoothly. Cells next to another step take their edge's
-  coverage; every other cell keeps its exact value. A flat area whose value
-  is exactly on a level, such as a map that is already 0 and 1 or a height
-  clamped by `levels`, has no crossing to measure: any sample that mixes in
-  a lower neighbour falls below the level, so the area shrinks and a
-  one-cell mark loses its step (discs of radius 1, 3 and 8 in a 0/1 map hold
-  5, 29 and 197 cells at `n = 1` without it and 0, 16 and 164 with it). Keep
-  such areas between levels, not on them.
+  `steps(m, n, 0, { antialias: true })`, where `m` is the smooth height
+  itself, not a mask already cut from it: this call cuts the tone or mask.
+  Cells next to another step take their edge's coverage; every other cell
+  keeps its exact value. A flat area whose value is exactly on a level, or
+  just above it, beside lower neighbours, such as a map that is already 0 and
+  1 or a height clamped by `levels`, has no crossing to measure: any sample
+  that mixes in a lower neighbour falls below the level, so the area shrinks
+  and a one-cell mark loses its step (discs of radius 1, 3 and 8 in a 0/1
+  map hold 5, 29 and 197 cells at `n = 1` without it and 0, 16 and 164 with
+  it). Give `steps` the height before it is cut or clamped.
 
 Build the image once, in a build stage, and draw it with `show`; the
 [map helpers](../../../docs/apis/maps.md) explain maps and the rest of the
