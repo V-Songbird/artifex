@@ -111,6 +111,12 @@ film an interactive piece has. A film over the limit is still saved: the
 summary line warns, and `flashes` in `<film>.mp4.json` holds the count.
 `npm run still` and `npm run seeds` draw a session but count nothing.
 
+**Warning: testing for flashes can cause seizures.** Making a piece flash on
+screen, which happens before anything is counted, or watching that session's
+film can cause one. Nobody who is or may be photosensitive should do either, or
+be able to see the screen. Judge the result by the reported count, not by
+watching.
+
 **What the count covers.** It covers one session's inputs, seed, parameters
 and length. A session that tries to cause flashes tells more than a calm one:
 fast and slow input both ways, with stops, quick reversals and repeated
@@ -136,9 +142,13 @@ its inputs through the changed piece:
 
 - Average a texture over each pixel's footprint. This helps most with detail
   much finer than a pixel; broad light and dark areas still change.
-- Lower the luminance contrast of fine detail, or fade it out as it moves
-  faster. Coarse detail can count the same until each swing falls below the
-  count's threshold. Saturated red is counted separately, so it can still flash.
+- Lower the luminance contrast of fine detail. Or, as it moves faster, fade it
+  towards its own mean luminance, not towards the ground, black or white:
+  changing an area's mean can add a flash each time the motion stops and
+  starts. Ease the fade slowly in and out, so stops and reversals do not switch
+  it quickly: a quick switch can flash even with the mean held. Coarse detail
+  can count the same until each swing falls below the count's threshold.
+  Saturated red is counted separately, so it can still flash.
 - Bound the motion in `play.step`: the most it moves in a tick, times
   `play.hz`, is its top speed. Moves within a tick fold to the last, but that
   one can still jump any distance; easing towards the pointer by a bounded
@@ -147,8 +157,9 @@ its inputs through the changed piece:
 - Change a smaller area at once, return more slowly, or limit how many
   reactions to repeated input can overlap.
 
-`clock.reducedMotion` stills what moves on its own. What the input moves stays,
-so reduced motion alone does not limit the flashes the player causes.
+`clock.reducedMotion` is only a flag: when it is true, the piece should hold
+still what moves on its own. What the input moves stays, so reduced motion
+alone does not limit the flashes the player causes.
 
 ## Frame cost
 
