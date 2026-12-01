@@ -1131,15 +1131,18 @@ The areas start from a ball of radius `r = gap / 2`. A ball fits where the signe
 
 The areas then grow from their widest places to their narrowest, over paper first and under the ink last. Two areas therefore meet at the narrowest place of an opening. The time grows with the number of cells, once for each ball and once for this growth.
 
-This example fills a drawing declared as an image. It writes each region's colour in one pass, then lays the line on top:
+This example fills a drawing declared as an image, with dark lines on light or transparent paper. `tone` does not read alpha, so the example multiplies the ink by it: transparent pixels are then paper, whatever colour they hold. It writes each region's colour in one pass, then lays the line on top:
 
 ```js
-const { tone, inkRegions } = require('artifex/core/image.js');
+const { sample, tone, inkRegions } = require('artifex/core/image.js');
 const { fill, over } = require('artifex/core/maps.js');
 
 // In a build stage. `colours` is a list of [r, g, b], each from 0 to 255.
 function coloured(img, colours) {
-  const ink = fill(img.w, img.h, (x, y) => 1 - tone(img, (x + 0.5) / img.w, (y + 0.5) / img.h));
+  const ink = fill(img.w, img.h, (x, y) => {
+    const u = (x + 0.5) / img.w, v = (y + 0.5) / img.h;
+    return (1 - tone(img, u, v)) * sample(img, u, v)[3] / 255;
+  });
   const { label } = inkRegions(ink, { gap: 6 });
   const flats = { w: img.w, h: img.h, channels: 3, data: new Uint8Array(label.length * 3) };
   label.forEach((k, p) => { if (k !== -1) flats.data.set(colours[k % colours.length], p * 3); });

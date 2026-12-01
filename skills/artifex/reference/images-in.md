@@ -63,8 +63,10 @@ in a build stage or in `draw`:
   first; many give facets.
 - `inkRegions(inkMap, { gap })` cuts a line drawing into the areas its lines
   enclose, closing openings up to `gap` cells between areas wide enough. It
-  takes a map of `core/maps.js` where 0.5 or more is ink, such as
-  `fill(img.w, img.h, (x, y) => 1 - tone(img, (x + 0.5) / img.w, (y + 0.5) / img.h))`.
+  takes a map of `core/maps.js` where 0.5 or more is ink. For dark lines on
+  light or transparent paper, `fill` it at each pixel's centre, `u` and `v`,
+  with `(1 - tone(img, u, v)) * sample(img, u, v)[3] / 255`. `tone` does not
+  read alpha, so without that last factor dark transparent pixels are ink.
   Its areas meet under the line: lay the fills first and the line last, and
   no bare cells show beside the ink. A narrow neck in a shape is cut as an
   opening is, so keep `gap` near the drawing's real openings

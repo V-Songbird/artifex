@@ -8,7 +8,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { solved, describe, sample, tone, toneField, fit, show, inkRegions } = require('../core/image.js');
-const { fill } = require('../core/maps.js');
+const { fill, distance } = require('../core/maps.js');
 const { VectorSurface } = require('../core/surface-vector.js');
 
 /** A declared image whose bytes are `bytes`, row by row. */
@@ -241,6 +241,42 @@ test('inkRegions fills every cell under a tapered, open line, each region in one
   let differ = 0;
   for (let p = 0; p < label.length; p++) if (bare.label[p] !== (m.data[p] >= 0.5 ? -1 : label[p])) differ++;
   assert.equal(differ, 0, 'without expandToSpine only the ink cells change, to -1');
+});
+
+test('inkRegions parts two rooms at the narrowest place of an opening with a wider passage on one side', () => {
+  // An opening of two cells, then a passage four cells wide on one side of it only, between two rooms.
+  const w = 61, h = 31, far = w - 1;
+  const uneven = (x, y) => {
+    if (x === 0 || y === 0 || x === far || y === h - 1) return 1;
+    if (x < 20 || x > 40) return 0;
+    return (x === 20 ? y === 15 || y === 16 : y >= 14 && y <= 17) ? 0 : 1;
+  };
+  for (const flip of [false, true]) {
+    const { label, regions } = inkRegions(fill(w, h, (x, y) => uneven(flip ? far - x : x, y)), { gap: 4, pyramid: 1 });
+    assert.equal(regions.length, 2);
+    for (const y of [15, 16]) {
+      // The opening's own cell may go to either room, so the seam is on one side of it or the other.
+      const at = (x) => label[y * w + (flip ? far - x : x)];
+      let strayed = 0;
+      for (let x = 1; x < far; x++) if (x !== 20 && at(x) !== at(x < 20 ? 1 : far - 1)) strayed++;
+      assert.equal(strayed, 0, `cells of row ${y} past the opening with the other room's region, ${flip ? 'flipped' : 'as drawn'}`);
+      assert.notEqual(at(1), at(far - 1));
+    }
+  }
+});
+
+test('inkRegions meets on the spine of a thick line with one wavy side', () => {
+  // Ink from a wavy row down to a straight one: its spine is as far from the paper above as from the paper below.
+  const n = 140, side = (x) => 50 + 8 * Math.sin(x / 9);
+  const m = fill(n, n, (x, y) => (y >= side(x) && y <= 80 ? 1 : 0));
+  const up = distance(fill(n, n, (x, y) => (y < side(x) ? 1 : 0))).data, down = distance(fill(n, n, (x, y) => (y > 80 ? 1 : 0))).data;
+  const { label, regions } = inkRegions(m);
+  assert.equal(regions.length, 2);
+  let strayed = 0;
+  for (let p = 0; p < label.length; p++) {
+    if (m.data[p] && Math.abs(up[p] - down[p]) > 1 && label[p] !== (up[p] < down[p] ? 0 : 1)) strayed++;
+  }
+  assert.equal(strayed, 0, 'cells over half a cell past the spine with the other side\'s region');
 });
 
 test('inkRegions never leaks across a closed line, even into a long acute wedge', () => {

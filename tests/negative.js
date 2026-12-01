@@ -1117,6 +1117,20 @@ const MUTATIONS = [
     to: 'const levelOf = () => 0;',
     expect: 'inkRegions never leaks across a closed line, even into a long acute wedge',
   },
+  {
+    why: 'the flood ignores the distance over paper, so areas meet inside a passage and not at its narrowest opening',
+    file: 'core/image.js',
+    from: 'const levelOf = (p) => Math.floor((top - s[p]) * scale);',
+    to: 'const levelOf = (p) => Math.floor((top - Math.min(0.5, s[p])) * scale);',
+    expect: 'inkRegions parts two rooms at the narrowest place of an opening with a wider passage on one side',
+  },
+  {
+    why: 'the flood ignores the distance under ink, so areas meet off the spine of a line with uneven sides',
+    file: 'core/image.js',
+    from: 'const levelOf = (p) => Math.floor((top - s[p]) * scale);',
+    to: 'const levelOf = (p) => Math.floor((top - Math.max(-0.5, s[p])) * scale);',
+    expect: 'inkRegions meets on the spine of a thick line with one wavy side',
+  },
 
   // --- maps ------------------------------------------------------------------
   {
