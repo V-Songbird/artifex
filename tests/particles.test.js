@@ -769,6 +769,50 @@ test('a distance birth due where its source comes to rest does not wait for it t
   allMatch(cases, 'a source at rest');
 });
 
+test('a distance birth due where its source sets off slowly does not wait for the next frame', () => {
+  const cases = [];
+  const moves = 5;
+  const closed = [0, 1, 2, 1, 0];
+  for (const [how, go] of [['in', ease.in], ['inOut', ease.inOut]]) {
+    for (const [vx, vy] of [[100, 0], [90, 10], [60, -45]]) {
+      for (const from of [0, 333.3, 960]) {
+        for (const moving of [1, 2, 3, 5, 10, 20]) {
+          // Consecutive moves with no rest, straight on and out-and-back: each birth sits where the next move starts from rest.
+          const straight = (t) => {
+            const i = Math.min(moves - 1, Math.floor(t / moving));
+            return i + go((t - i * moving) / moving);
+          };
+          const back = (t) => {
+            const i = Math.min(closed.length - 2, Math.floor(t / moving));
+            return closed[i] + (closed[i + 1] - closed[i]) * go((t - i * moving) / moving);
+          };
+          for (const [route, steps, path] of [['straight', moves, straight], ['closed', closed.length - 1, back]]) {
+            const spec = { name: 'p', length: steps * moving, position: (t) => [from + vx * path(t), from + vy * path(t)], distance: Math.hypot(vx, vy), life: 2 / 24 };
+            for (const loop of [false, true]) {
+              const source = make({ ...spec, loop });
+              for (let k = loop && route === 'closed' ? 0 : 1; k < steps; k++) {
+                for (const [after, expected] of [[-1, ''], [0, 'p0'], [1, 'p1'], [2, '']]) {
+                  cases.push([`${how} ${route}, [${vx}, ${vy}] from ${from} by ${moving} s${loop ? ' in a loop' : ''}, move ${k}, ${after} frames on`, showing(source, 24 * k * moving + after, 24), expected]);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  // Control: steady slow routes and births due between frames keep their own frames.
+  for (const speed of [1, 0.1, 0.01]) {
+    const steady = make({ name: 'p', length: 60, position: (t) => [960 + speed * t, 540], distance: speed / 24, life: 1 / 24 });
+    for (let f = 1; f < 60 * 24; f++) cases.push([`steady ${speed}, frame ${f}`, showing(steady, f, 24), 'p0']);
+    const half = make({ name: 'p', length: 10, position: (t) => [960 + speed * t, 540], distance: (1.5 * speed) / 24, life: 1 / 24 });
+    for (const [f, expected] of [[1, 0], [2, 1], [3, 1], [4, 0], [5, 1]]) {
+      cases.push([`half-frame ${speed}, frame ${f}`, half.at(f / 24).length, expected]);
+    }
+  }
+  allMatch(cases, 'setting off slowly');
+});
+
 test('a ribbon is at its particle\'s end from the frame of its death, and gone on the frame it ends', () => {
   const cases = [];
   for (const hz of RATES) {

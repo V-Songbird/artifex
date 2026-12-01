@@ -215,12 +215,16 @@ function crossings(position, gap, length, loop) {
   const when = (k) => (k === n ? length : k / TRAVEL_HZ);
   const run = new Float64Array(n + 1);
   let last = position(0);
+  const first = last;
+  let moved = 0;
   // What rounding added to the sum so far, taken off the next step (Kahan's
   // sum), or a few minutes of steps put births later than SLACK allows. 0 once
   // the sum overflows, so the refusal below shows Infinity.
   let extra = 0;
   for (let k = 1; k <= n; k++) {
     const next = position(when(k));
+    if (next[0] !== last[0]) moved = Math.max(moved, Math.abs(first[0]));
+    if (next[1] !== last[1]) moved = Math.max(moved, Math.abs(first[1]));
     const step = Math.hypot(next[0] - last[0], next[1] - last[1]) - extra;
     run[k] = run[k - 1] + step;
     extra = run[k] - run[k - 1] - step || 0;
@@ -239,10 +243,13 @@ function crossings(position, gap, length, loop) {
       for (let i = 0; i < count; i++) {
         // Held to the end itself, or rounding could lose a birth there.
         const want = loop && i === count - 1 ? total : Math.min(total, (i + 1) * spacing);
-        // A source that comes to rest a hair short of this birth has reached
-        // it, or the birth would wait until it moves on. While it still moves,
-        // however slowly, it has not.
-        while (run[k] < want && !(want - run[k] <= hair && run[k + 1] <= run[k])) k++;
+        // Within coordinate and sum rounding, this reading has reached the
+        // birth even if the source moves on. A wider hair counts only when the
+        // source is resting, meaning its measured travel stops growing, which
+        // can happen before it stops if its steps are smaller than the rounding
+        // of its coordinates.
+        const round = Math.min(hair, 4 * Number.EPSILON * (moved + 2 * want));
+        while (run[k] < want - round && !(want - run[k] <= hair && run[k + 1] <= run[k])) k++;
         out[i] = when(k - 1) + (when(k) - when(k - 1)) * Math.min(1, (want - run[k - 1]) / (run[k] - run[k - 1]));
       }
       return out;

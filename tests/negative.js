@@ -9866,7 +9866,7 @@ const MUTATIONS = [
   {
     why: 'a distance birth due where the source comes to rest waits until it moves on',
     file: 'core/particles.js',
-    from: 'while (run[k] < want && !(want - run[k] <= hair && run[k + 1] <= run[k])) k++;',
+    from: 'while (run[k] < want - round && !(want - run[k] <= hair && run[k + 1] <= run[k])) k++;',
     to: 'while (run[k] < want) k++;',
     expect: 'a distance birth due where its source comes to rest does not wait for it to move on',
   },
@@ -9883,6 +9883,13 @@ const MUTATIONS = [
     from: 'Math.min(1, (want - run[k - 1]) / (run[k] - run[k - 1]));',
     to: '((want - run[k - 1]) / (run[k] - run[k - 1]));',
     expect: 'a distance birth due where its source comes to rest does not wait for it to move on',
+  },
+  {
+    why: 'a distance birth due where the source sets off slowly shows a frame late',
+    file: 'core/particles.js',
+    from: 'const round = Math.min(hair, 4 * Number.EPSILON * (moved + 2 * want));',
+    to: 'const round = 0;',
+    expect: 'a distance birth due where its source sets off slowly does not wait for the next frame',
   },
   {
     why: 'a birth reached by rounding has an age below 0',
