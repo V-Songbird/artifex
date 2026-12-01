@@ -506,7 +506,7 @@ const MUTATIONS = [
     file: 'core/layer.js',
     from: '  const detached = !g.canvas.ownerDocument;',
     to: '  const detached = false;',
-    expect: 'a frame worker\'s canvas shows the layer\'s copy from its first draw, so no frame depends on which it drew first',
+    expect: 'a frame worker\'s canvas shows the layer\'s copy from its first draw, so a layer in one place looks the same whichever frame it drew first',
   },
   {
     why: 'the workers draw a pooled film\'s first frames, where the page draws a layer direct',

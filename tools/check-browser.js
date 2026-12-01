@@ -1123,7 +1123,7 @@ async function runBrowserCheck(options = {}, { edge = withEdge, exportFilm, repl
     .catch((error) => { if (!error.report) throw error; cleanup = error; return error.report; });
   try {
     await replayFilms(report, options, { dir, replay });
-    // A forced run checks its fallback alone; without H.264 no MP4 film can be made.
+    // A forced run makes no flash fixture film; without H.264 no MP4 film can be made.
     if (!options.force) {
       report.flashFixture = await checkFlashFixture(options, exportFilm);
       cleanup ??= report.flashFixture.cleanup;
@@ -1662,7 +1662,7 @@ async function checkPage(client, context, options) {
   if (pageUnlike) throw new Error('browser: the page\'s PNG 1x button: ' + pageUnlike);
   const films = [];
   const chosen = await evaluate(client, '(' + filmsToExport.toString() + ')((' + exampleTraits.toString() + ')())');
-  // A forced run checks its one fallback on one film, except that without AAC
+  // Before the pool comparison, a forced run checks its one fallback on one film, except that without AAC
   // every film is Opus, so a soundtrack its peaks stop at the Opus ceiling, as
   // settle's do (limited by 2.41 dB in Edge 154, its plucks' attacks at the
   // -2 dBTP ceiling), is decoded too.

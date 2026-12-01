@@ -63,7 +63,7 @@ test('a static layer is copied from its second draw, and every frame equals draw
   assert.equal(paint.calls, 3, 'painted on the first frame, then on the second with its opacity check, then copied');
 });
 
-test('a frame worker\'s canvas shows the layer\'s copy from its first draw, so no frame depends on which it drew first', (t) => {
+test('a frame worker\'s canvas shows the layer\'s copy from its first draw, so a layer in one place looks the same whichever frame it drew first', (t) => {
   t.after(() => { delete globalThis.OffscreenCanvas; });
   globalThis.OffscreenCanvas = class { constructor(w, h) { this.width = w; this.height = h; fakeCanvas(this, nullSurface); } };
   // What a surface does for one layer: 'paint', or 'put' where drawImage lays a copy at (0, 0).

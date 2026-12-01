@@ -107,7 +107,7 @@ A film is drawn on one thread unless its caller asks for a pool with `workers` (
 
 In a test of 480 x 320 canvases in installed Edge, a page and a worker set up this way gave the same pixels for direct drawing, static layers, sprites (plain, turned and one inside another), a soft patch and a shown image. Two cases on the CPU route did not match:
 
-- **Bloom and halation:** they read back a half-size copy of the frame. That copy differed by up to 1 level. Their final pixels were not measured.
+- **Bloom and halation:** they read back a half-size copy of the frame. In the test, a copy made with the same canvas settings differed by up to 1 level. The effects themselves were not measured.
 - **A GPU canvas drawn into a sprite:** it moves the page's sprite canvas to the GPU, but not a worker's. One such sprite differed by up to 57 levels. From the code, the same can happen in any other canvas that copies its surface's attributes.
 
 `npm run browser` exports each film in its pool comparison four times: one thread, eight workers, one thread, eight workers.
@@ -172,7 +172,7 @@ It exercises the soundtrack codec the browser chooses, which is AAC wherever AAC
 The Opus path, the CPU conversion and the encoder route's refusals are checked in Node against controlled encoders. In installed Edge, forced runs check:
 
 - the Opus path on every film with sound, by `npm run browser -- --force no-aac`, which refuses AAC so each film carries Opus, settle's and cues' limited soundtracks among them;
-- the CPU conversion on one film, by `--force no-webgl2`, which hides WebGL2, so neither the encoder route's WebGL2 copy nor the GPU conversion is available and the CPU converts (see the [development guide](verification.md#what-verification-establishes));
+- the CPU conversion on one film that is decoded and checked, and on the films of the [pool comparison](#frame-workers), by `--force no-webgl2`, which hides WebGL2, so neither the encoder route's WebGL2 copy nor the GPU conversion is available and the CPU converts (see the [development guide](verification.md#what-verification-establishes));
 - the WebM fallback, by `--force no-h264` (see the WebM section below);
 - a lost GPU, by `--force gpu-crash`, which hides WebGL2 and crashes the GPU process of the check's own Edge once a third of the first pass is drawn, and fails unless the film reports its canvas lost and was drawn again in memory (see [the forced fallbacks](verification.md#forced-fallbacks)).
 
