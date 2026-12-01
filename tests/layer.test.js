@@ -63,6 +63,30 @@ test('a static layer is copied from its second draw, and every frame equals draw
   assert.equal(paint.calls, 3, 'painted on the first frame, then on the second with its opacity check, then copied');
 });
 
+test('a frame worker\'s canvas shows the layer\'s copy from its first draw, so no frame depends on which it drew first', (t) => {
+  t.after(() => { delete globalThis.OffscreenCanvas; });
+  globalThis.OffscreenCanvas = class { constructor(w, h) { this.width = w; this.height = h; fakeCanvas(this, nullSurface); } };
+  // What a surface does for one layer: 'paint', or 'put' where drawImage lays a copy at (0, 0).
+  const draw = (g, state, paint, log) => {
+    const { drawImage } = g;
+    g.drawImage = (...a) => { log.push('put'); return drawImage.apply(g, a); };
+    layer(g, state, 'ground', [0, 0, 10, 6], (s, st) => { if (s === g) log.push('paint'); paint(s, st); });
+    g.drawImage = drawImage;
+  };
+  const ops = (c, paint) => {
+    const g = c.getContext('2d'), state = {};
+    return [0, 1, 2].map(() => { const log = []; draw(g, state, paint, log); return log.join(' '); });
+  };
+  assert.deepEqual(ops(new OffscreenCanvas(10, 6), ground), ['paint put', 'put', 'put'], 'without a document every draw ends with the copy');
+  assert.deepEqual(ops(canvas(10, 6), ground), ['paint', 'paint', 'put'], 'a page canvas draws its first two directly');
+  const sheer = (g) => { g.fillStyle = '#ffffff80'; g.fillRect(0, 0, 10, 6); };
+  assert.deepEqual(ops(new OffscreenCanvas(10, 6), sheer), ['paint', 'paint', 'paint'], 'a translucent layer is never copied');
+  // The frames themselves: the stand-in has no antialiasing, so each equals drawing it.
+  const g = new OffscreenCanvas(20, 12).getContext('2d'), state = {}, paint = counted(ground);
+  for (const i of [3, 0, 5]) assert.deepEqual(frame(g, state, i, paint, { scale: 2 }), drawn(i, ground, { scale: 2 }), `frame ${i}`);
+  assert.equal(paint.calls, 2, 'painted once, and once more to judge its opacity');
+});
+
 test('each device scale keeps its own copy', () => {
   const paint = counted(ground);
   const state = {};

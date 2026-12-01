@@ -1619,6 +1619,13 @@ async function encodeSound(env, buffer, config) {
 
 const FLASH_LONG = 300;
 
+// The frames a pooled film still draws on the page. A page canvas draws a static
+// layer directly on its first two frames and from a copy after (core/layer.js),
+// and a worker's always shows the copy, so a layer drawn from the film's start
+// gets one thread's pixels on every frame, and a later frame drawn again here
+// finds its copy kept.
+const POOL_LEAD = 2;
+
 /** `promise`, or a rejection saying `what` once STALL_MS pass without it settling. */
 function deadline(promise, what) {
   let timer;
@@ -1697,14 +1704,12 @@ function workerMain(scope, pieceMod, renderMod, examples, toNV12) {
         width = d.width; height = d.height; scale = d.scale; shutter = d.shutter; route = d.route;
         fw = d.fw; fh = d.fh;
         surface = makeCanvas(width, height);
-        wg = route === 'cpu' ? surface.getContext('2d', { willReadFrequently: true }) : surface.getContext('2d');
         watched = route === 'cpu' && !d.memory;
-        if (watched) {
-          const one = makeCanvas(1, 1);
-          one.getContext('2d').clearRect(0, 0, 1, 1);
-          wg.drawImage(one, 0, 0);
-          if (surface.addEventListener) surface.addEventListener('contextlost', () => { lost = true; });
-        }
+        // A watched film is drawn on the GPU (see pass). In Edge a canvas of the GPU drawn into a
+        // worker's canvas does not move it there, as it moves the page's; false, rather than no
+        // value, also keeps a canvas read back every frame on the GPU.
+        wg = route === 'cpu' ? surface.getContext('2d', { willReadFrequently: !watched }) : surface.getContext('2d');
+        if (watched && surface.addEventListener) surface.addEventListener('contextlost', () => { lost = true; });
         if (route === 'cpu') {
           sc = makeCanvas(fw, fh);
           sg = d.memory ? sc.getContext('2d', { willReadFrequently: true }) : sc.getContext('2d');
@@ -1795,7 +1800,10 @@ function workerMain(scope, pieceMod, renderMod, examples, toNV12) {
  * first probe, before any frame of the film, which was then drawn once converted,
  * `video: ...` when the film was drawn again in memory on a
  * fresh encoder, `sound: ...` when the soundtrack was encoded again on a fresh
- * one, only ever after an error the audio encoder reported. `convertMs` includes, on
+ * one, only ever after an error the audio encoder reported. `workers` is how many
+ * frame workers the pass that made the film had, 1 without a pool, and
+ * `workerRedraws` how many frames that pass drew here because a worker failed
+ * one or the pool fell silent. `convertMs` includes, on
  * the GPU and CPU routes, waiting for the browser to finish drawing each
  * frame, and on the encoder route its probes. `soundMs` is the soundtrack's own time, which runs
  * alongside the frames, and `encodeWaitMs` includes each frame's yield to it.
@@ -1830,11 +1838,12 @@ async function exportFilm(piece, solved, env, opt = {}) {
     throw new Error(`film: workers must be a whole number from 1 to 32, got ${chosenWorkers}`);
   }
   const bundle = opt.bundle || env.bundle || null;
-  // One thread unless the caller asks for a pool. A film drawn in workers is the same film only where
-  // a worker's canvas rasterizes as the page's does: measured in Edge 2026-11-29, two pieces that draw
-  // through layers (readout, drift) came out with different bytes from one pooled export to the next,
-  // while one thread gave them the same bytes every time. The asset is the reproducible film, so the
-  // pool is asked for.
+  // One thread unless the caller asks for a pool. Layers and the CPU route's canvas are drawn in a
+  // worker as the page draws them, and npm run browser holds readout's pooled film to one thread's
+  // bytes. What is left is Edge's own GPU rasterizer, measured 2026-11-30: drift's and growth's edges
+  // and blends vary by a level or a few between two draws of one frame, sometimes on one thread and
+  // on almost every export once eight workers draw at once. The asset is the reproducible film, so
+  // the pool is asked for.
   const requestedWorkers = chosenWorkers !== undefined ? chosenWorkers : 1;
   const started = now();
 
@@ -2050,6 +2059,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
     // of the reader's own, so the film's canvas is never read back.
     const flashes = flashReader(env.createCanvas, width, height, hz);
     let pool = null;
+    let workerRedraws = 0;
     const ready = new Map();
     let counted = null;
     const probe = async (timestamp) => {
@@ -2070,11 +2080,11 @@ async function exportFilm(piece, solved, env, opt = {}) {
     try {
       encoder.configure(encoding);
       if (copy && !await probe(0)) return null;
-      const poolTarget = Math.min(requestedWorkers, heads.length);
+      const poolTarget = Math.min(requestedWorkers, heads.length - POOL_LEAD);
       const canPool = poolTarget >= 2 && !!bundle && !piece.play
         && typeof env.Worker === 'function' && typeof env.OffscreenCanvas === 'function'
         && (route === 'cpu' || typeof env.createImageBitmap === 'function');
-      let nextDispatch = 0;
+      let nextDispatch = POOL_LEAD;
       let stopDispatch = false;
       let workerLost = false;
       let workerFatal = null;
@@ -2090,7 +2100,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
         while (!stopDispatch && !workerLost && !workerFatal && !failure && !soundFailure && idle.length > 0 && nextDispatch < heads.length && ready.size < maxBuffered) {
           const w = idle.shift();
           const rem = heads.length - nextDispatch;
-          const batchSize = (nextDispatch < W || rem <= W * 2) ? 1 : Math.min(2, rem);
+          const batchSize = (nextDispatch < POOL_LEAD + W || rem <= W * 2) ? 1 : Math.min(2, rem);
           const start = nextDispatch;
           nextDispatch += batchSize;
           w.postMessage({ kind: 'batch', start, count: batchSize });
@@ -2159,11 +2169,12 @@ async function exportFilm(piece, solved, env, opt = {}) {
         return new Uint8Array(tile.getImageData(0, 0, fw, fh).data);
       };
       for (let i = 0; i < heads.length; i++) {
-        let item = pool ? await nextPooled(i) : null;
+        let item = pool && i >= POOL_LEAD ? await nextPooled(i) : null;
         if (item && item.abort) return item.abort;
         // A draw that threw in its worker is drawn again here; only a throw here too fails the film.
         const redrawn = !!(item && item.error);
         if (redrawn) {
+          workerRedraws++;
           g.clearRect(0, 0, width, height);
           drawFrame(g, piece, from, heads[i], { scale, shutter, createCanvas: env.createCanvas });
           item = null;
@@ -2247,7 +2258,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
       if (encoder.state !== 'closed') encoder.close();
     }
     if (failure) return { failed: failure };
-    return { avcC, chunks: chunks.map((x) => ({ ...x, timestamp: x.timestamp - shift })), drawMs, convertMs, waitMs, flashMs, flashes: counted, rasterizer: drawnOn, workers: pool ? pool.workers.length : 1 };
+    return { avcC, chunks: chunks.map((x) => ({ ...x, timestamp: x.timestamp - shift })), drawMs, convertMs, waitMs, flashMs, flashes: counted, rasterizer: drawnOn, workers: pool ? pool.workers.length : 1, workerRedraws };
   }
 
   // The encoder converts where the browser can copy on the GPU and decode the
@@ -2296,7 +2307,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
   }
   if (film.failed) throw film.failed;
   // The report times only the pass that made the film.
-  const { avcC, chunks, drawMs, convertMs, waitMs, flashMs, flashes, rasterizer: drawnOn, workers } = film;
+  const { avcC, chunks, drawMs, convertMs, waitMs, flashMs, flashes, rasterizer: drawnOn, workers, workerRedraws } = film;
   if (!avcC) throw new Error('film: the encoder described no decoder configuration, so no player could open the film');
   const { sound, level } = await soundtrack;
 
@@ -2328,7 +2339,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
   return {
     bytes,
     report: Object.assign(report, {
-      codec: config.codec, bitrate, quantizer, bytes: bytes.length, hz, conversion, workers, rasterizer: drawnOn,
+      codec: config.codec, bitrate, quantizer, bytes: bytes.length, hz, conversion, workers, workerRedraws, rasterizer: drawnOn,
       rasterizerBeforeRedraw: replaced, contextLost, encoderError,
       drawMs: Math.round(drawMs), convertMs: Math.round(convertMs), encodeWaitMs: Math.round(waitMs), flashMs: Math.round(flashMs),
       soundMs: Math.round(soundMs), totalMs: Math.round(totalMs),

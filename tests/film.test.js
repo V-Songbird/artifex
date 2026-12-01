@@ -2640,6 +2640,10 @@ test('worker pool proof (prediction first): out-of-order OffscreenCanvas workers
       onProgress: (d, tot, r) => parProgress.push([d, tot, r]),
     });
     assert.equal(parallel.report.workers, 4, `route ${parallel.report.conversion} used 4 workers`);
+    assert.deepEqual([control.report.workerRedraws, parallel.report.workerRedraws], [0, 0], 'a healthy pool leaves no frame to draw again');
+    // The page draws the first two frames, as a layer's copy rules need (POOL_LEAD).
+    const handed = h.stats.workerFrames.flatMap(([start, count]) => Array.from({ length: count }, (_, k) => start + k));
+    assert.deepEqual([Math.min(...handed), handed.length, new Set(handed).size], [2, control.report.frames - 2, control.report.frames - 2], 'the workers draw every frame from the third, once');
     assert.equal(parallel.report.conversion, control.report.conversion);
     assert.equal(h.stats.created, 4);
     assert.equal(h.stats.terminated, 4, 'every worker terminated');
@@ -2703,7 +2707,7 @@ test('worker pool proof (prediction first): out-of-order OffscreenCanvas workers
   const dirty = `{
     name: 'readout', size: { w: 64, h: 48 }, time: { duration: 0.5, hz: 12, loop: false },
     draw(g, s, t) {
-      if (typeof OffscreenCanvas !== 'undefined' && t > 0.1 && t < 0.3) { g.scale(3, 3); g.save(); throw new Error('worker only'); }
+      if (typeof OffscreenCanvas !== 'undefined' && t > 0.5 && t < 0.7) { g.scale(3, 3); g.save(); throw new Error('worker only'); }
       g.fillStyle = '#112233';
       g.fillRect(0, 0, 64, 48);
       g.fillStyle = '#eeaa44';
@@ -2719,6 +2723,7 @@ test('worker pool proof (prediction first): out-of-order OffscreenCanvas workers
   Object.assign(dirtyEnv.env, { Worker: hDirty.FakePoolWorker, OffscreenCanvas: hDirty.OffscreenStandIn, createImageBitmap: hDirty.makeBitmap, URL: hDirty.urlwrap, Blob });
   const dirtyPar = await exportFilm(dirtyPiece, dirtySolved, dirtyEnv.env, { scale: 1, workers: 2, bundle: dirtyBundle });
   assert.equal(dirtyPar.report.workers, 2);
+  assert.ok(dirtyPar.report.workerRedraws > 0, 'the report counts the frames drawn again here');
   assert.equal(dirtyPar.bytes.findIndex((b, i) => b !== dirtyCtrl.bytes[i]), -1, 'a worker that threw leaves no state on later frames');
 });
 
@@ -2784,9 +2789,9 @@ test('exportFilm validates workers, falls back cleanly when state or Worker is u
           if (msg.kind === 'init') { setImmediate(() => this.onmessage({ data: { kind: 'ready' } })); return; }
           if (msg.kind === 'checkLost') { setImmediate(() => this.onmessage({ data: { kind: 'lostState', lost: false } })); return; }
           if (msg.kind === 'batch') {
-            // Frame 0's worker answers last, so later frames fail first.
+            // The first dispatched frame's worker answers last, so later frames fail first.
             const items = Array.from({ length: msg.count }, (_, k) => ({ i: msg.start + k, error: `boom at frame ${msg.start + k}` }));
-            setTimeout(() => { if (this.onmessage) this.onmessage({ data: { kind: 'batchDone', items } }); }, msg.start === 0 ? 10 : 1);
+            setTimeout(() => { if (this.onmessage) this.onmessage({ data: { kind: 'batchDone', items } }); }, msg.start === 2 ? 10 : 1);
           }
         }
         terminate() { stopped++; }
@@ -2802,6 +2807,7 @@ test('exportFilm validates workers, falls back cleanly when state or Worker is u
   assert.equal(recovered.report.workers, 2);
   assert.equal(recovered.report.frames, playheads(redrawn.p).length);
   assert.ok(hereDraws >= recovered.report.frames, `every frame a worker failed is drawn again here (${hereDraws} draws)`);
+  assert.equal(recovered.report.workerRedraws, recovered.report.frames - 2, 'and counted, all but the two this thread draws in every pooled film');
   assert.equal(recovered.bytes.findIndex((b, i) => b !== control.bytes[i]), -1, 'the film redrawn here matches one drawn on one thread');
   assert.equal(stopped, 2, 'all workers terminated');
   assert.equal(urlsRevoked, 1, 'blob URL revoked');
@@ -2847,9 +2853,10 @@ test('exportFilm validates workers, falls back cleanly when state or Worker is u
   try {
     tick = (ms) => mock.timers.tick(ms);
     const unbooted = await ticking(exportFilm(p, solved, silent(false), { workers: 2, bundle: '/* silent */' }));
-    assert.equal(unbooted.report.workers, 1, 'workers that never start leave the film to this thread');
+    assert.deepEqual([unbooted.report.workers, unbooted.report.workerRedraws], [1, 0], 'workers that never start leave the film to this thread');
     const stalled = await ticking(exportFilm(p, solved, silent(true), { workers: 2, bundle: '/* silent */' }));
     assert.equal(stalled.report.frames, playheads(p).length, 'every frame of a film whose workers fell silent is drawn here');
+    assert.equal(stalled.report.workerRedraws, stalled.report.frames - 2, 'and counted as drawn again');
     assert.equal(stalled.bytes.findIndex((b, i) => b !== oneThread.bytes[i]), -1, 'and the film matches one drawn on one thread');
   } finally {
     mock.timers.reset();
@@ -2917,4 +2924,23 @@ test('exportFilm validates workers, falls back cleanly when state or Worker is u
   assert.ok(passAttempt >= 1);
   assert.equal(r4.report.contextLost, true, 'worker context loss triggers memory redraw');
   assert.equal(r4.report.frames, playheads(readout).length);
+  assert.equal(r4.report.workerRedraws, 0, 'frames of the pass that was dropped are not counted');
+});
+
+test('a frame worker keeps a watched CPU film on the GPU, and the film drawn again after a loss in memory', async () => {
+  const frames = playheads(validate(require('../examples/readout.js')));
+  for (const [memory, willReadFrequently] of [[false, false], [true, true]]) {
+    const made = [];
+    const scope = {
+      OffscreenCanvas: class {
+        constructor(w, h) { Object.assign(this, { width: w, height: h }); made.push(this); }
+        getContext(type, attrs) { this.attrs = attrs; return { clearRect() {}, drawImage() {} }; }
+      },
+      postMessage: (msg) => { scope.said = msg; },
+    };
+    workerMain(scope, require('../core/piece.js'), require('../core/render.js'), require('../examples/index.js'), rgbaToNV12);
+    await scope.onmessage({ data: { kind: 'init', name: 'readout', seed: 1, state: {}, heads: frames, width: 96, height: 64, scale: 1, route: 'cpu', memory, fw: 24, fh: 16 } });
+    assert.deepEqual(scope.said, { kind: 'ready' });
+    assert.deepEqual([made[0].width, made[0].attrs], [96, { willReadFrequently }], `memory: ${memory}`);
+  }
 });

@@ -1470,11 +1470,76 @@ async function crashPartway(client, context, exported) {
   return null;
 }
 
+// The pieces whose film must hold the same bytes from one thread and from
+// POOL_WORKERS frame workers. readout draws through a static layer, which the
+// pool once drew direct or from a copy by which worker took which frame. A
+// piece whose one-thread film does not repeat in Edge, such as drift or growth,
+// cannot be compared.
+const POOL_PIECES = ['readout'];
+const POOL_WORKERS = 8;
+// Two of each, alternating: the one-thread film must repeat for the comparison to mean anything.
+const POOL_RUNS = [1, POOL_WORKERS, 1, POOL_WORKERS];
+
+// Serialized into the page: one film of `name` drawn by `workers` frame workers, as poolVerdict reads it.
+async function exportBytes(name, workers) {
+  const api = window.__artifex;
+  if (!Object.prototype.hasOwnProperty.call(api.examples, name)) throw new Error(name + ': the page has no such example');
+  api.select(name);
+  const report = await api.film({ workers });
+  const bytes = await report.blob.arrayBuffer();
+  const sha = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) => b.toString(16).padStart(2, '0')).join('');
+  return {
+    workers: report.workers, workerRedraws: report.workerRedraws, conversion: report.conversion,
+    contextLost: report.contextLost, encoderError: report.encoderError, bytes: bytes.byteLength, sha,
+  };
+}
+
+/**
+ * Why `runs`, exportBytes' answers for POOL_RUNS in order, do not show that
+ * `name`'s film holds the same bytes from one thread and from a pool, or null
+ * when they do. A pool that never started, or whose frames the page drew again,
+ * compares one thread with itself.
+ */
+function poolVerdict(name, runs) {
+  if (runs.length !== POOL_RUNS.length) return name + ': compared ' + runs.length + ' films, not ' + POOL_RUNS.length;
+  const same = (a, b) => a.bytes === b.bytes && a.sha === b.sha;
+  const film = (r) => r.bytes + ' bytes, sha256 ' + String(r.sha).slice(0, 16);
+  for (const [i, r] of runs.entries()) {
+    const who = name + ': film ' + (i + 1) + ' of ' + runs.length + ' ';
+    if (r.workers !== POOL_RUNS[i]) return who + 'was drawn with workers: ' + r.workers + ', not ' + POOL_RUNS[i];
+    if (r.workerRedraws !== 0) return who + 'reports ' + r.workerRedraws + ' frames its workers failed and the page drew, not 0';
+    if (r.contextLost !== false) return who + 'lost its canvas and was drawn again';
+    if (r.encoderError !== null) return who + 'had an encoder fail: ' + r.encoderError;
+    if (r.conversion !== runs[0].conversion) return who + 'took the ' + r.conversion + ' colour route, and film 1 the ' + runs[0].conversion + ' route';
+  }
+  const [one, , again] = runs;
+  if (!same(one, again)) return name + ': its one-thread film does not repeat (' + film(one) + ', then ' + film(again) + '), so a pool cannot be compared with it';
+  const i = runs.findIndex((r) => !same(r, one));
+  return i < 0 ? null : name + ': film ' + (i + 1) + ' of ' + runs.length + ', from ' + runs[i].workers + ' frame workers, holds ' + film(runs[i]) + ', and the one-thread film ' + film(one);
+}
+
+/** Each of POOL_PIECES' films from one thread and from a pool, refused by poolVerdict; `named` is checkPage's. */
+async function checkPool(client, context, named) {
+  const compared = [];
+  for (const name of POOL_PIECES) {
+    const runs = [];
+    for (const workers of POOL_RUNS) {
+      context.phase = 'pool comparison ' + name + ', ' + (workers === 1 ? 'one thread' : workers + ' workers');
+      runs.push(await named(name, evaluate(client, '(' + exportBytes.toString() + ')(' + JSON.stringify(name) + ', ' + workers + ')')));
+    }
+    const differs = poolVerdict(name, runs);
+    if (differs) throw new Error('browser: ' + differs);
+    compared.push({ name, workers: POOL_WORKERS, conversion: runs[0].conversion, sha: runs[0].sha, bytes: runs[0].bytes });
+  }
+  return compared;
+}
+
 /**
  * The checks `npm run browser` makes in the loaded page: every example, a
  * still PNG's transparency (inspectStill), from npm run still's drawing and
  * from the page's PNG button, then each film filmsToExport
- * chooses, on the colour route the run requires.
+ * chooses, on the colour route the run requires, and, without --force, the
+ * films one thread and a pool draw (checkPool).
  */
 async function checkPage(client, context, options) {
   // The page validates every example as it loads, and an error there names no
@@ -1534,10 +1599,13 @@ async function checkPage(client, context, options) {
     }
     films.push(film);
   }
+  // A forced run checks its fallback alone.
+  const poolComparison = options.force ? undefined : await checkPool(client, context, named);
   if (context.errors.length) throw new Error('browser: page errors:\n' + context.errors.join('\n'));
   return {
     browser: context.version.Browser, mode: options.headed ? 'headed' : 'headless', ...(options.force && { forced: options.force }),
-    ...(options.allowFallback && { allowFallback: true }), pieces, still, pagePng: pagePngStill, films, errors: context.errors,
+    ...(options.allowFallback && { allowFallback: true }), pieces, still, pagePng: pagePngStill, films,
+    ...(poolComparison && { poolComparison }), errors: context.errors,
   };
 }
 
@@ -1850,6 +1918,7 @@ async function main(args = process.argv.slice(2), run = runAll, dir = OUT) {
     console.log('browser' + (report.forced ? ' with ' + FORCED[report.forced].means : '')
       + (report.allowFallback ? (report.forced ? ',' : '') + ' accepting a fallback colour route' : '')
       + ': ' + report.pieces.length + ' examples passed' + films
+      + (report.poolComparison || []).map((p) => '; ' + p.name + '\'s film held the same bytes from one thread and from ' + p.workers + ' frame workers').join('')
       + (report.flashFixture ? '; no film flashed past WCAG 2.3.1, and the flash fixture\'s film warned of ' + report.flashFixture.general
         + ' general and ' + report.flashFixture.red + ' red flashes' + replayPhrase(report.flashFixture.replay) : '')
       + (image && image.png && image.png.match ? '; the image fixture\'s page credited its image, and its PNG showed it and replayed as matching'
@@ -1870,4 +1939,5 @@ module.exports = {
   parseArgs, findEdge, browserCandidates, connectCDP, evaluate, servePage, inspectPiece, inspectStill, pagePng, stillVerdict, filmsToExport, inspectFilm, runBrowserCheck, checkPage, replayFilms, requireReplays,
   stopBrowser, stopRelaunched, removeProfile, main, saveReport, FORCED, retryBehindSchedule, crashPartway, sheetReady, sheetData, captureSheet, frameMatch, soundMatch, loudnessMatch, PAGE_LOUDNESS_MATCH, withEdge, waitFor, pageErrors, routeVerdict, redrawPhrase,
   evaluateInPieces, PIECE_CHARS, SHOT_BYTES, bandRows, sheetPieces, sheetCuts, writePieces, removeGoneSections, sheetParts, sheetClip, checkFlashFixture, checkImageFixture, checkPlayFixture, imageMiss, TIMEOUT_MS, timeoutArg, SHEET_PROGRESS,
+  exportBytes, poolVerdict, checkPool, POOL_PIECES, POOL_WORKERS,
 };

@@ -15,6 +15,7 @@ const {
   parseArgs, findEdge, connectCDP, evaluate, servePage, runBrowserCheck, replayFilms, requireReplays, stopBrowser, removeProfile, main, filmsToExport, FORCED, sheetReady,
   retryBehindSchedule, frameMatch, soundMatch, loudnessMatch, PAGE_LOUDNESS_MATCH, checkPage, inspectPiece, inspectStill, pagePng, stillVerdict, inspectFilm, evaluateInPieces, PIECE_CHARS, routeVerdict,
   SHOT_BYTES, bandRows, sheetPieces, sheetCuts, writePieces, removeGoneSections, sheetParts, sheetClip, withEdge, crashPartway,
+  exportBytes, poolVerdict, POOL_PIECES, POOL_WORKERS,
 } = require('../tools/check-browser.js');
 const { muxMp4 } = require('../core/film.js');
 const { EDGE_AVCC } = require('./fake-media.js');
@@ -707,9 +708,13 @@ test('the browser check accepts a fallback colour route only when asked', () => 
 // check makes by the function it runs there: one piece, and `films` by name,
 // each with no flash unless it names its `flashes`. A
 // value read in pieces is kept as JSON and handed back by slices, and a reply
-// past 4 MiB fails as Node's WebSocket fails.
-function pageOf(films, still = { size: [40, 20], painted: 255, unpainted: 0 }, pageStill = still) {
+// past 4 MiB fails as Node's WebSocket fails. `pooled` answers each film of
+// the pool comparison, by piece and workers.
+const POOLED = (workers, extra) => ({ workers, workerRedraws: 0, conversion: 'encoder', contextLost: false, encoderError: null, bytes: 9, sha: 'a'.repeat(64), ...extra });
+function pageOf(films, still = { size: [40, 20], painted: 255, unpainted: 0 }, pageStill = still, pooled = (name, workers) => POOLED(workers)) {
   const answer = (expression) => {
+    const pool = expression.startsWith('(' + exportBytes + ')(') && /^\("(\w+)", (\d+)\)$/.exec(expression.slice(String(exportBytes).length + 2));
+    if (pool) return pooled(pool[1], Number(pool[2]));
     const called = (fn) => expression.startsWith('(' + fn + ')(');
     if (expression === '(' + inspectStill + ')(' + pagePng + ')') return pageStill;
     // inspectFilm runs with frameMatch, soundMatch and loudnessMatch handed in; the film's name is its first argument.
@@ -739,6 +744,67 @@ function pageOf(films, still = { size: [40, 20], painted: 255, unpainted: 0 }, p
     },
   };
 }
+
+test('the pool comparison passes only four films of the same bytes from one thread and from a pool that drew them itself', () => {
+  const runs = (at, extra) => [1, POOL_WORKERS, 1, POOL_WORKERS].map((workers, i) => POOLED(workers, i === at && extra));
+  assert.equal(poolVerdict('a', runs()), null);
+  for (const [at, extra, message] of [
+    [1, { workers: 1 }, 'a: film 2 of 4 was drawn with workers: 1, not 8'],
+    [2, { workers: 8 }, 'a: film 3 of 4 was drawn with workers: 8, not 1'],
+    [3, { workerRedraws: 2 }, 'a: film 4 of 4 reports 2 frames its workers failed and the page drew, not 0'],
+    [3, { workerRedraws: undefined }, 'a: film 4 of 4 reports undefined frames its workers failed and the page drew, not 0'],
+    [1, { contextLost: true }, 'a: film 2 of 4 lost its canvas and was drawn again'],
+    [0, { encoderError: 'video: gone' }, 'a: film 1 of 4 had an encoder fail: video: gone'],
+    [3, { conversion: 'gpu' }, 'a: film 4 of 4 took the gpu colour route, and film 1 the encoder route'],
+    [2, { sha: 'b'.repeat(64) }, 'a: its one-thread film does not repeat (9 bytes, sha256 aaaaaaaaaaaaaaaa, then 9 bytes, sha256 bbbbbbbbbbbbbbbb), so a pool cannot be compared with it'],
+    [3, { sha: 'b'.repeat(64) }, 'a: film 4 of 4, from 8 frame workers, holds 9 bytes, sha256 bbbbbbbbbbbbbbbb, and the one-thread film 9 bytes, sha256 aaaaaaaaaaaaaaaa'],
+    [1, { bytes: 8 }, 'a: film 2 of 4, from 8 frame workers, holds 8 bytes, sha256 aaaaaaaaaaaaaaaa, and the one-thread film 9 bytes, sha256 aaaaaaaaaaaaaaaa'],
+  ]) assert.equal(poolVerdict('a', runs(at, extra)), message);
+  assert.equal(poolVerdict('a', runs().slice(1)), 'a: compared 3 films, not 4');
+});
+
+test('the pool comparison exports the named piece with the workers asked for and hashes the saved bytes', async (t) => {
+  const log = [];
+  const report = { workers: 8, workerRedraws: 0, conversion: 'gpu', contextLost: false, encoderError: null, blob: new Blob(['abc']), frames: 4 };
+  globalThis.window = { __artifex: { examples: { a: {} }, select: (name) => log.push(name), film: async (opts) => { log.push(opts); return report; } } };
+  t.after(() => { delete globalThis.window; });
+  assert.deepEqual(await exportBytes('a', 8), {
+    workers: 8, workerRedraws: 0, conversion: 'gpu', contextLost: false, encoderError: null,
+    bytes: 3, sha: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+  });
+  assert.deepEqual(log, ['a', { workers: 8 }]);
+  await assert.rejects(exportBytes('b', 8), { message: 'b: the page has no such example' });
+});
+
+test('a default browser run compares each pool piece from one thread and from a pool, and a forced run compares none', async (t) => {
+  const films = (conversion) => ({ readout: { offered: 'mp4', frames: 48, conversion, rasterizer: conversion === 'cpu' ? 'gpu' : null, contextLost: true } });
+  const phases = [], asked = [];
+  const context = () => ({
+    errors: [], signal: new AbortController().signal, version: { Browser: 'Edge/1' },
+    set phase(next) { phases.push(next); }, get phase() { return phases.at(-1); },
+  });
+  const pooled = (extra) => (name, workers) => { asked.push([name, workers]); return POOLED(workers, workers > 1 && extra); };
+  const report = await checkPage(pageOf(films('encoder'), undefined, undefined, pooled()), context(), {});
+  assert.deepEqual(asked, POOL_PIECES.flatMap((name) => [1, 8, 1, 8].map((workers) => [name, workers])));
+  assert.deepEqual(phases.filter((phase) => phase.startsWith('pool')), POOL_PIECES.flatMap((name) =>
+    ['one thread', '8 workers', 'one thread', '8 workers'].map((arm) => 'pool comparison ' + name + ', ' + arm)), 'each export gets its own phase');
+  assert.deepEqual(report.poolComparison, POOL_PIECES.map((name) => ({ name, workers: 8, conversion: 'encoder', sha: 'a'.repeat(64), bytes: 9 })));
+  await assert.rejects(checkPage(pageOf(films('encoder'), undefined, undefined, pooled({ sha: 'b'.repeat(64) })), context(), {}),
+    { message: /^browser: readout: film 2 of 4, from 8 frame workers, holds 9 bytes, sha256 b+, and the one-thread film/ });
+  const logged = [];
+  t.mock.method(console, 'log', (line) => logged.push(line));
+  await main(['--json'], async () => report);
+  assert.match(logged[1], /; readout's film held the same bytes from one thread and from 8 frame workers; owned browser/);
+  asked.length = 0;
+  for (const [force, conversion] of [['no-aac', 'encoder'], ['no-webgl2', 'cpu']]) {
+    const forced = await checkPage(pageOf(films(conversion), undefined, undefined, pooled()), context(), { force });
+    assert.equal('poolComparison' in forced, false, force);
+    logged.length = 0;
+    await main(['--force', force, '--json'], async () => forced);
+    assert.doesNotMatch(logged[1], /frame workers/);
+  }
+  assert.deepEqual(asked, [], 'a forced run exports no pooled film');
+});
 
 test('a still PNG must keep the pixels its piece leaves unpainted at alpha 0 and the ones it paints opaque', async (t) => {
   // inspectStill in Node: drawPng is handed the half-painted piece by name, and
@@ -2331,5 +2397,5 @@ test('a run whose page or fixture Edge failed only to clean up still replays eve
   t.mock.method(console, 'log', (line) => logged.push(line));
   await assert.rejects(main([], () => runBrowserCheck({ pagePath }, { edge: async () => { throw stuck('page', await checked()); }, replay, dir }), dir),
     { message: /^browser: stride: its film DIFFERS on replay: frame 3 .*\nbrowser: cleanup failed: profile page: EBUSY$/ });
-  assert.match(logged[0], /and DIFFERS on replay; cleanup failed$/);
+  assert.match(logged[0], /and DIFFERS on replay; readout's film held the same bytes from one thread and from 8 frame workers; cleanup failed$/);
 });

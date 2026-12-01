@@ -10,9 +10,12 @@
 // itself, just after it drew the layer, so it holds the pixels that surface's
 // own rasteriser made. It is kept only when the layer alone is opaque across
 // its box -- then nothing under it shows through, and putting the copy back on
-// whole device pixels leaves exactly what drawing the layer would. A translucent
-// layer is drawn directly instead, and so is a rotated or skewed surface, a box
-// off the pixel grid, and anything past the cap.
+// whole device pixels leaves what drawing the layer alone would. Drawn directly
+// with the frame's other marks, though, a GPU may rasterise the layer's edges
+// differently: installed Edge does, by up to 10 levels on readout, so a frame
+// drawn direct and the same frame drawn from a copy are not the same pixels. A
+// translucent layer is drawn directly instead, and so is a rotated or skewed
+// surface, a box off the pixel grid, and anything past the cap.
 //
 // WHAT PAINT MAY READ: the surface it is handed and the solved state, never the
 // playhead. A copy does not change between frames, so a paint that read the
@@ -28,7 +31,7 @@ const CAP = 2 ** 25;
 
 // One cache per canvas and solve, released with either: a copy holds the pixels
 // of the canvas it was taken from, so it is never put on another. Entry per
-// layer, scale, box and canvas size: 'seen' after its first draw, 'direct' when
+// layer, scale, box and canvas size: 'seen' after its first draw on a document's canvas, 'direct' when
 // it cannot be kept, or the copy's canvas.
 const caches = new WeakMap();
 
@@ -39,7 +42,9 @@ const caches = new WeakMap();
  * On a raster surface the first draw at a device scale paints directly; the
  * second paints directly again and keeps a copy; every later draw puts the copy
  * back. A frame drawn once costs nothing extra, and `paint` runs at most three
- * times per layer and scale. `key` names the layer within its solve; `opt.cap`
+ * times per layer and scale. A canvas outside a document, such as an
+ * OffscreenCanvas, keeps its copy on the first draw and puts it back at once, so
+ * its frames do not depend on which it drew first. `key` names the layer within its solve; `opt.cap`
  * replaces the pixel cap. Drawing state set by `paint` does not leak into the
  * frame.
  */
@@ -55,16 +60,20 @@ function layer(g, state, key, box, paint, opt = {}) {
   if (!cache) solves.set(state, cache = { pixels: 0, entries: new Map() });
   const id = `${key}@${at.scale}:${box.join(',')}:${g.canvas.width}x${g.canvas.height}`;
   const entry = cache.entries.get(id);
-  if (entry === undefined || entry === 'direct') {
+  // A canvas outside a document is a frame worker's (core/film.js), which draws
+  // whichever frames it is handed, so its first draw already shows the copy.
+  const detached = !g.canvas.ownerDocument;
+  if (entry === 'direct' || (entry === undefined && !detached)) {
     if (entry === undefined) cache.entries.set(id, 'seen');
     return direct(g, state, paint);
   }
-  if (entry !== 'seen') return put(g, entry, at);
+  if (entry !== undefined && entry !== 'seen') return put(g, entry, at);
   direct(g, state, paint);
   const cap = opt.cap === undefined ? CAP : opt.cap;
   const copy = cache.pixels + at.w * at.h <= cap ? keep(g, state, at, paint) : null;
   cache.entries.set(id, copy || 'direct');
   if (copy) cache.pixels += at.w * at.h;
+  if (copy && detached) put(g, copy, at);
 }
 
 function direct(g, state, paint) {
