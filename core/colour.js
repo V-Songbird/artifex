@@ -369,14 +369,19 @@ function kelvinLinear(tempK, mix = 1) {
  * White balance: returns `(colour) => hex`, the colour under a black body's
  * light (the Planckian locus) of `tempK` kelvins, 2000 to 25000, instead of
  * 6500, and `mix` in [0, 1] of the way there in linear light. Below 6500 K it
- * warms and above it cools: a camera's setting, which corrects for the light,
- * runs the other way. Alpha is kept. Call it once and reuse what it returns.
+ * warms and above it cools, except as below for light colours: a camera's
+ * setting, which corrects for the light, runs the other way. Alpha is kept.
+ * Call it once and reuse what it returns.
  *
  * Every colour keeps its relative luminance, and so its CIE lightness L*, at
- * any `mix`; its OKLab lightness can move. Where the result leaves sRGB, its
- * colour gives way toward the grey of that luminance. So black, white and the
- * pure sRGB primaries do not change, and a colour near white takes little
- * tint. At 6500 K, or `mix` 0, nothing changes.
+ * any `mix`; its OKLab lightness can move. Where the full balance leaves sRGB,
+ * its colour gives way toward the grey of that luminance, before `mix` scales
+ * the change. So black, white and the pure sRGB primaries do not change, and a
+ * grey near white takes little tint. Where the balance raises a channel already
+ * at or near full, a light colour, even a pale one, can lose some of its own
+ * colour: a warm one gets less warm below 6500 K (`#ffe0b0` at 4200 K and `mix`
+ * 0.4 gives `#ffdfb7`), and a cool one less cool above it. A lower `mix` makes
+ * that smaller but does not prevent it. At 6500 K, or `mix` 0, nothing changes.
  */
 function kelvin(tempK, mix = 1) {
   const balance = kelvinLinear(tempK, mix);

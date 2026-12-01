@@ -237,13 +237,17 @@ off unless declared, and the [piece API](../../../docs/apis/piece-api.md#film-fi
 has the ranges, the order and the costs:
 
 - `grade.kelvin: { tempK, mix }` shows the frame under light of that
-  temperature: below 6500 K warms, 6500 K changes nothing and above it cools.
-  A camera's setting runs the other way. Each pixel keeps its luminance and
-  CIE L\*, so the values hold. Black, white and the pure sRGB primaries keep
-  their colour, a near-white takes little tint, and a light saturated colour
-  can turn pale, so lower `mix` when one must hold. For one colour rather than
-  the frame, reuse the function that `kelvin(tempK, mix)` of `core/colour.js`
-  returns; `kelvinLinear` is the same for linear light.
+  temperature: below 6500 K warms, 6500 K changes nothing and above it cools,
+  except for some light colours. A camera's setting runs the other way. Each
+  pixel keeps its luminance and CIE L\*, so the values hold. Black, white and
+  the pure sRGB primaries keep their colour, and a grey near white takes
+  little tint. Where the balance raises a channel already at or near full, a
+  light colour, even a pale one, can lose some of its own colour: a warm one
+  gets less warm below 6500 K (`#ffe0b0` at 4200 K and `mix` 0.4 becomes
+  `#ffdfb7`), and a cool one less cool above it. A lower `mix` makes the loss
+  smaller but does not prevent it. For one colour rather than the frame, reuse
+  the function that `kelvin(tempK, mix)` of `core/colour.js` returns;
+  `kelvinLinear` is the same for linear light.
 - `grade.vibrance` scales a colour's distance from its own grey by
   `1 + vibrance * (1 - saturation)`: dull colours move most, saturated ones
   least. Greys stay grey, and below 0 it drains dull colours first.
