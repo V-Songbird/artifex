@@ -4762,8 +4762,10 @@ A stretch of a second or more that barely changes is shaded: a planned hold
 looks like that, and so does a film that has stopped without your meaning it
 to. A frame that changes over five times the film's median, and is not a cut,
 is marked red: that is the lurch of several changes starting together, or of
-a term switched on at a threshold. Neither mark is a fault by itself; each is
-a place to look at with `--at`.
+a term switched on at a threshold. `--motion` also flags one-frame pops in
+both whole-frame mean luminance (`pops`) and a 12 by 12 tile grid (`tilePops`),
+so local flashes under 3 percent of the frame are caught too. Neither mark is
+a fault by itself; each is a place to look at with `--at`.
 
 These looks are the first way to judge a film's picture and sound. A measure
 they already give, such as a sound's onset against its cause's frame or the

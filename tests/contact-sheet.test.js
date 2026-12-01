@@ -3166,7 +3166,7 @@ test('contact sheet: recordMarks lists each paint call in order with its style, 
     { index: 3, op: 'fill', style: 'red', width: 0, box: [40, 40, 60, 60], starts: [], composite: 'source-over' },
     { index: 4, op: 'stroke', style: '#111', width: 4, box: [10, -52, 20, 20], starts: [[12, 12], [18, 18]], composite: 'source-over' },
     { index: 5, op: 'drawImage', style: null, width: 0, box: [70, 70, 78, 78], starts: [], composite: 'source-over' },
-    { index: 6, op: 'fillText', style: 'red', width: 0, box: [110, 110, 110, 110], starts: [], composite: 'source-over' },
+    { index: 6, op: 'fillText', style: 'red', width: 0, box: [110, 94, 122, 114], starts: [], composite: 'source-over', text: 'x' },
   ], 'a rectangle or raster call leaves the path being built alone, and an empty path paints nothing');
   // An arc or an ellipse spans only the points its sweep passes, not its whole circle.
   const swept = recordMarks({ w: 100, h: 100 }, (g) => {
@@ -3211,6 +3211,96 @@ test('contact sheet: recordMarks lists each paint call in order with its style, 
   const sprites = loadExternal(path.join(__dirname, 'fixtures', 'sprite-film.cjs')).piece, sp = validate(sprites), ss = solve(sp, sp.seed);
   const ops = recordMarks(sp.size, (g) => drawFrame(g, sp, ss, playheads(sp)[1])).map((m) => m.op);
   assert.ok(ops.length > 60 && !ops.includes('drawImage') && ops.includes('fill') && ops.includes('stroke'), `${ops.length} marks, ${new Set(ops).size} kinds`);
+});
+
+test('contact sheet: recordMarks tracks transformed fillText and strokeText bounds, font/align/baseline scoping, CJK widths, maxWidth and mark.text', () => {
+  const roundBox = (box) => box.map((v) => Math.round(v * 1e6) / 1e6 + 0);
+  const marks = recordMarks({ w: 200, h: 200 }, (g) => {
+    assert.equal(g.font, '10px sans-serif');
+    assert.equal(g.textAlign, 'start');
+    assert.equal(g.textBaseline, 'alphabetic');
+    // Default 10px, start, alphabetic: 'ab' has width 12, height 10, y0 = 20 - 8 = 12.
+    g.fillStyle = '#111';
+    g.fillText('ab', 10, 20);
+    // Font parsing (decimal px, uppercase PX, fallback when px missing).
+    g.font = 'italic bold 12.5px serif';
+    assert.equal(g.measureText('ab').width, 15);
+    g.font = '20PX sans-serif';
+    assert.equal(g.measureText('a').width, 12);
+    g.font = 'bold serif';
+    assert.equal(g.measureText('a').width, 6, 'missing px falls back to 10px');
+    // textAlign variants at 20px, top baseline, 'abcd' width 48.
+    g.font = '20px sans-serif';
+    g.textBaseline = 'top';
+    for (const align of ['left', 'start', 'center', 'right', 'end']) {
+      g.textAlign = align;
+      g.fillText('abcd', 100, 50);
+    }
+    // textBaseline variants at 20px, left align, 'a' width 12.
+    g.textAlign = 'left';
+    for (const baseline of ['top', 'hanging', 'middle', 'alphabetic', 'ideographic', 'bottom']) {
+      g.textBaseline = baseline;
+      g.fillText('a', 0, 100);
+    }
+    // Wide CJK / kana / Hangul / fullwidth / Ext-B (1.0 em) vs Latin (0.6 em).
+    g.textBaseline = 'top';
+    const mixed = '漢aあ한Ａ𠀀';
+    assert.equal(g.measureText(mixed).width, 112);
+    g.fillText(mixed, 0, 0);
+    // maxWidth clamping and skip on <= 0 or NaN.
+    g.textAlign = 'center';
+    g.fillText('abcdef', 10, 0, 30);
+    g.fillText('ab', 10, 0, 100);
+    g.fillText('skip0', 10, 0, 0);
+    g.fillText('skipNeg', 10, 0, -5);
+    g.fillText('skipNaN', 10, 0, NaN);
+    g.strokeText('skipStroke', 10, 0, 0);
+    // save/restore scoping of font, textAlign, textBaseline.
+    g.font = '20px serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.save();
+    g.font = '40px monospace'; g.textAlign = 'right'; g.textBaseline = 'bottom';
+    assert.deepEqual([g.font, g.textAlign, g.textBaseline], ['40px monospace', 'right', 'bottom']);
+    g.restore();
+    assert.deepEqual([g.font, g.textAlign, g.textBaseline], ['20px serif', 'center', 'middle']);
+    // CTM (translate + rotate 90deg + scale 2x) on all 4 corners + strokeText width widening.
+    g.save();
+    g.translate(100, 100); g.rotate(Math.PI / 2); g.scale(2, 2);
+    g.font = '10px sans-serif'; g.textAlign = 'left'; g.textBaseline = 'top';
+    g.strokeStyle = '#c00'; g.lineWidth = 2;
+    g.strokeText('ab', 0, 0);
+    g.restore();
+    // Non-text mark keeps no text property.
+    g.fillRect(0, 0, 5, 5);
+  });
+  assert.deepEqual(roundBox(marks[0].box), [10, 12, 22, 22]);
+  assert.equal(marks[0].text, 'ab');
+  assert.deepEqual(marks.slice(1, 6).map((m) => roundBox(m.box)), [
+    [100, 50, 148, 70], [100, 50, 148, 70], [76, 50, 124, 70], [52, 50, 100, 70], [52, 50, 100, 70],
+  ], 'left/start, center and right/end alignment');
+  assert.deepEqual(marks.slice(6, 12).map((m) => roundBox(m.box)), [
+    [0, 100, 12, 120], [0, 98, 12, 118], [0, 90, 12, 110], [0, 84, 12, 104], [0, 82, 12, 102], [0, 80, 12, 100],
+  ], 'top, hanging, middle, alphabetic, ideographic and bottom baselines');
+  assert.deepEqual(roundBox(marks[12].box), [0, 0, 112, 20]);
+  assert.equal(marks[12].text, '漢aあ한Ａ𠀀');
+  assert.deepEqual(roundBox(marks[13].box), [-5, 0, 25, 20], 'maxWidth clamps and re-centres');
+  assert.deepEqual(roundBox(marks[14].box), [-2, 0, 22, 20], 'maxWidth larger than natural width leaves it alone');
+  assert.equal(marks[15].op, 'strokeText');
+  assert.equal(marks[15].text, 'ab');
+  assert.equal(marks[15].width, 4);
+  assert.deepEqual(roundBox(marks[15].box), [78, 98, 102, 126], 'rotated and scaled corners widened by half stroke width');
+  assert.equal(marks[16].op, 'fillRect');
+  assert.equal(Object.hasOwn(marks[16], 'text'), false, 'non-text marks carry no text property');
+  // reset() restores default text state and clears prior marks.
+  const afterReset = recordMarks({ w: 100, h: 100 }, (g) => {
+    g.font = '30px serif'; g.textAlign = 'right'; g.textBaseline = 'bottom';
+    g.fillText('gone', 50, 50);
+    g.reset();
+    assert.deepEqual([g.font, g.textAlign, g.textBaseline], ['10px sans-serif', 'start', 'alphabetic']);
+    g.fillText('kept', 0, 10);
+  });
+  assert.equal(afterReset.length, 1);
+  assert.equal(afterReset[0].text, 'kept');
+  assert.deepEqual(roundBox(afterReset[0].box), [0, 2, 24, 12]);
 });
 
 test('contact sheet: paintOrder counts each thing\'s marks behind and in front of another where they meet, and layerSwaps names the frames that mix or swap them', () => {
@@ -5065,6 +5155,50 @@ test('contact sheet: --motion reports a frame that stands out in luminance for o
   assert.deepEqual(motionSummary([0, 0, 0], 24, [], MOTION, [100.12345, 100, 100]).means, [100.123, 100, 100]);
 });
 
+test('contact sheet: --motion detects local 1-frame pops in a 12x12 tile grid that whole-frame mean luma misses', () => {
+  const { motionSummary, MOTION } = require('../tools/contact-sheet.js');
+  assert.deepEqual([MOTION.grid, MOTION.tilePop, MOTION.tileNeighbor], [12, 16, 0.35]);
+  const makeGrid = (n, edits = []) => {
+    const tiles = Array.from({ length: n }, () => new Float32Array(144).fill(100));
+    for (const [f, col, row, val] of edits) tiles[f][row * 12 + col] = val;
+    const means = tiles.map((t) => {
+      let s = 0, c = 0;
+      for (let i = 0; i < t.length; i++) if (Number.isFinite(t[i])) { s += t[i]; c++; }
+      return c ? s / c : 0;
+    });
+    return { tiles, means };
+  };
+  const run = (n, edits, cuts = []) => {
+    const { tiles, means } = makeGrid(n, edits);
+    return motionSummary(new Array(n).fill(0), 24, cuts, MOTION, means, tiles);
+  };
+  // Local 1-tile bright pop (~0.7% area) and 2-tile dark pop (~1.4% area): both missed by whole-frame pops, caught by tilePops.
+  const local = run(48, [[20, 3, 4, 220], [30, 7, 9, 20], [30, 1, 2, 40]]);
+  assert.deepEqual(local.pops, [], 'local <3% area pops shift whole-frame mean by under 2 levels');
+  assert.deepEqual(local.tilePops, [
+    { frame: 20, seconds: 0.833, rise: 120, count: 1, col: 3, row: 4 },
+    { frame: 30, seconds: 1.25, rise: -80, count: 2, col: 7, row: 9 },
+  ]);
+  // Exact thresholds: dPrev >= 16, dNext >= 16, dSpan <= 0.35 * 16 = 5.6.
+  assert.deepEqual(run(12, [[5, 0, 0, 116]]).tilePops.map((q) => q.rise), [16]);
+  assert.deepEqual(run(12, [[5, 0, 0, 115.9]]).tilePops, []);
+  assert.deepEqual(run(12, [[5, 2, 3, 121.6], [6, 2, 3, 105.6]]).tilePops.map((q) => [q.frame, q.rise]), [[5, 16]]);
+  assert.deepEqual(run(12, [[5, 2, 3, 130], [6, 2, 3, 106]]).tilePops, [], 'neighbours 6 apart exceed 0.35 * 16 = 5.6');
+  // NaN tiles (empty tiles when a frame is smaller than 12 px) are ignored.
+  assert.deepEqual(run(12, [[5, 0, 0, NaN]]).tilePops, []);
+  // Cuts at f or f + 1 suppress tilePops; cuts one frame further out keep it.
+  assert.deepEqual([[20], [21], [19], [22]].map((cuts) => run(48, [[20, 3, 4, 220]], cuts).tilePops.length), [0, 0, 1, 1]);
+  // 2-frame hold, twos cadence, step, ramp and endpoints are not tilePops.
+  assert.deepEqual(run(24, [[10, 1, 1, 220], [11, 1, 1, 220]]).tilePops, []);
+  assert.deepEqual(run(24, Array.from({ length: 24 }, (_, f) => ((f >> 1) % 2 ? [f, 1, 1, 220] : null)).filter(Boolean)).tilePops, []);
+  assert.deepEqual(run(24, Array.from({ length: 14 }, (_, i) => [10 + i, 1, 1, 220])).tilePops, []);
+  assert.deepEqual(run(24, Array.from({ length: 24 }, (_, f) => [f, 1, 1, 20 + 8 * f])).tilePops, []);
+  assert.deepEqual(run(12, [[0, 1, 1, 220], [11, 1, 1, 220]]).tilePops, []);
+  // Omitting tiles keeps backward compatibility with empty tilePops.
+  assert.deepEqual(motionSummary(new Array(12).fill(0), 24, [], MOTION).tilePops, []);
+  assert.deepEqual(motionSummary(new Array(12).fill(0), 24, [], MOTION, new Array(12).fill(100)).tilePops, []);
+});
+
 test('contact sheet: sweepAxes lists the cells that differ in one parameter alone', () => {
   const p = validate(EXAMPLES.drift);
   assert.deepEqual(sweepAxes(4, ['strokes'], 1), [{ key: 'strokes', lines: [[0, 1, 2, 3]] }]);
@@ -5185,5 +5319,42 @@ test('contact sheet: a --motion strip page lists the frames that pop and the mea
   const notes = first.elements.filter((el) => el.className === 'note flag').map((el) => el.textContent);
   assert.ok(notes.includes('frame 30 (1.25 s) is one frame 40.0 levels brighter than both neighbours: a term that lasts one frame.'), notes.join(' | '));
   assert.ok(notes.some((text) => /^frame 100 \(4\.17 s\) is one frame 40\.0 levels darker than both neighbours/.test(text)));
+  assert.equal(JSON.stringify(run().window.__sheet.motion), JSON.stringify(motion), 'two runs agree');
+});
+
+test('contact sheet: a --motion strip page catches a local <3% area one-frame patch pop in tilePops and notes it without duplicating whole-frame pops', () => {
+  const baseline = 120;
+  const run = () => {
+    let frame = 0;
+    const paint = (w, h) => {
+      const d = new Uint8ClampedArray(w * h * 4);
+      const f = w === 160 ? frame++ : -1;
+      const v = f === 100 ? 160 : baseline;
+      for (let i = 0; i < w * h; i++) d.fill(v, 4 * i, 4 * i + 3), d[4 * i + 3] = 255;
+      // On frame 30, paint one small 14x10 patch (~0.8% of 160x107) at +120 luma (col 3, row 4).
+      if (f === 30) {
+        for (let y = 36; y < 46; y++) {
+          for (let x = 40; x < 54; x++) {
+            const idx = (y * w + x) * 4;
+            d[idx] = 240; d[idx + 1] = 240; d[idx + 2] = 240;
+          }
+        }
+      }
+      return d;
+    };
+    return runStrip({ frames: 9, motion: true }, {}, 'readout', [], 0, null, null, null, null, paint);
+  };
+  const first = run(), motion = JSON.parse(JSON.stringify(first.window.__sheet.motion));
+  assert.equal(motion.error, null);
+  assert.deepEqual(motion.pops, [{ frame: 100, seconds: 4.167, rise: 40 }], 'whole-frame pops miss the <3% local patch on frame 30');
+  assert.equal(motion.tilePops.length, 2);
+  assert.equal(motion.tilePops[0].frame, 30);
+  assert.equal(motion.tilePops[0].seconds, 1.25);
+  assert.ok(motion.tilePops[0].rise >= 100 && motion.tilePops[0].count >= 1, JSON.stringify(motion.tilePops[0]));
+  assert.deepEqual(motion.tilePops[1], { frame: 100, seconds: 4.167, rise: 40, count: 144, col: 0, row: 0 });
+  const notes = first.elements.filter((el) => el.className === 'note flag').map((el) => el.textContent);
+  assert.ok(notes.some((text) => /^frame 30 \(1\.25 s\) pops locally in /.test(text)), notes.join(' | '));
+  assert.ok(notes.some((text) => /^frame 100 \(4\.17 s\) is one frame 40\.0 levels brighter than both neighbours/.test(text)), notes.join(' | '));
+  assert.ok(!notes.some((text) => /^frame 100 .* pops locally/.test(text)), 'whole-frame pops are not duplicated as local pop notes');
   assert.equal(JSON.stringify(run().window.__sheet.motion), JSON.stringify(motion), 'two runs agree');
 });

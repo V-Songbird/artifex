@@ -1626,8 +1626,10 @@ function soundProfile(channels, rate, squares) {
 // median change of its drawings jumps. A frame whose mean luma stands `pop`
 // levels or more (0 to 255, about 3 percent of full scale, above the 2.5
 // percent a declared finish flicker moves a frame) off both neighbours, which
-// agree with each other, pops.
-const MOTION = { width: 160, height: 72, still: 0.25, stillSeconds: 1, jump: 5, pop: 8 };
+// agree with each other, pops; a local pop on a `grid` x `grid` tile grid is
+// any tile differing by `tilePop` levels or more from both neighbours while
+// those neighbours stay within `tileNeighbor * tilePop` of each other.
+const MOTION = { width: 160, height: 72, still: 0.25, stillSeconds: 1, jump: 5, pop: 8, grid: 12, tilePop: 16, tileNeighbor: 0.35 };
 
 /**
  * What a film's motion energy shows, from `changes`: for each frame, the mean
@@ -1646,10 +1648,16 @@ const MOTION = { width: 160, height: 72, still: 0.25, stillSeconds: 1, jump: 5, 
  * in the same direction while the neighbours stay within half that of each other,
  * as { frame, seconds, rise }, rise signed and positive for a brighter frame:
  * one frame only, so a drawing held two or more frames, a ramp and a cut are no
- * pop. `means` comes back rounded as `means`; both are empty without it.
- * Serialized into the --motion strip page.
+ * pop. Given `tiles`, each frame's `rules.grid` x `rules.grid` tile mean lumas,
+ * it also lists in `tilePops` each frame f, with no cut at f or f + 1, where at
+ * least one tile differs from both neighbours by `min` (`rules.tilePop ?? rules.pop`)
+ * or more in the same direction while the neighbours stay within
+ * `(rules.tileNeighbor ?? 0.35) * min` of each other, as
+ * { frame, seconds, rise, count, col, row } for the peak tile. `means` comes
+ * back rounded as `means`; `pops`, `tilePops` and `means` are empty without
+ * their inputs. Serialized into the --motion strip page.
  */
-function motionSummary(changes, hz, cuts, rules, means = null) {
+function motionSummary(changes, hz, cuts, rules, means = null, tiles = null) {
   const n = changes.length, moved = [], gaps = new Map(), cut = new Set(cuts);
   let last = null;
   for (let f = 1; f < n; f++) {
@@ -1679,13 +1687,33 @@ function motionSummary(changes, hz, cuts, rules, means = null) {
   for (let f = 1; f < n; f++) {
     if (median > 0 && !cut.has(f) && changes[f] > rules.jump * median) jumps.push({ frame: f, seconds: r3(f / hz), change: r3(changes[f]), times: +(changes[f] / median).toFixed(1) });
   }
-  const pops = [];
-  for (let f = 1; means && f < n - 1; f++) {
+  const pops = [], tilePops = [];
+  const minTile = rules.tilePop ?? rules.pop, tolTile = rules.tileNeighbor ?? 0.35;
+  for (let f = 1; (means || tiles) && f < n - 1; f++) {
     if (cut.has(f) || cut.has(f + 1)) continue;
-    const up = means[f] - means[f - 1], down = means[f] - means[f + 1], low = Math.min(Math.abs(up), Math.abs(down));
-    if (up * down > 0 && low >= rules.pop && Math.abs(means[f + 1] - means[f - 1]) < low / 2) pops.push({ frame: f, seconds: r3(f / hz), rise: r3(up > 0 ? low : -low) });
+    if (means) {
+      const up = means[f] - means[f - 1], down = means[f] - means[f + 1], low = Math.min(Math.abs(up), Math.abs(down));
+      if (up * down > 0 && low >= rules.pop && Math.abs(means[f + 1] - means[f - 1]) < low / 2) pops.push({ frame: f, seconds: r3(f / hz), rise: r3(up > 0 ? low : -low) });
+    }
+    if (tiles && tiles[f - 1] && tiles[f] && tiles[f + 1] && tiles[f].length === tiles[f - 1].length && tiles[f].length === tiles[f + 1].length) {
+      const prev = tiles[f - 1], cur = tiles[f], next = tiles[f + 1];
+      let count = 0, peakAbs = 0, peakRise = 0, peakTile = -1;
+      for (let k = 0; k < cur.length; k++) {
+        const up = cur[k] - prev[k], down = cur[k] - next[k];
+        if (!(up * down > 0)) continue;
+        const low = Math.min(Math.abs(up), Math.abs(down));
+        if (low >= minTile && Math.abs(next[k] - prev[k]) <= tolTile * minTile) {
+          count++;
+          if (low > peakAbs) { peakAbs = low; peakRise = up > 0 ? low : -low; peakTile = k; }
+        }
+      }
+      if (count > 0) {
+        const g = rules.grid || Math.round(Math.sqrt(cur.length)) || 12;
+        tilePops.push({ frame: f, seconds: r3(f / hz), rise: r3(peakRise), count, col: peakTile % g, row: Math.floor(peakTile / g) });
+      }
+    }
   }
-  return { step, median: r3(median), peak: r3(Math.max(0, ...energy)), energy: energy.map(r3), still, jumps, pops, means: means ? Array.from(means, r3) : [] };
+  return { step, median: r3(median), peak: r3(Math.max(0, ...energy)), energy: energy.map(r3), still, jumps, pops, tilePops, means: means ? Array.from(means, r3) : [] };
 }
 
 // Serialized into a --motion strip page: draws motionSummary's `sum` on `g`
@@ -2290,13 +2318,18 @@ ${parts.join('\n')}
  * globalCompositeOperation it was painted with. A box is the points' bounds,
  * so a bezier or quadratic curve's control points count, while an arc or an
  * ellipse counts only the points its sweep passes: a coarse test of
- * where two marks can meet, not the painted shape. drawImage, fillText,
- * strokeText and putImageData are recorded with the box of their arguments
- * and not painted; clearRect is accepted and erases nothing, createImageData
- * and getImageData give transparent pixels, globalCompositeOperation, filter
- * and the shadow properties take any value and are kept through save and
- * restore, and createPattern, createConicGradient and measureText give a
- * stand-in style or width, so a raster-only piece's paint order reads too.
+ * where two marks can meet, not the painted shape. drawImage and putImageData
+ * are recorded with the box of their arguments and not painted; fillText and
+ * strokeText also carry `text` and record the transformed four corners of the
+ * text box from `font` (parsed px size, default 10), `textAlign`, `textBaseline`,
+ * 0.6 em Latin / 1.0 em CJK-fullwidth advance widths and optional `maxWidth`
+ * (skipping when `maxWidth` is <= 0 or NaN), widened by half the stroke for
+ * strokeText. clearRect is accepted and erases nothing, createImageData
+ * and getImageData give transparent pixels, globalCompositeOperation, filter,
+ * the shadow properties, font, textAlign and textBaseline take any value and
+ * are kept through save, restore and reset, and createPattern,
+ * createConicGradient and measureText give a stand-in style or width, so a
+ * raster-only piece's paint order reads too.
  * The surface has no canvas, so a sprite or a static layer paints its marks
  * here directly and they are recorded one by one, never as a drawImage.
  * Nothing is drawn; the surface only follows the transforms.
@@ -2304,10 +2337,28 @@ ${parts.join('\n')}
 function recordMarks(size, draw) {
   const g = new VectorSurface(size), marks = [];
   let box = null, starts = [];
-  // The raster state VectorSurface refuses, scoped by save and restore as a canvas scopes it.
-  let raster = { globalCompositeOperation: 'source-over', filter: 'none', shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0 };
+  // The raster and text state VectorSurface refuses, scoped by save and restore as a canvas scopes it.
+  const rasterInit = () => ({ globalCompositeOperation: 'source-over', filter: 'none', shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0, font: '10px sans-serif', textAlign: 'start', textBaseline: 'alphabetic' });
+  let raster = rasterInit();
   const stack = [];
   const blank = (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) });
+  const fontPx = (font) => { const m = /(\d+(?:\.\d+)?|\.\d+)px/i.exec(String(font ?? '')); return m ? Number(m[1]) : 10; };
+  const isWideCodePoint = (cp) => (
+    (cp >= 0x1100 && cp <= 0x115f)
+    || (cp >= 0x2e80 && cp <= 0x9fff)
+    || (cp >= 0xac00 && cp <= 0xd7a3)
+    || (cp >= 0xf900 && cp <= 0xfaff)
+    || (cp >= 0xfe10 && cp <= 0xfe6f)
+    || (cp >= 0xff00 && cp <= 0xff60)
+    || (cp >= 0xffe0 && cp <= 0xffe6)
+    || (cp >= 0x20000 && cp <= 0x3fffd)
+  );
+  const textWidth = (str, px) => {
+    let units = 0;
+    for (const ch of String(str)) units += isWideCodePoint(ch.codePointAt(0)) ? 10 : 6;
+    return (units * px) / 10;
+  };
+  const BASELINE = { top: 0, hanging: 0.1, middle: 0.5, alphabetic: 0.8, ideographic: 0.9, bottom: 1 };
   const point = (x, y) => {
     const m = g.getTransform(), px = m.a * x + m.c * y + m.e, py = m.b * x + m.d * y + m.f;
     box = box ? [Math.min(box[0], px), Math.min(box[1], py), Math.max(box[2], px), Math.max(box[3], py)] : [px, py, px, py];
@@ -2328,15 +2379,28 @@ function recordMarks(size, draw) {
     }
   };
   const scaleOf = () => { const m = g.getTransform(); return Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)); };
-  const mark = (op, style, width) => {
-    if (box) marks.push({ index: marks.length, op, style, width, box: [box[0] - width / 2, box[1] - width / 2, box[2] + width / 2, box[3] + width / 2], starts: starts.slice(), composite: raster.globalCompositeOperation });
+  const mark = (op, style, width, extra) => {
+    if (box) marks.push({ index: marks.length, op, style, width, box: [box[0] - width / 2, box[1] - width / 2, box[2] + width / 2, box[3] + width / 2], starts: starts.slice(), composite: raster.globalCompositeOperation, ...(extra || {}) });
   };
   // A rectangle or raster call keeps the path being built, as a canvas does.
-  const whole = (op, style, width, extent) => {
+  const whole = (op, style, width, extent, extra) => {
     const kept = [box, starts];
     box = null; starts = [];
-    extent(); mark(op, style, width);
+    extent(); mark(op, style, width, extra);
     [box, starts] = kept;
+  };
+  const textMark = (op, style, width, text, x, y, maxWidth) => {
+    const str = String(text), px = fontPx(raster.font);
+    let w = textWidth(str, px);
+    if (maxWidth !== undefined) {
+      const mw = Number(maxWidth);
+      if (Number.isNaN(mw) || mw <= 0) return;
+      w = Math.min(w, mw);
+    }
+    const align = raster.textAlign;
+    const x0 = align === 'center' ? x - w / 2 : (align === 'right' || align === 'end') ? x - w : x;
+    const y0 = y - (BASELINE[raster.textBaseline] ?? 0.8) * px;
+    whole(op, style, width, () => corners(x0, y0, w, px), { text: str });
   };
   const hooks = {
     beginPath() { box = null; starts = []; },
@@ -2353,17 +2417,18 @@ function recordMarks(size, draw) {
     stroke() { mark('stroke', g.strokeStyle, g.lineWidth * scaleOf()); },
     fillRect(x, y, w, h) { whole('fillRect', g.fillStyle, 0, () => corners(x, y, w, h)); },
     strokeRect(x, y, w, h) { whole('strokeRect', g.strokeStyle, g.lineWidth * scaleOf(), () => corners(x, y, w, h)); },
-    fillText(text, x, y) { whole('fillText', g.fillStyle, 0, () => point(x, y)); },
-    strokeText(text, x, y) { whole('strokeText', g.strokeStyle, g.lineWidth * scaleOf(), () => point(x, y)); },
+    fillText(text, x, y, maxWidth) { textMark('fillText', g.fillStyle, 0, text, x, y, maxWidth); },
+    strokeText(text, x, y, maxWidth) { textMark('strokeText', g.strokeStyle, g.lineWidth * scaleOf(), text, x, y, maxWidth); },
     putImageData(data, x, y) { whole('putImageData', null, 0, () => corners(x, y, data.width, data.height)); },
     clearRect() {},
     createImageData(w, h) { return typeof w === 'object' ? blank(w.width, w.height) : blank(w, h); },
     getImageData(x, y, w, h) { return blank(w, h); },
     createPattern(image, repetition) { return { pattern: true, repetition }; },
     createConicGradient() { return g.createLinearGradient(0, 0, 0, 0); },
-    measureText(text) { const px = /(\d*\.?\d+)px/.exec(String(g.font ?? '')); return { width: 0.6 * (px ? Number(px[1]) : 10) * String(text).length }; },
+    measureText(text) { return { width: textWidth(text, fontPx(raster.font)) }; },
     save() { stack.push(raster); raster = { ...raster }; g.save(); },
     restore() { if (stack.length) raster = stack.pop(); g.restore(); },
+    reset() { marks.length = 0; stack.length = 0; raster = rasterInit(); box = null; starts = []; g.reset(); },
     drawImage(image, ...a) {
       const [x, y, w, h] = a.length >= 8 ? a.slice(4, 8) : a.length >= 4 ? a : [a[0], a[1], image.width, image.height];
       whole('drawImage', null, 0, () => corners(x, y, w, h));
@@ -3936,7 +4001,7 @@ ${layout && layout.motion ? `  // --motion: every frame drawn small and compared
   // second of film to a step, then the trace under the frames.
   var motion = null;
   (function () {
-    var M = STRIP.motion, n = M.heads.length, changes = new Array(n).fill(0), means = new Array(n).fill(0), last = null, c = null, g = null, failed = null;
+    var M = STRIP.motion, n = M.heads.length, G = M.rules.grid || 12, changes = new Array(n).fill(0), means = new Array(n).fill(0), tiles = new Array(n), last = null, c = null, g = null, failed = null;
     var luma = function () {
       var d = g.getImageData(0, 0, M.w, M.h).data, out = new Float32Array(M.w * M.h);
       for (var i = 0; i < out.length; i++) {
@@ -3957,9 +4022,18 @@ ${layout && layout.motion ? `  // --motion: every frame drawn small and compared
             g.setTransform(1, 0, 0, 1, 0, 0);
             g.clearRect(0, 0, M.w, M.h);
             render.drawFrame(g, stripBuild.p, build.solved, M.heads[f], { scale: M.scale });
-            var now = luma(), mean = 0;
-            for (var j = 0; j < now.length; j++) mean += now[j];
+            var now = luma(), mean = 0, tSum = new Float64Array(G * G), tCount = new Uint32Array(G * G);
+            for (var y = 0; y < M.h; y++) {
+              var tRow = Math.min(G - 1, Math.floor((y * G) / M.h)) * G, base = y * M.w;
+              for (var x = 0; x < M.w; x++) {
+                var lv = now[base + x], ti = tRow + Math.min(G - 1, Math.floor((x * G) / M.w));
+                mean += lv; tSum[ti] += lv; tCount[ti]++;
+              }
+            }
             means[f] = mean / now.length;
+            var tMean = new Float32Array(G * G);
+            for (var tk = 0; tk < tMean.length; tk++) tMean[tk] = tCount[tk] ? tSum[tk] / tCount[tk] : NaN;
+            tiles[f] = tMean;
             if (last) { var sum = 0; for (var i = 0; i < now.length; i++) sum += Math.abs(now[i] - last[i]); changes[f] = sum / now.length; }
             last = now;
           }
@@ -3971,7 +4045,7 @@ ${layout && layout.motion ? `  // --motion: every frame drawn small and compared
       fig.style.marginTop = '18px';
       out.appendChild(fig);
       if (failed) { motion = { error: failed.message }; cap.className = 'bad'; cap.textContent = 'motion \\u2014 ' + failed.message; fig.appendChild(cap); return; }
-      motion = motionSummary(changes, M.hz, M.cuts, M.rules, means);
+      motion = motionSummary(changes, M.hz, M.cuts, M.rules, means, tiles);
       motion.error = null;
       var pic = document.createElement('canvas');
       pic.width = M.width; pic.height = M.height + 16;
@@ -3988,7 +4062,11 @@ ${layout && layout.motion ? `  // --motion: every frame drawn small and compared
       var note = function (text) { var line = document.createElement('p'); line.className = 'note flag'; line.textContent = text; fig.appendChild(line); };
       motion.still.forEach(function (s) { note('still ' + s.from.toFixed(2) + ' to ' + s.to.toFixed(2) + ' s: kept when the hold is planned, otherwise something small keeps moving through it.'); });
       motion.jumps.forEach(function (j) { note('frame ' + j.frame + ' (' + j.seconds.toFixed(2) + ' s) changes ' + j.times + ' times the median with no cut: several changes starting on one frame, or a term switched on at a threshold.'); });
+      var popFrames = new Set(motion.pops.map(function (q) { return q.frame; }));
       motion.pops.forEach(function (q) { note('frame ' + q.frame + ' (' + q.seconds.toFixed(2) + ' s) is one frame ' + Math.abs(q.rise).toFixed(1) + ' levels ' + (q.rise > 0 ? 'brighter' : 'darker') + ' than both neighbours: a term that lasts one frame.'); });
+      var localPops = (motion.tilePops || []).filter(function (q) { return !popFrames.has(q.frame); });
+      localPops.slice(0, 10).forEach(function (q) { note('frame ' + q.frame + ' (' + q.seconds.toFixed(2) + ' s) pops locally in ' + q.count + ' tile' + (q.count === 1 ? '' : 's') + ' (peak ' + Math.abs(q.rise).toFixed(1) + ' levels ' + (q.rise > 0 ? 'brighter' : 'darker') + ' at col ' + q.col + ', row ' + q.row + '): a local term that lasts one frame.'); });
+      if (localPops.length > 10) note('and ' + (localPops.length - 10) + ' more local one-frame pops.');
     } });
   })();
 ` : ''}  steps.push({ stage: ${sound ? "'soundtrack render'" : "'sheet results'"}, run: function () {
@@ -4659,6 +4737,10 @@ async function main(capture = captureSheet) {
     const pops = sheet.motion && !sheet.motion.error ? sheet.motion.pops || [] : [];
     for (const pop of pops.slice(0, 10)) say(`motion: frame ${pop.frame} (${pop.seconds} s) is one frame ${Math.abs(pop.rise)} levels ${pop.rise > 0 ? 'brighter' : 'darker'} than both neighbours`);
     if (pops.length > 10) say(`motion: and ${pops.length - 10} more one-frame pops`);
+    const popFrames = new Set(pops.map((q) => q.frame));
+    const localPops = (sheet.motion && !sheet.motion.error ? sheet.motion.tilePops || [] : []).filter((q) => !popFrames.has(q.frame));
+    for (const pop of localPops.slice(0, 10)) say(`motion: frame ${pop.frame} (${pop.seconds} s) pops locally in ${pop.count} tile${pop.count === 1 ? '' : 's'} (peak ${Math.abs(pop.rise)} levels ${pop.rise > 0 ? 'brighter' : 'darker'} at col ${pop.col}, row ${pop.row})`);
+    if (localPops.length > 10) say(`motion: and ${localPops.length - 10} more local one-frame pops`);
     for (const axis of sheet.sensitivity || []) say(sensitivityText(axis));
     if (sheet.sound && sheet.sound.level) say(`soundtrack levelled as the film's AAC: ${levelText(sheet.sound.level)}`);
     if (args.json) console.log(JSON.stringify(sheet));

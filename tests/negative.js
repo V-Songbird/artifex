@@ -9472,9 +9472,30 @@ const MUTATIONS = [
   {
     why: 'the motion page never hands the frames\' mean luma to the summary, so no pop is ever found',
     file: 'tools/contact-sheet.js',
-    from: 'motion = motionSummary(changes, M.hz, M.cuts, M.rules, means);',
+    from: 'motion = motionSummary(changes, M.hz, M.cuts, M.rules, means, tiles);',
     to: 'motion = motionSummary(changes, M.hz, M.cuts, M.rules);',
     expect: 'contact sheet: a --motion strip page lists the frames that pop and the mean luma of every frame, the same on every run',
+  },
+  {
+    why: 'the tile-grid pop scan counts a local step that holds as a pop, since it no longer asks the neighbours to agree',
+    file: 'tools/contact-sheet.js',
+    from: 'if (low >= minTile && Math.abs(next[k] - prev[k]) <= tolTile * minTile) {',
+    to: 'if (low >= minTile) {',
+    expect: 'contact sheet: --motion detects local 1-frame pops in a 12x12 tile grid that whole-frame mean luma misses',
+  },
+  {
+    why: 'the motion page never hands the frames\' tile grid to the summary, so local one-frame pops are never found',
+    file: 'tools/contact-sheet.js',
+    from: 'motion = motionSummary(changes, M.hz, M.cuts, M.rules, means, tiles);',
+    to: 'motion = motionSummary(changes, M.hz, M.cuts, M.rules, means);',
+    expect: 'contact sheet: a --motion strip page catches a local <3% area one-frame patch pop in tilePops and notes it without duplicating whole-frame pops',
+  },
+  {
+    why: 'recordMarks records text as a zero-sized point without transformed width or height',
+    file: 'tools/contact-sheet.js',
+    from: 'whole(op, style, width, () => corners(x0, y0, w, px), { text: str });',
+    to: 'whole(op, style, width, () => point(x, y), { text: str });',
+    expect: 'contact sheet: recordMarks tracks transformed fillText and strokeText bounds, font/align/baseline scoping, CJK widths, maxWidth and mark.text',
   },
   {
     why: 'a hand stroke\'s ends move off the line\'s own, so joined strokes split',
