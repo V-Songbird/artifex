@@ -651,9 +651,16 @@ const MUTATIONS = [
   {
     why: 'a frame worker shows a copy taken partly off its canvas in another place, and leaves blank strips there',
     file: 'core/layer.js',
-    from: '  const clipped = inWorker && !(at.dx >= 0 &&',
+    from: '  const clipped = !(at.dx >= 0 &&',
     to: '  const clipped = false && !(at.dx >= 0 &&',
     expect: 'a frame worker\'s canvas puts back a copy of a layer partly off it only in the same place',
+  },
+  {
+    why: 'a page canvas shows a copy taken partly off it in another place, and leaves blank strips there',
+    file: 'core/layer.js',
+    from: '  const clipped = !(at.dx >= 0 &&',
+    to: '  const clipped = inWorker && !(at.dx >= 0 &&',
+    expect: 'a page canvas puts back a copy of a layer partly off it only in the same place, leaving no blank strips',
   },
   {
     why: 'a frame worker draws a ground larger than its rounded-down canvas directly on every frame, where the page puts its copy',

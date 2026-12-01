@@ -13,8 +13,8 @@
 // it leaves what drawing the layer alone would, as long as `paint` keeps to its
 // box and the whole box was on the canvas, or the copy goes back where it was
 // taken. Paint past the box is not in the copy, and neither is a part of the box
-// off the canvas. Outside a frame worker such a copy is put in other places too,
-// where that part is left blank. Drawn directly with the frame's other marks, a
+// off the canvas, so a copy taken partly off the canvas is put back only in the
+// same place. Drawn directly with the frame's other marks, a
 // GPU may also rasterise the layer's edges differently: installed Edge does, by
 // up to 10 levels on readout, so there a frame drawn direct and the same frame
 // drawn from a copy are not the same pixels. A translucent layer is drawn
@@ -35,10 +35,10 @@ const CAP = 2 ** 25;
 
 // One cache per canvas and solve, released with either: a copy holds the pixels
 // of the canvas it was taken from, so it is never put on another. Entry per
-// layer, scale, box and canvas size, and in a frame worker for each place partly
-// off the canvas: 'seen' after its first draw outside a frame worker, 'direct'
-// when it cannot be kept, or the copy's canvas. `last` is the entry of each
-// layer's one copy in a frame worker.
+// layer, scale, box and canvas size, and for each place partly off the canvas:
+// 'seen' after its first draw outside a frame worker, 'direct' when it cannot be
+// kept, or the copy's canvas. `last` is the entry of each layer's one copy in a
+// frame worker.
 const caches = new WeakMap();
 
 /**
@@ -47,16 +47,16 @@ const caches = new WeakMap();
  *
  * On a raster surface the first draw at a device scale paints directly; the
  * second paints directly again and keeps a copy; every later draw puts the copy
- * back. A frame drawn once costs nothing extra, and `paint` runs three times for
- * a layer kept at a scale on one canvas in one solve. A layer that cannot be kept
- * is painted on every draw.
+ * back. A copy taken with the box partly off the canvas is put back only in the
+ * same place, so moving it never leaves blank strips. A frame drawn once costs
+ * nothing extra, and `paint` runs three times for a layer kept at a scale on one
+ * canvas in one solve. A layer that cannot be kept is painted on every draw.
  *
  * In a frame worker of a pooled film (core/film.js), every canvas instead
  * paints, judges and copies the layer on its first draw and puts the copy back
  * at once, so a layer whose paint keeps to its box and stays at one scale in one
  * place, within the cap, looks the same whichever frame that canvas drew first.
- * There a copy taken with the box partly off the canvas is put back only in the
- * same place, and a new copy replaces that layer's last one. So a layer drawn at
+ * There a new copy replaces that layer's last one. So a layer drawn at
  * a new scale on every frame, or at two scales in each, is copied every time, and
  * where a page draws it directly the pixels can differ: in Edge, the pooled film
  * of such a zoom held other bytes than one thread's. A copy still uses its part
@@ -77,11 +77,11 @@ function layer(g, state, key, box, paint, opt = {}) {
   // its own or one the piece makes, already shows the copy. A missing document
   // is no sign of one: an OffscreenCanvas in a one-thread film has none either,
   // on the page or in a worker of the caller's own, and keeps the page's rule. A
-  // copy holds only what was on the canvas, so in a frame worker one taken partly
-  // off it is put back only in the same place. That is also where a ground larger than a
+  // copy holds only what was on the canvas, so one taken partly off it is put
+  // back only in the same place. That is also where a ground larger than a
   // film's rounded-down canvas by a pixel lies, on every frame.
   const inWorker = globalThis.__artifexFrameWorker === true;
-  const clipped = inWorker && !(at.dx >= 0 && at.dy >= 0 && at.dx + at.w <= g.canvas.width && at.dy + at.h <= g.canvas.height);
+  const clipped = !(at.dx >= 0 && at.dy >= 0 && at.dx + at.w <= g.canvas.width && at.dy + at.h <= g.canvas.height);
   let solves = caches.get(g.canvas);
   if (!solves) caches.set(g.canvas, solves = new WeakMap());
   let cache = solves.get(state);

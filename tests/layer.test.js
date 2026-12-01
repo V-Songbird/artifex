@@ -23,7 +23,7 @@ function canvas(width, height) { return fakeCanvas({ width, height, ownerDocumen
 function frame(g, state, t, paint, opt = {}) {
   g.clearRect(0, 0, g.canvas.width, g.canvas.height);
   g.save();
-  g.setTransform(opt.scale || 1, 0, 0, opt.scale || 1, opt.dx || 0, 0);
+  g.setTransform(opt.scale || 1, 0, 0, opt.scale || 1, opt.dx || 0, opt.dy || 0);
   if (opt.rotate) g.rotate(opt.rotate);
   if (opt.before) opt.before(g, t);
   layer(g, state, 'ground', [0, 0, 10, 6], paint, opt.cap === undefined ? undefined : { cap: opt.cap });
@@ -85,11 +85,75 @@ test('outside a frame worker an OffscreenCanvas draws and copies a layer as a pa
   };
   for (const [what, draws, calls] of [
     ['in one place: direct, direct and judged, put', [[1, 0], [1, 0], [1, 0]], [1, 2, 0]],
-    ['partly off the canvas: its copy is put in another place too', [[1, 14], [1, 14], [1, 14], [1, 0], [1, -4]], [1, 2, 0, 0, 0]],
+    ['partly off the canvas: its copy is put back only in the same place', [[1, 14], [1, 14], [1, 14], [1, 0], [1, -4]], [1, 2, 0, 1, 1]],
     ['at two scales: each keeps its copy', [[1, 0], [1, 0], [2, 0], [2, 0], [1, 0], [2, 0]], [1, 2, 1, 2, 0, 0]],
   ]) {
     assert.deepEqual(paints(new OffscreenCanvas(20, 12), draws), calls, what);
     assert.deepEqual(paints(canvas(20, 12), draws), calls, 'a page canvas, ' + what);
+  }
+});
+
+test('a page canvas puts back a copy of a layer partly off it only in the same place, leaving no blank strips', () => {
+  const samePixels = (got, want, w, label) => {
+    for (let i = 0; i < want.length; i += 4) {
+      if (got[i] !== want[i] || got[i + 1] !== want[i + 1] || got[i + 2] !== want[i + 2] || got[i + 3] !== want[i + 3]) {
+        const p = i / 4;
+        assert.fail(`${label}: pixel (${p % w}, ${Math.floor(p / w)}) got [${got.slice(i, i + 4)}] want [${want.slice(i, i + 4)}]`);
+      }
+    }
+  };
+  // Off each of the four edges at 1x and 2x device scale, then moved back onto the canvas.
+  for (const scale of [1, 2]) {
+    const [w, h] = [10 * scale, 6 * scale];
+    for (const [ox, oy] of [[4 * scale, 0], [-4 * scale, 0], [0, 2 * scale], [0, -2 * scale]]) {
+      const g = canvas(w, h).getContext('2d'), state = {}, paint = counted(ground);
+      const offsets = [[ox, oy], [ox, oy], [0, 0], [0, 0], [0, 0]];
+      const calls = offsets.map(([dx, dy], i) => {
+        const before = paint.calls;
+        samePixels(frame(g, state, 1, paint, { scale, dx, dy }), drawn(1, ground, { scale, dx, dy }), w, `scale ${scale} draw ${i} at (${dx},${dy}) after (${ox},${oy})`);
+        return paint.calls - before;
+      });
+      assert.deepEqual(calls, [1, 2, 1, 2, 0], `scale ${scale} edge (${ox},${oy}) paints each place until copied`);
+    }
+  }
+  // Moving between clipped offsets never reuses another offset's copy, and returning to one reuses its own.
+  const g = canvas(10, 6).getContext('2d'), state = {}, paint = counted(ground);
+  const calls = [[4, 0], [4, 0], [2, 0], [-2, 0], [4, 0]].map(([dx, dy], i) => {
+    const before = paint.calls;
+    samePixels(frame(g, state, 1, paint, { dx, dy }), drawn(1, ground, { dx, dy }), 10, `pan draw ${i} at (${dx},${dy})`);
+    return paint.calls - before;
+  });
+  assert.deepEqual(calls, [1, 2, 1, 1, 0], 'clipped copy reused only at its own offset');
+  // A smaller layer that stays inside the canvas still reuses its unclipped copy across offsets,
+  // while one clipped by a single device pixel at 2x does not.
+  const small = (s) => { s.fillStyle = '#c83232'; s.fillRect(0, 0, 5, 3); };
+  const runSmall = (offsets) => {
+    const ctx = canvas(20, 12).getContext('2d'), st = {}, p = counted(small);
+    return offsets.map(([dx, dy], i) => {
+      const before = p.calls;
+      ctx.clearRect(0, 0, 20, 12);
+      ctx.setTransform(2, 0, 0, 2, dx, dy);
+      layer(ctx, st, 'small', [0, 0, 5, 3], p);
+      const fresh = canvas(20, 12).getContext('2d');
+      fresh.setTransform(2, 0, 0, 2, dx, dy);
+      small(fresh);
+      samePixels(ctx.getImageData(0, 0, 20, 12).data, fresh.getImageData(0, 0, 20, 12).data, 20, `small draw ${i} at (${dx},${dy})`);
+      return p.calls - before;
+    });
+  };
+  assert.deepEqual(runSmall([[0, 0], [0, 0], [10, 6]]), [1, 2, 0], 'unclipped copy moves freely inside canvas');
+  assert.deepEqual(runSmall([[11, 0], [11, 0], [0, 0]]), [1, 2, 1], '1px clipped copy is not placed at (0,0)');
+});
+
+test('a page canvas keeps a still partly off-canvas layer\'s copy, output and paint count', () => {
+  for (const [scale, dx, dy] of [[1, 2, 0], [1, -2, 0], [1, 0, 2], [1, 0, -2], [2, 4, -2]]) {
+    const g = canvas(10 * scale, 6 * scale).getContext('2d'), state = {}, paint = counted(ground);
+    const calls = [0, 1, 2, 3].map((t) => {
+      const before = paint.calls;
+      assert.deepEqual(frame(g, state, t, paint, { scale, dx, dy }), drawn(t, ground, { scale, dx, dy }), `scale ${scale} (${dx},${dy}) frame ${t}`);
+      return paint.calls - before;
+    });
+    assert.deepEqual(calls, [1, 2, 0, 0], `still clipped layer at scale ${scale} (${dx},${dy}) keeps its copy and paint count`);
   }
 });
 
