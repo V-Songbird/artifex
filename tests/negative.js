@@ -9544,7 +9544,7 @@ const MUTATIONS = [
   {
     why: 'distance births are spread evenly in time, not along the way travelled',
     file: 'core/particles.js',
-    from: 'out[i] = when(k - 1) + (when(k) - when(k - 1)) * ((want - run[k - 1]) / (run[k] - run[k - 1]));',
+    from: 'out[i] = when(k - 1) + (when(k) - when(k - 1)) * Math.min(1, (want - run[k - 1]) / (run[k] - run[k - 1]));',
     to: 'out[i] = ((i + 1) * length) / count;',
     expect: 'rate, bursts and distance emit the stated counts at the stated moments',
   },
@@ -9813,6 +9813,34 @@ const MUTATIONS = [
     from: 'if (reached(t, times[mid])) lo = mid + 1;',
     to: 'if (t >= times[mid]) lo = mid + 1;',
     expect: 'a loop shows the same particles on each frame of every cycle at every rate',
+  },
+  {
+    why: 'the travel is a plain sum, so in a long film its rounding puts distance births a frame late',
+    file: 'core/particles.js',
+    from: 'extra = run[k] - run[k - 1] - step || 0;',
+    to: 'extra = 0;',
+    expect: 'distance births stay on their frames to the end of a long film and a long loop',
+  },
+  {
+    why: 'a distance birth due where the source comes to rest waits until it moves on',
+    file: 'core/particles.js',
+    from: 'while (run[k] < want && !(want - run[k] <= hair && run[k + 1] <= run[k])) k++;',
+    to: 'while (run[k] < want) k++;',
+    expect: 'a distance birth due where its source comes to rest does not wait for it to move on',
+  },
+  {
+    why: 'a distance birth due where the source eases to rest comes while it still moves',
+    file: 'core/particles.js',
+    from: '&& run[k + 1] <= run[k])) k++;',
+    to: '&& run[k + 1] - run[k] <= hair)) k++;',
+    expect: 'a distance birth due where its source comes to rest does not wait for it to move on',
+  },
+  {
+    why: 'a distance birth due a hair past where the source eases to rest is timed past the rest\'s start',
+    file: 'core/particles.js',
+    from: 'Math.min(1, (want - run[k - 1]) / (run[k] - run[k - 1]));',
+    to: '((want - run[k - 1]) / (run[k] - run[k - 1]));',
+    expect: 'a distance birth due where its source comes to rest does not wait for it to move on',
   },
   {
     why: 'a birth reached by rounding has an age below 0',

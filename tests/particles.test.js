@@ -734,6 +734,41 @@ test('a loop shows the same particles on each frame of every cycle at every rate
   allMatch(cases, 'a steady loop');
 });
 
+test('distance births stay on their frames to the end of a long film and a long loop', () => {
+  // A slanted route: each reading's step rounds, and the rounding adds up over the film.
+  const cases = [];
+  for (const [loop, seconds] of [[false, 180], [true, 300], [false, 3600]]) {
+    const source = make({ name: 'p', loop, length: seconds, position: (t) => [90 * t, 10 * t], distance: Math.hypot(90, 10) / 24, life: 1 / 24 });
+    for (let f = loop ? 0 : 1; f < seconds * 24; f += seconds > 300 ? 11 : 1) {
+      cases.push([`frame ${f} of ${seconds} s${loop ? ' in a loop' : ''}`, showing(source, f, 24), 'p0']);
+    }
+  }
+  allMatch(cases, 'a steady route');
+});
+
+test('a distance birth due where its source comes to rest does not wait for it to move on', () => {
+  const cases = [];
+  for (const [how, go] of [['at once', (t) => t], ['eased', ease.out]]) {
+    for (const [vx, vy] of [[100, 0], [90, 10], [33.3, 71.7], [60, -45]]) {
+      for (const from of [0, 333.3, 960]) {
+        // Easing for two minutes, it is all but there many frames before it rests.
+        for (const moving of [1, 2, 3, 7, 120]) {
+          // It moves, rests for a second and goes the same way again.
+          const path = (t) => moving * (t < moving ? go(t / moving) : t < moving + 1 ? 1 : 1 + go((t - moving - 1) / moving));
+          const spec = { name: 'p', length: 2 * moving + 1, position: (t) => [from + vx * path(t), from + vy * path(t)], distance: Math.hypot(vx, vy) * moving, life: 2 / 24 };
+          for (const loop of [false, true]) {
+            const source = make({ ...spec, loop });
+            for (const [after, expected] of [[-1, ''], [0, 'p0'], [1, 'p1'], [2, ''], [24, '']]) {
+              cases.push([`${how}, [${vx}, ${vy}] from ${from} for ${moving} s${loop ? ' in a loop' : ''}, ${after} frames on`, showing(source, 24 * moving + after, 24), expected]);
+            }
+          }
+        }
+      }
+    }
+  }
+  allMatch(cases, 'a source at rest');
+});
+
 test('a ribbon is at its particle\'s end from the frame of its death, and gone on the frame it ends', () => {
   const cases = [];
   for (const hz of RATES) {

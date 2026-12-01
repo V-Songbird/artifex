@@ -25,8 +25,10 @@ const TRAVEL_HZ = 240;
 const TICKS = 2 ** 32;
 // How many seconds short of an event a moment may fall and still be at it.
 // Times are summed and rounded (1/24 + 10/24 is not 11/24), so a film frame can
-// miss its own event by a hair: about 1e-12 s in an hour-long film. This is
-// some hundred times that, and far too short to move an event between frames.
+// miss its own event by a hair: up to about 2e-12 s in the hour-long films
+// measured. This is some fifty times that, and far too short to move an event
+// between frames. Only a `distance` birth can miss by more, where the source
+// moves so little for its place that the place's own rounding shows.
 const SLACK = 1e-10;
 const MAX_BIRTHS = 1000000;
 const MAX_DEPTH = 4;
@@ -213,15 +215,22 @@ function crossings(position, gap, length, loop) {
   const when = (k) => (k === n ? length : k / TRAVEL_HZ);
   const run = new Float64Array(n + 1);
   let last = position(0);
+  // What rounding added to the sum so far, taken off the next step (Kahan's
+  // sum), or a few minutes of steps put births later than SLACK allows. 0 once
+  // the sum overflows, so the refusal below shows Infinity.
+  let extra = 0;
   for (let k = 1; k <= n; k++) {
     const next = position(when(k));
-    run[k] = run[k - 1] + Math.hypot(next[0] - last[0], next[1] - last[1]);
+    const step = Math.hypot(next[0] - last[0], next[1] - last[1]) - extra;
+    run[k] = run[k - 1] + step;
+    extra = run[k] - run[k - 1] - step || 0;
     last = next;
   }
   const total = run[n];
   if (!(total <= FAR)) throw new RangeError(`particles: position must travel a finite distance, got ${total}`);
   const count = loop ? Math.round(total / gap) : Math.floor(total / gap + 1e-9);
   const spacing = loop ? total / count : gap;
+  const hair = 1e-9 * spacing;
   return {
     count,
     times() {
@@ -230,8 +239,11 @@ function crossings(position, gap, length, loop) {
       for (let i = 0; i < count; i++) {
         // Held to the end itself, or rounding could lose a birth there.
         const want = loop && i === count - 1 ? total : Math.min(total, (i + 1) * spacing);
-        while (run[k] < want) k++;
-        out[i] = when(k - 1) + (when(k) - when(k - 1)) * ((want - run[k - 1]) / (run[k] - run[k - 1]));
+        // A source that comes to rest a hair short of this birth has reached
+        // it, or the birth would wait until it moves on. While it still moves,
+        // however slowly, it has not.
+        while (run[k] < want && !(want - run[k] <= hair && run[k + 1] <= run[k])) k++;
+        out[i] = when(k - 1) + (when(k) - when(k - 1)) * Math.min(1, (want - run[k - 1]) / (run[k] - run[k - 1]));
       }
       return out;
     },

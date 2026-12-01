@@ -1203,6 +1203,8 @@ To couple rigid `bodies` two-way with a fluid grid, pass `fluid: { cols, rows, b
 - A birth child due at its parent's death is not born.
 - In a loop, the first frame of each later cycle shows what frame 0 shows.
 
+A `distance` birth is due when the travel measured along its [straight steps](#emission) reaches it. If `position` changes speed or direction between two readings, that moment can differ from the exact one by less than 1/240 s, which can move the birth by a frame. A birth due where `position` comes to rest is due when the rest starts, not when it ends. If `position` moves less than 1/100,000 of its largest coordinate in a second, such as 0.001 units near `[1000, 0]`, its coordinates can be rounded too coarsely to time its births. A birth due on a frame can then appear late.
+
 An event between two frames takes effect on the later one. Returned ages are never below 0, and `u` in `at` is always below 1. A `life` of 1e-10 s or less never shows.
 
 `id` is a whole number, possibly negative, that addresses a particle's draws. It repeats in every cycle of a loop, and two particles can, rarely, share one. Do not use it alone as a unique key.
