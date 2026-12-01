@@ -1737,8 +1737,8 @@ const MUTATIONS = [
   {
     why: 'a swell widens the section by its depth amount',
     file: 'core/armature.js',
-    from: '      now[0] += w.by[0] * fall * fall;',
-    to: '      now[0] += w.by[1] * fall * fall;',
+    from: '      const d0 = w.by[0] * fall * fall, d1 = w.by[1] * fall * fall;',
+    to: '      const d0 = w.by[1] * fall * fall, d1 = w.by[1] * fall * fall;',
     expect: 'a swell widens its chosen height in its chosen direction and stops at its spread',
   },
   {
@@ -10072,6 +10072,13 @@ const MUTATIONS = [
     from: '(rate * frames) / hz + 1e-9))',
     to: '(rate * frames) / hz))',
     expect: 'a looping cadence fits a whole number of drawings before the seam',
+  },
+  {
+    why: 'a one-sided depth swell still widens the opposite positive half',
+    file: 'core/armature.js',
+    from: '      if (w.side[1] >= 0) now[6] += d1;',
+    to: '      if (w.side[1] >= -1) now[6] += d1;',
+    expect: 'a one-sided swell widens only its chosen half and leaves the opposite half unchanged',
   },
 
 ];

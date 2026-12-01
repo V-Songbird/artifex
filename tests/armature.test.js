@@ -753,19 +753,25 @@ function model({ sections: [a, b], round, swells = [], at = [0, 0, 0], turn = {}
     const e = 3 * t ** 2 - 2 * t ** 3;
     const blend = (p, q) => (1 - e) * p + e * q;
     const [sa, sb] = [a.shift || [0, 0], b.shift || [0, 0]];
-    let W = blend(a.half[0], b.half[0]), D = blend(a.half[1], b.half[1]);
+    const W0 = blend(a.half[0], b.half[0]), D0 = blend(a.half[1], b.half[1]);
+    let Wn = W0, Wp = W0, Dn = D0, Dp = D0;
     for (const s of swells) {
       const t2 = Math.min(1, ((y - s.y) / s.spread) ** 2);
-      W += s.by[0] * (1 - 2 * t2 + t2 * t2);
-      D += s.by[1] * (1 - 2 * t2 + t2 * t2);
+      const side = s.side || [0, 0];
+      const f = 1 - 2 * t2 + t2 * t2;
+      if (side[0] <= 0) Wn += s.by[0] * f;
+      if (side[0] >= 0) Wp += s.by[0] * f;
+      if (side[1] <= 0) Dn += s.by[1] * f;
+      if (side[1] >= 0) Dp += s.by[1] * f;
     }
-    return { W, D, p: blend(a.power || 2, b.power || 2), x: blend(sa[0], sb[0]), z: blend(sa[1], sb[1]) };
+    return { Wn, Wp, Dn, Dp, p: blend(a.power || 2, b.power || 2), x: blend(sa[0], sb[0]), z: blend(sa[1], sb[1]) };
   };
   // Below 0 inside and 0 on the surface.
   const value = ([x, y, z]) => {
     const s = mix(y);
+    const W = x < s.x ? s.Wn : s.Wp, D = z < s.z ? s.Dn : s.Dp;
     const cap = Math.max(0, (a.y - y) / round[0], (y - b.y) / round[1]);
-    return (Math.abs((x - s.x) / s.W) ** s.p + Math.abs((z - s.z) / s.D) ** s.p) ** (2 / s.p) + cap ** 2 - 1;
+    return (Math.abs((x - s.x) / W) ** s.p + Math.abs((z - s.z) / D) ** s.p) ** (2 / s.p) + cap ** 2 - 1;
   };
   const toLocal = (w) => apply(back, plus(w, at, -1));
   const toWorld = (p) => plus(apply(M, p), at);
@@ -780,7 +786,9 @@ function model({ sections: [a, b], round, swells = [], at = [0, 0, 0], turn = {}
   // The surface point at an angle and height, found by bisection out from the section's middle.
   const spot = (around, y, out = 0) => {
     const s = mix(y);
-    const ray = (r) => [s.x + s.W * r * Math.sin(around), y, s.z - s.D * r * Math.cos(around)];
+    const sx = Math.sin(around), sz = -Math.cos(around);
+    const W = sx < 0 ? s.Wn : s.Wp, D = sz < 0 ? s.Dn : s.Dp;
+    const ray = (r) => [s.x + W * r * sx, y, s.z + D * r * sz];
     let lo = 0, hi = 2;
     for (let k = 0; k < 60; k++) {
       const r = (lo + hi) / 2;
@@ -1030,6 +1038,85 @@ test('a swell widens its chosen height in its chosen direction and stops at its 
       assert.ok(near(sideways.at[0], (10 + by[0] * add) * k) && near(sideways.at[1], y), `by ${by} at ${t}: across ${sideways.at}`);
       assert.ok(near(front.depth, -(14 + by[1] * add) * k), `by ${by} at ${t}: depth ${front.depth}`);
     }
+  }
+});
+
+test('a one-sided swell widens only its chosen half and leaves the opposite half unchanged', () => {
+  const base = { sections: [{ y: -20, half: [10, 14], shift: [1, -2] }, { y: 20, half: [10, 14], shift: [1, -2] }], round: [10, 10] };
+  const by = [5, 4], y0 = 2, spread = 9;
+  for (const side of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, 1], [1, -1], [0, 0]]) {
+    for (const t of [0, 0.5, -0.5, 1, -1, 1.2]) {
+      const y = y0 + t * spread;
+      const cap = Math.max(0, (Math.abs(y) - 20) / 10);
+      if (cap >= 1) continue;
+      const add = Math.abs(t) < 1 ? (1 - t * t) ** 2 : 0, k = Math.sqrt(1 - cap * cap);
+      const { points: [negX, posX, negZ, posZ] } = trace(
+        { ...base, swells: [{ y: y0, spread, by, side }] },
+        [[-Math.PI / 2, y], [Math.PI / 2, y], [0, y], [Math.PI, y]],
+      );
+      const wantNegX = 1 - (10 + (side[0] <= 0 ? by[0] * add : 0)) * k;
+      const wantPosX = 1 + (10 + (side[0] >= 0 ? by[0] * add : 0)) * k;
+      const wantNegZ = -2 - (14 + (side[1] <= 0 ? by[1] * add : 0)) * k;
+      const wantPosZ = -2 + (14 + (side[1] >= 0 ? by[1] * add : 0)) * k;
+      assert.ok(near(negX.at[0], wantNegX, 1e-12), `side ${side} t ${t}: -x ${negX.at[0]}, want ${wantNegX}`);
+      assert.ok(near(posX.at[0], wantPosX, 1e-12), `side ${side} t ${t}: +x ${posX.at[0]}, want ${wantPosX}`);
+      assert.ok(near(negZ.depth, wantNegZ, 1e-12), `side ${side} t ${t}: -z ${negZ.depth}, want ${wantNegZ}`);
+      assert.ok(near(posZ.depth, wantPosZ, 1e-12), `side ${side} t ${t}: +z ${posZ.depth}, want ${wantPosZ}`);
+    }
+  }
+  // Omitted side matches explicit [0, 0] bit-for-bit.
+  const omitted = volumeOutline({ ...base, swells: [{ y: y0, spread, by }], turn: { yaw: 0.7, pitch: -0.2 } });
+  const both = volumeOutline({ ...base, swells: [{ y: y0, spread, by, side: [0, 0] }], turn: { yaw: 0.7, pitch: -0.2 } });
+  assert.deepStrictEqual(omitted, both);
+
+  // Normal stays continuous across the shift planes x = shift[0] and z = shift[1].
+  for (const power of [2, 2.6]) {
+    const smooth = {
+      sections: [{ y: -20, half: [12, 14], power, shift: [1, -2] }, { y: 20, half: [14, 12], power, shift: [-1, 3] }],
+      round: [8, 8],
+      swells: [{ y: -4, spread: 10, by: [4, 5], side: [-1, -1] }, { y: 6, spread: 10, by: [3, 4], side: [1, 1] }],
+    };
+    const normalAt = (around, y) => {
+      const { points: [a, b] } = trace(smooth, [[around, y, 0], [around, y, 1]]);
+      return [b.at[0] - a.at[0], b.at[1] - a.at[1], b.depth - a.depth];
+    };
+    for (const seam of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+      for (const y of [-4, 6]) {
+        const a = normalAt(seam - 1e-5, y), b = normalAt(seam + 1e-5, y);
+        assert.ok(near(Math.hypot(...a), 1, 1e-9) && dist(a, b) < 1e-3, `power ${power} around ${seam} y ${y}: normal jump ${dist(a, b)}`);
+      }
+    }
+  }
+
+  // Dense sight-line oracle agreement for outline, trace and recess on one-sided swells.
+  const oneSided = {
+    sections: [{ y: -25, half: [18, 22], power: 2.4, shift: [0, 3] }, { y: 25, half: [16, 18], power: 2, shift: [0, -2] }],
+    round: [14, 10],
+    swells: [{ y: -6, spread: 12, by: [5, 7], side: [0, -1] }, { y: 8, spread: 12, by: [6, 5], side: [-1, 1] }],
+  };
+  const faults = [];
+  let traceWrong = 0, traceFirst = null;
+  for (const [k, turn] of [TURNS[0], TURNS[1], TURNS[2], TURNS[3], TURNS[5], TURNS[9]].entries()) {
+    const view = k === 3 ? { focal: 150, perspective: 'joint', centre: [2, 1, 0] } : {};
+    const volume = { ...oneSided, at: [3, -2, 4], turn };
+    faults.push(...outlineFaults(volume, view, `oneSided turn ${k}`).faults);
+    const m = model(volume), cam = camera(view, volume.at);
+    for (const out of [0, 4]) {
+      for (const [around, y] of [[0, -6], [Math.PI, -6], [-Math.PI / 2, 8], [Math.PI / 2, 8], [0.9, 2]]) {
+        const want = stateOf(m, cam, around, y, out);
+        if (want.close <= 1e-5) continue;
+        const got = trace(volume, [[around, y, out]], view).points[0].state;
+        if (got !== want.state) { traceWrong++; traceFirst ??= `turn ${k} [${around},${y},${out}]: ${got}, want ${want.state}`; }
+      }
+    }
+  }
+  assert.strictEqual(faults.length, 0, `${faults.length} outline faults, first: ${faults[0]}`);
+  assert.strictEqual(traceWrong, 0, `${traceWrong} trace mismatches, first: ${traceFirst}`);
+  const spec = { centre: [8, -4, -14], radius: 7, lip: 0.6, rim: ALMOND };
+  for (const turn of [{}, { yaw: 45 * DEG, pitch: -0.25 }]) {
+    const r = recessFaults({ ...oneSided, turn }, spec, {}, `oneSided recess ${JSON.stringify(turn)}`);
+    assert.strictEqual(r.wrong, 0, `${r.wrong} recess points differ, first ${r.first}`);
+    assert.ok(Math.abs(r.area - r.oracleArea) < 0.02 * r.full, `area ${r.area}, oracle ${r.oracleArea}`);
   }
 });
 
@@ -1608,7 +1695,7 @@ test('volume functions refuse bad input by name', async (t) => {
     ['round 0', out({ round: [4, 0] }), R, /^volumeOutline: round must hold heights above 0, got \[4, 0\]$/],
     ['round lost to rounding', out({ round: [4, 1e-12] }), R, /^volumeOutline: round must hold heights above 3e-11, 1e-12 of the farthest section y, got \[4, 1e-12\]$/],
     ['swells form', out({ swells: {} }), T, /^volumeOutline: swells must be a list, got/],
-    ['swell form', out({ swells: [5] }), T, /^volumeOutline: swell 0 must be \{ y, spread, by \}, got 5$/],
+    ['swell form', out({ swells: [5] }), T, /^volumeOutline: swell 0 must be \{ y, spread, by, side \}, got 5$/],
     ['swell y form', swell({ y: undefined }), T, /^volumeOutline: swell 1 y must be a finite number, got undefined$/],
     ['swell y outside', swell({ y: 31 }), R, /^volumeOutline: swell 1 y must be within the sections, -30 to 30, got 31$/],
     ['swell spread form', swell({ spread: Infinity }), T, /^volumeOutline: swell 1 spread must be a finite number, got Infinity$/],
@@ -1616,6 +1703,10 @@ test('volume functions refuse bad input by name', async (t) => {
     ['swell by form', swell({ by: 3 }), T, /^volumeOutline: swell 1 by must be \[across, depth\], 2 finite numbers, got 3$/],
     ['swell by below 0', swell({ by: [-1, 2] }), R, /^volumeOutline: swell 1 by must hold numbers not below 0, at least one above 0, got \[-1, 2\]$/],
     ['swell by 0', swell({ by: [0, 0] }), R, /^volumeOutline: swell 1 by must hold numbers not below 0, at least one above 0/],
+    ['swell side form', swell({ side: 1 }), T, /^volumeOutline: swell 1 side must be \[across, depth\], 2 finite numbers, got 1$/],
+    ['swell side length', swell({ side: [-1] }), T, /^volumeOutline: swell 1 side must be \[across, depth\], 2 finite numbers, got \[-1\]$/],
+    ['swell side value', swell({ side: [0, 2] }), R, /^volumeOutline: swell 1 side must hold -1, 0 or 1, got \[0, 2\]$/],
+    ['swell side fraction', swell({ side: [-0.5, 0] }), R, /^volumeOutline: swell 1 side must hold -1, 0 or 1, got \[-0\.5, 0\]$/],
     ['at', out({ at: [1, 2] }), T, /^volumeOutline: at must be a finite \[x, y, z\], got \[1, 2\]$/],
     ['turn form', out({ turn: null }), T, /^volumeOutline: turn must be \{ yaw, pitch, roll \}, got null$/],
     ['turn angle', out({ turn: { pitch: NaN } }), T, /^volumeOutline: turn pitch must be a finite angle in radians, got NaN$/],

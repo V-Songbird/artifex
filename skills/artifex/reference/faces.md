@@ -232,10 +232,10 @@ it. The finished contour and marks are still the piece's own.
   the front view, and its amount in depth moves the profile. A cheek swell
   under a brow swell leaves the socket between them, so the far outline of a
   three-quarter face runs out over the brow, in at the eye and out again over
-  the cheek. A swell grows on both sides of its section, so a brow swell in
-  depth also swells the back of the head, which shows in profile; hair can
-  cover it, or a section at that height with a small shift forward evens it
-  out.
+  the cheek. By default a swell grows on both sides of its section, so a brow
+  or cheekbone swell in depth also swells the back of the head in profile; pass
+  `side: [0, -1]` to widen only the front (`-z`) half and leave the back of the
+  skull untouched.
 - **What stands off the face goes past the outline.** `trace` follows a curve
   given by its angle around the head, its height, and how far it stands `out`
   from the skin. Near the front the bridge of the nose is `'front'`, drawn
@@ -249,12 +249,15 @@ it. The finished contour and marks are still the piece's own.
 - **The cheek and the turn of the face cut the far side.** A lip curve, a brow
   or a lid crease run through `trace` ends at the point where the head hides
   it, so a mouth in three-quarter keeps its near corner and loses the far one
-  instead of shrinking as a whole. Give a mouth a seam, an upper edge and a
-  lower edge, all meeting in the corners, each standing out most at its
-  middle. In profile those middles make the two small steps of the lips. Fill
-  each lip between two of its cut curves, the two halves of the mouth one at a
-  time: in profile the far half lies behind the near one and folds the fill
-  onto itself.
+  instead of shrinking as a whole. If you draw only the seam between the lips
+  with no lip fill, trace it on the skin (`out` 0) so it stays on or inside the
+  face outline in every view instead of hanging past the profile. When you
+  paint the lips as masses, give the mouth a seam, an upper edge and a lower
+  edge, all meeting in the corners, each standing out most at its middle; in
+  profile those middles make the two small steps of the lips, and the lip fills
+  join the outside part of the seam to the face. Fill each lip between two of
+  its cut curves, the two halves of the mouth one at a time: in profile the far
+  half lies behind the near one and folds the fill onto itself.
 - **Traced curves hide nothing.** A curve says where a nose is, not that the
   nose covers the eye behind it. Paint the nose as its own mass after the far
   eye and the cheek: the ridge, the underside, and back up the wing on the
@@ -307,11 +310,18 @@ it. The finished contour and marks are still the piece's own.
 - **The iris turns with the ball.** `frame` gives the ball's centre and
   forward direction. The iris is a circle around the gaze: pass `project` a
   short segment along the gaze from the middle of that circle, and the
-  section at its start is the ellipse to fill, clipped to `rings`. The pupil
-  is a smaller one on the same axis. Build one for each eye, from that eye's
-  own `frame`: one tied to the near eye leaves the far one blank, and jumps
-  across as the head turns through the front. To look aside, turn both axes
-  and leave the lids where they are.
+  section at its start is the ellipse to fill, clipped to `rings`. Draw that
+  ellipse only while the disc's axis points toward the eye: below `0` in `z` in
+  the default view, or toward the eye along the sight line from the disc in
+  other views. Once it points away, do not draw the ellipse, because `minor`
+  widens again on the far side of the ball and clipping to `rings` does not
+  remove it. Near edge-on, a flat disc is an approximation: it leaves white
+  between the disc and the ball's edge, and it disappears while part of a
+  coloured cap on the ball's surface would still show. The pupil is a smaller
+  ellipse on the same axis. Build one for each eye, from that eye's own
+  `frame`: one tied to the near eye leaves the far one blank, and jumps across
+  as the head turns through the front. To look aside, turn both axes and leave
+  the lids where they are.
 - **Yaw picks the far side.** A positive yaw turns the face towards the
   picture's right, so the right cheek is the far outline; a negative one
   mirrors it. The far eye starts to narrow first, but on the head below the far
@@ -344,7 +354,7 @@ const head = {
     { y: 1.74, half: [0.03, 0.03], shift: [0, -0.6] },
   ],
   round: [1, 0.004],
-  swells: [{ y: -0.4, spread: 0.35, by: [0.02, 0.08] }, { y: 0.5, spread: 0.45, by: [0.06, 0.06] }],
+  swells: [{ y: -0.4, spread: 0.35, by: [0.02, 0.08], side: [0, -1] }, { y: 0.5, spread: 0.45, by: [0.06, 0.06], side: [0, -1] }],
   turn: { yaw: 1, pitch: 0.1, roll: 0.05 },
 };
 const face = volumeOutline(head);
@@ -352,8 +362,8 @@ const near = head.turn.yaw < 0 ? 1 : -1;         // the side turned towards the 
 // The ridge of the nose stands off the skin and starts and ends on it; its wing lies on the near cheek.
 const nose = trace(head, [[0, -0.05, 0], [0, 0.3, 0.17], [0, 0.6, 0.45], [0, 0.78, 0]]);
 const wing = trace(head, [[near * 0.35, 0.78], [near * 0.4, 0.4], [near * 0.35, -0.05]]).points.map((p) => p.at);
-// The seam of the lips stands off it too, most at its middle.
-const seam = trace(head, [-0.6, -0.3, 0, 0.3, 0.6].map((a) => [a, 1.15, 0.035 * (1 - (a / 0.6) ** 2)]));
+// With no lip fill to join an outside run to the face, trace the lip seam on the skin (out 0).
+const seam = trace(head, [-0.6, -0.3, 0, 0.3, 0.6].map((a) => [a, 1.15]));
 // One lid rim, mirrored for the other side. A point's azimuth is positive towards the picture's right.
 const LIDS = [[-0.9, -0.1], [-0.5, 0.25], [0, 0.4], [0.5, 0.3], [0.9, 0], [0.4, -0.25], [-0.3, -0.3]];
 const eyes = [-near, near].map((side) => {   // the far eye, then the near one
@@ -372,6 +382,8 @@ const size = (rings) => rings.flat().reduce((m, [x]) => [Math.min(m[0], x), Math
 if (!nose.runs.some((run) => run.state === 'outside')) throw new Error('the nose does not break the outline');
 if (!wing.every((p) => pointInPoly(p, face))) throw new Error('the nose fill does not reach into the face');
 if (seam.points[near < 0 ? 4 : 0].state !== 'hidden') throw new Error('the far corner of the mouth shows');
+if (seam.runs.some((run) => run.state === 'outside')) throw new Error('the lip seam stands past the outline');
+if ([-0.4, 0.5].some((y) => Math.abs(trace(head, [[Math.PI, y]]).points[0].depth - trace({ ...head, swells: [] }, [[Math.PI, y]]).points[0].depth) > 1e-9)) throw new Error('a front swell moved the back of the skull');
 if (!(size(eyes[0].rings) < 0.8 * size(eyes[1].rings))) throw new Error('the far eye is not narrower');
 if (!eyes[0].rings.flat().every((p) => pointInPoly(p, face))) throw new Error('the far eye stands past the outline: set its ball deeper');
 // Seen from anywhere, an iris centre stays within 0.32 * cos(0.5), or 0.281, of its ball's centre.

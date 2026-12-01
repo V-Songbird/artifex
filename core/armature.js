@@ -873,8 +873,8 @@ function checkVolume(name, volume) {
   if (!Array.isArray(swellList)) throw new TypeError(`${name}: swells must be a list, got ${shown(swellList)}`);
   const swells = swellList.map((s, i) => {
     const where = `swell ${i}`;
-    if (!isRecord(s)) throw new TypeError(`${name}: ${where} must be { y, spread, by }, got ${shown(s)}`);
-    const { y, spread, by } = s;
+    if (!isRecord(s)) throw new TypeError(`${name}: ${where} must be { y, spread, by, side }, got ${shown(s)}`);
+    const { y, spread, by, side = [0, 0] } = s;
     if (!Number.isFinite(y)) throw new TypeError(`${name}: ${where} y must be a finite number, got ${shown(y)}`);
     if (y < sections[0].y || y > last.y) throw new RangeError(`${name}: ${where} y must be within the sections, ${sections[0].y} to ${last.y}, got ${y}`);
     if (!Number.isFinite(spread)) throw new TypeError(`${name}: ${where} spread must be a finite number, got ${shown(spread)}`);
@@ -883,7 +883,11 @@ function checkVolume(name, volume) {
     if (!by.every((v) => v >= 0) || !by.some((v) => v > 0)) {
       throw new RangeError(`${name}: ${where} by must hold numbers not below 0, at least one above 0, got ${shown(by)}`);
     }
-    return { y, spread, by };
+    finiteNumbers(name, `${where} side`, side, 2, '[across, depth]');
+    if (!side.every((v) => v === -1 || v === 0 || v === 1)) {
+      throw new RangeError(`${name}: ${where} side must hold -1, 0 or 1, got ${shown(side)}`);
+    }
+    return { y, spread, by, side };
   });
   finite3(name, 'at', at);
   if (!isRecord(turn)) throw new TypeError(`${name}: turn must be { yaw, pitch, roll }, got ${shown(turn)}`);
@@ -914,8 +918,8 @@ function surface({ sections, round, swells }) {
     const w0 = 2 * h1 + h0, w1 = h1 + 2 * h0;
     return (w0 + w1) / (w0 / d0 + w1 / d1);
   }));
-  // Halves, power and shifts at height y, written into one scratch array.
-  const now = [0, 0, 0, 0, 0];
+  // Halves (-x, -z), power, shifts and halves (+x, +z) at height y, written into one scratch array.
+  const now = [0, 0, 0, 0, 0, 0, 0];
   const shapeAt = (y) => {
     let i = 0;
     while (i < n - 2 && y > ys[i + 1]) i++;
@@ -924,12 +928,17 @@ function surface({ sections, round, swells }) {
     const p = rows[i], q = rows[i + 1], mp = slopes[i], mq = slopes[i + 1];
     const a = h * t * u * u, b = h * t * t * u;
     for (let k = 0; k < 5; k++) now[k] = p[k] + (q[k] - p[k]) * s + a * mp[k] - b * mq[k];
+    now[5] = now[0];
+    now[6] = now[1];
     for (let k = 0; k < swells.length; k++) {
       const w = swells[k], r = (y - w.y) / w.spread;
       if (Math.abs(r) >= 1) continue;
       const fall = 1 - r * r;
-      now[0] += w.by[0] * fall * fall;
-      now[1] += w.by[1] * fall * fall;
+      const d0 = w.by[0] * fall * fall, d1 = w.by[1] * fall * fall;
+      if (w.side[0] <= 0) now[0] += d0;
+      if (w.side[0] >= 0) now[5] += d0;
+      if (w.side[1] <= 0) now[1] += d1;
+      if (w.side[1] >= 0) now[6] += d1;
     }
   };
   const powerNorm = (a, b, p) => {
@@ -942,7 +951,8 @@ function surface({ sections, round, swells }) {
   // 1 on the section's own curve at height y, before an end rounds it.
   const level = (x, y, z) => {
     shapeAt(y);
-    return powerNorm(Math.abs(x - now[3]) / now[0], Math.abs(z - now[4]) / now[1], now[2]);
+    const dx = x - now[3], dz = z - now[4];
+    return powerNorm(Math.abs(dx) / (dx < 0 ? now[0] : now[5]), Math.abs(dz) / (dz < 0 ? now[1] : now[6]), now[2]);
   };
   const field = (x, y, z) => {
     const m = level(x, y, z), d = capAt(y);
@@ -951,8 +961,10 @@ function surface({ sections, round, swells }) {
   const step = (high - low) * 1e-6;
   const normal = (x, y, z) => {
     shapeAt(y);
-    const [a, b, p, sx, sz] = now;
-    const X = (x - sx) / a, Z = (z - sz) / b;
+    const [a0, b0, p, sx, sz, a1, b1] = now;
+    const dx = x - sx, dz = z - sz;
+    const a = dx < 0 ? a0 : a1, b = dz < 0 ? b0 : b1;
+    const X = dx / a, Z = dz / b;
     const m = powerNorm(Math.abs(X), Math.abs(Z), p);
     const d = capAt(y), whole = Math.hypot(m, d);
     const part = (v, half) => (m === 0 ? 0 : Math.sign(v) * (Math.abs(v) / m) ** (p - 1) * m / (whole * half));
@@ -964,10 +976,11 @@ function surface({ sections, round, swells }) {
   };
   const point = ([around, y, out = 0]) => {
     shapeAt(y);
-    const [a, b, p, sx, sz] = now;
+    const [a0, b0, p, sx, sz, a1, b1] = now;
     const d = capAt(y);
     const left = 1 - d * d;
     const s = Math.sin(around), c = -Math.cos(around);
+    const a = s < 0 ? a0 : a1, b = c < 0 ? b0 : b1;
     const k = left > 1e-14 ? Math.sqrt(left) / powerNorm(Math.abs(s), Math.abs(c), p) : 0;
     const q = [sx + a * k * s, y, sz + b * k * c];
     return out === 0 ? q : comb(q, 1, normal(...q), out);
@@ -1261,8 +1274,10 @@ function outerRing(loops) {
  * default 2) about its shift (default [0, 0]). Halves, powers and shifts follow
  * one monotone cubic from section to section. `round` is the height of each
  * rounded end, the smaller half of its end section by default. A swell
- * `{ y, spread, by: [across, depth] }` adds by * (1 - t^2)^2 to the halves,
- * t = (its distance from y) / spread, and nothing from `spread` on.
+ * `{ y, spread, by: [across, depth], side: [across, depth] }` adds
+ * by * (1 - t^2)^2 to the halves, t = (its distance from y) / spread, and
+ * nothing from `spread` on; each `side` entry is -1 (negative half), 0 (both,
+ * default) or 1 (positive half) about the section's shift.
  *
  * At rest the stack runs down +y and its front faces -z. `turn` (radians)
  * turns it about its own origin by `pitch` (positive turns the front up), then
@@ -1454,10 +1469,11 @@ function checkRim(rim) {
  * lines in those angles. `volume` and `view` are those of `volumeOutline`.
  *
  * Every direction from `centre` through the opening is cut out of the volume as
- * a cone, so a sunk ball is clear from the front; past the shell, the cone's
- * walls and the rest of the volume still hide it at an angle. A point of the
- * opening shows when its sight line meets the ball and nothing solid is between
- * that point and the eye.
+ * a cone; that opens the way out from `centre`, though past the shell the
+ * cone's walls and the rest of the volume can still hide part of a sunk ball,
+ * even from the front when the rim is notched or uneven around `forward`, and
+ * at an angle. A point of the opening shows when its sight line meets the ball
+ * and nothing solid is between that point and the eye.
  *
  * Returns `{ rings, rim, frame }`. `rings` holds each visible area with a
  * positive shoelace sum, any hole in one with a negative sum, none repeating its
