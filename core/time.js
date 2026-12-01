@@ -999,16 +999,17 @@ function cueToUnits(cue, index) {
   if (!hasPhonemes && !hasFormants && !hasText) {
     throw new TypeError(`${who} must provide phonemes, formants or text`);
   }
-  const units = [];
+  const onsetUnits = [];
   if (cue.onset !== undefined) {
     if (typeof cue.onset !== 'string' || !cue.onset.trim()) {
       throw new TypeError(`${who}: onset must be a non-empty phoneme string, got ${String(cue.onset)}`);
     }
     for (const tok of cue.onset.trim().split(/[\s,]+/)) {
       const parsed = parsePhonemeToken(who, tok);
-      if (parsed) units.push(parsed);
+      if (parsed) onsetUnits.push(parsed);
     }
   }
+  const units = [];
   if (hasPhonemes) {
     const rawList = typeof cue.phonemes === 'string'
       ? cue.phonemes.trim().split(/[\s,]+/).filter(Boolean)
@@ -1032,20 +1033,27 @@ function cueToUnits(cue, index) {
     if (typeof cue.text !== 'string') throw new TypeError(`${who}: text must be a string, got ${String(cue.text)}`);
     for (const u of textToUnits(who, cue.text)) units.push(u);
   }
-  return units;
+  return { onsetUnits, units };
 }
 
 // Allocate `totalFrames` across a contiguous run of non-pause units, honoring:
 // - >= `hold` frames per emitted viseme segment
-// - protected `MBP` bilabial closures before vowels (dropping non-bilabial consonants first when tight)
+// - vowels outranking consonants (including MBP) in tight cues, while MBP outranks non-bilabial consonants
 // - 60/40 nucleus/off-glide splits on diphthongs when allocated >= `2 * hold` frames.
 function allocateClause(rawUnits, startFrame, totalFrames, hold, hz, level) {
-  // Collapse consecutive identical non-diphthong visemes within the same clause.
+  // Collapse consecutive identical non-diphthong visemes within the same clause,
+  // preserving vowel (e.g. W + UW -> OO vowel) and bilabial status.
   const collapsed = [];
   for (const u of rawUnits) {
     const prev = collapsed[collapsed.length - 1];
     if (prev && prev.kind !== 'diphthong' && u.kind !== 'diphthong' && prev.viseme === u.viseme) {
-      if (u.kind === 'bilabial') prev.kind = 'bilabial';
+      if (u.kind === 'vowel' && prev.kind !== 'vowel') {
+        prev.kind = 'vowel';
+        prev.phoneme = u.phoneme;
+        prev.weight = Math.max(prev.weight, u.weight);
+      } else if (u.kind === 'bilabial' && prev.kind === 'consonant') {
+        prev.kind = 'bilabial';
+      }
       continue;
     }
     collapsed.push({ ...u });
@@ -1055,12 +1063,12 @@ function allocateClause(rawUnits, startFrame, totalFrames, hold, hz, level) {
   const maxSlots = Math.max(1, Math.floor(totalFrames / hold));
   const kept = collapsed.slice();
 
-  // If tight, drop non-bilabial consonants first (TDN before SZ/L/FV) to protect MBP and vowels.
+  // If tight, drop weak non-bilabial consonants first, keeping vowels above bilabials so voiced syllables open.
   const dropPriority = (u) => {
     if (u.kind === 'consonant') return u.viseme === 'TDN' ? 1 : u.viseme === 'SZ' ? 2 : 3;
+    if (u.kind === 'bilabial') return 4;
     if (u.kind === 'vowel' || u.kind === 'diphthong') return 5;
-    if (u.kind === 'bilabial') return 6;
-    return 4;
+    return 3;
   };
   while (kept.length > maxSlots) {
     let worst = -1;
@@ -1193,14 +1201,14 @@ function speechTrack(cues, opts = {}) {
     if (!Number.isFinite(level) || level < 0 || level > 1) {
       throw new RangeError(`speechTrack: cue ${i} level must be a finite number in [0, 1], got ${level}`);
     }
-    const units = cueToUnits(c, i);
-    parsedCues.push({ at: c.at, length: c.length, level, units });
+    const { onsetUnits, units } = cueToUnits(c, i);
+    parsedCues.push({ at: c.at, length: c.length, level, onsetUnits, units });
   }
 
   const events = [];
   for (let ci = 0; ci < parsedCues.length; ci++) {
     const c = parsedCues[ci];
-    if (c.units.length === 0) continue;
+    if (c.units.length === 0 && c.onsetUnits.length === 0) continue;
     const rawStart = Math.round(c.at * hz);
     const prevEnd = events.length > 0 ? events[events.length - 1].endFrame : -Infinity;
     const cueStart = Math.max(rawStart, prevEnd);
@@ -1209,6 +1217,22 @@ function speechTrack(cues, opts = {}) {
     if (cueEnd > nextStart) cueEnd = nextStart;
     const totalFrames = cueEnd - cueStart;
     if (totalFrames < hold) continue;
+
+    // Place pre-vowel `onset` immediately before `cueStart` so the vocal cue opens on its exact start frame.
+    let fallbackOnset = [];
+    if (c.onsetUnits.length > 0) {
+      const onsetNeed = hold;
+      const targetStart = cueStart - onsetNeed;
+      const prevEv = events.length > 0 ? events[events.length - 1] : null;
+      if (targetStart >= 0 && (!prevEv || prevEv.endFrame <= targetStart)) {
+        for (const ev of allocateClause(c.onsetUnits, targetStart, onsetNeed, hold, hz, c.level)) events.push(ev);
+      } else if (targetStart >= 0 && prevEv && prevEv.endFrame > targetStart && targetStart - prevEv.startFrame >= hold) {
+        prevEv.endFrame = targetStart;
+        for (const ev of allocateClause(c.onsetUnits, targetStart, onsetNeed, hold, hz, c.level)) events.push(ev);
+      } else {
+        fallbackOnset = c.onsetUnits;
+      }
+    }
 
     // Split cue units on explicit pause markers (from clause punctuation or REST tokens).
     const clauses = [];
@@ -1222,13 +1246,18 @@ function speechTrack(cues, opts = {}) {
       }
     }
     if (cur.length > 0) clauses.push(cur);
+    if (fallbackOnset.length > 0) {
+      if (clauses.length === 0) clauses.push(fallbackOnset);
+      else clauses[0] = [...fallbackOnset, ...clauses[0]];
+    }
     if (clauses.length === 0) continue;
 
-    if (clauses.length === 1) {
-      for (const ev of allocateClause(clauses[0], cueStart, totalFrames, hold, hz, c.level)) events.push(ev);
+    if (clauses.length === 1 || clauses.length * hold > totalFrames) {
+      const flat = clauses.length === 1 ? clauses[0] : clauses.flat();
+      for (const ev of allocateClause(flat, cueStart, totalFrames, hold, hz, c.level)) events.push(ev);
     } else {
-      const minClauseFrames = clauses.map((cl) => Math.max(hold, Math.min(cl.length * hold, hold)));
-      const minSpeech = minClauseFrames.reduce((a, b) => a + b, 0);
+      const minClauseFrames = clauses.map(() => hold);
+      const minSpeech = clauses.length * hold;
       const pauseFrames = pauses.map((sec) => Math.max(1, Math.round(sec * hz)));
       let pauseSum = pauseFrames.reduce((a, b) => a + b, 0);
       if (minSpeech + pauseSum > totalFrames) {
@@ -1277,15 +1306,16 @@ function speechTrack(cues, opts = {}) {
     };
   };
 
-  // Find the nearest upcoming vowel event within `anticipation` seconds (strictly <= 0.2 s),
+  // Find the nearest upcoming vowel event within `antWindow` seconds (strictly <= 0.2 s),
   // stopping if a full-rest gap (>= 0.35 s) or another vowel comes first.
+  const antWindow = anticipation;
   const upcomingVowel = (fromIndex, frame) => {
-    if (anticipation <= 0) return null;
+    if (antWindow <= 0) return null;
     for (let k = fromIndex; k < events.length; k++) {
       const ev = events[k];
       const dt = (ev.startFrame - frame) / hz;
       if (dt <= 0) continue;
-      if (dt > anticipation + 1e-9) return null;
+      if (dt > antWindow + 1e-9) return null;
       if (k > fromIndex && (ev.startFrame - events[k - 1].endFrame) / hz >= PAUSE_MED_MAX) return null;
       if (ev.isVowel) return { ev, dt };
     }
@@ -1295,7 +1325,7 @@ function speechTrack(cues, opts = {}) {
   const applyAnticipation = (state, fromIndex, frame, blockOpen, allowPreOpen) => {
     const nextV = upcomingVowel(fromIndex, frame);
     if (!nextV) return;
-    const u = clamp01(1 - nextV.dt / anticipation);
+    const u = clamp01(1 - nextV.dt / antWindow);
     if (u <= 0) return;
     const easeU = smoothstep(0, 1, u);
     const vw = scaledWeights(nextV.ev.viseme, nextV.ev.level);

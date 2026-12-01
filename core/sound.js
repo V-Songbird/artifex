@@ -2229,13 +2229,11 @@ function foley(ctx, R, cues, opts = {}) {
   return Object.freeze({ node: out, duck: Object.freeze(duckList) });
 }
 
-const VOWEL_LOG_CENTROIDS = Object.entries(VOWELS).map(([vowel, bands]) => [
-  vowel,
-  Math.log(bands[0][0]),
-  Math.log(bands[1][0]),
-]);
+// Default sample rate used to validate formant frequency ceiling (0.45 * sr = 21600 Hz)
+// when `formantVisemes` runs without an AudioContext.
+const DEFAULT_FORMANT_SR = 48000;
 
-function classifyFormantVowel(who, key, value) {
+function checkFormantCueValue(who, key, value) {
   if (typeof value === 'string') {
     const low = value.toLowerCase();
     if (Object.hasOwn(VOWELS, low)) return low;
@@ -2244,32 +2242,24 @@ function classifyFormantVowel(who, key, value) {
   if (!Array.isArray(value) || value.length === 0) {
     throw new RangeError(`${who}: ${key} must be one of a, e, i, o, u or a list of [hertz, bandwidth, level] triples`);
   }
-  for (let i = 0; i < value.length; i++) {
-    const f = value[i];
+  const ceiling = 0.45 * DEFAULT_FORMANT_SR;
+  return value.map((f, i) => {
     if (!Array.isArray(f)) throw new RangeError(`${who}: ${key} ${i} must be a [hertz, bandwidth, level] triple`);
-    need(who, `${key} ${i} frequency`, f[0], (x) => x >= 50 && x <= 24000, 'hertz from 50 to 24000');
+    need(who, `${key} ${i} frequency`, f[0], (x) => x >= 50 && x < ceiling, `hertz from 50 to under ${ceiling}`);
     need(who, `${key} ${i} bandwidth`, f[1], (x) => x >= 10 && x <= 4000, 'hertz from 10 to 4000');
     need(who, `${key} ${i} level`, f[2] === undefined ? 1 : f[2], (x) => x >= 0, 'a linear level, 0 or more');
-  }
-  const lf1 = Math.log(value[0][0]);
-  const hasF2 = value.length >= 2;
-  const lf2 = hasF2 ? Math.log(value[1][0]) : 0;
-  let best = 'a';
-  let bestDist = Infinity;
-  for (const [vowel, c1, c2] of VOWEL_LOG_CENTROIDS) {
-    const d = hasF2 ? Math.hypot(lf1 - c1, lf2 - c2) : Math.abs(lf1 - c1);
-    if (d < bestDist) { bestDist = d; best = vowel; }
-  }
-  return best;
+    return [f[0], f[1], f[2] === undefined ? 1 : f[2]];
+  });
 }
 
 /**
  * Frame-locked viseme track coupled to `formant()` vocal cues: takes an array of
  * flat cues `{ at, formants, to, attack, hold, decay, length, onset, text, phonemes, level }`
- * or `{ at, spec, onset, length }` objects (matching `scoreCurves` style), maps vowel
- * presets (`'a'..'u'`) and custom `[F1, bw, level]` formant triples via nearest
- * `(log F1, log F2)` centroid against `VOWELS`, preserves `to` as a 60/40 glide and
- * `onset` for pre-vowel closure, and delegates to `speechTrack(mapped, opts)`.
+ * or `{ at, spec, onset, length }` objects (matching `scoreCurves` style), validates
+ * vowel presets (`'a'..'u'`) and custom `[F1, bw, level]` formant triples against
+ * `formant()`'s frequency/bandwidth rules, preserves `to` as a 60/40 glide and
+ * `onset` as a pre-vowel closure, and delegates classification and timing to
+ * `speechTrack(mapped, opts)`.
  */
 function formantVisemes(cues, opts = {}) {
   const who = 'formantVisemes';
@@ -2318,9 +2308,9 @@ function formantVisemes(cues, opts = {}) {
       entry.text = text;
     } else {
       const rawFormants = spec.formants !== undefined ? spec.formants : (c.formants !== undefined ? c.formants : 'a');
-      entry.formants = classifyFormantVowel(label, 'formants', rawFormants);
+      entry.formants = checkFormantCueValue(label, 'formants', rawFormants);
       const rawTo = spec.to !== undefined ? spec.to : c.to;
-      if (rawTo !== undefined) entry.to = classifyFormantVowel(label, 'to', rawTo);
+      if (rawTo !== undefined) entry.to = checkFormantCueValue(label, 'to', rawTo);
     }
     mapped.push(entry);
   }

@@ -667,15 +667,17 @@ says where its face sits, how much face it gets and how that face lives.
   the lip. Several streaks read as stripes.
 - **Shape speech from articulated visemes, not one bounce per syllable.** Opening a mouth once per syllable flattens consonants and misses lip rounding, closures, and pauses. Build a frame-locked viseme curve with `speechTrack(cues, { hz, hold })` from `artifex/core/time.js` (from `phonemes`, `formants`, or plain `text` through its ~60-rule orthographic fallback), or pass the soundtrack's `formant()` cue table to `formantVisemes(cues, { hz, hold })` from `artifex/core/sound.js` so mouth shapes stay locked to the rendered voice without copying timings. Map the returned weights (`open`, `wide`, `round`, `closure`, `bite`, `tongue`, `relax`, each in `[0, 1]`) onto your own mouth geometry:
   - **Round `O`/`U` vowels (`round`) and tuck the lower lip on `F`/`V` (`bite`).** Narrow the mouth width as `round` rises while keeping jaw opening (`open`) on `OH` and smaller on `OO`; pull the lower lip up under the upper edge as `bite` rises.
-  - **Close the lips before `M`/`B`/`P` vowels.** Bilabial stops (`M`, `B`, `P`, or `onset: 'M' | 'B' | 'P'`) hold `open: 0` and `closure: 1` for at least `hold` frames (2 by default) immediately before the vowel opens, while still allowing `round` to pre-shape for an upcoming `O`/`U`.
+  - **Close the lips before `M`/`B`/`P` vowels.** Bilabial stops (`M`, `B`, `P`, or `onset: 'M' | 'B' | 'P'`) hold `open: 0` and `closure: 1` for at least `hold` frames (2 by default) immediately before the vowel opens, while still allowing `round` to pre-shape for an upcoming `O`/`U`. An explicit `onset` sits immediately before `at` when room permits so the lips burst open on the exact frame the rendered vowel starts.
   - **Split diphthongs 60/40 and anticipate vowels by at most 200 ms.** Diphthongs (`AY`, `AW`, `OY`, `EY`, `OW`, and `formants -> to` glides) spend about 60% of their span on the nucleus and 40% on the off-glide; `round`, `wide` and unblocked `open` ramp up inside the anticipation window (default 120 ms, capped at 200 ms) before vowel onset and stay 0 earlier than 200 ms.
-  - **Relax pauses in three tiers and hold every viseme for at least 2 frames.** Gaps under 120 ms hold and coarticulate (`relax: 0`) without dropping to rest; gaps from 120 to 350 ms relax partway (`relax` near 0.5) so the mouth closes gently without snapping shut; gaps of 350 ms or more return to neutral rest (`viseme: 'REST'`, `relax: 1`). Every emitted viseme holds for at least `hold` frames (2 by default) so fast speech drops weak consonants rather than chattering on single frames. The body carries the line too, as [each sound sits where it lands](films.md#takes-and-accents) says.
+  - **Relax pauses in three tiers and hold every viseme for at least 2 frames.** Gaps under 120 ms hold and coarticulate (`relax: 0`) without dropping to rest; gaps from 120 to 350 ms relax partway (`0 < relax < 1`, rising with gap length) so the mouth closes gently without snapping shut; gaps of 350 ms or more return to neutral rest (`viseme: 'REST'`, `relax: 1`). Every emitted viseme holds for at least `hold` frames (2 by default) so fast speech drops weak consonants rather than chattering on single frames. The body carries the line too, as [each sound sits where it lands](films.md#takes-and-accents) says.
 
 ```js
-// In draw, reading a frame-locked track built once in state from the vocal cues:
+// In a build stage, build the frame-locked track once from the vocal cues:
 const { formantVisemes } = require('artifex/core/sound.js');
-const speech = formantVisemes(state.vocalCues, { hz: clock.hz, hold: 2 });
-const m = speech(clock.seconds);
+state.speech = formantVisemes(state.vocalCues, { hz: 24, hold: 2 });
+
+// In draw, sample the prebuilt track on every frame:
+const m = state.speech(clock.seconds);
 const halfW = 0.28 * (1 + 0.35 * m.wide - 0.45 * m.round);
 const openH = 0.24 * m.open * (1 - m.closure);
 g.beginPath();

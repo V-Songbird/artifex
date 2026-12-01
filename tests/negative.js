@@ -10190,6 +10190,34 @@ const MUTATIONS = [
     to: '      length = attack;',
     expect: 'formantVisemes syncs attack+hold timing, to glides and onset closures with formant() cues',
   },
+  {
+    why: 'speechTrack anticipates vowels earlier than the <= 200 ms anticipation window',
+    file: 'core/time.js',
+    from: '  const antWindow = anticipation;',
+    to: '  const antWindow = anticipation * 3;',
+    expect: 'speechTrack vowel anticipation ramps round and wide within <= 200 ms and stays 0 earlier',
+  },
+  {
+    why: 'speechTrack lets multi-clause cues overrun their frame budget when clauses * hold exceeds totalFrames',
+    file: 'core/time.js',
+    from: '    if (clauses.length === 1 || clauses.length * hold > totalFrames) {',
+    to: '    if (clauses.length === 1) {',
+    expect: 'speechTrack keeps multi-clause cues inside their frame budget without pushing later cues',
+  },
+  {
+    why: 'speechTrack loses vowel status when collapsing W/Y with a matching vowel',
+    file: 'core/time.js',
+    from: "      if (u.kind === 'vowel' && prev.kind !== 'vowel') {",
+    to: '      if (false) {',
+    expect: 'speechTrack preserves vowel status when W or Y precedes a matching vowel',
+  },
+  {
+    why: 'speechTrack drops vowels before bilabials in tight cues, keeping the mouth shut on voiced syllables',
+    file: 'core/time.js',
+    from: "    if (u.kind === 'bilabial') return 4;\n    if (u.kind === 'vowel' || u.kind === 'diphthong') return 5;",
+    to: "    if (u.kind === 'bilabial') return 6;\n    if (u.kind === 'vowel' || u.kind === 'diphthong') return 5;",
+    expect: 'speechTrack keeps vowels open in tight cues rather than shutting on MBP',
+  },
 
 ];
 

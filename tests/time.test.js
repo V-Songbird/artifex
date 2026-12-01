@@ -1112,16 +1112,90 @@ test('speechTrack pre-vowel M/B/P bilabial closure holds open=0 and closure=1 fo
     assert.equal(m.closure, 1);
   }
 
-  // Pre-vowel B before O/U keeps open=0, closure=1 while allowing lip pre-rounding.
+  // Pre-vowel B onset before O/U sits immediately before cue start (frame 12) with open=0, closure=1 and O/U pre-rounding.
   const boo = speechTrack([{ at: 0.5, length: 10 / hz, formants: 'u', onset: 'B' }], { hz, hold: 2, anticipation: 0.15 });
   assert.equal(boo.events[0].viseme, 'MBP');
+  assert.equal(boo.events[0].startFrame, 10);
+  assert.equal(boo.events[0].endFrame, 12);
   assert.equal(boo.events[1].viseme, 'OO');
-  assert.ok(boo.events[0].endFrame - boo.events[0].startFrame >= 2);
-  const mbpLast = boo((boo.events[0].endFrame - 1) / hz);
+  assert.equal(boo.events[1].startFrame, 12);
+  assert.equal(boo.events[1].endFrame, 22);
+  const mbpLast = boo(11 / hz);
   assert.equal(mbpLast.viseme, 'MBP');
   assert.equal(mbpLast.open, 0, 'MBP keeps lips closed during pre-rounding');
   assert.equal(mbpLast.closure, 1);
   assert.ok(mbpLast.round > 0, `lips pre-round for upcoming OO during MBP closure, got ${mbpLast.round}`);
+
+  // Back-to-back cue with onset trims spare frames from the preceding vowel so the new vowel still opens on cue start.
+  const backToBack = speechTrack([
+    { at: 0, length: 0.5, formants: 'a' },
+    { at: 0.5, length: 0.5, formants: 'o', onset: 'P' },
+  ], { hz, hold: 2 });
+  assert.deepEqual(
+    backToBack.events.map((e) => [e.viseme, e.startFrame, e.endFrame]),
+    [['AA', 0, 10], ['MBP', 10, 12], ['OH', 12, 24]],
+  );
+
+  // At frame 0 (no room before 0), onset falls back cleanly inside the cue while keeping both >= hold.
+  const atZero = speechTrack([{ at: 0, length: 0.5, formants: 'a', onset: 'M' }], { hz, hold: 2 });
+  assert.equal(atZero.events[0].viseme, 'MBP');
+  assert.equal(atZero.events[0].startFrame, 0);
+  assert.equal(atZero.events[0].endFrame, 2);
+  assert.equal(atZero.events[1].viseme, 'AA');
+  assert.equal(atZero.events[1].startFrame, 2);
+  assert.equal(atZero.events[1].endFrame, 12);
+});
+
+test('speechTrack keeps multi-clause cues inside their frame budget without pushing later cues', () => {
+  const hz = 24;
+  // Tight 5-clause cue (2 frames total) must stay inside [0, 2) so cue 1 lands on [5, 12).
+  const tight = speechTrack([
+    { at: 0, length: 0.1, text: 'a, b, c, d, e' },
+    { at: 0.2, length: 0.3, phonemes: 'AA' },
+  ], { hz, hold: 2 });
+  const cue0Events = tight.events.filter((e) => e.startFrame < 5);
+  assert.ok(cue0Events.length > 0 && cue0Events.every((e) => e.startFrame >= 0 && e.endFrame <= 2),
+    `cue 0 events must stay in [0, 2): ${JSON.stringify(cue0Events)}`);
+  const cue1 = tight.events.find((e) => e.startFrame >= 5);
+  assert.ok(cue1 && cue1.viseme === 'AA' && cue1.startFrame === 5 && cue1.endFrame === 12,
+    `cue 1 must land on [5, 12), got ${JSON.stringify(cue1)}`);
+
+  // Spacious multi-clause cue stays strictly inside [0, 24).
+  const spacious = speechTrack([{ at: 0, length: 1.0, text: 'a, b, c' }], { hz, hold: 2 });
+  assert.ok(spacious.events.length >= 3);
+  assert.equal(spacious.events[0].startFrame, 0);
+  assert.ok(spacious.events.at(-1).endFrame <= 24);
+});
+
+test('speechTrack preserves vowel status when W or Y precedes a matching vowel', () => {
+  const hz = 24;
+  const wuw = speechTrack([{ at: 0.5, length: 1.0, phonemes: 'W UW' }], { hz, hold: 2, anticipation: 0.15 });
+  assert.deepEqual(wuw.events.map((e) => [e.viseme, e.startFrame, e.endFrame]), [['OO', 12, 36]]);
+  assert.ok(wuw(10 / hz).round > 0 && wuw(11 / hz).round > wuw(10 / hz).round,
+    'W + UW keeps vowel status so round anticipates 1 and 2 frames before onset');
+
+  const wooYeast = speechTrack([{ at: 0.5, length: 0.8, text: 'woo yeast' }], { hz, hold: 2, anticipation: 0.15 });
+  assert.ok(wooYeast(11 / hz).round > 0, 'woo anticipates rounding as a vowel');
+  const ooEv = wooYeast.events.find((e) => e.viseme === 'OO');
+  const iyEv = wooYeast.events.find((e) => e.viseme === 'IY');
+  assert.ok(ooEv && iyEv && (ooEv.endFrame - ooEv.startFrame) >= 4 && (iyEv.endFrame - iyEv.startFrame) >= 4,
+    'merged W+OO and Y+IY are not capped as short consonants');
+});
+
+test('speechTrack keeps vowels open in tight cues rather than shutting on MBP', () => {
+  const hz = 24;
+  const tightOne = speechTrack([{ at: 0, length: 2 / hz, phonemes: 'B AA' }], { hz, hold: 2 });
+  assert.deepEqual(tightOne.events.map((e) => [e.viseme, e.startFrame, e.endFrame]), [['AA', 0, 2]]);
+
+  const rapid = speechTrack(
+    [0, 0.05, 0.1, 0.15, 0.2, 0.25].map((at) => ({ at, length: 0.05, phonemes: 'B AA' })),
+    { hz, hold: 2 },
+  );
+  assert.ok(rapid.events.length > 0);
+  for (const ev of rapid.events) {
+    assert.equal(ev.viseme, 'AA', 'tight voiced syllables keep AA open instead of shutting on MBP');
+    assert.ok(ev.endFrame - ev.startFrame >= 2);
+  }
 });
 
 test('speechTrack 60/40 diphthong split allocates ~60% to nucleus and ~40% to off-glide on whole frames', () => {

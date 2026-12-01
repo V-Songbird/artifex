@@ -3732,24 +3732,31 @@ test('formantVisemes syncs attack+hold timing, to glides and onset closures with
     { at: 1.5, onset: 'M', spec: { pitch: 190, formants: 'o', attack: 0.04, hold: 0.36, decay: 0.2 } },
   ];
   const track = formantVisemes(cues, { hz, hold: 2 });
-  // Cue 0: 0.5 s active duration = 12 frames [12..24): 2 frames MBP, then 10 frames AA->IY split 60/40 (6 + 4).
+  // Cue 0: onset P sits at [10, 12) immediately before frame 12; vocal glide fills [12, 24) (12 frames -> 7 AA + 5 IY).
   assert.equal(track.events[0].viseme, 'MBP');
-  assert.equal(track.events[0].startFrame, 12);
-  assert.equal(track.events[0].endFrame, 14);
+  assert.equal(track.events[0].startFrame, 10);
+  assert.equal(track.events[0].endFrame, 12);
   assert.equal(track.events[1].viseme, 'AA');
-  assert.equal(track.events[1].endFrame - track.events[1].startFrame, 6);
+  assert.equal(track.events[1].startFrame, 12);
+  assert.equal(track.events[1].endFrame - track.events[1].startFrame, 7);
   assert.equal(track.events[2].viseme, 'IY');
-  assert.equal(track.events[2].endFrame - track.events[2].startFrame, 4);
+  assert.equal(track.events[2].endFrame - track.events[2].startFrame, 5);
   assert.equal(track.events[2].endFrame, 24);
 
-  // Cue 1: { at, spec } with attack + hold = 0.40 s = 10 frames [36..46): 2 frames MBP + 8 frames OH.
+  // Cue 1: { at, spec } with attack + hold = 0.40 s = 10 frames [36..46); onset M sits immediately before at [34, 36).
   assert.equal(track.events[3].viseme, 'MBP');
-  assert.equal(track.events[3].startFrame, 36);
+  assert.equal(track.events[3].startFrame, 34);
+  assert.equal(track.events[3].endFrame, 36);
   assert.equal(track.events[4].viseme, 'OH');
+  assert.equal(track.events[4].startFrame, 36);
   assert.equal(track.events[4].endFrame, 46);
-  assert.equal(track(36 / hz).open, 0);
-  assert.equal(track(36 / hz).closure, 1);
-  assert.ok(track(37 / hz).round > 0, 'lips pre-round for OH during M closure');
+  assert.equal(track(34 / hz).open, 0);
+  assert.equal(track(34 / hz).closure, 1);
+  assert.ok(track(35 / hz).round > 0, 'lips pre-round for OH during M closure');
+
+  // Custom formants + onset M at 0.6 s (frame 14): MBP[12,14) then OO[14,26) so mouth opens on frame 14 with audio.
+  const moo = formantVisemes([{ at: 0.6, formants: [[300, 60, 1], [870, 80, 0.3]], onset: 'M' }], { hz, hold: 2 });
+  assert.deepEqual(moo.events.map((e) => [e.viseme, e.startFrame, e.endFrame]), [['MBP', 12, 14], ['OO', 14, 26]]);
 
   // Rendering audio with the exact same cue objects leaves formant() output identical to a plain spec.
   const renderOne = (spec) => {
@@ -3775,6 +3782,7 @@ test('formantVisemes accepts empty cues and refuses malformed cues or unknown fo
   assert.throws(() => formantVisemes([{ at: 0, formants: 'z' }]), /formantVisemes: cue 0: formants must be one of a, e, i, o, u/);
   assert.throws(() => formantVisemes([{ at: 0, formants: [] }]), /formantVisemes: cue 0: formants must be one of/);
   assert.throws(() => formantVisemes([{ at: 0, formants: [[10, 80, 1]] }]), /formantVisemes: cue 0: formants 0 frequency/);
+  assert.throws(() => formantVisemes([{ at: 0, formants: [[22000, 80, 1]] }]), /formantVisemes: cue 0: formants 0 frequency/);
   assert.throws(() => formantVisemes([{ at: 0, spec: { formants: 'a', to: 'x' } }]), /formantVisemes: cue 0: to must be one of/);
   assert.throws(() => formantVisemes([{ at: 0, formants: 'a', onset: '' }]), /formantVisemes: cue 0: onset must be/);
   assert.throws(() => formantVisemes([{ at: 0, formants: 'a', length: 0 }]), /formantVisemes: cue 0: length must be/);
