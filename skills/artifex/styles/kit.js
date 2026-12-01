@@ -80,8 +80,11 @@ const HAND_RULES = {
 //   the ends on a stroke across the wrist, none on one straight towards it.
 // - Both shrink in proportion on a stroke smaller than `steady` units, corner
 //   to corner of its box, or of `size` when it is part of a larger form.
-// Pressure is 1 - rock, and rocks up to 1 and back once along the parts pulled
-// towards the wrist, less the more they cross it; a push stays light.
+// Pressure is 1 - rock at both ends. A straight pull directly towards the
+// wrist rises to about 1 near the middle and falls back once. Elsewhere that
+// one rise and fall, over the whole stroke, is scaled by how directly the line
+// runs towards the wrist at each point: a curve can swell several times, a
+// pull only near an end stays light, and a push stays at 1 - rock.
 function handStroke(pts, R, name, opts = {}) {
   if (typeof R !== 'function') throw new TypeError(`kit handStroke: R takes an addressed source from rng(seed), got ${String(R)}`);
   if (typeof name !== 'string') throw new TypeError(`kit handStroke: name takes a string, got ${String(name)}`);

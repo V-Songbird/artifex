@@ -101,10 +101,16 @@ its own, ends included, `handStroke` does this:
   turns this off. `size` is the size to use instead: give every stroke of a
   form, or of one patch of hatching, the same one.
 - **Pressure rocks along a pull.** A stroke starts and ends at `1 - rock`
-  (`rock` is 0.35), and pressure rises towards 1 and falls back once where
-  the stroke runs towards the wrist; a push stays at `1 - rock`.
+  (`rock` is 0.35). On a straight pull directly towards the wrist, pressure
+  rises to about 1 near the middle and falls back once. On any other stroke
+  that one rise and fall, over the whole stroke, is scaled at each point by
+  how directly the line runs towards the wrist there. So a straight pull at
+  an angle swells less, a curve can swell several times, a pull only near an
+  end stays light, and a push stays at `1 - rock`.
 
-`step` (4) is the most length between points. The same seed, name, line and
+`step` (4) is the most length between points along the line before the hand
+moves them. The returned points can be further apart: a little at the
+defaults, more as `drift` or `arc` grows. The same seed, name, line and
 options give the same stroke in any order of calls, and `points` is whole, so
 `grow` can cut it. A bad value or an unknown option is refused by name. At
 the default `shared`, equal parallel strokes rarely cross when they are more
