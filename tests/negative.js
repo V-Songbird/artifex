@@ -2682,6 +2682,27 @@ const MUTATIONS = [
     expect: 'the film note warns of flashes only past three a second',
   },
   {
+    why: 'opt.over includes seconds at exactly three flashes a second, which WCAG allows',
+    file: 'core/flash.js',
+    from: 'if (overByKey && flashes > WCAG.flashes) {',
+    to: 'if (overByKey && flashes >= WCAG.flashes) {',
+    expect: 'opt.over lists every second over three flashes per kind with box coordinates, and opt.startFrame shifts subrange times',
+  },
+  {
+    why: 'opt.startFrame is ignored when dating over-limit seconds in a subrange',
+    file: 'core/flash.js',
+    from: 'const start = Math.min(recent[at][0], recent[at + 1][0]) + startFrame;',
+    to: 'const start = Math.min(recent[at][0], recent[at + 1][0]);',
+    expect: 'opt.over lists every second over three flashes per kind with box coordinates, and opt.startFrame shifts subrange times',
+  },
+  {
+    why: 'opt.mark stops recording qualifying pixel transitions',
+    file: 'core/flash.js',
+    from: 'if (pixelCount && !legMarked[p]) { legMarked[p] = 1; pixelCount[p]++; }',
+    to: 'if (pixelCount && !legMarked[p]) { legMarked[p] = 1; }',
+    expect: 'opt.mark counts qualifying general and red transitions per pixel without inflating static areas or monotonic stairs',
+  },
+  {
     why: 'a film missing frames passes its file check',
     file: 'core/film.js',
     from: '  if (v.samples !== expected.frames) {',

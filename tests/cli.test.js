@@ -34,7 +34,7 @@ const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const refusal = (cause, rest = '') => ({ message: new RegExp('^' + escape(cause) + rest + '\\nusage: [^\\n]+$') });
 
 test('every tool prints its usage and exits 0 for --help and -h', async () => {
-  const tools = ['tools/build-page.js', 'tools/contact-sheet.js', 'tools/film-cli.js', 'tools/still-cli.js', 'tools/replay.js', 'tools/styles.js',
+  const tools = ['tools/build-page.js', 'tools/contact-sheet.js', 'tools/film-cli.js', 'tools/flash-cli.js', 'tools/still-cli.js', 'tools/replay.js', 'tools/styles.js',
     'tools/check-browser.js', 'tools/gallery.js', 'tests/negative.js',
     'tools/bench.js', 'tools/bench-sim.js', 'tools/render-examples.js', 'tools/lint-unread.js', 'tools/stitch.js', 'tools/measure-reference.js', 'tools/image.js'];
   const runs = await Promise.all(tools.flatMap((file) => ['--help', '-h'].map((flag) => run(file, flag).then((r) => ({ file, flag, ...r })))));
@@ -360,10 +360,14 @@ test('seeds and film: an unknown piece named like a trusted style pack points to
 
 test('film and still: --style draws nothing and is refused with the style\'s guide and marks, then the usage line', async (t) => {
   const folder = packHome(t, 'tile');
-  const film = require('../tools/film-cli.js'), still = require('../tools/still-cli.js');
+  const film = require('../tools/film-cli.js'), still = require('../tools/still-cli.js'), flashes = require('../tools/flash-cli.js');
   const cause = (style, guide, module) => '--style draws nothing, since a style is a guide and the functions that draw its marks, not a picture. For ' + style + ', read ' + guide
     + ' and draw your own piece with the functions in ' + module + '; nothing was written';
-  for (const [tool, target] of [['film', (args) => film.filmTarget(film.parseArgs(args))], ['still', (args) => still.stillTarget(still.parseArgs(args))]]) {
+  for (const [tool, target] of [
+    ['film', (args) => film.filmTarget(film.parseArgs(args))],
+    ['still', (args) => still.stillTarget(still.parseArgs(args))],
+    ['flashes', (args) => flashes.flashTarget(flashes.parseArgs(args))],
+  ]) {
     await t.test(tool, () => {
       assert.throws(() => target(['--style', 'tile']), refusal(tool + ': ' + cause('the style pack tile', path.join(folder, 'guide.md'), path.join(folder, 'marks.cjs'))));
       assert.throws(() => target(['--style', 'Tile']), refusal(tool + ': ' + cause('the style pack tile', path.join(folder, 'guide.md'), path.join(folder, 'marks.cjs'))));
@@ -1189,6 +1193,7 @@ test('tools that reach tools/styles.js: run as the entry, none warns of a circul
       ['build-page', style, /no style named "nosuch"/],
       ['contact-sheet', style, /no style named "nosuch"/],
       ['film-cli', style, /no style named "nosuch"/],
+      ['flash-cli', style, /no style named "nosuch"/],
       ['still-cli', style, /no style named "nosuch"/],
       ['styles', ['--bogus'], /unknown option --bogus/],
     ];

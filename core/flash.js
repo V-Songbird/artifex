@@ -51,9 +51,17 @@ const RED = [4 * 0.4124 / (0.4124 + 15 * 0.2126 + 3 * 0.0193), 9 * 0.2126 / (0.4
  * Counts the flashes in `width` x `height` RGBA frames at `hz` frames a
  * second: `add(rgba)` takes each frame in order, translucent pixels over
  * black, and `result(box)` gives { general, red, worst } (see result).
+ * Optional `opt`: `{ over, mark, startFrame }`. With `over`, `result` adds
+ * `over`, every integer second exceeding WCAG.flashes per kind with its peak
+ * field box. With `mark`, `result` adds `pixels: { w, h, general, red }`,
+ * per-pixel qualifying transition counts. `startFrame` shifts reported frame
+ * times when counting a subrange starting past frame 0.
  */
-function flashCounter(width, height, hz) {
+function flashCounter(width, height, hz, opt = {}) {
   const n = width * height;
+  const startFrame = Number.isInteger(opt.startFrame) && opt.startFrame > 0 ? opt.startFrame : 0;
+  const overByKey = opt.over ? new Map() : null;
+  const pixelCounts = opt.mark ? [new Uint32Array(n), new Uint32Array(n)] : null;
   const long = Math.max(width, height);
   const cols = Math.ceil((width * CELLS) / long), rows = Math.ceil((height * CELLS) / long);
   const cells = cols * rows;
@@ -88,6 +96,8 @@ function flashCounter(width, height, hz) {
   // grain, neither extends a transition nor turns it.
   function follower(kind, step) {
     const slack = step / 4;
+    const pixelCount = pixelCounts ? pixelCounts[kind] : null;
+    const legMarked = pixelCounts ? new Uint8Array(n) : null;
     const value = new Float32Array(n), dir = new Int8Array(n);
     const pivot = new Float32Array(n), ext = new Float32Array(n), level = new Float32Array(n);
     // The frames a leg's marks start after: `from`, the last frame not past the
@@ -104,6 +114,7 @@ function flashCounter(width, height, hz) {
       if (kind === 0) {
         if (Math.abs(ext[p] - pivot[p]) < WCAG.luminance || Math.min(ext[p], pivot[p]) >= WCAG.darker) return;
       } else if (!(pr[p] || er[p]) || (eu[p] - pu[p]) * (eu[p] - pu[p]) + (ev[p] - pv[p]) * (ev[p] - pv[p]) <= WCAG.chroma * WCAG.chroma) return;
+      if (pixelCount && !legMarked[p]) { legMarked[p] = 1; pixelCount[p]++; }
       const at = offset + (dir[p] > 0 ? 0 : cells) + cellOf[p];
       for (let g = Math.max(from[p], marked[p], f - ring) + 1; g <= f; g++) marks[(g % ring) * 4 * cells + at]++;
       marked[p] = f;
@@ -132,6 +143,7 @@ function flashCounter(width, height, hz) {
       // The pixel's first frame followed.
       start(p, x, f, u, v, red) {
         value[p] = x; dir[p] = 0; from[p] = near[p] = marked[p] = f;
+        if (legMarked) legMarked[p] = 0;
         toPivot(p, x, u, v, red); toExt(p, x, u, v, red);
       },
       follow(p, x, f, u, v, red) {
@@ -148,6 +160,7 @@ function flashCounter(width, height, hz) {
             dir[p] = -1; from[p] = near[p]; level[p] = pivot[p] - slack;
           }
           near[p] = f;
+          if (legMarked) legMarked[p] = 0;
           reached(p, f);
         } else if (d * (x - ext[p]) >= slack) {
           toExt(p, x, u, v, red);
@@ -157,6 +170,7 @@ function flashCounter(width, height, hz) {
           // Turned back by the threshold: the extreme is confirmed, and a new leg starts from it.
           toPivot(p, ext[p], eu[p], ev[p], er[p]); toExt(p, x, u, v, red);
           dir[p] = -d; from[p] = near[p]; near[p] = f; level[p] = pivot[p] - d * slack;
+          if (legMarked) legMarked[p] = 0;
           reached(p, f);
         } else keep(p, x, f);
       },
@@ -191,6 +205,16 @@ function flashCounter(width, height, hz) {
           while (recent[at + 1].length && recent[at + 1][0] <= f - hz) recent[at + 1].shift();
           const flashes = Math.min(recent[at].length, recent[at + 1].length);
           if (flashes && (!worst || flashes > worst.flashes)) worst = { kind, start: Math.min(recent[at][0], recent[at + 1][0]), flashes, x0, y0 };
+          if (overByKey && flashes > WCAG.flashes) {
+            const start = Math.min(recent[at][0], recent[at + 1][0]) + startFrame;
+            const second = Math.floor(start / hz);
+            const key = second * 2 + kind;
+            const prev = overByKey.get(key);
+            if (!prev || flashes > prev.flashes
+              || (flashes === prev.flashes && (start < prev.start || (start === prev.start && (y0 < prev.y0 || (y0 === prev.y0 && x0 < prev.x0)))))) {
+              overByKey.set(key, { second, kind, start, flashes, x0, y0 });
+            }
+          }
         }
         marks.fill(0, base, base + cells);
       }
@@ -263,17 +287,27 @@ function flashCounter(width, height, hz) {
     const most = (kind) => Math.max(0, ...Array.from({ length: fields }, (_, w) => Math.min(total[(w * 2 + kind) * 2], total[(w * 2 + kind) * 2 + 1])));
     const k = box.w / width, j = box.h / height;
     const cell = long / CELLS;
-    return {
+    const fieldBox = (e, shift = 0) => ({
+      kind: e.kind ? 'red' : 'general',
+      start: Math.round(((e.start + shift) / hz) * 1000) / 1000,
+      flashes: e.flashes,
+      x: Math.round(e.x0 * cell * k), y: Math.round(e.y0 * cell * j),
+      w: Math.round(Math.min(width - e.x0 * cell, fw * cell) * k), h: Math.round(Math.min(height - e.y0 * cell, fh * cell) * j),
+    });
+    const out = {
       general: most(0),
       red: most(1),
-      worst: worst && {
-        kind: worst.kind ? 'red' : 'general',
-        start: Math.round((worst.start / hz) * 1000) / 1000,
-        flashes: worst.flashes,
-        x: Math.round(worst.x0 * cell * k), y: Math.round(worst.y0 * cell * j),
-        w: Math.round(Math.min(width - worst.x0 * cell, fw * cell) * k), h: Math.round(Math.min(height - worst.y0 * cell, fh * cell) * j),
-      },
+      worst: worst && fieldBox(worst, startFrame),
     };
+    if (overByKey) {
+      out.over = [...overByKey.values()]
+        .sort((a, b) => a.second - b.second || a.kind - b.kind)
+        .map((e) => ({ second: e.second, ...fieldBox(e) }));
+    }
+    if (pixelCounts) {
+      out.pixels = { w: width, h: height, general: pixelCounts[0], red: pixelCounts[1] };
+    }
+    return out;
   }
 
   return { add, result };
@@ -282,8 +316,8 @@ function flashCounter(width, height, hz) {
 // Run in a worker: copies each stack of `h`-pixel frames it is sent onto a
 // canvas kept in memory, reads it back and counts it, and answers a `box` with
 // the result.
-function countInWorker(w, h, hz, tiles) {
-  const counter = flashCounter(w, h, hz);
+function countInWorker(w, h, hz, tiles, opt = {}) {
+  const counter = flashCounter(w, h, hz, opt);
   const kg = new OffscreenCanvas(w, h * tiles).getContext('2d', { willReadFrequently: true });
   onmessage = ({ data }) => {
     if ('box' in data) { postMessage(counter.result(data.box)); return; }
@@ -296,14 +330,14 @@ function countInWorker(w, h, hz, tiles) {
 }
 
 /** The source of a worker that counts `w` x `h` frames at `hz`, `tiles` to a stack. */
-function workerSource(w, h, hz, tiles) {
+function workerSource(w, h, hz, tiles, opt = {}) {
   return [
     `const WCAG = ${JSON.stringify(WCAG)}, CELLS = ${CELLS}, FIELD = ${JSON.stringify(FIELD)};`,
     `const LINEAR = Float64Array.from(${JSON.stringify(Array.from(LINEAR))});`,
     `const SHARE = ${JSON.stringify(SHARE.map((s) => Array.from(s)))}.map((s) => Float64Array.from(s));`,
     `const WHITE = ${JSON.stringify(WHITE)}, RED = ${JSON.stringify(RED)};`,
     String(flashCounter),
-    `(${countInWorker})(${w}, ${h}, ${hz}, ${tiles});`,
+    `(${countInWorker})(${w}, ${h}, ${hz}, ${tiles}, ${JSON.stringify(opt)});`,
   ].join('\n');
 }
 
@@ -321,9 +355,15 @@ function workerSource(w, h, hz, tiles) {
  * worker that fails part-way has lost its count, so the frames are counted
  * again here: `redraw(read)` draws every frame again, in order, handing each
  * to `read`; without it the failure is thrown. `close()` stops the worker of
- * an export that ends early.
+ * an export that ends early. Optional `opt` forwards `{ over, mark, startFrame }`
+ * to flashCounter.
  */
-function flashReader(createCanvas, width, height, hz) {
+function flashReader(createCanvas, width, height, hz, opt = {}) {
+  const counterOpt = {
+    ...(opt.over && { over: true }),
+    ...(opt.mark && { mark: true }),
+    ...(Number.isInteger(opt.startFrame) && opt.startFrame > 0 && { startFrame: opt.startFrame }),
+  };
   const k = Math.min(1, LONG / Math.max(width, height));
   const w = Math.max(1, Math.round(width * k)), h = Math.max(1, Math.round(height * k));
   const tiles = Math.max(1, Math.min(Math.ceil(hz), Math.floor(STACK / h)));
@@ -333,14 +373,14 @@ function flashReader(createCanvas, width, height, hz) {
   let stacked = 0;
   let kg = null, counter = null, worker = null, url = null, answer = null, queue = Promise.resolve();
   if (typeof Worker === 'function' && typeof OffscreenCanvas === 'function' && typeof createImageBitmap === 'function') {
-    url = URL.createObjectURL(new Blob([workerSource(w, h, hz, tiles)], { type: 'text/javascript' }));
+    url = URL.createObjectURL(new Blob([workerSource(w, h, hz, tiles, counterOpt)], { type: 'text/javascript' }));
     // A page whose policy refuses the worker counts here instead.
     try { worker = new Worker(url); } catch (e) { URL.revokeObjectURL(url); }
   }
   // Counting here, through a second canvas kept in memory.
   function here() {
     kg = createCanvas(w, h * tiles).getContext('2d', { willReadFrequently: true });
-    counter = flashCounter(w, h, hz);
+    counter = flashCounter(w, h, hz, counterOpt);
   }
   if (worker) {
     answer = new Promise((resolve, reject) => {

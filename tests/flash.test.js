@@ -231,3 +231,126 @@ test('the film note warns of flashes only past three a second', () => {
   // The announced sentence keeps the warning.
   assert.match(filmSaved({ ...report, flashes: worst(4) }), /^Saved the MP4 film: .* kB\. Warning: it flashes 4 times/);
 });
+
+test('opt.over lists every second over three flashes per kind with box coordinates, and opt.startFrame shifts subrange times', () => {
+  const w = 64, h = 48, hz = 24;
+  // Second 0: 4/s general flash on left half; second 1: 5/s dark red flash on right half;
+  // second 2: 3/s general flash (allowed, must not appear in over).
+  const paint = (f, x) => {
+    const sec = Math.floor(f / hz);
+    if (sec === 0 && x < 32) return on(4, hz)(f) ? WHITE : BLACK;
+    if (sec === 1 && x >= 32) return on(5, hz)(f) ? [90, 0, 0] : BLACK;
+    if (sec === 2 && x < 32) return on(3, hz)(f) ? WHITE : BLACK;
+    return [30, 30, 30];
+  };
+  const runRange = (startFrame, endFrame, opt) => {
+    const counter = flashCounter(w, h, hz, opt);
+    const px = new Uint8ClampedArray(w * h * 4);
+    for (let f = startFrame; f < endFrame; f++) {
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const q = (y * w + x) * 4;
+          px.set(paint(f, x, y), q);
+          px[q + 3] = 255;
+        }
+      }
+      counter.add(px);
+    }
+    return counter.result({ w: 640, h: 480 });
+  };
+  // Include 4 trailing frames in second 3 so second 2's 3rd flash completes its closing fall (exactly 3/s, allowed).
+  const full = runRange(0, 76, { over: true });
+  assert.equal(full.over.length, 2, 'only seconds exceeding 3/s are listed: ' + JSON.stringify(full.over));
+  assert.equal(full.over[0].second, 0);
+  assert.equal(full.over[0].kind, 'general');
+  assert.equal(full.over[0].flashes, 4);
+  assert.ok(full.over[0].x >= 0 && full.over[0].x < 320 && full.over[0].w > 0);
+  assert.equal(full.over[1].second, 1);
+  assert.equal(full.over[1].kind, 'red');
+  assert.equal(full.over[1].flashes, 5);
+  assert.ok(full.over[1].x + full.over[1].w > 320 && full.over[1].w > 0, 'red field overlaps right half');
+
+  // Counting second 1 through its closing fall at frame 48 with startFrame: 24 shifts worst.start and over[0].second to second 1.
+  const sub = runRange(24, 49, { over: true, startFrame: 24 });
+  assert.equal(sub.over.length, 1);
+  assert.equal(sub.over[0].second, 1);
+  assert.equal(sub.over[0].kind, 'red');
+  assert.equal(sub.over[0].flashes, 5);
+  assert.ok(sub.worst.start >= 1 && sub.worst.start < 2, 'shifted worst.start lies in second 1, got ' + sub.worst.start);
+  assert.equal(sub.over[0].start, sub.worst.start);
+});
+
+test('opt.mark counts qualifying general and red transitions per pixel without inflating static areas or monotonic stairs', () => {
+  const w = 32, h = 24, hz = 24;
+  const counter = flashCounter(w, h, hz, { mark: true });
+  const px = new Uint8ClampedArray(w * h * 4);
+  for (let f = 0; f < 48; f++) {
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const q = (y * w + x) * 4;
+        let rgb = [40, 40, 40];
+        if (x < 10 && y < 10) rgb = on(4, hz)(f) ? WHITE : BLACK;
+        else if (x >= 16 && x < 26 && y < 10) rgb = on(5, hz)(f) ? [90, 0, 0] : BLACK;
+        else if (x < 10 && y >= 14) {
+          const v = [40, 100, 150, 200, 250][Math.min(4, Math.floor(f / 8))];
+          rgb = [v, v, v];
+        }
+        px.set(rgb, q);
+        px[q + 3] = 255;
+      }
+    }
+    counter.add(px);
+  }
+  const r = counter.result();
+  assert.equal(r.pixels.w, w);
+  assert.equal(r.pixels.h, h);
+  assert.equal(r.pixels.general.length, w * h);
+  assert.equal(r.pixels.red.length, w * h);
+  // Compare scalar pixel indices (not deepEqual on full arrays) so mutation failures stay compact.
+  const gHot = r.pixels.general[2 * w + 2];
+  const rHot = r.pixels.red[2 * w + 20];
+  const staticG = r.pixels.general[20 * w + 20];
+  const staticR = r.pixels.red[20 * w + 20];
+  const stairsG = r.pixels.general[18 * w + 2];
+  assert.ok(gHot >= 14, 'general flashing pixel counts each qualifying leg, got ' + gHot);
+  assert.equal(r.pixels.red[2 * w + 2], 0, 'white/black pixel has no red transitions');
+  assert.ok(rHot >= 18, 'red flashing pixel counts each qualifying leg, got ' + rHot);
+  assert.equal(r.pixels.general[2 * w + 20], 0, 'dark red pixel has no general transitions');
+  assert.equal(staticG, 0, 'static pixel has 0 general transitions');
+  assert.equal(staticR, 0, 'static pixel has 0 red transitions');
+  assert.equal(stairsG, 1, 'monotonic stepped rise counts as 1 rising leg, got ' + stairsG);
+});
+
+test('the flash reader with opt.over, opt.mark and opt.startFrame matches in a worker and on the page', async () => {
+  const run = async () => {
+    const w = 64, h = 48, hz = 10;
+    const frame = new Canvas(w, h);
+    const paint = (f) => {
+      for (let p = 0; p < w * h; p++) {
+        frame.px.set(p % w < 40 && on(4, hz)(f) ? WHITE : [200, 0, 0], p * 4);
+        frame.px[p * 4 + 3] = 255;
+      }
+      return frame;
+    };
+    const reader = flashReader((cw, ch) => new Canvas(cw, ch), w, h, hz, { over: true, mark: true, startFrame: 10 });
+    for (let f = 0; f < 25; f++) reader.read(paint(f));
+    return reader.result({ w: 640, h: 480 });
+  };
+  const here = await run();
+  const { result: inWorker, workers } = await withWorkers(run);
+  assert.deepEqual(workers, { made: 1, stopped: 1 });
+  assert.deepEqual(
+    { general: inWorker.general, red: inWorker.red, worst: inWorker.worst, over: inWorker.over },
+    { general: here.general, red: here.red, worst: here.worst, over: here.over },
+  );
+  assert.ok(here.over.length >= 1 && here.over[0].second >= 1, 'startFrame: 10 shifts over seconds');
+  assert.equal(inWorker.pixels.w, here.pixels.w);
+  assert.equal(inWorker.pixels.h, here.pixels.h);
+  let diffG = -1, diffR = -1;
+  for (let i = 0; i < here.pixels.general.length; i++) {
+    if (diffG < 0 && inWorker.pixels.general[i] !== here.pixels.general[i]) diffG = i;
+    if (diffR < 0 && inWorker.pixels.red[i] !== here.pixels.red[i]) diffR = i;
+  }
+  assert.equal(diffG, -1, 'general pixel counts match at every pixel');
+  assert.equal(diffR, -1, 'red pixel counts match at every pixel');
+});

@@ -1,0 +1,319 @@
+'use strict';
+
+// npm run flashes in Node: arguments, target and range resolution, in-page
+// counting against a stand-in canvas, and CLI human/JSON/mark output.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { parseArgs, flashTarget, countInPage, countFlashes, formatSummary, main, TIMEOUT_MS } = require('../tools/flash-cli.js');
+const { session: startSession } = require('../core/play.js');
+
+const ROOT = path.join(__dirname, '..');
+
+test('flashes: parseArgs accepts valid options and refuses malformed or conflicting ones', () => {
+  assert.deepEqual(parseArgs(['readout']), {
+    piece: 'readout', style: null, from: null, to: null, out: null,
+    mark: false, json: false, browser: { timeoutMs: TIMEOUT_MS },
+  });
+  assert.deepEqual(
+    parseArgs([
+      './piece.cjs', '--from', '1', '--to', '2.5', '--seed', '7', '--scale', '1.5',
+      '--shutter', '4', '--box', '405x720', '--mark', '--out', 'm.png', '--json',
+      '--edge', 'e.exe', '--timeout-ms', '90000', '--headed',
+    ]),
+    {
+      piece: './piece.cjs', style: null, from: 1, to: 2.5, seed: 7, scale: 1.5, shutter: 4,
+      box: { w: 405, h: 720 }, out: 'm.png', mark: true, json: true,
+      browser: { timeoutMs: 90000, edge: 'e.exe', headed: true },
+    },
+  );
+  assert.deepEqual(parseArgs(['refit', '--reframe', '0:1280x720,1:405x720']).reframe, [
+    { t: 0, w: 1280, h: 720 },
+    { t: 1, w: 405, h: 720 },
+  ]);
+  assert.equal(parseArgs(['play-piece', '--session', 's.session.json']).session, 's.session.json');
+  for (const [args, pattern] of [
+    [[], /flashes: name the piece to count flashes for/],
+    [['a', 'b'], /flashes: one piece per flash count/],
+    [['--style', 'dots', 'readout'], /flashes: give a piece or --style, not both/],
+    [['readout', '--unknown'], /flashes: unknown option --unknown/],
+    [['readout', '--from'], /flashes: --from needs a value/],
+    [['readout', '--from', '-1'], /flashes: --from must be a number of seconds/],
+    [['readout', '--from', '0', '--from', '1'], /flashes: give --from only once/],
+    [['readout', '--to', '0'], /flashes: --to must be a positive number/],
+    [['readout', '--to', '1', '--to', '2'], /flashes: give --to only once/],
+    [['readout', '--from', '2', '--to', '2'], /flashes: --to \(2\) must be greater than --from \(2\)/],
+    [['readout', '--from', '3', '--to', '1'], /flashes: --to \(1\) must be greater than --from \(3\)/],
+    [['readout', '--seed', '1.5'], /flashes: --seed takes a whole number/],
+    [['readout', '--seed', '1', '--seed', '2'], /flashes: give --seed only once/],
+    [['readout', '--scale', '0'], /flashes: --scale must be a positive number/],
+    [['readout', '--shutter', '0'], /flashes: --shutter takes a whole number/],
+    [['readout', '--shutter', '17'], /flashes: --shutter takes a whole number/],
+    [['readout', '--box', 'bad'], /flashes: --box needs a box as WIDTHxHEIGHT/],
+    [['readout', '--box', '400x400', '--box', '500x500'], /flashes: give --box only once/],
+    [['refit', '--reframe', 'bad'], /flashes: --reframe:/],
+    [['refit', '--box', '405x720', '--reframe', '0:1280x720,1:405x720'], /flashes: give --box or --reframe, not both/],
+    [['readout', '--session', 'a.json', '--session', 'b.json'], /flashes: give --session only once/],
+    [['readout', '--out', 'a.mp4'], /flashes: --out must name a \.png file/],
+    [['readout', '--out', 'a.png', '--out', 'b.png'], /flashes: give --out only once/],
+    [['readout', '--timeout-ms', '50'], /flashes: --timeout-ms takes an integer/],
+  ]) assert.throws(() => parseArgs(args), pattern, args.join(' '));
+});
+
+test('flashes: flashTarget resolves paths, ranges, sessions, and refuses stills, styles and bad bounds', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-flashes-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const readout = flashTarget(parseArgs(['readout']), ROOT);
+  assert.equal(readout.name, 'readout');
+  assert.equal(readout.markFile, null);
+  assert.equal(readout.range.startFrame, 0);
+  assert.equal(readout.range.endFrame, readout.range.totalFrames);
+
+  const readoutMark = flashTarget(parseArgs(['readout', '--mark', '--seed', '7']), ROOT);
+  assert.equal(readoutMark.markFile, path.join(ROOT, 'out', 'readout-seed7-flashes.png'));
+
+  const readoutOut = flashTarget(parseArgs(['readout', '--out', 'sub/custom.png']), dir);
+  assert.equal(readoutOut.markFile, path.join(dir, 'sub', 'custom.png'));
+
+  const flashFixture = flashTarget(parseArgs(['tools/fixtures/flash-film.cjs', '--from', '1', '--to', '2', '--mark']), ROOT);
+  assert.equal(flashFixture.range.startFrame, 24);
+  assert.equal(flashFixture.range.endFrame, 48);
+  assert.equal(flashFixture.range.from, 1);
+  assert.equal(flashFixture.range.to, 2);
+  assert.equal(flashFixture.markFile, path.join(ROOT, 'out', 'pieces', 'tools', 'fixtures', 'flash-film-flashes.png'));
+
+  // External piece outside library writes mark beside itself.
+  const extPiece = path.join(dir, 'my-film.cjs');
+  fs.writeFileSync(extPiece, "module.exports = { name: 'my-film', size: { w: 64, h: 48 }, time: { duration: 2, hz: 12 }, draw() {} };\n");
+  const extTarget = flashTarget(parseArgs(['./my-film.cjs', '--mark']), dir);
+  assert.equal(extTarget.markFile, path.join(dir, 'my-film-flashes.png'));
+
+  // Refusals: still, style, out-of-range --from / --to, interactive without session, invalid box/reframe.
+  assert.throws(() => flashTarget(parseArgs(['specimen']), ROOT), /flashes: specimen is a still/);
+  assert.throws(() => flashTarget(parseArgs(['--style', 'nosuch']), ROOT), /flashes: --style draws nothing/);
+  assert.throws(() => flashTarget(parseArgs(['tools/fixtures/flash-film.cjs', '--from', '3']), ROOT), /flashes: --from 3 is outside flash-film's 3 s/);
+  assert.throws(() => flashTarget(parseArgs(['tools/fixtures/flash-film.cjs', '--to', '4']), ROOT), /flashes: --to 4 is outside flash-film's 3 s/);
+  assert.throws(() => flashTarget(parseArgs(['tools/fixtures/play-piece.cjs']), ROOT), /flashes: play-piece is interactive/);
+  assert.throws(() => flashTarget(parseArgs(['readout', '--box', '405x720']), ROOT), /flashes: readout declares no boxes/);
+  assert.throws(() => flashTarget(parseArgs(['readout', '--reframe', '0:960x640,1:640x640']), ROOT), /flashes: --reframe:/);
+
+  // Valid saved session on interactive piece.
+  const playPiece = require('../tools/fixtures/play-piece.cjs');
+  const sess = startSession(playPiece, 1);
+  for (let i = 0; i < 24; i++) sess.advance(i === 2 ? [{ kind: 'down', x: 40, y: 40 }] : []);
+  const sessionFile = path.join(dir, 'round-1.session.json');
+  fs.writeFileSync(sessionFile, JSON.stringify(sess.save()));
+  const sessTarget = flashTarget(parseArgs([path.join(ROOT, 'tools/fixtures/play-piece.cjs'), '--session', 'round-1.session.json', '--mark']), dir);
+  assert.equal(sessTarget.range.totalFrames, 25, '24 ticks produces 25 frames (ticks 0..24)');
+  assert.equal(sessTarget.range.hz, 60);
+  assert.equal(sessTarget.session.name, 'round-1.session.json');
+  assert.ok(sessTarget.markFile.endsWith('round-1-flashes.png'));
+  assert.throws(
+    () => flashTarget(parseArgs([path.join(ROOT, 'tools/fixtures/play-piece.cjs'), '--session', 'round-1.session.json', '--seed', '2']), dir),
+    /give --seed or --session, not both/,
+  );
+  assert.throws(
+    () => flashTarget(parseArgs([path.join(ROOT, 'tools/fixtures/play-piece.cjs'), '--session', 'round-1.session.json', '--box', '160x120']), dir),
+    /give --box or --session, not both/,
+  );
+});
+
+/** Stand-in 2D canvas supporting fillRect, drawImage (nearest-neighbour scale), imageData and toDataURL. */
+class StandInCanvas {
+  constructor(w, h) {
+    this.width = w;
+    this.height = h;
+    this.px = new Uint8ClampedArray(w * h * 4);
+    this.fillStyle = '#000000';
+    this.strokeStyle = '#000000';
+    this.globalAlpha = 1;
+    this.lineWidth = 1;
+    this.font = '';
+    this.textBaseline = 'top';
+    this.imageSmoothingEnabled = true;
+    this._scaleX = 1;
+    this._scaleY = 1;
+    this._stack = [];
+  }
+  getContext() { return this; }
+  save() { this._stack.push([this.globalAlpha, this._scaleX, this._scaleY, this.fillStyle, this.strokeStyle]); }
+  restore() {
+    const s = this._stack.pop();
+    if (s) [this.globalAlpha, this._scaleX, this._scaleY, this.fillStyle, this.strokeStyle] = s;
+  }
+  scale(sx, sy) { this._scaleX *= sx; this._scaleY *= sy; }
+  setLineDash() {}
+  strokeRect() {}
+  fillText() {}
+  measureText(text) { return { width: text.length * 8 }; }
+  clearRect(x, y, w, h) {
+    const x0 = Math.max(0, Math.floor(x)), y0 = Math.max(0, Math.floor(y));
+    const x1 = Math.min(this.width, Math.ceil(x + w)), y1 = Math.min(this.height, Math.ceil(y + h));
+    for (let r = y0; r < y1; r++) this.px.fill(0, (r * this.width + x0) * 4, (r * this.width + x1) * 4);
+  }
+  fillRect(x, y, w, h) {
+    const m = /^#([0-9a-f]{6})$/i.exec(this.fillStyle);
+    const r8 = m ? parseInt(m[1].slice(0, 2), 16) : 0;
+    const g8 = m ? parseInt(m[1].slice(2, 4), 16) : 0;
+    const b8 = m ? parseInt(m[1].slice(4, 6), 16) : 0;
+    const x0 = Math.max(0, Math.floor(x * this._scaleX)), y0 = Math.max(0, Math.floor(y * this._scaleY));
+    const x1 = Math.min(this.width, Math.ceil((x + w) * this._scaleX)), y1 = Math.min(this.height, Math.ceil((y + h) * this._scaleY));
+    for (let py = y0; py < y1; py++) {
+      for (let px = x0; px < x1; px++) {
+        const q = (py * this.width + px) * 4;
+        this.px[q] = r8; this.px[q + 1] = g8; this.px[q + 2] = b8; this.px[q + 3] = 255;
+      }
+    }
+  }
+  drawImage(src, sx, sy, sw = src.width, sh = src.height, dx = sx, dy = sy, dw = sw, dh = sh) {
+    if (arguments.length === 3) { dx = sx; dy = sy; sx = 0; sy = 0; sw = src.width; sh = src.height; dw = sw; dh = sh; }
+    for (let ry = 0; ry < dh; ry++) {
+      const syi = Math.min(src.height - 1, sy + Math.floor((ry * sh) / dh));
+      const dyi = dy + ry;
+      if (dyi < 0 || dyi >= this.height) continue;
+      for (let rx = 0; rx < dw; rx++) {
+        const sxi = Math.min(src.width - 1, sx + Math.floor((rx * sw) / dw));
+        const dxi = dx + rx;
+        if (dxi < 0 || dxi >= this.width) continue;
+        const sq = (syi * src.width + sxi) * 4;
+        const dq = (dyi * this.width + dxi) * 4;
+        this.px[dq] = src.px[sq]; this.px[dq + 1] = src.px[sq + 1]; this.px[dq + 2] = src.px[sq + 2]; this.px[dq + 3] = src.px[sq + 3];
+      }
+    }
+  }
+  createImageData(w, h) { return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }; }
+  putImageData(img, dx, dy) {
+    for (let r = 0; r < img.height; r++) {
+      this.px.set(img.data.subarray(r * img.width * 4, (r + 1) * img.width * 4), ((dy + r) * this.width + dx) * 4);
+    }
+  }
+  getImageData(x, y, w, h) {
+    const out = new Uint8ClampedArray(w * h * 4);
+    for (let r = 0; r < h; r++) {
+      out.set(this.px.subarray(((y + r) * this.width + x) * 4, ((y + r) * this.width + x + w) * 4), r * w * 4);
+    }
+    return { width: w, height: h, data: out };
+  }
+  toDataURL() { return 'data:image/png;base64,' + Buffer.from('PNG_STUB').toString('base64'); }
+}
+
+test('flashes: countInPage counts full film, subranges and mark PNG on stand-in canvas', async () => {
+  const flashPiece = require('../tools/fixtures/flash-film.cjs');
+  const env = {
+    require: (id) => (id === 'examples/index.js' ? { 'flash-film': flashPiece } : require(path.join(ROOT, id))),
+    createCanvas: (w, h) => new StandInCanvas(w, h),
+    now: () => 10,
+  };
+  // Use scale 1/15 (64x36) so stand-in canvas runs in milliseconds while preserving geometry.
+  const full = await countInPage('flash-film', { scale: 1 / 15, mark: true }, env);
+  assert.equal(full.piece, 'flash-film');
+  assert.equal(full.width, 64);
+  assert.equal(full.height, 36);
+  assert.equal(full.frames, 72);
+  assert.equal(full.general, 4);
+  assert.equal(full.red, 5);
+  assert.equal(full.worst.kind, 'red');
+  assert.equal(full.worst.flashes, 5);
+  assert.equal(full.over.length, 2);
+  assert.equal(full.over[0].second, 0);
+  assert.equal(full.over[0].kind, 'general');
+  assert.equal(full.over[1].second, 1);
+  assert.equal(full.over[1].kind, 'red');
+  assert.equal('pixels' in full, false, 'raw pixel arrays stay out of the returned JSON');
+  assert.equal(Buffer.from(full.markPng, 'base64').toString('utf8'), 'PNG_STUB');
+
+  // Subrange [24, 48): only second 1 (red flashes), shifted to second 1.
+  // Frame 48 (where the 5th flash falls back to ground) is excluded, so 4 whole flashes finish within [24, 48).
+  const sub = await countInPage('flash-film', { scale: 1 / 15, startFrame: 24, endFrame: 48, mark: false }, env);
+  assert.equal(sub.frames, 24);
+  assert.equal(sub.from, 1);
+  assert.equal(sub.to, 2);
+  assert.equal(sub.general, 0);
+  assert.equal(sub.red, 4);
+  assert.equal(sub.over.length, 1);
+  assert.equal(sub.over[0].second, 1);
+  assert.equal(sub.over[0].kind, 'red');
+  assert.equal('markPng' in sub, false);
+});
+
+test('flashes: countFlashes uses a minimal bundled page and forwards target options', async () => {
+  let servedPage = null;
+  const sent = [];
+  const reply = JSON.stringify({ piece: 'readout', seed: 1, width: 1920, height: 1280, scale: 2, hz: 24, frames: 24, totalFrames: 168, from: 0, to: 1, drawMs: 5, flashMs: 2, totalMs: 7, general: 0, red: 0, worst: null, over: [] });
+  const client = {
+    send: async (_method, { expression }) => {
+      sent.push(expression);
+      if (expression.startsWith('(async () => (globalThis.__artifexValue')) return { result: { value: reply.length } };
+      if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value: reply } };
+      return { result: { value: true } };
+    },
+  };
+  const edge = async (page, browser, work) => {
+    servedPage = page;
+    assert.equal(browser.command, 'flashes');
+    return work(client, { errors: [], version: { Browser: 'HeadlessEdge/1' } });
+  };
+  const target = flashTarget(parseArgs(['readout', '--from', '0', '--to', '1']), ROOT);
+  const { browser, result } = await countFlashes(target, { timeoutMs: 30000 }, edge);
+  assert.equal(browser, 'HeadlessEdge/1');
+  assert.equal(result.frames, 24);
+  assert.ok(servedPage.startsWith('<!doctype html><meta charset="utf-8"><script>'), 'uses minimal bundle page');
+  assert.equal(servedPage.includes('<aside>'), false, 'omits full viewer UI');
+  assert.ok(sent.some((e) => e.includes('"startFrame":0,"endFrame":24')));
+});
+
+test('flashes: main prints human summary, compact --json, and writes --mark PNG', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-flashes-main-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const sampleResult = {
+    piece: 'flash-film', seed: 1, width: 1920, height: 1080, scale: 2, hz: 24,
+    frames: 72, totalFrames: 72, from: 0, to: 3, drawMs: 80, flashMs: 20, totalMs: 100,
+    general: 4, red: 5,
+    worst: { kind: 'red', start: 1.042, flashes: 5, x: 400, y: 120, w: 320, h: 240 },
+    over: [
+      { second: 0, kind: 'general', start: 0.125, flashes: 4, x: 80, y: 40, w: 320, h: 240 },
+      { second: 1, kind: 'red', start: 1.042, flashes: 5, x: 400, y: 120, w: 320, h: 240 },
+    ],
+    markPng: Buffer.from('FAKEPNG').toString('base64'),
+  };
+  const lines = [];
+  t.mock.method(console, 'log', (line) => lines.push(line));
+
+  // Human output with --out PNG.
+  await main(
+    [path.join(ROOT, 'tools/fixtures/flash-film.cjs'), '--out', 'proof.png'],
+    async () => ({ browser: 'Edge/1', result: sampleResult }),
+    dir,
+  );
+  assert.equal(fs.readFileSync(path.join(dir, 'proof.png'), 'utf8'), 'FAKEPNG');
+  assert.match(lines[0], /flashes: flash-film .* 4 general, 5 red; 2 over the 3\/s WCAG 2\.3\.1 limit/);
+  assert.match(lines[1], /second 0 \(from 0\.125 s\): 4\/s brightness/);
+  assert.match(lines[2], /second 1 \(from 1\.042 s\): 5\/s saturated red/);
+  assert.match(lines[3], /mark: .*proof\.png/);
+
+  // JSON output without --mark writes no PNG and prints one parseable JSON line.
+  lines.length = 0;
+  const calmResult = { ...sampleResult, general: 0, red: 0, worst: null, over: [] };
+  delete calmResult.markPng;
+  await main(
+    ['readout', '--json'],
+    async () => ({ browser: 'Edge/1', result: calmResult }),
+    dir,
+  );
+  assert.equal(lines.length, 1);
+  const parsed = JSON.parse(lines[0]);
+  assert.equal(parsed.browser, 'Edge/1');
+  assert.deepEqual(parsed.over, []);
+  assert.equal('mark' in parsed, false);
+  assert.equal('markPng' in parsed, false);
+
+  // formatSummary for calm film.
+  const calmLines = formatSummary(parsed);
+  assert.equal(calmLines.length, 1);
+  assert.match(calmLines[0], /within the 3\/s WCAG 2\.3\.1 limit/);
+});

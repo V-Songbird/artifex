@@ -1380,6 +1380,12 @@ scene at a time, survives the output limit that can lose one very long write.
   saturated red, to three or fewer a second (WCAG 2.3.1): faster ones can
   trigger seizures. The film export counts them and warns in its note and
   report (`flashes`), but still saves the film: fix the piece when it warns.
+  To inspect or iterate on flash counts without exporting the MP4 or writing a
+  custom Node counter, run `npm --prefix "<library root>" run flashes -- "./my-piece.cjs"`
+  (adding `--from s --to s` for a subrange, `--mark` for a transition heatmap
+  PNG with over-limit field boxes, `--session <file>` for an interactive piece,
+  or `--json`): it draws the same frames in installed Edge through `core/flash.js`
+  and lists every second exceeding 3/s.
   The count covers only changes of luminance and red flashes, so a pulse of
   constant luminance in another hue passes it unseen.
 - **Background motion stays readable.** A thing that crosses the frame in
@@ -4971,7 +4977,15 @@ as `my-piece.mp4`, with its report as `my-piece.mp4.json`, and takes `--out`,
 no-aac|no-webgl2`, `--crash-gpu ms`, which crashes its own Edge's GPU process
 that many milliseconds into the export and records `gpuCrash` in the report,
 and `--timeout-ms` (ten minutes by default, an hour at most); do not write your
-own browser driver. A film note that says `Drawn twice` or `Drawn again` means
+own browser driver. To check or fix flash warnings without re-exporting the MP4,
+count flashes directly in installed Edge on the whole film or a time range:
+
+```shell
+npm --prefix "<library root>" run flashes -- "./my-piece.cjs" --json
+npm --prefix "<library root>" run flashes -- "./my-piece.cjs" --from 1 --to 3 --mark
+```
+
+A film note that says `Drawn twice` or `Drawn again` means
 the export drew the whole film again after a failure, and the report's
 `encoderError` and `contextLost` say why. The default
 bitrate is 0.45 bit per pixel per frame, about 22 Mbit/s at 1080p24, measured to

@@ -211,7 +211,7 @@ piece: `piece.js` validates and solves, `surface-vector.js` serves
 `renderVector`, `finish.js` draws a declared `finish`, `webgpu-preview.js`
 serves the [WebGPU preview](webgpu.md), `film.js` and `export.js` save
 films and stills, `flash.js` counts flashes in an exported film's frames for
-the export's warning, and vendored third-party code sits behind five modules:
+the export's warning and for `npm --prefix "<library root>" run flashes`, and vendored third-party code sits behind five modules:
 `robust-predicates.js` behind `geom.js`, `earcut.js`, `delaunator.js` and
 `d3-delaunay.js` behind `mesh.js`, `kdbush.js`, `polylabel.js`, `tinyqueue.js`
 and `poisson-disk.js` behind `spatial.js`, `clipper2.js` behind `clip.js`, and

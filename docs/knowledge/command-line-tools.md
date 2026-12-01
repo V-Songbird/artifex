@@ -1,7 +1,7 @@
 ---
 type: knowledge
-summary: "How to run Artifex's command-line tools on external pieces and style packs, draw contact sheets, sweeps and time strips, save a still or a film, join scene films, replay a saved file, turn an image into a module a piece declares and measure a reference image, and which tests cover each; read before using or changing one of these commands."
-related_files: ["tools/piece-input.js", "tools/run-tests.js", "tools/bench-sim.js", "tools/styles.js", "tools/contact-sheet.js", "tools/still-cli.js", "tests/cli.test.js", "tools/film-cli.js", "core/export.js", "core/film.js", "tools/build-page.js", "tools/stitch.js", "tests/stitch.test.js", "tools/replay.js", "tools/check-browser.js", "tests/external-piece.test.js", "tests/styles.test.js", "tests/contact-sheet.test.js", "tests/fixtures/print-characterization-synthetic.txt", "tests/film-cli.test.js", "tests/replay.test.js", "tests/fixtures/empty-film.cjs", "tests/fixtures/noise-film.cjs", "tests/fixtures/grain-film.cjs", "tests/fixtures/burst-film.cjs", "tests/fixtures/peak-film.cjs", "tests/fixtures/light-film.cjs", "tests/fixtures/activity-film.cjs", "tools/measure-reference.js", "tests/measure-reference.test.js", "tools/image.js"]
+summary: "How to run Artifex's command-line tools on external pieces and style packs, draw contact sheets, sweeps and time strips, save a still or a film, count flashes without exporting a film, join scene films, replay a saved file, turn an image into a module a piece declares and measure a reference image, and which tests cover each; read before using or changing one of these commands."
+related_files: ["tools/piece-input.js", "tools/run-tests.js", "tools/bench-sim.js", "tools/styles.js", "tools/contact-sheet.js", "tools/still-cli.js", "tests/cli.test.js", "tools/film-cli.js", "tools/flash-cli.js", "core/flash.js", "core/export.js", "core/film.js", "tools/build-page.js", "tools/stitch.js", "tests/stitch.test.js", "tools/replay.js", "tools/check-browser.js", "tests/external-piece.test.js", "tests/styles.test.js", "tests/contact-sheet.test.js", "tests/fixtures/print-characterization-synthetic.txt", "tests/film-cli.test.js", "tests/flash-cli.test.js", "tests/flash.test.js", "tests/replay.test.js", "tests/fixtures/empty-film.cjs", "tests/fixtures/noise-film.cjs", "tests/fixtures/grain-film.cjs", "tests/fixtures/burst-film.cjs", "tests/fixtures/peak-film.cjs", "tests/fixtures/light-film.cjs", "tests/fixtures/activity-film.cjs", "tools/measure-reference.js", "tests/measure-reference.test.js", "tools/image.js"]
 ---
 
 # Command-line tools
@@ -44,7 +44,7 @@ The page, seeds, still and film commands choose the output folder from where the
 - A piece in a tracked folder of the library, such as a test fixture in `tests/fixtures/`, writes under `out/pieces/` followed by its folder, for example `out/pieces/tests/fixtures/gradient-film-page.html`, `gradient-film.mp4` and `gradient-film-frames.html`. No output lands in a tracked folder.
 - A piece at the top of `out/`, such as `out/drift.cjs`, writes under `out/pieces/`, for example `out/pieces/drift-seeds.html`, so it never replaces the output of a registered example of the same name.
 
-The commands print library paths from the library root. `npm run film`, `still`, `image`, `stitch` and `measure` take `--out` to name the file instead, relative to the directory you ran the command from. Without `--out`, `npm run film` and `still` at `--seed n` add `-seed<n>` to the name, such as `out/readout-seed7.mp4`, as a seeds strip does, so a file at another seed never replaces the piece's own.
+The commands print library paths from the library root. `npm run film`, `flashes`, `still`, `image`, `stitch` and `measure` take `--out` to name the file instead, relative to the directory you ran the command from. Without `--out`, `npm run film`, `flashes --mark` and `still` at `--seed n` add `-seed<n>` to the name, such as `out/readout-seed7.mp4`, as a seeds strip does, so a file at another seed never replaces the piece's own.
 
 ### Which browser the tools drive
 
@@ -67,7 +67,7 @@ Under `npm run`, a tool resolves a relative path from the folder you ran npm in,
 
 `npm run styles` is the catalog of built-in styles and installed style packs: each style's name, signature, mark functions and the paths of its guide and module. [Style packs](../apis/style-packs.md) defines the pack format, the proof, the install folder, name resolution, `trust` and `check`. Listing runs no pack code. `ARTIFEX_HOME` replaces `~/.artifex`; a relative value resolves from npm's invocation directory, as `page` and `seeds` paths do.
 
-A style is a guide and mark functions, never a picture, so no tool draws one by name. `--style <name>` in `page`, `seeds`, `still`, `film` and `replay` is refused with the paths of the style's guide and module, and nothing is written. A piece requires a built-in style's marks as `require('artifex/styles/<name>.js')`, from any folder, as it requires `artifex/core/<file>.js`; the module is bundled as one of the piece's own.
+A style is a guide and mark functions, never a picture, so no tool draws one by name. `--style <name>` in `page`, `seeds`, `still`, `film`, `flashes` and `replay` is refused with the paths of the style's guide and module, and nothing is written. A piece requires a built-in style's marks as `require('artifex/styles/<name>.js')`, from any folder, as it requires `artifex/core/<file>.js`; the module is bundled as one of the piece's own.
 
 `npm run styles -- pack` copies a module of mark functions and its proof into a temporary folder inside `ARTIFEX_HOME`, proves each mark from that copy, and moves the pack into `styles/` only when every mark is proved; the build folder is removed either way, so a failure leaves the install folder and any pack `--replace` would have replaced as they were. `--replace` moves the old pack aside and brings it back with its trust if installing or trusting the new one fails. `check` proves an installed pack's marks the same way. The [style-pack skill](../../skills/style-pack/SKILL.md) tells an agent how to write the module, the proof and the guide and run `pack`.
 
@@ -646,7 +646,7 @@ Run `node --test tests/cli.test.js` for the refusals and for saved SVGs that `np
 
 ### A warm Edge for many stills
 
-Each PNG still launches Edge and closes it, about 0.8 s of a 1.5 s command for a quick piece. Before many stills in a row, run `npm run edge -- start`. Each later `npm run still` PNG from this checkout then draws in that Edge, and reuses the loaded page while it is the same. `npm run film` and `npm run seeds` use that Edge too, and load their page each time. A `specimen` still then takes about 0.4 s, or 0.6 s when the page must load again. The PNG bytes are the same as from a cold Edge. A painted piece gains less, since its time is the piece's own build.
+Each PNG still launches Edge and closes it, about 0.8 s of a 1.5 s command for a quick piece. Before many stills in a row, run `npm run edge -- start`. Each later `npm run still` PNG from this checkout then draws in that Edge, and reuses the loaded page while it is the same. `npm run film`, `npm run flashes` and `npm run seeds` use that Edge too, and load their page each time. A `specimen` still then takes about 0.4 s, or 0.6 s when the page must load again. The PNG bytes are the same as from a cold Edge. A painted piece gains less, since its time is the piece's own build.
 
 Run `npm run edge -- stop` when done: it closes that Edge and removes its profile. An Edge left running costs memory until then. `npm run edge -- status` says whether one runs.
 
@@ -683,6 +683,24 @@ npm run replay -- out/refit.mp4
 ```
 
 Run `node --test tests/film-cli.test.js` for the arguments, `--seed` and its refusals, `--reframe` and its refusals, `--force` and its refusals, the `forced` field and summary line, the `rasterizer` sentence, the `.mp4` rule, the output locations, the page function against a stand-in page and what the command writes, the soundtrack picture and its `decoded` field included, and the `looks` field with its stderr lines. The export itself needs installed Edge.
+
+## Counting flashes without exporting a film
+
+`npm run flashes -- <piece | ./piece.cjs> [--from s] [--to s] [--seed n] [--scale n] [--shutter n] [--box WxH] [--reframe t:WxH,...] [--session file.session.json] [--mark] [--out file.png] [--json] [--edge PATH] [--timeout-ms N] [--headed]` counts photosensitive flashes (WCAG 2.2 SC 2.3.1) in installed Edge without encoding an MP4 film or rendering its soundtrack. `--style` is refused, since a style draws nothing.
+
+- **Same frames as `npm run film`.** Draws each frame onto a default GPU-backed 2D canvas at the same even-rounded size (`filmScale(piece)` by default) and `shutter` as `npm run film`, feeding it directly into `flashReader` from [`core/flash.js`](../../core/flash.js). Uses a warm Edge from `npm run edge -- start` when running, falling back to a fresh Edge for `--edge` or `--headed`.
+- **Every second over 3/s.** Reports `general`, `red`, `worst` (matching `npm run film`'s `flashes`), and `over`: every integer second exceeding 3 flashes per second per kind (`general`, `red`), with its peak flash count, start time in seconds, and 10-degree field box `{ x, y, w, h }` in design units.
+- **Time ranges.** `--from s` and `--to s` count only the frames in `[from, to)` seconds and shift reported `worst.start` and `over` times back into the full film's timeline. Out-of-range bounds and stills are refused before Edge starts.
+- **Boxes, reframes and sessions.** `--box WxH` and `--reframe t:WxH,...` validate against `atBox` before Edge starts. Interactive pieces require `--session <file>`, as in `npm run film`.
+- **Heatmap PNG.** `--mark` (or `--out file.png`) writes a PNG showing a dimmed reference frame overlaid with per-pixel transition counts (amber for brightness transitions, crimson for saturated red, magenta for both) and labelled boxes for every entry in `over`. Without `--out`, the PNG lands where [where output goes](#where-output-goes) puts `<piece>-flashes.png` (or `<session>-flashes.png` with `--session`). Without `--mark` or `--out`, no file is written.
+- **JSON and exit code.** `--json` prints one line of JSON on stdout (excluding raw pixel arrays). The command exits 0 on a completed count even when seconds exceed 3/s, and exits 1 only on refused arguments or browser/piece errors.
+
+```sh
+npm run flashes -- tools/fixtures/flash-film.cjs --json
+npm run flashes -- ./my-piece.cjs --from 2 --to 5 --mark --out out/check.png
+```
+
+Run `node --test tests/flash.test.js tests/flash-cli.test.js tests/cli.test.js` for `opt.over`, `opt.startFrame`, `opt.mark`, worker parity, CLI argument parsing, target/range/session validation, stand-in canvas counting, and output formatting. Real rasterization parity needs installed Edge.
 
 ## Joining films
 

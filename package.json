@@ -49,6 +49,7 @@
     "seeds": "node tools/contact-sheet.js",
     "replay": "node tools/replay.js",
     "film": "node tools/film-cli.js",
+    "flashes": "node tools/flash-cli.js",
     "still": "node tools/still-cli.js",
     "edge": "node tools/warm-edge.js",
     "stitch": "node tools/stitch.js",
