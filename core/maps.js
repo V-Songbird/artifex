@@ -195,7 +195,11 @@ function levels(m, lo = 0, hi = 1, gamma = 1) {
  * its riser takes; 0 makes a wall. With `opt.antialias: true` (default
  * false), a cell beside another step, in its 3 x 3 neighbourhood, takes the
  * mean of 4 x 4 places read between cells, so the edge carries its coverage;
- * every other cell keeps its exact value.
+ * every other cell keeps its exact value. That suits a height that crosses
+ * its levels smoothly. A flat area whose value is exactly on a level, such as
+ * a 0/1 map or a map clamped by `levels`, shrinks, because any sample that
+ * mixes in a lower neighbour falls below the level, and a one-cell feature
+ * can lose its step: keep such areas between levels, not on them.
  */
 function steps(m, n, soft = 0.1, opt = {}) {
   mapOf(m, 'steps');

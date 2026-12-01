@@ -14,6 +14,7 @@ related_files: ["skills/artifex/SKILL.md", "skills/artifex/reference/films.md", 
 - [Shadow colour by facing](#shadow-colour-by-facing)
 - [Texture in the half-light](#texture-in-the-half-light)
 - [Texture scale against apparent size](#texture-scale-against-apparent-size)
+- [A texture a piece samples itself](#a-texture-a-piece-samples-itself)
 - [A surface built as maps](#a-surface-built-as-maps)
 - [Materials](#materials)
 - [Wear on a built place](#wear-on-a-built-place)
@@ -437,6 +438,40 @@ the outline is lost in the texture, or a repeat reads as an object of its own,
 lower `chunk`. Then look at the whole frame: a form meant to seem huge that
 looks like a model on a table needs finer texture or more air.
 
+## A texture a piece samples itself
+
+When a piece reads a texture once per pixel, as a hand-written renderer does
+for a floor, a wall or a sphere, each pixel covers a patch of the texture, its
+footprint. A texture drawn smaller than its texels (a floor going away from
+the camera, a surface turning) has many texels under one pixel. What the
+choices do:
+
+- **One read per pixel keeps one texel.** The pixel shows whichever texel the
+  read lands on, and as the camera turns the read lands on another, so fine
+  detail twinkles from frame to frame.
+- **Bilinear sampling blends the four nearest texels**, which smooths a
+  texture enlarged past its texels, but it still skips the rest of a larger
+  footprint.
+- **Reading at the level that matches the footprint** averages the whole
+  patch. Keep the texture as a chain of copies, each half the size of the
+  last and each the mean of the one above (a mip chain); choose the level
+  whose texels are about a pixel wide, and read it bilinearly, blending
+  between two levels when the footprint falls between them. A bias to a
+  coarser level trades a little sharpness for calm.
+- **Fine detail fades with the level.** Grain, pores and the normal map that
+  carries them average toward flat as texels are merged: a tilt that pointed
+  both ways cancels, so the surface lights as a smooth one. Shortening the
+  averaged normal, or letting the fine relief's weight fall with the level,
+  does what the eye expects of distance; leaving it at full strength keeps
+  glints alive that no pixel can resolve.
+- **The fault shows in motion.** A still frame looks sharp. A camera turn or
+  a slow drift makes each pixel's texel change at a different frame, and the
+  twinkle reads as shimmer. Where a bright texel against a dark one flips
+  over a large area, it counts as a
+  [flash](films.md#what-every-scene-holds), so shimmer can break the limit
+  even though no light was meant to change. Count it over the frames of the
+  move with the film's `flashes`, not on one frame.
+
 ## A surface built as maps
 
 A material painted mark by mark reads as marks: loose lines look like
@@ -490,8 +525,15 @@ of numbers composed in this order, with `core/maps.js`:
   and the cost does not grow with `radius`.
 - **Steps read directly need soft stairs.** When the levels of `steps` are
   the tone or a mask, not a height for `shade`, pass
-  `steps(m, n, 0, { antialias: true })`. Cells next to another step take
-  their edge's coverage; every other cell keeps its exact value.
+  `steps(m, n, 0, { antialias: true })` on a mask cut from a height that
+  crosses its levels smoothly. Cells next to another step take their edge's
+  coverage; every other cell keeps its exact value. A flat area whose value
+  is exactly on a level, such as a map that is already 0 and 1 or a height
+  clamped by `levels`, has no crossing to measure: any sample that mixes in
+  a lower neighbour falls below the level, so the area shrinks and a
+  one-cell mark loses its step (discs of radius 1, 3 and 8 in a 0/1 map hold
+  5, 29 and 197 cells at `n = 1` without it and 0, 16 and 164 with it). Keep
+  such areas between levels, not on them.
 
 Build the image once, in a build stage, and draw it with `show`; the
 [map helpers](../../../docs/apis/maps.md) explain maps and the rest of the

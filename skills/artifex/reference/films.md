@@ -4442,6 +4442,14 @@ const take = keys([
   blur in the encoded film. The finest spacing several pixels wide at the
   delivered size survives; a decoded frame at 100% (`replay --save-frames`)
   shows it.
+- **A texture read once per pixel shimmers as the camera turns.** A texture
+  smaller on screen than its texels puts many texels under each pixel; one
+  read keeps one of them and the next frame keeps another, so the surface
+  twinkles over a large area, which can pass the
+  [flash limit](#what-every-scene-holds). Reading at the level of a mip chain
+  that matches each pixel's footprint, bilinearly, calms it; a coarser bias
+  calms it more, and fine normal detail fades with the level
+  ([how each choice acts](materials.md#a-texture-a-piece-samples-itself)).
 - **A regular pattern strobes as it moves.** Stripes, a grid, the spokes of a
   turning wheel or a row of fence posts repeat at a fixed spacing, their
   period. Between two frames the eye matches each stripe to the nearest one,

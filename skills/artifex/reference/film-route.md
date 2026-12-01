@@ -249,6 +249,9 @@ A reveal, a timelapse or a diagram drawn as it is explained
   rate did not say that the marks had multiplied. Measured on a few films,
   then built once and chosen by ear over a burst per mark
   ([a sliding contact](sound.md#voices-a-place-and-a-room)).
+- **Stages differ in what they cost and change.** `stageTimes` in `kit.js`
+  weighs each stage by both when time by length alone would give a wide wash
+  one frame and a field of faint dots most of the film.
 
 ## Sound
 
