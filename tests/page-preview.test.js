@@ -133,3 +133,95 @@ test('page playback waits for GPU completion and pause prevents an obsolete tran
   p.requests[2].finish(); await tick();
   assert.equal(p.frames.size, 0, 'paused transport stays paused after late completion');
 });
+
+// Two pieces of the same three stages, one declaring the params each stage reads and
+// one declaring nothing. Each stage records its name in window.runs and the draw
+// shows what the stages made, so a rebuilt picture can be told from a reused one.
+function layers(module) {
+  const knob = (value) => ({ min: 0, max: 1, value, meaning: 'changes how much ink goes on' });
+  const stage = (name, reads, all) => [name, (s) => {
+    window.runs.push(name);
+    s[name] = s.seed * 100 + (all ? s.params.a + s.params.b : reads.reduce((sum, k) => sum + s.params[k], 0)) + (s.box ? s.box.w : 0);
+  }];
+  const piece = (name, declare) => ({
+    name, size: { w: 80, h: 40 }, seed: 3, boxes: { w: [40, 160], h: [20, 80] },
+    params: { a: knob(0.5), b: knob(0.25) },
+    build: [
+      declare ? stage('base', [], false).concat([[]]) : stage('base', [], true),
+      declare ? stage('mid', ['a'], false).concat([['a']]) : stage('mid', ['a'], true),
+      declare ? stage('top', ['b'], false).concat([['b']]) : stage('top', ['b'], true),
+    ],
+    draw(g, s) { g.fillRect(s.base, s.mid, s.top, s.params.a + s.params.b); },
+  });
+  module.exports = { declared: piece('declared', true), plain: piece('plain', false), still: { name: 'still', size: { w: 80, h: 40 }, draw(g) { g.fillRect(0, 0, 10, 10); } } };
+}
+
+/** The page over `layers`, with each stage run noted in `runs` and each rectangle drawn in `drawn`. */
+function layersPage() {
+  const drawn = [], runs = [];
+  const p = fakePage({
+    modules: { 'examples/index.js': layers }, width: 80, height: 40, window: { runs },
+    onContext(g) {
+      const { fillRect } = g;
+      g.fillRect = function (...args) { drawn.push(args); return fillRect.apply(this, args); };
+    },
+  });
+  const slider = (i) => p.elements.get('params').children[3 * i + 2];
+  const move = (i, value) => { slider(i).value = value; slider(i).oninput(); };
+  return { ...p, drawn, runs, move, ran: () => runs.splice(0).join(' ') };
+}
+
+test('page moves a slider by building again only from the first stage that reads it, and draws what a full build draws', () => {
+  const p = layersPage();
+  assert.equal(p.ran(), 'base mid top', 'the first build runs every stage');
+  p.move(0, 0.9);
+  assert.equal(p.ran(), 'mid top', 'a reads the second stage and the one after it');
+  p.move(1, 0.75);
+  assert.equal(p.ran(), 'top', 'b is read by the last stage alone');
+  p.move(0, 0.6);
+  p.move(0, 0.7);
+  assert.equal(p.ran(), 'mid top mid top');
+  // The same two values on a fresh page, straight to them, draw the same marks.
+  const fresh = layersPage();
+  fresh.move(0, 0.7);
+  fresh.move(1, 0.75);
+  assert.deepEqual(p.drawn.at(-1), fresh.drawn.at(-1));
+  assert.notDeepEqual(p.drawn.at(-1), p.drawn[0], 'and the sliders did move the picture');
+  // The three pins of each slider, with the other where it stands.
+  const at = { a: 0.7, b: 0.75 };
+  for (const [i, k] of [[0, 'a'], [1, 'b']]) {
+    for (const v of [0, 1, 0.5]) {
+      p.move(i, v);
+      at[k] = v;
+      const straight = layersPage();
+      straight.move(0, at.a);
+      straight.move(1, at.b);
+      assert.deepEqual(p.drawn.at(-1), straight.drawn.at(-1), `${k} at ${v}`);
+    }
+  }
+});
+
+test('page builds every stage again for a new piece, a new seed or a new box, and for a piece that declares nothing', () => {
+  const p = layersPage();
+  p.move(0, 0.9);
+  p.ran();
+  p.api.select('still');
+  p.api.select('declared');
+  assert.equal(p.ran(), 'base mid top', 'selecting a piece starts from nothing');
+  p.api.setSeed(5);
+  assert.equal(p.ran(), 'base mid top', 'another seed');
+  p.move(1, 0.5);
+  assert.equal(p.ran(), 'top');
+  p.api.setBox(120, 60);
+  assert.equal(p.ran(), 'base mid top', 'another box');
+  p.move(0, 0.1);
+  assert.equal(p.ran(), 'mid top');
+  assert.equal(p.drawn.at(-1)[0], 5 * 100 + 120, 'recomposed for the box, as a full build is');
+  p.api.setBox(40, 20);
+  p.api.select('plain');
+  p.ran();
+  p.move(1, 0.9);
+  assert.equal(p.ran(), 'base mid top', 'a piece that declares nothing builds every stage, as before');
+  p.move(0, 0.9);
+  assert.equal(p.ran(), 'base mid top');
+});

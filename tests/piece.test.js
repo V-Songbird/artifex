@@ -460,3 +460,280 @@ test('the manifest names every image by size, digest, source and rights, never i
   assert.equal(digest(new Uint8Array(0)), 'fnv1a32:811c9dc5');
   assert.equal(digest(Uint8Array.of(0x61)), 'fnv1a32:e40c292c');
 });
+
+// A state written out, bit for bit: typed arrays as their bytes, -0 and NaN told
+// apart, and a reference met a second time as @n, so two states that differ in
+// one number, one sign or one shared object read differently.
+function digestOf(root) {
+  const seen = new Map();
+  const go = (v) => {
+    if (typeof v === 'number') return Object.is(v, -0) ? '-0' : String(v);
+    if (typeof v === 'bigint') return `${v}n`;
+    if (v === null || typeof v !== 'object') return `${typeof v}:${String(v)}`;
+    if (seen.has(v)) return `@${seen.get(v)}`;
+    seen.set(v, seen.size);
+    if (ArrayBuffer.isView(v)) {
+      const own = Object.keys(v).filter((k) => !/^\d+$/.test(k)).map((k) => `,${k}:${go(v[k])}`).join('');
+      return `${v.constructor.name}:${Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('hex')}${own}`;
+    }
+    if (Array.isArray(v)) return `[${v.map(go).join(',')}]`;
+    return `{${Object.keys(v).map((k) => `${k}:${go(v[k])}`).join(',')}}`;
+  };
+  return go(root);
+}
+
+/** Fails at the first character where two digests differ, never printing either whole. */
+function sameAs(got, want, what) {
+  if (got === want) return;
+  let i = 0;
+  while (got[i] === want[i]) i++;
+  assert.fail(`${what}: the states first differ at character ${i} of ${want.length}: got ...${got.slice(Math.max(0, i - 24), i + 24)}, want ...${want.slice(Math.max(0, i - 24), i + 24)}`);
+}
+
+/**
+ * A piece of three stages that declare what they read: `field` reads no param and
+ * fills a typed array, a tree, -0, NaN and one object held twice; `tilt` reads a
+ * and changes what `field` made; `shade` reads b and c. `runs` counts each run.
+ * With `boom`, `shade` throws while c is over 0.8.
+ */
+const layered = (runs, boom = false) => validate({
+  ...minimal(),
+  boxes: { w: [50, 200], h: [25, 100] },
+  params: { a: knob(), b: knob(), c: knob() },
+  state: () => ({ log: [] }),
+  build: [
+    ['field', (s) => {
+      runs[0]++;
+      s.field = Float64Array.from({ length: 64 }, (_, i) => Math.sin(i * s.seed + s.box.w));
+      s.field[5] = -0;
+      s.field[6] = NaN;
+      s.shared = { n: 1, tags: ['x'] };
+      s.pair = [s.shared, s.shared];
+      s.tree = { name: 'tree', kids: [{ at: [1, 2, 3] }, { at: [4, 5, 6] }], big: 10n, nothing: undefined, none: null };
+    }, []],
+    ['tilt', (s) => {
+      runs[1]++;
+      s.tilt = s.params.a * 3;
+      s.tree.kids[0].at[0] = s.params.a;
+      s.shared.n += s.field[1];
+      s.shared.tags.push('t');
+    }, ['a']],
+    ['shade', (s) => {
+      runs[2]++;
+      if (boom && s.params.c > 0.8) throw new Error('too bright');
+      s.out = Float64Array.from(s.field, (v) => v * s.params.b + s.params.c);
+      s.total = s.out.reduce((x, y) => x + y, 0) + s.shared.n;
+      s.shared.tags.push(`c${s.params.c}`);
+    }, ['b', 'c']],
+  ],
+});
+const LAYERS = [[], ['a'], ['b', 'c']];
+
+test('a build stage may declare the params it reads, and the declaration is checked', () => {
+  const stage = (...rest) => ({ ...minimal(), params: { k: knob() }, build: [['one', () => {}, ...rest]] });
+  assert.doesNotThrow(() => validate(stage([])));
+  assert.doesNotThrow(() => validate(stage(['k'])));
+  assert.deepEqual(validate(stage(['k'])).build[0][2], ['k'], 'kept as written');
+  assert.doesNotThrow(() => validate({ ...minimal(), build: [['one', () => {}, []], ['two', () => {}]] }), 'a build may mix both');
+  for (const bad of ['k', 7, null, undefined, {}, ['k', 'k'], [''], [3], [null]]) {
+    assert.match(grab(() => validate(stage(bad))).message, /^build: build\[0\]\[2\] (must be an array of the names|names a param twice)/, String(bad));
+  }
+  assert.match(grab(() => validate({ ...minimal(), build: [['one', () => {}, [], 'extra']] })).message, /^build: build\[0\] must be \[name, fn\] or \[name, fn, \[names/);
+  assert.match(grab(() => validate({ ...minimal(), build: [['one']] })).message, /^build: build\[0\] must be \[name, fn\]/);
+  // A name the piece does not declare is refused where params can be seen, by stage and name.
+  const e = grab(() => validate({ ...minimal(), params: { k: knob() }, build: [['one', () => {}, ['k']], ['two', () => {}, ['k', 'zzz']]] }));
+  assert.ok(e instanceof PieceError);
+  assert.equal(e.message, 'build: build[1] (two) reads params.zzz, which the piece does not declare; declared: k');
+  assert.deepEqual(e.diagnostic, { code: 'conflict', path: 'build' });
+  assert.match(grab(() => validate({ ...minimal(), build: [['one', () => {}, ['k']]] })).message, /declared: \(none\)$/);
+});
+
+test('a stage that declares what it reads cannot read another param, in any solve', () => {
+  const piece = (reads) => validate({ ...minimal(), params: { a: knob(), b: knob() }, build: [['one', (s) => { s.sum = s.params.a + s.params.b; }, reads]] });
+  const bad = solve(piece(['a']), 1);
+  assert.deepEqual([bad.stages.error.stage, bad.stages.error.at, bad.stages.error.of], ['one', 0, 1]);
+  assert.equal(bad.stages.error.message, 'stage "one" read params.b, which it does not declare; declare it in the stage\'s reads');
+  assert.equal('sum' in bad.state, false);
+  assert.match(solve(piece([]), 1).stages.error.message, /read params\.a,/, 'declaring nothing reads nothing');
+  assert.equal(solve(piece(['a', 'b']), 1).state.sum, 1);
+  assert.equal(solve(piece(['b', 'a']), 1, { a: 0.25, b: 0.5 }).state.sum, 0.75);
+  // A stage with no declaration, or a piece with none, reads everything from the real object.
+  const kept = [];
+  const plain = solve(validate({ ...minimal(), params: { a: knob(), b: knob() }, build: [['one', (s) => { kept.push(s.params); s.sum = s.params.a + s.params.b; }], ['two', (s) => { kept.push(s.params); }]] }), 1);
+  assert.equal(plain.state.sum, 1);
+  assert.ok(kept[0] === kept[1] && kept[0] === plain.state.params, 'one params object throughout');
+  // The real params are back on the state after a stage that declares, whether it finished or threw.
+  const seen = [];
+  const both = solve(validate({ ...minimal(), params: { a: knob(), b: knob() }, build: [['one', (s) => { seen.push(s.params); }, ['a']], ['two', (s) => { seen.push(s.params); return s.params.b; }, ['a']]] }), 1);
+  assert.notEqual(seen[0], both.state.params);
+  assert.ok(Object.isFrozen(seen[0]) && !Object.isFrozen(both.state.params));
+  assert.equal(both.stages.error.stage, 'two');
+  assert.equal(both.state.params.b, 0.5, 'readable after the failure');
+  assert.deepEqual(Object.keys(seen[0]), ['a', 'b'], 'the view lists every param, and only the declared ones can be read');
+  assert.equal(Object.getOwnPropertyDescriptor(seen[0], 'a').value, 0.5);
+});
+
+test('a reused solve equals a full solve bit for bit for every parameter change', () => {
+  const runs = [0, 0, 0], p = layered(runs), cache = {};
+  const names = ['field', 'tilt', 'shade'];
+  let was = null;
+  /** One cached solve, against a plain one of the same arguments, and which stages it ran. */
+  const step = (what, seed, params, at = p) => {
+    runs.fill(0);
+    const got = solve(at, seed, params, { cache });
+    const ran = runs.slice();
+    const want = solve(at, seed, params);
+    sameAs(digestOf(got.state), digestOf(want.state), what);
+    assert.equal(JSON.stringify(got.manifest), JSON.stringify(want.manifest), `${what}: the recipe`);
+    assert.deepEqual(got.stages.ms.map(([n]) => n), names, `${what}: every declared stage is reported`);
+    assert.equal(got.stages.error, null);
+    assert.ok(got.state.pair[0] === got.state.shared && got.state.pair[1] === got.state.shared, `${what}: one object is still one object`);
+    // The first stage that reads a param that moved, or all of them when nothing but params can have moved.
+    const next = { a: 0.5, b: 0.5, c: 0.5, ...params };
+    const moved = was && was.seed === seed && was.at === at ? Object.keys(next).filter((k) => !Object.is(next[k], was.params[k])) : null;
+    const reader = moved === null ? 0 : LAYERS.findIndex((reads) => reads.some((k) => moved.includes(k)));
+    // With nothing moved, the last stage that reads a param runs again.
+    const from = reader < 0 ? LAYERS.length - 1 : reader;
+    assert.equal(got.stages.reused, from, `${what}: stages reused`);
+    assert.deepEqual(ran, names.map((_, i) => (i < from ? 0 : 1)), `${what}: stages run`);
+    was = { seed, at, params: next };
+    return got;
+  };
+  step('the first solve', 1, {});
+  step('nothing changed', 1, {});
+  step('a alone', 1, { a: 0.9 });
+  step('b alone', 1, { a: 0.9, b: 0.1 });
+  step('c alone', 1, { a: 0.9, b: 0.1, c: 0.8 });
+  step('b and c', 1, { a: 0.9, b: 0.6, c: 0.2 });
+  step('a and c', 1, { a: 0.1, b: 0.6, c: 0.7 });
+  step('back to an earlier value', 1, { a: 0.9, b: 0.6, c: 0.7 });
+  step('the same again', 1, { a: 0.9, b: 0.6, c: 0.7 });
+  // Each param at its three pins, one at a time.
+  for (const k of ['a', 'b', 'c']) for (const v of [0, 1, 0.5]) step(`${k} at ${v}`, 1, { [k]: v });
+  step('one more nudge of a', 1, { a: 0.5000001 });
+  step('another seed', 2, {});
+  step('and a change under it', 2, { b: 0.75 });
+  step('the first seed again', 1, { b: 0.75 });
+  const wide = atBox(p, { w: 160, h: 80 });
+  step('another box', 1, {}, wide);
+  step('and a change under it', 1, { a: 0.25 }, wide);
+  step('back to the first box', 1, { a: 0.25 });
+  assert.equal(JSON.stringify(solve(wide, 1).state.box), '{"w":160,"h":80}');
+});
+
+test('a reused solve never shares memory with the cache or with an earlier solve', () => {
+  const runs = [0, 0, 0], p = layered(runs), cache = {};
+  const first = solve(p, 1, {}, { cache });
+  // Spoil everything the first solve handed out: neither the cache nor the next solve may see it.
+  first.state.field.fill(7);
+  first.state.out.fill(5);
+  first.state.shared.n = 99;
+  first.state.tree.kids.length = 0;
+  first.state.pair.length = 0;
+  const second = solve(p, 1, { c: 0.9 }, { cache });
+  assert.equal(second.stages.reused, 2);
+  sameAs(digestOf(second.state), digestOf(solve(p, 1, { c: 0.9 }).state), 'after the first state was spoiled');
+  second.state.out.fill(3);
+  second.state.field[0] = 1e9;
+  second.state.shared.n = -1;
+  second.state.tree.name = 'spoiled';
+  const third = solve(p, 1, { c: 0.9 }, { cache });
+  assert.equal(third.stages.reused, 2, 'nothing changed: only the last stage that reads a param runs again');
+  sameAs(digestOf(third.state), digestOf(solve(p, 1, { c: 0.9 }).state), 'after the second state was spoiled');
+  assert.ok(third.state !== second.state && third.state.field.buffer !== second.state.field.buffer && third.state.out.buffer !== second.state.out.buffer);
+  third.state.tree.kids[1].at.push(0);
+  // A move of c starts from what the cache kept before shade, not from the state the second solve handed out and spoiled.
+  sameAs(digestOf(solve(p, 1, { c: 0.4 }, { cache }).state), digestOf(solve(p, 1, { c: 0.4 }).state), 'a second move of c');
+  sameAs(digestOf(solve(p, 1, { a: 0.1, c: 0.9 }, { cache }).state), digestOf(solve(p, 1, { a: 0.1, c: 0.9 }).state), 'the next move starts from what the cache kept');
+});
+
+test('state that cannot be copied falls back to a full solve', () => {
+  const cases = {
+    'a function': [(s) => { s.f = () => 1; }, []],
+    'a class instance': [(s) => { s.o = new (class Thing {})(); }, []],
+    'a symbol key': [(s) => { s[Symbol('k')] = 1; }, []],
+    'a Map': [(s) => { s.m = new Map([[1, 2]]); }, []],
+    'a sparse array': [(s) => { s.a = [1, , 3]; }, []],
+    'an array with a property of its own': [(s) => { s.a = [1, 2]; s.a.name = 'x'; }, []],
+    'a typed array with a property of its own': [(s) => { s.g = new Float32Array(4); s.g.cols = 2; }, []],
+    'an array with a symbol key': [(s) => { s.g = [1, 2]; s.g[Symbol.for('cols')] = 2; }, []],
+    'a typed array with a symbol key': [(s) => { s.g = new Float32Array(4); s.g[Symbol.for('cols')] = 2; }, []],
+    'an accessor': [(s) => { Object.defineProperty(s, 'g', { get: () => 1, enumerable: true }); }, []],
+    'a Buffer': [(s) => { s.b = Buffer.from([1, 2, 3]); }, []],
+    'two views of one buffer': [(s) => { const b = new ArrayBuffer(8); s.x = new Uint8Array(b); s.y = new Uint32Array(b); }, []],
+    'half of a buffer': [(s) => { s.x = new Float64Array(8).subarray(2, 6); }, []],
+    'a frozen object': [(s) => { s.o = Object.freeze({ a: 1 }); }, []],
+    'a stage that keeps its view of the params': [(s) => { s.keep = s.params; }, ['a']],
+  };
+  for (const [what, [make, reads]] of Object.entries(cases)) {
+    const runs = [0, 0];
+    const p = validate({
+      ...minimal(),
+      params: { a: knob(), b: knob() },
+      build: [['make', (s) => { runs[0]++; make(s); }, reads], ['use', (s) => { runs[1]++; s.used = s.params.a * 10 * (s.g ? (s.g.cols || s.g[Symbol.for('cols')]) : 1); }, ['a']]],
+    });
+    const cache = {};
+    for (const params of [{}, { a: 0.9 }, { a: 0.9 }, { a: 0.2, b: 0.3 }]) {
+      runs.fill(0);
+      const got = solve(p, 1, params, { cache });
+      assert.deepEqual(runs, [1, 1], `${what}: every stage runs again`);
+      assert.equal(got.stages.reused, 0, what);
+      assert.equal(got.stages.error, null, what);
+      const want = solve(p, 1, params);
+      assert.equal(got.state.used, want.state.used, what);
+      assert.equal(digestOf(got.state.params), digestOf(want.state.params), what);
+    }
+  }
+});
+
+test('a failing build clears the cache', () => {
+  const runs = [0, 0, 0], p = layered(runs, true), cache = {};
+  solve(p, 1, {}, { cache });
+  runs.fill(0);
+  const bad = solve(p, 1, { c: 0.9 }, { cache });
+  assert.deepEqual([bad.stages.error.stage, bad.stages.error.at, bad.stages.error.of, bad.stages.error.message], ['shade', 2, 3, 'too bright']);
+  assert.deepEqual(runs, [0, 0, 1], 'it started from the stage that reads c');
+  assert.equal(Object.isFrozen(bad.state.params), false, 'the real params are on the partial state');
+  assert.equal(bad.state.params.c, 0.9);
+  runs.fill(0);
+  const good = solve(p, 1, { c: 0.3 }, { cache });
+  assert.deepEqual(runs, [1, 1, 1], 'the next solve is a full one');
+  assert.equal(good.stages.reused, 0);
+  sameAs(digestOf(good.state), digestOf(solve(p, 1, { c: 0.3 }).state), 'after a failed solve');
+  // A failure in a cold solve leaves nothing behind either.
+  const fresh = {};
+  assert.equal(solve(p, 1, { c: 0.95 }, { cache: fresh }).stages.error.stage, 'shade');
+  runs.fill(0);
+  assert.equal(solve(p, 1, { c: 0.1 }, { cache: fresh }).stages.reused, 0);
+  assert.deepEqual(runs, [1, 1, 1]);
+});
+
+test('a piece that declares nothing solves exactly as before', () => {
+  const runs = [0, 0];
+  const plain = validate({ ...minimal(), params: { a: knob() }, build: [['one', (s) => { runs[0]++; s.x = s.params.a; }], ['two', (s) => { runs[1]++; s.y = s.x * 2; }]] });
+  assert.equal('reused' in solve(plain, 1).stages, false, 'no key without a cache');
+  const cache = {};
+  for (const a of [0.1, 0.1, 0.9]) {
+    runs.fill(0);
+    const got = solve(plain, 1, { a }, { cache });
+    assert.equal(got.state.y, a * 2);
+    assert.deepEqual(runs, [1, 1], 'every stage runs, as it always did');
+    assert.equal('reused' in got.stages, false, 'and a cache changes nothing it was not asked to');
+  }
+  assert.deepEqual(cache, {}, 'a build that declares nothing leaves nothing in a cache');
+  // A piece that declares gets no key either without a cache.
+  assert.equal('reused' in solve(layered([0, 0, 0]), 1).stages, false);
+  // `until` is a look at part of a build: it neither reads nor writes the cache.
+  const lruns = [0, 0, 0], p = layered(lruns), kept = {};
+  solve(p, 1, {}, { cache: kept });
+  lruns.fill(0);
+  const half = solve(p, 1, { b: 0.9 }, { cache: kept, until: 'tilt' });
+  assert.deepEqual(lruns, [1, 1, 0], 'the look runs from the start');
+  assert.equal('reused' in half.stages, false);
+  assert.equal('out' in half.state, false);
+  lruns.fill(0);
+  const full = solve(p, 1, { b: 0.9 }, { cache: kept });
+  assert.deepEqual([full.stages.reused, ...lruns], [2, 0, 0, 1], 'and the cache is as the last full solve left it');
+  sameAs(digestOf(full.state), digestOf(solve(p, 1, { b: 0.9 }).state), 'after a look');
+  assert.match(grab(() => solve(p, 1, {}, { cache: true })).message, /^solve: options\.cache must be an object/);
+});

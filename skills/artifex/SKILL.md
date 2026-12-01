@@ -294,7 +294,7 @@ contract fields.
   name: 'kebab-case',
   size: { w, h },                 // the DESIGN BOX. It never changes unless `boxes` says so.
   state: () => ({}),              // a fresh object per solve
-  build: [['stage name', fn]],    // pure in seed, data and params; named for errors
+  build: [['stage name', fn, [params read]]], // pure in seed, data, params; named for errors; opt-in
   draw(surface, state, t, clock), // pure in (state, t). t is NORMALISED, [0,1]
   seed: 1,                        // zero is a seed
   time: null,                     // or { duration (seconds), hz, loop? }

@@ -356,6 +356,8 @@ function bundleSource() {
 var names = Object.keys(EXAMPLES);
 // base is the piece as declared; current is base at the box chosen for it.
 var base = null, current = null, currentName = null, solved = null, t = 0, playing = false, overrides = {}, raf = 0, videoBusy = false, filmBusy = false;
+// What the last build kept, so a slider that moves a parameter only some stages read builds again from the first of those (core/piece.js solve, options.cache).
+var buildCache = {};
 // The live player shows the piece alone, fitted to the window, and a piece that
 // declares boxes takes the window's box. view is device pixels per design unit.
 var player = /(^|[?&])player=1(&|$)/.test(String(location.search || '')), view = 1;
@@ -444,6 +446,7 @@ function select(name) {
   currentName = name;
   document.getElementById('previewGroup').hidden = !current.preview;
   overrides = {};
+  buildCache = {};
   document.getElementById('seed').value = current.seed;
   sizeCanvas();
   buildBox();
@@ -676,7 +679,7 @@ function resolve() {
     if (current.play) {
       playSession = playMod.session(current, Number(document.getElementById('seed').value), overrides, { reducedMotion: reducedMotion() });
       solved = playSession.solved;
-    } else solved = piece.solve(current, Number(document.getElementById('seed').value), overrides);
+    } else solved = piece.solve(current, Number(document.getElementById('seed').value), overrides, { cache: buildCache });
     err.textContent = '';
     errNext.textContent = '';
   } catch (e) { failBuild(String(e.message)); return; }

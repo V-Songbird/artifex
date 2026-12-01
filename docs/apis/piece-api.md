@@ -1,7 +1,7 @@
 ---
 type: api_spec
-summary: "Shows a runnable custom Artifex piece and the public validation, noise, responsive-box, curve-contact and spatial-relation, interactive-piece and session, solving, rendering, key-outline, depth-armature, cross-contour, path-growing, simulation, static-layer, sprite, image, colour-dissolve, soundtrack and film-finish entry points."
-related_files: ["core/piece.js", "core/sim.js", "core/planck.js", "tests/sim.test.js", "examples/cascade.js", "examples/drape.js", "core/rand.js", "tests/rand.test.js", "core/render.js", "core/time.js", "core/film.js", "core/webgpu-preview.js", "core/surface-vector.js", "examples/pixel-field.js", "examples/refit.js", "examples/readout.js", "examples/drift.js", "examples/settle.js", "examples/cues.js", "examples/stride.js", "core/layer.js", "core/sound.js", "skills/artifex/film-scaffold.cjs", "core/colour.js", "core/finish.js", "core/flash.js", "core/export.js", "tests/finish.test.js", "tests/layer.test.js", "tests/fixtures/sprite-film.cjs", "tests/toolkit.test.js", "tests/piece.test.js", "tests/render.test.js", "tests/time.test.js", "tests/sound.test.js", "tests/film.test.js", "tests/webgpu-preview.test.js", "core/geom.js", "tests/geom.test.js", "core/clip.js", "core/clipper2.js", "core/armature.js", "tests/armature.test.js", "core/path.js", "core/image.js", "tools/image.js", "tests/image.test.js", "tools/fixtures/image-piece.cjs", "core/play.js", "tests/play.test.js", "tests/page-play.test.js", "tools/fixtures/play-piece.cjs"]
+summary: "Shows a runnable custom Artifex piece and the public validation, noise, responsive-box, curve-contact and spatial-relation, interactive-piece and session, solving, build-stage reuse, rendering, key-outline, depth-armature, cross-contour, path-growing, simulation, static-layer, sprite, image, colour-dissolve, soundtrack and film-finish entry points."
+related_files: ["core/piece.js", "core/sim.js", "core/planck.js", "tests/sim.test.js", "examples/cascade.js", "examples/drape.js", "core/rand.js", "tests/rand.test.js", "core/render.js", "core/time.js", "core/film.js", "core/webgpu-preview.js", "core/surface-vector.js", "examples/pixel-field.js", "examples/refit.js", "examples/readout.js", "examples/drift.js", "examples/settle.js", "examples/cues.js", "examples/stride.js", "core/layer.js", "core/sound.js", "skills/artifex/film-scaffold.cjs", "core/colour.js", "core/finish.js", "core/flash.js", "core/export.js", "tests/finish.test.js", "tests/layer.test.js", "tests/fixtures/sprite-film.cjs", "tests/toolkit.test.js", "tests/piece.test.js", "tests/render.test.js", "tests/time.test.js", "tests/sound.test.js", "tests/film.test.js", "tests/webgpu-preview.test.js", "core/geom.js", "tests/geom.test.js", "core/clip.js", "core/clipper2.js", "core/armature.js", "tests/armature.test.js", "core/path.js", "core/image.js", "tools/image.js", "tests/image.test.js", "tools/fixtures/image-piece.cjs", "core/play.js", "tests/play.test.js", "tests/page-play.test.js", "tools/fixtures/play-piece.cjs", "tools/build-page.js", "tests/page-preview.test.js"]
 ---
 
 # Piece API
@@ -31,7 +31,7 @@ The command writes `out/first.svg`, containing one horizontal stroke. The piece 
 | `validate(piece)` | Returns a normalized copy or throws `PieceError` naming invalid or unknown fields. Its `.diagnostic` is `{ code, path }` for a caller that acts on the refusal: `not-object` (`expected` `'object'`, `got` the type read, such as `'array'`), `unknown-key` (`path` `''`, `expected` every known key, `got` the unknown ones), `missing-key` and `invalid-field` (`path` the top-level field, `expected` its `FIELDS` doc), or `conflict` (`path` the field the message names, which is fine alone but not with another one). Every other `PieceError`, from `atBox`, `parseReframe`, `solve` or a play session, has `.diagnostic` `null`. |
 | `atBox(validatedPiece, { w, h })` | Returns the piece at another design box it declares in `boxes`, or itself at its own size; throws `PieceError` naming the box and the range it falls outside. Given a list of boxes instead, returns the piece playing that [box timeline](#box-timeline). See [responsive boxes](#responsive-boxes). |
 | `boxAt(pieceOrState, t = 0)` | Returns `{ w, h, x, y, from, to, u }` for the active design box at playhead `t` in `[0, 1]`, reading a validated `piece` or a solved `state` (`{ box, reframe }`). Without `reframe`, returns `{ w, h, x: 0, y: 0, from: 0, to: 0, u: 0 }`; along `reframe`, eases width and height by `ease.smooth(u)` centred in the frame, matching `clock.box`. |
-| `solve(validatedPiece, seed, params, options)` | Creates state, applies parameter overrides, and runs named build stages; stage errors are returned in `stages.error`, and a `state()` that throws or returns no object is returned there too, as a stage called `state()` with no stage run. `options.until` names a build stage: `solve` stops after it and returns the state as that stage left it, and a name no stage has throws `PieceError` listing the declared stages. |
+| `solve(validatedPiece, seed, params, options)` | Creates state, applies parameter overrides, and runs named build stages; stage errors are returned in `stages.error`, and a `state()` that throws or returns no object is returned there too, as a stage called `state()` with no stage run. `options.until` names a build stage: `solve` stops after it and returns the state as that stage left it, and a name no stage has throws `PieceError` listing the declared stages. `options.cache`, an object you keep between solves such as `{}`, lets a build whose stages [declare the params they read](#declaring-what-a-build-stage-reads) run again only from the first stage that reads a param that changed; the result then carries `stages.reused`, the number of leading stages not run again, and equals a full solve bit for bit. |
 | `drawFrame(surface, validatedPiece, solved, t, options)` | Draws onto a Canvas2D-shaped surface at a quantized playhead; `options.scale` controls output scale, `options.shutter` (`1` to `16`, or `{ samples, angle, jitter }`; `1` draws one instant) averages `draw` in linear light over sub-frames as [`finish.shutter`](#film-finish) describes, and `options.export: true` enables a declared `finish.shutter` while keeping live preview at `S = 1`. |
 | `renderVector(piece, options)` | Validates, solves, and renders SVG, returning `svg`, `marks`, `seed`, `t`, `stages`, and `manifest`. |
 | `playheads(piece)` | Returns the playheads of every distinct drawn frame, or `[0]` for a still. |
@@ -44,7 +44,7 @@ Do not require [`core/export.js`](../../core/export.js) from a piece. It saves f
 
 ## State and time
 
-Parameters declare `{ min, max, value, meaning }`. Validated values reach drawing code through `state.params`. The short `meaning` describes the parameter's visual effect. It must be a non-empty string of at most 120 characters, or validation refuses the piece. Each declared parameter should affect the output.
+Parameters declare `{ min, max, value, meaning }`. Validated values reach drawing code through `state.params`. The short `meaning` describes the parameter's visual effect. It must be a non-empty string of at most 120 characters, or validation refuses the piece. Each declared parameter should affect the output. A `--param` sweep of the [contact-sheet tool](../knowledge/command-line-tools.md#contact-sheet-sweeps-and-metrics) reports whether it does, as `window.__sheet.sensitivity`.
 
 A piece with a timeline declares `time: { duration, hz, loop? }`: `duration` is the film's length in seconds, not a frame count, and `hz` is the number of frames drawn per second. A still declares `time: null` or leaves it out.
 
@@ -53,6 +53,67 @@ A piece with a timeline declares `time: { duration, hz, loop? }`: `duration` is 
 For more than one frame, a looping timeline uses `i/n` and a non-looping timeline uses `i/(n-1)`. A single-frame timeline uses playhead zero. Drawing and export use one frame grid, computed inside Artifex; a piece only receives `t` and `clock` in `draw` and never computes the grid itself.
 
 For fixed source, input data, parameters, output configuration, and execution environment, repeated seed/playhead pairs must produce the same frame. Use addressed randomness from [`core/rand.js`](../../core/rand.js); do not make drawing depend on prior calls or wall-clock time.
+
+## Declaring what a build stage reads
+
+A build stage is `[name, fn]`. It can take a third item, the names of the params it reads: `[name, fn, ['spread']]`. A solve can then skip the stages before the first one that reads a param that changed, so a slider move is cheap when the early stages are slow. A piece that declares nothing solves as it always has.
+
+- `[]` says the stage reads no param.
+- A stage with no third item can read any param, as before, and runs again on every solve.
+- Each name must be a param the piece declares, and can appear only once. `validate` refuses a name the piece does not declare, a repeated name and a third item that is not an array of non-empty strings, and names the stage.
+
+A stage that declares its reads is held to them in every solve, with a cache or without. It sees `state.params` as a frozen copy that holds its declared names as plain values and throws on every other declared param: `stage "push" read params.warmth, which it does not declare; declare it in the stage's reads`. The error comes back in `stages.error`, as any stage error does, so a missing name fails in a test or an export and never leaves a picture that ignores a slider. A stage must read params through `state.params` while it runs. A stage that keeps the view, as in `s.keep = s.params`, makes the state uncopyable (see below), and a read that goes round the view cannot be checked.
+
+Declare a stage that reads nothing as `[]`, not by leaving the item out: a stage with no third item makes every stage after it run again, and nothing after it can be reused. Put the slowest stages, and the ones that read the fewest params, first.
+
+### Reuse a solve
+
+```js
+const cache = {};
+const first = solve(piece, 1, { warmth: 0.2 }, { cache });   // runs every stage
+const next = solve(piece, 1, { warmth: 0.8 }, { cache });    // runs `colour` alone
+```
+
+Keep one `cache`, an object that starts as `{}`, for the piece you solve in turn, and pass it to each `solve`. The first solve runs every stage and keeps a copy of the state as it stands before each stage that reads a param. A later solve compares each param with the last solve's by `Object.is`. It starts from the copy kept before the first stage that declares nothing or reads a param that changed, and runs that stage and every stage after it. When no stage reads a param that changed, it starts from the copy kept before the last stage that reads a param, so a param only `draw` reads still runs that one stage again. To keep it cheap, end the build with a stage that reads the params only `draw` uses and does nothing else, such as `['hold', () => {}, ['tone']]`.
+
+`stages.ms` still lists every stage, with 0 for a stage not run again. `stages.reused` is the number of stages at the start that were not run again, which is the index of the stage the solve started from: 0 on the first solve. The key is there only when the cache is in use. A build with no declaring stage, or a solve with `options.until`, has none, and `until` neither reads nor writes the cache.
+
+A new piece, seed, box, box timeline or list of images starts the cache again. A solve that reuses returns the state a full solve returns, equal bit for bit, in memory of its own: nothing it hands back is shared with the cache or with an earlier solve, so changing one result cannot change the next.
+
+This piece declares three stages. The table shows which run when params move after a first solve at the same seed and box.
+
+```js
+params: {
+  spread: { min: 0, max: 1, value: 0.5, meaning: 'moves the dots apart' },
+  warmth: { min: 0, max: 1, value: 0.5, meaning: 'shifts the colour from cool to warm' },
+},
+build: [
+  // Reads no param, so it runs once however the params move.
+  ['scatter', (s) => { s.dots = Array.from({ length: 20000 }, (_, i) => ({ x: (i * 7919) % 1000, y: (i * 104729) % 1000 })); }, []],
+  // Changes what scatter made, so a move of spread starts from the state kept before this stage.
+  ['push', (s) => { for (const d of s.dots) d.x += s.params.spread * 50; }, ['spread']],
+  ['colour', (s) => { s.hue = 200 - 160 * s.params.warmth; }, ['warmth']],
+],
+```
+
+| Params that moved | Stages that run | `stages.reused` |
+| --- | --- | --- |
+| none | `colour` | 2 |
+| `warmth` | `colour` | 2 |
+| `spread` | `push`, `colour` | 1 |
+| `spread` and `warmth` | `push`, `colour` | 1 |
+
+### When a solve runs every stage
+
+A solve runs every stage, and says so with `stages.reused` of 0, when:
+
+- it is the first solve with that cache, or the piece, seed, box, box timeline or images changed;
+- the last solve failed: a failed build clears the cache, so the next solve is a full one;
+- a param moved that the first stage reads, or the first stage declares nothing, so there is no earlier stage to start after;
+- no stage after the first reads a param, so no copy is kept to start from. Such a build is solved in full every time, whatever moves;
+- the state holds something a copy cannot reproduce exactly. A function, a symbol, a class instance, a `Map`, a `Set`, a `Date`, a getter or setter, a sparse array, an array or typed array with an enumerable property or a symbol key of its own, a frozen object, a `Buffer`, two typed arrays on one buffer and a view of part of a buffer are all refused. A property that is not enumerable, put on an array or a typed array with `Object.defineProperty`, is not looked for: listing every own name costs over twice as much as the check made, so keep such data in a plain object. Plain objects, arrays, strings, numbers (`-0`, `NaN` and bigint included), `undefined`, `null` and typed arrays that each own their whole buffer copy exactly, and a reference shared by two parts of the state stays shared. A piece whose state cannot be copied solves in full every time, and the cache stays off until the piece, seed, box or images change.
+
+A cache costs memory and a copy. It keeps up to one copy of the state for each stage that reads a param, and a solve that reuses copies the state it starts from. A solve also copies the state before each reading stage it runs after the first, and looks through each typed array in that copy for properties of its own, which takes tens of milliseconds for a million elements: 17 ms for a state's one array of 590 thousand. A move of a param that an early stage reads is slower than without a cache when a later stage reads a param and the state holds large typed arrays. It pays when the stages it skips take longer than those copies, so time your piece's slider move before and after you declare reads. `solve` still makes the state and copies the images on every solve. The built page passes a cache of its own on every slider move, and starts it again when you choose another piece.
 
 ## Interactive pieces
 

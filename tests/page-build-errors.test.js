@@ -179,6 +179,59 @@ test('a pending valid PNG retains its original recipe when a later rebuild fails
   assert.equal(api.manifest(), null);
 });
 
+// A piece whose stages declare what they read, the second of which fails while its slider is over 0.8.
+function declaring(module) {
+  module.exports = {
+    soft: {
+      name: 'soft', size: { w: 40, h: 30 }, seed: 7,
+      params: { reach: { min: 0, max: 1, value: 0.5, meaning: 'how far each stroke travels' } },
+      build: [
+        ['prepare', (state) => { window.runs.push('prepare'); state.width = 12; }, []],
+        ['stretch', (state) => {
+          window.runs.push('stretch');
+          if (state.params.reach > 0.8) throw new Error('fixture reach too far');
+          state.wide = state.width + state.params.reach * 10;
+        }, ['reach']],
+      ],
+      draw(surface, state) { surface.fillRect(0, 0, state.wide, 10); },
+    },
+  };
+}
+
+test('a slider move that fails a reused build names the stage, and the next good move builds the whole piece again', () => {
+  const open = () => {
+    const runs = [], drawn = [];
+    const page = fakePage({
+      modules: { 'examples/index.js': declaring }, window: { runs }, fields: () => ({ disabled: false }),
+      onContext(g) { const { fillRect } = g; g.fillRect = function (...args) { drawn.push(args); return fillRect.apply(this, args); }; },
+    });
+    const slider = page.elements.get('params').children[2];
+    return { ...page, drawn, ran: () => runs.splice(0).join(' '), move: (v) => { slider.value = v; slider.oninput(); } };
+  };
+  const p = open();
+  assert.equal(p.ran(), 'prepare stretch');
+  p.move(0.6);
+  assert.equal(p.ran(), 'stretch', 'only the stage that reads reach runs');
+  p.move(0.9);
+  assert.equal(p.ran(), 'stretch');
+  assert.equal(p.api.read().error, 'build stage "stretch" (2 of 2) threw: fixture reach too far');
+  assert.equal(p.api.manifest(), null, 'partial state must not be offered as a replay recipe');
+  assert.equal(p.elements.get('errnext').textContent.startsWith('Playback and exports are off'), true);
+  assert.equal(p.png.disabled, true);
+  const shown = p.drawn.length;
+  p.move(0.3);
+  assert.equal(p.ran(), 'prepare stretch', 'a failed build leaves nothing to start from');
+  assert.equal(p.api.read().error, null);
+  assert.equal(p.png.disabled, false);
+  assert.ok(p.drawn.length > shown, 'the picture is back');
+  // It is the picture a page that never failed draws at that value.
+  const cold = open();
+  cold.move(0.3);
+  assert.deepEqual(p.drawn.at(-1), cold.drawn.at(-1));
+  p.move(0.4);
+  assert.equal(p.ran(), 'stretch', 'and the move after it reuses again');
+});
+
 test('an earlier video rejection cannot replace the status of a newly selected valid piece', async () => {
   const { api, elements } = openPage({ videoFailure: 'fixture encoder failed' });
   api.setSeed(42);

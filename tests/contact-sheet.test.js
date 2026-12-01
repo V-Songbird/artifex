@@ -14,6 +14,7 @@ const {
   main, sheetPlans, sheetStem, sheetWidth, drawsInPage, refuseSheet, soundPicture, soundSummary, beatSummary, shotList, USAGE,
   contactList, CONTACT_WINDOW, MAX_CONTACTS, recordMarks, paintOrder, layerSwaps, partCover, figureFill, silhouette, PAINT, armatureList, jointFaults, armatureText, ARMATURE_RULES,
   viewPlan, planText, planPage, cutPlan, cutOverlay, strayEdge, massShare, litArea, CUT_RULES, declaredValues, levelText, failureText,
+  SENSITIVITY, sweepAxes, sweepSensitivity, sensitivityText,
 } = require('../tools/contact-sheet.js');
 const { styleCause } = require('../tools/styles.js');
 const { playheads, drawFrame } = require('../core/render.js');
@@ -5031,4 +5032,158 @@ test('contact sheet: --motion measures every frame against the one before and re
   assert.throws(() => parseArgs(['readout', '--motion']), /--motion belongs to a time strip/);
   assert.doesNotMatch(page(['readout'], 3, 1, [], null, null, { frames: 3 }), /motionSummary/, 'the plain strip page is unchanged');
   assert.match(page(['readout'], 3, 1, [], null, null, { frames: 3, motion: true }), /function motionSummary\(/);
+});
+
+test('contact sheet: --motion reports a frame that stands out in luminance for one frame, and not a cut, a ramp, a finish flicker or a drawing held two frames', () => {
+  const { motionSummary, MOTION } = require('../tools/contact-sheet.js');
+  const series = (n, edits = {}) => Array.from({ length: n }, (_, f) => edits[f] ?? 100);
+  const pops = (means, cuts = []) => motionSummary(new Array(means.length).fill(0), 24, cuts, MOTION, means).pops;
+  assert.equal(MOTION.pop, 8, 'a threshold a finish flicker (about 6.4 levels) stays under');
+  // A frame brighter than both neighbours, and one darker; the rise is signed.
+  assert.deepEqual(pops(series(48, { 20: 130, 30: 70 })), [{ frame: 20, seconds: 0.833, rise: 30 }, { frame: 30, seconds: 1.25, rise: -30 }]);
+  // The smaller side is the rise, and the neighbours may differ a little.
+  assert.deepEqual(pops(series(48, { 19: 100, 20: 130, 21: 104 })).map((q) => [q.frame, q.rise]), [[20, 26]]);
+  assert.deepEqual(pops(series(48, { 20: 130, 21: 109 })).map((q) => [q.frame, q.rise]), [[20, 21]], 'neighbours 9 apart, under half of 21');
+  assert.deepEqual(pops(series(48, { 20: 130, 21: 111 })), [], 'neighbours 11 apart, over half of 19: a step, not a pop');
+  // The threshold: 8 levels pops, 7.5 does not.
+  assert.deepEqual(pops(series(48, { 20: 108 })).map((q) => q.rise), [8]);
+  assert.deepEqual(pops(series(48, { 20: 107.5 })), []);
+  assert.deepEqual(pops(series(48, { 20: 106.4 })), [], 'a finish flicker of about 2.5 percent');
+  // A cut at the frame or at the one after it is no pop; a cut one frame further out leaves it.
+  const spike = series(48, { 20: 130 });
+  assert.deepEqual([[20], [21], [19], [22]].map((cuts) => pops(spike, cuts).length), [0, 0, 1, 1]);
+  // A hold of two frames, a step, a ramp, and the first and last frames.
+  assert.deepEqual(pops(series(48, { 20: 130, 21: 130 })), []);
+  assert.deepEqual(pops(Array.from({ length: 48 }, (_, f) => (f < 20 ? 100 : 130))), []);
+  assert.deepEqual(pops(Array.from({ length: 48 }, (_, f) => 100 + 10 * f)), []);
+  assert.deepEqual(pops(series(48, { 0: 150, 47: 150 })), []);
+  // On twos: every drawing held two frames, alternating 100 and 130.
+  assert.deepEqual(pops(Array.from({ length: 48 }, (_, f) => (f >> 1) % 2 ? 130 : 100)), []);
+  // Without means there are no pops and no means; with them the means come back to three digits.
+  const plain = motionSummary(new Array(48).fill(0), 24, [], MOTION);
+  assert.deepEqual([plain.pops, plain.means], [[], []]);
+  assert.deepEqual(motionSummary([0, 0, 0], 24, [], MOTION, [100.12345, 100, 100]).means, [100.123, 100, 100]);
+});
+
+test('contact sheet: sweepAxes lists the cells that differ in one parameter alone', () => {
+  const p = validate(EXAMPLES.drift);
+  assert.deepEqual(sweepAxes(4, ['strokes'], 1), [{ key: 'strokes', lines: [[0, 1, 2, 3]] }]);
+  for (const [names, seeds, rows] of [[['strokes', 'reach'], null, 3], [['reach'], [4, 5, 6], 3], [['turn'], null, 1]]) {
+    const cells = planSheet(p, 3, names, seeds), axes = sweepAxes(3, names, rows);
+    assert.equal(cells.length, 3 * rows);
+    assert.deepEqual(axes.map((a) => a.key), names);
+    for (const axis of axes) {
+      const others = names.filter((k) => k !== axis.key);
+      assert.equal(axis.lines.flat().length, cells.length, 'every cell is on one line of each key');
+      for (const line of axis.lines) {
+        assert.equal(line.length, 3);
+        const values = line.map((i) => cells[i].params[axis.key]), { min, max } = p.params[axis.key];
+        assert.ok(values[0] === min && values[2] === max && values[0] < values[1] && values[1] < values[2], `${axis.key} runs from its min to its max along a line: ${values}`);
+        for (const k of others) assert.equal(new Set(line.map((i) => cells[i].params[k])).size, 1, `${k} stays put along ${axis.key}`);
+        assert.equal(new Set(line.map((i) => cells[i].seed)).size, 1, 'one seed to a line');
+      }
+    }
+  }
+  assert.deepEqual(sweepAxes(3, ['strokes', 'reach'], 3).map((a) => a.lines), [[[0, 1, 2], [3, 4, 5], [6, 7, 8]], [[0, 3, 6], [1, 4, 7], [2, 5, 8]]]);
+});
+
+test('contact sheet: sweepSensitivity tells a dead, a saturated and a live parameter apart', () => {
+  const rules = SENSITIVITY, line = [[0, 1, 2, 3, 4]];
+  const flat = (...levels) => levels.map((v) => [v, v, v]);
+  const on = (levels) => sweepSensitivity([{ key: 'k', lines: line }], levels, rules)[0];
+  const live = on(flat(10, 40, 70, 100, 130));
+  assert.deepEqual(live, { key: 'k', samples: 5, lines: 1, steps: [30, 30, 30, 30], peak: 30, state: 'live', flatLow: 0, flatHigh: 0 });
+  assert.equal(on(flat(50, 50, 50, 50, 50)).state, 'dead');
+  assert.equal(on(flat(50, 50, 50, 50, 50)).peak, 0);
+  assert.equal(on(flat(50, 50.2, 50, 50.3, 50)).state, 'dead', 'steps under half a level are noise');
+  assert.equal(on(flat(50, 50.6, 50, 50.3, 50)).state, 'live', 'a step over half a level is not');
+  const top = on(flat(10, 40, 70, 100, 100)), bottom = on(flat(10, 10, 40, 70, 100)), both = on(flat(10, 10, 60, 110, 110));
+  assert.deepEqual([top.state, top.flatLow, top.flatHigh], ['saturated', 0, 1]);
+  assert.deepEqual([bottom.state, bottom.flatLow, bottom.flatHigh], ['saturated', 1, 0]);
+  assert.deepEqual([both.state, both.flatLow, both.flatHigh], ['saturated', 1, 1]);
+  assert.equal(on(flat(10, 40, 70, 100, 100.5)).state, 'saturated', 'a last step of 0.5 is under a tenth of 30');
+  assert.equal(on(flat(10, 40, 70, 100, 104)).state, 'live', 'a last step of 4 is over a tenth of 30');
+  // A step in the middle alone is live: the flat ends are what saturate, not a flat middle.
+  assert.equal(on(flat(10, 50, 50, 50, 90)).state, 'live');
+  // One block moving is enough: the largest step of any block counts.
+  assert.equal(on([[0, 0, 0], [0, 0, 0], [0, 9, 0], [0, 0, 0], [0, 0, 0]]).peak, 9);
+  // A cell that did not draw, or a grid of another size, leaves that step unmeasured.
+  const missing = on([[10], [10], null, [10], [10]]);
+  assert.deepEqual([missing.state, missing.steps, missing.peak], ['unmeasured', [0, null, null, 0], 0]);
+  assert.equal(on([[10], [10, 10], [10], [10], [10]]).state, 'unmeasured');
+  // Two lines: the largest step over both, and a line that does not move at all does not hide the one that does.
+  const two = sweepSensitivity([{ key: 'k', lines: [[0, 1, 2], [3, 4, 5]] }], flat(0, 0, 40, 0, 0, 0), rules)[0];
+  assert.deepEqual([two.lines, two.steps, two.state], [2, [0, 40], 'saturated']);
+  // Samples of 2: one step, never saturated; a key per axis, each judged on its own lines.
+  const pair = sweepSensitivity([{ key: 'a', lines: [[0, 1], [2, 3]] }, { key: 'b', lines: [[0, 2], [1, 3]] }], flat(10, 10, 60, 60), rules);
+  assert.deepEqual(pair.map((a) => [a.key, a.samples, a.steps, a.state]), [['a', 2, [0], 'dead'], ['b', 2, [50], 'live']]);
+  // Reading the result back.
+  assert.equal(sensitivityText(live), 'sensitivity: k live, peak step 30');
+  assert.equal(sensitivityText(on(flat(50, 50, 50, 50, 50))), 'sensitivity: k dead, no block moved by 0.5 or more');
+  assert.equal(sensitivityText(both), 'sensitivity: k saturated, peak step 50, flat over 1 step at the low end and 1 step at the high end');
+  assert.equal(sensitivityText(on(flat(10, 10, 10, 70, 130))), 'sensitivity: k saturated, peak step 60, flat over 2 steps at the low end');
+  assert.equal(sensitivityText(missing), 'sensitivity: k unmeasured, a cell did not draw');
+});
+
+test('contact sheet: only a --param sheet page carries the sensitivity code and the cell lines', () => {
+  const sweep = page(['drift'], 3, 1, ['strokes', 'reach']), seeded = page(['drift'], 3, 1, ['strokes'], null, null, null, null, [4, 5]);
+  assert.match(sweep, /function sweepSensitivity\(/);
+  assert.match(sweep, /var SWEEP = \[\{"key":"strokes","lines":\[\[0,1,2\],\[3,4,5\],\[6,7,8\]\]\},\{"key":"reach","lines":\[\[0,3,6\],\[1,4,7\],\[2,5,8\]\]\}\];/);
+  assert.match(sweep, /var SENS_RULES = \{"dead":0\.5,"flat":0\.1\};/);
+  assert.match(seeded, /var SWEEP = \[\{"key":"strokes","lines":\[\[0,1,2\],\[3,4,5\]\]\}\];/, 'the seeds are the rows');
+  for (const plain of [page(['drift'], 3, 1), page(['readout'], 3, 1, [], null, null, { frames: 3 })]) {
+    assert.doesNotMatch(plain, /sweepSensitivity|var SWEEP|SENS_RULES/);
+  }
+});
+
+// One flat grey per cell canvas, in the order the page first reads them; the 1-pixel reads stay empty.
+const greys = (levels) => {
+  const seen = new Map();
+  return (w, h, canvas) => {
+    const d = new Uint8ClampedArray(w * h * 4);
+    if (w < 2) return d;
+    if (!seen.has(canvas)) seen.set(canvas, seen.size);
+    const v = levels(seen.get(canvas));
+    for (let i = 0; i < w * h; i++) d.fill(v, 4 * i, 4 * i + 3), d[4 * i + 3] = 255;
+    return d;
+  };
+};
+
+test('contact sheet: a --param sheet page measures each key from the cells it drew, the first key across and the second down', () => {
+  const run = (names, count, levels) => JSON.parse(JSON.stringify(runStrip(null, {}, names.length > 1 ? 'drift' : 'readout', names, count, null, null, null, null, greys(levels)).window.__sheet.sensitivity));
+  const state = (r) => r.map((a) => [a.key, a.samples, a.lines, a.steps, a.peak, a.state, a.flatLow, a.flatHigh]);
+  assert.deepEqual(state(run(['lead'], 5, (i) => [10, 10, 60, 110, 110][i])), [['lead', 5, 1, [0, 50, 50, 0], 50, 'saturated', 1, 1]]);
+  assert.equal(run(['lead'], 5, (i) => 10 + 30 * i)[0].state, 'live');
+  assert.equal(run(['lead'], 5, () => 77)[0].state, 'dead');
+  // Nine cells, key across: the first key moves with the column and the second is dead down the rows.
+  const grid = run(['strokes', 'reach'], 3, (i) => 40 * (i % 3));
+  assert.deepEqual(state(grid), [['strokes', 3, 3, [40, 40], 40, 'live', 0, 0], ['reach', 3, 3, [0, 0], 0, 'dead', 0, 0]]);
+  // And the other way round: the second key moves with the row.
+  const down = run(['strokes', 'reach'], 3, (i) => 40 * Math.floor(i / 3));
+  assert.deepEqual(state(down).map((r) => r[5]), ['dead', 'live']);
+  const again = run(['strokes', 'reach'], 3, (i) => 40 * (i % 3));
+  assert.equal(JSON.stringify(again), JSON.stringify(grid), 'two runs agree');
+});
+
+test('contact sheet: a --motion strip page lists the frames that pop and the mean luma of every frame, the same on every run', () => {
+  const baseline = 120, level = (f) => (f === 30 ? 160 : f === 100 ? 80 : baseline);
+  const run = () => {
+    let frame = 0;
+    // The motion pass reads each of the 168 frames at 160 pixels wide, in order.
+    const paint = (w, h) => {
+      const d = new Uint8ClampedArray(w * h * 4), v = w === 160 ? level(frame++) : baseline;
+      for (let i = 0; i < w * h; i++) d.fill(v, 4 * i, 4 * i + 3), d[4 * i + 3] = 255;
+      return d;
+    };
+    return runStrip({ frames: 9, motion: true }, {}, 'readout', [], 0, null, null, null, null, paint);
+  };
+  const first = run(), motion = JSON.parse(JSON.stringify(first.window.__sheet.motion));
+  assert.equal(motion.error, null);
+  assert.equal(motion.means.length, 168);
+  assert.deepEqual([motion.means[29], motion.means[30], motion.means[31], motion.means[100]], [120, 160, 120, 80]);
+  assert.deepEqual(motion.pops, [{ frame: 30, seconds: 1.25, rise: 40 }, { frame: 100, seconds: 4.167, rise: -40 }]);
+  const notes = first.elements.filter((el) => el.className === 'note flag').map((el) => el.textContent);
+  assert.ok(notes.includes('frame 30 (1.25 s) is one frame 40.0 levels brighter than both neighbours: a term that lasts one frame.'), notes.join(' | '));
+  assert.ok(notes.some((text) => /^frame 100 \(4\.17 s\) is one frame 40\.0 levels darker than both neighbours/.test(text)));
+  assert.equal(JSON.stringify(run().window.__sheet.motion), JSON.stringify(motion), 'two runs agree');
 });

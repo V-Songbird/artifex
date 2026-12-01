@@ -66,15 +66,30 @@ const FIELDS = {
       if (!Array.isArray(v)) return 'must be an array of [name, fn] pairs';
       for (let i = 0; i < v.length; i++) {
         const s = v[i];
-        if (!Array.isArray(s) || s.length !== 2) return `build[${i}] must be [name, fn]`;
+        if (!Array.isArray(s) || s.length < 2 || s.length > 3) return `build[${i}] must be [name, fn] or [name, fn, [names of the params it reads]]`;
         if (typeof s[0] !== 'string' || !s[0]) return `build[${i}][0] must be a non-empty name`;
         if (typeof s[1] !== 'function') return `build[${i}][1] must be a function (state)`;
+        if (s.length === 3) {
+          if (!Array.isArray(s[2]) || s[2].some((k) => typeof k !== 'string' || !k)) return `build[${i}][2] must be an array of the names of the params the stage reads`;
+          if (new Set(s[2]).size !== s[2].length) return `build[${i}][2] names a param twice`;
+        }
       }
       return null;
     },
     doc: 'Named stages, run in order, each mutating the state object. Named '
        + 'because a stage that throws must be reportable BY NAME, and because a '
-       + 'build that reports only the stages it finished can hide one it skipped.',
+       + 'build that reports only the stages it finished can hide one it skipped. '
+       + 'A stage may add a third item, the declared params it reads: [name, fn, '
+       + '[\'a\']]; [] reads none and a stage without the item reads them all. A '
+       + 'stage that declares gets state.params as a read-only view of those names '
+       + 'alone, in every solve, and reading another declared param throws naming '
+       + 'the stage and the param. Beyond that it must depend only on the state, '
+       + 'the seed and those params. Given options.cache, solve then keeps the '
+       + 'state before each stage that reads a param and, when only params change, '
+       + 'builds again from the first stage that reads a changed one or declares '
+       + 'nothing (the last stage that reads a param, when none changed); a '
+       + 'state a copy cannot hold exactly (a function, a class '
+       + 'instance, a symbol key) is solved in full every time.',
   },
 
   seed: {
@@ -374,6 +389,13 @@ function validate(piece) {
       throw conflict('reframe', `reframe: size must be the largest box, ${f.w} x ${f.h}, which stays the film's frame; got ${out.size.w} x ${out.size.h}`);
     }
   }
+  // A stage can only read a param the piece declares; the field check cannot see params.
+  out.build.forEach((stage, i) => {
+    const absent = (stage[2] || []).find((k) => !Object.hasOwn(out.params, k));
+    if (absent !== undefined) {
+      throw conflict('build', `build: build[${i}] (${stage[0]}) reads params.${absent}, which the piece does not declare; declared: ${Object.keys(out.params).join(', ') || '(none)'}`);
+    }
+  });
   return out;
 }
 
@@ -568,10 +590,105 @@ function clockAt(piece, t, opt = {}) {
   return clock;
 }
 
+const TYPED = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array,
+  Float32Array, Float64Array, BigInt64Array, BigUint64Array];
+
+/**
+ * A deep copy of a build state, or null when any of it is not exactly copyable.
+ * A copy is exact for primitives (-0, NaN and bigint included), dense arrays,
+ * typed arrays that each own their whole buffer, and plain objects of data
+ * properties, with every shared reference and cycle still shared. A function, a
+ * symbol, an accessor, a class instance, a Map, a Set, a sparse array, a typed
+ * array over a shared or partial buffer, an array or typed array with an
+ * enumerable property or a symbol key of its own, or anything else is not, and
+ * a solve that meets one runs in full rather than start from a copy that
+ * differs. A property that is not enumerable is not looked for on an array or
+ * typed array: listing every own name costs over twice what the check does. `stored`
+ * says root is a copy this function made, which no stage has touched, so a typed
+ * array in it has no property of its own to look for.
+ */
+function copyState(root, stored = false) {
+  const made = new Map(), owned = new Set(), no = new Error('not copyable');
+  const dup = (v) => {
+    if (typeof v === 'function' || typeof v === 'symbol') throw no;
+    if (v === null || typeof v !== 'object') return v;
+    if (made.has(v)) return made.get(v);
+    // A key that is a symbol on an array or typed array: a plain object's own keys are all read below.
+    if ((Array.isArray(v) || ArrayBuffer.isView(v)) && Object.getOwnPropertySymbols(v).length) throw no;
+    let out;
+    if (Array.isArray(v)) {
+      if (Object.getPrototypeOf(v) !== Array.prototype || !Object.isExtensible(v) || Object.keys(v).length !== v.length) throw no;
+      out = new Array(v.length);
+      made.set(v, out);
+      for (let i = 0; i < v.length; i++) {
+        if (!(i in v)) throw no;
+        out[i] = dup(v[i]);
+      }
+    } else if (ArrayBuffer.isView(v)) {
+      const kind = TYPED.find((K) => Object.getPrototypeOf(v) === K.prototype);
+      const whole = kind && v.byteOffset === 0 && Object.getPrototypeOf(v.buffer) === ArrayBuffer.prototype && v.byteLength === v.buffer.byteLength;
+      if (!whole || owned.has(v.buffer)) throw no;
+      if (!stored && Object.keys(v).length !== v.length) throw no;
+      owned.add(v.buffer);
+      out = kind.prototype.slice.call(v);
+      made.set(v, out);
+    } else {
+      const proto = Object.getPrototypeOf(v);
+      if ((proto !== Object.prototype && proto !== null) || !Object.isExtensible(v)) throw no;
+      out = proto === null ? Object.create(null) : {};
+      made.set(v, out);
+      for (const k of Reflect.ownKeys(v)) {
+        const d = typeof k === 'string' && k !== '__proto__' && Object.getOwnPropertyDescriptor(v, k);
+        if (!d || !('value' in d) || !d.enumerable || !d.writable || !d.configurable) throw no;
+        out[k] = dup(d.value);
+      }
+    }
+    return out;
+  };
+  try { return dup(root); } catch (e) { return null; }
+}
+
+// Where a build can start again, as stage indices: each stage that reads a
+// param or declares nothing. None follows a stage that declares nothing, since
+// that one may read anything, and a stage that declares it reads no param is
+// never the first to run again.
+function cutPoints(build) {
+  const cuts = new Set();
+  for (let i = 0; i < build.length; i++) {
+    if (build[i].length < 3) return cuts.add(i);
+    if (build[i][2].length) cuts.add(i);
+  }
+  return cuts;
+}
+
+// What a stage that declares its reads sees as state.params: each name it
+// declared as a plain value, every other param as a getter that throws, so a
+// read the declaration missed fails in the solve that makes it, in a test or an
+// export as much as in the page, and never leaves a reused solve stale.
+function paramsView(stage, reads, params) {
+  const view = {};
+  for (const k of Object.keys(params)) {
+    if (reads.includes(k)) view[k] = params[k];
+    else {
+      Object.defineProperty(view, k, {
+        enumerable: true,
+        get() { throw new Error(`stage "${stage}" read params.${k}, which it does not declare; declare it in the stage's reads`); },
+      });
+    }
+  }
+  return Object.freeze(view);
+}
+
 /**
  * Run the build stages, reporting every stage that was DECLARED -- not only the
  * ones that finished. A build that reports `ms.length > 0` can hide a stage it
  * skipped; the count has to match.
+ *
+ * `opt.cache`, an object the caller keeps between solves, lets a solve that
+ * changes only params start from the state a stage that reads them had not yet
+ * touched: see the `build` field. The result is the one a full solve gives, and
+ * `stages.reused` counts the leading stages not run again. Only a build with
+ * a stage that declares its reads, and no `until`, takes part.
  */
 function solve(piece, seed, params, opt) {
   // `until` stops the build AFTER a named stage, so a caller outside the piece
@@ -585,6 +702,10 @@ function solve(piece, seed, params, opt) {
       `solve: no build stage called ${JSON.stringify(until)}. `
       + `Declared: ${piece.build.map(([n]) => n).join(', ') || '(none)'}`,
     );
+  }
+  const cache = (opt && opt.cache) || null;
+  if (cache !== null && typeof cache !== 'object') {
+    throw new PieceError('solve: options.cache must be an object the caller keeps between solves, such as {}');
   }
   const sd = seed === undefined ? piece.seed : seed >>> 0;
   // A state() that throws, or returns no object, is reported as a failed stage called state(), before
@@ -619,18 +740,59 @@ function solve(piece, seed, params, opt) {
     state.params[k] = v;
   }
   const ms = [];
-  for (const [name, fn] of error ? [] : piece.build) {
-    const t0 = Date.now();
+  // With a cache, the build starts again at `from`: the first stage that declares
+  // nothing or reads a param that changed since the last solve, from a fresh copy
+  // of the state kept before it. `cuts` are the stages a copy is kept before.
+  const live = until === null && cache !== null && piece.build.some((s) => s.length > 2);
+  const cuts = live ? cutPoints(piece.build) : null, resolved = live ? { ...state.params } : null;
+  const forget = () => { cache.off = true; cache.copies = {}; cache.params = null; };
+  let from = 0;
+  if (live) {
+    const key = [piece.build, piece.state, sd, piece.size.w, piece.size.h, JSON.stringify(piece.reframe), piece.images, piece.params];
+    if (!cache.key || !key.every((v, i) => v === cache.key[i])) Object.assign(cache, { key, copies: {}, params: null, off: false });
+    else if (!cache.off && cache.params && !error) {
+      const changed = Object.keys(resolved).filter((k) => !Object.is(resolved[k], cache.params[k]));
+      from = piece.build.findIndex((s) => s.length < 3 || s[2].some((k) => changed.includes(k)));
+      // No param moved: the last stage that reads one runs again, and nothing before it.
+      if (from < 0) from = Math.max(0, ...cuts);
+      // Stage 0 starts from the state just made; a later one from a copy of what was kept.
+      const kept = from > 0 && cache.copies[from] ? copyState(cache.copies[from], true) : null;
+      if (kept) {
+        state = kept;
+        Object.assign(state.params, resolved);
+        for (let i = 0; i < from; i++) ms.push([piece.build[i][0], 0]);
+      } else {
+        if (from > 0 && cache.copies[from]) forget();
+        from = 0;
+      }
+    }
+  }
+  for (let i = from; i < piece.build.length && !error; i++) {
+    const [name, fn, reads] = piece.build[i];
+    if (live && !cache.off && i > from && cuts.has(i)) {
+      const copy = copyState(state);
+      if (copy) cache.copies[i] = copy;
+      else forget();
+    }
+    const t0 = Date.now(), real = state.params;
     try {
+      if (reads) state.params = paramsView(name, reads, real);
       fn(state);
       ms.push([name, Date.now() - t0]);
       if (name === until) break;
     } catch (e) {
       error = { stage: name, at: ms.length, of: piece.build.length, message: String(e && e.message || e) };
       break;
+    } finally {
+      if (reads) state.params = real;
     }
   }
   const out = { state, seed: sd, stages: { ms, of: piece.build.length, error } };
+  if (live) {
+    out.stages.reused = from;
+    if (error) Object.assign(cache, { key: null, copies: {}, params: null });
+    else if (!cache.off) cache.params = resolved;
+  }
   out.manifest = manifest(piece, out);
   return out;
 }

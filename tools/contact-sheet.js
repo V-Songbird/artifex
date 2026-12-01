@@ -115,6 +115,68 @@ function sweepLabels(values, count) {
   return values.map((v) => String(+v.toFixed(d) || 0));
 }
 
+// A --param sweep's sensitivity: how far the picture moves between neighbouring
+// samples of one parameter, as the largest step of any block of frameDetail's
+// grid (luma, 0 to 255). Under `dead` at every sample the parameter moved
+// nothing; a step under `flat` times the parameter's own peak step is flat, and
+// a parameter flat over the first or last steps, but not all of them, is saturated.
+const SENSITIVITY = { dead: 0.5, flat: 0.1 };
+
+// The cells of a sweep's sheet that differ in one parameter alone, for each
+// swept key: planSheet's cell order, the first key across (x) and the second
+// down (y), `rows` rows of `count`. The first key's lines are the rows and the
+// second's the columns; a line lists its cells' indices in sample order.
+function sweepAxes(count, paramNames, rows) {
+  return paramNames.map((key, axis) => ({
+    key,
+    lines: axis === 0
+      ? Array.from({ length: rows }, (_, y) => Array.from({ length: count }, (_, x) => y * count + x))
+      : Array.from({ length: count }, (_, x) => Array.from({ length: rows }, (_, y) => y * count + x)),
+  }));
+}
+
+/**
+ * What a --param sweep shows of each swept key, from `axes` (sweepAxes) and
+ * `grids`, each cell's frameDetail block grid by cell index, a failed cell's
+ * missing. Per key: `steps`, the largest block step between neighbouring samples,
+ * over every line of the key; `peak`, the largest of them; `state`: `unmeasured`
+ * when a cell did not draw, `dead` when `peak` is under `rules.dead`, `saturated`
+ * when `flatLow` leading or `flatHigh` trailing steps are under `rules.flat` times
+ * `peak`, else `live`. A measure of the drawn pixels at the sheet's playhead,
+ * not a verdict. Serialized into the sweep page.
+ */
+function sweepSensitivity(axes, grids, rules) {
+  const r3 = (v) => +v.toFixed(3);
+  return axes.map((axis) => {
+    const n = axis.lines[0].length - 1, steps = [];
+    for (let i = 0; i < n; i++) {
+      let step = 0, missing = false;
+      for (const line of axis.lines) {
+        const a = grids[line[i]], b = grids[line[i + 1]];
+        if (!a || !b || a.length !== b.length) { missing = true; continue; }
+        for (let k = 0; k < a.length; k++) step = Math.max(step, Math.abs(a[k] - b[k]));
+      }
+      steps.push(missing ? null : step);
+    }
+    const peak = Math.max(0, ...steps.filter((s) => s !== null));
+    let state = steps.includes(null) ? 'unmeasured' : peak < rules.dead ? 'dead' : 'live', low = 0, high = 0;
+    if (state === 'live') {
+      while (low < n && steps[low] < rules.flat * peak) low++;
+      while (high < n && steps[n - 1 - high] < rules.flat * peak) high++;
+      if (low || high) state = 'saturated';
+    }
+    return { key: axis.key, samples: n + 1, lines: axis.lines.length, steps: steps.map((s) => (s === null ? null : r3(s))), peak: r3(peak), state, flatLow: low, flatHigh: high };
+  });
+}
+
+// One line a sweep's summary says of a key's sensitivity, from a sweepSensitivity entry.
+function sensitivityText(axis) {
+  const flat = [[axis.flatLow, 'low'], [axis.flatHigh, 'high']].filter(([n]) => n).map(([n, end]) => `${n} step${n === 1 ? '' : 's'} at the ${end} end`);
+  return `sensitivity: ${axis.key} ${axis.state}`
+    + (axis.state === 'dead' ? `, no block moved by ${SENSITIVITY.dead} or more` : axis.state === 'unmeasured' ? ', a cell did not draw' : `, peak step ${axis.peak}`)
+    + (flat.length ? `, flat over ${flat.join(' and ')}` : '');
+}
+
 // Final nontransparent pixels, including painted backgrounds. This is a
 // raster bounding box, not foreground segmentation or an aesthetic score.
 function pixelBounds({ data, width, height }) {
@@ -1561,8 +1623,11 @@ function soundProfile(channels, rate, squares) {
 // A --motion strip: every frame is drawn MOTION.width pixels wide and compared
 // with the frame before. Under `still` (mean luma change, 0 to 255) for
 // `stillSeconds` or more the film sits still; a frame over `jump` times the
-// median change of its drawings jumps.
-const MOTION = { width: 160, height: 72, still: 0.25, stillSeconds: 1, jump: 5 };
+// median change of its drawings jumps. A frame whose mean luma stands `pop`
+// levels or more (0 to 255, about 3 percent of full scale, above the 2.5
+// percent a declared finish flicker moves a frame) off both neighbours, which
+// agree with each other, pops.
+const MOTION = { width: 160, height: 72, still: 0.25, stillSeconds: 1, jump: 5, pop: 8 };
 
 /**
  * What a film's motion energy shows, from `changes`: for each frame, the mean
@@ -1575,10 +1640,16 @@ const MOTION = { width: 160, height: 72, still: 0.25, stillSeconds: 1, jump: 5 }
  * `rules.stillSeconds` or more whose energy stays under `rules.still`, as
  * { from, to } in seconds; `jumps` each changed frame, not in `cuts` (the
  * frames a shot or the framing cuts on), whose change is over `rules.jump`
- * times the median, as { frame, seconds, change, times }. Serialized into the
- * --motion strip page.
+ * times the median, as { frame, seconds, change, times }. Given `means`, each
+ * frame's mean luma (0 to 255), it also lists in `pops` each frame f, with no
+ * cut at f or f + 1, that differs from both neighbours by `rules.pop` or more
+ * in the same direction while the neighbours stay within half that of each other,
+ * as { frame, seconds, rise }, rise signed and positive for a brighter frame:
+ * one frame only, so a drawing held two or more frames, a ramp and a cut are no
+ * pop. `means` comes back rounded as `means`; both are empty without it.
+ * Serialized into the --motion strip page.
  */
-function motionSummary(changes, hz, cuts, rules) {
+function motionSummary(changes, hz, cuts, rules, means = null) {
   const n = changes.length, moved = [], gaps = new Map(), cut = new Set(cuts);
   let last = null;
   for (let f = 1; f < n; f++) {
@@ -1608,7 +1679,13 @@ function motionSummary(changes, hz, cuts, rules) {
   for (let f = 1; f < n; f++) {
     if (median > 0 && !cut.has(f) && changes[f] > rules.jump * median) jumps.push({ frame: f, seconds: r3(f / hz), change: r3(changes[f]), times: +(changes[f] / median).toFixed(1) });
   }
-  return { step, median: r3(median), peak: r3(Math.max(0, ...energy)), energy: energy.map(r3), still, jumps };
+  const pops = [];
+  for (let f = 1; means && f < n - 1; f++) {
+    if (cut.has(f) || cut.has(f + 1)) continue;
+    const up = means[f] - means[f - 1], down = means[f] - means[f + 1], low = Math.min(Math.abs(up), Math.abs(down));
+    if (up * down > 0 && low >= rules.pop && Math.abs(means[f + 1] - means[f - 1]) < low / 2) pops.push({ frame: f, seconds: r3(f / hz), rise: r3(up > 0 ? low : -low) });
+  }
+  return { step, median: r3(median), peak: r3(Math.max(0, ...energy)), energy: energy.map(r3), still, jumps, pops, means: means ? Array.from(means, r3) : [] };
 }
 
 // Serialized into a --motion strip page: draws motionSummary's `sum` on `g`
@@ -3054,6 +3131,8 @@ function page(names, count, t, paramNames = [], external = null, box = null, str
   const plans = layout ? [layout.cells] : sheetPlans(names, count, paramNames, external, box, null, seeds);
   const json = (value) => JSON.stringify(value).replace(/</g, '\\u003c');
   const swept = layout ? [] : paramNames;
+  // A parameter sweep also measures how far each key moves the picture (sweepSensitivity).
+  const sweeping = swept.length > 0;
   const labels = plans.map((cells) => {
     const columns = swept.map((key) => sweepLabels(cells.map((cell) => cell.params[key]), count));
     // With --seeds each cell also names its row's seed.
@@ -3064,6 +3143,7 @@ function page(names, count, t, paramNames = [], external = null, box = null, str
   const sound = layout && layout.sound;
   const soundCode = (sound ? `${SOUND_HELPERS}${levelText.toString()}\n${soundPicture.toString()}\n${soundSummary.toString()}\n${soundProfile.toString()}\n${drawSound.toString()}\n${soundStems.toString()}\n${shotGaps.toString()}\n${silentSpans.toString()}\n` : '')
     + (layout && layout.motion ? `${motionSummary.toString()}\n${drawMotion.toString()}\n` : '')
+    + (sweeping ? `${sweepSensitivity.toString()}\n` : '')
     + (reference ? `${styleStats.toString()}\n${styleGap.toString()}\n${styleText.toString()}\n` : '')
     // A strip reports each cell's lightness with cellViews, with or without views.
     + (views || layout ? `${cellViews.toString()}\n` : '');
@@ -3268,7 +3348,9 @@ ${layout && layout.pageShots ? `  // shotList as planStrip reads it, for the str
   var EX;
   var NAMES = ${json(names)};
   var PARAMS = ${json(paramNames)};
-  var SEEDS = ${json(seeds)};
+${sweeping ? `  var SWEEP = ${json(sweepAxes(count, paramNames, seeds ? seeds.length : paramNames.length === 2 ? count : 1))};
+  var SENS_RULES = ${json(SENSITIVITY)};
+` : ''}  var SEEDS = ${json(seeds)};
   var PLANS = ${json(plans)};
   var LABELS = ${json(labels)};
   var COUNT = ${count};
@@ -3492,7 +3574,7 @@ ${layout && layout.pageShots ? `  // shotList as planStrip reads it, for the str
           result.t = render.drawFrame(surface, p, solved, at, { scale: k });
         }, function (pixels) { image = pixels; }, STRIP ? k : undefined));
         result.rasterSize = { width: c.width, height: c.height };
-        if (STRIP) {
+${sweeping ? '        grids[ri] = frameDetail(image).grid;\n' : ''}        if (STRIP) {
           var d = frameDetail(image), prev = grids[ri - 1], last = results[ri - 1], after = trustedCell(results, lumas, ri - 1);
           result.detail = d.detail;
           // The change since the previous cell, and the lit area in design units
@@ -3854,7 +3936,7 @@ ${layout && layout.motion ? `  // --motion: every frame drawn small and compared
   // second of film to a step, then the trace under the frames.
   var motion = null;
   (function () {
-    var M = STRIP.motion, n = M.heads.length, changes = new Array(n).fill(0), last = null, c = null, g = null, failed = null;
+    var M = STRIP.motion, n = M.heads.length, changes = new Array(n).fill(0), means = new Array(n).fill(0), last = null, c = null, g = null, failed = null;
     var luma = function () {
       var d = g.getImageData(0, 0, M.w, M.h).data, out = new Float32Array(M.w * M.h);
       for (var i = 0; i < out.length; i++) {
@@ -3875,7 +3957,9 @@ ${layout && layout.motion ? `  // --motion: every frame drawn small and compared
             g.setTransform(1, 0, 0, 1, 0, 0);
             g.clearRect(0, 0, M.w, M.h);
             render.drawFrame(g, stripBuild.p, build.solved, M.heads[f], { scale: M.scale });
-            var now = luma();
+            var now = luma(), mean = 0;
+            for (var j = 0; j < now.length; j++) mean += now[j];
+            means[f] = mean / now.length;
             if (last) { var sum = 0; for (var i = 0; i < now.length; i++) sum += Math.abs(now[i] - last[i]); changes[f] = sum / now.length; }
             last = now;
           }
@@ -3887,7 +3971,7 @@ ${layout && layout.motion ? `  // --motion: every frame drawn small and compared
       fig.style.marginTop = '18px';
       out.appendChild(fig);
       if (failed) { motion = { error: failed.message }; cap.className = 'bad'; cap.textContent = 'motion \\u2014 ' + failed.message; fig.appendChild(cap); return; }
-      motion = motionSummary(changes, M.hz, M.cuts, M.rules);
+      motion = motionSummary(changes, M.hz, M.cuts, M.rules, means);
       motion.error = null;
       var pic = document.createElement('canvas');
       pic.width = M.width; pic.height = M.height + 16;
@@ -3904,6 +3988,7 @@ ${layout && layout.motion ? `  // --motion: every frame drawn small and compared
       var note = function (text) { var line = document.createElement('p'); line.className = 'note flag'; line.textContent = text; fig.appendChild(line); };
       motion.still.forEach(function (s) { note('still ' + s.from.toFixed(2) + ' to ' + s.to.toFixed(2) + ' s: kept when the hold is planned, otherwise something small keeps moving through it.'); });
       motion.jumps.forEach(function (j) { note('frame ' + j.frame + ' (' + j.seconds.toFixed(2) + ' s) changes ' + j.times + ' times the median with no cut: several changes starting on one frame, or a term switched on at a threshold.'); });
+      motion.pops.forEach(function (q) { note('frame ' + q.frame + ' (' + q.seconds.toFixed(2) + ' s) is one frame ' + Math.abs(q.rise).toFixed(1) + ' levels ' + (q.rise > 0 ? 'brighter' : 'darker') + ' than both neighbours: a term that lasts one frame.'); });
     } });
   })();
 ` : ''}  steps.push({ stage: ${sound ? "'soundtrack render'" : "'sheet results'"}, run: function () {
@@ -3914,7 +3999,7 @@ ${soundDraw}${styleDraw}
   window.__sheet = { names: NAMES, count: COUNT, t: STRIP ? null : T, paramNames: PARAMS, cells: results, strip: STRIP,
     flags: flags, failures: function () { return document.querySelectorAll('.bad').length; } };
   if (refusal) window.__sheet.refusal = refusal;
-${layout && layout.motion ? '  window.__sheet.motion = motion;\n' : ''}  if (beatList) { var beats = beatSummary(beatList, STRIP.frames, STRIP.hz, results, lumas, null); if (beats) window.__sheet.beats = beats; }
+${sweeping ? '  window.__sheet.sensitivity = sweepSensitivity(SWEEP, grids, SENS_RULES);\n' : ''}${layout && layout.motion ? '  window.__sheet.motion = motion;\n' : ''}  if (beatList) { var beats = beatSummary(beatList, STRIP.frames, STRIP.hz, results, lumas, null); if (beats) window.__sheet.beats = beats; }
   // --cuts: each cut's focus points and jump with what its pair measured; null measures where a cell failed.
   if (STRIP && STRIP.cuts) window.__sheet.cuts = STRIP.cuts.cuts.map(function (c) {
     var r = results.find(function (x) { return x.mark === 'first' && x.frame === c.frame && x.cut; });
@@ -4571,6 +4656,10 @@ async function main(capture = captureSheet) {
     say(`${cells} cells, ${failures} failed.` + (args.png ? ` Open ${shots.length > 1 ? 'these images' : 'this image'} and look at every cell.` : ''));
     if (failures > 0) for (const line of failureText(sheet)) say(line);
     if (sheet.motion && !sheet.motion.error) say(`motion: median change ${sheet.motion.median}, ${sheet.motion.still.length} still stretch${sheet.motion.still.length === 1 ? '' : 'es'} of ${MOTION.stillSeconds} s or more, ${sheet.motion.jumps.length} frame${sheet.motion.jumps.length === 1 ? '' : 's'} over ${MOTION.jump} times the median with no cut`);
+    const pops = sheet.motion && !sheet.motion.error ? sheet.motion.pops || [] : [];
+    for (const pop of pops.slice(0, 10)) say(`motion: frame ${pop.frame} (${pop.seconds} s) is one frame ${Math.abs(pop.rise)} levels ${pop.rise > 0 ? 'brighter' : 'darker'} than both neighbours`);
+    if (pops.length > 10) say(`motion: and ${pops.length - 10} more one-frame pops`);
+    for (const axis of sheet.sensitivity || []) say(sensitivityText(axis));
     if (sheet.sound && sheet.sound.level) say(`soundtrack levelled as the film's AAC: ${levelText(sheet.sound.level)}`);
     if (args.json) console.log(JSON.stringify(sheet));
   });
@@ -4583,6 +4672,7 @@ if (require.main === module) {
 module.exports = {
   page, parseArgs, printData, photoCrop, cropReference, measureSound, soundProfile, soundStems, shotGaps, silentSpans, SOUND_HELPERS, cellViews, styleStats, styleGap, styleText, frameGap, frameText, FRAME_THRESHOLD, FRAME_GRID, planSheet, sweepLabels, planStrip, pixelBounds, measureFrame, frameDetail, gridChange, stripFlags, trustedCell, STRIP_RULES,
   main, sheetPlans, sheetStem, sheetWidth, drawsInPage, refuseSheet, soundPicture, soundSummary, beatSummary, shotList, drawSound, SOUND_WAVE, SOUND_ROWS, USAGE, motionSummary, drawMotion, MOTION,
+  SENSITIVITY, sweepAxes, sweepSensitivity, sensitivityText,
   contactList, CONTACT_WINDOW, MAX_CONTACTS, recordMarks, paintOrder, layerSwaps, partCover, figureFill, silhouette, PAINT, armatureList, jointFaults, armatureText, ARMATURE_RULES,
   viewPlan, planText, planPage, parsePlan, cutPlan, cutOverlay, strayEdge, massShare, litArea, CUT_RULES, declaredValues, levelText, failureText, readSession, clonesWhole,
 };
