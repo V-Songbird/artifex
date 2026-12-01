@@ -1152,7 +1152,7 @@ test('trace matches dense sight lines for surface and standing-out points throug
   for (const key of ['false front', 'false hidden', 'true front', 'true hidden', 'true outside']) assert.ok(count[key] > 15, `${key}: ${count[key]}`);
 
   // Seams seen almost along the wall, where a sight line's samples are about 0.3 apart. The second
-  // is narrower than that gap, so only closing in on the swell itself finds it.
+  // is narrower than that gap, so only samples across the swell itself find it.
   for (const spread of [0.9, 0.04]) {
     const volume = { sections: [{ y: -60, half: [20, 20] }, { y: 60, half: [20, 20] }], round: [20, 20], swells: [{ y: 0, spread, by: [2, 2] }], turn: { pitch: -1.5 } };
     const m = model(volume), cam = camera({});

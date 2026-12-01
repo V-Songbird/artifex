@@ -226,9 +226,7 @@ it. The finished contour and marks are still the piece's own.
   reads as a neck. Carry the taper down with sections instead: a few closer
   together near the chin, the last one tiny and just under the one before,
   with a round smaller still. The size of the section above that tiny one
-  makes the chin wide or narrow, blunt or pointed. For a round, egg-like head,
-  a long round under a last section barely narrower than the one above it
-  leaves almost no step.
+  makes the chin wide or narrow, blunt or pointed.
 - **A swell is a cheekbone or a brow.** Its height places the turn of the
   outline, its spread says how sharp that turn is, its amount across widens
   the front view, and its amount in depth moves the profile. A cheek swell
