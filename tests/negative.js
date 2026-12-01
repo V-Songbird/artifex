@@ -7496,6 +7496,13 @@ const MUTATIONS = [
     expect: 'every relative link and anchor in the skills resolves',
   },
   {
+    why: 'a core module is dropped from the library notes paragraph on the modules a piece does not require, so nothing names it',
+    file: 'skills/artifex/reference/library.md',
+    from: '`film.js` and `export.js` save',
+    to: '`film.js` save',
+    expect: 'every core module is listed in SKILL.md or named as left out in library.md',
+  },
+  {
     why: 'a download\'s blob URL is revoked a second after the click, which can cut a slow download of a large file',
     file: 'core/export.js',
     from: '  a.click();\n}',

@@ -1,6 +1,6 @@
 ---
 type: knowledge
-summary: "The Artifex piece contract past its field list: the normalised playhead and the clock, authored motion, build stages, declared parameters, boxes and reframing, and the WebGPU preview; read with the core skill when writing a piece's fields."
+summary: "The Artifex piece contract past its field list: the normalised playhead and the clock, authored motion, build stages and the params they read, declared parameters, boxes and reframing, and the WebGPU preview; read with the core skill when writing a piece's fields."
 related_files: ["skills/artifex/SKILL.md", "core/piece.js", "core/time.js", "docs/apis/piece-api.md"]
 ---
 
@@ -136,6 +136,37 @@ two-knob grid uses one count for both axes: when both knobs meet that bound,
 pick a count whose `count - 1` divides both spans, and every cell gets whole
 values. The sheet labels each cell with its sample rounded for display; the
 piece gets the sample itself.
+
+**A build stage can declare the params it reads**, as a third item:
+`['push', fn, ['spread']]`. `[]` says it reads none, and a stage without the
+item can read any. A stage that declares gets `state.params` as a frozen copy
+that holds only its names, in every solve: reading another declared param
+throws, naming the stage and the param, and the error comes back in
+`stages.error`. Beyond those params it must depend only on the state and the
+seed. `validate` refuses a name the piece does not declare or lists twice.
+
+**A declared build lets `solve(piece, seed, params, { cache })` rerun less.**
+Keep one `cache`, an object that starts as `{}`, between solves. The first
+solve runs every stage and keeps the state as it stood before each stage that
+reads a param. A later solve that moves only params starts from the kept state
+before the first stage that reads a param that moved, or that declares nothing,
+runs that stage and every stage after it, and returns the state a full solve
+returns; when no stage reads a param that moved, it runs the last stage that
+reads a param. `stages.reused` counts the stages at the start that did not run
+again, and a new piece, seed, box or images starts the cache again.
+
+**A piece gains when a slow stage comes before the first stage that reads the
+param a slider moves.** Put the slowest stages, and those that read the fewest
+params, first. Write `[]` rather than leave the item out: a stage without it,
+and every stage after it, runs on every solve. End the build with a cheap stage
+that reads the params only `draw` uses. Every stage still runs when the first
+stage reads the param that moved, when no stage after the first reads a param,
+when the caller passes no `cache`, or when the state holds what a copy cannot
+hold exactly, such as a function or a class instance. Each copy costs memory
+and time, so time a slider move before and after you declare reads. The built
+page passes a cache of its own on every slider move; the
+[piece API](../../../docs/apis/piece-api.md#declaring-what-a-build-stage-reads)
+has the full rules and a worked table.
 
 **`loop` decides where the frames sit.** For n > 1, a looping piece has n frames
 at `i/n` and `t=1` is `t=0` again, so it can repeat seamlessly. A piece that does

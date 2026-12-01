@@ -1,14 +1,15 @@
 ---
 type: knowledge
-summary: "Notes on the Artifex library helpers a piece calls: which colour mix to use, draining chroma, tone-mapping a density, turning a heading, spreading values, stroke lettering, raster checks, cached ground layers and sprites; read before mixing colours, setting text or saving a still from a shell."
-related_files: ["skills/artifex/SKILL.md", "core/colour.js", "core/num.js", "core/stroke-font.js", "core/layer.js", "tools/still-cli.js"]
+summary: "Notes on the Artifex library helpers a piece calls: which colour mix to use, draining chroma, tone-mapping a density, turning a heading, spreading values, stroke lettering, raster checks, cached ground layers and sprites, and the core modules a piece never requires; read before mixing colours, setting text or saving a still from a shell."
+related_files: ["skills/artifex/SKILL.md", "core/colour.js", "core/num.js", "core/stroke-font.js", "core/layer.js", "core/piece.js", "tools/still-cli.js", "tests/skill-exports.test.js"]
 ---
 
 # Library notes
 
 Read this with [the core skill](../SKILL.md), whose
 [library section](../SKILL.md#what-the-library-gives-you) lists every module
-and its exports. These are the notes on the helpers a piece calls.
+a piece requires and its exports; the last section here names the rest. These
+are the notes on the helpers a piece calls.
 
 ## Noise
 
@@ -179,3 +180,16 @@ CPU. `drift`, `growth` and `readout` use it.
 { key, at })` from `core/layer.js` bakes a picture once per canvas, solve and
 device scale and draws it with any transform `at`; a `key` grows a copy from
 the nearest older one. Read [sprites](films.md#sprites).
+
+## Core modules a piece does not require
+
+The other core modules run the contract, the page and its exports, not a
+piece: `piece.js` validates and solves, `surface-vector.js` serves
+`renderVector`, `finish.js` draws a declared `finish`, `webgpu-preview.js`
+serves the [WebGPU preview](webgpu.md), `film.js` and `export.js` save
+films and stills, `flash.js` counts flashes in an exported film's frames for
+the export's warning, and vendored third-party code sits behind five modules:
+`robust-predicates.js` behind `geom.js`, `earcut.js`, `delaunator.js` and
+`d3-delaunay.js` behind `mesh.js`, `kdbush.js`, `polylabel.js`, `tinyqueue.js`
+and `poisson-disk.js` behind `spatial.js`, `clipper2.js` behind `clip.js`, and
+`planck.js` behind `sim.js`.

@@ -134,8 +134,7 @@ Run from inside a clone, they go to the clone's own `out/`.
 To render your own piece without editing the plugin, export it with
 `module.exports` from a `.cjs` file. From the user's project, run
 `npm --prefix "<library root>" run page -- "./my-piece.cjs"`.
-This writes `my-piece-page.html` beside the piece. Replace `<library root>`
-with the absolute library directory; relative paths follow [Start here](#start-here).
+This writes `my-piece-page.html` beside the piece.
 
 ## Read the reference your piece needs
 
@@ -153,13 +152,13 @@ This file holds the core; every piece also goes through the first two rows. Open
 | a still, the focal preset for any piece, or any piece in a painted style | [stills](reference/stills.md): its looks to leave out, focal composition and placement, shape language, [painting in masses, value groups, edges, temperature and few strokes](reference/stills.md#paint-in-masses-values-and-edges), [line weight](reference/stills.md#line-weight), [marks that model form](reference/stills.md#marks-that-model-form), scaling to print |
 | a piece delivered as a film | [the film route](reference/film-route.md), whole: the short map from a brief to the saved film, each line linked to its section of [films](reference/films.md), the full reference |
 | a piece with a timeline that should sound | [sound](reference/sound.md): the soundtrack contract, recorded tracks, voices, a place and a room, loudness |
-| a film the music tells, a music video, a dance or a loop, or a score under a film's sounds | [music](reference/music.md): when music leads and when it sits under caused sounds, form, tempo and metre, the beat grid cuts and motion land on, [the picture on the beat](reference/music.md#the-picture-on-the-beat) (key hits on the grid over patterns that keep turning, one parameter for each part, effect strength by section, one event list for notes and picture), harmony by mood, a hook, swing, an arrangement that enters part by part, instruments by genre, a score that loops |
+| a film the music tells, a music video, a dance or a loop, or a score under a film's sounds | [music](reference/music.md): when music leads and when it sits under caused sounds, form, tempo and metre, the beat grid cuts and motion land on, [the picture on the beat](reference/music.md#the-picture-on-the-beat), harmony by mood, a hook, swing, an arrangement that enters part by part, instruments by genre, a score that loops |
 | a figure that acts, in a film or a still | [figures that read](reference/films.md#figures-that-read): volumes, proportions in heads, silhouette, line of action, a face that acts, hands and feet, the smallest size at which it acts and how to measure it; a person or creature is [painted over a hidden mannequin](reference/films.md#paint-over-a-hidden-mannequin), as tapered brush strokes, posed in depth with `pose` and `reach` and checked with [`--armature`](../../docs/knowledge/command-line-tools.md#armature-overlay); an object that acts takes its traits, feet and one way of moving from [what it already is](reference/films.md#an-object-that-acts); choose [one body physics](reference/films.md#one-body-physics) for every figure in the film |
-| a face or head large enough to show its features, or a face on an object at any size, down to two dots, in a still or a film | [faces](reference/faces.md): [a face on an object](reference/faces.md#a-face-on-an-object), found on its own parts; head units placed by one transform, proportions as ratios and how a style shifts them, measuring a reference, asymmetry and a slight turn, eyes, brows, nose, mouth, hairline and hair, jaw, neck, collarbones, skin, hands towards the camera; ears, cast shadows under overhangs, the far-side shade mass, the hair shadow and a contained blush |
+| a face or head large enough to show its features, or a face on an object at any size, down to two dots, in a still or a film | [faces](reference/faces.md): [a face on an object](reference/faces.md#a-face-on-an-object), found on its own parts; head units placed by one transform, proportions as ratios, measuring a reference, asymmetry and a slight turn, eyes, brows, nose, mouth, hair, jaw, neck, skin, hands towards the camera |
 | a plotter or print SVG | [vector and plotter output](reference/vector.md) |
 | a GPU pixel preview | [WebGPU preview](reference/webgpu.md) |
 | clipping, offsets, resampling or fields | [geometry and fields](reference/geometry-fields.md) |
-| real-looking surfaces, light, sky, air or water | [materials and light](reference/materials.md): [one light plan](reference/materials.md#one-light-plan) (its white-source rule, where one source reads as white and every other sits on a warm-to-cool scale of kinds; gains capped at 10, a clipping check, kinds told apart by 20 degrees of hue or 0.04 of chroma), light roles (key, fill, kicker, backlight, eye, material, background), key placement and what each placement reads as, falloff, smoky glow, narrow-band lamps, shadow colour, texture, the cast-shadow rules in [form: tones, ratio, occlusion](reference/materials.md#form-tones-ratio-occlusion), translucency, specular, catchlights, sheen, sparkle, mirrors, the [rim and highlight check at 100%](reference/materials.md#check-rims-and-highlights-at-100), wear on a built place, one palette family for a place, believable nature, iridescence, glow, greys, sky, distance, [rain, snow, fog and dust](reference/materials.md#rain-snow-fog-and-dust), dappled light, [time of day, weather and night](reference/materials.md#time-of-day-weather-and-night), water and foam |
+| real-looking surfaces, light, sky, air or water | [materials and light](reference/materials.md): [one light plan](reference/materials.md#one-light-plan) (one source reads as white and every other sits on a warm-to-cool scale of kinds), light roles, key placement, falloff, shadow colour, texture, the cast-shadow rules in [form: tones, ratio, occlusion](reference/materials.md#form-tones-ratio-occlusion), translucency, specular, catchlights, sheen, mirrors, the [rim and highlight check at 100%](reference/materials.md#check-rims-and-highlights-at-100), wear on a built place, one palette family for a place, believable nature, iridescence, glow, greys, sky, distance, [rain, snow, fog and dust](reference/materials.md#rain-snow-fog-and-dust), [time of day, weather and night](reference/materials.md#time-of-day-weather-and-night), water |
 | a chart, map, timeline or diagram meant to be read for its data | [data images](reference/data-images.md): what the data decides, a frame that reads alone and its fresh-reader test, the form that fits the data, colour steps and how many categories |
 
 Add new guidance as one line per rule, in the file and section that already
@@ -244,24 +243,14 @@ require('<library root>/core/render.js') // drawFrame, renderVector, playheads, 
   // with piece.js's validate and solve)
 ```
 
-The other core modules run the contract, the page and its exports, not a
-piece: `piece.js` validates and solves, `surface-vector.js` serves
-`renderVector`, `finish.js` draws a declared `finish`, `webgpu-preview.js`
-serves the [WebGPU preview](reference/webgpu.md), `film.js` and `export.js` save
-films and stills, `flash.js` counts flashes in an exported film's frames for
-the export's warning, and vendored third-party code sits behind five modules:
-`robust-predicates.js` behind `geom.js`, `earcut.js`, `delaunator.js` and
-`d3-delaunay.js` behind `mesh.js`, `kdbush.js`, `polylabel.js`, `tinyqueue.js`
-and `poisson-disk.js` behind `spatial.js`, `clipper2.js` behind `clip.js`, and
-`planck.js` behind `sim.js`.
-
 These modules provide subject-independent arithmetic, path and colour operations.
 If a reusable operation needed across pieces is missing, report the gap.
 Before clipping, offsetting or walking a field, read
 [geometry and fields](reference/geometry-fields.md): `clipPolyline` returns
 runs, not one line.
 
-Before calling these helpers, read [library notes](reference/library.md).
+Before calling these helpers, read [library notes](reference/library.md), which
+also names the [core modules a piece never requires](reference/library.md#core-modules-a-piece-does-not-require).
 
 ## Named styles
 
@@ -311,8 +300,8 @@ contract fields.
 ```
 
 Before writing a piece's fields, read [the contract](reference/contract.md):
-the playhead and the clock, authored motion, build stages, declared
-parameters, boxes and reframing, and the WebGPU preview.
+the playhead and the clock, authored motion, build stages and the params
+they read, declared parameters, boxes and reframing, and the WebGPU preview.
 
 ## The four outputs
 
