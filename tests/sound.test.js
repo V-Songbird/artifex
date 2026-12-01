@@ -3826,7 +3826,7 @@ test('virtualBass synthesizes 2f, 3f and 4f missing-fundamental harmonics within
     }
     return p;
   };
-  for (const amp of [0.1, 0.5, 0.85, 1]) {
+  for (const amp of [0.1, 0.5, 0.85, 1, 2.5]) {
     const buf = new Float32Array(Math.round(0.3 * RATE));
     for (let i = 0; i < buf.length; i++) buf[i] = amp * Math.sin((2 * Math.PI * 60 * i) / RATE);
     const inPeak = peakOf(buf);
@@ -3868,6 +3868,65 @@ test('virtualBass synthesizes 2f, 3f and 4f missing-fundamental harmonics within
   assert.throws(() => virtualBass(sub, RATE, { cutoff: 500 }), /virtualBass: cutoff must be/);
   assert.throws(() => virtualBass(sub, RATE, { strength: -0.1 }), /virtualBass: strength must be/);
   assert.throws(() => virtualBass(sub, RATE, { strength: 1.5 }), /virtualBass: strength must be/);
+});
+
+test('virtualBass rejects DC, steps and infrasonic drift and limits mixed bass+mid without dry intermodulation distortion', () => {
+  const { virtualBass } = require('../core/sound.js');
+  const peakOf = (a) => {
+    let p = 0;
+    for (let i = 0; i < a.length; i++) {
+      const v = Math.abs(a[i]);
+      if (v > p) p = v;
+    }
+    return p;
+  };
+  const maxDiff = (a, b, from = 0) => {
+    let d = 0;
+    for (let i = from; i < a.length; i++) d = Math.max(d, Math.abs(b[i] - a[i]));
+    return d;
+  };
+
+  // Constant DC buffer must pass through untouched at every strength (no gain explosion).
+  const dc = new Float32Array(24000).fill(0.5);
+  for (const strength of [0.25, 0.5, 1]) {
+    const out = virtualBass(dc, RATE, { strength });
+    const diff = maxDiff(dc, out);
+    assert.ok(diff < 1e-6, `DC 0.5 at strength ${strength} moved by ${diff}`);
+  }
+
+  // Mid-buffer step stays within headroom and settles to exact 0.5 in steady state.
+  const step = new Float32Array(24000);
+  step.fill(0.5, 12000);
+  const stepOut = virtualBass(step, RATE, { strength: 1 });
+  assert.ok(peakOf(stepOut) <= 0.5, `step peak exceeded 0.5: ${peakOf(stepOut)}`);
+  assert.ok(maxDiff(step, stepOut, 16000) < 1e-4, `step steady state drifted: ${maxDiff(step, stepOut, 16000)}`);
+
+  // Infrasonic 5 Hz drift and single-sample impulse remain bounded (gain cap prevents blow-up).
+  const n = Math.round(0.6 * RATE);
+  const infra = new Float32Array(n);
+  for (let i = 0; i < n; i++) infra[i] = 0.5 * Math.sin((2 * Math.PI * 5 * i) / RATE);
+  const infraOut = virtualBass(infra, RATE, { strength: 1 });
+  assert.ok(maxDiff(infra, infraOut) < 0.02, `5 Hz infrasonic drift inflated by ${maxDiff(infra, infraOut)}`);
+
+  const imp = new Float32Array(12000);
+  imp[1000] = 0.8;
+  const impOut = virtualBass(imp, RATE, { strength: 1 });
+  assert.ok(peakOf(impOut) <= peakOf(imp) && maxDiff(imp, impOut) < 0.02, `impulse diff ${maxDiff(imp, impOut)}`);
+
+  // Mixed 60 Hz bass + 1000 Hz mid: strong 2f/3f/4f lift, peak <= input peak, and near-zero THD/IMD on 1 kHz.
+  const mix = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    mix[i] = 0.5 * Math.sin((2 * Math.PI * 60 * i) / RATE) + 0.5 * Math.sin((2 * Math.PI * 1000 * i) / RATE);
+  }
+  const inPeak = peakOf(mix);
+  const mixOut = virtualBass(mix, RATE, { cutoff: 110, strength: 0.7 });
+  assert.ok(peakOf(mixOut) <= inPeak, `mixed peak ${peakOf(mixOut)} > inPeak ${inPeak}`);
+  assert.ok(toneAmp(mixOut, 0.15, 0.55, 120) > 0.12, 'mixed 60 Hz bass gains strong 2f harmonic');
+  assert.ok(toneAmp(mixOut, 0.15, 0.55, 180) > 0.03, 'mixed 60 Hz bass gains 3f harmonic');
+  assert.ok(toneAmp(mixOut, 0.15, 0.55, 2000) < 1e-4, `dry 1 kHz gained 2 kHz THD: ${toneAmp(mixOut, 0.15, 0.55, 2000)}`);
+  assert.ok(toneAmp(mixOut, 0.15, 0.55, 3000) < 1e-4, `dry 1 kHz gained 3 kHz THD: ${toneAmp(mixOut, 0.15, 0.55, 3000)}`);
+  assert.ok(toneAmp(mixOut, 0.15, 0.55, 940) < 5e-4 && toneAmp(mixOut, 0.15, 0.55, 1060) < 5e-4,
+    `dry 1 kHz gained 60 Hz IMD sidebands: 940=${toneAmp(mixOut, 0.15, 0.55, 940)}, 1060=${toneAmp(mixOut, 0.15, 0.55, 1060)}`);
 });
 
 test('haasWidth widens mono signals with exact mono-sum preservation, bass-mono centering and side polarity flip', () => {

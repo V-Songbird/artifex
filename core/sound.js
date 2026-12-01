@@ -2360,15 +2360,54 @@ function butterworthSvf(x, sr, fc, mode, order) {
   return y;
 }
 
+// Zero-phase look-ahead peak envelope of `|x|` with half-window `win`:
+// sliding max followed by sliding mean guarantees `smooth[i] >= |x[i]|` everywhere
+// with smooth O(1 / (2 * win + 1)) gain transitions and no sample-by-sample waveshaping.
+function lookaheadPeak(x, win) {
+  const n = x.length;
+  const maxBuf = new Float64Array(n);
+  const dqIdx = new Int32Array(n);
+  const dqVal = new Float64Array(n);
+  let head = 0, tail = 0;
+  for (let i = 0; i < n + win; i++) {
+    if (i < n) {
+      const a = Math.abs(x[i]);
+      while (tail > head && dqVal[tail - 1] <= a) tail--;
+      dqIdx[tail] = i;
+      dqVal[tail] = a;
+      tail++;
+    }
+    const outIdx = i - win;
+    if (outIdx >= 0) {
+      const lo = outIdx - win;
+      while (head < tail && dqIdx[head] < lo) head++;
+      maxBuf[outIdx] = dqVal[head];
+    }
+  }
+  const prefix = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i] + maxBuf[i];
+  const smooth = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const lo = Math.max(0, i - win);
+    const hi = Math.min(n - 1, i + win);
+    smooth[i] = (prefix[hi + 1] - prefix[lo]) / (hi - lo + 1);
+  }
+  return smooth;
+}
+
+const VIRTUAL_BASS_MAX_GAIN = 6;
+
 /**
  * Psychoacoustic missing-fundamental virtual-bass processor, offline on a mono
- * sample array: extracts sub-bass below `cutoff` Hz (default 110, from 30 to
- * `min(400, 0.2 * sr)`), tracks its envelope (5 ms attack, 60 ms release),
- * synthesizes alias-free even and odd harmonics (`2f`, `3f`, `4f`) band-shaped
- * above `max(1.15 * cutoff, 80)` Hz and below `min(0.45 * sr, 4.5 * cutoff)` Hz,
- * calibrates the harmonic bus to `strength * 0.75 * lowRms` (`strength` default
- * 0.5, from 0 to 1), sums it into `signal`, and applies a C1-smooth `tanh` knee
- * soft-limiter toward `inPeak` so output peak headroom never exceeds the input's.
+ * sample array: removes DC and infrasonic drift (< 20 Hz), extracts sub-bass
+ * below `cutoff` Hz (default 110, from 30 to `min(400, 0.2 * sr)`), tracks its
+ * envelope (5 ms attack, 60 ms release), synthesizes alias-free even and odd
+ * harmonics (`2f`, `3f`, `4f`) band-shaped between `max(1.15 * cutoff, 80)` Hz
+ * and `min(0.45 * sr, 4.5 * cutoff)` Hz, calibrates the harmonic bus toward
+ * `strength * 0.75 * lowRms` capped at `strength * 6` (`strength` default 0.5,
+ * from 0 to 1), sums it into `signal`, and applies zero-phase look-ahead gain
+ * reduction (10 ms half-window) wherever the summed envelope exceeds `inPeak`,
+ * keeping output peak within input headroom without waveshaping dry mids/highs.
  * Returns a fresh `Float32Array`.
  */
 function virtualBass(signal, sr, opts = {}) {
@@ -2385,13 +2424,20 @@ function virtualBass(signal, sr, opts = {}) {
   if (n === 0 || strength === 0) return Float32Array.from(signal);
 
   let inPeak = 0;
+  let mean = 0;
   for (let i = 0; i < n; i++) {
-    const a = Math.abs(signal[i]);
+    const v = signal[i];
+    mean += v;
+    const a = Math.abs(v);
     if (a > inPeak) inPeak = a;
   }
   if (inPeak === 0) return new Float32Array(n);
+  mean /= n;
 
-  const low = butterworthSvf(signal, sr, cutoff, 'lp', 4);
+  const ac = new Float64Array(n);
+  for (let i = 0; i < n; i++) ac[i] = signal[i] - mean;
+  const subBand = butterworthSvf(ac, sr, 20, 'hp', 2);
+  const low = butterworthSvf(subBand, sr, cutoff, 'lp', 4);
   const atk = Math.exp(-1 / (0.005 * sr));
   const rel = Math.exp(-1 / (0.06 * sr));
   const raw = new Float64Array(n);
@@ -2414,7 +2460,10 @@ function virtualBass(signal, sr, opts = {}) {
   let harmPower = 0;
   for (let i = 0; i < n; i++) harmPower += shaped[i] * shaped[i];
   const harmRms = Math.sqrt(harmPower / n);
-  const harmGain = harmRms > 1e-12 && lowRms > 1e-12 ? (strength * 0.75 * lowRms) / harmRms : 0;
+  const maxHarmGain = strength * VIRTUAL_BASS_MAX_GAIN;
+  const harmGain = harmRms > 1e-12 && lowRms > 1e-12
+    ? Math.min(maxHarmGain, (strength * 0.75 * lowRms) / harmRms)
+    : 0;
 
   const summed = new Float64Array(n);
   let sumPeak = 0;
@@ -2426,30 +2475,32 @@ function virtualBass(signal, sr, opts = {}) {
   }
 
   const out = new Float32Array(n);
-  const excess = sumPeak - inPeak;
-  if (excess <= 0) {
+  if (sumPeak <= inPeak) {
     for (let i = 0; i < n; i++) out[i] = summed[i];
   } else {
-    const head = Math.min(0.15 * inPeak, excess);
-    const knee = inPeak - head;
+    const envPeak = lookaheadPeak(summed, Math.max(1, Math.round(0.01 * sr)));
     for (let i = 0; i < n; i++) {
-      const y = summed[i];
-      const a = Math.abs(y);
-      out[i] = a <= knee ? y : Math.sign(y) * (knee + head * Math.tanh((a - knee) / head));
+      const g = envPeak[i] > inPeak ? inPeak / envPeak[i] : 1;
+      out[i] = summed[i] * g;
     }
   }
   return out;
 }
 
 /**
- * Mono-safe Haas precedence stereo widener, offline on a mono sample array:
+ * Mono-safe Mid/Side Haas delay stereo widener, offline on a mono sample array:
  * keeps the dry input as Mid (`M = signal`), high-passes the Side branch above
  * `bassMono` Hz (default 150, 0 to disable, or 20 to `min(1000, 0.45 * sr)`),
  * delays it by `delay` seconds (default 0.012, from 0 to 0.04) with linear
  * fractional interpolation, scales by `side * width` (`width` default 0.5, from
  * 0 to 1; `side` `1` or `-1`, default `1`), and decodes `left = M + S`,
  * `right = M - S` into `{ left, right }` `Float32Array`s. Mono downmix
- * `0.5 * (left + right)` cancels `S` identically with zero comb-filtering.
+ * `0.5 * (left + right)` cancels `S` to `Float32` precision with zero mono
+ * comb-filtering. On stereo playback, each individual channel sums `M` with a
+ * delayed copy (a feedforward comb with notches every `1 / delay` Hz that
+ * deepen at high `width`), and per-channel peaks can exceed input peak (up to
+ * roughly `1 + width` times input peak, or slightly more near high-pass
+ * transients); leave headroom or attenuate the stereo bus before mastering.
  */
 function haasWidth(signal, sr, opts = {}) {
   const who = 'haasWidth';
@@ -2496,14 +2547,19 @@ function haasWidth(signal, sr, opts = {}) {
  * sample array: keeps the dry input as Mid (`M = signal`), high-passes the Side
  * branch above `bassMono` Hz (default 150, 0 to disable, or 20 to
  * `min(1000, 0.45 * sr)`), cascades `stages` (default 4, integer 1 to 8) unitary
- * Schroeder all-pass filters with mutually distinct prime delays spanning
- * `0.25 * spread` to `1.5 * spread` (`spread` default 0.012, from 0.002 to 0.04)
- * perturbed +/-15% from `R(name, 'decorrelate delay', k)` and alternating-sign
- * gains in `[0.45, 0.72]` from `R(name, 'decorrelate gain', k)`, scales by
- * `width` (default 0.7, from 0 to 1), and decodes `left = M + S`,
- * `right = M - S` into `{ left, right }` `Float32Array`s. Mono downmix
- * `0.5 * (left + right)` preserves `signal` identically with zero comb-notch
- * collapse.
+ * Schroeder all-pass filters with base delays spanning `0.25 * spread` to
+ * `1.5 * spread` (`spread` default 0.012, from 0.002 to 0.04) perturbed +/-15%
+ * from `R(name, 'decorrelate delay', k)` and rounded up to mutually distinct
+ * primes (effective delays roughly `0.21 * spread` to `1.73 * spread` plus
+ * prime rounding), with alternating-sign gains in `[0.45, 0.72]` from
+ * `R(name, 'decorrelate gain', k)`, scales by `width` (default 0.7, from 0 to
+ * 1), and decodes `left = M + S`, `right = M - S` into `{ left, right }`
+ * `Float32Array`s. Mono downmix `0.5 * (left + right)` preserves `signal` to
+ * `Float32` precision with zero mono comb-notch collapse. On stereo playback,
+ * summing `M` with the phase-shifted Side branch introduces milder per-channel
+ * all-pass coloration and per-channel peaks can grow well above the input peak
+ * (up to ~2.5-3x on broadband peaks at high `width` and `stages`); leave
+ * headroom or attenuate the stereo bus before mastering.
  */
 function decorrelate(signal, sr, R, name, opts = {}) {
   const who = typeof name === 'string' && name.length > 0 ? `decorrelate ${name}` : 'decorrelate';

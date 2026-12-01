@@ -239,13 +239,20 @@ const hall = room(ctx, R, 'room', { size: 1.6 });     // a convolver of seeded n
   Low-frequency impacts and basslines below 200 Hz vanish on phone and laptop
   speakers. Pass an offline mono buffer through `virtualBass(signal, sr, { cutoff, strength })`
   to synthesize missing-fundamental `2f`, `3f` and `4f` harmonics above `cutoff`
-  while keeping the peak within the input headroom. To widen a dry mono bed or
-  foley layer without comb-filtering when a phone folds the mix to mono, use
-  `haasWidth(signal, sr, { delay, width, bassMono, side })` for precedence side
+  while look-ahead gain reduction holds peaks within the input headroom without
+  waveshaping dry mids and highs. To widen a dry mono bed or foley layer without
+  comb-filtering when a phone folds the mix to mono, use
+  `haasWidth(signal, sr, { delay, width, bassMono, side })` for Mid/Side delayed
   width or `decorrelate(signal, sr, R, name, { stages, width, bassMono, spread })`
   for seeded all-pass phase spread; both encode width into the Side channel so
-  `0.5 * (left + right)` recovers the dry mono signal identically and keeps bass
-  below `bassMono` centred.
+  `0.5 * (left + right)` recovers the dry mono signal to `Float32` precision and
+  keeps bass below `bassMono` centred. On stereo playback, each individual
+  channel still carries Mid/Side coloration (periodic feedforward comb notches
+  in `haasWidth` at high `width`, milder phase ripple in `decorrelate`) and
+  per-channel peaks can grow past the input peak (roughly `1 + width` in
+  `haasWidth` and up to ~`2.5` to `3` times in multi-stage `decorrelate`), so
+  keep `haasWidth` `width` moderate and leave headroom or attenuate the widened
+  stereo bus before summing into the mix.
 - **Give the sounds dynamics, or they sound dead.** Events at one level read
   as a machine. A phrase, sparse and soft, building to a height, then
   thinning, with the picture on the same curve, reads as played. Each event's

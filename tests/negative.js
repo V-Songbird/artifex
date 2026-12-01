@@ -10242,8 +10242,22 @@ const MUTATIONS = [
   {
     why: 'virtualBass skips harmonic synthesis by zeroing harmonic bus gain',
     file: 'core/sound.js',
-    from: '  const harmGain = harmRms > 1e-12 && lowRms > 1e-12 ? (strength * 0.75 * lowRms) / harmRms : 0;',
+    from: '  const harmGain = harmRms > 1e-12 && lowRms > 1e-12\n    ? Math.min(maxHarmGain, (strength * 0.75 * lowRms) / harmRms)\n    : 0;',
     to: '  const harmGain = 0;',
+    expect: 'virtualBass synthesizes 2f, 3f and 4f missing-fundamental harmonics within input peak headroom',
+  },
+  {
+    why: 'virtualBass removes the harmonic gain cap, letting infrasonic drift blow up the harmonic bus',
+    file: 'core/sound.js',
+    from: '  const maxHarmGain = strength * VIRTUAL_BASS_MAX_GAIN;',
+    to: '  const maxHarmGain = Infinity;',
+    expect: 'virtualBass rejects DC, steps and infrasonic drift and limits mixed bass+mid without dry intermodulation distortion',
+  },
+  {
+    why: 'virtualBass skips look-ahead peak gain reduction, allowing output peaks to exceed input headroom',
+    file: 'core/sound.js',
+    from: '      const g = envPeak[i] > inPeak ? inPeak / envPeak[i] : 1;',
+    to: '      const g = 1;',
     expect: 'virtualBass synthesizes 2f, 3f and 4f missing-fundamental harmonics within input peak headroom',
   },
   {
