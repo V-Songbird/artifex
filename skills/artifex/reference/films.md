@@ -1567,12 +1567,14 @@ every later key, in pans, tracks and push-ins alike.
   grows near planes first. In the scaffold's terms a plane travels as depth
   `focal / (focal + depth)` at `z` 0, but the rig also scales it.
 - **A rig's travel can keep its pace across lenses.** In design units, one
-  track crosses the frame at a different speed for each focal length on every
-  plane but the one at depth 0. With `panDepth` set to the depth of the plane
-  the eye follows, each move's `x` and `y` are frame widths on that plane, so a
-  track keeps its speed there when the lens changes, while nearer and farther
-  planes still spread apart. A move that pushes in as it tracks keeps it only
-  roughly.
+  track crosses the frame at a different speed for each focal length. The plane
+  at depth 0 alone keeps its pace, and only at `z` 0. With `panDepth` set to
+  the depth of the plane the eye follows, each move's `x` and `y` are frame
+  widths on that plane. A chain that moves only `x` and `y`, on one `z`, then
+  keeps its speed there at every moment when the lens changes, while nearer and
+  farther planes still spread apart. Beside a move in `z`, a move of only `x`
+  and `y` keeps its total but not its speed along the way, and a move that
+  pushes in as it tracks keeps even its total only roughly.
 - **A chain of rig moves flows, and a move of nothing holds.** Moves that carry
   on the same way join into one move that never stops; a change of direction
   rests for an instant at its turn. `[time, [0, 0, 0, 0]]` between two moves is
@@ -2641,7 +2643,8 @@ is a still made the same way.
   and shows the same pose and boil at one moment whatever the frame rate. Where the rate
   does not divide the frame rate its holds differ by a frame, 3 and 2 in turn
   for 12 a second at 30 fps, which the eye can catch as an uneven beat on a
-  steady move. In a looping film it rounds the rate to a whole number of
+  steady move. A film that does not loop can cut its last hold shorter still,
+  to a single frame. In a looping film it rounds the rate to a whole number of
   drawings, so the boil crosses the seam without a short hold. A small set of
   variants cycled with `index % k` shows one for two holds at the seam when the
   number of drawings leaves 1 over k; a k that divides the number does not.

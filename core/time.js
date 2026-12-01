@@ -376,8 +376,9 @@ function palindrome(length, rate = ease.smooth) {
  * with `hz`. `clock` is as for `drawingAt`.
  *
  * A pose read at `seconds` and marks addressed by `index` are the same at each
- * instant two frame rates share. Holds are as even as whole frames allow, and
- * `seconds` can fall between frames. A rate above `hz` skips drawings.
+ * instant two frame rates share. Holds are as even as whole frames allow, but
+ * the end of a film that does not loop can cut its last one short. `seconds`
+ * can fall between frames. A rate above `hz` skips drawings.
  *
  * On a looping clock the rate becomes the nearest that fits a whole number of
  * drawings, at least one, in the loop's frames, so the last is not cut short

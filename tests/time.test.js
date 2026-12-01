@@ -351,6 +351,11 @@ test('a closed loop keeps its position and speed across the seam at every frame 
   const late = looped(f, L, 0.2);
   assert.equal([0, 1, 1.6, 1.8].filter((s) => late(s) !== f(s)).length, 0, 'a short blend');
   assert.notEqual(late(1.9), f(1.9));
+  // It eases in: one speed, the one f has, either side of where the blend starts.
+  for (const [g, at] of [[turn, 1.5], [late, 1.8], [looped((x) => x, L), 1.5]]) {
+    const [before, after] = [(g(at) - g(at - e)) / e, (g(at + e) - g(at)) / e];
+    assert.ok(Math.abs(after - before) < 1e-3, `the speed jumps from ${before} to ${after} where the blend starts, at ${at}`);
+  }
   assert.equal(looped(f, L, L)(0), f(0), 'a blend as long as the loop');
   // Any cycle, either side of 0.
   for (const s of [0, 0.25, 1.75]) {

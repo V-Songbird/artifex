@@ -9117,8 +9117,22 @@ const MUTATIONS = [
   {
     why: 'frameBoundsAt says every box covers the frame',
     file: 'core/camera.js',
-    from: '        covered = box[0] <= x0 + slack &&',
-    to: '        covered = true || box[0] <= x0 + slack &&',
+    from: '        covered = holds(box[0], box[2], x0, x1) &&',
+    to: '        covered = true || holds(box[0], box[2], x0, x1) &&',
+    expect: 'frame bounds cover every rolled corner',
+  },
+  {
+    why: 'frameBoundsAt allows no rounding, so a box equal to its bounds may not cover',
+    file: 'core/camera.js',
+    from: '1e-12 * Math.max(Math.abs(from), Math.abs(to))',
+    to: '0 * Math.max(Math.abs(from), Math.abs(to))',
+    expect: 'frame bounds cover every rolled corner',
+  },
+  {
+    why: 'frameBoundsAt takes its room for rounding from the painted box, so a huge box hides a gap',
+    file: 'core/camera.js',
+    from: '1e-12 * Math.max(Math.abs(from), Math.abs(to))',
+    to: '1e-9 * Math.max(1, ...box.map(Math.abs))',
     expect: 'frame bounds cover every rolled corner',
   },
   {
@@ -9126,6 +9140,13 @@ const MUTATIONS = [
     file: 'core/time.js',
     from: 'const back = smoothstep(length - blend, length, u);',
     to: 'const back = unlerp(length - blend, length, u);',
+    expect: 'a closed loop keeps its position and speed across the seam at every frame rate',
+  },
+  {
+    why: 'a closed loop enters its blend at full speed, so its speed jumps away from the seam',
+    file: 'core/time.js',
+    from: 'const back = smoothstep(length - blend, length, u);',
+    to: 'const back = 1 - (1 - unlerp(length - blend, length, u)) ** 2;',
     expect: 'a closed loop keeps its position and speed across the seam at every frame rate',
   },
   {

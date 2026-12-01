@@ -129,7 +129,9 @@ function rig(opts) {
      * are the frame's, clockwise on the frame from its top left, `bounds` the
      * upright box [x, y, w, h] that holds them all. Under a roll that box is
      * larger than the frame. `covered` says whether `box` holds every corner,
-     * and is null without one. A box equal to `bounds` covers.
+     * and is null without one. A box equal to `bounds` covers: each side may
+     * fall short by rounding, 1e-12 of the larger absolute coordinate
+     * of `bounds` on that axis.
      *
      * It answers for one moment: ask on every drawn frame, since a roll in the
      * middle of a move can need more than either end. It knows only the rig, so
@@ -150,9 +152,13 @@ function rig(opts) {
       const [x0, y0, x1, y1] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
       let covered = null;
       if (box) {
-        // Rounding must not fail a box built from `bounds`.
-        const slack = 1e-9 * Math.max(1, ...[...box, x0, y0, x1, y1].map(Math.abs));
-        covered = box[0] <= x0 + slack && box[1] <= y0 + slack && box[0] + box[2] >= x1 - slack && box[1] + box[3] >= y1 - slack;
+        // Rounding must not fail a box equal to `bounds`. The room for it comes
+        // from the bounds on one axis, so a huge box hides no gap on either.
+        const holds = (lo, size, from, to) => {
+          const slack = 1e-12 * Math.max(Math.abs(from), Math.abs(to));
+          return lo <= from + slack && lo + size >= to - slack;
+        };
+        covered = holds(box[0], box[2], x0, x1) && holds(box[1], box[3], y0, y1);
       }
       return Object.freeze({ corners: Object.freeze(corners), bounds: Object.freeze([x0, y0, x1 - x0, y1 - y0]), covered });
     },

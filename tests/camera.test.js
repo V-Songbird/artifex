@@ -190,6 +190,25 @@ test('frame bounds cover every rolled corner', () => {
   const level = rig({ focal: 500, frame: FRAMED, start: [35, -80, 120, 0] });
   assert.equal(covers([...level.frameBoundsAt(0, 260).bounds]), false);
 
+  // A box read back from its bounds can round a hair inside them, and still
+  // covers. The views that need that are counted, so this cannot pass empty.
+  let rounded = 0;
+  const refused = [];
+  for (let i = 0; i < 200; i++) {
+    const view = rig({ focal: 500, frame: FRAMED, start: [i * 0.37, -i * 0.11, 120, i * 0.013] });
+    const { corners, bounds } = view.frameBoundsAt(0, 260);
+    if (corners.some((p) => p[0] > bounds[0] + bounds[2] || p[1] > bounds[1] + bounds[3])) rounded++;
+    if (!view.frameBoundsAt(0, 260, bounds).covered) refused.push(i);
+  }
+  assert.ok(rounded > 0, 'no view needs the tolerance');
+  assert.equal(refused.length, 0, `refused their own bounds, the first at ${refused[0]}`);
+  // However large or far away a box or a view is, it hides no bare strip.
+  const wide = rig({ focal: 800, frame: [0, 0, 640, 360] });
+  const huge = [[-1e9, 0, 2e9, 360], [0, -1e9, 640, 2e9], [-1e9, 1, 2e9, 358], [1, -1e9, 638, 2e9], [-1e9, 0, 1e9 + 639, 360], [0, -1e9, 640, 1e9 + 359]];
+  assert.deepEqual(huge.map((box) => wide.frameBoundsAt(0, 0, box).covered), [true, true, false, false, false, false], 'huge on one axis');
+  const far = rig({ focal: 800, frame: [0, 0, 640, 360], start: [1e9, 0, 0, 0] });
+  assert.deepEqual([0, 1].map((gap) => far.frameBoundsAt(0, 0, [1e9, gap, 640, 360 - gap]).covered), [true, false], 'a view far along x');
+
   // A roll out and back: both ends are covered and the middle is not.
   const sway = rig({ focal: 500, frame: SIZE, moves: [[12, [0, 0, 0, 0.3]], [12, [0, 0, 0, -0.3]]] });
   const bare = [];
