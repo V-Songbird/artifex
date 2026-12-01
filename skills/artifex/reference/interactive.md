@@ -1,7 +1,7 @@
 ---
 type: knowledge
-summary: "How to design an Artifex piece that answers a person: state first and changed only in step, ticks instead of a timeline, reactions planned as contacts with a sound cue, the margin that watches the game, keys and a drawn focus mark beside the pointer, describe for a screen reader, reduced motion, frame cost while playing, and checking a session by its saved file, film, still and time strip."
-related_files: ["skills/artifex/SKILL.md", "docs/apis/piece-api.md", "core/play.js", "core/sound.js", "core/layer.js", "examples/noughts.js", "tools/build-page.js"]
+summary: "How to design an Artifex piece that answers a person: state first and changed only in step, ticks instead of a timeline, reactions planned as contacts with a sound cue, the margin that watches the game, keys and a drawn focus mark beside the pointer, describe for a screen reader, reduced motion, flashes the player can cause, frame cost while playing, and checking a session by its saved file, film, still and time strip."
+related_files: ["skills/artifex/SKILL.md", "docs/apis/piece-api.md", "core/play.js", "core/flash.js", "core/sound.js", "core/layer.js", "examples/noughts.js", "tools/build-page.js"]
 ---
 
 # Interactive pieces
@@ -20,6 +20,7 @@ to read whole.
 - [The whole frame answers](#the-whole-frame-answers)
 - [Keys, focus and words](#keys-focus-and-words)
 - [Reduced motion](#reduced-motion)
+- [Flashing](#flashing)
 - [Frame cost](#frame-cost)
 - [Check it from a saved session](#check-it-from-a-saved-session)
 
@@ -99,6 +100,56 @@ still what moves on its own, such as a slow turn or a bob; keep what the
 player's input moves, since that is the piece answering. The saved session keeps the flag,
 so its film shows what was played.
 
+## Flashing
+
+The [flash limit](films.md#what-every-scene-holds), three flashes a second,
+applies to what the player sees. While a piece is played, in the page or its
+live player, nothing counts flashes. The
+[flash count](../../../docs/apis/piece-api.md#the-exports-flash-count) comes
+only with a saved session's film (`npm run film` with `--session`), the only
+film an interactive piece has. A film over the limit is still saved: the
+summary line warns, and `flashes` in `<film>.mp4.json` holds the count.
+`npm run still` and `npm run seeds` draw a session but count nothing.
+
+**What the count covers.** It covers one session's inputs, seed, parameters
+and length. A session that tries to cause flashes tells more than a calm one:
+fast and slow input both ways, with stops, quick reversals and repeated
+presses, over the strongest contrast, fine and coarse. The film draws one frame
+a tick, by default with its long edge at 1920 pixels or more. The page also
+draws between ticks, at the display's rate and its own size, and drops time
+after a stall, so fine detail and what changes between ticks can look
+different in play. A low count does not prove that play is safe.
+
+**What can flash.** When input turns or drags a pattern, many pixels can
+change at once, so fine and coarse patterns can both flash. Stops and quick
+reversals can add flashes to a steady move. More speed can raise the count or
+lower it, so the fastest move is not always the worst. The count first
+shrinks each frame to at most 300 pixels on its long edge. Fine, even detail
+can average out there; uneven detail and the shimmer of a texture
+[read once per pixel](materials.md#a-texture-a-piece-samples-itself) can
+remain. Repeated input can also flash: one large change in brightness, or
+into or out of saturated red, can be harmless once, but not on every press.
+
+**What can lower it.** Each change below acts on one cause, and none proves the
+result. After any of them, export the same saved session again, which plays
+its inputs through the changed piece:
+
+- Average a texture over each pixel's footprint. This helps most with detail
+  much finer than a pixel; broad light and dark areas still change.
+- Lower the luminance contrast of fine detail, or fade it out as it moves
+  faster. Coarse detail can count the same until each swing falls below the
+  count's threshold. Saturated red is counted separately, so it can still flash.
+- Bound the motion in `play.step`: the most it moves in a tick, times
+  `play.hz`, is its top speed. Moves within a tick fold to the last, but that
+  one can still jump any distance; easing towards the pointer by a bounded
+  step limits the jump, and the picture follows late. A slower move can also
+  count more, so try several speeds.
+- Change a smaller area at once, return more slowly, or limit how many
+  reactions to repeated input can overlap.
+
+`clock.reducedMotion` stills what moves on its own. What the input moves stays,
+so reduced motion alone does not limit the flashes the player causes.
+
 ## Frame cost
 
 The page draws every animation frame, so a frame over about 10 ms makes the
@@ -113,8 +164,8 @@ Play it in the page (`npm --prefix "<library root>" run page -- "./my-piece.cjs"
 then **save session**. Everything that judges a film then judges the session:
 
 - `npm --prefix "<library root>" run film -- "./my-piece.cjs" --session <file>`
-  makes its film with sound, and `npm --prefix "<library root>" run replay -- <film>`
-  checks it.
+  makes its film with sound and counts the session's [flashes](#flashing), and
+  `npm --prefix "<library root>" run replay -- <film>` checks it.
 - `npm --prefix "<library root>" run still -- "./my-piece.cjs" --session <file> --at <seconds>`
   makes one frame.
 - `npm --prefix "<library root>" run seeds -- "./my-piece.cjs" --frames 12 --session <file> --sound --png`
