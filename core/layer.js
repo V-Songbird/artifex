@@ -31,8 +31,10 @@ const CAP = 2 ** 25;
 
 // One cache per canvas and solve, released with either: a copy holds the pixels
 // of the canvas it was taken from, so it is never put on another. Entry per
-// layer, scale, box and canvas size: 'seen' after its first draw on a document's canvas, 'direct' when
-// it cannot be kept, or the copy's canvas.
+// layer, scale, box and canvas size, and off a document for each place partly
+// off the canvas: 'seen' after its first draw on a document's canvas, 'direct'
+// when it cannot be kept, or the copy's canvas. `last` is the entry of each
+// layer's one copy off a document.
 const caches = new WeakMap();
 
 /**
@@ -42,13 +44,20 @@ const caches = new WeakMap();
  * On a raster surface the first draw at a device scale paints directly; the
  * second paints directly again and keeps a copy; every later draw puts the copy
  * back. A frame drawn once costs nothing extra, and `paint` runs at most three
- * times per layer and scale. A canvas outside a document, such as an
- * OffscreenCanvas, keeps its copy on the first draw and puts it back at once, so
- * a layer that stays in one place, within the cap, looks the same whichever
- * frame that canvas drew first. A box partly off such a canvas is always drawn
- * directly, and nothing is kept from that draw. `key` names the layer within its
- * solve; `opt.cap` replaces the pixel cap. Drawing state set by `paint` does not
- * leak into the frame.
+ * times per layer and scale.
+ *
+ * A canvas outside a document, such as an OffscreenCanvas, paints, judges and
+ * copies the layer on its first draw and puts the copy back at once, so a layer
+ * whose paint keeps to its box and stays at one scale in one place, within the
+ * cap, looks the same whichever frame that canvas drew first. There a copy taken
+ * with the box partly off the canvas is put back only in the same place, and a
+ * new copy replaces that layer's last one. So a layer drawn at a new scale on
+ * every frame, or at two scales in each, is copied every time, and where a page
+ * draws it directly the pixels can differ: in Edge, the pooled film of such a
+ * zoom held other bytes than one thread's. A copy still uses its part of the cap.
+ *
+ * `key` names the layer within its solve; `opt.cap` replaces the pixel cap.
+ * Drawing state set by `paint` does not leak into the frame.
  */
 function layer(g, state, key, box, paint, opt = {}) {
   if (typeof paint !== 'function' || paint.length > 2) {
@@ -58,17 +67,17 @@ function layer(g, state, key, box, paint, opt = {}) {
   if (!at) return direct(g, state, paint);
   // A canvas outside a document is a frame worker's (core/film.js), which draws
   // whichever frames it is handed, so its first draw already shows the copy. A
-  // copy holds only what was on the canvas, so a box partly off one is drawn
-  // directly, whatever is kept, and a later box wholly on it can still be kept.
+  // copy holds only what was on the canvas, so there one taken partly off it is
+  // put back only in the same place. That is also where a ground larger than a
+  // film's rounded-down canvas by a pixel lies, on every frame.
   const detached = !g.canvas.ownerDocument;
-  if (detached && !(at.dx >= 0 && at.dy >= 0 && at.dx + at.w <= g.canvas.width && at.dy + at.h <= g.canvas.height)) {
-    return direct(g, state, paint);
-  }
+  const clipped = detached && !(at.dx >= 0 && at.dy >= 0 && at.dx + at.w <= g.canvas.width && at.dy + at.h <= g.canvas.height);
   let solves = caches.get(g.canvas);
   if (!solves) caches.set(g.canvas, solves = new WeakMap());
   let cache = solves.get(state);
-  if (!cache) solves.set(state, cache = { pixels: 0, entries: new Map() });
-  const id = `${key}@${at.scale}:${box.join(',')}:${g.canvas.width}x${g.canvas.height}`;
+  if (!cache) solves.set(state, cache = { pixels: 0, entries: new Map(), last: new Map() });
+  const name = `${key}:${box.join(',')}`;
+  const id = `${key}@${at.scale}:${box.join(',')}:${g.canvas.width}x${g.canvas.height}${clipped ? `:${at.dx},${at.dy}` : ''}`;
   const entry = cache.entries.get(id);
   if (entry === 'direct' || (entry === undefined && !detached)) {
     if (entry === undefined) cache.entries.set(id, 'seen');
@@ -76,11 +85,24 @@ function layer(g, state, key, box, paint, opt = {}) {
   }
   if (entry !== undefined && entry !== 'seen') return put(g, entry, at);
   direct(g, state, paint);
+  // A detached canvas copies a layer at every new scale or clipped place, where
+  // a page copies none it draws there once, so each copy replaces the layer's
+  // last, or a layer that zooms would leave no room under the cap for others.
+  const last = cache.last.get(name);
+  if (detached && last !== undefined) {
+    const old = cache.entries.get(last);
+    cache.entries.delete(last);
+    cache.last.delete(name);
+    cache.pixels -= old.width * old.height;
+  }
   const cap = opt.cap === undefined ? CAP : opt.cap;
   const copy = cache.pixels + at.w * at.h <= cap ? keep(g, state, at, paint) : null;
   cache.entries.set(id, copy || 'direct');
   if (copy) cache.pixels += at.w * at.h;
-  if (copy && detached) put(g, copy, at);
+  if (copy && detached) {
+    cache.last.set(name, id);
+    put(g, copy, at);
+  }
 }
 
 function direct(g, state, paint) {

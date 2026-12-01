@@ -483,8 +483,8 @@ const MUTATIONS = [
   {
     why: 'a layer copied at one device scale is put back at another',
     file: 'core/layer.js',
-    from: "  const id = `${key}@${at.scale}:${box.join(',')}:${g.canvas.width}x${g.canvas.height}`;",
-    to: "  const id = `${key}:${box.join(',')}:${g.canvas.width}x${g.canvas.height}`;",
+    from: "  const id = `${key}@${at.scale}:${box.join(',')}:${g.canvas.width}x${g.canvas.height}$",
+    to: "  const id = `${key}:${box.join(',')}:${g.canvas.width}x${g.canvas.height}$",
     expect: 'each device scale keeps its own copy',
   },
   {
@@ -518,9 +518,23 @@ const MUTATIONS = [
   {
     why: 'a CPU-route worker draws in memory while the page draws on the GPU',
     file: 'core/film.js',
-    from: '{ willReadFrequently: !watched }',
+    from: '{ willReadFrequently: !onGpu }',
     to: '{ willReadFrequently: true }',
-    expect: 'a frame worker keeps a watched CPU film on the GPU, and the film drawn again after a loss in memory',
+    expect: 'a CPU-route frame worker asks for a GPU canvas only where the page\'s is drawn on the GPU',
+  },
+  {
+    why: 'a CPU-route worker draws on the GPU although the page found its own canvas in memory',
+    file: 'core/film.js',
+    from: 'const onGpu = watched && d.rasterizer === \'gpu\';',
+    to: 'const onGpu = watched;',
+    expect: 'a CPU-route frame worker asks for a GPU canvas only where the page\'s is drawn on the GPU',
+  },
+  {
+    why: 'the workers are never told where the page\'s canvas is drawn',
+    file: 'core/film.js',
+    from: ' rasterizer: drawnOn, fw, fh,',
+    to: ' fw, fh,',
+    expect: 'the report names where the browser drew the CPU route\'s film, by a test pattern that leaves no trace on it',
   },
   {
     why: 'frames the page drew for a failed worker are not counted, so a broken pool compares one thread with itself',
@@ -586,11 +600,25 @@ const MUTATIONS = [
     expect: 'a frame worker\'s sprites ask for the canvas the page\'s sprites do on every route',
   },
   {
-    why: 'a frame worker keeps a copy of a layer partly off its canvas, and leaves blank strips where it shows it',
+    why: 'a frame worker shows a copy taken partly off its canvas in another place, and leaves blank strips there',
     file: 'core/layer.js',
-    from: '  if (detached && !(at.dx >= 0 &&',
-    to: '  if (false && !(at.dx >= 0 &&',
-    expect: 'a frame worker\'s canvas keeps no copy of a layer partly off it, and draws one there directly whatever it has kept',
+    from: '  const clipped = detached && !(at.dx >= 0 &&',
+    to: '  const clipped = false && !(at.dx >= 0 &&',
+    expect: 'a frame worker\'s canvas puts back a copy of a layer partly off it only in the same place',
+  },
+  {
+    why: 'a frame worker draws a ground larger than its rounded-down canvas directly on every frame, where the page puts its copy',
+    file: 'core/layer.js',
+    from: '  let solves = caches.get(g.canvas);\n',
+    to: '  if (clipped) return direct(g, state, paint);\n  let solves = caches.get(g.canvas);\n',
+    expect: 'a ground a pixel larger than a rounded-down film canvas is put from its copy in a frame worker, as on the page',
+  },
+  {
+    why: 'a layer that zooms fills a frame worker\'s cap with copies it shows once, so later static layers are drawn directly',
+    file: 'core/layer.js',
+    from: '  if (detached && last !== undefined) {',
+    to: '  if (false && last !== undefined) {',
+    expect: 'a layer drawn at many scales in a frame worker leaves room under the cap for a later static layer',
   },
   {
     why: 'a translucent layer is kept, so its copy carries what lay under it',

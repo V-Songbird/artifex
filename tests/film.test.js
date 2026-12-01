@@ -905,6 +905,19 @@ test('the report names where the browser drew the CPU route\'s film, by a test p
   assert.equal(promoted.report.rasterizer, 'gpu', 'the pattern comes out as on a default canvas');
   const moved = await exportFilm(p, solved, edge(false).env);
   assert.equal(moved.report.rasterizer, 'memory', 'the pattern comes out as on a canvas kept in memory');
+  // A pooled film's workers are told the same, before they draw; these refuse, so the film is drawn here.
+  for (const [made, drawnOn] of [[edge(true), 'gpu'], [edge(false), 'memory'], [env(), null]]) {
+    const told = [];
+    Object.assign(made.env, {
+      Blob, URL: { createObjectURL: () => 'blob:told', revokeObjectURL: () => {} }, OffscreenCanvas: class {},
+      Worker: class {
+        postMessage(msg) { told.push(msg.rasterizer); setImmediate(() => this.onmessage({ data: { kind: 'fatal', message: 'refused' } })); }
+        terminate() {}
+      },
+    });
+    const pooled = await exportFilm(p, solved, made.env, { workers: 2, bundle: '/* told */' });
+    assert.deepEqual([told, pooled.report.rasterizer, pooled.report.workers], [[drawnOn, drawnOn], drawnOn, 1]);
+  }
   // Every frame is the frame a fresh canvas draws: the pattern, its style and its path are gone.
   const fresh = fakeCanvas({ width: 64, height: 48 }, nullSurface);
   const fg = fresh.getContext('2d');
@@ -2734,7 +2747,7 @@ test('exportFilm validates workers, falls back cleanly when state or Worker is u
   }
 
   // The pool is asked for: with every worker capability present and a bundle, an export that names no
-  // `workers` draws on one thread, the only route measured to give the same bytes on every export.
+  // `workers` draws on one thread, which no pooled film is known to match in general.
   let unasked = 0;
   const e0 = env().env;
   Object.assign(e0, {
@@ -2927,21 +2940,23 @@ test('exportFilm validates workers, falls back cleanly when state or Worker is u
   assert.equal(r4.report.workerRedraws, 0, 'frames of the pass that was dropped are not counted');
 });
 
-test('a frame worker keeps a watched CPU film on the GPU, and the film drawn again after a loss in memory', async () => {
+test('a CPU-route frame worker asks for a GPU canvas only where the page\'s is drawn on the GPU', async () => {
   const frames = playheads(validate(require('../examples/readout.js')));
-  for (const [memory, willReadFrequently] of [[false, false], [true, true]]) {
+  // Not on the GPU, a watched canvas is asked for as the page's is, and the same cleared pixel is drawn into it;
+  // the film drawn again after a loss is drawn in memory from the start.
+  for (const [rasterizer, memory, willReadFrequently, pixel] of [['gpu', false, false, 0], ['memory', false, true, 1], [null, false, true, 1], [null, true, true, 0]]) {
     const made = [];
     const scope = {
       OffscreenCanvas: class {
-        constructor(w, h) { Object.assign(this, { width: w, height: h }); made.push(this); }
-        getContext(type, attrs) { this.attrs = attrs; return { clearRect() {}, drawImage() {} }; }
+        constructor(w, h) { Object.assign(this, { width: w, height: h, drawn: 0 }); made.push(this); }
+        getContext(type, attrs) { this.attrs = attrs; return { clearRect() {}, drawImage: (src) => { this.drawn += src.width; } }; }
       },
       postMessage: (msg) => { scope.said = msg; },
     };
     workerMain(scope, require('../core/piece.js'), require('../core/render.js'), require('../examples/index.js'), rgbaToNV12);
-    await scope.onmessage({ data: { kind: 'init', name: 'readout', seed: 1, state: {}, heads: frames, width: 96, height: 64, scale: 1, route: 'cpu', memory, fw: 24, fh: 16 } });
+    await scope.onmessage({ data: { kind: 'init', name: 'readout', seed: 1, state: {}, heads: frames, width: 96, height: 64, scale: 1, route: 'cpu', memory, rasterizer, fw: 24, fh: 16 } });
     assert.deepEqual(scope.said, { kind: 'ready' });
-    assert.deepEqual([made[0].width, made[0].attrs], [96, { willReadFrequently }], `memory: ${memory}`);
+    assert.deepEqual([made[0].width, made[0].attrs, made[0].drawn], [96, { willReadFrequently }, pixel], `rasterizer: ${rasterizer}, memory: ${memory}`);
   }
 });
 
@@ -2953,7 +2968,7 @@ test('a frame worker\'s sprites ask for the canvas the page\'s sprites do on eve
   };
   const had = globalThis.OffscreenCanvas;
   // What a watched, an in-memory and a GPU-route surface report, and so their sprites ask for.
-  for (const [route, memory, baked] of [['cpu', false, true], ['cpu', true, true], ['gpu', false, false]]) {
+  for (const [route, memory, rasterizer, baked] of [['cpu', false, 'gpu', true], ['cpu', false, 'memory', true], ['cpu', true, null, true], ['gpu', false, null, false]]) {
     const made = [];
     const scope = {
       OffscreenCanvas: class {
@@ -2970,12 +2985,12 @@ test('a frame worker\'s sprites ask for the canvas the page\'s sprites do on eve
     globalThis.OffscreenCanvas = scope.OffscreenCanvas;
     try {
       workerMain(scope, require('../core/piece.js'), require('../core/render.js'), { sprites: piece }, rgbaToNV12);
-      await scope.onmessage({ data: { kind: 'init', name: 'sprites', seed: 1, state: {}, heads: [0], width: 96, height: 64, scale: 1, route, memory, fw: 24, fh: 16 } });
+      await scope.onmessage({ data: { kind: 'init', name: 'sprites', seed: 1, state: {}, heads: [0], width: 96, height: 64, scale: 1, route, memory, rasterizer, fw: 24, fh: 16 } });
       await scope.onmessage({ data: { kind: 'batch', start: 0, count: 1 } });
     } finally {
       if (had) globalThis.OffscreenCanvas = had; else delete globalThis.OffscreenCanvas;
     }
     const bake = made.find((c) => c.width === 10);
-    assert.deepEqual(bake && bake.asked, { colorSpace: 'srgb', willReadFrequently: baked }, `route: ${route}, memory: ${memory}`);
+    assert.deepEqual(bake && bake.asked, { colorSpace: 'srgb', willReadFrequently: baked }, `route: ${route}, memory: ${memory}, rasterizer: ${rasterizer}`);
   }
 });

@@ -1705,15 +1705,22 @@ function workerMain(scope, pieceMod, renderMod, examples, toNV12) {
         fw = d.fw; fh = d.fh;
         surface = makeCanvas(width, height);
         watched = route === 'cpu' && !d.memory;
-        // A watched film is drawn on the GPU (see pass). In Edge a canvas of the GPU drawn into a
-        // worker's canvas does not move it there, as it moves the page's; false, rather than no
-        // value, also keeps a canvas read back every frame on the GPU.
-        wg = route === 'cpu' ? surface.getContext('2d', { willReadFrequently: !watched }) : surface.getContext('2d');
-        if (watched && typeof wg.getContextAttributes === 'function') {
+        // Where the page found its watched canvas drawn on the GPU (see pass), this one is asked to
+        // be there too. In Edge a canvas of the GPU drawn into a worker's canvas does not move it
+        // there, as it moves the page's; false, rather than no value, also keeps a canvas read back
+        // every frame on the GPU. Anywhere else it is asked for and drawn into as the page's is.
+        const onGpu = watched && d.rasterizer === 'gpu';
+        wg = route === 'cpu' ? surface.getContext('2d', { willReadFrequently: !onGpu }) : surface.getContext('2d');
+        if (onGpu && typeof wg.getContextAttributes === 'function') {
           // The page's surface says true, so sprites and other scratch canvases that ask for the
           // surface's attributes are drawn in memory there. This one says so too, whatever it is.
           const attrs = wg.getContextAttributes();
           wg.getContextAttributes = () => ({ ...attrs, willReadFrequently: true });
+        }
+        if (watched && !onGpu) {
+          const one = makeCanvas(1, 1);
+          one.getContext('2d').clearRect(0, 0, 1, 1);
+          wg.drawImage(one, 0, 0);
         }
         if (watched && surface.addEventListener) surface.addEventListener('contextlost', () => { lost = true; });
         if (route === 'cpu') {
@@ -1849,11 +1856,18 @@ async function exportFilm(piece, solved, env, opt = {}) {
   // image. It only reports drift's: measured in Edge 2026-11-30, drift's and growth's pooled films
   // differ even where their one-thread film repeats, and drift's one-thread film sometimes does not.
   // The cause is inferred, not found: Edge's GPU rasterizing differently while eight workers draw.
-  // Also left: a layer the page has not drawn twice at its scale by the pool's first frame, or one
-  // that moves (core/layer.js), and on the CPU route bloom and halation, and a GPU canvas drawn into
-  // a sprite or other scratch canvas, which moves the page's scratch canvas to the GPU and not a
-  // worker's. The default stays 1 until drift is one of the browser check's required films and
-  // passes: the asset is the reproducible film, so the pool is asked for.
+  // Other pooled films measured in Edge 2026-12-01 to differ, with WebGL2 and without: a layer drawn
+  // at a new scale on every frame, which a worker copies and shows where the page draws it directly
+  // (core/layer.js), one that moves by whole pixels, inside the canvas or partly off it, bloom,
+  // halation, and a canvas of the GPU drawn under a shutter. From the code, so can a layer the page
+  // has not drawn twice at its scale by the pool's first frame, one the pixel cap keeps only on one
+  // side, and one painted past its box. In a test of CPU-route canvases, not of films, a canvas of
+  // the GPU drawn into a sprite differed too: it moved the page's sprite canvas to the GPU and not
+  // a worker's. That the same happens to the frequently read canvases of bloom, halation and the
+  // shutter is inferred. A film that usually matches can differ once: one pooled film in ten did at
+  // one of four sizes, for no cause found (Frame workers in docs/knowledge/output-formats.md lists
+  // what was measured). The default stays 1 until drift is one of the browser check's required
+  // films and passes: the asset is the reproducible film, so the pool is asked for.
   const requestedWorkers = chosenWorkers !== undefined ? chosenWorkers : 1;
   const started = now();
 
@@ -1911,7 +1925,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
   const gop = Math.max(1, Math.round(hz * (opt.keySeconds || 2)));
   const stamp = (i) => Math.round((i * 1e6) / hz);
 
-  async function startPool(count, route, memory, from, onMessage, onFail) {
+  async function startPool(count, route, memory, drawnOn, from, onMessage, onFail) {
     const BlobCtor = env.Blob || (typeof Blob === 'function' ? Blob : null);
     const URLObj = env.URL || (typeof URL !== 'undefined' ? URL : null);
     if (!BlobCtor || !URLObj || typeof URLObj.createObjectURL !== 'function' || typeof URLObj.revokeObjectURL !== 'function') return null;
@@ -1931,7 +1945,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
       box: !piece.reframe && piece.boxes ? piece.size : null,
       reframe: piece.reframe || null,
       seed: from.seed, state: from.state, heads,
-      width, height, scale, shutter, route, memory: !!memory, fw, fh,
+      width, height, scale, shutter, route, memory: !!memory, rasterizer: drawnOn, fw, fh,
     };
     try {
       const boots = [];
@@ -2117,7 +2131,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
         }
       };
       if (canPool) {
-        pool = await startPool(poolTarget, route, memory, from, (w, msg) => {
+        pool = await startPool(poolTarget, route, memory, drawnOn, from, (w, msg) => {
           if (!msg) return;
           if (msg.kind === 'batchDone') {
             idle.push(w);

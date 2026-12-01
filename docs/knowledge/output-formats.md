@@ -103,12 +103,35 @@ Otherwise, where WebGL2 is available, a shader converts a texture copy of the dr
 
 ### Frame workers
 
-A film is drawn on one thread unless its caller asks for a pool with `workers` (see [`exportFilm`](../apis/piece-api.md)); `report.workers` says how many workers drew it, `1` without a pool. The page draws the first two frames of a pooled film and any frame a worker fails, which `report.workerRedraws` counts. A worker reads its CPU-route canvas back every frame, so it asks for `willReadFrequently: false`, which kept the canvas on the GPU in installed Edge; the cleared one-pixel canvas that moves the page's canvas there did not move a worker's. Sprites, the style kit's soft patches and shown images ask for a canvas with the attributes their surface reports. The page's surface reports `willReadFrequently: true`, so Edge draws those canvases in memory, and the worker's surface reports the same.
+A film is drawn on one thread unless its caller asks for a pool with `workers` (see [`exportFilm`](../apis/piece-api.md)); `report.workers` says how many workers drew it, `1` without a pool. The page draws the first two frames of a pooled film and any frame a worker fails, which `report.workerRedraws` counts. A worker reads its CPU-route canvas back every frame. When the test above finds the page's canvas on the GPU, the worker asks for `willReadFrequently: false`, which kept its canvas on the GPU in installed Edge; the cleared one-pixel canvas that moves the page's canvas there did not move a worker's. When the test reads `memory` or `null`, the worker asks for the same canvas as the page and draws the same one-pixel canvas into it. In Edge the test read `gpu` in every export, so only the Node tests cover the other two. Sprites, the style kit's soft patches and shown images ask for a canvas with the attributes their surface reports. The page's surface reports `willReadFrequently: true`, so Edge draws those canvases in memory, and the worker's surface reports the same.
 
-In a test of 480 x 320 canvases in installed Edge, a page and a worker set up this way gave the same pixels for direct drawing, static layers, sprites (plain, turned and one inside another), a soft patch and a shown image. Two cases on the CPU route did not match:
+In a test of 480 x 320 canvases in installed Edge, a page and a worker set up this way gave the same pixels for direct drawing, static layers, sprites (plain, turned and one inside another), a soft patch and a shown image. Two did not match: a GPU-drawn canvas drawn into a sprite, by up to 57 levels, and a half-size copy made as bloom and halation make theirs, by up to 1 level. Drawing the GPU-drawn canvas moved the page's sprite canvas to the GPU, but not the worker's. From the code, the same can happen in any other canvas that copies its surface's attributes.
 
-- **Bloom and halation:** they read back a half-size copy of the frame. In the test, a copy made with the same canvas settings differed by up to 1 level. The effects themselves were not measured.
-- **A GPU canvas drawn into a sprite:** it moves the page's sprite canvas to the GPU, but not a worker's. One such sprite differed by up to 57 levels. From the code, the same can happen in any other canvas that copies its surface's attributes.
+#### Which pooled films matched
+
+On 2026-12-01, small test pieces were exported four times each in installed Edge: one thread, eight workers, one thread, eight workers. They took the GPU conversion and then, with WebGL2 hidden, the CPU conversion. The workers drew every frame given to them. Each conversion had five such runs, each in its own Edge, or four for the layers whose paint keeps to its box. The table gives the usual result on both conversions, and the paragraph after it lists the exceptions. These are results for those pieces, not a promise for every film like them:
+
+| Film | Same bytes as one thread |
+| --- | --- |
+| Direct drawing, and the same under a shutter | Yes |
+| A GPU-drawn canvas drawn directly on the frame, without a shutter | Yes |
+| `readout` | Yes |
+| A full-frame static layer painted past its edges, at 960 x 640, 970 x 640, 1400 x 900 and 1000 x 667; at the last three, the film canvas rounds down and the layer is a pixel taller than it | Yes, except one film at 1000 x 667 |
+| A layer whose paint keeps to its box and that stays in one place: at half size, at two scales in every frame, or partly off the canvas | Yes |
+| A layer drawn at a new scale on every frame, for 2 and 16 seconds | No |
+| A layer that moves by whole pixels, inside the canvas or partly off it | No |
+| Direct drawing with `bloom` or `halation` | No |
+| A GPU-drawn canvas drawn directly on the frame, under a shutter | No |
+| `drift` | No |
+
+Neither a match nor a repeat is certain. One of the ten pooled 1000 x 667 films on the CPU conversion differed, although its one-thread film repeated. In eight runs, the two one-thread films differed from each other: three of the GPU-drawn canvas without a shutter, two of `drift`, and one each of `halation`, the 2-second zoom and the 16-second zoom. Such one-off differences also appeared before the last changes to the pool, in other films, including a pooled film of the browser check's built-in test film on the GPU conversion. Their cause was not found. Some pooled films that differed from one thread also differed from each other.
+
+- **Changing scales:** a worker copies a layer and shows the copy at each new scale, where the page draws it directly. With workers drawing each new scale directly instead, an earlier test's 2-second zoom matched, but that brings back the difference in static layers. A worker keeps only one copy of each layer, so a zoom doesn't fill the [copy limit](../apis/piece-api.md#static-layers) with old scales. That one copy still counts, so near the limit the page and a worker can keep different layers.
+- **Moving layers:** which copy a worker shows depends on the first frame it drew. A copy taken partly off a worker's canvas is put back only in the same place. The page also uses such copies elsewhere, which can leave blank strips in the one-thread film.
+- **Paint past the box:** a worker shows the extra marks only on the frames where it copies the layer, and the page on its first two. This comes from the code.
+- **Bloom, halation and the shutter:** each draws the frame or the piece on a canvas made with `willReadFrequently: true`, on every route. The inferred cause is that a GPU-drawn canvas drawn into one moves the page's to the GPU but not a worker's.
+
+#### What the browser check compares
 
 `npm run browser` exports each film in its pool comparison four times: one thread, eight workers, one thread, eight workers.
 

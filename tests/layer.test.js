@@ -87,25 +87,54 @@ test('a frame worker\'s canvas shows the layer\'s copy from its first draw, so a
   assert.equal(paint.calls, 2, 'painted once, and once more to judge its opacity');
 });
 
-test('a frame worker\'s canvas keeps no copy of a layer partly off it, and draws one there directly whatever it has kept', (t) => {
+test('a frame worker\'s canvas puts back a copy of a layer partly off it only in the same place', (t) => {
   t.after(() => { delete globalThis.OffscreenCanvas; });
   globalThis.OffscreenCanvas = class { constructor(w, h) { this.width = w; this.height = h; fakeCanvas(this, nullSurface); } };
-  // The layer is painted twice where it is first kept, once more wherever it is partly off the canvas, and never where its copy is put.
-  for (const [offsets, calls] of [[[4, 0, 0], 3], [[-4, 0, 0], 3], [[4, 4, 0, 0], 4], [[0, 4, 0, -4], 4]]) {
+  // The layer is painted twice, once to judge its opacity, wherever it is copied, and never where its copy is put.
+  for (const [offsets, calls] of [[[4, 0, 0], 4], [[-4, 0, 0], 4], [[4, 4, 0, 0], 4], [[0, 4, 0, -4], 8]]) {
     const g = new OffscreenCanvas(10, 6).getContext('2d'), state = {}, paint = counted(ground);
     for (const dx of offsets) assert.deepEqual(frame(g, state, 1, paint, { dx }), drawn(1, ground, { dx }), `offset ${dx} of ${offsets}`);
     assert.equal(paint.calls, calls, `offsets ${offsets}`);
   }
-  // Off each edge in turn: no such draw may keep a copy, which would spare the next one its paint.
+  // Off each edge in turn, the copy is put where it was taken and nowhere else.
   const g = new OffscreenCanvas(10, 6).getContext('2d'), state = {};
   for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
     const paint = counted(ground);
-    for (let k = 0; k < 2; k++) {
-      g.setTransform(1, 0, 0, 1, x, y);
+    const calls = [1, 1, 2].map((k) => {
+      g.setTransform(1, 0, 0, 1, k * x, k * y);
       layer(g, state, `ground ${x} ${y}`, [0, 0, 10, 6], paint);
-    }
-    assert.equal(paint.calls, 2, `${x}, ${y}`);
+      return paint.calls;
+    });
+    assert.deepEqual(calls, [2, 2, 4], `${x}, ${y}`);
   }
+});
+
+test('a ground a pixel larger than a rounded-down film canvas is put from its copy in a frame worker, as on the page', (t) => {
+  t.after(() => { delete globalThis.OffscreenCanvas; });
+  globalThis.OffscreenCanvas = class { constructor(w, h) { this.width = w; this.height = h; fakeCanvas(this, nullSurface); } };
+  // Painted past its box, so its last row is opaque although the canvas cuts that row off.
+  const bleed = (g) => { g.fillStyle = '#e8e0d0'; g.fillRect(-2, -2, 14, 10); };
+  const direct = (c) => {
+    const g = c.getContext('2d'), state = {};
+    return [0, 1, 2, 3].map(() => { let n = 0; layer(g, state, 'ground', [0, 0, 10, 6], (s) => { if (s === g) n++; bleed(s); }); return n; });
+  };
+  assert.deepEqual(direct(canvas(10, 5)), [1, 1, 0, 0], 'the page draws it directly twice');
+  assert.deepEqual(direct(new OffscreenCanvas(10, 5)), [1, 0, 0, 0], 'and a worker once, to take the copy it shows');
+});
+
+test('a layer drawn at many scales in a frame worker leaves room under the cap for a later static layer', (t) => {
+  t.after(() => { delete globalThis.OffscreenCanvas; });
+  globalThis.OffscreenCanvas = class { constructor(w, h) { this.width = w; this.height = h; fakeCanvas(this, nullSurface); } };
+  const g = new OffscreenCanvas(20, 12).getContext('2d'), state = {};
+  const bleed = (s) => { s.fillStyle = '#e8e0d0'; s.fillRect(-2, -2, 14, 10); };
+  const draw = (key, scale) => {
+    const paint = counted(bleed);
+    g.setTransform(scale, 0, 0, scale, 0, 0);
+    layer(g, state, key, [0, 0, 10, 6], paint, { cap: 2 * 20 * 12 });
+    return paint.calls;
+  };
+  for (let k = 0; k < 20; k++) assert.equal(draw('zoom', 1 + k / 20), 2, `scale ${k} is copied, each in place of the last`);
+  assert.deepEqual([draw('still', 2), draw('still', 2), draw('zoom', 1.95)], [2, 0, 0], 'and the still layer is put from its copy, beside the last scale\'s');
 });
 
 test('each device scale keeps its own copy', () => {
