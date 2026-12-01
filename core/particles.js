@@ -23,6 +23,11 @@ const STEP = 1 / 120;
 const TRAVEL_HZ = 240;
 // How finely the drawing order tells births apart: under a microsecond in the longest loop.
 const TICKS = 2 ** 32;
+// How many seconds short of an event a moment may fall and still be at it.
+// Times are summed and rounded (1/24 + 10/24 is not 11/24), so a film frame can
+// miss its own event by a hair: about 1e-12 s in an hour-long film. This is
+// some hundred times that, and far too short to move an event between frames.
+const SLACK = 1e-10;
 const MAX_BIRTHS = 1000000;
 const MAX_DEPTH = 4;
 const MAX_LENGTH = 3600;
@@ -525,14 +530,21 @@ function born(R, level, id, b, source) {
   return { id, life, size: draw('size', level.size), pivot: [source.x, source.y], start: [source.x + ox, source.y + oy, vx, vy, 0] };
 }
 
-/** The first index whose time is above `t`. */
+/**
+ * Whether the moment `t` is at or past `event`. Every birth, end and seam is
+ * decided here, so a death and the child born at it never disagree. No time is
+ * rounded to it: between events, places and ages are exactly what they were.
+ */
+const reached = (t, event) => t >= event - SLACK;
+
+/** The first index whose time `t` has not reached. */
 function firstAfter(times, t) {
   let lo = 0;
   let hi = times.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (times[mid] > t) hi = mid;
-    else lo = mid + 1;
+    if (reached(t, times[mid])) lo = mid + 1;
+    else hi = mid;
   }
   return lo;
 }
@@ -572,17 +584,18 @@ function particles(R, spec) {
       const stream = child(base, slot);
       const from = firstAfter(times, now - keep);
       let to = firstAfter(times, now);
-      while (to > from && times[to - 1] >= until) to--;
+      while (to > from && reached(times[to - 1], until)) to--;
       if (from >= to) continue;
       const found = sources(Array.from(times.subarray(from, to)));
       for (let k = from; k < to; k++) {
         const p = born(R, level, child(stream, k), times[k], found[k - from]);
-        const age = now - times[k];
+        // Reached by a hair, a birth or a death is at 0, not below it.
+        const age = Math.max(0, now - times[k]);
         const birth = zero + times[k];
         show(level, p, age, birth);
         level.subs.forEach((sub, i) => {
-          const since = sub.on === 'death' ? age - p.life : age;
-          if (since < 0 || (trails && !sub.level.trails)) return;
+          if ((sub.on === 'death' && !reached(age, p.life)) || (trails && !sub.level.trails)) return;
+          const since = sub.on === 'death' ? Math.max(0, age - p.life) : age;
           const lend = (s) => ({ x: s.x, y: s.y, vx: s.vx * sub.inherit, vy: s.vy * sub.inherit });
           let end = null;
           const follow = sub.on === 'birth'
@@ -623,10 +636,12 @@ function particles(R, spec) {
       const { length } = top;
       const keep = trails ? top.keepTrails : top.keep;
       const r = seconds % length;
-      const now = r > 0 ? r : (r + length) % length;
+      const inside = r > 0 ? r : (r + length) % length;
+      // A moment that all but fills the cycle has reached the next one's births.
+      const now = reached(inside, length) ? inside - length : inside;
       // An earlier cycle's births are this one's, whole lengths older. The
       // newest birth of cycle c is at least now + (c - 1) * length old.
-      for (let c = 0; now + (c - 1) * length < keep; c++) {
+      for (let c = 0; !reached(now + (c - 1) * length, keep); c++) {
         visit(top, now + c * length, 0, 0, Infinity, source, trails, show(c));
       }
     } else visit(top, seconds, 0, 0, Infinity, source, trails, show(0));
@@ -637,7 +652,7 @@ function particles(R, spec) {
 
   return Object.freeze({
     at: (seconds) => collect('at', seconds, false, (level, p, age) => {
-      if (age >= p.life) return null;
+      if (reached(age, p.life)) return null;
       const u = age / p.life;
       const size = p.size * level.sizeAt(u);
       if (!Number.isFinite(size)) throw new RangeError(`particles: the size of ${shown(level.name)} times its sizeOverLife must be finite, got ${size} at ${u}`);
@@ -645,8 +660,8 @@ function particles(R, spec) {
     }),
     ribbons: (seconds) => collect('ribbons', seconds, true, (level, p, age) => {
       const { ribbon } = level;
-      if (!ribbon || age >= p.life + ribbon.seconds) return null;
-      const head = Math.min(age, p.life);
+      if (!ribbon || reached(age, p.life + ribbon.seconds)) return null;
+      const head = reached(age, p.life) ? p.life : age;
       const tail = Math.max(0, age - ribbon.seconds);
       // Joints sit at fixed ages, so they stay put while the two ends move. One
       // that all but meets an end is left out: its direction would be rounding.
@@ -667,7 +682,7 @@ function particles(R, spec) {
         if (!(width <= FAR)) throw new RangeError(`particles: ${ribbon.where}.width times its widthOverLength must stay within ${FAR}, got ${width} at ${q}`);
         return width;
       };
-      const u = Math.min(1, age / p.life);
+      const u = head / p.life;
       return {
         emitter: level.name, id: p.id, age, life: p.life, u, ...look(level, u), points,
         outline: outline(points, widthAt, { cap: 'butt', miterLimit: ribbon.miterLimit }),

@@ -1196,6 +1196,15 @@ To couple rigid `bodies` two-way with a fluid grid, pass `fluid: { cols, rows, b
 | `at(seconds)` | Every particle alive then: `{ emitter, id, x, y, vx, vy, age, life, u, size, alpha, colour }`. A particle is alive from age 0 up to, but not at, `life`. `emitter` is the `name` of its emitter, which tells a parent from a child. `x` and `y` are its place and `vx` and `vy` its velocity a second. `age` and `life` are in seconds and `u` is `age / life`. `size`, `alpha` and `colour` are read at `u`. |
 | `ribbons(seconds)` | The trail behind each particle whose emitter has a `ribbon`: `{ emitter, id, age, life, u, alpha, colour, points, outline }`. `points` run from the particle back along its path. `outline` is a closed ring. Fill it with the default nonzero rule, because `'evenodd'` can leave holes. |
 
+**At a frame boundary.** Times that add up to a frame can miss it by rounding: `1/24 + 10/24` is not exactly `11/24`. A moment up to 1e-10 s before a birth, a death, the end of a ribbon or a loop's seam therefore counts as that event. When you pass `clock.seconds` at any whole frame rate from 12 to 60, an event due on a frame happens on that frame:
+
+- A particle born on a frame with a `life` of whole frames shows on exactly that many frames. It is gone on the frame of its death.
+- A death child due at once is first shown on the frame of that death. From that frame, the head of the parent's ribbon stays and the ribbon's `u` is 1.
+- A birth child due at its parent's death is not born.
+- In a loop, the first frame of each later cycle shows what frame 0 shows.
+
+An event between two frames takes effect on the later one. Returned ages are never below 0, and `u` in `at` is always below 1. A `life` of 1e-10 s or less never shows.
+
 `id` is a whole number, possibly negative, that addresses a particle's draws. It repeats in every cycle of a loop, and two particles can, rarely, share one. Do not use it alone as a unique key.
 
 ### Emission

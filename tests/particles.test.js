@@ -658,6 +658,98 @@ test('a loop starts warm and crosses its seam with its position and speed', () =
   }
 });
 
+// Every whole frame rate a film may ask for here. Times are written as a film
+// writes them, frames over the rate, so their sums and differences round.
+const RATES = Array.from({ length: 49 }, (_, i) => 12 + i);
+
+/** What shows on frame `f`, in drawing order: each emitter's name and its particle's age in frames. */
+function showing(source, f, hz) {
+  const list = source.at(f / hz);
+  const out = list.findIndex((p) => !(p.age >= 0 && p.age < p.life && p.u >= 0 && p.u < 1));
+  return out < 0 ? list.map((p) => `${p.emitter}${Math.round(p.age * hz)}`).join(' ') : `age ${list[out].age}, u ${list[out].u}`;
+}
+
+/** Fails with how many cases differ and the first, never with all of them. */
+function allMatch(cases, why) {
+  const off = cases.filter(([, got, expected]) => got !== expected);
+  assert.equal(off.length, 0, `${why}: ${off.length} of ${cases.length} are off, first ${off[0]}`);
+}
+
+test('a birth, a life\'s end and a death child land on their own frames at every rate', () => {
+  // Ten frames, then a child for one at the death, then its own for two, with
+  // nothing before, between or after.
+  const last = { name: 'last', bursts: burst() };
+  const next = { name: 'next', bursts: burst() };
+  const cases = [];
+  for (const hz of RATES) {
+    for (let b = 0; b < 72; b++) {
+      const source = make({ name: 'top', bursts: burst(1, b / hz), life: 10 / hz, subs: [
+        { on: 'death', emitter: { ...next, life: 1 / hz, subs: [{ on: 'death', emitter: { ...last, life: 2 / hz } }] } },
+      ] });
+      for (const [after, expected] of [[-1, ''], [0, 'top0'], [9, 'top9'], [10, 'next0'], [11, 'last0'], [12, 'last1'], [13, '']]) {
+        cases.push([`${hz} Hz, born on ${b}, ${after} frames on`, showing(source, b + after, hz), expected]);
+      }
+    }
+  }
+  allMatch(cases, 'a chain of deaths');
+  assert.deepEqual(make({ bursts: burst(1, 0.2), life: 0.5 }).at(0.7), [], 'gone at 0.2 + 0.5');
+
+  // Born and gone between frames, each keeps the frames it had: those its own times cover.
+  const between = [];
+  for (const hz of RATES) {
+    for (let b = 0; b < 72; b++) {
+      const source = make({ name: 'p', bursts: burst(1, (b + 0.001) / hz), life: 1.998 / hz });
+      [0, 1, 2].forEach((after, i) => between.push([`${hz} Hz, born just after ${b}, ${after} frames on`, source.at((b + after) / hz).length, i === 1 ? 1 : 0]));
+    }
+  }
+  allMatch(between, 'between frames');
+});
+
+test('a birth child due at its parent\'s death is never born', () => {
+  const shown = (life, at) => {
+    const source = make({ bursts: burst(), life, subs: [{ on: 'birth', emitter: { name: 'child', bursts: burst(1, at), life: 1 } }] });
+    return source.at(at + 0.01).filter((p) => p.emitter === 'child').length;
+  };
+  // At it exactly, then where 0.1 + 0.2, a hair over 0.3, is either of the two.
+  assert.deepEqual([shown(0.5, 0.5), shown(0.1 + 0.2, 0.3), shown(0.3, 0.1 + 0.2)], [0, 0, 0]);
+  assert.deepEqual([shown(0.5, 0.5 - 1e-6), shown(0.1 + 0.2, 0.3 - 1e-6)], [1, 1], 'control: one due just before it is');
+});
+
+test('a loop shows the same particles on each frame of every cycle at every rate', () => {
+  const cases = [];
+  for (const hz of RATES) {
+    // 25 frames at 24 Hz is 25/24 s, and most others have no exact length either.
+    for (const frames of [7, 25, 72]) {
+      const loop = { name: 'p', loop: true, length: frames / hz, rate: hz };
+      const one = make({ ...loop, life: 1 / hz });
+      // Three alive, and a child at each death, drawn under the one born with it.
+      const more = make({ ...loop, life: 3 / hz, subs: [{ on: 'death', emitter: { name: 'child', bursts: burst(), life: 1 / hz } }] });
+      const spaced = make({ ...loop, rate: undefined, position: (t) => [60 * t, 0], distance: 60 / hz, life: 1 / hz });
+      for (let f = -frames; f < 4 * frames; f++) {
+        const why = `frame ${f} of ${frames} at ${hz} Hz`;
+        cases.push([why, showing(one, f, hz), 'p0'], [why, showing(more, f, hz), 'p2 p1 child0 p0'], [why, showing(spaced, f, hz), 'p0']);
+      }
+    }
+  }
+  allMatch(cases, 'a steady loop');
+});
+
+test('a ribbon is at its particle\'s end from the frame of its death, and gone on the frame it ends', () => {
+  const cases = [];
+  for (const hz of RATES) {
+    for (let b = 0; b < 72; b++) {
+      const source = make({ shape: RIGHT, bursts: burst(1, b / hz), life: 5 / hz, speed: 60 * hz,
+        colourOverLife: (u) => (u < 1 ? 'live' : 'dead'), ribbon: { seconds: 4 / hz, samples: 2 } });
+      for (const [after, expected] of [[0, 'none'], [1, 'live 60'], [4, 'live 240'], [5, 'dead 300'], [8, 'dead 300'], [9, 'none']]) {
+        const [r] = source.ribbons((b + after) / hz);
+        const got = r ? `${r.colour} ${Math.round(r.points[0][0])}` : 'none';
+        cases.push([`${hz} Hz, born on ${b}, ${after} frames on`, got, expected]);
+      }
+    }
+  }
+  allMatch(cases, 'a ribbon');
+});
+
 test('a ribbon keeps its joints and its width along its length', () => {
   const ribbon = { seconds: 1, samples: 4, width: 10, widthOverLength: (q) => 1 - q };
   const line = { shape: RIGHT, bursts: burst(), speed: 100, life: 5, ribbon };
