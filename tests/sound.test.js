@@ -3787,3 +3787,280 @@ test('formantVisemes accepts empty cues and refuses malformed cues or unknown fo
   assert.throws(() => formantVisemes([{ at: 0, formants: 'a', onset: '' }]), /formantVisemes: cue 0: onset must be/);
   assert.throws(() => formantVisemes([{ at: 0, formants: 'a', length: 0 }]), /formantVisemes: cue 0: length must be/);
 });
+
+test('virtualBass synthesizes 2f, 3f and 4f missing-fundamental harmonics within input peak headroom', () => {
+  const { virtualBass } = require('../core/sound.js');
+  const n = Math.round(0.6 * RATE);
+  const sub = new Float32Array(n);
+  for (let i = 0; i < n; i++) sub[i] = 0.7 * Math.sin((2 * Math.PI * 60 * i) / RATE);
+  const beforeHash = hashSamples(sub);
+
+  const enhanced = virtualBass(sub, RATE, { cutoff: 110, strength: 0.6 });
+  assert.ok(enhanced instanceof Float32Array && enhanced.length === n && enhanced !== sub);
+  assert.equal(hashSamples(sub), beforeHash, 'virtualBass never mutates the input buffer');
+
+  // 2f (120 Hz), 3f (180 Hz) and 4f (240 Hz) harmonics emerge strongly over the pure 60 Hz control.
+  const dryH2 = toneAmp(sub, 0.15, 0.55, 120);
+  const dryH3 = toneAmp(sub, 0.15, 0.55, 180);
+  const dryH4 = toneAmp(sub, 0.15, 0.55, 240);
+  const wetH2 = toneAmp(enhanced, 0.15, 0.55, 120);
+  const wetH3 = toneAmp(enhanced, 0.15, 0.55, 180);
+  const wetH4 = toneAmp(enhanced, 0.15, 0.55, 240);
+  assert.ok(wetH2 > Math.max(0.05, 50 * dryH2), `2f (120 Hz) lift: ${wetH2.toFixed(4)} vs dry ${dryH2.toFixed(6)}`);
+  assert.ok(wetH3 > Math.max(0.05, 50 * dryH3), `3f (180 Hz) lift: ${wetH3.toFixed(4)} vs dry ${dryH3.toFixed(6)}`);
+  assert.ok(wetH4 > Math.max(0.02, 20 * dryH4), `4f (240 Hz) lift: ${wetH4.toFixed(4)} vs dry ${dryH4.toFixed(6)}`);
+
+  // Monotonic harmonic lift with strength, and peak headroom <= input peak across amplitudes and strengths.
+  let prevHarmPower = -1;
+  for (const strength of [0, 0.25, 0.5, 1]) {
+    const out = virtualBass(sub, RATE, { cutoff: 110, strength });
+    const p = bandPower(out, 0.15, 0.55, 110, 270);
+    assert.ok(p > prevHarmPower, `harmonic band power grows monotonically at strength ${strength}: ${p} <= ${prevHarmPower}`);
+    prevHarmPower = p;
+  }
+  const peakOf = (a) => {
+    let p = 0;
+    for (let i = 0; i < a.length; i++) {
+      const v = Math.abs(a[i]);
+      if (v > p) p = v;
+    }
+    return p;
+  };
+  for (const amp of [0.1, 0.5, 0.85, 1]) {
+    const buf = new Float32Array(Math.round(0.3 * RATE));
+    for (let i = 0; i < buf.length; i++) buf[i] = amp * Math.sin((2 * Math.PI * 60 * i) / RATE);
+    const inPeak = peakOf(buf);
+    for (const strength of [0.25, 0.5, 1]) {
+      const outPeak = peakOf(virtualBass(buf, RATE, { strength }));
+      assert.ok(outPeak <= inPeak, `amp ${amp} strength ${strength}: outPeak ${outPeak} > inPeak ${inPeak}`);
+    }
+  }
+  // Accepts Float64Array and plain Array inputs without exceeding headroom.
+  const arr = Array.from({ length: 4800 }, (_, i) => 0.8 * Math.sin((2 * Math.PI * 60 * i) / RATE));
+  assert.ok(peakOf(virtualBass(arr, RATE)) <= 0.8 + 1e-6);
+  assert.ok(peakOf(virtualBass(Float64Array.from(arr), RATE)) <= 0.8 + 1e-6);
+
+  // High-frequency signal well above cutoff (with smooth 20 ms fade-in so onset carries no sub-bass click) passes through untouched.
+  const hi = new Float32Array(n);
+  const fadeN = Math.round(0.02 * RATE);
+  for (let i = 0; i < n; i++) {
+    const env = i < fadeN ? 0.5 - 0.5 * Math.cos((Math.PI * i) / fadeN) : 1;
+    hi[i] = 0.6 * env * Math.sin((2 * Math.PI * 1000 * i) / RATE);
+  }
+  const hiOut = virtualBass(hi, RATE, { cutoff: 110, strength: 0.7 });
+  let maxHiDiff = 0;
+  for (let i = 0; i < n; i++) maxHiDiff = Math.max(maxHiDiff, Math.abs(hiOut[i] - hi[i]));
+  assert.ok(maxHiDiff < 0.002, `high-frequency tone passes through untouched: max diff ${maxHiDiff}`);
+  assert.ok(toneAmp(hiOut, 0.15, 0.55, 2000) < 1e-3, 'no spurious 2 kHz harmonic on 1 kHz input');
+
+  // strength = 0, silent buffer and empty buffer bypasses cleanly.
+  const zeroStr = virtualBass(sub, RATE, { strength: 0 });
+  assert.ok(zeroStr !== sub && hashSamples(zeroStr) === beforeHash);
+  assert.equal(virtualBass(new Float32Array(0), RATE).length, 0);
+  assert.equal(peakOf(virtualBass(new Float32Array(512), RATE)), 0);
+
+  // Validation refusals.
+  assert.throws(() => virtualBass(null, RATE), /virtualBass: signal must be/);
+  assert.throws(() => virtualBass([0, NaN], RATE), /virtualBass: signal\[1\] must be/);
+  assert.throws(() => virtualBass(sub, 4000), /virtualBass: sr must be/);
+  assert.throws(() => virtualBass(sub, RATE, null), /virtualBass: opts must be/);
+  assert.throws(() => virtualBass(sub, RATE, { cutoff: 20 }), /virtualBass: cutoff must be/);
+  assert.throws(() => virtualBass(sub, RATE, { cutoff: 500 }), /virtualBass: cutoff must be/);
+  assert.throws(() => virtualBass(sub, RATE, { strength: -0.1 }), /virtualBass: strength must be/);
+  assert.throws(() => virtualBass(sub, RATE, { strength: 1.5 }), /virtualBass: strength must be/);
+});
+
+test('haasWidth widens mono signals with exact mono-sum preservation, bass-mono centering and side polarity flip', () => {
+  const { haasWidth } = require('../core/sound.js');
+  const R = rng(11);
+  const n = Math.round(0.5 * RATE);
+  const noise = new Float32Array(n);
+  const chord = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    noise[i] = 0.5 * (2 * R('haas', 'noise', i) - 1);
+    const t = i / RATE;
+    chord[i] = 0.2 * (Math.sin(2 * Math.PI * 80 * t) + Math.sin(2 * Math.PI * 330 * t)
+      + Math.sin(2 * Math.PI * 550 * t) + Math.sin(2 * Math.PI * 1200 * t));
+  }
+
+  const maxMonoErr = (sig, { left, right }) => {
+    let err = 0;
+    for (let i = 0; i < sig.length; i++) err = Math.max(err, Math.abs(0.5 * (left[i] + right[i]) - sig[i]));
+    return err;
+  };
+  const corrLR = ({ left, right }, from = Math.round(0.05 * RATE)) => {
+    let xy = 0, xx = 0, yy = 0;
+    for (let i = from; i < left.length; i++) {
+      xy += left[i] * right[i];
+      xx += left[i] * left[i];
+      yy += right[i] * right[i];
+    }
+    return xy / Math.sqrt(Math.max(1e-24, xx * yy));
+  };
+
+  for (const sig of [noise, chord]) {
+    for (const delay of [0, 0.0073, 0.012, 0.035]) {
+      const res = haasWidth(sig, RATE, { delay, width: 0.7 });
+      assert.ok(res.left instanceof Float32Array && res.right instanceof Float32Array);
+      const err = maxMonoErr(sig, res);
+      assert.ok(err < 1e-5, `haasWidth delay=${delay}: mono-sum max error ${err}`);
+    }
+  }
+
+  // Stereo decorrelation grows with width.
+  const midWide = haasWidth(noise, RATE, { delay: 0.012, width: 0.5 });
+  const fullWide = haasWidth(noise, RATE, { delay: 0.012, width: 1 });
+  assert.ok(corrLR(midWide) < 0.7, `default width=0.5 decorrelates noise: corr=${corrLR(midWide).toFixed(3)}`);
+  assert.ok(Math.abs(corrLR(fullWide)) < 0.15, `width=1 decorrelates noise strongly: corr=${corrLR(fullWide).toFixed(3)}`);
+
+  // bassMono keeps 60 Hz centred while widening 1 kHz.
+  const sideRatio = ({ left, right }) => {
+    let m2 = 0, s2 = 0;
+    const i0 = Math.round(0.1 * RATE);
+    for (let i = i0; i < left.length; i++) {
+      const m = 0.5 * (left[i] + right[i]);
+      const s = 0.5 * (left[i] - right[i]);
+      m2 += m * m;
+      s2 += s * s;
+    }
+    return Math.sqrt(s2 / Math.max(1e-24, m2));
+  };
+  const lowTone = new Float32Array(n);
+  const hiTone = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    lowTone[i] = 0.5 * Math.sin((2 * Math.PI * 60 * i) / RATE);
+    hiTone[i] = 0.5 * Math.sin((2 * Math.PI * 1000 * i) / RATE);
+  }
+  const lowWide = haasWidth(lowTone, RATE, { width: 0.8, bassMono: 150 });
+  const hiWide = haasWidth(hiTone, RATE, { width: 0.8, bassMono: 150 });
+  const lowFull = haasWidth(lowTone, RATE, { width: 0.8, bassMono: 0 });
+  assert.ok(sideRatio(lowWide) < 0.2, `60 Hz stays centred under bassMono=150: side/mid=${sideRatio(lowWide).toFixed(3)}`);
+  assert.ok(sideRatio(hiWide) > 0.65, `1 kHz stays wide under bassMono=150: side/mid=${sideRatio(hiWide).toFixed(3)}`);
+  assert.ok(sideRatio(lowFull) > 0.65, `bassMono=0 widens 60 Hz too: side/mid=${sideRatio(lowFull).toFixed(3)}`);
+
+  // side = -1 swaps left and right identically.
+  const pos = haasWidth(noise, RATE, { side: 1 });
+  const neg = haasWidth(noise, RATE, { side: -1 });
+  assert.equal(hashSamples(pos.left), hashSamples(neg.right));
+  assert.equal(hashSamples(pos.right), hashSamples(neg.left));
+
+  // width = 0 and empty bypass.
+  const mono = haasWidth(noise, RATE, { width: 0 });
+  assert.equal(hashSamples(mono.left), hashSamples(noise));
+  assert.equal(hashSamples(mono.right), hashSamples(noise));
+  const empty = haasWidth([], RATE);
+  assert.equal(empty.left.length, 0);
+  assert.equal(empty.right.length, 0);
+
+  // Validation refusals.
+  assert.throws(() => haasWidth('bad', RATE), /haasWidth: signal must be/);
+  assert.throws(() => haasWidth(noise, 1000), /haasWidth: sr must be/);
+  assert.throws(() => haasWidth(noise, RATE, []), /haasWidth: opts must be/);
+  assert.throws(() => haasWidth(noise, RATE, { delay: -0.001 }), /haasWidth: delay must be/);
+  assert.throws(() => haasWidth(noise, RATE, { delay: 0.05 }), /haasWidth: delay must be/);
+  assert.throws(() => haasWidth(noise, RATE, { width: 1.5 }), /haasWidth: width must be/);
+  assert.throws(() => haasWidth(noise, RATE, { bassMono: 10 }), /haasWidth: bassMono must be/);
+  assert.throws(() => haasWidth(noise, RATE, { side: 0 }), /haasWidth: side must be/);
+});
+
+test('decorrelate phase-spreads stereo channels deterministically with exact mono-sum preservation and bass-mono centering', () => {
+  const { decorrelate } = require('../core/sound.js');
+  const R1 = rng(23);
+  const R2 = rng(29);
+  const n = Math.round(0.5 * RATE);
+  const noise = new Float32Array(n);
+  const chord = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    noise[i] = 0.5 * (2 * R1('decor', 'noise', i) - 1);
+    const t = i / RATE;
+    chord[i] = 0.2 * (Math.sin(2 * Math.PI * 80 * t) + Math.sin(2 * Math.PI * 440 * t)
+      + Math.sin(2 * Math.PI * 880 * t) + Math.sin(2 * Math.PI * 1760 * t));
+  }
+
+  const maxMonoErr = (sig, { left, right }) => {
+    let err = 0;
+    for (let i = 0; i < sig.length; i++) err = Math.max(err, Math.abs(0.5 * (left[i] + right[i]) - sig[i]));
+    return err;
+  };
+  const corrLR = ({ left, right }, from = Math.round(0.05 * RATE)) => {
+    let xy = 0, xx = 0, yy = 0;
+    for (let i = from; i < left.length; i++) {
+      xy += left[i] * right[i];
+      xx += left[i] * left[i];
+      yy += right[i] * right[i];
+    }
+    return xy / Math.sqrt(Math.max(1e-24, xx * yy));
+  };
+
+  // Exact mono-sum preservation with zero comb-notch collapse on noise and chord.
+  for (const sig of [noise, chord]) {
+    for (const stages of [1, 4, 8]) {
+      const out = decorrelate(sig, RATE, R1, 'bed', { stages });
+      assert.ok(out.left instanceof Float32Array && out.right instanceof Float32Array);
+      const err = maxMonoErr(sig, out);
+      assert.ok(err < 1e-5, `decorrelate stages=${stages}: mono-sum max error ${err}`);
+    }
+  }
+  const bed = decorrelate(noise, RATE, R1, 'bed', { width: 0.85 });
+  const monoDown = new Float32Array(n);
+  for (let i = 0; i < n; i++) monoDown[i] = 0.5 * (bed.left[i] + bed.right[i]);
+  const dryPow = bandPower(noise, 0.1, 0.45, 300, 3000);
+  const monoPow = bandPower(monoDown, 0.1, 0.45, 300, 3000);
+  assert.ok(Math.abs(10 * Math.log10(monoPow / dryPow)) < 0.01, 'mono downmix suffers zero comb-notch loss');
+
+  // Strong L/R decorrelation.
+  assert.ok(Math.abs(corrLR(bed)) < 0.35, `width=0.85 achieves strong decorrelation: corr=${corrLR(bed).toFixed(3)}`);
+  const full = decorrelate(noise, RATE, R1, 'bed', { width: 1 });
+  assert.ok(Math.abs(corrLR(full)) < 0.12, `width=1 approaches orthogonal stereo: corr=${corrLR(full).toFixed(3)}`);
+
+  // bassMono centering on 60 Hz vs 1 kHz.
+  const sideRatio = ({ left, right }) => {
+    let m2 = 0, s2 = 0;
+    const i0 = Math.round(0.1 * RATE);
+    for (let i = i0; i < left.length; i++) {
+      const m = 0.5 * (left[i] + right[i]);
+      const s = 0.5 * (left[i] - right[i]);
+      m2 += m * m;
+      s2 += s * s;
+    }
+    return Math.sqrt(s2 / Math.max(1e-24, m2));
+  };
+  const lowTone = new Float32Array(n);
+  const hiTone = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    lowTone[i] = 0.5 * Math.sin((2 * Math.PI * 60 * i) / RATE);
+    hiTone[i] = 0.5 * Math.sin((2 * Math.PI * 1000 * i) / RATE);
+  }
+  assert.ok(sideRatio(decorrelate(lowTone, RATE, R1, 'sub', { bassMono: 150 })) < 0.2, '60 Hz stays centred under bassMono=150');
+  assert.ok(sideRatio(decorrelate(hiTone, RATE, R1, 'hi', { bassMono: 150 })) > 0.55, '1 kHz spreads wide under bassMono=150');
+
+  // Seed/name determinism and independence.
+  const a1 = decorrelate(noise, RATE, R1, 'pad');
+  const a2 = decorrelate(noise, RATE, rng(23), 'pad');
+  const bSeed = decorrelate(noise, RATE, R2, 'pad');
+  const bName = decorrelate(noise, RATE, R1, 'other');
+  assert.equal(hashSamples(a1.left), hashSamples(a2.left));
+  assert.equal(hashSamples(a1.right), hashSamples(a2.right));
+  assert.notEqual(hashSamples(a1.left), hashSamples(bSeed.left), 'different seed yields different phase spread');
+  assert.notEqual(hashSamples(a1.left), hashSamples(bName.left), 'different name yields different phase spread');
+
+  // width = 0 and empty bypass.
+  const mono = decorrelate(noise, RATE, R1, 'pad', { width: 0 });
+  assert.equal(hashSamples(mono.left), hashSamples(noise));
+  assert.equal(hashSamples(mono.right), hashSamples(noise));
+  const empty = decorrelate([], RATE, R1, 'pad');
+  assert.equal(empty.left.length, 0);
+  assert.equal(empty.right.length, 0);
+
+  // Validation refusals.
+  assert.throws(() => decorrelate(null, RATE, R1, 'pad'), /decorrelate pad: signal must be/);
+  assert.throws(() => decorrelate(noise, 500000, R1, 'pad'), /decorrelate pad: sr must be/);
+  assert.throws(() => decorrelate(noise, RATE, null, 'pad'), /decorrelate pad: R must be/);
+  assert.throws(() => decorrelate(noise, RATE, R1, ''), /decorrelate: name must be/);
+  assert.throws(() => decorrelate(noise, RATE, R1, 'pad', null), /decorrelate pad: opts must be/);
+  assert.throws(() => decorrelate(noise, RATE, R1, 'pad', { stages: 0 }), /decorrelate pad: stages must be/);
+  assert.throws(() => decorrelate(noise, RATE, R1, 'pad', { stages: 2.5 }), /decorrelate pad: stages must be/);
+  assert.throws(() => decorrelate(noise, RATE, R1, 'pad', { width: -0.1 }), /decorrelate pad: width must be/);
+  assert.throws(() => decorrelate(noise, RATE, R1, 'pad', { bassMono: 15 }), /decorrelate pad: bassMono must be/);
+  assert.throws(() => decorrelate(noise, RATE, R1, 'pad', { spread: 0.001 }), /decorrelate pad: spread must be/);
+});

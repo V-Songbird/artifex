@@ -10239,6 +10239,27 @@ const MUTATIONS = [
     to: "    if (u.kind === 'bilabial') return 6;\n    if (u.kind === 'vowel' || u.kind === 'diphthong') return 5;",
     expect: 'speechTrack keeps vowels open in tight cues rather than shutting on MBP',
   },
+  {
+    why: 'virtualBass skips harmonic synthesis by zeroing harmonic bus gain',
+    file: 'core/sound.js',
+    from: '  const harmGain = harmRms > 1e-12 && lowRms > 1e-12 ? (strength * 0.75 * lowRms) / harmRms : 0;',
+    to: '  const harmGain = 0;',
+    expect: 'virtualBass synthesizes 2f, 3f and 4f missing-fundamental harmonics within input peak headroom',
+  },
+  {
+    why: 'haasWidth adds the delayed side branch to both channels, breaking Mid/Side mono-sum cancellation',
+    file: 'core/sound.js',
+    from: '    const haasSide = side * width * delayed;\n    left[i] = mid + haasSide;\n    right[i] = mid - haasSide;',
+    to: '    const haasSide = side * width * delayed;\n    left[i] = mid + haasSide;\n    right[i] = mid + haasSide;',
+    expect: 'haasWidth widens mono signals with exact mono-sum preservation, bass-mono centering and side polarity flip',
+  },
+  {
+    why: 'decorrelate adds the all-pass side branch to both channels, breaking Mid/Side mono-sum preservation and decorrelation',
+    file: 'core/sound.js',
+    from: '    const decorSide = width * sideBuf[i];\n    left[i] = mid + decorSide;\n    right[i] = mid - decorSide;',
+    to: '    const decorSide = width * sideBuf[i];\n    left[i] = mid + decorSide;\n    right[i] = mid + decorSide;',
+    expect: 'decorrelate phase-spreads stereo channels deterministically with exact mono-sum preservation and bass-mono centering',
+  },
 
 ];
 

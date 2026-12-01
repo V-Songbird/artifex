@@ -2317,7 +2317,258 @@ function formantVisemes(cues, opts = {}) {
   return speechTrack(mapped, opts);
 }
 
+// Validate an offline sample array (`Float32Array`, `Float64Array` or `Array` of finite numbers).
+function validateSignal(who, signal) {
+  if (!(signal instanceof Float32Array || signal instanceof Float64Array || Array.isArray(signal))) {
+    const got = signal === null ? 'null' : typeof signal === 'object' ? (signal.constructor && signal.constructor.name) || 'object' : String(signal);
+    throw new RangeError(`${who}: signal must be a Float32Array, Float64Array or Array of finite samples, got ${got}`);
+  }
+  for (let i = 0; i < signal.length; i++) {
+    const v = signal[i];
+    if (typeof v !== 'number' || !Number.isFinite(v)) {
+      throw new RangeError(`${who}: signal[${i}] must be a finite number, got ${String(v)}`);
+    }
+  }
+}
+
+function validateSr(who, sr) {
+  need(who, 'sr', sr, (v) => v >= 8000 && v <= 384000, 'a sample rate in hertz from 8000 to 384000');
+}
+
+// 2nd- or 4th-order Butterworth Zavalishin TPT state-variable low-pass or high-pass filter.
+function butterworthSvf(x, sr, fc, mode, order) {
+  const n = x.length;
+  const y = new Float64Array(n);
+  for (let i = 0; i < n; i++) y[i] = x[i];
+  const damps = order === 4 ? [2 * Math.cos(Math.PI / 8), 2 * Math.sin(Math.PI / 8)] : [Math.SQRT2];
+  const g = Math.tan((Math.PI * fc) / sr);
+  for (const k of damps) {
+    const a1 = 1 / (1 + g * (g + k));
+    const a2 = g * a1;
+    const a3 = g * a2;
+    let ic1 = 0, ic2 = 0;
+    for (let i = 0; i < n; i++) {
+      const v0 = y[i];
+      const v3 = v0 - ic2;
+      const v1 = a1 * ic1 + a2 * v3;
+      const v2 = ic2 + a2 * ic1 + a3 * v3;
+      ic1 = 2 * v1 - ic1;
+      ic2 = 2 * v2 - ic2;
+      y[i] = mode === 'lp' ? v2 : v0 - k * v1 - v2;
+    }
+  }
+  return y;
+}
+
+/**
+ * Psychoacoustic missing-fundamental virtual-bass processor, offline on a mono
+ * sample array: extracts sub-bass below `cutoff` Hz (default 110, from 30 to
+ * `min(400, 0.2 * sr)`), tracks its envelope (5 ms attack, 60 ms release),
+ * synthesizes alias-free even and odd harmonics (`2f`, `3f`, `4f`) band-shaped
+ * above `max(1.15 * cutoff, 80)` Hz and below `min(0.45 * sr, 4.5 * cutoff)` Hz,
+ * calibrates the harmonic bus to `strength * 0.75 * lowRms` (`strength` default
+ * 0.5, from 0 to 1), sums it into `signal`, and applies a C1-smooth `tanh` knee
+ * soft-limiter toward `inPeak` so output peak headroom never exceeds the input's.
+ * Returns a fresh `Float32Array`.
+ */
+function virtualBass(signal, sr, opts = {}) {
+  const who = 'virtualBass';
+  validateSignal(who, signal);
+  validateSr(who, sr);
+  group(who, 'opts', opts);
+  const { cutoff = 110, strength = 0.5 } = opts;
+  const maxCutoff = Math.min(400, 0.2 * sr);
+  need(who, 'cutoff', cutoff, (v) => v >= 30 && v <= maxCutoff, `a frequency in hertz from 30 to ${maxCutoff}`);
+  need(who, 'strength', strength, (v) => v >= 0 && v <= 1, 'from 0 to 1');
+
+  const n = signal.length;
+  if (n === 0 || strength === 0) return Float32Array.from(signal);
+
+  let inPeak = 0;
+  for (let i = 0; i < n; i++) {
+    const a = Math.abs(signal[i]);
+    if (a > inPeak) inPeak = a;
+  }
+  if (inPeak === 0) return new Float32Array(n);
+
+  const low = butterworthSvf(signal, sr, cutoff, 'lp', 4);
+  const atk = Math.exp(-1 / (0.005 * sr));
+  const rel = Math.exp(-1 / (0.06 * sr));
+  const raw = new Float64Array(n);
+  let env = 0, lowPower = 0;
+  for (let i = 0; i < n; i++) {
+    const v = low[i];
+    lowPower += v * v;
+    const a = Math.abs(v);
+    env = a > env ? atk * env + (1 - atk) * a : rel * env + (1 - rel) * a;
+    const u = Math.tanh(v / Math.max(env, 1e-4));
+    const u2 = u * u;
+    raw[i] = env * (0.65 * u2 + 0.45 * u2 * u + 0.25 * u2 * u2);
+  }
+  const lowRms = Math.sqrt(lowPower / n);
+
+  const hpFc = Math.max(1.15 * cutoff, 80);
+  const lpFc = Math.min(0.45 * sr, 4.5 * cutoff);
+  const shaped = butterworthSvf(butterworthSvf(raw, sr, hpFc, 'hp', 4), sr, lpFc, 'lp', 2);
+
+  let harmPower = 0;
+  for (let i = 0; i < n; i++) harmPower += shaped[i] * shaped[i];
+  const harmRms = Math.sqrt(harmPower / n);
+  const harmGain = harmRms > 1e-12 && lowRms > 1e-12 ? (strength * 0.75 * lowRms) / harmRms : 0;
+
+  const summed = new Float64Array(n);
+  let sumPeak = 0;
+  for (let i = 0; i < n; i++) {
+    const y = signal[i] + harmGain * shaped[i];
+    summed[i] = y;
+    const a = Math.abs(y);
+    if (a > sumPeak) sumPeak = a;
+  }
+
+  const out = new Float32Array(n);
+  const excess = sumPeak - inPeak;
+  if (excess <= 0) {
+    for (let i = 0; i < n; i++) out[i] = summed[i];
+  } else {
+    const head = Math.min(0.15 * inPeak, excess);
+    const knee = inPeak - head;
+    for (let i = 0; i < n; i++) {
+      const y = summed[i];
+      const a = Math.abs(y);
+      out[i] = a <= knee ? y : Math.sign(y) * (knee + head * Math.tanh((a - knee) / head));
+    }
+  }
+  return out;
+}
+
+/**
+ * Mono-safe Haas precedence stereo widener, offline on a mono sample array:
+ * keeps the dry input as Mid (`M = signal`), high-passes the Side branch above
+ * `bassMono` Hz (default 150, 0 to disable, or 20 to `min(1000, 0.45 * sr)`),
+ * delays it by `delay` seconds (default 0.012, from 0 to 0.04) with linear
+ * fractional interpolation, scales by `side * width` (`width` default 0.5, from
+ * 0 to 1; `side` `1` or `-1`, default `1`), and decodes `left = M + S`,
+ * `right = M - S` into `{ left, right }` `Float32Array`s. Mono downmix
+ * `0.5 * (left + right)` cancels `S` identically with zero comb-filtering.
+ */
+function haasWidth(signal, sr, opts = {}) {
+  const who = 'haasWidth';
+  validateSignal(who, signal);
+  validateSr(who, sr);
+  group(who, 'opts', opts);
+  const { delay = 0.012, width = 0.5, bassMono = 150, side = 1 } = opts;
+  need(who, 'delay', delay, (v) => v >= 0 && v <= 0.04, 'seconds from 0 to 0.04');
+  need(who, 'width', width, (v) => v >= 0 && v <= 1, 'from 0 to 1');
+  const maxBassMono = Math.min(1000, 0.45 * sr);
+  need(who, 'bassMono', bassMono, (v) => v === 0 || (v >= 20 && v <= maxBassMono), `0 or a frequency in hertz from 20 to ${maxBassMono}`);
+  if (side !== 1 && side !== -1) throw new RangeError(`${who}: side must be 1 or -1, got ${String(side)}`);
+
+  const n = signal.length;
+  const left = new Float32Array(n);
+  const right = new Float32Array(n);
+  if (n === 0 || width === 0) {
+    for (let i = 0; i < n; i++) {
+      left[i] = signal[i];
+      right[i] = signal[i];
+    }
+    return { left, right };
+  }
+
+  const sideSrc = bassMono > 0 ? butterworthSvf(signal, sr, bassMono, 'hp', 2) : signal;
+  const d = delay * sr;
+  const dInt = Math.floor(d);
+  const frac = d - dInt;
+  for (let i = 0; i < n; i++) {
+    const idx = i - dInt;
+    const s0 = idx >= 0 ? sideSrc[idx] : 0;
+    const s1 = idx - 1 >= 0 ? sideSrc[idx - 1] : 0;
+    const delayed = s0 + frac * (s1 - s0);
+    const mid = signal[i];
+    const haasSide = side * width * delayed;
+    left[i] = mid + haasSide;
+    right[i] = mid - haasSide;
+  }
+  return { left, right };
+}
+
+/**
+ * Mono-safe seeded Schroeder all-pass stereo decorrelator, offline on a mono
+ * sample array: keeps the dry input as Mid (`M = signal`), high-passes the Side
+ * branch above `bassMono` Hz (default 150, 0 to disable, or 20 to
+ * `min(1000, 0.45 * sr)`), cascades `stages` (default 4, integer 1 to 8) unitary
+ * Schroeder all-pass filters with mutually distinct prime delays spanning
+ * `0.25 * spread` to `1.5 * spread` (`spread` default 0.012, from 0.002 to 0.04)
+ * perturbed +/-15% from `R(name, 'decorrelate delay', k)` and alternating-sign
+ * gains in `[0.45, 0.72]` from `R(name, 'decorrelate gain', k)`, scales by
+ * `width` (default 0.7, from 0 to 1), and decodes `left = M + S`,
+ * `right = M - S` into `{ left, right }` `Float32Array`s. Mono downmix
+ * `0.5 * (left + right)` preserves `signal` identically with zero comb-notch
+ * collapse.
+ */
+function decorrelate(signal, sr, R, name, opts = {}) {
+  const who = typeof name === 'string' && name.length > 0 ? `decorrelate ${name}` : 'decorrelate';
+  validateSignal(who, signal);
+  validateSr(who, sr);
+  if (typeof R !== 'function') throw new RangeError(`${who}: R must be a seeded random function, got ${String(R)}`);
+  if (typeof name !== 'string' || name.length === 0) throw new RangeError('decorrelate: name must be a non-empty string');
+  group(who, 'opts', opts);
+  const { stages = 4, width = 0.7, bassMono = 150, spread = 0.012 } = opts;
+  need(who, 'stages', stages, (v) => Number.isInteger(v) && v >= 1 && v <= 8, 'a whole number from 1 to 8');
+  need(who, 'width', width, (v) => v >= 0 && v <= 1, 'from 0 to 1');
+  const maxBassMono = Math.min(1000, 0.45 * sr);
+  need(who, 'bassMono', bassMono, (v) => v === 0 || (v >= 20 && v <= maxBassMono), `0 or a frequency in hertz from 20 to ${maxBassMono}`);
+  need(who, 'spread', spread, (v) => v >= 0.002 && v <= 0.04, 'seconds from 0.002 to 0.04');
+
+  const n = signal.length;
+  const left = new Float32Array(n);
+  const right = new Float32Array(n);
+  if (n === 0 || width === 0) {
+    for (let i = 0; i < n; i++) {
+      left[i] = signal[i];
+      right[i] = signal[i];
+    }
+    return { left, right };
+  }
+
+  const sideBuf = bassMono > 0 ? butterworthSvf(signal, sr, bassMono, 'hp', 2) : Float64Array.from(signal);
+  const delays = [];
+  const gains = [];
+  for (let k = 0; k < stages; k++) {
+    const frac = stages === 1 ? 0.5 : k / (stages - 1);
+    const baseSec = spread * (0.25 + 1.25 * frac);
+    const jitter = 1 + 0.15 * (2 * R(name, 'decorrelate delay', k) - 1);
+    let d = nextPrime(Math.max(3, Math.round(baseSec * jitter * sr)));
+    while (delays.includes(d)) d = nextPrime(d + 2);
+    delays.push(d);
+    const mag = 0.45 + 0.27 * R(name, 'decorrelate gain', k);
+    gains.push(k % 2 === 0 ? mag : -mag);
+  }
+
+  for (let k = 0; k < stages; k++) {
+    const len = delays[k];
+    const g = gains[k];
+    const ring = new Float64Array(len);
+    let p = 0;
+    for (let i = 0; i < n; i++) {
+      const delayed = ring[p];
+      const v = sideBuf[i] - g * delayed;
+      sideBuf[i] = g * v + delayed;
+      ring[p] = v;
+      p = p + 1 === len ? 0 : p + 1;
+    }
+  }
+
+  for (let i = 0; i < n; i++) {
+    const mid = signal[i];
+    const decorSide = width * sideBuf[i];
+    left[i] = mid + decorSide;
+    right[i] = mid - decorSide;
+  }
+  return { left, right };
+}
+
 module.exports = {
   sumInto, voice, ambience, room, reverb, pluck, formant, formantVisemes, bowed, reed,
   hertz, ducking, duck, modes, impact, shaker, friction, bubble, wind, chip, foley, scoreCurves,
+  virtualBass, haasWidth, decorrelate,
 };

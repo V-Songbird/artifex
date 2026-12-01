@@ -235,6 +235,17 @@ const hall = room(ctx, R, 'room', { size: 1.6 });     // a convolver of seeded n
   `[[seconds, value], ...]` points, so a fall builds and thins and a shake
   dies. It is dry noise, where an ambience's sine grains read as wet. Both
   return a mono source: pan it and send it to the room as any voice.
+- **Make sub-bass read on small speakers and widen beds without mono collapse.**
+  Low-frequency impacts and basslines below 200 Hz vanish on phone and laptop
+  speakers. Pass an offline mono buffer through `virtualBass(signal, sr, { cutoff, strength })`
+  to synthesize missing-fundamental `2f`, `3f` and `4f` harmonics above `cutoff`
+  while keeping the peak within the input headroom. To widen a dry mono bed or
+  foley layer without comb-filtering when a phone folds the mix to mono, use
+  `haasWidth(signal, sr, { delay, width, bassMono, side })` for precedence side
+  width or `decorrelate(signal, sr, R, name, { stages, width, bassMono, spread })`
+  for seeded all-pass phase spread; both encode width into the Side channel so
+  `0.5 * (left + right)` recovers the dry mono signal identically and keeps bass
+  below `bassMono` centred.
 - **Give the sounds dynamics, or they sound dead.** Events at one level read
   as a machine. A phrase, sparse and soft, building to a height, then
   thinning, with the picture on the same curve, reads as played. Each event's

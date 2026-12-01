@@ -235,7 +235,8 @@ require('artifex/core/particles.js') // particles (seeded emitters by time: subs
 require('artifex/core/medium.js')  // medium, pigment (watercolour and body paint sheet:
   // wash, stroke, tilt, dry, paint, knife; raster only)
 require('artifex/core/sound.js')   // sumInto, voice, ambience, room, reverb, pluck, formant, formantVisemes,
-  // bowed, reed, modes, impact, shaker, friction, bubble, wind, chip, foley, ducking, duck, hertz, scoreCurves
+  // bowed, reed, modes, impact, shaker, friction, bubble, wind, chip, foley, ducking, duck, hertz, scoreCurves,
+  // virtualBass, haasWidth, decorrelate
 require('artifex/core/play.js')    // session, rerun, checkSession, digest, film,
   // cueNode, renderCues, MAX_EVENTS, MAX_TICKS (play sessions)
 require('artifex/core/stroke-font.js') // text, width, display, metrics, glyph, missing,
