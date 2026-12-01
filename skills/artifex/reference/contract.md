@@ -164,7 +164,8 @@ stage reads the param that moved, when no stage after the first reads a param,
 when the caller passes no `cache`, or when the state holds what a copy cannot
 hold exactly, such as a function or a class instance. Each copy costs memory
 and time, so time a slider move before and after you declare reads. The built
-page passes a cache of its own on every slider move; the
+page passes a cache of its own on every slider move of a piece without `play`,
+and solves a piece with `play` in full; the
 [piece API](../../../docs/apis/piece-api.md#declaring-what-a-build-stage-reads)
 has the full rules and a worked table.
 
