@@ -157,6 +157,36 @@ test('a page canvas keeps a still partly off-canvas layer\'s copy, output and pa
   }
 });
 
+test('a stepped clipped pan on a page canvas replaces its last clipped copy and leaves room under the cap for a still layer', () => {
+  const g = canvas(10, 6).getContext('2d'), state = {};
+  const cap = 4 * 60;
+  let pan = 0;
+  const still = [];
+  const panPaint = (s) => { pan++; ground(s); };
+  const stillPaint = (s) => { s.fillStyle = '#c83232'; s.fillRect(0, 0, 2, 2); };
+  for (let f = 0; f < 16; f++) {
+    g.clearRect(0, 0, 10, 6);
+    g.setTransform(1, 0, 0, 1, 1 + (f >> 1), 0);
+    layer(g, state, 'pan', [0, 0, 10, 6], panPaint, { cap });
+    if (f >= 10) {
+      let n = 0;
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      layer(g, state, 'still', [0, 0, 2, 2], (s) => { n++; stillPaint(s); }, { cap });
+      still.push(n);
+    }
+  }
+  assert.deepEqual(still, [1, 2, 0, 0, 0, 0], 'the still layer keeps its copy alongside a stepped clipped pan');
+  assert.equal(pan, 8 * 3, 'each held clipped offset paints directly once, then directly and for its opacity check');
+  // Under a tight cap of one layer, moving from a clipped offset onto the canvas frees the old clipped copy.
+  const tight = canvas(10, 6).getContext('2d'), st = {}, p = counted(ground);
+  const calls = [[4, 0], [4, 0], [0, 0], [0, 0], [0, 0]].map(([dx, dy]) => {
+    const before = p.calls;
+    assert.deepEqual(frame(tight, st, 1, p, { dx, dy, cap: 60 }), drawn(1, ground, { dx, dy }));
+    return p.calls - before;
+  });
+  assert.deepEqual(calls, [1, 2, 1, 2, 0], 'the full in-canvas copy replaces the stale clipped copy under a one-layer cap');
+});
+
 test('a frame worker\'s canvas shows the layer\'s copy from its first draw, so a layer in one place looks the same whichever frame it drew first', (t) => {
   const page = canvas(10, 6).getContext('2d'), kept = {};
   const onPage = [0, 1, 2].map(() => { const paint = counted(ground); layer(page, kept, 'ground', [0, 0, 10, 6], paint); return paint.calls; });

@@ -672,9 +672,16 @@ const MUTATIONS = [
   {
     why: 'a layer that zooms fills a frame worker\'s cap with copies it shows once, so later static layers are drawn directly',
     file: 'core/layer.js',
-    from: '  if (inWorker && last !== undefined) {',
+    from: '  if (last !== undefined) {',
     to: '  if (false && last !== undefined) {',
     expect: 'a layer drawn at many scales in a frame worker leaves room under the cap for a later static layer',
+  },
+  {
+    why: 'a stepped pan partly off a page canvas fills the cap with old clipped copies, so a later still layer is drawn directly',
+    file: 'core/layer.js',
+    from: '  if (copy && (inWorker || clipped)) cache.last.set(name, id);',
+    to: '  if (copy && inWorker) cache.last.set(name, id);',
+    expect: 'a stepped clipped pan on a page canvas replaces its last clipped copy and leaves room under the cap for a still layer',
   },
   {
     why: 'a translucent layer is kept, so its copy carries what lay under it',

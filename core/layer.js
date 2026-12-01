@@ -38,7 +38,7 @@ const CAP = 2 ** 25;
 // layer, scale, box and canvas size, and for each place partly off the canvas:
 // 'seen' after its first draw outside a frame worker, 'direct' when it cannot be
 // kept, or the copy's canvas. `last` is the entry of each layer's one copy in a
-// frame worker.
+// frame worker, or its last clipped copy outside one.
 const caches = new WeakMap();
 
 /**
@@ -48,9 +48,13 @@ const caches = new WeakMap();
  * On a raster surface the first draw at a device scale paints directly; the
  * second paints directly again and keeps a copy; every later draw puts the copy
  * back. A copy taken with the box partly off the canvas is put back only in the
- * same place, so moving it never leaves blank strips. A frame drawn once costs
- * nothing extra, and `paint` runs three times for a layer kept at a scale on one
- * canvas in one solve. A layer that cannot be kept is painted on every draw.
+ * same place, so moving it never leaves blank strips, and a later copy of that
+ * layer replaces its previous clipped copy so a stepped pan does not fill the
+ * cap. Each clipped place drawn twice or more still pays a direct draw, an
+ * opacity probe and a copy, and that one copy counts towards the cap. A frame
+ * drawn once costs nothing extra, and `paint` runs three times for a layer kept
+ * at a scale on one canvas in one solve. A layer that cannot be kept is painted
+ * on every draw.
  *
  * In a frame worker of a pooled film (core/film.js), every canvas instead
  * paints, judges and copies the layer on its first draw and puts the copy back
@@ -95,11 +99,12 @@ function layer(g, state, key, box, paint, opt = {}) {
   }
   if (entry !== undefined && entry !== 'seen') return put(g, entry, at);
   direct(g, state, paint);
-  // A frame worker copies a layer at every new scale or clipped place, where a
-  // page copies none it draws there once, so each copy replaces the layer's
-  // last, or a layer that zooms would leave no room under the cap for others.
+  // A frame worker copies a layer at every new scale or clipped place, and any
+  // canvas copies a clipped place drawn twice or more, so each new copy drops
+  // the layer's last worker copy or clipped copy first, leaving room under the
+  // cap for other layers.
   const last = cache.last.get(name);
-  if (inWorker && last !== undefined) {
+  if (last !== undefined) {
     const old = cache.entries.get(last);
     cache.entries.delete(last);
     cache.last.delete(name);
@@ -109,10 +114,8 @@ function layer(g, state, key, box, paint, opt = {}) {
   const copy = cache.pixels + at.w * at.h <= cap ? keep(g, state, at, paint) : null;
   cache.entries.set(id, copy || 'direct');
   if (copy) cache.pixels += at.w * at.h;
-  if (copy && inWorker) {
-    cache.last.set(name, id);
-    put(g, copy, at);
-  }
+  if (copy && (inWorker || clipped)) cache.last.set(name, id);
+  if (copy && inWorker) put(g, copy, at);
 }
 
 function direct(g, state, paint) {
