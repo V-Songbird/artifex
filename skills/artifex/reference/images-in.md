@@ -42,6 +42,10 @@ in a build stage or in `draw`:
   along its tones, `gradient` for the direction its tones change fastest, and
   `streamlines` for strokes that follow a direction field made from it.
 - `show(g, img, ...fit(img, box))` draws the image's pixels.
+- `sharpen(img, amount)` returns a sharper copy `{ w, h, channels, data }` for
+  `show` without halos (`amount` from 0 to 1, default 0.5), weighting neighbours
+  by alpha. Call it once in a build stage, after any resize, never before
+  ([sharpening and resizing](../../../docs/apis/piece-api.md#sharpening-and-resizing)).
 - `palette(img, k)` gives its dominant colours, largest first, as
   `[{ colour, share }]`, and `values(img)` its lightness at 5%, 25%, 50%, 75%
   and 95% of the pixels from dark to light. Neither keeps a position, so they
@@ -73,7 +77,12 @@ in a build stage or in `draw`:
   ([regions of a line drawing](../../../docs/apis/piece-api.md#regions-of-a-line-drawing)).
 - `img.data` is the raw bytes, for any other measure: `img.w` x
   `img.h` pixels, row by row from the top left, `img.channels` bytes each
-  (1 grey, 3 RGB, 4 RGBA), from 0 to 255.
+  (1 grey, 3 RGB, 4 RGBA), from 0 to 255. RGBA bytes use straight
+  (unpremultiplied) alpha: a transparent pixel still stores a colour that
+  `sample` reads, so resampling an image with alpha weights each neighbour's
+  linear colour by filter weight times alpha, filters alpha on its own, and
+  keeps alpha 0 where no neighbour is visible
+  ([reading an image](../../../docs/apis/piece-api.md#reading-an-image)).
 
 Read the image in a build stage when the marks do not move with the
 playhead, so `draw` does not read it again on every frame.

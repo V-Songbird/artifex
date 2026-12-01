@@ -68,7 +68,11 @@ finish: {
   darkest and lightest land, so every scene shares one black and one white;
   `tone` pulls every hue toward one colour by `toning` and keeps each pixel's
   lightness. A warm tone greys a saturated blue quickly: keep `toning` low and
-  let the ends do most of the work.
+  let the ends do most of the work. `grade` also accepts `kelvin`
+  (`{ tempK, mix }` for white balance), `vibrance` (moves dull colours most),
+  channel curves and shadow/highlight tints, and `finish` accepts `dispersion`
+  (red out, blue in toward the corners); see [the contract](contract.md) and the
+  [piece API](../../../docs/apis/piece-api.md#film-finish).
 - **One treatment, the whole film.** One print over all lets scenes in their
   own marks and palettes read as one film; a different grain or tint baked
   into each shot or sprite reads as different styles.
@@ -112,8 +116,9 @@ finish: {
   near true black and little `toning`; a fast stock more `grain`, a lifted
   `black`, `white` a little under paper and some `toning` to soften colour; a
   pushed stock more `grain` with a deeper `black` and a brighter `white`. Name
-  the stock in the piece's header comment. Grain size is fixed (720 texels on
-  the frame's shorter side), so stocks differ by amount, not grain size.
+  the stock in the piece's header comment. Default grain size is 720 texels on
+  the frame's shorter side (`grainSize: 1`); `finish.grainSize` scales it from
+  `0.5` (finer) to `6` (coarser).
 - **A monochrome film chooses its filter before its grey.** `finish` has no
   monochrome part: draw the grey in a [per-pixel pass](#per-pixel-passes) as
   `wr * R + wg * G + wb * B` in linear light (`toLinear`, then `toSRGB`),
@@ -344,10 +349,12 @@ sets what follows.
   is, and reads as a return. `f` is read before 0, so one that starts or turns
   sharply at 0 keeps that corner.
   `palindrome(length)`, as the moment a whole route is read at, plays the route
-  out and back over one path: it rests at the far end and at the seam, where a
-  rate such as `ease.linear` turns sharply at both. What falls, pours or walks
-  on the way out runs backwards on the way back, unless it reads the film's
-  own time.
+  out and back over one path: its default rate (`ease.smooth`) rests at the far
+  end and at the seam, while a rate such as `ease.linear` turns sharply at both
+  only for a route still moving at its ends. A route from `rig()` already rests
+  at both ends, so `ease.linear` makes no corner there and the default rate holds
+  longer at each end. What falls, pours or walks on the way out runs backwards
+  on the way back, unless it reads the film's own time.
 - **A loop's sound tail is laid over its start.** For a looping film the
   export (`renderSound` in `core/render.js`) renders what still rings past
   the last frame, up to six seconds and never more than the film's own
@@ -2703,7 +2710,9 @@ has every key and a whole piece. What each choice does to the picture:
   drawing for exactly n frames, so the same n boils faster at a higher frame
   rate: on twos, 12 drawings a second at 24 fps and 30 at 60.
   `cadence(clock, rate)`, also from `core/time.js`, counts drawings a second
-  and shows the same pose and boil at one moment whatever the frame rate. Where the rate
+  and shows the same pose and boil at each instant two frame rates share — on a
+  looping film only when `clock.frames / clock.hz` is equal, and with no such
+  condition on a film that does not loop. Where the rate
   does not divide the frame rate its holds differ by a frame, 3 and 2 in turn
   for 12 a second at 30 fps, which the eye can catch as an uneven beat on a
   steady move. A film that does not loop can cut its last hold shorter still,

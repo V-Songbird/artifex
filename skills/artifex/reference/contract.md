@@ -60,6 +60,13 @@ draw(g, s, t, clock) {
   `follow(driver, opts)(s)` is a part hung behind any driver of the same
   seconds: it trails, passes the driver when it stops, and settles. Use them
   instead of hand-written recoil arrays and decays.
+- **`looped`, `palindrome` and `cadence` close loops and pace drawings.**
+  `looped(f, length, blend)` eases the last `blend` of a cycle into `f` before
+  0; `palindrome(length, rate)` runs 0 to 1 and back over one path (both take
+  `length` as `clock.frames / clock.hz`, not `clock.duration`). `cadence(clock, rate)`
+  counts drawings a second at any frame rate, rounding on a looping clock to a
+  whole number of drawings
+  ([authored time](../../../docs/apis/piece-api.md#authored-time)).
 - **`keys` and `gait` pose figures.** `keys([[at, value, rate], ...])(x)`
   strings key poses, breakdowns and holds on one line, each key's rate shaping
   the move to the next. `gait(start, lengths)(x)` counts steps, its fraction
@@ -93,7 +100,11 @@ draw(g, s, t, clock) {
   pass the figure's middle to pose in canvas coordinates; `perspective: 'joint'`
   divides each joint by its own depth, so a part aimed at the camera widens at
   its near end, and each segment's `scale` [start, end] goes into its widths
-  ([depth armature](../../../docs/apis/piece-api.md#depth-armature)).
+  ([depth armature](../../../docs/apis/piece-api.md#depth-armature)). For closed
+  turned volumes of stacked sections, `volumeOutline` returns the outer ring,
+  `trace` splits a curve on or off the surface into stretches in front, past the
+  outline or hidden, and `recess` returns what shows of a ball behind an opening
+  ([closed volumes and recesses](../../../docs/apis/piece-api.md#closed-volumes-and-recesses)).
   `crossContours(seg, R, name)` in `path.js` lays seeded arcs over each
   section's visible half (within a tilt of 0.2 of end-on, they can reach the
   far half), from the shade side thinning toward the light, ready

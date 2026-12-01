@@ -127,10 +127,12 @@ voice per swell.
   so such a graph renders other last bits each time, and its film other audio
   bytes. Two add up the same either way round. Connect many voices to one node
   with `sumInto(ctx, voices, into)` from `core/sound.js`, and one browser
-  renders the soundtrack and its film to the same bytes every time, as it does
-  for every example that declares sound. Compare a soundtrack with a wider sum by
-  measurement. `npm run browser` requires two renders of each example to be
-  the same bits. Engines differ further, like pixels.
+  renders the soundtrack itself to the same bits every time, as it does for
+  every example that declares sound; the drawing can still change a film's
+  bytes ([films that do not repeat](../../../docs/knowledge/output-formats.md#films-that-do-not-repeat)).
+  Compare a soundtrack with a wider sum by measurement. `npm run browser`
+  requires two renders of each example's soundtrack to be the same bits. Engines
+  differ further, like pixels.
 - **Replay's noise verdict is a report, not a direction.** `npm run replay`
   judges a soundtrack below the band its codec kept, and its noise by level,
   so a hiss, a breath or a pluck's attack can miss the verdict. The verdict
