@@ -1,7 +1,7 @@
 ---
 type: knowledge
-summary: "How to make an Artifex film: the looks to leave out, the film finish with a photographic process (stock, monochrome filter, trails, shutter blur, double exposure) and flare and vignette from a light and a lens, keeping per-pixel passes cheap, where the film plays (box, length and first second from the place, frame 0 as the thumbnail, a story that reads muted and at phone size, a loop with no seam in picture, closed on its start or played there and back, and the sound tail the export cuts at a loop's seam), the story spine with what opposes the subject and what rises, a frame (genre or register) that sets the dominant transition, guiding sound and camera style, an opposition whose sides keep their own mark technique and a box that can mark another time, the beat sheet with intensity and what the viewer knows and whose scene it is, world laws that hold, a visible clock for the last stretch, a colour strip of the scenes with keys, daylight or weather conditions, contrast ranges, two grades and owned colours, the devices that move them and light for an inner state, art direction with a moving, motivated light in every dark scene and light events timed as cues, camera and framing (a camera rig over depth planes, vertical angle, a camera carried on a spring, zip pans, impact shakes, lens by depth spread, staging in five planes, repeating backgrounds, depth of field with a near out-of-focus plane and bokeh), staging two or more subjects, when and why to cut, continuity (match cuts, one element carrying every state, staged morphs, a view that refits after each state, log-space zooms, split-edge and retargeted springs), parts coupled in space, pace (drawings held for frames or counted per second), a drawing drawn on screen (order by medium, how a hand moves, the tool and its shadow, timelapse pacing), words in motion (phrase reveals, words in a physical role, captions that read muted), dissolves, openings and floods, travelling waves, figures that read (volumes, proportions in heads, silhouette, line of action, balance, attitude and graded loads, a face that acts, hands and feet, the smallest size at which a figure acts and how to measure it, an object that acts (its character from what it is and does, bends only where it really bends, a signature motion, idle life, a cast as one family)), figures painted as one silhouette over a hidden mannequin, hinged figures for machines and cut-outs, key poses, a gesture line, mood dials, breathing holds and path classes, walks, runs, takes and accents, blocking the whole film and a finished look frame before finishing scenes, regular patterns that strobe as they move, the look loop on frames and shot strips, with tone judged in sequence, the fresh-eyes review, and saving the MP4; read with the core skill for any piece delivered as a film."
-related_files: ["skills/artifex/SKILL.md", "skills/artifex/film-scaffold.cjs", "core/finish.js", "core/time.js", "core/camera.js", "core/path.js", "core/stroke-font.js", "core/sim.js", "core/film.js", "core/export.js", "core/render.js", "examples/cues.js", "examples/cascade.js", "tools/build-page.js", "tools/film-cli.js", "tools/contact-sheet.js"]
+summary: "How to make an Artifex film: the looks to leave out, the film finish with a photographic process (stock, monochrome filter, trails, shutter blur, double exposure) and flare and vignette from a light and a lens, keeping per-pixel passes cheap, where the film plays (box, length and first second from the place, frame 0 as the thumbnail, a story that reads muted and at phone size, a loop with no seam in picture, closed on its start or played there and back, and the sound tail the export cuts at a loop's seam), the story spine with what opposes the subject and what rises, a frame (genre or register) that sets the dominant transition, guiding sound and camera style, an opposition whose sides keep their own mark technique and a box that can mark another time, the beat sheet with intensity and what the viewer knows and whose scene it is, world laws that hold, a visible clock for the last stretch, a colour strip of the scenes with keys, daylight or weather conditions, contrast ranges, two grades and owned colours, the devices that move them and light for an inner state, art direction with a moving, motivated light in every dark scene and light events timed as cues, camera and framing (a camera rig over depth planes, vertical angle, a camera carried on a spring, zip pans, impact shakes, lens by depth spread, staging in five planes, repeating backgrounds, depth of field with a near out-of-focus plane and bokeh), staging two or more subjects, when and why to cut, continuity (match cuts, one element carrying every state, staged morphs, a view that refits after each state, log-space zooms, split-edge and retargeted springs), parts coupled in space, particles with trails and what they release, pace (drawings held for frames or counted per second), a drawing drawn on screen (order by medium, how a hand moves, the tool and its shadow, timelapse pacing), words in motion (phrase reveals, words in a physical role, captions that read muted), dissolves, openings and floods, travelling waves, figures that read (volumes, proportions in heads, silhouette, line of action, balance, attitude and graded loads, a face that acts, hands and feet, the smallest size at which a figure acts and how to measure it, an object that acts (its character from what it is and does, bends only where it really bends, a signature motion, idle life, a cast as one family)), figures painted as one silhouette over a hidden mannequin, hinged figures for machines and cut-outs, key poses, a gesture line, mood dials, breathing holds and path classes, walks, runs, takes and accents, blocking the whole film and a finished look frame before finishing scenes, regular patterns that strobe as they move, the look loop on frames and shot strips, with tone judged in sequence, the fresh-eyes review, and saving the MP4; read with the core skill for any piece delivered as a film."
+related_files: ["skills/artifex/SKILL.md", "skills/artifex/film-scaffold.cjs", "core/finish.js", "core/time.js", "core/camera.js", "core/path.js", "core/stroke-font.js", "core/sim.js", "core/particles.js", "core/film.js", "core/export.js", "core/render.js", "examples/cues.js", "examples/cascade.js", "tools/build-page.js", "tools/film-cli.js", "tools/contact-sheet.js"]
 ---
 
 # Films
@@ -2530,6 +2530,69 @@ const [x, y] = s.run.at(clock.frame, i);
 `examples/cascade.js` is the worked film: discs down three tuned ledges, a
 hanging thread and a basin, each impact a ring and a note. `examples/drape.js`
 is a still made the same way.
+
+### Particles and trails
+
+`particles` from `core/particles.js` places many small moving things by the
+seed and the time, with trails and things they release. They do not touch each
+other. [Its contract](../../../docs/apis/piece-api.md#particles-and-ribbons)
+has every key and a whole piece. What each choice does to the picture:
+
+- **Where they leave.** A `point` hides the source's size and its paths
+  share one centre. A `cone` with a `radius` shows a mouth of that width; its
+  `angle` sets how far the stream opens. A `ring`, `rect` or `polygon` draws
+  its own outline in its newest particles and leaves the inside empty, until
+  a negative `speed`, `gravity` or a flow carries some across it.
+- **How the place moves.** `'random'` covers the whole edge at once, uneven at
+  low counts. A `loop` sweep shows one moving source whose direction of travel
+  reads; on a cone it jumps from one side of the mouth to the other as it
+  starts again, and with a launch speed it winds the stream into a spiral or
+  a comb. A `pingpong` sweep turns back at both ends of the edge, so its
+  stream weaves. A burst under either sweep leaves from one place: its
+  particles share a direction, and only drawn speeds and lives separate them.
+- **Births by time or by distance.** With `rate`, particles bunch where a
+  moving source slows and thin out where it speeds up, so spacing shows its
+  speed. With `distance`, the spacing stays even, the number born a second
+  follows the speed, and a source that stops gives none. A burst is one event:
+  every particle has the same age, and a narrow spread of `life` ends them
+  together.
+- **Slowing down.** A hard cap makes the fastest particles move at one speed
+  from their first frame, so an early burst reads as an even shell. A finite
+  `drag` keeps the fast start and lets the excess die away: a burst opens
+  quickly and then hangs. Under `gravity`, a low drag lets the fall go on
+  gathering speed, and a falling limit brings particles to rest as they age.
+- **Wander that returns, or a flow that carries away.** `noise` bends each
+  path by itself and brings it back by the end of its life, so a stream keeps
+  its aim and the place it ends. A low `frequency` sways and a high one
+  shakes; a short life shows less of either. `curl` is one field they all
+  share: neighbours bend together into swirls, and where they go changes for
+  good. A large `scale` turns the whole stream and a small one curls within
+  it.
+- **Turning.** `orbit` turns each whole path about the place its source was,
+  so a launch that stays straight otherwise becomes a spiral. Gravity turns
+  too: a fall becomes a curl inward or outward and stops pointing down.
+- **What they release.** Children on `'birth'` mark the path their parent
+  took, with its wander, and stop where it ends. Children on `'death'` open
+  from the place it ended, so one event becomes a second. With `inherit` 0
+  they leave evenly about that place, and the parent's movement ends there.
+  Nearer 1 they carry it on, and a negative value throws them back.
+- **A ribbon's width.** Widest at the head and 0 at the tail reads as movement
+  forward; the reverse spreads behind it, and an even width reads as a strip.
+  A short `seconds` follows a turn closely. A long one keeps the turn in view
+  after its particle has left it.
+- **A ribbon's corners.** At a sharp turn, a loose `miterLimit` gives a point
+  that sticks out past the path, and one near 1 cuts it flat. With few
+  `samples`, a curve shows straight sides; more samples turn it through
+  smaller angles, where the limit matters less.
+- **A ribbon's end.** When its particle dies, the head waits and the tail runs
+  up to it, so the line shortens away. A ribbon whose `alphaOverLife` reaches
+  0 has already faded out by then, and nothing of that is seen.
+- **A loop already full.** With `loop: true`, frame 0 already holds particles
+  and trails in flight, including those that live longer than the loop. The
+  seam then hides only the particles: a source that moves must close its own
+  route, for instance with [`looped`](#where-it-plays), or the place where they
+  leave jumps there. A film that begins with nothing and fills up is the
+  same spec without `loop`.
 
 ### Pace
 

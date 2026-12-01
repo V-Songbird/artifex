@@ -1,7 +1,7 @@
 ---
 type: knowledge
-summary: "Notes on the Artifex library helpers a piece calls: which colour mix to use, draining chroma, tone-mapping a density, turning a heading, spreading values, stroke lettering, raster checks, cached ground layers and sprites, and the core modules a piece never requires; read before mixing colours, setting text or saving a still from a shell."
-related_files: ["skills/artifex/SKILL.md", "core/colour.js", "core/num.js", "core/stroke-font.js", "core/layer.js", "core/piece.js", "tools/still-cli.js", "tests/skill-exports.test.js"]
+summary: "Notes on the Artifex library helpers a piece calls: which colour mix to use, draining chroma, tone-mapping a density, turning a heading, spreading values, stroke lettering, particles by time, raster checks, cached ground layers and sprites, and the core modules a piece never requires; read before mixing colours, setting text or saving a still from a shell."
+related_files: ["skills/artifex/SKILL.md", "core/colour.js", "core/num.js", "core/stroke-font.js", "core/particles.js", "core/layer.js", "core/piece.js", "tools/still-cli.js", "tests/skill-exports.test.js"]
 ---
 
 # Library notes
@@ -146,6 +146,22 @@ strokes. What lettering in a frame needs, beside
 - **A sound word is drawn, not set.** Bold, filled, kerned tight and slightly
   turned, near its source, on the frame of its sound, so it reads as the
   sound itself rather than a caption.
+
+## Particles
+
+**`particles` answers any moment from the seed and the time alone.**
+`particles(rng(s.seed), SPEC)` returns `at(seconds)`, every particle alive
+then, and `ribbons(seconds)`, the trail behind each one. It suits many small
+things that leave a source and never touch each other. Nothing carries over
+from frame to frame, so frames draw in any order and a loop starts full.
+`simulate` instead solves things that collide, hang or pile, once, in a build
+stage. Keep the spec at module scope and make the source inside `draw`. Its
+functions kept in state send a pooled film back to one thread and make every
+build-stage reuse solve in full. A path with `curl`, a speed limit or a
+changing `orbit` is stepped from each particle's birth, so its cost grows with
+age. [Particles and ribbons](../../../docs/apis/piece-api.md#particles-and-ribbons)
+has every key and a whole piece; [particles and trails](films.md#particles-and-trails)
+says what each choice looks like.
 
 ## Stills, checks and layers
 

@@ -231,6 +231,7 @@ require('artifex/core/layer.js')   // layer, sibling, sprite, held,
   // BUDGET, MAX_SCALE, MAX_BAKE (sprite limits),
   // partFrames, framePoint (attached part trees)
 require('artifex/core/sim.js')     // simulate, chain, ring, grid, fluid, contactCues
+require('artifex/core/particles.js') // particles (seeded emitters by time: subs, ribbons, warm loops)
 require('artifex/core/medium.js')  // medium, pigment (watercolour and body paint sheet:
   // wash, stroke, tilt, dry, paint, knife; raster only)
 require('artifex/core/sound.js')   // sumInto, voice, ambience, room, reverb, pluck, formant,

@@ -1,6 +1,6 @@
 ---
 type: api_spec
-summary: "Shows a runnable custom Artifex piece and the public validation, noise, responsive-box, curve-contact and spatial-relation, interactive-piece and session, solving, build-stage reuse, rendering, closed-loop and drawing-rate, camera-rig, key-outline, depth-armature, cross-contour, path-growing, simulation, static-layer, sprite, image, colour-dissolve, soundtrack and film-finish entry points."
+summary: "Shows a runnable custom Artifex piece and the public validation, noise, responsive-box, curve-contact and spatial-relation, interactive-piece and session, solving, build-stage reuse, rendering, closed-loop and drawing-rate, camera-rig, key-outline, depth-armature, cross-contour, path-growing, simulation, particle and ribbon, static-layer, sprite, image, colour-dissolve, soundtrack and film-finish entry points."
 related_files:
   - core/piece.js
   - core/sim.js
@@ -14,6 +14,8 @@ related_files:
   - core/time.js
   - core/camera.js
   - tests/camera.test.js
+  - core/particles.js
+  - tests/particles.test.js
   - core/film.js
   - core/webgpu-preview.js
   - core/surface-vector.js
@@ -1055,6 +1057,179 @@ Run `node --test tests/sim.test.js` for the solver's contracts.
 A source is `{ at, radius, density, push, from, to }`: `at` is `[x, y]` from 0 to 1 across the grid, `radius` its reach in cells (default 1.5), `density` what it adds a second at its centre, `push` the `[x, y]` it adds to the velocity a second, in cells per second, and `from` and `to` the seconds it is on. The result holds `cols`, `rows`, `frames`, `density(frame)` (a `Float32Array` of corner samples), `velocity(frame)` (its `[u, v]` arrays, in cells per second) and `sample(frame, x, y)`, the density at `[x, y]` from 0 to 1. Draw the density as cells, or pass it to `isolines(run.density(frame), cols, rows, level)` for contours an SVG keeps. Invalid input is refused by name, for example `fluid: cols must be a whole number from 4 to 512, got 2`.
 
 To couple rigid `bodies` two-way with a fluid grid, pass `fluid: { cols, rows, bounds, drag, displace, ... }` to `simulate(spec)`: `bounds` (`[x0, y0, x1, y1]`, default `[0, 0, 1, 1]`, matching `sampleGrid`) maps design units onto the grid, `drag` (rate per second, default `1.5`, `0` or more) pulls each dynamic body's velocity at its centre and corners towards the fluid's, read between grid corners, every substep: a rate, the same for a light body and a heavy one, that turns a body sampled off-centre and takes no momentum from the fluid. `displace` (from `0` to `1`, default `1`) blends each body's immersed linear-plus-rotational velocity into the fluid before divergence-free projection so bodies part dye and shed incompressible wakes. `simulate` returns the coupled grid as `run.fluid` with `bounds` attached.
+
+## Particles and ribbons
+
+`particles(R, spec)` in [`core/particles.js`](../../core/particles.js) computes particles from the seed and the time alone. A spec says where they leave, when, how long each one lives and what moves it. You can draw any frame by itself, in any order and on any worker. The module draws nothing. Its particles never collide; the particles of [`simulate`](#simulation) are solved bodies that do.
+
+`R` is the function `rng(seed)` returns. The frozen result has two functions of seconds. Each call returns new lists, oldest first, so drawing them in order puts the newest on top.
+
+| Member | Contract |
+| --- | --- |
+| `at(seconds)` | Every particle alive then: `{ emitter, id, x, y, vx, vy, age, life, u, size, alpha, colour }`. A particle is alive from age 0 up to, but not at, `life`. `emitter` is the `name` of its emitter, which tells a parent from a child. `x` and `y` are its place and `vx` and `vy` its velocity a second. `age` and `life` are in seconds and `u` is `age / life`. `size`, `alpha` and `colour` are read at `u`. |
+| `ribbons(seconds)` | The trail behind each particle whose emitter has a `ribbon`: `{ emitter, id, age, life, u, alpha, colour, points, outline }`. `points` run from the particle back along its path. `outline` is a closed ring. Fill it with the default nonzero rule, because `'evenodd'` can leave holes. |
+
+`id` is a whole number, possibly negative, that addresses a particle's draws. It repeats in every cycle of a loop, and two particles can, rarely, share one. Do not use it alone as a unique key.
+
+### Emission
+
+All lengths are in design units, all times in seconds and all angles in radians, with `y` down. A spec needs `life` and at least one of `rate`, `bursts` and `distance`.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `name` | `'particles'` | Any string. It keys the emitter's draws, so emitters that share a name and a source share their draws. |
+| `length` | none | How long it emits, above 0 and at most 3600. It is required with `rate`, `distance` or `loop`. Bursts without a loop do not need it, and ignore it. |
+| `loop` | `false` | `true` makes `length` a cycle. See [Loops](#particle-loops). |
+| `position` | `[0, 0]` | Where the emitter is: `[x, y]`, or a function of seconds that returns it. A moving emitter gives its particles no speed of its own. |
+| `shape` | `{ type: 'point' }` | Where particles leave and which way. See the shapes below. |
+| `sweep` | `'random'` | Which place on the shape each birth takes. See the sweeps below. |
+| `rate` | none | Births a second, above 0: one at 0 and then every `1 / rate`, at each time below `length`. |
+| `bursts` | none | A list of one or more `{ at, count }`: `count` births at the second `at`. Without a loop, `at` can be past `length`. |
+| `distance` | none | Design units between births as `position` travels, above 0. The first birth comes after one `distance`. Travel is measured along straight steps between 240 readings a second. An emitter that stays still gives no births. |
+| `life` | required | Seconds each particle lives, above 0 and at most 600. |
+| `speed` | `0` | Launch speed along the heading. A negative speed launches the opposite way. |
+| `size` | `1` | A number of 0 or more for you to draw with, such as a radius. |
+
+`life`, `speed` and `size` each take a number, or `[low, high]` for one seeded draw per particle. You can combine `rate`, `bursts` and `distance`. A higher `rate` outside a loop, another burst at the end of the list or another sub-emitter at the end of its list leaves the ids and draws of the other particles unchanged.
+
+Every shape maps a place `s` from 0 to 1 to a point and an outward heading. Nothing starts inside a shape.
+
+| Shape | Where particles leave and their heading |
+| --- | --- |
+| `{ type: 'point' }` | One point. The heading is `2 * Math.PI * s`. |
+| `{ type: 'cone', direction, angle, radius }` | A straight mouth across `direction`, reaching `radius` to each side of `position`. The headings fan across `angle`, the full opening, from 0 to `2 * Math.PI`. All three default to 0: one point, heading right. |
+| `{ type: 'ring', radius }` | A circle, clockwise from its right side. |
+| `{ type: 'rect', w, h }` | The edge of a box centred on `position`, clockwise from its top left corner. |
+| `{ type: 'polygon', points }` | The edge of a ring of 3 or more `[x, y]` points, relative to `position`, in the order given and including the edge that closes it. `s` follows its length, so a long side takes more. The heading points away from the inside in either order. The ring must enclose an area and must not cross itself. |
+
+`sweep` is `'random'`, a seeded place for each particle, or one of two moving places that follow the birth time:
+
+- `{ mode: 'loop', period }` goes once along the shape in `period` seconds, then starts again.
+- `{ mode: 'pingpong', period }` goes along the whole shape in half of `period` and comes back in the other half.
+
+All the particles of one burst have one birth time, so under either moving sweep they leave from one place.
+
+### Lifetime and motion
+
+A curve below is a number, or a function of `u` from 0 at birth to 1 at the end of life, such as `ease.out`, `keys(...)`, `flow(...)` or a `tween`. Each result is checked when it is read.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `sizeOverLife` | `1` | A curve of 0 or more that multiplies the drawn `size`. |
+| `alphaOverLife` | `1` | A curve from 0 to 1. |
+| `colourOverLife` | `'#000000'` | A non-empty string, or a function of `u` that returns one. The function chooses the mix: `(u) => mixOklch(a, b, u)`. |
+| `gravity` | `[0, 0]` | An `[x, y]` acceleration. |
+| `limitSpeedOverLife` | none | `{ speed, drag }`: a speed limit on a particle's own velocity. `speed` is a curve of 0 or more. `drag` is the rate a second, above 0, at which the speed above the limit dies away. The default, `Infinity`, makes the limit a hard cap. |
+| `noise` | none | `{ amplitude, frequency }`: a seeded offset from the path. `amplitude` is the most it can reach on each axis, 0 or more. `frequency` is how many noise cells pass in a second, above 0. |
+| `curl` | none | `{ scale, strength }`: a seeded flow that swirls without gathering or spreading particles. `scale` is the size of one noise cell, above 0. `strength` is a curve, and can be negative. It multiplies the flow's speed and is not a maximum. |
+| `orbit` | none | A curve of radians a second about the emitter's position at the particle's birth. A positive value turns clockwise. |
+
+- **Speed limit.** A particle's own velocity is its launch velocity, any velocity inherited from a parent, and gravity. A hard cap also acts at birth. With a finite `drag`, the speed can stay above the limit while gravity keeps adding to it. `curl`, `orbit` and `noise` are added outside the limit, so `vx` and `vy` can exceed even a hard cap.
+- **Noise.** The offset depends on the particle's age. Its value and its slope are 0 at birth and at the end of life, so it never accumulates: the particle ends where it would without noise, at the same velocity. Reading times backwards gives the same offsets.
+- **Curl.** The particle is carried by the flow as well as moved by its own velocity. Its path therefore changes for good. The field does not change with the film's time. It is free of gathering and spreading where every particle has one strength.
+- **Orbit.** It turns the whole path: the launch, gravity and the path through the curl. The curl is read before the turn, so its flow turns too. Noise is added after the turn, so it still returns.
+- **Steps.** Gravity and a constant orbit use exact formulas, and noise is read directly from the age. A path with `curl`, `limitSpeedOverLife` or an `orbit` function moves in steps of 1/120 s from the particle's birth, plus a shorter step to the moment asked for. Frame order and frame rate change nothing, but the result approximates continuous motion. On these paths, the slope can change slightly at each step, and `vx` and `vy` differ from it by an amount of the order of the step.
+
+### Sub-emitters
+
+`subs` is a list of `{ on, inherit, emitter }`, empty by default. Each particle of the emitter gets its own copy of every entry. `emitter` is a spec that takes every key except `loop`, `position` and `distance`. It can have its own `subs`, up to four deep, and its own `ribbon`. Its default `name` is the parent's name, `/` and its index in the list, such as `particles/0`.
+
+| `on` | The child emitter |
+| --- | --- |
+| `'birth'` | Its second 0 is the parent's birth. It follows the parent's final path, with noise, curl and orbit, and stops when that parent dies. With a `rate`, its `length` defaults to the parent's longest life. |
+| `'death'` | Its second 0 is the parent's death, and it stays at that place. A `rate` needs its own `length`. |
+
+`inherit` (a finite number, default 0) times the parent's velocity when each child is born is added to the child's launch velocity. A child then moves by its own spec, and goes on after its parent has died.
+
+### Ribbons
+
+`ribbon` is `{ seconds, width, widthOverLength, miterLimit, samples }`:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `seconds` | required | How much of the path trails behind, in time, above 0 and at most 600. |
+| `width` | `1` | The full width, 0 or more. |
+| `widthOverLength` | `1` | Multiplies the width: a number of 0 or more, or a function of the fraction of the ribbon's current length, 0 at the particle and 1 at the tail. |
+| `miterLimit` | `4` | As for [`outline`](#hobby-curves-nib-strokes-and-bent-shapes): a sharp joint comes to a point no farther than this many half-widths from the path, or is cut flat. It is 1 or more. |
+| `samples` | `24` | The parts `seconds` is cut into, a whole number from 2 to 1024. More parts follow a tight turn more closely. |
+
+The inner points sit at fixed ages, so each joint stays in place while the two ends move. Both ends are cut square. After its particle dies, a ribbon's head stays and its tail catches up over `seconds`. Through that time `u` is 1, and `alpha` and `colour` keep their final values. A ribbon with fewer than two distinct points is left out: at age 0, and for a particle that has not moved. Points that coincide within rounding are merged.
+
+### Particle loops
+
+With `loop: true`, set `length` to the time the frames fill, `clock.frames / clock.hz`. `clock.duration` can differ from it. Before and after one cycle, the answer repeats.
+
+- **Full at frame 0.** A moment includes the particles born in every earlier cycle that can still show, with their children and ribbons. Lives can be longer than the loop. A particle in flight keeps its position and velocity across the seam.
+- **Emission fitted to the loop.** `rate` becomes a whole number of births a cycle, at least one. A moving `sweep` makes a whole number of passes, at least one. `distance` becomes the nearest whole number of equal parts of the distance travelled, which can be none.
+- **Births at the seam.** `position` is read from 0 up to and including `length`. A `distance` birth at exactly `length` appears at the seam, at age 0. A burst's `at` must be below `length`.
+- **A moving emitter must close its own route.** If `position(length)` differs from `position(0)`, the place where particles leave jumps at the seam, and the `distance` gap across the seam is uneven. [`looped`](#authored-time) can close a motion. Particles already in flight stay continuous.
+
+### Limits, cost and refusals
+
+A spec can make at most 1,000,000 births. This counts every child and, in a loop, every cycle one moment can read. The count is checked before the birth times are stored. The time for each frame grows with the particles alive, their children and their ribbon points. On a stepped path, the time also grows with a particle's age, and `curl` reads its field twice in each step. With 1,000 particles up to 2 seconds old, one call to `at` took 1.3 ms, and 110 ms with `curl`. With a half-second ribbon on each, one call to `ribbons` took 15 ms, and 211 ms with `curl`. Building the spec, with 2,000 births a cycle, took 0.1 ms. These were single runs in Node on one machine at 28% processor load.
+
+Invalid input throws `TypeError` for a wrong type and `RangeError` for a value out of range. The message names the option, what it must be and what was given, such as `particles: subs[0].emitter.rate must be a number above 0, got -1`. The message for an unknown key lists the valid keys. A bad result from a function is refused when it is read: `particles: alphaOverLife must be a number from 0 to 1, got 1.2 at 0.5`. A path, size or width too large to calculate is refused too. The arrays in a spec are copied. A time that is not finite throws `TypeError`.
+
+Call `particles` inside `draw`, and keep only the spec at module scope. Do not keep the returned object in the solved state. Its functions cannot be copied to another thread, so a pooled film falls back to one thread, and [a build that reuses stages](#when-a-solve-runs-every-stage) solves in full.
+
+```js
+const { mixOklch } = require('artifex/core/colour.js');
+const { particles } = require('artifex/core/particles.js');
+const { fill } = require('artifex/core/path.js');
+const { rng } = require('artifex/core/rand.js');
+const { ease } = require('artifex/core/time.js');
+
+const FRAMES = 72;
+const HZ = 24;
+const TURN = (2 * Math.PI * HZ) / FRAMES;
+const SPEC = {
+  loop: true,
+  length: FRAMES / HZ,
+  // The route closes: one whole turn a loop.
+  position: (b) => [300 + 150 * Math.cos(TURN * b), 200 + 70 * Math.sin(TURN * b)],
+  distance: 14,
+  life: [1, 4],
+  speed: [10, 40],
+  gravity: [0, 12],
+  size: [2, 5],
+  noise: { amplitude: 10, frequency: 1.5 },
+  sizeOverLife: (u) => 1 - ease.in(u),
+  alphaOverLife: (u) => 1 - ease.in(u),
+  colourOverLife: (u) => mixOklch('#f4d35e', '#5c6bc0', u),
+  ribbon: { seconds: 0.6, width: 4, widthOverLength: (q) => 1 - q },
+  subs: [{ on: 'death', inherit: 0.5, emitter: {
+    bursts: [{ at: 0, count: 3 }], life: 0.6, speed: [10, 30], size: 1.5,
+    alphaOverLife: (u) => 1 - u, colourOverLife: '#5c6bc0',
+  } }],
+};
+
+module.exports = {
+  name: 'particle-loop',
+  size: { w: 600, h: 400 },
+  outputs: ['raster', 'vector'],
+  time: { duration: FRAMES / HZ, hz: HZ, loop: true },
+  draw(g, s, t, clock) {
+    g.fillStyle = '#101522';
+    g.fillRect(0, 0, 600, 400);
+    const source = particles(rng(s.seed), SPEC);
+    for (const { alpha, colour, outline } of source.ribbons(clock.seconds)) {
+      g.globalAlpha = alpha;
+      g.fillStyle = colour;
+      fill(g, outline);
+    }
+    for (const { x, y, size, alpha, colour } of source.at(clock.seconds)) {
+      g.globalAlpha = alpha;
+      g.fillStyle = colour;
+      g.beginPath();
+      g.arc(x, y, size, 0, 2 * Math.PI);
+      g.fill();
+    }
+    g.globalAlpha = 1;
+  },
+};
+```
+
+Run `node --test tests/particles.test.js` for these contracts.
 
 ## Colour dissolves
 
