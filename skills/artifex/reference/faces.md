@@ -234,8 +234,9 @@ it. The finished contour and marks are still the piece's own.
   three-quarter face runs out over the brow, in at the eye and out again over
   the cheek. By default a swell grows on both sides of its section, so a brow
   or cheekbone swell in depth also swells the back of the head in profile; pass
-  `side: [0, -1]` to widen only the front (`-z`) half and leave the back of the
-  skull untouched.
+  `side: [0, -1]` to keep the depth amount off the back (`+z`) so the profile
+  behind stays as it was, while the across amount still widens both sides,
+  front and back.
 - **What stands off the face goes past the outline.** `trace` follows a curve
   given by its angle around the head, its height, and how far it stands `out`
   from the skin. Near the front the bridge of the nose is `'front'`, drawn
