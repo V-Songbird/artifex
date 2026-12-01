@@ -586,6 +586,20 @@ const MUTATIONS = [
     expect: 'a one-thread film that does not repeat is laid to its frames or to the encoder only where the hashes show which',
   },
   {
+    why: 'frames that differ are called the cause though the video is the same',
+    file: 'tools/check-browser.js',
+    from: "if (sample === undefined) {\n    return at.length ?",
+    to: "if (sample === undefined) {\n    return at.length ? frames : at.length ?",
+    expect: 'a one-thread film that does not repeat is laid to its frames or to the encoder only where the hashes show which',
+  },
+  {
+    why: 'frames that differ are called the cause of an earlier video difference',
+    file: 'tools/check-browser.js',
+    from: 'return sample < at[0] ?',
+    to: 'return false ?',
+    expect: 'a one-thread film that does not repeat is laid to its frames or to the encoder only where the hashes show which',
+  },
+  {
     why: 'frames a dropped pass handed over are kept among the film\'s',
     file: 'tools/check-browser.js',
     from: 'const own = seen = { frames: [], video: [] };',

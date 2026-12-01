@@ -774,8 +774,10 @@ test('a one-thread film that does not repeat is laid to its frames or to the enc
   const A = { frames: ['0', '1', '2', '3'], video: ['p', 'q', 'r', 's'] };
   const unseen = 'whether its frames or the encoder differ cannot be told, because the check did not see every frame as bytes';
   for (const [a, b, why] of [
-    [A, { frames: ['0', 'x', '2', 'y'], video: ['p', 'x', 'y', 'z'] }, 'the frames handed to the encoder differ, 2 of 4 from frame 1'],
-    [A, { frames: ['0', '1', '2', 'y'], video: A.video }, 'the frames handed to the encoder differ, 1 of 4 from frame 3'],
+    [A, { frames: ['0', 'x', '2', 'y'], video: ['p', 'x', 'y', 'z'] }, 'the frames handed to the encoder differ, 2 of 4 from frame 1, and its encoded video from sample 1'],
+    [A, { frames: ['x', '1', '2', '3'], video: ['p', 'q', 'x', 's'] }, 'the frames handed to the encoder differ, 1 of 4 from frame 0, and its encoded video from sample 2'],
+    [A, { frames: ['0', '1', '2', 'y'], video: ['x', 'q', 'r', 'y'] }, 'its encoded video differs from sample 0, before any frame that differs, so the cause cannot be told; the frames handed to the encoder differ, 1 of 4 from frame 3'],
+    [A, { frames: ['0', '1', '2', 'y'], video: A.video }, 'its encoded video is the same, so the rest of the file differs; separately, the frames handed to the encoder differ, 1 of 4 from frame 3'],
     [A, { ...A, video: ['p', 'q', 'r', 'x'] }, 'the encoder returned different video for the same frames'],
     [A, A, 'its frames and its encoded video are the same, so the rest of the file differs'],
     [A, { frames: ['0', '1', '2'], video: ['p', 'q', 'r'] }, 'the films hold 4 and 3 frames'],
@@ -971,7 +973,7 @@ test('a browser run compares its pool pieces from one thread and from a pool, re
   // drift's bytes fail nothing, whatever they are, but a pool that did not draw its film does.
   for (const [at, result, said] of [
     [pool, 'differs', /; drift's film, reported but not required, differed between one thread, which repeated, and 8 frame workers; owned/],
-    [second, 'control did not repeat', /; drift's film, reported but not required, was not compared with 8 frame workers \(drift: its one-thread film does not repeat \(.*\), so a pool cannot be compared with it: the frames handed to the encoder differ, 1 of 2 from frame 1\); owned/],
+    [second, 'control did not repeat', /; drift's film, reported but not required, was not compared with 8 frame workers \(drift: its one-thread film does not repeat \(.*\), so a pool cannot be compared with it: the frames handed to the encoder differ, 1 of 2 from frame 1, and its encoded video from sample 1\); owned/],
   ]) {
     const hashed = (last) => ({ frames: ['0', last], video: ['p', last] });
     const odd = await run({}, hashed('q'), 'drift', at, { ...B, ...hashed('x') });

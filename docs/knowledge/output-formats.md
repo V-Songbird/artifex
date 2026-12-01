@@ -147,9 +147,10 @@ Neither a match nor a repeat is certain. One of the ten pooled 1000 x 667 films 
 
 The check hashes the frames that each one-thread export hands to the encoder, after conversion, and the video samples it returns. If the two one-thread films differ, the reason in `poolComparison` and the summary line says which of these applies:
 
-- The frames differ. The reason gives how many frames and the first one. Either the drawing or the conversion can be the cause, because the frames are compared after conversion.
+- The frames differ, and the video differs from the first differing frame or later. The reason gives how many frames differ, the first one and the first video sample that differs. The frames can explain the video, but the hashes don't rule out an encoder difference too. Either the drawing or the conversion can be the cause of the frame differences, because the frames are compared after conversion.
+- The video differs before any frame that differs, so the check can't tell the cause. The reason gives both positions. This doesn't show that the encoder is at fault: the exporter asks it for quality over latency, so it may look ahead to later frames.
 - The frames are the same and the encoder returned different video.
-- The frames and video are the same, so another part of the file differs, such as its sound.
+- The video is the same, so another part of the file differs, such as its sound. If any frames differ too, the reason lists them separately, because they don't explain the different bytes.
 - The films hold different numbers of frames.
 - The check can't tell, because it didn't get every frame as bytes. This is always the case on the encoder route, which hands over canvases.
 
@@ -182,7 +183,12 @@ H.264 keeps part of the dither at the export's bitrate. In installed Edge 154, o
 
 Two MP4 files of one recipe, exported on one thread in the same browser, can hold different bytes. In the films measured here, the drawn pixels differed. The encoder repeated each time it was given the same frames again. Where Edge draws a canvas on the GPU, it sometimes draws the same frame with a few pixels one or two levels apart. Don't use a film's bytes or hash to check its recipe. Use [`npm run replay`](#replaying-a-saved-file), which allows for such differences.
 
-These results are from 2026-12-01, in Edge 158.0.4370.45 on one machine, and don't cover other pieces, machines or versions. Before each film export, other work used 9% to 24% of the CPU. The direct drawing tests say when it was higher.
+These results are from 2026-12-01, in Edge 158.0.4370.45 on one machine, and don't cover other pieces, machines or versions. The CPU use given in this section is the machine's, measured for about a second before the work it's given for:
+
+- **Film exports:** 9% to 24% before each export behind the two export tables and `drift`'s three films in a row.
+- **`drift`'s 12 timing runs:** 13% to 35%, measured once before each run of the whole comparison.
+- **The four films saved for replay:** not recorded.
+- **Direct drawing tests:** 7% to 30% before each test reported below, unless the test gives its own.
 
 #### What differed in the exports
 
@@ -230,7 +236,7 @@ Other work used 8% to 52% of the CPU in this test. The memory canvas repeated at
 - **A canvas that moves to memory:** in 16 frames each of `settle` and `stride`, drawn 10 times, a GPU-drawn frame that differed was 1 to 6 pixels from the first GPU drawing. Every GPU drawing was at least 37,746 pixels from the same frame drawn in memory.
 - **State and timing:** the drawing still differed on a new canvas for each pass, with a new solve for each pass, and with a pause after every frame. `settle`'s also differed on a new canvas for each frame, without pauses and at scale 1. One frame drawn over and over differed too. The arrays in the solve were the same before and after drawing.
 - **Marks in `settle`:** its edges, discs, rings, trails and trace each repeated when drawn alone, in 576 drawings each. Edges with trails did not repeat (51 of 1152), and neither did trails with discs (13 of 1152). Edges with discs and edges with rings did, in 1152 each. Hiding any one group still left differences, from 1 of 576 without the edges to 23 of 576 without the trace.
-- **Marks in `stride`:** its finish is not the cause, since the drawing differs without it. Without the finish, hiding the figure cut the drawings that differed to 5 of 768, from 59 and 86 in the tests before and after, but the figure is not the only cause. Hiding its figure, shadow and plants together still left 5 of 768.
+- **Marks in `stride`:** its finish is not the cause, since the drawing differs without it. Without the finish, hiding the figure cut the drawings that differed to 5 of 768, from 59 and 86 in the tests before and after, but the figure is not the only cause. Hiding its figure, shadow and plants together still left 5 of 768. CPU use was 33% before the 59 test, 25% before the hidden figure, 9% before all three were hidden and 15% before the 86 test.
 
 No small change fixes every group of marks. Moving film canvases to memory would make them repeat, but it changes how Edge draws the art and takes about three times as long on the CPU conversion, so nothing in the drawing or the export was changed.
 
@@ -240,17 +246,20 @@ Two films of `settle` and two of `stride` were saved with `npm run film`, and ea
 
 #### The earlier one-off differences
 
-The eight runs counted in [which pooled films matched](#which-pooled-films-matched) are from before this test. It exported three of those cases again, in three launches each, in the same order of one thread, eight workers, one thread, eight workers:
+The eight runs counted in [which pooled films matched](#which-pooled-films-matched) are from before this test and have no frame hashes. They cover six cases, each a film on one conversion: the GPU-drawn canvas without a shutter in two runs on the GPU conversion and one on the CPU conversion, `drift` in two runs, and `halation`, the 2-second zoom and the 16-second zoom in one run each, all on the GPU conversion. Each case was exported again in three launches of Edge, in the same order of one thread, eight workers, one thread, eight workers. Each launch gives one pair of one-thread films:
 
-| Film | One-thread pairs whose bytes differed | What the hashes show |
+| Film and conversion | Pairs whose bytes differed | What the hashes show |
 | --- | --- | --- |
-| `drift`, GPU conversion | 0 of 3 | Between 1 and 3 drawn frames, and 1 or 2 converted frames, differed in all three pairs, but the video did not |
-| A GPU-drawn canvas without a shutter, GPU conversion | 0 of 3 | One drawn frame, and the same converted frame, differed in one pair, but the video did not |
-| The 2-second zoom, CPU conversion | 0 of 3 | One drawn frame, and the same converted frame, differed in one pair, but the video did not |
+| `drift`, GPU | 0 of 3 | Between 1 and 3 drawn frames, and 1 or 2 converted frames, differed in all three pairs, but the video did not |
+| A GPU-drawn canvas without a shutter, GPU | 0 of 3 | One drawn frame, and the same converted frame, differed in one pair, but the video did not |
+| A GPU-drawn canvas without a shutter, CPU | 0 of 3 | One drawn frame, and the same converted frame, differed in one pair, but the video did not |
+| `halation`, GPU | 0 of 3 | One drawn frame, and the same converted frame, differed in one pair, but the video did not |
+| The 2-second zoom, GPU | 0 of 3 | One drawn frame, and the same converted frame, differed in one pair, but the video did not |
+| The 16-second zoom, GPU | 1 of 3 | In the pair whose bytes differed, frame 145 was the only drawn and the only converted frame that differed, and 45 of the 47 video samples from there on differed. In another pair, one drawn frame and the same converted frame differed, but the video did not |
 
-The cause of the earlier differences in the last two films is not classified. Their drawing can vary, but the bytes didn't differ this time. The earlier differences in `halation` and the 16-second zoom were not tested again.
+In the 16-second zoom's pair, the drawing differed before conversion, and the video changed from the same frame on, so the drawing was the cause. This doesn't prove what caused its earlier difference, which has no hashes. For the other five cases, the pairs in this table show that the drawing can vary, but not what caused the earlier differences, because no bytes differed. The 2-second zoom was also exported on the CPU conversion, which is not one of the six cases. Its bytes differed in 0 of 3 pairs, and in one pair one drawn frame and the same converted frame differed.
 
-`drift` did show a difference in bytes outside that order. In each launch, it was also exported three times in a row on one thread. In 4 of the 9 pairs, its bytes differed. Frame 80 was the only converted frame that differed in each of those pairs, and 30 or 40 video samples changed from there on. The drawn frame 80 differed too, so here the drawing, not the encoder, was the cause. The same order as the table was run 12 more times to time the browser check, and `drift`'s bytes differed in 4 of those runs. Only one of the four had hashes, and one of its converted frames differed. With so few runs, these results can't rule out an event as rare as one in ten.
+`drift` did show a difference in bytes outside that order. In each launch, it was also exported three times in a row on one thread. In 4 of the 9 pairs, its bytes differed. Frame 80 was the only converted frame that differed in each of those pairs, and 30 or 40 video samples changed from there on. The drawn frame 80 differed too, so here the drawing, not the encoder, was the cause. The same order as the table was run 12 more times to time the browser check, and `drift`'s bytes differed in 4 of those runs, when other work used 13%, 17%, 26% and 32% of the CPU. Only the one at 32% had hashes, and one of its converted frames differed. With so few runs, these results can't rule out an event as rare as one in ten.
 
 ### The film's replay manifest
 

@@ -1537,7 +1537,7 @@ function poolSource() {
 // as poolVerdict reads it: the page's example, or the one in the bundle `source`.
 // From one thread it also returns `frames`, a hash of the converted bytes of each
 // frame handed to the encoder, and `video`, one of each sample the encoder
-// returned, so a film that does not repeat can be laid to one or the other. Both
+// returned, from which repeatCause says why a film does not repeat. Both
 // are null for a pool and where a frame was handed over as a canvas.
 async function exportBytes(name, workers, source) {
   // Two 32-bit lanes. Each step is one-to-one, so a single changed word always
@@ -1603,15 +1603,23 @@ async function exportBytes(name, workers, source) {
 /**
  * Why two one-thread films of one recipe, `a` and `b` as exportBytes gives them,
  * hold different bytes. The frames are compared as converted, so a difference in
- * them is the drawing's or the conversion's.
+ * them is the drawing's or the conversion's. It can explain the bytes only
+ * where the video differs too, and no sooner than the frames do. A sample that
+ * differs sooner does not prove the encoder's fault: it may look ahead.
  */
 function repeatCause(a, b) {
   if (!a.frames || !b.frames) return 'whether its frames or the encoder differ cannot be told, because the check did not see every frame as bytes';
   if (a.frames.length !== b.frames.length) return 'the films hold ' + a.frames.length + ' and ' + b.frames.length + ' frames';
-  const at = a.frames.flatMap((hash, i) => (hash === b.frames[i] ? [] : [i]));
-  if (at.length) return 'the frames handed to the encoder differ, ' + at.length + ' of ' + a.frames.length + ' from frame ' + at[0];
-  return a.video.join() === b.video.join() ? 'its frames and its encoded video are the same, so the rest of the file differs'
-    : 'the encoder returned different video for the same frames';
+  const differing = (p, q) => p.flatMap((hash, i) => (hash === q[i] ? [] : [i]));
+  const at = differing(a.frames, b.frames), [sample] = differing(a.video, b.video);
+  const frames = 'the frames handed to the encoder differ, ' + at.length + ' of ' + a.frames.length + ' from frame ' + at[0];
+  if (sample === undefined) {
+    return at.length ? 'its encoded video is the same, so the rest of the file differs; separately, ' + frames
+      : 'its frames and its encoded video are the same, so the rest of the file differs';
+  }
+  if (!at.length) return 'the encoder returned different video for the same frames';
+  return sample < at[0] ? 'its encoded video differs from sample ' + sample + ', before any frame that differs, so the cause cannot be told; ' + frames
+    : frames + ', and its encoded video from sample ' + sample;
 }
 
 /**
