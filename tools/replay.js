@@ -272,9 +272,12 @@ async function compareFilm(bytes, recipe, frames, first = 0) {
     // software-decoded frame's colours differently from the pixels it carries.
     // The browser can report the seek done, with readyState 4 and seeking false,
     // before it holds a frame to read, and the VideoFrame then throws
-    // InvalidStateError for a few more milliseconds. So the read is tried again
-    // every 20 ms, 100 times at most, and a frame still unread ends the
-    // comparison as a row of its own. Any other error is the read's own.
+    // InvalidStateError for tens of milliseconds: with no wait after the seek,
+    // the first read in a page took 0 to 4 retries at 20 ms in 10 runs, up to
+    // about 80 ms, and later reads in it none, measured in Edge 158. That is
+    // as long as the 60 ms wait above, so the wait alone is no margin. The read
+    // is tried again every 20 ms, 100 times at most, and a frame still unread
+    // ends the comparison as a row of its own. Any other error is the read's own.
     let frame = null, refused = null;
     for (let tries = 0; !frame && tries < 100; tries++) {
       if (tries) await new Promise((resolve) => setTimeout(resolve, 20));
