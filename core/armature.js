@@ -2,7 +2,10 @@
 // Any jointed thing fits, such as a limb, a crane arm, a tail or a branch:
 // segments with a length and a radius at each end, joints that bend and twist,
 // a two-segment reach with a bend direction, and a projection that returns each
-// segment's ends, foreshortening and section ellipses. Pure functions, no canvas.
+// segment's ends, foreshortening and section ellipses. And closed volumes of
+// stacked sections, turned in yaw, pitch and roll: their outline, which part of
+// a curve on or off the surface shows, and what shows of a ball in a recess.
+// Pure functions, no canvas.
 //
 // World points are [x, y, z]. With the default view, picture x is world x,
 // picture y is world y (growing down, as on a canvas), and z is depth, growing
@@ -798,4 +801,742 @@ function stance(spec) {
   };
 }
 
-module.exports = { pose, reach, project, fabrik, stance };
+// ---------------------------------------------------------------------------
+// Closed volumes: stacked superellipse sections between two rounded ends
+// ---------------------------------------------------------------------------
+
+// A sight line counts as blocked once the solid field falls below -BLOCK. The
+// field is 0 on the surface and -1 on a volume's middle line.
+const BLOCK = 1e-7;
+// Samples along the part of a sight line that crosses a volume's bounding box.
+const SIGHT = 96;
+
+const isRecord = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const shown = (v) => (Array.isArray(v) ? `[${v.join(', ')}]` : `${v}`);
+
+function finiteNumbers(name, what, v, n, form) {
+  if (!Array.isArray(v) || v.length !== n || !v.every(Number.isFinite)) {
+    throw new TypeError(`${name}: ${what} must be ${form}, ${n} finite numbers, got ${shown(v)}`);
+  }
+  return v;
+}
+
+/** The picture basis and eye that `project`'s options set, checked for `name`. */
+function lens(name, options) {
+  if (!isRecord(options)) throw new TypeError(`${name}: view must be { view, up, focal, centre, perspective }, got ${shown(options)}`);
+  const { view = [0, 0, 1], up = [0, -1, 0], focal = Infinity, centre = [0, 0, 0], perspective = 'weak' } = options;
+  finite3(name, 'view', view);
+  finite3(name, 'up', up);
+  finite3(name, 'centre', centre);
+  const V = unit(name, 'view', view);
+  const rise = comb(up, 1, V, -dot(up, V));
+  if (Math.hypot(...rise) <= EPS * Math.hypot(...up)) throw new RangeError(`${name}: up must not be zero or parallel to view`);
+  if (focal !== Infinity && !(Number.isFinite(focal) && focal > 0)) {
+    throw new RangeError(`${name}: focal must be Infinity or a finite number above 0, got ${focal}`);
+  }
+  if (perspective !== 'weak' && perspective !== 'joint') {
+    throw new RangeError(`${name}: perspective must be 'weak' or 'joint', got ${JSON.stringify(perspective)}`);
+  }
+  const right = cross(V, unit(name, 'up', rise));
+  return { V, right, down: cross(V, right), focal, centre, joint: perspective === 'joint' && focal !== Infinity };
+}
+
+/** A copy of `volume` with its defaults filled in, checked for `name`. */
+function checkVolume(name, volume) {
+  if (!isRecord(volume)) throw new TypeError(`${name}: volume must be { sections, round, swells, at, turn }, got ${shown(volume)}`);
+  const { sections: list, swells: swellList = [], at = [0, 0, 0], turn = {} } = volume;
+  if (!Array.isArray(list) || list.length < 2) {
+    throw new TypeError(`${name}: sections must be a list of at least 2 sections, got ${Array.isArray(list) ? list.length : list}`);
+  }
+  const sections = list.map((s, i) => {
+    const where = `section ${i}`;
+    if (!isRecord(s)) throw new TypeError(`${name}: ${where} must be { y, half, power, shift }, got ${shown(s)}`);
+    const { y, half, power = 2, shift = [0, 0] } = s;
+    if (!Number.isFinite(y)) throw new TypeError(`${name}: ${where} y must be a finite number, got ${shown(y)}`);
+    if (i > 0 && !(y > list[i - 1].y)) throw new RangeError(`${name}: ${where} y must be above the y of section ${i - 1}, ${list[i - 1].y}, got ${y}`);
+    finiteNumbers(name, `${where} half`, half, 2, '[across, depth]');
+    if (!half.every((v) => v > 0)) throw new RangeError(`${name}: ${where} half must hold numbers above 0, got ${shown(half)}`);
+    if (!Number.isFinite(power)) throw new TypeError(`${name}: ${where} power must be a finite number, got ${shown(power)}`);
+    if (power < 1.2 || power > 8) throw new RangeError(`${name}: ${where} power must be in [1.2, 8], got ${power}`);
+    finiteNumbers(name, `${where} shift`, shift, 2, '[x, z]');
+    return { y, half, power, shift };
+  });
+  const last = sections[sections.length - 1];
+  const { round = [Math.min(...sections[0].half), Math.min(...last.half)] } = volume;
+  finiteNumbers(name, 'round', round, 2, '[first, last]');
+  if (!round.every((v) => v > 0)) throw new RangeError(`${name}: round must hold heights above 0, got ${shown(round)}`);
+  if (!Array.isArray(swellList)) throw new TypeError(`${name}: swells must be a list, got ${shown(swellList)}`);
+  const swells = swellList.map((s, i) => {
+    const where = `swell ${i}`;
+    if (!isRecord(s)) throw new TypeError(`${name}: ${where} must be { y, spread, by }, got ${shown(s)}`);
+    const { y, spread, by } = s;
+    if (!Number.isFinite(y)) throw new TypeError(`${name}: ${where} y must be a finite number, got ${shown(y)}`);
+    if (y < sections[0].y || y > last.y) throw new RangeError(`${name}: ${where} y must be within the sections, ${sections[0].y} to ${last.y}, got ${y}`);
+    if (!Number.isFinite(spread)) throw new TypeError(`${name}: ${where} spread must be a finite number, got ${shown(spread)}`);
+    if (!(spread > 0)) throw new RangeError(`${name}: ${where} spread must be above 0, got ${spread}`);
+    finiteNumbers(name, `${where} by`, by, 2, '[across, depth]');
+    if (!by.every((v) => v >= 0) || !by.some((v) => v > 0)) {
+      throw new RangeError(`${name}: ${where} by must hold numbers not below 0, at least one above 0, got ${shown(by)}`);
+    }
+    return { y, spread, by };
+  });
+  finite3(name, 'at', at);
+  if (!isRecord(turn)) throw new TypeError(`${name}: turn must be { yaw, pitch, roll }, got ${shown(turn)}`);
+  const { yaw = 0, pitch = 0, roll = 0 } = turn;
+  for (const [key, v] of Object.entries({ yaw, pitch, roll })) {
+    if (!Number.isFinite(v)) throw new TypeError(`${name}: turn ${key} must be a finite angle in radians, got ${shown(v)}`);
+  }
+  return { sections, round, swells, at, turn: { yaw, pitch, roll } };
+}
+
+/**
+ * The surface of a checked volume in its own frame: `field(x, y, z)` (below 0
+ * inside, 0 on the surface), `normal(x, y, z)`, `point([around, y, out])`, and
+ * the heights and bounds the searches below need.
+ */
+function surface({ sections, round, swells }) {
+  const n = sections.length;
+  const ys = sections.map((s) => s.y);
+  const first = ys[0], last = ys[n - 1], low = first - round[0], high = last + round[1];
+  const rows = sections.map((s) => [s.half[0], s.half[1], s.power, s.shift[0], s.shift[1]]);
+  // Monotone cubic slopes: level at both ends and at each turn, the weighted
+  // harmonic mean of the two secants elsewhere, so no value overshoots.
+  const slopes = rows.map((row, i) => row.map((v, k) => {
+    if (i === 0 || i === n - 1) return 0;
+    const h0 = ys[i] - ys[i - 1], h1 = ys[i + 1] - ys[i];
+    const d0 = (v - rows[i - 1][k]) / h0, d1 = (rows[i + 1][k] - v) / h1;
+    if (!(d0 * d1 > 0)) return 0;
+    const w0 = 2 * h1 + h0, w1 = h1 + 2 * h0;
+    return (w0 + w1) / (w0 / d0 + w1 / d1);
+  }));
+  // Halves, power and shifts at height y, written into one scratch array.
+  const now = [0, 0, 0, 0, 0];
+  const shapeAt = (y) => {
+    let i = 0;
+    while (i < n - 2 && y > ys[i + 1]) i++;
+    const t = Math.min(1, Math.max(0, (y - ys[i]) / (ys[i + 1] - ys[i])));
+    const h = ys[i + 1] - ys[i], u = 1 - t, s = t * t * (3 - 2 * t);
+    const p = rows[i], q = rows[i + 1], mp = slopes[i], mq = slopes[i + 1];
+    const a = h * t * u * u, b = h * t * t * u;
+    for (let k = 0; k < 5; k++) now[k] = p[k] + (q[k] - p[k]) * s + a * mp[k] - b * mq[k];
+    for (let k = 0; k < swells.length; k++) {
+      const w = swells[k], r = (y - w.y) / w.spread;
+      if (Math.abs(r) >= 1) continue;
+      const fall = 1 - r * r;
+      now[0] += w.by[0] * fall * fall;
+      now[1] += w.by[1] * fall * fall;
+    }
+  };
+  const powerNorm = (a, b, p) => {
+    if (p === 2) return Math.sqrt(a * a + b * b);
+    const hi = a > b ? a : b;
+    // exp and log run several times faster than ** here, and this is the hot path.
+    return hi === 0 ? 0 : hi * Math.exp(Math.log(1 + Math.exp(p * Math.log((a > b ? b : a) / hi))) / p);
+  };
+  const capAt = (y) => (y < first ? (first - y) / round[0] : y > last ? (y - last) / round[1] : 0);
+  const field = (x, y, z) => {
+    shapeAt(y);
+    const m = powerNorm(Math.abs(x - now[3]) / now[0], Math.abs(z - now[4]) / now[1], now[2]);
+    const d = capAt(y);
+    return (d === 0 ? m : Math.sqrt(m * m + d * d)) - 1;
+  };
+  const step = (high - low) * 1e-6;
+  const normal = (x, y, z) => {
+    shapeAt(y);
+    const [a, b, p, sx, sz] = now;
+    const X = (x - sx) / a, Z = (z - sz) / b;
+    const m = powerNorm(Math.abs(X), Math.abs(Z), p);
+    const whole = Math.hypot(m, capAt(y));
+    const part = (v, half) => (m === 0 ? 0 : Math.sign(v) * (Math.abs(v) / m) ** (p - 1) * m / (whole * half));
+    const g = [part(X, a), (field(x, y + step, z) - field(x, y - step, z)) / (2 * step), part(Z, b)];
+    const len = Math.hypot(...g);
+    return g.map((v) => v / len);
+  };
+  const point = ([around, y, out = 0]) => {
+    shapeAt(y);
+    const [a, b, p, sx, sz] = now;
+    const d = capAt(y);
+    const left = 1 - d * d;
+    const s = Math.sin(around), c = -Math.cos(around);
+    const k = left > 1e-14 ? Math.sqrt(left) / powerNorm(Math.abs(s), Math.abs(c), p) : 0;
+    const q = [sx + a * k * s, y, sz + b * k * c];
+    return out === 0 ? q : comb(q, 1, normal(...q), out);
+  };
+  const reachOf = (half, shift) => Math.max(...rows.map((r) => r[half])) + swells.reduce((sum, w) => sum + w.by[half], 0)
+    + Math.max(...rows.map((r) => Math.abs(r[shift])));
+  const box = [reachOf(0, 3), reachOf(1, 4)];
+  return { field, normal, point, first, last, low, high, ys, round, swells, box };
+}
+
+/** A checked volume placed by its turn and seen through `options`, in its own frame. */
+function place(name, volume, options) {
+  const v = checkVolume(name, volume);
+  const eye = lens(name, options);
+  const { V, right, down, focal, centre, joint } = eye;
+  const { yaw, pitch, roll } = v.turn;
+  const turned = ([x, y, z]) => {
+    const y1 = y * Math.cos(pitch) + z * Math.sin(pitch), z1 = z * Math.cos(pitch) - y * Math.sin(pitch);
+    const x2 = x * Math.cos(roll) - y1 * Math.sin(roll), y2 = x * Math.sin(roll) + y1 * Math.cos(roll);
+    return [x2 * Math.cos(yaw) - z1 * Math.sin(yaw), y2, x2 * Math.sin(yaw) + z1 * Math.cos(yaw)];
+  };
+  const axes = [turned([1, 0, 0]), turned([0, 1, 0]), turned([0, 0, 1])];
+  const local = (w) => axes.map((a) => dot(w, a));
+  const from = comb(v.at, 1, centre, -1);
+  const R = local(right), D = local(down), F = local(V);
+  const x0 = dot(from, right), y0 = dot(from, down), z0 = dot(from, V);
+  const cx = dot(centre, right), cy = dot(centre, down);
+  if (focal !== Infinity && !joint && !(focal + z0 > 0)) {
+    throw new RangeError(`${name}: focal + depth of at must be above 0, got ${focal} + ${z0}; move the volume in front of the eye`);
+  }
+  const flat = focal === Infinity ? 1 : focal / (focal + z0);
+  const back = F.map((c) => -c);
+  const eyePoint = joint ? local(comb(comb(centre, 1, V, -focal), 1, v.at, -1)) : null;
+  return {
+    ...surface(v),
+    turned,
+    world: (p) => comb(turned(p), 1, v.at, 1),
+    eyePoint,
+    /** The picture point, depth and scale of a local point; `what` names it when it is not in front of the eye. */
+    picture(p, what) {
+      const depth = dot(p, F) + z0;
+      if (joint && !(focal + depth > 0)) {
+        throw new RangeError(`${name}: focal + depth of ${what} must be above 0, got ${focal} + ${depth}; move it in front of the eye`);
+      }
+      const scale = joint ? focal / (focal + depth) : flat;
+      return { at: [cx + scale * (dot(p, R) + x0), cy + scale * (dot(p, D) + y0)], depth, scale };
+    },
+    /** The unit direction from a local point to the eye, and how far the eye is. */
+    sight(p) {
+      if (!joint) return { dir: back, far: Infinity };
+      const e = comb(eyePoint, 1, p, -1), far = Math.hypot(...e);
+      return { dir: e.map((c) => c / far), far };
+    },
+  };
+}
+
+/**
+ * The lowest value of `field` on the line p + t dir, for t from 0 to `far`,
+ * inside the volume's bounding box; Infinity when the line misses the box. It
+ * samples the line, then closes in on every low sample by golden section, and
+ * on each swell too thin for the samples. It stops at the first value below
+ * `enough`.
+ */
+function lowest(solid, field, p, dir, far, enough) {
+  let t0 = 0, t1 = far;
+  const bounds = [[-solid.box[0], solid.box[0]], [solid.low, solid.high], [-solid.box[1], solid.box[1]]];
+  for (let k = 0; k < 3; k++) {
+    if (Math.abs(dir[k]) < EPS) {
+      if (p[k] < bounds[k][0] || p[k] > bounds[k][1]) return Infinity;
+      continue;
+    }
+    const a = (bounds[k][0] - p[k]) / dir[k], b = (bounds[k][1] - p[k]) / dir[k];
+    t0 = Math.max(t0, Math.min(a, b));
+    t1 = Math.min(t1, Math.max(a, b));
+  }
+  if (!(t1 >= t0)) return Infinity;
+  const along = (t) => field(p[0] + t * dir[0], p[1] + t * dir[1], p[2] + t * dir[2]);
+  let best = Infinity;
+  const golden = (a, b) => {
+    const g = (Math.sqrt(5) - 1) / 2;
+    let l = b - g * (b - a), r = a + g * (b - a), fl = along(l), fr = along(r);
+    for (let k = 0; k < 18; k++) {
+      if (fl < fr) { b = r; r = l; fr = fl; l = b - g * (b - a); fl = along(l); }
+      else { a = l; l = r; fl = fr; r = a + g * (b - a); fr = along(r); }
+    }
+    return Math.min(fl, fr);
+  };
+  const gap = (t1 - t0) / SIGHT;
+  const values = [];
+  for (let i = 0; i <= SIGHT; i++) {
+    const f = along(t0 + i * gap);
+    values.push(f);
+    if (f < best) best = f;
+    if (best < enough) return best;
+  }
+  for (let i = 0; i <= SIGHT; i++) {
+    if ((i > 0 && !(values[i] < values[i - 1])) || (i < SIGHT && !(values[i] <= values[i + 1]))) continue;
+    best = Math.min(best, golden(t0 + Math.max(0, i - 1) * gap, t0 + Math.min(SIGHT, i + 1) * gap));
+    if (best < enough) return best;
+  }
+  for (const w of solid.swells) {
+    const half = w.spread / Math.abs(dir[1]);
+    if (!(half < 4 * gap)) continue;
+    const mid = (w.y - p[1]) / dir[1];
+    const a = Math.max(t0, mid - half), b = Math.min(t1, mid + half);
+    if (a < b) best = Math.min(best, golden(a, b));
+    if (best < enough) return best;
+  }
+  return best;
+}
+
+/** Where `f`, with fa and fb on either side of 0 at a and b, changes sign (Ridders' method). */
+function signChange(f, a, fa, b, fb) {
+  const tol = 1e-10 * Math.abs(b - a);
+  let x = a;
+  for (let k = 0; k < 60; k++) {
+    const m = (a + b) / 2, fm = f(m);
+    const before = x;
+    const s = Math.sqrt(fm * fm - fa * fb);
+    x = s > 0 ? m + (m - a) * Math.sign(fa - fb) * fm / s : m;
+    if (Math.abs(x - before) <= tol) return x;
+    const fx = f(x);
+    // The four points in order along the edge; keep the pair where the sign changes.
+    const list = (x - m) * (b - a) < 0 ? [[a, fa], [x, fx], [m, fm], [b, fb]] : [[a, fa], [m, fm], [x, fx], [b, fb]];
+    const i = list.findIndex((q, j) => j < 3 && (q[1] >= 0) !== (list[j + 1][1] >= 0));
+    [[a, fa], [b, fb]] = [list[i], list[i + 1]];
+    if (Math.abs(b - a) <= tol) return (a + b) / 2;
+  }
+  return x;
+}
+
+/**
+ * The closed loops where a field changes sign on a grid that wraps around its
+ * `n` columns. `rows` holds each row's n values and `valueAt(column, row)` the
+ * field at fractional grid positions. Every crossing is a root on its grid edge,
+ * so no loop point is tied to the grid's spacing. A value of exactly 0 counts
+ * as positive, and the positive side stays on one hand of every loop. With
+ * `rim`, all beyond the last row is negative and loops run along that row.
+ */
+function levelLoops(n, rows, valueAt, rim) {
+  const list = rim ? [...rows, new Array(n).fill(-1)] : rows;
+  const next = new Map();
+  // Edge 2 * (j * n + i) runs along row j from column i, the next id down column i from row j.
+  for (let j = 0; j + 1 < list.length; j++) {
+    for (let i = 0; i < n; i++) {
+      const i1 = (i + 1) % n;
+      const v = [list[j][i], list[j][i1], list[j + 1][i1], list[j + 1][i]].map((f) => f >= 0);
+      if (v[0] === v[1] && v[1] === v[2] && v[2] === v[3]) continue;
+      const ids = [2 * (j * n + i), 2 * (j * n + i1) + 1, 2 * ((j + 1) * n + i), 2 * (j * n + i) + 1];
+      const falls = [0, 1, 2, 3].filter((k) => v[k] && !v[(k + 1) % 4]);
+      const rises = [0, 1, 2, 3].filter((k) => !v[k] && v[(k + 1) % 4]);
+      // Two crossings each way: the cell's centre says which corners join.
+      const side = falls.length === 2 ? (valueAt(i + 0.5, j + 0.5) >= 0 ? 1 : 3) : 0;
+      for (const k of falls) next.set(ids[k], ids[side ? (k + side) % 4 : rises[0]]);
+    }
+  }
+  const cross01 = (id) => {
+    const i = (id >> 1) % n, j = Math.floor((id >> 1) / n);
+    if (id % 2 === 0) return [signChange((t) => valueAt(t, j), i, rows[j][i], i + 1, rows[j][(i + 1) % n]), j];
+    if (j === rows.length - 1) return [i, j];
+    return [i, signChange((t) => valueAt(i, t), j, rows[j][i], j + 1, rows[j + 1][i])];
+  };
+  const loops = [];
+  while (next.size) {
+    const loop = [];
+    let id = next.keys().next().value;
+    while (next.has(id)) {
+      loop.push(cross01(id));
+      const to = next.get(id);
+      next.delete(id);
+      id = to;
+    }
+    loops.push(loop);
+  }
+  return loops;
+}
+
+const signedArea = (ring) => ring.reduce((sum, [x, y], i) => {
+  const [u, v] = ring[(i + 1) % ring.length];
+  return sum + x * v - u * y;
+}, 0) / 2;
+
+/** `ring` without points within `near` of the last one kept, so no edge has zero length. */
+function withoutRepeats(ring, near = 0) {
+  const out = [];
+  const apart = ([x, y], [u, v]) => Math.hypot(x - u, y - v) > near;
+  for (const p of ring) if (!out.length || apart(p, out[out.length - 1])) out.push(p);
+  while (out.length > 1 && !apart(out[0], out[out.length - 1])) out.pop();
+  return out;
+}
+
+/**
+ * The outer boundary of closed picture loops that may cross: from the point
+ * with the lowest x, and the lowest y among those, it takes the outermost
+ * branch wherever loops meet.
+ */
+function outerRing(loops) {
+  const points = [], segments = [];
+  for (const loop of loops) {
+    const base = points.length;
+    loop.forEach((p, i) => { points.push(p); segments.push([base + i, base + (i + 1) % loop.length]); });
+  }
+  // Crossings that fall on a point join that point, so nodes are kept as sets.
+  const joined = points.map((_, i) => i);
+  const node = (i) => { while (joined[i] !== i) i = joined[i]; return i; };
+  const cuts = segments.map(() => []);
+  const spans = segments.map(([a, b], k) => ({ k, a, b, lo: Math.min(points[a][0], points[b][0]), hi: Math.max(points[a][0], points[b][0]) }));
+  spans.sort((s, t) => s.lo - t.lo || s.k - t.k);
+  let crossings = 0;
+  const NEAR = 1e-9;
+  for (let m = 0; m < spans.length; m++) {
+    const s = spans[m], p = points[s.a], rx = points[s.b][0] - p[0], ry = points[s.b][1] - p[1];
+    for (let o = m + 1; o < spans.length && spans[o].lo <= s.hi; o++) {
+      const t = spans[o];
+      if (s.a === t.a || s.a === t.b || s.b === t.a || s.b === t.b) continue;
+      const q = points[t.a], e = points[t.b];
+      if (Math.max(q[1], e[1]) < Math.min(p[1], p[1] + ry) || Math.min(q[1], e[1]) > Math.max(p[1], p[1] + ry)) continue;
+      const ux = e[0] - q[0], uy = e[1] - q[1], den = rx * uy - ry * ux;
+      if (Math.abs(den) <= EPS * Math.hypot(rx, ry) * Math.hypot(ux, uy)) continue;
+      const along = ((q[0] - p[0]) * uy - (q[1] - p[1]) * ux) / den;
+      const other = ((q[0] - p[0]) * ry - (q[1] - p[1]) * rx) / den;
+      if (along < -NEAR || along > 1 + NEAR || other < -NEAR || other > 1 + NEAR) continue;
+      crossings++;
+      const onS = along < NEAR ? s.a : along > 1 - NEAR ? s.b : -1;
+      const onT = other < NEAR ? t.a : other > 1 - NEAR ? t.b : -1;
+      if (onS >= 0 && onT >= 0) {
+        joined[node(onS)] = node(onT);
+        continue;
+      }
+      let at = Math.max(onS, onT);
+      if (at < 0) {
+        at = points.length;
+        points.push([p[0] + along * rx, p[1] + along * ry]);
+        joined.push(at);
+      }
+      if (onS < 0) cuts[s.k].push([along, at]);
+      if (onT < 0) cuts[t.k].push([other, at]);
+    }
+  }
+  if (loops.length === 1 && crossings === 0) return loops[0];
+  const links = new Map();
+  const link = (a, b) => { if (!links.has(a)) links.set(a, new Set()); links.get(a).add(b); };
+  segments.forEach(([a, b], k) => {
+    const chain = [a, ...cuts[k].sort((s, t) => s[0] - t[0]).map((c) => c[1]), b].map(node);
+    for (let i = 0; i + 1 < chain.length; i++) if (chain[i] !== chain[i + 1]) { link(chain[i], chain[i + 1]); link(chain[i + 1], chain[i]); }
+  });
+  // Each node's branches in order of direction, so every step has one next branch.
+  const branches = new Map();
+  for (const [a, set] of links) {
+    const turn = (b) => Math.atan2(points[b][1] - points[a][1], points[b][0] - points[a][0]);
+    branches.set(a, [...set].sort((b, c) => turn(b) - turn(c) || b - c));
+  }
+  let start = -1;
+  for (const a of branches.keys()) {
+    if (start < 0 || points[a][0] < points[start][0] || (points[a][0] === points[start][0] && points[a][1] < points[start][1])) start = a;
+  }
+  const ring = [];
+  const lead = branches.get(start)[0];
+  let a = start, b = lead;
+  do {
+    ring.push(points[a]);
+    const list = branches.get(b);
+    const c = list[(list.indexOf(a) + 1) % list.length];
+    [a, b] = [b, c];
+  } while (a !== start || b !== lead);
+  return ring;
+}
+
+/**
+ * The outline of a closed volume: one closed ring of [x, y], its first point not
+ * repeated, with a positive shoelace sum. It is the outer boundary of the whole
+ * projected solid, not its convex hull, and leaves out any hole.
+ *
+ * `volume` is `{ sections, round, swells, at, turn }`. `sections` stacks at
+ * least two `{ y, half: [across, depth], power, shift: [x, z] }`, y increasing:
+ * the superellipse |x / across|^power + |z / depth|^power = 1 (power in [1.2, 8],
+ * default 2) about its shift (default [0, 0]). Halves, powers and shifts follow
+ * one monotone cubic from section to section. `round` is the height of each
+ * rounded end, the smaller half of its end section by default. A swell
+ * `{ y, spread, by: [across, depth] }` adds by * (1 - t^2)^2 to the halves,
+ * t = (its distance from y) / spread, and nothing from `spread` on.
+ *
+ * At rest the stack runs down +y and its front faces -z. `turn` (radians)
+ * turns it about its own origin by `pitch` (positive turns the front up), then
+ * `roll` (positive is clockwise on a canvas), then `yaw` (positive turns the
+ * front toward +x), and `at` places that origin. `view` takes the options of
+ * `project`, with one difference: the weak scale comes from the depth of `at`,
+ * so it stays the same as the volume turns.
+ */
+function volumeOutline(volume, view = {}) {
+  const solid = place('volumeOutline', volume, view);
+  const { first, last, low, high, round, swells } = solid;
+  const n = 96;
+  // Rows at every section and swell, with even steps between them and even
+  // angles in the rounded ends.
+  const marks = [low, ...solid.ys, high, ...swells.flatMap((w) => [w.y - w.spread, w.y, w.y + w.spread])]
+    .filter((y) => y >= low && y <= high);
+  for (let k = 1; k < 24; k++) {
+    const s = Math.sin((k * Math.PI) / 48);
+    marks.push(first - round[0] * s, last + round[1] * s);
+  }
+  marks.sort((a, b) => a - b);
+  const heights = [low];
+  for (const y of marks) {
+    const from = heights[heights.length - 1];
+    if (y - from <= 1e-9 * (high - low) && y !== high) continue;
+    const steps = from >= first && y <= last ? 16 : 1;
+    for (let k = 1; k <= steps; k++) heights.push(k === steps ? y : from + ((y - from) * k) / steps);
+  }
+  const heightAt = (row) => {
+    const j = Math.min(Math.floor(row), heights.length - 2);
+    return heights[j] + (heights[j + 1] - heights[j]) * (row - j);
+  };
+  const spot = (column, row) => solid.point([(column * 2 * Math.PI) / n, heightAt(row)]);
+  // The small lead keeps a wall seen exactly edge-on on one side of zero.
+  const facing = (column, row) => {
+    const p = spot(column, row);
+    return dot(solid.normal(...p), solid.sight(p).dir) + BLOCK;
+  };
+  const rows = heights.map((_, j) => {
+    const row = [];
+    const pole = j === 0 || j === heights.length - 1;
+    for (let i = 0; i < n; i++) {
+      solid.picture(spot(i, j), 'the surface');
+      row.push(pole && i > 0 ? row[0] : facing(i, j));
+    }
+    return row;
+  });
+  // Steps far shorter than the grid's own error only tangle the outline.
+  const fine = 1e-5 * solid.picture([0, (low + high) / 2, 0], 'the surface').scale * (high - low + solid.box[0] + solid.box[1]);
+  const loops = levelLoops(n, rows, facing, false)
+    .map((loop) => withoutRepeats(loop.map(([column, row]) => solid.picture(spot(column, row), 'the surface').at), fine))
+    .filter((loop) => loop.length > 2);
+  const ring = withoutRepeats(outerRing(loops)).map((p) => p.slice());
+  return signedArea(ring) < 0 ? ring.reverse() : ring;
+}
+
+/**
+ * Where a curve on a volume, or standing out from it, can be seen. `curve` is a
+ * list of addresses [around, y, out]: `around` is the angle in the section's
+ * normalised coordinates, 0 at the front and PI / 2 toward +x, `y` a height from
+ * one end of the volume to the other, and `out` (default 0) a distance along the
+ * outward normal. `volume` and `view` are those of `volumeOutline`.
+ *
+ * Returns `{ points, runs }`. `points` holds `{ at, depth, scale, state }` for
+ * each address. `runs` holds `{ state, points }` along the curve, straight in
+ * (around, y, out) between addresses, and neighbouring runs meet at the same
+ * crossing point. A point is 'hidden' when the volume is between it and the eye,
+ * 'front' when the volume is behind it, and 'outside' when its sight line misses
+ * the volume, past the outline. A point on the surface is never 'outside'. The
+ * curve is a thin line and hides nothing. Eight even steps between neighbouring
+ * addresses look for a change of state.
+ */
+function trace(volume, curve, view = {}) {
+  const solid = place('trace', volume, view);
+  if (!Array.isArray(curve) || curve.length === 0) {
+    throw new TypeError(`trace: curve must be a non-empty list of [around, y, out], got ${Array.isArray(curve) ? '[]' : curve}`);
+  }
+  const addresses = curve.map((q, i) => {
+    const what = `curve point ${i}`;
+    if (!Array.isArray(q) || (q.length !== 2 && q.length !== 3) || !q.every(Number.isFinite)) {
+      throw new TypeError(`trace: ${what} must be a finite [around, y] or [around, y, out], got ${shown(q)}`);
+    }
+    const [around, y, out = 0] = q;
+    if (y < solid.low || y > solid.high) throw new RangeError(`trace: ${what} y must be from ${solid.low} to ${solid.high}, the ends of the volume, got ${y}`);
+    if (out < 0) throw new RangeError(`trace: ${what} out must not be below 0, got ${out}`);
+    return [around, y, out];
+  });
+  const blocked = (p, dir, far) => lowest(solid, solid.field, p, dir, far, -BLOCK) < -BLOCK;
+  const look = (q, what) => {
+    const p = solid.point(q);
+    const seen = solid.picture(p, what);
+    const { dir, far } = solid.sight(p);
+    const out = q[2];
+    const turnedAway = out === 0 && dot(solid.normal(...p), dir) <= 0;
+    if (turnedAway || blocked(p, dir, far)) return { ...seen, state: 'hidden' };
+    const behind = out === 0 || blocked(p, dir.map((c) => -c), Infinity);
+    return { ...seen, state: behind ? 'front' : 'outside' };
+  };
+  const points = addresses.map((q, i) => look(q, `curve point ${i}`));
+  const runs = [{ state: points[0].state, points: [points[0].at.slice()] }];
+  const add = (at) => runs[runs.length - 1].points.push(at.slice());
+  for (let i = 0; i + 1 < addresses.length; i++) {
+    const what = `the curve between points ${i} and ${i + 1}`;
+    const between = (t) => look(comb(addresses[i], 1 - t, addresses[i + 1], t), what);
+    let t = 0, here = points[i];
+    for (let k = 1; k <= 8; k++) {
+      const end = k / 8, there = k === 8 ? points[i + 1] : between(end);
+      // Each pass ends the state it starts in; another state before `there` takes one more pass.
+      for (let pass = 0; pass < 8 && here.state !== there.state; pass++) {
+        let lo = t, hi = end, after = there;
+        for (let s = 0; s < 36; s++) {
+          const mid = (lo + hi) / 2, m = between(mid);
+          if (m.state === here.state) lo = mid;
+          else { hi = mid; after = m; }
+        }
+        add(after.at);
+        runs.push({ state: after.state, points: [after.at.slice()] });
+        [t, here] = [hi, after];
+      }
+      add(there.at);
+      [t, here] = [end, there];
+    }
+  }
+  return { points, runs };
+}
+
+/** The opening's rim as a counter-clockwise ring about its area centroid, checked. */
+function checkRim(rim) {
+  if (!Array.isArray(rim) || rim.length < 3) {
+    throw new TypeError(`recess: rim must be a list of at least 3 [azimuth, elevation] points, got ${Array.isArray(rim) ? rim.length : rim}`);
+  }
+  rim.forEach((p, i) => {
+    finiteNumbers('recess', `rim point ${i}`, p, 2, '[azimuth, elevation]');
+    if (!p.every((a) => Math.abs(a) <= 1.5)) throw new RangeError(`recess: rim point ${i} must hold angles in [-1.5, 1.5] radians, got ${shown(p)}`);
+    const same = rim.findIndex((q) => q[0] === p[0] && q[1] === p[1]);
+    if (same < i) throw new RangeError(`recess: rim point ${i} must not repeat rim point ${same}, got ${shown(p)}`);
+  });
+  const area = signedArea(rim);
+  const extent = Math.max(...rim.map((p) => Math.hypot(p[0] - rim[0][0], p[1] - rim[0][1])));
+  if (Math.abs(area) <= 1e-9 * extent * extent) throw new RangeError('recess: rim must enclose an area, got points on one line or a ring whose areas cancel');
+  const ring = area > 0 ? rim : rim.slice().reverse();
+  const origin = ring[0];
+  let mx = 0, my = 0;
+  ring.forEach((p, i) => {
+    const q = ring[(i + 1) % ring.length];
+    const ax = p[0] - origin[0], ay = p[1] - origin[1], bx = q[0] - origin[0], by = q[1] - origin[1];
+    const w = ax * by - bx * ay;
+    mx += (ax + bx) * w;
+    my += (ay + by) * w;
+  });
+  const middle = [origin[0] + mx / (6 * Math.abs(area)), origin[1] + my / (6 * Math.abs(area))];
+  const spokes = ring.map((p) => [p[0] - middle[0], p[1] - middle[1]]);
+  let around = 0;
+  const starry = spokes.every((p, i) => {
+    const q = spokes[(i + 1) % spokes.length];
+    const area2 = p[0] * q[1] - p[1] * q[0];
+    around += Math.atan2(area2, p[0] * q[0] + p[1] * q[1]);
+    return area2 > 1e-12 * extent * extent;
+  });
+  if (!starry || Math.abs(around - 2 * Math.PI) > 1e-6) {
+    throw new RangeError('recess: rim must turn once around its area centroid and every point of it must be reached by a straight line from there, with no crossing');
+  }
+  return { middle, spokes };
+}
+
+/**
+ * What shows of a ball set in a recess of a volume, through an opening. `spec`
+ * is `{ centre, radius, lip, facing, rim }`, with `centre` and `facing` in the
+ * volume's frame before its turn. The rim lies on a shell around the ball of
+ * radius `radius + lip`: `lip` (default 0) is the gap between the ball and the
+ * opening. `facing` (default [0, 0, -1], the front) is the opening's forward
+ * axis, side = [0, -1, 0] x forward and normal = forward x side. `rim` lists at
+ * least three [azimuth, elevation] points in [-1.5, 1.5] radians, positive
+ * azimuth toward side and positive elevation toward normal, joined by straight
+ * lines in those angles. `volume` and `view` are those of `volumeOutline`.
+ *
+ * Every direction from `centre` through the opening is cut out of the volume as
+ * a cone, so a sunk ball is clear from the front; the cone's walls and the rest
+ * of the volume still hide it at an angle. A point of the opening shows when
+ * its sight line meets the ball and nothing solid is between it and the eye.
+ *
+ * Returns `{ rings, rim, frame }`. `rings` holds each visible area with a
+ * positive shoelace sum, any hole in one with a negative sum, none repeating its
+ * first point. `rim` holds the visible stretches of the rim itself, not the
+ * ball's edge; a rim seen whole is one stretch that ends on its first point.
+ * `frame` is `{ centre, forward, side, normal }` in world coordinates.
+ */
+function recess(volume, spec, view = {}) {
+  const solid = place('recess', volume, view);
+  if (!isRecord(spec)) throw new TypeError(`recess: spec must be { centre, radius, lip, facing, rim }, got ${shown(spec)}`);
+  const { centre, radius, lip = 0, facing = [0, 0, -1] } = spec;
+  finite3('recess', 'centre', centre);
+  if (!Number.isFinite(radius)) throw new TypeError(`recess: radius must be a finite number, got ${shown(radius)}`);
+  if (!(radius > 0)) throw new RangeError(`recess: radius must be above 0, got ${radius}`);
+  if (!Number.isFinite(lip)) throw new TypeError(`recess: lip must be a finite number, got ${shown(lip)}`);
+  if (lip < 0) throw new RangeError(`recess: lip must not be below 0, got ${lip}`);
+  finite3('recess', 'facing', facing);
+  const forward = unit('recess', 'facing', facing);
+  const across = cross([0, -1, 0], forward);
+  if (Math.hypot(...across) <= EPS) throw new RangeError('recess: facing must not be along the y axis of the volume');
+  const side = unit('recess', 'facing', across);
+  const normal = cross(forward, side);
+  const { middle, spokes } = checkRim(spec.rim);
+  const shell = radius + lip;
+
+  // How far out a direction lies in the opening: 0 at its centroid, 1 on the rim.
+  const openness = (x, y, z) => {
+    const px = x - centre[0], py = y - centre[1], pz = z - centre[2];
+    const f = px * forward[0] + py * forward[1] + pz * forward[2];
+    const s = px * side[0] + py * side[1] + pz * side[2];
+    const u = px * normal[0] + py * normal[1] + pz * normal[2];
+    const a = Math.atan2(s, f) - middle[0], e = Math.atan2(u, Math.sqrt(f * f + s * s)) - middle[1];
+    for (let i = 0; i < spokes.length; i++) {
+      const p = spokes[i], q = spokes[i + 1 === spokes.length ? 0 : i + 1];
+      const onQ = p[0] * e - p[1] * a, onP = a * q[1] - e * q[0];
+      if (onP >= 0 && onQ >= 0) return (onP + onQ) / (p[0] * q[1] - p[1] * q[0]);
+    }
+    return 0;
+  };
+  // The volume with the opening's cone cut out. The cone's part is capped at a
+  // small positive value, so a point well outside the volume needs no cone test.
+  const CAP = 0.05;
+  const walls = (x, y, z) => {
+    const f = solid.field(x, y, z);
+    return f >= CAP ? f : Math.max(f, Math.min(CAP, 1 - openness(x, y, z)));
+  };
+
+  // A shell direction's sight line meets the ball when its cosine to the eye is at least `edge`.
+  const { eyePoint } = solid;
+  const sunk = Math.sqrt(shell * shell - radius * radius);
+  const { dir: toEye, far: away } = solid.sight(centre);
+  let edge = sunk / shell;
+  if (eyePoint) {
+    if (!(away > shell)) throw new RangeError(`recess: the eye must be outside the rim's shell, farther than ${shell} from the ball's centre, got ${away}`);
+    const beta = Math.asin(radius / away);
+    edge = (away - (away * Math.cos(beta) - sunk) * Math.cos(beta)) / shell;
+  }
+
+  // Columns at every rim point, and evenly along each rim edge, at least 64 in all.
+  const edges = spokes.map((p, i) => {
+    const q = spokes[(i + 1) % spokes.length];
+    return { p, q, length: Math.hypot(q[0] - p[0], q[1] - p[1]) };
+  });
+  const whole = edges.reduce((sum, g) => sum + g.length, 0);
+  const columns = edges.flatMap(({ p, q, length }) => {
+    const parts = Math.ceil((64 * length) / whole);
+    return Array.from({ length: parts }, (_, k) => [p[0] + ((q[0] - p[0]) * k) / parts, p[1] + ((q[1] - p[1]) * k) / parts]);
+  });
+  const n = columns.length, ROWS = 16;
+  const direction = (column, row) => {
+    const i = Math.min(Math.floor(column), n - 1), t = column - i;
+    const p = columns[i], q = columns[(i + 1) % n];
+    const a = middle[0] + ((p[0] + (q[0] - p[0]) * t) * row) / ROWS;
+    const e = middle[1] + ((p[1] + (q[1] - p[1]) * t) * row) / ROWS;
+    return comb(comb(forward, Math.cos(e) * Math.cos(a), side, Math.cos(e) * Math.sin(a)), 1, normal, Math.sin(e));
+  };
+  const spot = (column, row) => comb(centre, 1, direction(column, row), shell);
+  // Not below 0 where the opening shows: the lower of its margin over the ball's edge and over the solid.
+  const clear = (column, row) => {
+    const d = direction(column, row);
+    const margin = (dot(d, toEye) - edge) / (1 - edge);
+    if (margin < 0) return margin;
+    const p = comb(centre, 1, d, shell);
+    const { dir, far } = solid.sight(p);
+    return Math.min(margin, lowest(solid, walls, p, dir, far, -10 * BLOCK) + 10 * BLOCK);
+  };
+  const rows = Array.from({ length: ROWS + 1 }, (_, j) => {
+    const row = [];
+    for (let i = 0; i < n; i++) {
+      solid.picture(spot(i, j), 'the opening');
+      row.push(j === 0 && i > 0 ? row[0] : clear(i, j));
+    }
+    return row;
+  });
+  const pictureAt = (column, row) => solid.picture(spot(column, row), 'the opening').at;
+  const rings = levelLoops(n, rows, clear, true)
+    .map((loop) => withoutRepeats(loop.map(([column, row]) => pictureAt(column, row))))
+    .filter((ring) => ring.length > 2);
+
+  const rim = [];
+  const outer = rows[ROWS], shows = outer.map((f) => f >= 0);
+  if (shows.every(Boolean)) {
+    rim.push([...outer.keys(), 0].map((i) => pictureAt(i, ROWS)));
+  } else {
+    const ends = (i) => pictureAt(signChange((t) => clear(t, ROWS), i, outer[i], i + 1, outer[(i + 1) % n]), ROWS);
+    for (let i = 0; i < n; i++) {
+      if (shows[i] || !shows[(i + 1) % n]) continue;
+      const stretch = [ends(i)];
+      let k = (i + 1) % n;
+      for (; shows[k]; k = (k + 1) % n) {
+        stretch.push(pictureAt(k, ROWS));
+        if (!shows[(k + 1) % n]) stretch.push(ends(k));
+      }
+      rim.push(stretch);
+    }
+  }
+  const { turned, world } = solid;
+  return { rings, rim, frame: { centre: world(centre), forward: turned(forward), side: turned(side), normal: turned(normal) } };
+}
+
+module.exports = { pose, reach, project, fabrik, stance, volumeOutline, trace, recess };

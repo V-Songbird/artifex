@@ -3647,6 +3647,94 @@ if (!(neck[2] < hip[2] - 0.5)) throw new Error('the trunk did not come forward')
 if (!arm.reached || !leg.reached) throw new Error('a limb cannot reach its target');
 ```
 
+#### A trunk that turns
+
+A trunk drawn from its front view and squeezed sideways stays flat: its
+outline keeps the front's curves and its centre line stays straight. Given a
+width and a depth at each height, it turns as a solid. `volumeOutline` and
+`trace` from `artifex/core/armature.js`
+([closed volumes](../../../docs/apis/piece-api.md#closed-volumes-and-recesses))
+give its outline and the part of each line on it that shows. This is
+knowledge to choose from: the sections follow the figure's own build, a
+stylised trunk can be one squared block, and the outline can be a guide under
+a painted contour.
+
+- **Width and depth trade places.** A trunk is wider than it is deep, so from
+  the front to profile its outline goes from the halves across to the halves
+  in depth. A shift in `z` shapes the profile without touching the front view:
+  a chest shifted forward, a waist and then a pelvis shifted back make its S.
+  A power above 2 gives the flatter front and back a ribcage has, and its
+  sides turn away faster.
+- **Lines on the surface show the turn.** The centre line is at angle 0, the
+  side lines at `Math.PI / 2` and `-Math.PI / 2`, and the spine at `Math.PI`.
+  As the trunk turns, the centre line moves towards the far outline and bows
+  with the forms under it, the near side line moves in from the near outline,
+  and the far one is hidden. A little past profile the centre line goes and
+  the spine comes in. A neckline, a belt or the edge under the chest is a
+  curve at one height, cut the same way. Seam strokes and the first shade
+  placed from these lines turn with them.
+- **Pitch opens the ends.** A trunk that tips its front down shows its top,
+  with the shoulders and the base of the neck as an ellipse, and level bands
+  sag in the middle. One that tips its front up shows its underside, and the
+  bands arch up.
+- **One volume when the whole trunk turns, two when it twists.** A volume is
+  rigid: its turn applies to all of it. For a twist, give the chest and the
+  pelvis each a volume, with a turn and an `at` of their own, and paint the
+  waist between them as one mass from outline to outline, with the centre line
+  running through it in an S. The chest's outline is narrower or wider than
+  the pelvis's by its own turn, which is the twist that still reads in a
+  silhouette.
+- **A bend uses the pivots of the pose table**
+  ([a trunk that bends](#a-trunk-that-bends-and-a-pose-table)). Move each
+  volume's origin with `trunkPoint`, and turn it by the same row. The order is
+  the same, pitch, roll and then yaw, but two signs are opposite. A volume's
+  `pitch` is minus `lean`, its `roll` is `roll` and its `yaw` is minus
+  `twist`, each in radians where the row is in degrees. The pelvis's are
+  minus `tilt` and `hipRoll`. The shares down the spine and a tilted pelvis
+  are turns one after another. On a single axis their angles add up exactly;
+  mixed, one set of three angles is only close to them, and less close the
+  larger they are. The chest's side lines against a few points placed with
+  `trunkPoint` show how close.
+- **Trunk, head and limbs share one camera.** In a weak perspective each
+  volume takes its scale from its own `at`, and `project` from the mean depth
+  of its segments, so the parts can come out at different sizes. The
+  orthographic view, or `perspective: 'joint'` with one `focal` and one
+  `centre` for every call, keeps them together.
+
+```js
+const { volumeOutline, trace } = require('artifex/core/armature.js');
+// In heads, with the origins down the middle of the trunk. The sizes are
+// invented for this example; the figure's own masses set them.
+const RAD = Math.PI / 180;
+const CHEST = { sections: [{ y: -0.45, half: [0.6, 0.3], power: 2.4 }, { y: 0.1, half: [0.67, 0.4], power: 2.4, shift: [0, -0.03] }, { y: 0.5, half: [0.54, 0.33] }], round: [0.2, 0.2] };
+const PELVIS = { sections: [{ y: -0.3, half: [0.5, 0.3] }, { y: 0.25, half: [0.6, 0.36], power: 2.4, shift: [0, 0.03] }], round: [0.2, 0.4] };
+// The chest of a pose-table row against its pelvis, its angles in degrees.
+const row = { lean: 12, roll: 5, twist: -35 };
+const chest = { ...CHEST, at: [0, 1.9, 0], turn: { pitch: -row.lean * RAD, roll: row.roll * RAD, yaw: -row.twist * RAD } };
+const pelvis = { ...PELVIS, at: [0, 3.4, 0.05], turn: { yaw: -0.2 } };
+const line = (volume, around, from, to) => trace(volume, [0, 0.25, 0.5, 0.75, 1].map((t) => [around, from + (to - from) * t]));
+const centre = line(chest, 0, -0.5, 0.5);
+const nearSide = line(chest, -Math.PI / 2, -0.5, 0.5), farSide = line(chest, Math.PI / 2, -0.5, 0.5);
+const width = (ring) => Math.max(...ring.map(([x]) => x)) - Math.min(...ring.map(([x]) => x));
+if (!(centre.points[2].at[0] > 0.15)) throw new Error('the centre line did not move toward the far side');
+if (nearSide.points[2].state !== 'front' || farSide.points[2].state !== 'hidden') throw new Error('the side lines show the wrong side');
+if (!(width(volumeOutline(chest)) < width(volumeOutline({ ...CHEST })))) throw new Error('the turned chest is not narrower');
+
+// In draw, in heads: the pelvis, the chest, the painted waist over both, then the lines that show.
+for (const ring of [volumeOutline(pelvis), volumeOutline(chest)]) {
+  g.beginPath();
+  ring.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+  g.fill();
+}
+for (const { runs } of [centre, nearSide, farSide, line(pelvis, 0, -0.3, 0.5)]) {
+  for (const run of runs.filter((r) => r.state !== 'hidden')) {
+    g.beginPath();
+    run.points.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+    g.stroke();
+  }
+}
+```
+
 #### Starting masses, front and side
 
 A mannequin of one tube per part paints a jointed doll. A body reads when its
@@ -3826,8 +3914,9 @@ says.
   The corners carry the feeling.
 
 Brows, lids and mouth change together for one feeling, and the two sides of
-the face differ a little. On a face turned three-quarters, the far eye is
-narrower and the features follow the curved centre line of the face. How much
+the face differ a little. On a face turned three-quarters the features follow
+its curved centre line, and the far side goes behind the cheek and the nose:
+[turn the head in depth](faces.md#turn-the-head-in-depth). How much
 face an object gets, and where on it, is in
 [a face on an object](faces.md#a-face-on-an-object).
 
@@ -3891,7 +3980,9 @@ face.
   | Head, one head | From the head's pivot: down from the crown, out to each side, forward of the neck. | A skull ball of radius 0.41, 0.43 down and 0.07 behind. A face wedge in front of it, from 0.5 down and 0.17 forward, radius 0.24, to 0.76 down and 0.2 forward, radius 0.17. A brow bar at 0.39 down and 0.31 forward, 0.14 either side, radius 0.11. A nose from 0.46 down and 0.4 forward, radius 0.045, to its tip at 0.66 down and 0.53 forward, radius 0.07. A mouth mass of radius 0.1 at 0.76 down and 0.33 forward, and a chin of radius 0.1 at 0.9 down and 0.31 forward. A jaw rod on each side from its angle, 0.21 out at 0.76 down under the ear, to the chin. An ear 0.4 out, from 0.5 to 0.58 down. |
 
   In profile the head's contour then turns six times: at the brow, the nose
-  bridge, the nose tip, the lips, the chin and the jaw's angle. From the front
+  bridge, the nose tip, the lips, the chin and the jaw's angle. A head whose
+  outline and features must agree from the front to profile can be one
+  volume instead ([turn the head in depth](faces.md#turn-the-head-in-depth)). From the front
   the foot shows an ankle narrower than the ball of the foot, and the hand a
   thumb that leaves the palm. The finger mass splits by strokes, not by
   solids: three short dark strokes along it, between the fingers, on the

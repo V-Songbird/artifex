@@ -1,13 +1,15 @@
 'use strict';
 
 // Contracts of the depth armature: foreshortening, section ellipses, the rim
-// half nearer the viewer, twist against bend, weak and per-joint perspective
-// and the reach.
+// half nearer the viewer, twist against bend, weak and per-joint perspective,
+// the reach, constrained chains and stance; and closed volumes: their outline,
+// what shows of a curve and of a ball in a recess, each against the tests' own
+// closed form and dense sight lines.
 
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { pose, reach, project, fabrik, stance } = require('../core/armature.js');
+const { pose, reach, project, fabrik, stance, volumeOutline, trace, recess } = require('../core/armature.js');
 const { gait, gaitAt } = require('../core/time.js');
 
 const near = (a, b, eps = 1e-9) => Math.abs(a - b) < eps;
@@ -722,4 +724,865 @@ test('fabrik refuses constraints it cannot use', () => {
   bad(two, [{ cone: [0.1, 0.2, 0.3] }], /fabrik: constraints 0 cone must be a half-angle in \(0, PI\] or \[up, down, left, right\]/);
   bad(three, [{ cone: [0.1, 0.2, 0.3, 0.4], up: [1, 0, 0] }], /fabrik: constraints 0 up must not lie along the rest direction/);
   bad(three, [{ cone: 0.5, up: [0, 0, 0] }], /fabrik: constraints 0 up must have a length above 0/);
+});
+
+// ---------------------------------------------------------------------------
+// Closed volumes
+// ---------------------------------------------------------------------------
+// The oracle below shares no code with core/armature.js: its own rotation
+// matrices, its own closed form (two sections, so the profile is a smoothstep),
+// points found by bisection, normals by differences, and dense sight lines.
+
+const DEG = Math.PI / 180;
+const times = (A, B) => A.map((row) => [0, 1, 2].map((j) => row[0] * B[0][j] + row[1] * B[1][j] + row[2] * B[2][j]));
+const apply = (A, v) => A.map((row) => dot(row, v));
+const flip = (A) => [0, 1, 2].map((j) => A.map((row) => row[j]));
+const plus = (p, q, k = 1) => p.map((v, i) => v + k * q[i]);
+
+/** The matrix of a turn: pitch first, then roll, then yaw. */
+function turnMatrix({ yaw = 0, pitch = 0, roll = 0 } = {}) {
+  const cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(roll), sr = Math.sin(roll), cy = Math.cos(yaw), sy = Math.sin(yaw);
+  return times([[cy, 0, -sy], [0, 1, 0], [sy, 0, cy]], times([[cr, -sr, 0], [sr, cr, 0], [0, 0, 1]], [[1, 0, 0], [0, cp, sp], [0, -sp, cp]]));
+}
+
+/** The oracle's own closed form of a volume of two sections, in the world. */
+function model({ sections: [a, b], round, swells = [], at = [0, 0, 0], turn = {} }) {
+  const M = turnMatrix(turn), back = flip(M);
+  const mix = (y) => {
+    const t = Math.min(1, Math.max(0, (y - a.y) / (b.y - a.y)));
+    const e = 3 * t ** 2 - 2 * t ** 3;
+    const blend = (p, q) => (1 - e) * p + e * q;
+    const [sa, sb] = [a.shift || [0, 0], b.shift || [0, 0]];
+    let W = blend(a.half[0], b.half[0]), D = blend(a.half[1], b.half[1]);
+    for (const s of swells) {
+      const t2 = Math.min(1, ((y - s.y) / s.spread) ** 2);
+      W += s.by[0] * (1 - 2 * t2 + t2 * t2);
+      D += s.by[1] * (1 - 2 * t2 + t2 * t2);
+    }
+    return { W, D, p: blend(a.power || 2, b.power || 2), x: blend(sa[0], sb[0]), z: blend(sa[1], sb[1]) };
+  };
+  // Below 0 inside and 0 on the surface.
+  const value = ([x, y, z]) => {
+    const s = mix(y);
+    const cap = Math.max(0, (a.y - y) / round[0], (y - b.y) / round[1]);
+    return (Math.abs((x - s.x) / s.W) ** s.p + Math.abs((z - s.z) / s.D) ** s.p) ** (2 / s.p) + cap ** 2 - 1;
+  };
+  const toLocal = (w) => apply(back, plus(w, at, -1));
+  const toWorld = (p) => plus(apply(M, p), at);
+  const gradient = (p) => {
+    const h = 1e-5;
+    return unit3([0, 1, 2].map((k) => {
+      const e = [0, 0, 0];
+      e[k] = h;
+      return value(plus(p, e)) - value(plus(p, e, -1));
+    }));
+  };
+  // The surface point at an angle and height, found by bisection out from the section's middle.
+  const spot = (around, y, out = 0) => {
+    const s = mix(y);
+    const ray = (r) => [s.x + s.W * r * Math.sin(around), y, s.z - s.D * r * Math.cos(around)];
+    let lo = 0, hi = 2;
+    for (let k = 0; k < 60; k++) {
+      const r = (lo + hi) / 2;
+      if (value(ray(r)) < 0) lo = r; else hi = r;
+    }
+    const p = ray(lo);
+    const n = gradient(p);
+    return { world: toWorld(plus(p, n, out)), normal: apply(M, n), local: plus(p, n, out) };
+  };
+  const size = Math.max(a.half[0], a.half[1], b.half[0], b.half[1]) + (b.y - a.y) / 2 + Math.max(...round);
+  return { value: (w) => value(toLocal(w)), spot, toLocal, toWorld, size, low: a.y - round[0], high: b.y + round[1], M };
+}
+
+/** The oracle's own camera: the picture of a world point, and the sight line of a picture point. */
+function camera({ view = [0, 0, 1], up = [0, -1, 0], focal = Infinity, centre = [0, 0, 0], perspective = 'weak' } = {}, at = [0, 0, 0]) {
+  const V = unit3(view);
+  const R = cross3(V, unit3(across3(up, V)));
+  const D = cross3(V, R);
+  const joint = focal !== Infinity && perspective === 'joint';
+  const k0 = focal === Infinity ? 1 : focal / (focal + dot(sub(at, centre), V));
+  const eye = joint ? plus(centre, V, -focal) : null;
+  const c = [dot(centre, R), dot(centre, D)];
+  const picture = (w) => {
+    const depth = dot(sub(w, centre), V);
+    const k = joint ? focal / (focal + depth) : k0;
+    return { at: [c[0] + k * (dot(w, R) - c[0]), c[1] + k * (dot(w, D) - c[1])], depth, scale: k };
+  };
+  // The point of a sight line nearest the plane through \`centre\`, and the way it goes into the picture.
+  const line = ([x, y]) => {
+    if (joint) {
+      const on = plus(plus(centre, R, x - c[0]), D, y - c[1]);
+      return { from: on, dir: unit3(sub(on, eye)) };
+    }
+    const from = plus(plus(centre, R, (x - c[0]) / k0), D, (y - c[1]) / k0);
+    return { from, dir: V };
+  };
+  const toEye = (w) => (joint ? { dir: unit3(sub(eye, w)), far: dist(eye, w) } : { dir: V.map((v) => -v), far: Infinity });
+  return { picture, line, toEye };
+}
+
+/** The oracle's lowest value along a line: evenly dense samples, then thirds around the lowest dips. */
+function dip(value, from, dir, t0, t1, n = 600) {
+  const f = (t) => value(plus(from, dir, t));
+  const step = (t1 - t0) / n;
+  const v = Array.from({ length: n + 1 }, (_, i) => f(t0 + i * step));
+  let best = Math.min(...v);
+  for (let i = 0; i <= n; i++) {
+    if (v[i] > 0.02 || (i > 0 && v[i - 1] < v[i]) || (i < n && v[i + 1] < v[i])) continue;
+    let a = t0 + Math.max(0, i - 1) * step, b = t0 + Math.min(n, i + 1) * step;
+    for (let k = 0; k < 40; k++) {
+      const p = a + (b - a) / 3, q = b - (b - a) / 3;
+      if (f(p) < f(q)) b = q; else a = p;
+    }
+    best = Math.min(best, f((a + b) / 2));
+  }
+  return best;
+}
+
+/** What the oracle says of a point standing \`out\` off the surface, and how close the call is. */
+function stateOf(m, cam, around, y, out) {
+  const s = m.spot(around, y, out);
+  const { dir, far } = cam.toEye(s.world);
+  const reachOut = Math.min(far, 4 * m.size);
+  const near0 = out === 0 ? 1e-4 * m.size : 0; // a surface point starts just off itself
+  const toward = dip(m.value, s.world, dir, near0, reachOut);
+  const faces = dot(s.normal, dir);
+  if (out === 0) return { state: faces <= 0 || toward < 0 ? 'hidden' : 'front', close: Math.min(Math.abs(faces), faces > 0 ? Math.abs(toward) : 1), at: cam.picture(s.world).at };
+  const away = dip(m.value, s.world, dir, -4 * m.size, 0);
+  return { state: toward < 0 ? 'hidden' : away < 0 ? 'front' : 'outside', close: Math.min(Math.abs(toward), toward < 0 ? 1 : Math.abs(away)), at: cam.picture(s.world).at };
+}
+
+const areaOf = (ring) => ring.reduce((sum, [x, y], i) => {
+  const q = ring[(i + 1) % ring.length];
+  return sum + (x * q[1] - q[0] * y) / 2;
+}, 0);
+const insideRing = (ring, [x, y]) => ring.reduce((odd, [x0, y0], i) => {
+  const [x1, y1] = ring[(i + 1) % ring.length];
+  return (y0 > y) !== (y1 > y) && x < x0 + ((y - y0) * (x1 - x0)) / (y1 - y0) ? !odd : odd;
+}, false);
+const toEdge = (ring, [x, y]) => {
+  let best = Infinity;
+  ring.forEach(([x0, y0], i) => {
+    const [x1, y1] = ring[(i + 1) % ring.length];
+    const ex = x1 - x0, ey = y1 - y0, l2 = ex * ex + ey * ey;
+    const t = l2 > 0 ? Math.min(1, Math.max(0, ((x - x0) * ex + (y - y0) * ey) / l2)) : 0;
+    best = Math.min(best, Math.hypot(x - x0 - t * ex, y - y0 - t * ey));
+  });
+  return best;
+};
+
+/** Faults of an outline against the oracle's sight lines and surface samples; also how many lines were cast. */
+function outlineFaults(volume, view, label) {
+  const m = model(volume), cam = camera(view, volume.at);
+  const ring = volumeOutline(volume, view);
+  const faults = [];
+  let lines = 0;
+  const fine = 0.004 * m.size;
+  if (!(areaOf(ring) > 0)) faults.push(`${label}: shoelace sum ${areaOf(ring)}`);
+  for (let i = 0; i < ring.length; i += 9) {
+    const p = ring[i], q = ring[(i + 1) % ring.length];
+    const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    for (const side of [1, -1]) {
+      // With a positive sum the inside is at [-dy, dx].
+      const at = [(p[0] + q[0]) / 2 - (side * fine * (q[1] - p[1])) / len, (p[1] + q[1]) / 2 + (side * fine * (q[0] - p[0])) / len];
+      const inside = insideRing(ring, at);
+      if (inside !== (side === 1) || toEdge(ring, at) < 0.9 * fine) continue; // beyond a corner of the outline
+      const { from, dir } = cam.line(at);
+      lines++;
+      const low = dip(m.value, from, dir, -4 * m.size, 4 * m.size, 300);
+      if ((low < 0) !== inside) faults.push(`${label}: a sight line ${inside ? 'inside' : 'outside'} edge ${i} at [${at}] has lowest value ${low}`);
+    }
+  }
+  for (let j = 0; j <= 24; j++) {
+    for (let i = 0; i < 24; i++) {
+      const w = m.spot((i * Math.PI) / 12, m.low + ((m.high - m.low) * j) / 24).world;
+      const { at } = cam.picture(w);
+      if (!insideRing(ring, at) && toEdge(ring, at) > 0.002 * m.size) faults.push(`${label}: the surface reaches ${toEdge(ring, at)} outside the outline at [${at}]`);
+    }
+  }
+  return { faults, lines, ring, m, cam };
+}
+
+const TURNS = [[0, 0, 0], [35, 25, 0], [70, -35, 20], [90, 0, 0], [125, 50, -30], [160, -60, 45], [180, 0, 15], [215, 30, 30], [250, -20, -50], [270, 0, 0], [300, 75, 10], [335, -80, 0]]
+  .map(([yaw, pitch, roll]) => ({ yaw: yaw * DEG, pitch: pitch * DEG, roll: roll * DEG }));
+const TAPER = { sections: [{ y: -20, half: [16, 22], power: 1.4, shift: [2, -5] }, { y: 25, half: [26, 14], power: 5, shift: [-3, 4] }], round: [14, 8] };
+// A concave waist between two swells, seen past its own contour from above.
+const WAIST = { sections: [{ y: -30, half: [9, 8] }, { y: 30, half: [9, 8] }], round: [10, 10], swells: [{ y: -26, spread: 24, by: [14, 16] }, { y: 26, spread: 22, by: [18, 12] }] };
+const SEAM = { sections: [{ y: -25, half: [20, 24], power: 2.6 }, { y: 25, half: [17, 19], power: 2, shift: [0, 4] }], round: [16, 10], swells: [{ y: 6, spread: 12, by: [7, 2] }] };
+
+test('an ellipsoid outline matches its closed-form ellipse through yaw, pitch and roll', () => {
+  const axes = [30, 20, 12];
+  const sections = [{ y: -1e-6, half: [30, 12] }, { y: 1e-6, half: [30, 12] }];
+  let worst = 0, area = 0, first = null;
+  for (let yaw = -180; yaw < 180; yaw += 30) {
+    for (const [pitch, roll] of [[0, 0], [40, 0], [-40, 0], [0, 35], [0, -35], [25, -60], [-70, 20]]) {
+      const turn = { yaw: yaw * DEG, pitch: pitch * DEG, roll: roll * DEG };
+      const ring = volumeOutline({ sections, round: [20, 20], at: [5, -7, 3], turn });
+      // The outline of the ellipsoid M diag(axes) is q . inv(K) q = 1, K the picture block of M diag(axes^2) M^T.
+      const M = turnMatrix(turn);
+      const K = (i, j) => axes.reduce((sum, a, k) => sum + M[i][k] * a * a * M[j][k], 0);
+      const det = K(0, 0) * K(1, 1) - K(0, 1) ** 2;
+      for (const [x, y] of ring) {
+        const u = x - 5, v = y + 7;
+        const e = Math.abs((K(1, 1) * u * u - 2 * K(0, 1) * u * v + K(0, 0) * v * v) / det - 1);
+        if (e > worst) { worst = e; first = `yaw ${yaw} pitch ${pitch} roll ${roll}: [${x}, ${y}]`; }
+      }
+      area = Math.max(area, Math.abs(areaOf(ring) / (Math.PI * Math.sqrt(det)) - 1));
+    }
+  }
+  assert.ok(worst < 1e-5, `off the ellipse by ${worst} at ${first}`);
+  assert.ok(area < 2e-3, `area off by ${area}`);
+});
+
+test('the outline is the outer edge of dense superellipse surfaces through the whole turn', () => {
+  const faults = [];
+  let lines = 0;
+  for (const [name, volume] of Object.entries({ TAPER, WAIST, SEAM })) {
+    TURNS.forEach((turn, k) => {
+      const view = k % 4 === 3 ? { focal: 150, perspective: 'joint', centre: [2, 1, 0], view: [0.2, 0.1, 1], up: [0.1, -1, 0] } : {};
+      const r = outlineFaults({ ...volume, at: [4, -3, 6], turn }, view, `${name} turn ${k}`);
+      faults.push(...r.faults);
+      lines += r.lines;
+    });
+  }
+  // Along each axis exactly: walls, contours and their crossings all seen edge-on.
+  for (const volume of [WAIST, { sections: [{ y: -20, half: [12, 12], power: 8 }, { y: 20, half: [12, 12], power: 8 }], round: [4, 4] }]) {
+    for (const turn of [{ pitch: Math.PI / 2 }, { pitch: -Math.PI / 2 }, { yaw: Math.PI / 2 }, { roll: Math.PI / 2 }]) {
+      const r = outlineFaults({ ...volume, turn }, {}, `axis ${JSON.stringify(turn)}`);
+      faults.push(...r.faults);
+      lines += r.lines;
+    }
+  }
+  assert.strictEqual(faults.length, 0, `${faults.length} faults in ${lines} sight lines, first: ${faults[0]}`);
+  assert.ok(lines > 1500, `${lines} sight lines`);
+
+  // This view has several contour loops: the surface falls into at least 4 regions by the way it faces.
+  const volume = { ...WAIST, turn: { yaw: 0.4, pitch: 58 * DEG, roll: 0.2 } };
+  const { faults: more, ring, m, cam } = outlineFaults(volume, {}, 'crossing');
+  assert.strictEqual(more.length, 0, `${more.length} faults, first: ${more[0]}`);
+  const N = 48, seen = new Set();
+  const front = (i, j) => dot(m.spot((i * 2 * Math.PI) / N, m.low + ((m.high - m.low) * (j + 0.5)) / N).normal, cam.toEye([0, 0, 0]).dir) > 0;
+  let regions = 0;
+  for (let k = 0; k < N * N; k++) {
+    if (seen.has(k)) continue;
+    regions++;
+    const stack = [k], want = front(k % N, Math.floor(k / N));
+    seen.add(k);
+    while (stack.length) {
+      const c = stack.pop(), i = c % N, j = Math.floor(c / N);
+      for (const [a, b] of [[(i + 1) % N, j], [(i + N - 1) % N, j], [i, j + 1], [i, j - 1]]) {
+        const id = b * N + a;
+        if (b >= 0 && b < N && !seen.has(id) && front(a, b) === want) { seen.add(id); stack.push(id); }
+      }
+    }
+  }
+  assert.ok(regions >= 4, `${regions} facing regions`);
+  // A smooth solid's outline has a sharp inward corner only where two contours cross.
+  const bends = ring.map((p, i) => {
+    const a = ring[(i + ring.length - 1) % ring.length], b = ring[(i + 1) % ring.length];
+    const u = [p[0] - a[0], p[1] - a[1]], v = [b[0] - p[0], b[1] - p[1]];
+    return Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]);
+  });
+  assert.ok(Math.min(...bends) < -0.4, `sharpest inward corner ${Math.min(...bends)}`);
+});
+
+test('a swell widens its chosen height in its chosen direction and stops at its spread', () => {
+  const base = { sections: [{ y: -20, half: [10, 14] }, { y: 20, half: [10, 14] }], round: [10, 10] };
+  for (const [by, y0, spread] of [[[6, 0], 4, 8], [[0, 5], -6, 10], [[3, 2], 17, 9]]) {
+    for (const t of [0, 0.5, -0.5, 1, -1, 1.2]) {
+      const y = y0 + t * spread;
+      const cap = Math.max(0, (Math.abs(y) - 20) / 10);
+      if (cap >= 1) continue;
+      const add = Math.abs(t) < 1 ? (1 - t * t) ** 2 : 0, k = Math.sqrt(1 - cap * cap);
+      const { points: [sideways, front] } = trace({ ...base, swells: [{ y: y0, spread, by }] }, [[Math.PI / 2, y], [0, y]]);
+      assert.ok(near(sideways.at[0], (10 + by[0] * add) * k) && near(sideways.at[1], y), `by ${by} at ${t}: across ${sideways.at}`);
+      assert.ok(near(front.depth, -(14 + by[1] * add) * k), `by ${by} at ${t}: depth ${front.depth}`);
+    }
+  }
+});
+
+test('sections keep their sizes without overshoot and join their rounded ends smoothly', () => {
+  const sections = [
+    { y: -30, half: [10, 20], power: 2, shift: [0, 5] },
+    { y: -10, half: [10, 8], power: 6, shift: [4, 5] },
+    { y: 5, half: [25, 9], power: 1.3, shift: [4, -2] },
+    { y: 40, half: [12, 30], power: 3, shift: [-6, -2] },
+  ];
+  const volume = { sections, round: [12, 7] };
+  // [across, depth, power, shift x, shift z] read off four public surface points and one at 45 degrees.
+  const read = (y) => {
+    const { points: [r, l, f, b, d] } = trace(volume, [Math.PI / 2, -Math.PI / 2, 0, Math.PI, Math.PI / 4].map((a) => [a, y]));
+    const across = (r.at[0] - l.at[0]) / 2, x = (r.at[0] + l.at[0]) / 2;
+    const depth = (b.depth - f.depth) / 2, z = (b.depth + f.depth) / 2;
+    return [across, depth, -Math.LN2 / Math.log((d.at[0] - x) / across), x, z];
+  };
+  const want = sections.map((s) => [...s.half, s.power, ...s.shift]);
+  sections.forEach((s, i) => read(s.y).forEach((v, k) => assert.ok(near(v, want[i][k], 1e-7), `section ${i} channel ${k}: ${v}, want ${want[i][k]}`)));
+  let over = 0, kink = 0;
+  for (let i = 0; i < 3; i++) {
+    let last = null, slope = null;
+    for (let j = 0; j <= 40; j++) {
+      const v = read(sections[i].y + ((sections[i + 1].y - sections[i].y) * j) / 40);
+      v.forEach((x, k) => { over = Math.max(over, x - Math.max(want[i][k], want[i + 1][k]), Math.min(want[i][k], want[i + 1][k]) - x); });
+      if (last) {
+        const d = v.map((x, k) => x - last[k]);
+        if (slope) d.forEach((x, k) => { kink = Math.max(kink, Math.abs(x - slope[k])); });
+        slope = d;
+      }
+      last = v;
+    }
+  }
+  assert.ok(over < 1e-6, `overshoot ${over}`);
+  assert.ok(kink < 0.35, `largest second difference ${kink}`);
+
+  const normalAt = (around, y) => {
+    const { points: [a, b] } = trace(volume, [[around, y, 0], [around, y, 1]]);
+    return [b.at[0] - a.at[0], b.at[1] - a.at[1], b.depth - a.depth];
+  };
+  for (const around of [0.3, 1.4, 2.9, -2]) {
+    for (const y of [-30, 40, -10, 5]) {
+      const a = normalAt(around, y - 1e-5), b = normalAt(around, y + 1e-5);
+      assert.ok(near(Math.hypot(...a), 1, 1e-9) && dist(a, b) < 1e-3, `around ${around}, y ${y}: normal jumps by ${dist(a, b)}`);
+    }
+    assert.ok(Math.abs(normalAt(around, -30 - 1e-6)[1]) < 1e-3, 'the rounded end starts along the stack');
+  }
+  for (const [pole, y, shift] of [[-1, -42, [0, 5]], [1, 47, [-6, -2]]]) {
+    const { points: [p] } = trace(volume, [[0.7, y]]);
+    assert.ok(near(p.at[0], shift[0]) && near(p.at[1], y) && near(p.depth, shift[1]), `pole at [${p.at}], depth ${p.depth}`);
+    assert.ok(dist(normalAt(0.7, y), [0, pole, 0]) < 1e-9, `pole normal [${normalAt(0.7, y)}]`);
+  }
+  // Half way up the first rounded end the section keeps sqrt(1 - 1/4) of its halves.
+  assert.ok(near(read(-36)[0], 10 * Math.sqrt(0.75), 1e-7) && near(read(-36)[1], 20 * Math.sqrt(0.75), 1e-7));
+  const round = trace({ sections }, [[0, -40], [0, 52]]).points;
+  assert.ok(near(round[0].at[1], -40) && near(round[1].at[1], 52), 'a round left out is the smaller half of its end section');
+});
+
+test('a volume turns by pitch, then roll, then yaw about its pivot', () => {
+  const ball = { sections: [{ y: -1e-6, half: [10, 10] }, { y: 1e-6, half: [10, 10] }], round: [10, 10] };
+  const at = [100, 50, 7];
+  const front = (turn, around = 0, y = 0) => {
+    const { points: [p] } = trace({ ...ball, at, turn }, [[around, y]]);
+    return [p.at[0] - 100, p.at[1] - 50, p.depth - 7];
+  };
+  const a = 0.3, b = 0.5, c = 0.7;
+  const close = (got, want, what) => assert.ok(dist(got, want) < 1e-7, `${what}: [${got}], want [${want}]`);
+  close(front({}), [0, 0, -10], 'at rest the front faces the viewer');
+  close(front({}, Math.PI / 2), [10, 0, 0], 'a quarter turn around is toward +x');
+  close(front({ pitch: a }), [0, -10 * Math.sin(a), -10 * Math.cos(a)], 'positive pitch turns the front up');
+  close(front({ yaw: c }), [10 * Math.sin(c), 0, -10 * Math.cos(c)], 'positive yaw turns the front toward +x');
+  close(front({ roll: b }, Math.PI / 2), [10 * Math.cos(b), 10 * Math.sin(b), 0], 'positive roll is clockwise on a canvas');
+  // Pitch, then roll, then yaw, worked out by hand for the front point.
+  const x = 10 * Math.sin(a) * Math.sin(b), y = -10 * Math.sin(a) * Math.cos(b), z = -10 * Math.cos(a);
+  close(front({ pitch: a, roll: b, yaw: c }), [x * Math.cos(c) - z * Math.sin(c), y, x * Math.sin(c) + z * Math.cos(c)], 'all three');
+});
+
+test('trace matches dense sight lines for surface and standing-out points through the whole turn', () => {
+  let wrong = 0, checked = 0, edges = 0, first = null;
+  const count = {};
+  const compare = (volume, view, q, want) => {
+    const got = trace(volume, [q], view).points[0].state;
+    checked++;
+    count[`${q[2] > 0} ${want}`] = (count[`${q[2] > 0} ${want}`] || 0) + 1;
+    if (got !== want) { wrong++; first ??= `[${q}] turn ${JSON.stringify(volume.turn)}: ${got}, want ${want}`; }
+  };
+  for (const [v, shape] of [TAPER, WAIST, SEAM].entries()) {
+    TURNS.forEach((turn, k) => {
+      const volume = { ...shape, turn, at: [1, 2, 3] };
+      const view = (k + v) % 3 === 2 ? { focal: 160, perspective: 'joint' } : {};
+      const m = model(volume), cam = camera(view, volume.at);
+      for (const out of [0, 5]) {
+        const y = shape.sections[0].y + ((k * 7 + v) % 11) * 4.3;
+        const at = (around) => stateOf(m, cam, around, y, out);
+        let last = null;
+        for (let i = 0; i <= 8; i++) {
+          const around = i * 0.79 + k;
+          const here = at(around);
+          if (here.close > 1e-5) compare(volume, view, [around, y, out], here.state);
+          if (last && last.state !== here.state && i % 3 === 0) {
+            // The oracle's own boundary, and the points just to either side of it.
+            let lo = around - 0.79, hi = around;
+            for (let s = 0; s < 30; s++) {
+              const mid = (lo + hi) / 2;
+              if (at(mid).state === last.state) lo = mid; else hi = mid;
+            }
+            for (const q of [lo - 1e-3, hi + 1e-3]) {
+              const s = at(q);
+              if (s.close > 1e-6) { compare(volume, view, [q, y, out], s.state); edges++; }
+            }
+          }
+          last = here;
+        }
+      }
+    });
+  }
+  assert.strictEqual(wrong, 0, `${wrong} of ${checked} points differ, first ${first}`);
+  assert.ok(edges > 60, `${edges} points beside a boundary`);
+  for (const key of ['false front', 'false hidden', 'true front', 'true hidden', 'true outside']) assert.ok(count[key] > 15, `${key}: ${count[key]}`);
+
+  // Seams seen almost along the wall, where a sight line's samples are about 0.3 apart. The second
+  // is narrower than that gap, so only closing in on the swell itself finds it.
+  for (const spread of [0.9, 0.04]) {
+    const volume = { sections: [{ y: -60, half: [20, 20] }, { y: 60, half: [20, 20] }], round: [20, 20], swells: [{ y: 0, spread, by: [2, 2] }], turn: { pitch: -1.5 } };
+    const m = model(volume), cam = camera({});
+    let found = 0;
+    for (let i = 0; i < 40; i++) {
+      const q = [0, 0.6 + spread + i, 0];
+      const s = m.spot(...q);
+      const { dir } = cam.toEye(s.world);
+      const oracle = dip(m.value, s.world, dir, 1e-3, 200, 8000) < -1e-4;
+      if (oracle) found++;
+      assert.strictEqual(trace(volume, [q]).points[0].state, oracle ? 'hidden' : 'front', `spread ${spread}, point [${q}]`);
+    }
+    assert.ok(found > 5 && found < 35, `spread ${spread}: ${found} of 40 points behind the seam`);
+  }
+});
+
+test('a swell hides a surface point whose normal faces the viewer', () => {
+  // A straight wall seen from steeply above, and a point of it under a swell.
+  const volume = { sections: [{ y: -40, half: [12, 12] }, { y: 40, half: [12, 12] }], round: [6, 6], swells: [{ y: 0, spread: 8, by: [6, 6] }], turn: { pitch: -70 * DEG } };
+  const q = [0, 10];
+  for (const view of [{}, { focal: 200, perspective: 'joint' }]) {
+    const m = model(volume), cam = camera(view);
+    const s = m.spot(...q), { dir } = cam.toEye(s.world);
+    assert.ok(dot(s.normal, dir) > 0.2, `the point faces the viewer, ${dot(s.normal, dir)}`);
+    assert.ok(dip(m.value, s.world, dir, 1, 100) < -0.05, 'the swell is in the way');
+    assert.strictEqual(trace(volume, [q], view).points[0].state, 'hidden');
+    assert.strictEqual(trace({ ...volume, swells: [] }, [q], view).points[0].state, 'front', 'without the swell it shows');
+    assert.strictEqual(trace(volume, [[0, 34]], view).points[0].state, 'front', 'clear of the swell it shows');
+  }
+});
+
+test('a standing-out curve breaks the outline, then hides behind it at exact crossings', () => {
+  const pairs = new Set();
+  let worst = 0, where = null, crossings = 0;
+  const sides = new Set();
+  for (let yaw = -180; yaw < 180; yaw += 20) {
+    for (const [shape, pitch] of [[SEAM, 10], [WAIST, 35]]) {
+      const volume = { ...shape, turn: { yaw: yaw * DEG, pitch: pitch * DEG, roll: 0.1 } };
+      const m = model(volume), cam = camera({});
+      for (const out of [0, 6]) {
+        const curve = [[2.2, -20, out], [3.4, -4, out], [5.1, 14, out]];
+        const r = trace(volume, curve);
+        const at = (u) => {
+          const i = u < 1 ? 0 : 1, t = u - i;
+          return stateOf(m, cam, ...curve[i].map((v, k) => v + (curve[i + 1][k] - v) * t));
+        };
+        assert.deepStrictEqual(r.runs[0].points[0], r.points[0].at);
+        assert.deepStrictEqual(r.runs.at(-1).points.at(-1), r.points.at(-1).at);
+        let u = 0;
+        for (let k = 0; k < r.runs.length; k++) {
+          const run = r.runs[k];
+          sides.add(run.state);
+          assert.ok(out > 0 || run.state !== 'outside', 'a curve on the surface is never outside');
+          if (k === 0) continue;
+          assert.notStrictEqual(run.state, r.runs[k - 1].state);
+          assert.deepStrictEqual(run.points[0], r.runs[k - 1].points.at(-1), 'neighbouring runs meet');
+          assert.notStrictEqual(run.points[0], r.runs[k - 1].points.at(-1), 'and share no array');
+          pairs.add([r.runs[k - 1].state, run.state].sort().join('/'));
+          crossings++;
+          // The oracle's next boundary along the curve, found on its own.
+          const from = at(u).state;
+          let lo = u, hi = u;
+          while (hi < 2 && at(hi).state === from) { lo = hi; hi = Math.min(2, hi + 1 / 64); }
+          for (let s = 0; s < 34; s++) {
+            const mid = (lo + hi) / 2;
+            if (at(mid).state === from) lo = mid; else hi = mid;
+          }
+          const want = at(hi);
+          const e = Math.hypot(want.at[0] - run.points[0][0], want.at[1] - run.points[0][1]) / m.size;
+          if (e > worst || want.state !== run.state) { worst = Math.max(worst, e, want.state === run.state ? 0 : 1); where = `yaw ${yaw} pitch ${pitch} out ${out} run ${k}: ${run.state} at [${run.points[0]}], oracle ${want.state} at [${want.at}]`; }
+          u = hi + 1e-6;
+        }
+      }
+    }
+  }
+  assert.ok(worst < 1e-5, `a crossing is ${worst} of the size off: ${where}`);
+  assert.ok(crossings > 60, `${crossings} crossings`);
+  assert.deepStrictEqual([...sides].sort(), ['front', 'hidden', 'outside']);
+  assert.deepStrictEqual([...pairs].sort(), ['front/hidden', 'front/outside', 'hidden/outside']);
+
+  // Three states within one eighth of a span: the curve is outside only from 79 to 101 and from 259 to 281
+  // degrees, and the eighths, 45 degrees apart from 20, step over both stretches.
+  const ball = { sections: [{ y: -1e-6, half: [10, 10] }, { y: 1e-6, half: [10, 10] }], round: [10, 10] };
+  const one = trace(ball, [[20 * DEG, 0, 0.2], [380 * DEG, 0, 0.2]]);
+  assert.deepStrictEqual(one.runs.map((r) => r.state), ['front', 'outside', 'hidden', 'outside', 'front']);
+  for (const [k, x] of [[1, 10], [2, 10], [3, -10], [4, -10]]) assert.ok(near(one.runs[k].points[0][0], x, 1e-4), `crossing ${k} at x ${one.runs[k].points[0][0]}`);
+  const single = trace(ball, [[0, 0, 2]]);
+  assert.deepStrictEqual(single.runs, [{ state: 'front', points: [[0, 0]].map(() => single.points[0].at) }]);
+  const far = trace(ball, [[0.4 + 4 * Math.PI, 0]]).points[0], same = trace(ball, [[0.4, 0]]).points[0];
+  assert.ok(near(far.at[0], same.at[0]) && near(far.depth, same.depth), 'an angle past PI wraps');
+});
+
+// The oracle's own answer at one picture point: does the ball show there through the opening?
+function ballShows(volume, spec, view) {
+  const m = model(volume), cam = camera(view, volume.at);
+  const c = m.toWorld(spec.centre), r = spec.radius, S = r + (spec.lip || 0);
+  const F = unit3(spec.facing || [0, 0, -1]);
+  const side = unit3(cross3([0, -1, 0], F)), up = cross3(F, side);
+  // Whether the world direction from the ball's centre passes through the opening.
+  const open = (w) => {
+    const d = sub(m.toLocal(w), spec.centre);
+    const l = Math.hypot(...d);
+    return insideRing(spec.rim, [Math.atan2(dot(d, side), dot(d, F)), Math.asin(Math.max(-1, Math.min(1, dot(d, up) / l)))]);
+  };
+  return (at) => {
+    const { from, dir } = cam.line(at);
+    const b = dot(sub(c, from), dir);
+    const miss2 = dist(from, c) ** 2 - b * b;
+    if (miss2 >= r * r) return false;                       // past the ball
+    const entry = plus(from, dir, b - Math.sqrt(S * S - miss2));
+    if (!open(entry)) return false;
+    const { dir: back, far } = cam.toEye(entry);
+    const end = Math.min(far, 4 * m.size);
+    for (let i = 1; i <= 240; i++) {
+      const w = plus(entry, back, (end * i) / 240);
+      if (m.value(w) < -1e-9 && !open(w)) return false;     // a wall of the recess, or the rest of the volume
+    }
+    return true;
+  };
+}
+
+/** Compares a recess with the oracle on a grid of picture points; \`skip\` is how near a ring's edge is too close to call. */
+function recessFaults(volume, spec, view, label, N = 36, skip = 0.03) {
+  const got = recess(volume, spec, view);
+  const shows = ballShows(volume, spec, view);
+  const cam = camera(view, volume.at);
+  const c = cam.picture(model(volume).toWorld(spec.centre));
+  const R = spec.radius * c.scale * 1.1, cell = (2 * R) / N;
+  let wrong = 0, first = null, hits = 0;
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      const at = [c.at[0] - R + (i + 0.5) * cell, c.at[1] - R + (j + 0.5) * cell];
+      const want = shows(at);
+      if (want) hits++;
+      const inside = got.rings.filter((ring) => insideRing(ring, at)).length % 2 === 1;
+      if (inside !== want && !got.rings.some((ring) => toEdge(ring, at) < skip * R)) { wrong++; first ??= `${label}: [${at}] is ${want ? 'visible' : 'hidden'} to the oracle`; }
+    }
+  }
+  const area = got.rings.reduce((sum, ring) => sum + areaOf(ring), 0);
+  return { got, wrong, first, area, oracleArea: hits * cell * cell, full: Math.PI * (spec.radius * c.scale) ** 2 };
+}
+
+const ALMOND = [[-0.8, 0], [-0.4, 0.28], [0, 0.4], [0.4, 0.28], [0.8, 0], [0.4, -0.28], [0, -0.4], [-0.4, -0.28]];
+// A small core well behind the ball, so nothing but the ball and its opening decides what shows.
+const SPECK = { sections: [{ y: -0.5, half: [1, 1] }, { y: 0.5, half: [1, 1] }], round: [1, 1] };
+const PROUD = { centre: [0, 0, -30], radius: 10, rim: ALMOND };
+const HOUSING = { sections: [{ y: -30, half: [34, 30], power: 2.4 }, { y: 30, half: [30, 26], power: 2 }], round: [20, 18] };
+
+test('a recess shows its whole rim from the front and a wedge edge-on', () => {
+  const w = 0.8;
+  const front = recess(SPECK, PROUD);
+  assert.strictEqual(front.rings.length, 1);
+  assert.strictEqual(front.rim.length, 1);
+  assert.ok(areaOf(front.rings[0]) > 0);
+  assert.deepStrictEqual(front.rim[0][0], front.rim[0].at(-1), 'the whole rim is one closed stretch');
+  const xs = (rings) => rings.flat().map((p) => p[0]);
+  assert.ok(near(Math.max(...xs(front.rings)), 10 * Math.sin(w)) && near(Math.min(...xs(front.rings)), -10 * Math.sin(w)));
+  assert.ok(near(Math.max(...front.rings[0].map((p) => p[1])), 10 * Math.sin(0.4)));
+  const flat = recessFaults(SPECK, PROUD, {}, 'front', 60);
+  assert.strictEqual(flat.wrong, 0, flat.first);
+  assert.ok(Math.abs(flat.area - flat.oracleArea) < 0.02 * flat.full, `front area ${flat.area}, oracle ${flat.oracleArea}`);
+
+  for (const sign of [1, -1]) {
+    const volume = { ...SPECK, turn: { yaw: (sign * Math.PI) / 2 } };
+    const edge = recess(volume, PROUD);
+    // The ball's centre is at x 30 now; the wedge runs from the rim's corner to the ball's edge.
+    const x = xs(edge.rings).map((v) => sign * v - 30);
+    assert.ok(near(Math.min(...x), 10 * Math.cos(w), 1e-6), `the corner is at ${Math.min(...x)}`);
+    assert.ok(near(Math.max(...x), 10, 2e-3), `the ball's edge is at ${Math.max(...x)}`);
+    const onBall = edge.rings[0].filter((p) => near(Math.hypot(sign * p[0] - 30, p[1]), 10, 1e-6));
+    assert.ok(onBall.length >= 3, `${onBall.length} ring points on the ball's edge`);
+    assert.strictEqual(edge.rim.length, 1);
+    const ends = [edge.rim[0][0], edge.rim[0].at(-1)];
+    const along = edge.rim[0].filter((p) => near(Math.hypot(sign * p[0] - 30, p[1]), 10, 1e-6) && ends.every((e) => dist([...e, 0], [...p, 0]) > 1e-6));
+    assert.strictEqual(along.length, 0, 'the rim only ends on the ball\'s edge');
+    assert.ok(dist([...ends[0], 0], [...ends[1], 0]) > 5, 'the stretch is open');
+    const e = recessFaults(volume, PROUD, {}, `edge-on ${sign}`, 60, 0.02);
+    assert.strictEqual(e.wrong, 0, e.first);
+    assert.ok(Math.abs(e.area - e.oracleArea) < 0.01 * e.full, `edge-on area ${e.area}, oracle ${e.oracleArea}`);
+  }
+  const away = recess({ ...SPECK, turn: { yaw: Math.PI } }, PROUD);
+  assert.deepStrictEqual([away.rings, away.rim], [[], []]);
+
+  const { frame } = recess({ ...SPECK, at: [7, 8, 9], turn: { yaw: Math.PI / 2 } }, PROUD);
+  for (const [key, want] of Object.entries({ centre: [37, 8, 9], forward: [1, 0, 0], side: [0, 0, 1], normal: [0, -1, 0] })) {
+    assert.ok(dist(frame[key], want) < 1e-9, `${key} [${frame[key]}], want [${want}]`);
+  }
+});
+
+test('a recess opening changes without a jump from its front shape to edge-on and away', () => {
+  const sunk = { centre: [8, -4, -20], radius: 8, lip: 0.5, rim: ALMOND };
+  const cases = [
+    ['proud', SPECK, PROUD, {}],
+    ['lip', SPECK, { ...PROUD, lip: 1.5 }, { pitch: 0.35, roll: -0.3 }],
+    ['sunk', HOUSING, sunk, { pitch: -0.3, roll: 0.25 }],
+  ];
+  const step = 0.5;
+  for (const [name, volume, spec, turn] of cases) {
+    const list = [];
+    for (let yaw = -180; yaw <= 180; yaw += step) {
+      const { rings } = recess({ ...volume, turn: { ...turn, yaw: yaw * DEG } }, spec);
+      const c = model({ ...volume, turn: { ...turn, yaw: yaw * DEG } }).toWorld(spec.centre);
+      const xs = rings.flat().map((p) => p[0] - c[0]), ys = rings.flat().map((p) => p[1] - c[1]);
+      list.push({ yaw, area: rings.reduce((sum, ring) => sum + areaOf(ring), 0), box: [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)] });
+    }
+    const front = Math.max(...list.map((s) => s.area));
+    let bend = [0, 0], jump = 0, stretch = [0, 0], last = 0;
+    for (let i = 1; i + 1 < list.length; i++) {
+      const [a, b, c] = [list[i - 1], list[i], list[i + 1]];
+      const d = Math.abs(a.area - 2 * b.area + c.area) / front;
+      if (d > bend[0]) bend = [d, b.yaw];
+      jump = Math.max(jump, Math.abs(b.area - a.area) / front);
+      if ([a, b, c].every((s) => s.area > 0.05 * front)) {
+        b.box.forEach((v, k) => { const e = Math.abs(a.box[k] - 2 * v + c.box[k]) / spec.radius; if (e > stretch[0]) stretch = [e, b.yaw]; });
+      }
+      if (b.area > 0 && (a.area === 0 || c.area === 0)) last = Math.max(last, b.area / front);
+    }
+    assert.ok(bend[0] < 0.01, `${name}: the area bends by ${bend[0]} of its front value at yaw ${bend[1]}`);
+    assert.ok(stretch[0] < 0.02, `${name}: an extent bends by ${stretch[0]} of the radius at yaw ${stretch[1]}`);
+    // A flat opening loses at most sin(step) of its area in a step; a sunk one's walls close it faster.
+    assert.ok(jump < 0.05 * step, `${name}: the area steps by ${jump}`);
+    assert.ok(last < 0.02 * step, `${name}: the last sliver is ${last} of the front area`);
+    assert.ok(list[0].area === 0 && list.at(-1).area === 0, `${name}: nothing shows facing away`);
+  }
+});
+
+test('the volume and recess walls hide the far opening as dense sight lines do', () => {
+  const pair = [1, -1].map((s) => ({ centre: [s * 12, -4, -14], radius: 8, lip: 0.8, rim: ALMOND }));
+  const areas = (yaw) => pair.map((spec) => recess({ ...HOUSING, turn: { yaw } }, spec).rings.reduce((sum, ring) => sum + areaOf(ring), 0));
+  const [a0, b0] = areas(0);
+  assert.ok(near(a0, b0, 1e-6 * a0) && recess(HOUSING, pair[0]).rim[0].length > 60, 'both openings show whole from the front');
+  for (const sign of [1, -1]) {
+    let gone = [null, null], last = [Infinity, Infinity];
+    for (let yaw = 0; yaw <= 110; yaw += 5) {
+      const now = areas(sign * yaw * DEG);
+      // Turning toward +x carries the opening at +x to the far side.
+      const [farSide, nearSide] = sign === 1 ? now : [now[1], now[0]];
+      if (yaw >= 15) assert.ok(farSide <= last[0] + 1e-9, `yaw ${sign * yaw}: the far opening grew`);
+      if (yaw >= 50) assert.ok(farSide === 0 || farSide < nearSide, `yaw ${sign * yaw}: far ${farSide}, near ${nearSide}`);
+      last = [farSide, nearSide];
+      gone = gone.map((g, k) => g ?? (last[k] === 0 ? yaw : null));
+    }
+    assert.ok(gone[0] !== null && (gone[1] === null || gone[0] < gone[1]), `gone at ${gone}`);
+  }
+  let walls = 0;
+  for (const turn of [{}, { yaw: 25 * DEG }, { yaw: -40 * DEG, pitch: 0.2 }, { yaw: 50 * DEG, pitch: -0.35, roll: 0.3 }, { yaw: 60 * DEG }, { pitch: 0.7 }]) {
+    for (const [k, spec] of pair.entries()) {
+      const label = `opening ${k} at ${JSON.stringify(turn)}`;
+      const r = recessFaults({ ...HOUSING, turn }, spec, {}, label);
+      assert.strictEqual(r.wrong, 0, `${r.wrong} picture points differ, first ${r.first}`);
+      assert.ok(Math.abs(r.area - r.oracleArea) < 0.02 * r.full, `${label}: area ${r.area}, oracle ${r.oracleArea}`);
+      // The same opening with nothing around it shows more wherever the walls or the volume hide some of it.
+      const bare = recess({ ...SPECK, at: [0, 0, 400], turn }, spec).rings.reduce((sum, ring) => sum + areaOf(ring), 0);
+      if (r.area < 0.8 * bare) walls++;
+    }
+  }
+  assert.ok(walls >= 4, `the solid hides part of ${walls} openings`);
+});
+
+test('a notched recess keeps every separate visible area', () => {
+  // A rim with a notch in its top edge; seen from above and a little behind, only the two corners beside the notch show.
+  const rim = [[-0.95, -0.5], [-0.95, 0.75], [0, 0.1], [0.95, 0.75], [0.95, -0.5]];
+  const spec = { ...PROUD, rim };
+  const volume = { ...SPECK, turn: { pitch: -110 * DEG } };
+  const r = recessFaults(volume, spec, {}, 'notched', 120, 0.012);
+  assert.strictEqual(r.wrong, 0, `${r.wrong} differ, first ${r.first}`);
+  // The oracle's visible picture points fall into two groups.
+  const shows = ballShows(volume, spec, {});
+  const c = model(volume).toWorld(spec.centre), N = 160, cell = 20 / N;
+  const on = new Set();
+  for (let k = 0; k < N * N; k++) if (shows([c[0] - 10 + ((k % N) + 0.5) * cell, c[1] - 10 + (Math.floor(k / N) + 0.5) * cell])) on.add(k);
+  const sizes = [];
+  while (on.size) {
+    const stack = [on.values().next().value];
+    on.delete(stack[0]);
+    let size = 0;
+    while (stack.length) {
+      const k = stack.pop();
+      size++;
+      for (const q of [k - 1, k + 1, k - N, k + N, k - N - 1, k - N + 1, k + N - 1, k + N + 1]) if (on.delete(q)) stack.push(q);
+    }
+    if (size > 4) sizes.push(size * cell * cell); // fewer are broken pixels at an area's thin tip
+  }
+  assert.strictEqual(sizes.length, 2, `the oracle sees ${sizes.length} areas: ${sizes}`);
+  assert.strictEqual(r.got.rings.length, 2, `${r.got.rings.length} rings`);
+  const got = r.got.rings.map(areaOf).sort((a, b) => a - b);
+  sizes.sort((a, b) => a - b).forEach((s, k) => assert.ok(got[k] > 0 && Math.abs(got[k] - s) < 0.01 * r.full, `area ${got[k]}, oracle ${s}`));
+  assert.strictEqual(r.got.rim.length, 2, 'one stretch of rim for each area');
+  for (const stretch of r.got.rim) assert.ok(stretch.length > 3 && dist([...stretch[0], 0], [...stretch.at(-1), 0]) > 0.5);
+});
+
+test('a lip hides more of a recessed ball at an angle and keeps its radius', () => {
+  for (const view of [{}, { focal: 130, perspective: 'joint' }]) {
+    const open = recess(SPECK, { ...PROUD, lip: 2, rim: ALMOND.map(([a, e]) => [a * 0.8, e]) }, view);
+    assert.strictEqual(open.rim.length, 1);
+    assert.deepStrictEqual(open.rim[0][0], open.rim[0].at(-1), 'from the front the whole rim shows');
+    const seen = [];
+    for (const lip of [0, 1, 2.5]) {
+      const volume = { ...SPECK, turn: { yaw: 70 * DEG } };
+      const r = recessFaults(volume, { ...PROUD, lip }, view, `lip ${lip} ${JSON.stringify(view)}`, 60, 0.02);
+      assert.strictEqual(r.wrong, 0, `${r.wrong} differ, first ${r.first}`);
+      assert.ok(Math.abs(r.area - r.oracleArea) < 0.01 * r.full, `lip ${lip}: area ${r.area}, oracle ${r.oracleArea}`);
+      seen.push(r.area / r.full);
+    }
+    assert.ok(seen[0] > seen[1] + 0.005 && seen[1] > seen[2] + 0.01, `the visible share falls with the lip: ${seen}`);
+  }
+  const wide = { ...PROUD, lip: 2, rim: ALMOND.map(([a, e]) => [a * 1.6, e]) };
+  const x = recess({ ...SPECK, turn: { yaw: Math.PI / 2 } }, wide).rings.flat().map((p) => p[0] - 30);
+  assert.ok(near(Math.max(...x), 10, 5e-3), `edge-on the far limit is the radius, got ${Math.max(...x)}`);
+  // Looking straight down the opening from a finite distance, the whole cap shows up to the tangent cone.
+  const D = 25, focal = 20, S = 12, r = 10;
+  const square = [[-1.4, -1.4], [1.4, -1.4], [1.4, 1.4], [-1.4, 1.4]];
+  const ring = recess({ ...SPECK, at: [0, 0, 25] }, { ...PROUD, lip: S - r, rim: square }, { focal, perspective: 'joint', centre: [0, 0, -10] }).rings[0];
+  for (const p of ring) assert.ok(near(Math.hypot(...p), (focal * r) / Math.sqrt(D * D - r * r), 1e-6), `the ball's edge at ${Math.hypot(...p)}`);
+});
+
+test('volumes follow project for orthographic and joint views and keep one weak scale as they turn', () => {
+  const options = { view: [0.3, -0.2, 1], up: [0.2, -1, 0.1], centre: [12, 8, -5] };
+  const volume = { ...SEAM, at: [15, 4, 9], turn: { yaw: 0.6, pitch: -0.4, roll: 0.3 } };
+  const m = model(volume);
+  const curve = [[0.2, -10, 0], [1.9, 12, 3], [4, 22, 1]];
+  for (const view of [options, { ...options, focal: 120, perspective: 'joint' }]) {
+    const { points } = trace(volume, curve, view);
+    curve.forEach((q, i) => {
+      const w = m.spot(...q).world;
+      const [g] = project([{ start: w, end: plus(w, [0, 1, 0]), radius: [0, 0] }], view).segments;
+      const p = points[i];
+      assert.ok(dist([...p.at, p.depth], [...g.a, g.depth[0]]) < 1e-6 && near(p.scale, g.scale[0], 1e-8), `point ${i}: [${p.at}] depth ${p.depth}, project [${g.a}] depth ${g.depth[0]}`);
+    });
+  }
+  const weak = { ...options, focal: 90 };
+  const V = unit3(options.view);
+  const want = 90 / (90 + dot(sub(volume.at, options.centre), V));
+  for (const turn of TURNS) {
+    const { points } = trace({ ...volume, turn }, curve, weak);
+    for (const p of points) assert.ok(near(p.scale, want, 1e-12), `weak scale ${p.scale}, want ${want}`);
+    const w = model({ ...volume, turn }).spot(...curve[1]).world;
+    assert.ok(dist([...points[1].at, 0], [...camera(weak, volume.at).picture(w).at, 0]) < 1e-6);
+  }
+  // A sphere on the sight axis: the sight lines meet at the eye, so its outline is wider than focal R / D.
+  const R = 10, focal = 40, D = focal + 15;
+  const ball = { sections: [{ y: -1e-6, half: [R, R] }, { y: 1e-6, half: [R, R] }], round: [R, R], at: [0, 0, 15] };
+  for (const p of volumeOutline(ball, { focal, perspective: 'joint' })) {
+    assert.ok(near(Math.hypot(...p), (focal * R) / Math.sqrt(D * D - R * R), 1e-5), `joint radius ${Math.hypot(...p)}`);
+  }
+  for (const p of volumeOutline(ball, { focal })) assert.ok(near(Math.hypot(...p), (focal * R) / D, 1e-5), `weak radius ${Math.hypot(...p)}`);
+  const spec = { centre: [12, -4, -17], radius: 8, lip: 0.8, rim: ALMOND };
+  for (const turn of [{ yaw: -0.5 }, { yaw: 0.6, pitch: 0.3 }]) {
+    const r = recessFaults({ ...HOUSING, at: [10, 0, 0], turn }, spec, { focal: 90, perspective: 'joint' }, `joint ${JSON.stringify(turn)}`, 40, 0.03);
+    assert.strictEqual(r.wrong, 0, `${r.wrong} differ, first ${r.first}`);
+    assert.ok(r.area > 0 && Math.abs(r.area - r.oracleArea) < 0.02 * r.full, `area ${r.area}, oracle ${r.oracleArea}`);
+  }
+});
+
+test('volume functions refuse bad input by name', async (t) => {
+  const s = HOUSING.sections;
+  const ok = { centre: [0, 0, -20], radius: 8, rim: ALMOND };
+  const out = (change, view) => () => volumeOutline(change === undefined ? undefined : change && { ...HOUSING, ...change }, view);
+  const section = (change) => out({ sections: [s[0], { ...s[1], ...change }] });
+  const swell = (change) => out({ swells: [{ y: 0, spread: 5, by: [1, 1] }, { y: 0, spread: 5, by: [1, 1], ...change }] });
+  const line = (curve, view, change = {}) => () => trace({ ...HOUSING, ...change }, curve, view);
+  const hole = (change, view) => () => recess(HOUSING, change && { ...ok, ...change }, view);
+  const T = TypeError, R = RangeError;
+  const cases = [
+    ['no volume', out(undefined), T, /^volumeOutline: volume must be \{ sections, round, swells, at, turn \}, got undefined$/],
+    ['null volume', out(null), T, /^volumeOutline: volume must be .* got null$/],
+    ['a volume list', () => trace([], [[0, 0]]), T, /^trace: volume must be \{ sections/],
+    ['null volume for recess', () => recess(null, ok), T, /^recess: volume must be .* got null$/],
+    ['null view', out({}, null), T, /^volumeOutline: view must be \{ view, up, focal, centre, perspective \}, got null$/],
+    ['a number for view', line([[0, 0]], 5), T, /^trace: view must be .* got 5$/],
+    ['null view for recess', hole({}, null), T, /^recess: view must be .* got null$/],
+    ['view direction', out({}, { view: [0, 1] }), T, /^volumeOutline: view must be a finite \[x, y, z\], got \[0, 1\]$/],
+    ['zero view', out({}, { view: [0, 0, 0] }), R, /^volumeOutline: view must have a length above 0$/],
+    ['up', out({}, { up: 'y' }), T, /^volumeOutline: up must be a finite \[x, y, z\], got y$/],
+    ['up along view', out({}, { up: [0, 0, 2] }), R, /^volumeOutline: up must not be zero or parallel to view$/],
+    ['focal', out({}, { focal: 0 }), R, /^volumeOutline: focal must be Infinity or a finite number above 0, got 0$/],
+    ['centre', out({}, { centre: [0, 0, NaN] }), T, /^volumeOutline: centre must be a finite \[x, y, z\], got \[0, 0, NaN\]$/],
+    ['perspective', out({}, { perspective: 'vertex' }), R, /^volumeOutline: perspective must be 'weak' or 'joint', got "vertex"$/],
+    ['one section', out({ sections: [s[0]] }), T, /^volumeOutline: sections must be a list of at least 2 sections, got 1$/],
+    ['null section', out({ sections: [s[0], null] }), T, /^volumeOutline: section 1 must be \{ y, half, power, shift \}, got null$/],
+    ['section y form', section({ y: '3' }), T, /^volumeOutline: section 1 y must be a finite number, got 3$/],
+    ['section y order', section({ y: -30 }), R, /^volumeOutline: section 1 y must be above the y of section 0, -30, got -30$/],
+    ['half form', section({ half: 5 }), T, /^volumeOutline: section 1 half must be \[across, depth\], 2 finite numbers, got 5$/],
+    ['half 0', section({ half: [5, 0] }), R, /^volumeOutline: section 1 half must hold numbers above 0, got \[5, 0\]$/],
+    ['power form', section({ power: NaN }), T, /^volumeOutline: section 1 power must be a finite number, got NaN$/],
+    ['power 1', section({ power: 1 }), R, /^volumeOutline: section 1 power must be in \[1\.2, 8\], got 1$/],
+    ['shift', section({ shift: [1] }), T, /^volumeOutline: section 1 shift must be \[x, z\], 2 finite numbers, got \[1\]$/],
+    ['round form', out({ round: 4 }), T, /^volumeOutline: round must be \[first, last\], 2 finite numbers, got 4$/],
+    ['round 0', out({ round: [4, 0] }), R, /^volumeOutline: round must hold heights above 0, got \[4, 0\]$/],
+    ['swells form', out({ swells: {} }), T, /^volumeOutline: swells must be a list, got/],
+    ['swell form', out({ swells: [5] }), T, /^volumeOutline: swell 0 must be \{ y, spread, by \}, got 5$/],
+    ['swell y form', swell({ y: undefined }), T, /^volumeOutline: swell 1 y must be a finite number, got undefined$/],
+    ['swell y outside', swell({ y: 31 }), R, /^volumeOutline: swell 1 y must be within the sections, -30 to 30, got 31$/],
+    ['swell spread form', swell({ spread: Infinity }), T, /^volumeOutline: swell 1 spread must be a finite number, got Infinity$/],
+    ['swell spread', swell({ spread: 0 }), R, /^volumeOutline: swell 1 spread must be above 0, got 0$/],
+    ['swell by form', swell({ by: 3 }), T, /^volumeOutline: swell 1 by must be \[across, depth\], 2 finite numbers, got 3$/],
+    ['swell by below 0', swell({ by: [-1, 2] }), R, /^volumeOutline: swell 1 by must hold numbers not below 0, at least one above 0, got \[-1, 2\]$/],
+    ['swell by 0', swell({ by: [0, 0] }), R, /^volumeOutline: swell 1 by must hold numbers not below 0, at least one above 0/],
+    ['at', out({ at: [1, 2] }), T, /^volumeOutline: at must be a finite \[x, y, z\], got \[1, 2\]$/],
+    ['turn form', out({ turn: null }), T, /^volumeOutline: turn must be \{ yaw, pitch, roll \}, got null$/],
+    ['turn angle', out({ turn: { pitch: NaN } }), T, /^volumeOutline: turn pitch must be a finite angle in radians, got NaN$/],
+    ['weak at behind the eye', out({ at: [0, 0, -60] }, { focal: 60 }), R, /^volumeOutline: focal \+ depth of at must be above 0, got 60 \+ -60/],
+    ['joint surface behind the eye', out({}, { focal: 20, perspective: 'joint' }), R, /^volumeOutline: focal \+ depth of the surface must be above 0, got 20 \+ -/],
+    ['no curve', line(undefined), T, /^trace: curve must be a non-empty list of \[around, y, out\], got undefined$/],
+    ['empty curve', line([]), T, /^trace: curve must be a non-empty list of \[around, y, out\], got \[\]$/],
+    ['curve point form', line([[0, 0], [1]]), T, /^trace: curve point 1 must be a finite \[around, y\] or \[around, y, out\], got \[1\]$/],
+    ['curve point value', line([[0, 0, Infinity]]), T, /^trace: curve point 0 must be a finite/],
+    ['curve y above the first end', line([[0, -50.5]]), R, /^trace: curve point 0 y must be from -50 to 48, the ends of the volume, got -50\.5$/],
+    ['curve y past the last end', line([[0, 0], [0, 49]]), R, /^trace: curve point 1 y must be from -50 to 48, the ends of the volume, got 49$/],
+    ['curve out', line([[0, 0, -1]]), R, /^trace: curve point 0 out must not be below 0, got -1$/],
+    ['joint curve behind the eye', line([[Math.PI, 0], [0, 0, 100]], { focal: 90, perspective: 'joint' }), R, /^trace: focal \+ depth of curve point 1 must be above 0/],
+    ['no spec', () => recess(HOUSING), T, /^recess: spec must be \{ centre, radius, lip, facing, rim \}, got undefined$/],
+    ['null spec', hole(null), T, /^recess: spec must be .* got null$/],
+    ['spec centre', hole({ centre: [0] }), T, /^recess: centre must be a finite \[x, y, z\], got \[0\]$/],
+    ['radius form', hole({ radius: undefined }), T, /^recess: radius must be a finite number, got undefined$/],
+    ['radius 0', hole({ radius: 0 }), R, /^recess: radius must be above 0, got 0$/],
+    ['lip form', hole({ lip: null }), T, /^recess: lip must be a finite number, got null$/],
+    ['lip below 0', hole({ lip: -1 }), R, /^recess: lip must not be below 0, got -1$/],
+    ['facing form', hole({ facing: 1 }), T, /^recess: facing must be a finite \[x, y, z\], got 1$/],
+    ['facing zero', hole({ facing: [0, 0, 0] }), R, /^recess: facing must have a length above 0$/],
+    ['facing along y', hole({ facing: [0, -3, 0] }), R, /^recess: facing must not be along the y axis of the volume$/],
+    ['rim form', hole({ rim: null }), T, /^recess: rim must be a list of at least 3 \[azimuth, elevation\] points, got null$/],
+    ['empty rim', hole({ rim: [] }), T, /^recess: rim must be a list of at least 3 .* got 0$/],
+    ['rim point form', hole({ rim: [[0, 0], [1, 0], 5] }), T, /^recess: rim point 2 must be \[azimuth, elevation\], 2 finite numbers, got 5$/],
+    ['rim angle', hole({ rim: [[0, 0], [1.6, 0], [0, 1]] }), R, /^recess: rim point 1 must hold angles in \[-1\.5, 1\.5\] radians, got \[1\.6, 0\]$/],
+    ['rim repeats its first point', hole({ rim: [[0, 0], [1, 0], [0, 1], [0, 0]] }), R, /^recess: rim point 3 must not repeat rim point 0, got \[0, 0\]$/],
+    ['rim on one line', hole({ rim: [[0, 0], [0.5, 0.5], [1, 1]] }), R, /^recess: rim must enclose an area/],
+    ['rim crosses itself', hole({ rim: [[-1, -1], [1, 1], [1, -0.5], [-1, 1]] }), R, /^recess: rim must turn once around its area centroid/],
+    ['rim turns twice', hole({ rim: [0, 2, 4, 1, 3].map((k) => [Math.sin(k * 1.2566), Math.cos(k * 1.2566)]) }), R, /^recess: rim must turn once/],
+    ['rim hidden from its centroid', hole({ rim: [[-1, -1], [1, -1], [1, 1], [0.8, 1], [0.8, -0.8], [-0.8, -0.8], [-0.8, 1], [-1, 1]] }), R, /^recess: rim must turn once/],
+    ['joint opening behind the eye', hole({ centre: [0, 0, -80] }, { focal: 70, perspective: 'joint' }), R, /^recess: (focal \+ depth of the opening must be above 0|the eye must be outside)/],
+    ['eye inside the shell', hole({ lip: 60 }, { focal: 70, perspective: 'joint' }), R, /^recess: the eye must be outside the rim's shell, farther than 68 from the ball's centre, got 50$/],
+  ];
+  for (const [name, fn, type, message] of cases) {
+    await t.test(name, () => assert.throws(fn, (e) => {
+      assert.ok(e instanceof type, `${e.constructor.name}, want ${type.name}: ${e.message}`);
+      assert.match(e.message, message);
+      return true;
+    }));
+  }
+});
+
+test('volume functions leave inputs alone and share no arrays with their results', () => {
+  const volume = { ...SEAM, at: [1, 2, 3], turn: { yaw: 0.5 } };
+  const curve = [[-1, -5, 0], [1, 4, 4], [3, 10, 4]];
+  const spec = { centre: [0, 0, -17], radius: 7, facing: [0, 0, -1], rim: ALMOND };
+  const view = { centre: [1, 1, 1], view: [0, 0, 1], up: [0, -1, 0] };
+  const given = [volume, curve, spec, view];
+  const before = JSON.stringify(given);
+  const arrays = (v, list = []) => {
+    if (Array.isArray(v)) list.push(v);
+    if (v && typeof v === 'object') for (const x of Object.values(v)) arrays(x, list);
+    return list;
+  };
+  const inputs = new Set(arrays(given));
+  for (const [name, run] of [['volumeOutline', () => volumeOutline(volume, view)], ['trace', () => trace(volume, curve, view)], ['recess', () => recess(volume, spec, view)]]) {
+    const a = run(), b = run();
+    assert.ok(JSON.stringify(a) === JSON.stringify(b), `${name}: a second call differs`);
+    const list = arrays(a);
+    assert.strictEqual(new Set(list).size, list.length, `${name}: one array appears twice in the result`);
+    assert.strictEqual(list.filter((x) => inputs.has(x)).length, 0, `${name}: the result holds an input array`);
+    structuredClone(a);
+  }
+  assert.strictEqual(JSON.stringify(given), before);
 });

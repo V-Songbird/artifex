@@ -1,6 +1,6 @@
 ---
 type: api_spec
-summary: "Shows a runnable custom Artifex piece and the public validation, noise, responsive-box, curve-contact and spatial-relation, interactive-piece and session, solving, build-stage reuse, rendering, closed-loop and drawing-rate, camera-rig, key-outline, depth-armature, cross-contour, path-growing, simulation, particle and ribbon, static-layer, sprite, image, colour-dissolve, soundtrack and film-finish entry points."
+summary: "Shows a runnable custom Artifex piece and the public validation, noise, responsive-box, curve-contact and spatial-relation, interactive-piece and session, solving, build-stage reuse, rendering, closed-loop and drawing-rate, camera-rig, key-outline, depth-armature, closed-volume and recess, cross-contour, path-growing, simulation, particle and ribbon, static-layer, sprite, image, colour-dissolve, soundtrack and film-finish entry points."
 related_files:
   - core/piece.js
   - core/sim.js
@@ -611,7 +611,7 @@ The runtime skill's [paint over a hidden mannequin](../../skills/artifex/referen
 
 ### Depth armature
 
-A depth armature poses any jointed thing in 3D, such as a limb, a crane arm, a tail or a branch, and projects it to the picture. Each segment has a length and a radius at each end. All five functions come from `artifex/core/armature.js`; they are pure and draw nothing. World points are `[x, y, z]`. With the default view, picture `x` is world `x`, picture `y` is world `y` (growing down, as on a canvas), and `z` is depth, growing away from the viewer, so `-z` points toward the viewer.
+A depth armature poses any jointed thing in 3D, such as a limb, a crane arm, a tail or a branch, and projects it to the picture. Each segment has a length and a radius at each end. It also draws [closed volumes and recesses](#closed-volumes-and-recesses) turned to any angle. All eight functions come from `artifex/core/armature.js`; they are pure and draw nothing. World points are `[x, y, z]`. With the default view, picture `x` is world `x`, picture `y` is world `y` (growing down, as on a canvas), and `z` is depth, growing away from the viewer, so `-z` points toward the viewer.
 
 | Function | Contract |
 | --- | --- |
@@ -620,6 +620,9 @@ A depth armature poses any jointed thing in 3D, such as a limb, a crane arm, a t
 | `fabrik(joints, target, { pole, maxBend, constraints, tolerance, iterations })` | Solves a chain of any number of joints toward `target` by FABRIK, keeping every segment's length and the root where it is. See [the `fabrik` function in full](#the-fabrik-function-in-full). |
 | `stance({ root, chains, up, compliance, softness, support, tolerance, iterations })` | Solves several chains hung from one `root` (`[x, y]` or `[x, y, z]`) toward world-locked contacts, each by `fabrik`. See [the `stance` function in full](#the-stance-function-in-full). |
 | `project(segments, { view, up, focal, centre, perspective })` | Projects segments `{ start, end, radius: [r0, r1] }`, such as the output of `pose`. `view` (default `[0, 0, 1]`) is the direction the viewer looks; `up` (default `[0, -1, 0]`) is made perpendicular to `view` and points up the picture. With `focal` `Infinity` (the default) the projection is orthographic; a finite `focal` above 0 scales the whole picture by `focal / (focal + mean depth)`, where the mean depth is that of every segment's start and end along `view`. Weak perspective scales the picture about `centre` (default `[0, 0, 0]`), which keeps its own picture point, and `depth` is measured from `centre` along `view`. To pose in canvas coordinates, pass the figure's middle, such as `[400, 300, 0]`; without it, a figure posed at `[400, 300, 100]` slides toward the picture origin as its scale changes. `perspective` `'weak'` (the default) is that one scale for the whole picture; `'joint'` divides each start and end by its own depth, `focal / (focal + depth)`, so a part aimed at the eye widens at its near end and narrows at its far one. With `focal` `Infinity` both are orthographic. Returns `{ scale, segments }`, each segment `{ a, b, depth: [za, zb], foreshortening, scale: [ka, kb], sections: [s0, s1] }`; the top-level `scale` is the mean-depth factor in both modes. |
+| `volumeOutline(volume, view)` | Returns the outline of a closed, turned volume as one ring of `[x, y]`. See [closed volumes and recesses](#closed-volumes-and-recesses). |
+| `trace(volume, curve, view)` | Follows a curve on a volume, or standing out from it, and says which stretches are in front of the volume, past its outline or hidden. See [`trace`](#trace-what-shows-of-a-curve). |
+| `recess(volume, spec, view)` | Returns what shows of a ball set in a recess, through an opening. See [`recess`](#recess-a-ball-behind-an-opening). |
 
 In each projected segment:
 
@@ -670,6 +673,129 @@ const out = stance({ root: [0, -80], up: [0, -1], chains: contacts.map((contact,
 `reach` and `pose` solve one chain each. A body of several chains on a trunk that bends is a pattern a piece writes over them, not a function of the module: the runtime skill's [pose table](../../skills/artifex/reference/films.md#a-trunk-that-bends-and-a-pose-table) spreads a lean, a side bend and a twist over pivots down the spine, then calls `reach` for each limb from the bent trunk.
 
 Run `node --test tests/armature.test.js` for these contracts.
+
+#### Closed volumes and recesses
+
+A volume is a solid built from sections stacked along one axis, with a rounded end above and below. `volumeOutline`, `trace` and `recess` turn it in yaw, pitch and roll and work out what shows, so the marks on it stay consistent at every angle. The results are numbers for your own marks to draw.
+
+```js
+const { volumeOutline, trace, recess } = require('artifex/core/armature.js');
+
+// A rounded housing with a raised seam, turned to the right and tipped up a little.
+const housing = {
+  sections: [
+    { y: -30, half: [34, 30], power: 2.4 },
+    { y: 30, half: [26, 28], shift: [0, 4] },
+  ],
+  round: [20, 14],
+  swells: [{ y: 10, spread: 12, by: [4, 4] }],
+  at: [200, 150, 0],
+  turn: { yaw: 0.7, pitch: 0.2 },
+};
+const outline = volumeOutline(housing);            // one closed ring
+
+// A handle that stands out from the wall: draw each visible run in its own way.
+const handle = trace(housing, [[0.6, -25, 0], [0.6, -10, 9], [0.6, 5, 0]]);
+for (const { state, points } of handle.runs) {
+  if (state !== 'hidden') drawLine(points, state === 'outside' ? 3 : 2);
+}
+
+// A ball in a port, set back 1 unit from the port's rim.
+const port = recess(housing, {
+  centre: [0, -15, -18], radius: 9, lip: 1,
+  rim: [[-0.7, 0], [0, 0.5], [0.7, 0], [0, -0.5]],
+});
+port.rings;                                        // what shows of the ball
+port.rim;                                          // the stretches of the port's edge that show
+```
+
+##### The volume
+
+Give all lengths in one unit and all angles in radians.
+
+| Field | What it sets |
+| --- | --- |
+| `sections` | At least two `{ y, half: [across, depth], power, shift: [x, z] }`, with each `y` above the one before. A section is the curve `\|x / across\|^power + \|z / depth\|^power = 1`. Both halves are above 0. `power` is from 1.2 to 8: 2 (the default) is an ellipse, less pinches it toward a diamond, and more squares it. `shift` (default `[0, 0]`) moves the section's centre. Each value passes smoothly through every section and never goes past the two sections it runs between. |
+| `round` | `[first, last]`: the heights of the two rounded ends, both above 0. The default is the smaller half of the section at that end. The volume runs from `y - round[0]` at the first section to `y + round[1]` at the last. |
+| `swells` | A list of `{ y, spread, by: [across, depth] }`. At its `y`, a swell adds `by` to the section's halves. The addition falls smoothly to 0 at a distance of `spread`: it is `by * (1 - t * t) ** 2`, where `t` is the distance divided by `spread`. A swell widens both opposite sides; change a section's `shift` too if only one side should move. Its `y` lies within the sections. Both numbers in `by` are 0 or more, and at least one is above 0. |
+| `at` | Where the volume's origin goes in the world. The default is `[0, 0, 0]`. |
+| `turn` | `{ yaw, pitch, roll }`, each 0 by default. The volume turns about its origin. |
+
+Before it turns, the stack runs down the picture along `+y`, `x` is to the right, and the front faces the viewer along `-z`. The three turns always apply in this order:
+
+1. `pitch` turns the volume about the `x` axis. A positive pitch turns the front up.
+2. `roll` turns it about the `z` axis. A positive roll is clockwise on a canvas.
+3. `yaw` turns it about the `y` axis. A positive yaw turns the front toward `+x`.
+
+##### The view
+
+`view` takes the same options as `project`: `{ view, up, focal, centre, perspective }`. Leave it out for the default view. Points, depths and scales match `project` in two cases: with `focal` `Infinity`, and with a finite `focal` and `perspective: 'joint'`.
+
+With a finite `focal` and the default `'weak'` perspective, a volume's one scale comes from the depth of its `at`, so its size does not change as it turns. `project` uses the mean depth of its segments instead, so the two can differ. To draw volumes and segments together, use the orthographic view, or give both the same `focal` and `centre` with `'joint'`.
+
+Sight lines are parallel in the orthographic and weak views. In a `'joint'` view with a finite `focal`, they meet at the eye.
+
+##### `volumeOutline`: the outer edge
+
+`volumeOutline` returns one closed ring that does not repeat its first point. Its shoelace sum, `x0 * y1 - x1 * y0` added up over its edges, is positive. It is the outer edge of the whole solid, so it keeps every hollow that shows, unlike a convex hull. A smooth volume can still have a sharp inward corner, where one part passes in front of another. If you can see through a hole in the solid, the hole is left out of the result.
+
+##### `trace`: what shows of a curve
+
+`curve` is a list of one or more addresses, each `[around, y, out]`:
+
+- `around` is the angle around the section, measured after dividing by its halves. It is 0 at the front and `Math.PI / 2` toward `+x`. It can be any number, and it is not wrapped between two addresses: `3` to `3.5` takes the short way, and `3` to `-2.8` goes back past the front.
+- `y` is a height, from one end of the volume to the other.
+- `out` (default 0, never below it) is how far the point stands off the surface, along the direction the surface faces.
+
+Between two addresses, the three numbers change evenly. The result is `{ points, runs }`:
+
+- `points` has one `{ at: [x, y], depth, scale, state }` for each address. `depth` and `scale` mean the same as in `project`.
+- `runs` is a list of `{ state, points }` along the curve. One run ends at the same point where the next begins. A single address gives one run with one point.
+
+| `state` | Meaning |
+| --- | --- |
+| `'front'` | The point shows, with the volume behind it. |
+| `'outside'` | The point shows past the outline. Its sight line misses the volume. A point with `out` 0 is never `'outside'`. |
+| `'hidden'` | The volume is between the point and the eye. This can happen even where the surface faces the eye, such as below a swell seen from above. |
+
+The curve is a thin line, so it hides nothing. If a part that stands out needs to cover something, paint that part as its own shape, in depth order.
+
+##### `recess`: a ball behind an opening
+
+`recess` describes a ball set into a volume, seen through an opening. For example, it can describe a lens in a port or a bearing in its seat. Its `spec` uses the volume's own frame, before the turn:
+
+| Field | What it sets |
+| --- | --- |
+| `centre`, `radius` | The ball. `centre` is measured from the volume's origin, and `radius` is above 0. |
+| `lip` | How far the rim stands off the ball: 0 (the default) or more. The rim lies on a sphere of radius `radius + lip` around the ball. A larger `lip` hides more of the ball at an angle. |
+| `facing` | The opening's `forward` direction. The default is `[0, 0, -1]`, the front. It cannot lie along the volume's `y` axis. Two more directions follow from it: `side` is `[0, -1, 0] × forward`, and `normal` is `forward × side`. At the default, `side` is `+x` and `normal` is `-y`, up the picture. |
+| `rim` | At least three `[azimuth, elevation]` points around the opening, each angle from -1.5 to 1.5. Positive azimuth is toward `side`, and positive elevation is toward `normal`. The points are joined by straight lines between their angles. List them in either direction, and do not repeat the first one. A straight line from the rim's area centroid must reach every point of the rim without crossing it. |
+
+The opening cuts a cone out of the volume, from the ball's centre out through the rim. A ball sunk below the surface is therefore clear along `forward` when the opening surrounds that direction. At an angle, the cone's walls and the rest of the volume can hide it. As the volume turns away, the opening narrows to a wedge between the rim and the ball's edge, then disappears. If the ball stands out where nothing covers it, it keeps showing until its opening turns away.
+
+The result is `{ rings, rim, frame }`:
+
+- `rings` has one ring for each separate area that shows. These rings have a positive shoelace sum, and a hole in an area is a ring with a negative sum. No ring repeats its first point. Nothing showing gives `[]`. Fill all the rings as one path.
+- `rim` has the stretches of the opening's edge that show. It does not include the ball's edge, or an edge made by the rest of the volume. If the whole rim shows, there is one stretch that ends at its first point.
+- `frame` is `{ centre, forward, side, normal }` in world coordinates. Use it to place a detail on the ball. For a disc on the ball, give `project` a short segment along the direction the disc faces, with the disc's centre and radius at its start. The start section is the ellipse to draw.
+
+##### Accuracy limits
+
+The sizes below are fixed. Crossings are solved between the samples, so they are not tied to the sample spacing.
+
+- **Outline:** it uses 96 positions around the volume. Along the stack, it uses 16 steps between neighbouring sections or swell heights and 24 angles in each rounded end. Between those points, its edges are straight. Points closer together than about 1/100,000 of the volume's size are merged.
+- **Sight lines:** each line uses 97 samples where it crosses the volume's bounding box. It then searches for the exact low point next to every low sample, and again on any swell too thin for the samples. A part that only grazes the line can still be missed.
+- **Curves:** `trace` checks 8 even steps between neighbouring addresses. It can miss two changes inside one step, so use more addresses for tight curves and thin parts.
+- **Openings:** `recess` uses at least 64 positions around the rim and 16 steps from its centroid to its edge. A visible or hidden area that fits between those positions can be missed.
+
+##### What the functions refuse
+
+The functions never change their inputs, and their results share no arrays with those inputs or with each other. A wrong type or form throws a `TypeError`, and a value out of range throws a `RangeError`. Each message names the function and the field, such as `trace: curve point 2 out must not be below 0, got -1` or `recess: rim point 3 must not repeat rim point 0, got [0, 0]`. The functions also refuse:
+
+- the view options that `project` refuses
+- a weak view that puts `at` at or behind the eye
+- a joint view where any point of the outlined surface, the curve or the opening is at or behind the eye
+- a joint view whose eye is inside the rim's sphere
 
 #### The `fabrik` function in full
 

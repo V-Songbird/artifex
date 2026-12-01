@@ -1,7 +1,7 @@
 ---
 type: knowledge
-summary: "How to build a face and head that read at close range, in a still or a film: head units placed by one transform, proportions as ratios and how a style shifts them, measuring landmarks and outlines from a reference, the ear's three forms, asymmetry and a slight turn, eyes and brows at rest and in motion (the white and socket shaded as a ball, gaze changes, blink timing, brow shapes, a figure that listens), a face on an object (where it sits, how much face, features from its own parts, its idle life), nose and cast shadows under overhangs, the lips' structure, hairline, hair flow, its shadow and rims that fold, jaw, neck width and slope, collarbones, skin with one far-side shade mass and a contained blush, and hands toward the camera; read before drawing a face large enough to show its features, or a face on an object at any size."
-related_files: ["skills/artifex/SKILL.md", "skills/artifex/reference/films.md", "skills/artifex/reference/materials.md", "core/geom.js"]
+summary: "How to build a face and head that read at close range, in a still or a film: head units placed by one transform, proportions as ratios and how a style shifts them, measuring landmarks and outlines from a reference, the ear's three forms, asymmetry and a slight turn, a head turned in depth from the front to profile (the skull and jaw wedge, the cheek, the nose past the outline, the far eye and lips, and an eyeball behind its lids), eyes and brows at rest and in motion (the white and socket shaded as a ball, gaze changes, blink timing, brow shapes, a figure that listens), a face on an object (where it sits, how much face, features from its own parts, its idle life), nose and cast shadows under overhangs, the lips' structure, hairline, hair flow, its shadow and rims that fold, jaw, neck width and slope, collarbones, skin with one far-side shade mass and a contained blush, and hands toward the camera; read before drawing a face large enough to show its features, or a face on an object at any size."
+related_files: ["skills/artifex/SKILL.md", "skills/artifex/reference/films.md", "skills/artifex/reference/materials.md", "core/geom.js", "core/armature.js"]
 ---
 
 # Faces
@@ -11,6 +11,7 @@ related_files: ["skills/artifex/SKILL.md", "skills/artifex/reference/films.md", 
 - [Build the face in head units](#build-the-face-in-head-units)
 - [Measure from a reference](#measure-from-a-reference)
 - [Asymmetry and a slight turn](#asymmetry-and-a-slight-turn)
+- [Turn the head in depth](#turn-the-head-in-depth)
 - [Eyes and brows](#eyes-and-brows)
 - [Eyes and brows in motion](#eyes-and-brows-in-motion)
 - [A face on an object](#a-face-on-an-object)
@@ -185,19 +186,173 @@ const turned = ([x, y, z], yaw) => [x * Math.cos(yaw) + z * Math.sin(yaw), y];
 ```
 
   The features then crowd towards the far edge, and the near cheek shows wider
-  between the centre line and the outline.
-- **Avoid the three-quarter view unless the beat needs it.** Every feature
-  changes shape in it: the far eye narrows, the nose covers part of the far
-  cheek, the mouth curves around the face and the far cheekbone becomes the
-  outline. Each of these shapes can go wrong, and the view reads only when
-  they agree with each other. A front view with a slight turn reads far more
-  reliably. When a beat
-  needs a three-quarter head, see [a face that acts](films.md#a-face-that-acts).
+  between the centre line and the outline. Here `z` grows towards the viewer;
+  in the [depth armature](../../../docs/apis/piece-api.md#depth-armature) it
+  grows away, so a landmark changes the sign of its `z` between the two. A
+  positive yaw is the same turn in both. Past a slight turn the outline
+  changes too, and every feature changes shape:
+  [turn the head in depth](#turn-the-head-in-depth).
 - **Reshape a face with a smooth warp, and move what is attached to it.** To
   make a face narrower, narrow it towards its centre line with a weight that
   grows from the cheekbones down to the jaw. Then move the ears and the edges
   of the hair with the outline. Narrowing it at the temples crowds the eyes
   and opens a step at the hairline.
+
+## Turn the head in depth
+
+A three-quarter head reads when its shapes agree: the far cheekbone becomes
+the outline and cuts the lips, the far eye narrows behind it, the nose
+overlaps the far cheek, and the mouth curves around the face. Drawn one by
+one they drift apart. Placed on one turned volume they come from the same
+surface, so they agree at every angle from the front to profile.
+`volumeOutline`, `trace` and `recess` from `artifex/core/armature.js`
+([closed volumes](../../../docs/apis/piece-api.md#closed-volumes-and-recesses))
+do that, and the three angles are enough to see any pose of the same head.
+
+What follows says what each choice changes. It sets no style and no
+proportions: a flat or graphic style can take only the outline and the cuts,
+a creature can take other sections, and a drawn key can be traced over any of
+it. The finished contour and marks are still the piece's own.
+
+- **The sections are the skull and the jaw wedge.** Stack them from the crown
+  to the chin. The half across sets the front view, the half in depth sets the
+  profile, and the two are separate choices: a head is usually deeper than it
+  is wide. A shift in `z` slides a section forward (below 0) or back. Skull
+  sections shifted back with a chin shifted forward make the wedge, and the
+  back of the jaw rises towards the ear. A higher power squares the section,
+  so the front of the face turns into its side in a shorter space; a lower one
+  rounds it. A long round under the last section gives a soft chin, and a
+  short one a blunt chin. A last section that narrows too fast above its round
+  leaves a step on the jaw that reads as a neck.
+- **A swell is a cheekbone or a brow.** Its height places the turn of the
+  outline, its spread says how sharp that turn is, its amount across widens
+  the front view, and its amount in depth moves the profile. A cheek swell
+  under a brow swell leaves the socket between them, so the far outline of a
+  three-quarter face runs out over the brow, in at the eye and out again over
+  the cheek. A swell grows on both sides of its section, so a brow swell in
+  depth also swells the back of the head, which shows in profile; hair can
+  cover it, or a section at that height with a small shift forward evens it
+  out.
+- **What stands off the face goes past the outline.** `trace` follows a curve
+  given by its angle around the head, its height, and how far it stands `out`
+  from the skin. Near the front the bridge of the nose is `'front'`, drawn
+  over the face; as the head turns it crosses the far cheek and becomes
+  `'outside'`, and from there it is the contour of the profile. A larger `out`
+  at the tip moves that crossing to a smaller turn. A flat mark, with `out` 0,
+  is cut at the outline and never goes past it.
+- **The cheek and the turn of the face cut the far side.** A lip curve, a brow
+  or a lid crease run through `trace` ends at the point where the head hides
+  it, so a mouth in three-quarter keeps its near corner and loses the far one
+  instead of shrinking as a whole. Give a mouth a seam, an upper edge and a
+  lower edge, all meeting in the corners, each standing out most at its
+  middle. In profile those middles make the two small steps of the lips. Fill
+  each lip between two of its cut curves, the two halves of the mouth one at a
+  time: in profile the far half lies behind the near one and folds the fill
+  onto itself.
+- **Traced curves hide nothing.** A curve says where a nose is, not that the
+  nose covers the eye behind it. Paint the nose as its own mass after the far
+  eye and the cheek: the ridge, the underside, and back up the wing on the
+  side that shows, with the wing's points well inside the face so that the
+  fill covers the face's outline behind it. Then stroke only the ridge's
+  `'outside'` runs as the contour and leave its front to the shading of
+  [the nose](#nose). An ear works the same way: behind the head while its side
+  faces away, over it once that side turns to the viewer.
+- **The eyeball is a ball in a recess, and the lids are its rim.** From the
+  front the opening is the rim's own almond. As the head turns, the ball's
+  edge cuts the far corner off, the almond shortens, and in profile what is
+  left is a wedge, open towards the front of the face and closed at the outer
+  corner. Draw the lids along `rim`, which holds only the lid edges that show,
+  with the upper one heavier. The ball's edge needs no lid line; the cornea is
+  a small bump past it where the style shows one.
+  - A ball set deeper goes sooner behind the bridge and the cheek, and the far
+    eye narrows faster. One set shallow stands past the far outline and bulges.
+  - `facing` turned outward a little, away from the nose, opens the near eye
+    in profile and turns the far one away sooner.
+  - `lip` is the thickness of the lids. A thicker lid covers more of the ball
+    from the side and from above or below, and leaves a smaller wedge.
+  - The rim's points set the almond. The higher point of the upper lid can sit
+    nearer the nose and the lower one's lowest point further out. Closing the
+    eye lowers the upper points towards the lower ones, and the line bends
+    over the ball by itself.
+- **The iris turns with the ball.** `frame` gives the ball's centre and
+  forward direction. The iris is a circle around the gaze: pass `project` a
+  short segment along the gaze from the middle of that circle, and the
+  section at its start is the ellipse to fill, clipped to `rings`. The pupil
+  is a smaller one on the same axis. To look aside, turn that axis and leave
+  the lids where they are.
+- **Yaw picks the far side.** A positive yaw turns the face towards the
+  picture's right, so the right cheek is the far outline; a negative one
+  mirrors it. The far eye goes first, then the far corner of the mouth, then
+  the far nostril.
+- **Pitch bends every level line.** Looking up, the lines of the eyes and the
+  mouth arch upwards in the middle, the underside of the chin, the nose and
+  the upper lids shows, the forehead shortens and the ears drop. Looking down,
+  those lines sag, the crown grows, and the brows come close to the eyes.
+  Features drawn on straight lines in a tipped head read as a mask.
+- **Roll tilts all of it together**, the eye line, the mouth and the outline.
+  The order is pitch, then roll, then yaw. Passing the same `turn` object to
+  every call keeps the eyes in the head.
+
+```js
+const { volumeOutline, trace, recess, project } = require('artifex/core/armature.js');
+// In head units, the origin between the eyes, facing -z. Every value is
+// invented for this example, to show the parts and not a face to copy.
+const head = {
+  sections: [
+    { y: -0.8, half: [1.1, 1.3], shift: [0, 0.35] },
+    { y: 0, half: [1.08, 1.3], power: 2.2, shift: [0, 0.35] },
+    { y: 0.75, half: [0.95, 1.1], power: 2.2, shift: [0, 0.1] },
+    { y: 1.35, half: [0.7, 0.8], shift: [0, -0.15] },
+  ],
+  round: [1, 0.5],
+  swells: [{ y: -0.4, spread: 0.35, by: [0.02, 0.08] }, { y: 0.5, spread: 0.45, by: [0.08, 0.06] }],
+  turn: { yaw: 1, pitch: 0.1, roll: 0.05 },
+};
+const face = volumeOutline(head);
+// Standing off the skin: the bridge of the nose, and the seam of the lips.
+const nose = trace(head, [[0, -0.05, 0.03], [0, 0.3, 0.17], [0, 0.6, 0.45], [0, 0.78, 0.05]]);
+const seam = trace(head, [-0.6, -0.3, 0, 0.3, 0.6].map((a) => [a, 1.15, 0.035 * (1 - (a / 0.6) ** 2)]));
+// One lid rim, mirrored for the other side. A point's azimuth is positive towards the picture's right.
+const LIDS = [[-0.9, -0.1], [-0.5, 0.25], [0, 0.4], [0.5, 0.3], [0.9, 0], [0.4, -0.25], [-0.3, -0.3]];
+const eyes = [1, -1].map((side) => recess(head, {
+  centre: [side * 0.5, 0, -0.55], radius: 0.32, lip: 0.04, facing: [side * 0.2, 0, -1],
+  rim: LIDS.map(([a, e]) => [side * a, e]),
+}));
+// The iris of the near eye: a circle 0.5 radians around the ball's forward axis.
+const { centre, forward } = eyes[1].frame;
+const along = (d) => centre.map((c, k) => c + d * forward[k]);
+const iris = project([{ start: along(0.32 * Math.cos(0.5)), end: along(0.5), radius: [0.32 * Math.sin(0.5), 0] }]).segments[0].sections[0];
+
+const size = (rings) => rings.flat().reduce((m, [x]) => [Math.min(m[0], x), Math.max(m[1], x)], [Infinity, -Infinity]).reduce((a, b) => b - a);
+if (!nose.runs.some((run) => run.state === 'outside')) throw new Error('the nose does not break the outline');
+if (seam.points[4].state !== 'hidden') throw new Error('the far corner of the mouth shows');
+if (!(size(eyes[0].rings) < 0.8 * size(eyes[1].rings))) throw new Error('the far eye is not narrower');
+
+// In draw, in head units: the face, the eyes, the marks on the face, and the nose last.
+const path = (points) => points.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+g.beginPath(); path(face); g.fill();
+for (const eye of eyes) {
+  g.save();
+  g.beginPath();
+  for (const ring of eye.rings) { path(ring); g.closePath(); }
+  g.fillStyle = '#f4efe6'; g.fill();
+  if (eye === eyes[1]) {
+    g.clip();
+    g.beginPath(); g.ellipse(...iris.centre, iris.major, iris.minor, iris.angle, 0, 2 * Math.PI);
+    g.fillStyle = '#51756b'; g.fill();
+  }
+  g.restore();
+  for (const lid of eye.rim) { g.beginPath(); path(lid); g.stroke(); }
+}
+for (const run of seam.runs) if (run.state !== 'hidden') { g.beginPath(); path(run.points); g.stroke(); }
+g.beginPath(); path(nose.points.map((p) => p.at)); g.fill();
+for (const run of nose.runs) if (run.state === 'outside') { g.beginPath(); path(run.points); g.stroke(); }
+```
+
+To judge a turn, draw the same head at every 15 degrees of yaw, level, looking
+up and looking down, and look at the far eye, the nose, the far corner of the
+mouth and the cheek at the size the piece shows them. A mark that jumps
+between two neighbours is placed off the volume.
 
 ## Eyes and brows
 
