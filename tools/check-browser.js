@@ -1535,22 +1535,65 @@ function poolSource() {
 
 // Serialized into the page: one film of `name` drawn by `workers` frame workers,
 // as poolVerdict reads it: the page's example, or the one in the bundle `source`.
+// From one thread it also returns `frames`, a hash of the converted bytes of each
+// frame handed to the encoder, and `video`, one of each sample the encoder
+// returned, so a film that does not repeat can be laid to one or the other. Both
+// are null for a pool and where a frame was handed over as a canvas.
 async function exportBytes(name, workers, source) {
-  let report;
-  if (source) {
-    const req = new Function(source + '\nreturn __require("");')();
-    const { validate, solve } = req('core/piece.js');
-    const piece = validate(req('examples/index.js')[name]);
-    report = await req('core/export.js').mp4(piece, solve(piece), name, { workers, bundle: source });
-  } else {
-    const api = window.__artifex;
-    if (!Object.prototype.hasOwnProperty.call(api.examples, name)) throw new Error(name + ': the page has no such example');
-    api.select(name);
-    report = await api.film({ workers });
+  // Two 32-bit lanes. Each step is one-to-one, so a single changed word always
+  // changes the hash. One loop with no closure: a call per word is ten times slower.
+  const hash = (data) => {
+    const words = new Uint32Array(data.buffer, data.byteOffset, data.byteLength >> 2);
+    const tail = words.length * 4, n = words.length + data.byteLength - tail;
+    let a = 0x811c9dc5 | 0, b = 0x9e3779b9 | 0;
+    for (let i = 0; i < n; i++) {
+      const w = (i < words.length ? words[i] : data[tail + i - words.length]) | 0;
+      a = Math.imul(a ^ w, 0x01000193); a = (a << 13) | (a >>> 19);
+      b = Math.imul((b + w) | 0, 0x85ebca6b); b = (b << 7) | (b >>> 25);
+    }
+    return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0');
+  };
+  const { VideoEncoder: Encoder, VideoFrame: Frame } = globalThis;
+  // Each pass of an export makes one encoder, so the last one's hashes are the film's.
+  let seen = { frames: [], video: [] };
+  if (workers === 1) {
+    globalThis.VideoEncoder = class extends Encoder {
+      constructor({ output, error }) {
+        const own = seen = { frames: [], video: [] };
+        super({ error, output(chunk, meta) {
+          const data = new Uint8Array(chunk.byteLength);
+          chunk.copyTo(data);
+          own.video.push(hash(data));
+          output(chunk, meta);
+        } });
+      }
+    };
+    globalThis.VideoFrame = function (data, init) {
+      seen.frames.push(ArrayBuffer.isView(data) ? hash(data) : null);
+      return new Frame(data, init);
+    };
   }
+  let report;
+  try {
+    if (source) {
+      const req = new Function(source + '\nreturn __require("");')();
+      const { validate, solve } = req('core/piece.js');
+      const piece = validate(req('examples/index.js')[name]);
+      report = await req('core/export.js').mp4(piece, solve(piece), name, { workers, bundle: source });
+    } else {
+      const api = window.__artifex;
+      if (!Object.prototype.hasOwnProperty.call(api.examples, name)) throw new Error(name + ': the page has no such example');
+      api.select(name);
+      report = await api.film({ workers });
+    }
+  } finally {
+    if (workers === 1) Object.assign(globalThis, { VideoEncoder: Encoder, VideoFrame: Frame });
+  }
+  const whole = seen.frames.length === report.frames && seen.video.length === report.frames && !seen.frames.includes(null);
   const bytes = await report.blob.arrayBuffer();
   const sha = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) => b.toString(16).padStart(2, '0')).join('');
   return {
+    frames: whole ? seen.frames : null, video: whole ? seen.video : null,
     workers: report.workers, workerRedraws: report.workerRedraws, conversion: report.conversion, quantizer: report.quantizer,
     rasterizer: report.rasterizer, rasterizerBeforeRedraw: report.rasterizerBeforeRedraw,
     contextLost: report.contextLost, encoderError: report.encoderError, bytes: bytes.byteLength, sha,
@@ -1558,10 +1601,24 @@ async function exportBytes(name, workers, source) {
 }
 
 /**
+ * Why two one-thread films of one recipe, `a` and `b` as exportBytes gives them,
+ * hold different bytes. The frames are compared as converted, so a difference in
+ * them is the drawing's or the conversion's.
+ */
+function repeatCause(a, b) {
+  if (!a.frames || !b.frames) return 'whether its frames or the encoder differ cannot be told, because the check did not see every frame as bytes';
+  if (a.frames.length !== b.frames.length) return 'the films hold ' + a.frames.length + ' and ' + b.frames.length + ' frames';
+  const at = a.frames.flatMap((hash, i) => (hash === b.frames[i] ? [] : [i]));
+  if (at.length) return 'the frames handed to the encoder differ, ' + at.length + ' of ' + a.frames.length + ' from frame ' + at[0];
+  return a.video.join() === b.video.join() ? 'its frames and its encoded video are the same, so the rest of the file differs'
+    : 'the encoder returned different video for the same frames';
+}
+
+/**
  * What `runs`, exportBytes' answers for POOL_RUNS in order, say of `name`'s film
  * from one thread and from a pool: { result, why }. `result` is 'matches',
  * 'differs', 'control did not repeat' where the one-thread film differs from
- * itself, 'not comparable' where `options.allowFallback` accepts a fallback or
+ * itself, `why` ending in repeatCause's reason, 'not comparable' where `options.allowFallback` accepts a fallback or
  * routes that differ, or 'failed' where the films cannot be compared: without
  * that option, any fallback; with or without it, a pool that never started or
  * whose frames the page drew again, which compares one thread with itself.
@@ -1586,7 +1643,7 @@ function poolVerdict(options, name, runs) {
   if (fell) return { result: options.allowFallback ? 'not comparable' : 'failed', why: fell };
   const [one, , again] = runs;
   if (!same(one, again)) {
-    return { result: 'control did not repeat', why: name + ': its one-thread film does not repeat (' + film(one) + ', then ' + film(again) + '), so a pool cannot be compared with it' };
+    return { result: 'control did not repeat', why: name + ': its one-thread film does not repeat (' + film(one) + ', then ' + film(again) + '), so a pool cannot be compared with it: ' + repeatCause(one, again) };
   }
   const i = runs.findIndex((r) => !same(r, one));
   return i < 0 ? { result: 'matches', why: null } : {
@@ -1622,7 +1679,7 @@ function poolPhrase({ name, required, workers, result, why }) {
   const pool = workers + ' frame workers';
   return film + (result === 'matches' ? ' held the same bytes from one thread and from ' + pool
     : result === 'differs' ? ' differed between one thread, which repeated, and ' + pool
-      : result === 'control did not repeat' ? ' was not compared with ' + pool + ', because it did not repeat on one thread'
+      : result === 'control did not repeat' ? ' was not compared with ' + pool + ' (' + why + ')'
         : ' could not be compared with ' + pool + ' (' + why + ')');
 }
 

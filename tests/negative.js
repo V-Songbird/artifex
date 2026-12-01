@@ -579,6 +579,27 @@ const MUTATIONS = [
     expect: 'the pool comparison passes only four films of the same bytes from one thread and from a pool that drew them itself',
   },
   {
+    why: 'a film whose frames nobody hashed is called the encoder\'s doing',
+    file: 'tools/check-browser.js',
+    from: "if (!a.frames || !b.frames) return 'whether",
+    to: "if (!a.frames || !b.frames) return true ? 'the encoder returned different video for the same frames' : 'whether",
+    expect: 'a one-thread film that does not repeat is laid to its frames or to the encoder only where the hashes show which',
+  },
+  {
+    why: 'frames a dropped pass handed over are kept among the film\'s',
+    file: 'tools/check-browser.js',
+    from: 'const own = seen = { frames: [], video: [] };',
+    to: 'const own = seen;',
+    expect: 'a one-thread export hashes the frames and samples of the pass that made the film, and puts the encoder and frame back',
+  },
+  {
+    why: 'the check\'s wrapped encoder stays in the page for the next film',
+    file: 'tools/check-browser.js',
+    from: 'if (workers === 1) Object.assign(globalThis, { VideoEncoder: Encoder, VideoFrame: Frame });',
+    to: '',
+    expect: 'a one-thread export hashes the frames and samples of the pass that made the film, and puts the encoder and frame back',
+  },
+  {
     why: 'the browser check never runs the pool comparison',
     file: 'tools/check-browser.js',
     from: 'const poolComparison = await checkPool(client, context, named, options);',

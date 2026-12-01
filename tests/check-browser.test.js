@@ -759,7 +759,7 @@ test('the pool comparison passes only four films of the same bytes from one thre
     [2, { workers: 8 }, 'failed', 'a: film 3 of 4 was drawn with workers: 8, not 1'],
     [3, { workerRedraws: 2 }, 'failed', 'a: film 4 of 4 reports 2 frames its workers failed and the page drew, not 0'],
     [3, { workerRedraws: undefined }, 'failed', 'a: film 4 of 4 reports undefined frames its workers failed and the page drew, not 0'],
-    [2, { sha: 'b'.repeat(64) }, 'control did not repeat', 'a: its one-thread film does not repeat (9 bytes, sha256 aaaaaaaaaaaaaaaa, then 9 bytes, sha256 bbbbbbbbbbbbbbbb), so a pool cannot be compared with it'],
+    [2, { sha: 'b'.repeat(64) }, 'control did not repeat', 'a: its one-thread film does not repeat (9 bytes, sha256 aaaaaaaaaaaaaaaa, then 9 bytes, sha256 bbbbbbbbbbbbbbbb), so a pool cannot be compared with it: whether its frames or the encoder differ cannot be told, because the check did not see every frame as bytes'],
     [3, { sha: 'b'.repeat(64) }, 'differs', 'a: film 4 of 4, from 8 frame workers, holds 9 bytes, sha256 bbbbbbbbbbbbbbbb, and the one-thread film 9 bytes, sha256 aaaaaaaaaaaaaaaa'],
     [1, { bytes: 8 }, 'differs', 'a: film 2 of 4, from 8 frame workers, holds 8 bytes, sha256 aaaaaaaaaaaaaaaa, and the one-thread film 9 bytes, sha256 aaaaaaaaaaaaaaaa'],
   ]) {
@@ -767,6 +767,27 @@ test('the pool comparison passes only four films of the same bytes from one thre
     for (const options of [{}, { allowFallback: true }]) assert.deepEqual(poolVerdict(options, 'a', runs(at, extra)), { result, why });
   }
   assert.deepEqual(poolVerdict({}, 'a', runs().slice(1)), { result: 'failed', why: 'a: compared 3 films, not 4' });
+});
+
+test('a one-thread film that does not repeat is laid to its frames or to the encoder only where the hashes show which', () => {
+  const runs = (a, b, sha = 'b'.repeat(64)) => [POOLED(1, a), POOLED(POOL_WORKERS), POOLED(1, { sha, ...b }), POOLED(POOL_WORKERS)];
+  const A = { frames: ['0', '1', '2', '3'], video: ['p', 'q', 'r', 's'] };
+  const unseen = 'whether its frames or the encoder differ cannot be told, because the check did not see every frame as bytes';
+  for (const [a, b, why] of [
+    [A, { frames: ['0', 'x', '2', 'y'], video: ['p', 'x', 'y', 'z'] }, 'the frames handed to the encoder differ, 2 of 4 from frame 1'],
+    [A, { frames: ['0', '1', '2', 'y'], video: A.video }, 'the frames handed to the encoder differ, 1 of 4 from frame 3'],
+    [A, { ...A, video: ['p', 'q', 'r', 'x'] }, 'the encoder returned different video for the same frames'],
+    [A, A, 'its frames and its encoded video are the same, so the rest of the file differs'],
+    [A, { frames: ['0', '1', '2'], video: ['p', 'q', 'r'] }, 'the films hold 4 and 3 frames'],
+    [A, { frames: null, video: null }, unseen],
+    [{ frames: null, video: null }, A, unseen],
+  ]) {
+    const { result, why: said } = poolVerdict({}, 'a', runs(a, b));
+    assert.equal(result, 'control did not repeat');
+    assert.equal(said.slice(said.indexOf('compared with it: ') + 'compared with it: '.length), why);
+  }
+  // Bytes that match are a match, whatever the frames were: an encoder can round a difference away.
+  assert.deepEqual(poolVerdict({}, 'a', runs(A, { ...A, frames: ['0', '1', '2', 'y'] }, 'a'.repeat(64))), { result: 'matches', why: null });
 });
 
 test('the pool comparison fails on a fallback or on routes that differ, and only --allow-fallback calls them not comparable', () => {
@@ -830,7 +851,7 @@ test('the pool comparison exports the named piece with the workers asked for and
     contextLost: false, encoderError: null, blob: new Blob(['abc']), frames: 4,
   };
   const { blob, frames, ...kept } = report;
-  const want = { ...kept, bytes: 3, sha: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' };
+  const want = { ...kept, frames: null, video: null, bytes: 3, sha: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' };
   globalThis.window = { __artifex: { examples: { a: {} }, select: (name) => log.push(name), film: async (opts) => { log.push(opts); return report; } } };
   t.after(() => { delete globalThis.window; delete globalThis.__pooledExport; });
   assert.deepEqual(await exportBytes('a', 8), want);
@@ -846,6 +867,69 @@ test('the pool comparison exports the named piece with the workers asked for and
   })[id];`;
   assert.deepEqual(await exportBytes('b', 8, source), want);
   assert.deepEqual(log, [[{ valid: 'own' }, { solved: { valid: 'own' } }, 'b', { workers: 8, bundle: source }]]);
+});
+
+test('a one-thread export hashes the frames and samples of the pass that made the film, and puts the encoder and frame back', async (t) => {
+  class Encoder {
+    static isConfigSupported() { return 'asked'; }
+    constructor(init) { this.init = init; }
+  }
+  class Frame { constructor(data, init) { this.data = data; this.init = init; } }
+  const CANVAS = { width: 4, height: 2 };
+  const returned = [];
+  // One pass: an encoder, its frames, and a sample for each.
+  const pass = (frames, samples) => {
+    const encoder = new globalThis.VideoEncoder({ output: (chunk, meta) => returned.push([chunk, meta]), error() {} });
+    frames.forEach((data, i) => assert.deepEqual({ ...new globalThis.VideoFrame(data, { timestamp: i }) }, { data, init: { timestamp: i } }, 'the frame made is the browser\'s own'));
+    for (const bytes of samples) encoder.init.output({ byteLength: bytes.length, copyTo: (to) => to.set(bytes) }, 'meta');
+  };
+  const bytes = (...v) => Uint8Array.from(v);
+  let draw;
+  const film = async () => { draw(); return { frames: 2, blob: new Blob(['abc']) }; };
+  Object.assign(globalThis, { VideoEncoder: Encoder, VideoFrame: Frame, window: { __artifex: { examples: { a: {} }, select() {}, film } }, __pooledExport: film });
+  t.after(() => { for (const k of ['VideoEncoder', 'VideoFrame', 'window', '__pooledExport']) delete globalThis[k]; });
+  const source = `const __require = () => (id) => ({ 'core/piece.js': { validate: (p) => p, solve: (p) => p }, 'examples/index.js': {}, 'core/export.js': { mp4: globalThis.__pooledExport } })[id];`;
+  const run = async (next, workers = 1, ...from) => {
+    draw = next;
+    const { frames, video } = await exportBytes('a', workers, ...from);
+    assert.ok(globalThis.VideoEncoder === Encoder && globalThis.VideoFrame === Frame, 'both are put back');
+    return { frames, video };
+  };
+
+  const samples = [bytes(1, 2, 3), bytes(4)];
+  const frames = [bytes(1, 2, 3, 4, 5, 6), bytes(7, 8, 9, 10, 11, 12)];
+  const first = await run(() => { assert.equal(globalThis.VideoEncoder.isConfigSupported(), 'asked'); pass(frames, samples); });
+  for (const list of [first.frames, first.video]) {
+    assert.equal(list.length, 2);
+    for (const hash of list) assert.match(hash, /^[0-9a-f]{16}$/);
+  }
+  assert.equal(returned[0][1], 'meta', 'the exporter still gets each sample');
+  assert.deepEqual(await run(() => pass(frames, samples), 1, source), first, 'the same film from a bundle');
+  // A changed first word or tail byte changes its frame's hash and no other, and a sample's likewise.
+  for (const at of [0, 5]) {
+    const changed = [frames[0], frames[1].slice()];
+    changed[1][at] ^= 1;
+    const got = await run(() => pass(changed, samples));
+    assert.deepEqual([got.frames[0] === first.frames[0], got.frames[1] === first.frames[1], got.video.join() === first.video.join()], [true, false, true], 'byte ' + at);
+  }
+  const other = await run(() => pass(frames, [samples[0], bytes(5)]));
+  assert.deepEqual([other.frames.join() === first.frames.join(), other.video[0] === first.video[0], other.video[1] === first.video[1]], [true, true, false]);
+
+  // Only the last pass counts: a canvas pass, or one cut short, leaves no trace.
+  assert.deepEqual(await run(() => { pass([CANVAS], [bytes(9)]); pass(frames, samples); }), first);
+  assert.deepEqual(await run(() => { pass([frames[1]], [samples[1]]); pass(frames, samples); }), first);
+  // A film handed over as a canvas, none at all, or lists that are not one for each frame say nothing.
+  const none = { frames: null, video: null };
+  for (const bad of [() => pass([frames[0], CANVAS], samples), () => {}, () => pass([frames[0]], samples), () => pass(frames, [samples[0]])]) assert.deepEqual(await run(bad), none);
+  assert.deepEqual(await run(() => {
+    assert.ok(globalThis.VideoEncoder === Encoder && globalThis.VideoFrame === Frame, 'a pooled export is left alone');
+    pass(frames, samples);
+  }, 8), none);
+  // A failed export puts both back too, and the next one starts clean.
+  draw = () => { pass([frames[0]], []); throw new Error('lost'); };
+  await assert.rejects(exportBytes('a', 1), { message: 'lost' });
+  assert.ok(globalThis.VideoEncoder === Encoder && globalThis.VideoFrame === Frame, 'both are put back after a failure');
+  assert.deepEqual(await run(() => pass(frames, samples)), first);
 });
 
 test('a browser run compares its pool pieces from one thread and from a pool, requires all but drift\'s, and other forced runs compare none', async (t) => {
@@ -887,11 +971,13 @@ test('a browser run compares its pool pieces from one thread and from a pool, re
   // drift's bytes fail nothing, whatever they are, but a pool that did not draw its film does.
   for (const [at, result, said] of [
     [pool, 'differs', /; drift's film, reported but not required, differed between one thread, which repeated, and 8 frame workers; owned/],
-    [second, 'control did not repeat', /; drift's film, reported but not required, was not compared with 8 frame workers, because it did not repeat on one thread; owned/],
+    [second, 'control did not repeat', /; drift's film, reported but not required, was not compared with 8 frame workers \(drift: its one-thread film does not repeat \(.*\), so a pool cannot be compared with it: the frames handed to the encoder differ, 1 of 2 from frame 1\); owned/],
   ]) {
-    const odd = await run({}, {}, 'drift', at, B);
+    const hashed = (last) => ({ frames: ['0', last], video: ['p', last] });
+    const odd = await run({}, hashed('q'), 'drift', at, { ...B, ...hashed('x') });
     assert.equal(odd.poolComparison[1].result, result);
     assert.match(odd.poolComparison[1].why, /^drift: /);
+    assert.deepEqual(odd.poolComparison.flatMap((p) => p.films.map((f) => Object.keys(f).join())), Array(8).fill('conversion,bytes,sha'), 'no list of hashes is in the report');
     assert.equal(odd.poolComparison[1].films.filter((f) => f.sha === B.sha).length, at === pool ? 2 : 1, 'each film\'s hash is kept');
     assert.match(await summary(odd), said);
   }

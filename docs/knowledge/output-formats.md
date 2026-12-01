@@ -128,7 +128,7 @@ On 2026-12-01, small test pieces were exported four times each in installed Edge
 | A GPU-drawn canvas drawn directly on the frame, under a shutter | No |
 | `drift` | No |
 
-Neither a match nor a repeat is certain. One of the ten pooled 1000 x 667 films on the CPU conversion differed, although its one-thread film repeated. In eight runs, the two one-thread films differed from each other: three of the GPU-drawn canvas without a shutter, two of `drift`, and one each of `halation`, the 2-second zoom and the 16-second zoom. Such one-off differences also appeared before the last changes to the pool, in other films, including a pooled film of the browser check's built-in test film on the GPU conversion. Their cause was not found. Those counts come from before layers drawn on an `OffscreenCanvas` outside a frame worker went back to the page's rule. One more run of every film on each conversion after that change, apart from the `OffscreenCanvas` layer films, gave the results in the table, except that the one-thread films of the GPU-drawn canvas without a shutter and of the 2-second zoom did not repeat on the GPU conversion. In that run the pooled films at 1000 x 667 matched on both conversions. Some pooled films that differed from one thread also differed from each other.
+Neither a match nor a repeat is certain. One of the ten pooled 1000 x 667 films on the CPU conversion differed, although its one-thread film repeated. In eight runs, the two one-thread films differed from each other: three of the GPU-drawn canvas without a shutter, two of `drift`, and one each of `halation`, the 2-second zoom and the 16-second zoom. Such one-off differences also appeared before the last changes to the pool, in other films, including a pooled film of the browser check's built-in test film on the GPU conversion. Their cause was not found then; [the earlier one-off differences](#the-earlier-one-off-differences) says which were tested again. Those counts come from before layers drawn on an `OffscreenCanvas` outside a frame worker went back to the page's rule. One more run of every film on each conversion after that change, apart from the `OffscreenCanvas` layer films, gave the results in the table, except that the one-thread films of the GPU-drawn canvas without a shutter and of the 2-second zoom did not repeat on the GPU conversion. In that run the pooled films at 1000 x 667 matched on both conversions. Some pooled films that differed from one thread also differed from each other.
 
 - **Changing scales:** a worker copies a layer and shows the copy at each new scale, where the page draws it directly. With workers drawing each new scale directly instead, an earlier test's 2-second zoom matched, but that brings back the difference in static layers. A worker keeps only one copy of each layer, so a zoom doesn't fill the [copy limit](../apis/piece-api.md#static-layers) with old scales. That one copy still counts, so near the limit the page and a worker can keep different layers.
 - **Moving layers:** which copy a worker shows depends on the first frame it drew. A copy taken partly off a worker's canvas is put back only in the same place. The page also uses such copies elsewhere, which can leave blank strips in the one-thread film.
@@ -145,9 +145,19 @@ Neither a match nor a repeat is certain. One of the ten pooled 1000 x 667 films 
 | Default | `drift` | Reports `matches`, `differs` or `control did not repeat`. Different bytes don't fail the run. |
 | `--force no-webgl2` | `readout`, and a built-in test film made of sprites, a soft patch and a shown image | Requires the same bytes all four times for each film. |
 
+The check hashes the frames that each one-thread export hands to the encoder, after conversion, and the video samples it returns. If the two one-thread films differ, the reason in `poolComparison` and the summary line says which of these applies:
+
+- The frames differ. The reason gives how many frames and the first one. Either the drawing or the conversion can be the cause, because the frames are compared after conversion.
+- The frames are the same and the encoder returned different video.
+- The frames and video are the same, so another part of the file differs, such as its sound.
+- The films hold different numbers of frames.
+- The check can't tell, because it didn't get every frame as bytes. This is always the case on the encoder route, which hands over canvases.
+
+Films with the same bytes count as a repeat even if their frames differ, because the encoder can round a small difference away. The hashes aren't saved in the report. In the GPU-conversion run, this added about 1 second to a pool comparison of 22 seconds: the median was 22.38 seconds without it and 23.40 with it, over three alternating pairs with 16% to 35% of the CPU in use. With WebGL2 hidden, it added about 0.4 seconds to 15. Only the comparison was timed, not the whole check. `readout` had the same hash each time, pooled films included.
+
 Other `--force` runs skip the comparison. With `--allow-fallback`, a film that fell back, or whose exports took different routes, is reported as `not comparable`, which neither fails the run nor counts as a match. Without it, either one fails the run. A pool that didn't start, or whose frames the page drew again, always fails.
 
-Pooled films of `drift` and `growth` differed from one thread even when the one-thread film repeated, and `drift`'s one-thread film sometimes did not repeat. The likely cause is Edge's GPU drawing differently while eight workers draw, but this is inferred, not confirmed. The default can't rise above one thread until `drift` is a required comparison and passes. Moving the workers to memory wouldn't help, because Edge draws those pieces differently there.
+Pooled films of `drift` and `growth` differed from one thread even when the one-thread film repeated, and `drift`'s one-thread film sometimes did not repeat. In the one-thread films tested, the drawing was [the cause](#films-that-do-not-repeat). For the pooled films, the likely cause is Edge's GPU drawing differently while eight workers draw, but this is inferred, not confirmed. The default can't rise above one thread until `drift` is a required comparison and passes. Moving the workers to memory wouldn't help, because Edge draws those pieces differently there.
 
 ### Which failures the report names
 
@@ -164,9 +174,83 @@ A film was drawn again in memory when `report.contextLost` is `true`, which has 
 
 ### Dither
 
-Limited range fits each channel's 256 levels into 220 levels of luma, so rounding every sample the same way merges about one level in seven, and a slow ramp decodes as flat steps up to twice as wide as the drawing's own. The GPU and CPU conversions therefore dither: before it rounds, each luma and chroma sample gets an offset under half a level either way, uniform and with a mean of zero. The offset is a fixed integer hash of the sample's column and row, each taken modulo 128, and its plane, so the same pattern lies under every frame of every film, two exports of one recipe still give the same bytes, and the shader and `rgbaToNV12` compute the same offsets. A value that is already a whole level, such as black, white or a primary's extreme chroma, stays that level. The encoder route has no dither: the encoder converts the canvas itself, from the 8-bit copy it is handed, and a 16-bit float copy, which could carry the offset, failed the route's range test in installed Edge 154, so the export fell back to the GPU conversion. The default films from installed Edge are therefore rounded as before. A PNG is not dithered either: the canvas stores 8 bits a channel and the PNG saves those pixels unchanged, so there is no finer value to dither.
+Limited range fits each channel's 256 levels into 220 levels of luma, so rounding every sample the same way merges about one level in seven, and a slow ramp decodes as flat steps up to twice as wide as the drawing's own. The GPU and CPU conversions therefore dither: before it rounds, each luma and chroma sample gets an offset under half a level either way, uniform and with a mean of zero. The offset is a fixed integer hash of the sample's column and row, each taken modulo 128, and its plane, so the same pattern lies under every frame of every film, and the shader and `rgbaToNV12` compute the same offsets. The dither therefore adds no difference between two exports of one recipe, but the drawing can (see [films that do not repeat](#films-that-do-not-repeat)). A value that is already a whole level, such as black, white or a primary's extreme chroma, stays that level. The encoder route has no dither: the encoder converts the canvas itself, from the 8-bit copy it is handed, and a 16-bit float copy, which could carry the offset, failed the route's range test in installed Edge 154, so the export fell back to the GPU conversion. The default films from installed Edge are therefore rounded as before. A PNG is not dithered either: the canvas stores 8 bits a channel and the PNG saves those pixels unchanged, so there is no finer value to dither.
 
 H.264 keeps part of the dither at the export's bitrate. In installed Edge 154, on [`tests/fixtures/gradient-film.cjs`](../../tests/fixtures/gradient-film.cjs), three slow ramps at 1920 x 1080, the dithered GPU and CPU routes decoded with flat steps near the drawing's own width, where the undithered routes widened them. The dither costs bitrate on flat areas whose colour falls between two levels: readout's film grew about 2.4 times on the GPU and CPU routes. A film already full of grain, such as cues, does not grow. The conversion time did not change measurably.
+
+### Films that do not repeat
+
+Two MP4 files of one recipe, exported on one thread in the same browser, can hold different bytes. In the films measured here, the drawing differed and the encoder did not. Where Edge draws a canvas on the GPU, it sometimes draws the same frame with a few pixels one or two levels apart. Don't use a film's bytes or hash to check its recipe. Use [`npm run replay`](#replaying-a-saved-file), which allows for such differences.
+
+These results are from 2026-12-01, in Edge 158.0.4370.45 on one machine, and don't cover other pieces, machines or versions. Before each film export, other work used 9% to 24% of the CPU. The direct drawing tests say when it was higher.
+
+#### What differed in the exports
+
+Each piece was exported in two launches of Edge on each conversion, 10 times a launch on the GPU conversion (quantizer 18) and 9 times on the CPU conversion (no quantizer, drawn on the GPU). In all but three exports of each piece and launch, the converted frames handed to the encoder and the samples it returned were hashed. Every pair of hashed exports from the same launch was then compared, 42 pairs a piece on the GPU conversion and 30 on the CPU conversion.
+
+| Piece and conversion | Different films in each launch | Pairs whose converted frames differed | Frames that differed in those pairs | Pairs whose video differed |
+| --- | --- | --- | --- | --- |
+| `readout`, GPU | 1 of 10, 1 of 10 | 0 of 42 | None | 0 of 42 |
+| `readout`, CPU | 1 of 9, 1 of 9 | 0 of 30 | None | 0 of 30 |
+| `settle`, GPU | 10 of 10, 7 of 10 | 42 of 42 | 1 to 14 of 144, the first from frame 13 to 141 | 41 of 42 |
+| `settle`, CPU | 7 of 9, 9 of 9 | 30 of 30 | 1 to 11 of 144, the first from frame 2 to 124 | 30 of 30 |
+| `stride`, GPU | 10 of 10, 10 of 10 | 42 of 42 | 17 to 70 of 192, the first from frame 0 to 68 | 42 of 42 |
+| `stride`, CPU | 9 of 9, 9 of 9 | 30 of 30 | 12 to 30 of 192, the first from frame 0 to 40 | 30 of 30 |
+
+- **Encoder:** in no pair did the video differ while the frames were the same, or differ before the first frame that did. In both launches, one saved set of each piece's converted frames was encoded three times by new encoders, and every sample was the same each time. It was also the same three times with a variable bitrate and no quantizer. The encoder repeated for these frames.
+- **Conversion:** the conversion and the encoder can both round a difference away. `readout`'s drawn pixels differed in 1 to 7 frames in every pair read before conversion, but its converted frames were the same. In the one `settle` pair with the same video, the converted frames differed. A film that repeats doesn't prove that its drawing does.
+- **After one difference:** one changed frame can change most of the samples after it, because each is coded from earlier ones. This often carries past a keyframe. In the GPU-conversion pairs of `settle` and `stride`, there were 52 places where a keyframe and its sample were the same after a sample that differed, and the next frame was also the same. In 47 of them, the next sample still differed. Why it does was not tested.
+
+In a record from 2026-11-29, 111 to 129 of `settle`'s 144 video samples differed, and two samples after the first difference were always the same. The film has two keyframes there, which fits the last result. That record doesn't name its Edge version, conversion or which samples were the same, so this explanation of it is inferred.
+
+#### What made the drawing differ
+
+Frames were also drawn without the exporter, copied to a texture and read back. The result didn't depend on the exporter, its encoder, flash count or soundtrack.
+
+Each frame was drawn five times in a row, and the last four drawings were compared with the first. Other work used 30% to 49% of the CPU in this test. Between 1 and 12 pixels differed in each drawing that did, by 1 level or, for 10 pixels in all, by 2:
+
+| Piece | Drawings that differed | First frame |
+| --- | --- | --- |
+| `readout` | 22 of 672 | 48 |
+| `settle` | 29 of 576 | 30 |
+| `stride` | 122 of 768 | 7 |
+| `drift` | 3 of 960 | 135 |
+
+The same copy and read-back was then used for a GPU-drawn canvas, one kept in memory with `willReadFrequently`, and the GPU-drawn canvas again. Every frame was drawn four times, and each drawing was compared with that frame's most common result. Only the memory canvas repeated every time:
+
+| Piece | GPU-drawn, before | Kept in memory | GPU-drawn, after |
+| --- | --- | --- | --- |
+| `readout` | 11 of 672 differed | 0 of 672 | 13 of 672 |
+| `settle` | 27 of 576 | 0 of 576 | 38 of 576 |
+| `stride` | 70 of 768 | 0 of 768 | 152 of 768 |
+| `drift` | 7 of 960 | 0 of 960 | 6 of 960 |
+
+Other work used 8% to 52% of the CPU in this test. The memory canvas repeated at both ends of that range, and the GPU-drawn canvas differed at 9% as well as at 44%. So the differences come from drawing on the GPU, not from the read-back. What makes the GPU drawing vary was not found. These tests rule out a move to memory and found no state kept between frames or exports:
+
+- **A canvas that moves to memory:** in 16 frames each of `settle` and `stride`, drawn 10 times, a GPU-drawn frame that differed was 1 to 6 pixels from the first GPU drawing. Every GPU drawing was at least 37,746 pixels from the same frame drawn in memory.
+- **State and timing:** the drawing still differed on a new canvas for each pass, with a new solve for each pass, and with a pause after every frame. `settle`'s also differed on a new canvas for each frame, without pauses and at scale 1. One frame drawn over and over differed too. The arrays in the solve were the same before and after drawing.
+- **Marks in `settle`:** its edges, discs, rings, trails and trace each repeated when drawn alone, in 576 drawings each. Edges with trails did not repeat (51 of 1152), and neither did trails with discs (13 of 1152). Edges with discs and edges with rings did, in 1152 each. Hiding any one group still left differences, from 1 of 576 without the edges to 23 of 576 without the trace.
+- **Marks in `stride`:** its finish is not the cause, since the drawing differs without it. Without the finish, hiding the figure cut the drawings that differed to 5 of 768, from 59 and 86 in the tests before and after, but the figure is not the only cause. Hiding its figure, shadow and plants together still left 5 of 768.
+
+No small change fixes every group of marks. Moving film canvases to memory would make them repeat, but it changes how Edge draws the art and takes about three times as long on the CPU conversion, so nothing in the drawing or the export was changed.
+
+#### What replay accepts
+
+Two films of `settle` and two of `stride` were saved with `npm run film`, and each pair held different bytes. All four matched on replay. The worst of the 24 frames that replay checked in each film was 44.6 dB, 14.6 dB above the 30 dB limit. Replay compares frames at 240 pixels wide, so these results don't cover every frame or every pixel.
+
+#### The earlier one-off differences
+
+The eight runs counted in [which pooled films matched](#which-pooled-films-matched) are from before this test. It exported three of those cases again, in three launches each, in the same order of one thread, eight workers, one thread, eight workers:
+
+| Film | One-thread pairs whose bytes differed | What the hashes show |
+| --- | --- | --- |
+| `drift`, GPU conversion | 0 of 3 | Between 1 and 3 drawn frames, and 1 or 2 converted frames, differed in all three pairs, but the video did not |
+| A GPU-drawn canvas without a shutter, GPU conversion | 0 of 3 | One drawn frame, and the same converted frame, differed in one pair, but the video did not |
+| The 2-second zoom, CPU conversion | 0 of 3 | One drawn frame, and the same converted frame, differed in one pair, but the video did not |
+
+The cause of the earlier differences in the last two films is not classified. Their drawing can vary, but the bytes didn't differ this time. The earlier differences in `halation` and the 16-second zoom were not tested again.
+
+`drift` did show a difference in bytes outside that order. In each launch, it was also exported three times in a row on one thread. In 4 of the 9 pairs, its bytes differed. Frame 80 was the only converted frame that differed in each of those pairs, and 30 or 40 video samples changed from there on. The drawn frame 80 differed too, so here the drawing, not the encoder, was the cause. The same order as the table was run 12 more times to time the browser check, and `drift`'s bytes differed in 4 of those runs. Only one of the four had hashes, and one of its converted frames differed. With so few runs, these results can't rule out an event as rare as one in ten.
 
 ### The film's replay manifest
 
