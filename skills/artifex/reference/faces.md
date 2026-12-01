@@ -221,9 +221,14 @@ it. The finished contour and marks are still the piece's own.
   sections shifted back with a chin shifted forward make the wedge, and the
   back of the jaw rises towards the ear. A higher power squares the section,
   so the front of the face turns into its side in a shorter space; a lower one
-  rounds it. A long round under the last section gives a soft chin, and a
-  short one a blunt chin. A last section that narrows too fast above its round
-  leaves a step on the jaw that reads as a neck.
+  rounds it. Every stack stands upright again at its last section, so a wide
+  last section under a tapering jaw leaves a step there, and the block under it
+  reads as a neck. Carry the taper down with sections instead: a few closer
+  together near the chin, the last one tiny and just under the one before,
+  with a round smaller still. The size of the section above that tiny one
+  makes the chin wide or narrow, blunt or pointed. For a round, egg-like head,
+  a long round under a last section barely narrower than the one above it
+  leaves almost no step.
 - **A swell is a cheekbone or a brow.** Its height places the turn of the
   outline, its spread says how sharp that turn is, its amount across widens
   the front view, and its amount in depth moves the profile. A cheek swell
@@ -266,10 +271,19 @@ it. The finished contour and marks are still the piece's own.
   a small bump past it where the style shows one.
   - A ball set deeper goes sooner behind the bridge and the cheek, and the far
     eye narrows faster. One set shallow stands past the far outline and bulges.
+    How deep is enough depends on the head, so check that what shows of the far
+    eye lies inside the face's outline at every turn the piece uses. Where a
+    brow hangs over a deep ball, it cuts the upper lid when the head looks
+    down.
   - `facing` turned outward a little, away from the nose, opens the near eye
     in profile and turns the far one away sooner.
-  - `lip` is the thickness of the lids. A thicker lid covers more of the ball
-    from the side and from above or below, and leaves a smaller wedge.
+  - `lip` is the empty gap between the ball and the lids' edge, not the
+    thickness of the lids. With the same rim points, a larger one makes the
+    eye larger from the front and at moderate turns, and leaves a smaller
+    wedge near profile. For heavier lids, keep the gap
+    small, bring the rim's points closer together and paint the lid's
+    thickness along `rim`. When the gap grows, bring the points closer together
+    to keep the same eye from the front.
   - The rim's points set the almond. The higher point of the upper lid can sit
     nearer the nose and the lower one's lowest point further out. Closing the
     eye lowers the upper points towards the lower ones, and the line bends
@@ -295,17 +309,23 @@ it. The finished contour and marks are still the piece's own.
 
 ```js
 const { volumeOutline, trace, recess, project } = require('artifex/core/armature.js');
+const { pointInPoly } = require('artifex/core/geom.js');
 // In head units, the origin between the eyes, facing -z. Every value is
 // invented for this example, to show the parts and not a face to copy.
 const head = {
   sections: [
     { y: -0.8, half: [1.1, 1.3], shift: [0, 0.35] },
     { y: 0, half: [1.08, 1.3], power: 2.2, shift: [0, 0.35] },
-    { y: 0.75, half: [0.95, 1.1], power: 2.2, shift: [0, 0.1] },
-    { y: 1.35, half: [0.7, 0.8], shift: [0, -0.15] },
+    { y: 0.6, half: [0.98, 1.16], power: 2.2, shift: [0, 0.2] },
+    // The jaw wedge narrows and comes forward down to the chin, and a tiny section closes it.
+    { y: 1.1, half: [0.82, 0.86], power: 2.2, shift: [0, -0.1] },
+    { y: 1.4, half: [0.66, 0.6], shift: [0, -0.36] },
+    { y: 1.62, half: [0.48, 0.38], shift: [0, -0.54] },
+    { y: 1.71, half: [0.3, 0.24], shift: [0, -0.6] },
+    { y: 1.74, half: [0.03, 0.03], shift: [0, -0.6] },
   ],
-  round: [1, 0.5],
-  swells: [{ y: -0.4, spread: 0.35, by: [0.02, 0.08] }, { y: 0.5, spread: 0.45, by: [0.08, 0.06] }],
+  round: [1, 0.004],
+  swells: [{ y: -0.4, spread: 0.35, by: [0.02, 0.08] }, { y: 0.5, spread: 0.45, by: [0.06, 0.06] }],
   turn: { yaw: 1, pitch: 0.1, roll: 0.05 },
 };
 const face = volumeOutline(head);
@@ -315,7 +335,7 @@ const seam = trace(head, [-0.6, -0.3, 0, 0.3, 0.6].map((a) => [a, 1.15, 0.035 * 
 // One lid rim, mirrored for the other side. A point's azimuth is positive towards the picture's right.
 const LIDS = [[-0.9, -0.1], [-0.5, 0.25], [0, 0.4], [0.5, 0.3], [0.9, 0], [0.4, -0.25], [-0.3, -0.3]];
 const eyes = [1, -1].map((side) => recess(head, {
-  centre: [side * 0.5, 0, -0.55], radius: 0.32, lip: 0.04, facing: [side * 0.2, 0, -1],
+  centre: [side * 0.5, 0, -0.42], radius: 0.32, lip: 0.04, facing: [side * 0.2, 0, -1],
   rim: LIDS.map(([a, e]) => [side * a, e]),
 }));
 // The iris of the near eye: a circle 0.5 radians around the ball's forward axis.
@@ -327,6 +347,7 @@ const size = (rings) => rings.flat().reduce((m, [x]) => [Math.min(m[0], x), Math
 if (!nose.runs.some((run) => run.state === 'outside')) throw new Error('the nose does not break the outline');
 if (seam.points[4].state !== 'hidden') throw new Error('the far corner of the mouth shows');
 if (!(size(eyes[0].rings) < 0.8 * size(eyes[1].rings))) throw new Error('the far eye is not narrower');
+if (!eyes[0].rings.flat().every((p) => pointInPoly(p, face))) throw new Error('the far eye stands past the outline: set its ball deeper');
 
 // In draw, in head units: the face, the eyes, the marks on the face, and the nose last.
 const path = (points) => points.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));

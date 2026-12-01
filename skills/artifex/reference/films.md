@@ -3720,19 +3720,41 @@ if (!(centre.points[2].at[0] > 0.15)) throw new Error('the centre line did not m
 if (nearSide.points[2].state !== 'front' || farSide.points[2].state !== 'hidden') throw new Error('the side lines show the wrong side');
 if (!(width(volumeOutline(chest)) < width(volumeOutline({ ...CHEST })))) throw new Error('the turned chest is not narrower');
 
+// The waist goes from the two sides of the chest's outline, low down, to those of the pelvis's, high up.
+const sides = (ring, y) => {
+  const near = ring.filter((p) => Math.abs(p[1] - y) < 0.1).sort((p, q) => p[0] - q[0]);
+  return [near[0], near[near.length - 1]];
+};
+const pelvisRing = volumeOutline(pelvis), chestRing = volumeOutline(chest);
+const [chestLeft, chestRight] = sides(chestRing, 2.32), [hipLeft, hipRight] = sides(pelvisRing, 3.25);
+const hips = line(pelvis, 0, -0.3, 0.5);
+
 // In draw, in heads: the pelvis, the chest, the painted waist over both, then the lines that show.
-for (const ring of [volumeOutline(pelvis), volumeOutline(chest)]) {
+for (const ring of [pelvisRing, chestRing]) {
   g.beginPath();
   ring.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
   g.fill();
 }
-for (const { runs } of [centre, nearSide, farSide, line(pelvis, 0, -0.3, 0.5)]) {
+const pinch = (p, q, inward) => [(p[0] + q[0]) / 2 + inward, (p[1] + q[1]) / 2];
+g.beginPath();
+g.moveTo(...chestLeft);
+g.quadraticCurveTo(...pinch(chestLeft, hipLeft, 0.08), ...hipLeft);
+g.lineTo(...hipRight);
+g.quadraticCurveTo(...pinch(hipRight, chestRight, -0.08), ...chestRight);
+g.fill();
+for (const { runs } of [centre, nearSide, farSide, hips]) {
   for (const run of runs.filter((r) => r.state !== 'hidden')) {
     g.beginPath();
     run.points.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
     g.stroke();
   }
 }
+// The centre line crosses the waist in an S, upright where it leaves each volume.
+const [x0, y0] = centre.points[4].at, [x1, y1] = hips.points[0].at;
+g.beginPath();
+g.moveTo(x0, y0);
+g.bezierCurveTo(x0, (y0 + y1) / 2, x1, (y0 + y1) / 2, x1, y1);
+g.stroke();
 ```
 
 #### Starting masses, front and side

@@ -986,6 +986,38 @@ test('the outline is the outer edge of dense superellipse surfaces through the w
   assert.ok(Math.min(...bends) < -0.4, `sharpest inward corner ${Math.min(...bends)}`);
 });
 
+test('a swell whose edge rounds to just past an end section keeps the steps beside it', () => {
+  // 0.3 - 0.1 falls just below 0.2, and the mirrored 1.1 + 0.1 at or just past 1.2.
+  assert.ok(0.3 - 0.1 < 0.2);
+  for (const [y, a, b] of [[0.3, 0.2, 0.3], [1.1, 1.1, 1.2]]) {
+    const run = (spread) => volumeOutline({ sections: [{ y: 0.2, half: [1, 1] }, { y: 1.2, half: [1, 1] }], round: [0.3, 0.3], swells: [{ y, spread, by: [0.3, 0.3] }] });
+    const [edge, off] = [run(0.1), run(0.1000001)];
+    const between = edge.filter((p) => p[0] > 0 && p[1] > a + 1e-4 && p[1] < b - 1e-4).length;
+    assert.ok(between >= 15, `swell at ${y}: ${between} points between ${a} and ${b}`);
+    assert.ok(Math.abs(areaOf(edge) - areaOf(off)) < 1e-5, `swell at ${y}: area ${areaOf(edge)} against ${areaOf(off)} for a spread 1e-7 wider`);
+  }
+});
+
+test('an outline keeps its shape with ends far thinner, or a stack far longer, than its width', () => {
+  // Seen from the front, ends this thin add nothing: the outline is the two profiles, a smoothstep
+  // from 10 to 40 over 100, so its area is 100 * (10 + 40).
+  for (const round of [1e-3, 1e-6, 1e-8]) {
+    const ring = volumeOutline({ sections: [{ y: -50, half: [10, 10] }, { y: 50, half: [40, 10] }], round: [round, round] });
+    assert.ok(Math.abs(areaOf(ring) / 5000 - 1) < 1e-3, `round ${round}: area ${areaOf(ring)}`);
+    // At its end section the wall still faces straight out, so a point 5 off it keeps its height.
+    const { points: [p] } = trace({ sections: [{ y: -50, half: [10, 10] }, { y: 50, half: [40, 10] }], round: [round, round] }, [[0, 50, 5]]);
+    assert.ok(near(p.at[1], 50, 1e-6) && near(p.depth, -15, 1e-6), `round ${round}: 5 off the end section at [${p.at}], depth ${p.depth}`);
+  }
+  // Seen along its axis, a rod is a circle of radius 1 whatever its length.
+  for (const length of [2, 1000, 50000, 200000]) {
+    for (const pitch of [Math.PI / 2, -Math.PI / 2]) {
+      const ring = volumeOutline({ sections: [{ y: -length / 2, half: [1, 1] }, { y: length / 2, half: [1, 1] }], turn: { pitch } });
+      const far = Math.max(...ring.map((p) => Math.abs(Math.hypot(...p) - 1)));
+      assert.ok(ring.length > 80 && far < 1e-3, `length ${length}: ${ring.length} points, off the circle by ${far}`);
+    }
+  }
+});
+
 test('a swell widens its chosen height in its chosen direction and stops at its spread', () => {
   const base = { sections: [{ y: -20, half: [10, 14] }, { y: 20, half: [10, 14] }], round: [10, 10] };
   for (const [by, y0, spread] of [[[6, 0], 4, 8], [[0, 5], -6, 10], [[3, 2], 17, 9]]) {
@@ -1135,6 +1167,40 @@ test('trace matches dense sight lines for surface and standing-out points throug
     }
     assert.ok(found > 5 && found < 35, `spread ${spread}: ${found} of 40 points behind the seam`);
   }
+});
+
+test('a thin part made by close sections hides what its sight lines cross', () => {
+  // A rod of half 5 with a collar of half 50 at y 0, flat from -h to h or only a peak.
+  // Seen from above, the sight line of a point on the front wall crosses y 0 at a known place.
+  const collar = (h, flat) => [
+    { y: -100, half: [5, 5] }, { y: -2 * h, half: [5, 5] },
+    ...(flat ? [-h, h] : [0]).map((y) => ({ y, half: [50, 50] })),
+    { y: 2 * h, half: [5, 5] }, { y: 100, half: [5, 5] },
+  ];
+  let points = 0, wrong = 0, covered = 0, shown = 0, first = null;
+  for (const h of [1e-4, 0.02, 0.1, 0.3, 2]) {
+    for (const flat of [true, false]) {
+      for (const pitch of [-1.4, -1.2, -0.8]) {
+        const volume = { sections: collar(h, flat), round: [5, 5], turn: { pitch } };
+        for (let y = 5; y < 95; y += 3) {
+          const z = 5 + y / Math.tan(-pitch); // how far in front of the axis the sight line crosses y 0
+          if (Math.abs(z - 50) < 2) continue;
+          const want = z < 50 ? 'hidden' : 'front';
+          const got = trace(volume, [[0, y]]).points[0].state;
+          points++;
+          if (got !== want) { wrong++; first ??= `h ${h} flat ${flat} pitch ${pitch} y ${y}: ${got}, want ${want}`; }
+        }
+        // A ball set in the wall with every sight line through the collar, and steeper than its opening is tall.
+        for (let y = 10; y < 30; y += 5) {
+          const { rings } = recess(volume, { centre: [0, y, -5], radius: 2, rim: [[-0.8, -0.6], [0.8, -0.6], [0.8, 0.6], [-0.8, 0.6]] });
+          covered++;
+          if (rings.length) { shown++; first ??= `h ${h} flat ${flat} pitch ${pitch}: the ball at y ${y} shows`; }
+        }
+      }
+    }
+  }
+  assert.ok(wrong === 0 && shown === 0, `${wrong} of ${points} points differ and ${shown} of ${covered} covered balls show, first ${first}`);
+  assert.ok(points > 700 && covered === 120, `${points} points, ${covered} balls`);
 });
 
 test('a swell hides a surface point whose normal faces the viewer', () => {
@@ -1310,6 +1376,33 @@ test('a recess shows its whole rim from the front and a wedge edge-on', () => {
   }
 });
 
+test('a facing sets the opening\'s forward, side and normal axes', () => {
+  // Uneven in both angles, so a swapped or mirrored axis moves the opening.
+  const rim = [[-0.9, -0.2], [-0.3, 0.6], [0.5, 0.3], [0.7, -0.1], [0.1, -0.4]];
+  for (const facing of [[2, 0, -1], [0.4, -0.6, -1], [-0.8, 0.5, 0.3]]) {
+    const F = unit3(facing), side = unit3(cross3([0, -1, 0], F));
+    const want = { forward: F, side, normal: cross3(F, side) };
+    const centre = F.map((c) => 30 * c); // clear of the small core
+    const { frame } = recess(SPECK, { centre, radius: 10, facing, rim });
+    for (const key of Object.keys(want)) assert.ok(dist(frame[key], want[key]) < 1e-9, `facing [${facing}]: ${key} [${frame[key]}], want [${want[key]}]`);
+    for (const turn of [{}, { yaw: 0.6, pitch: -0.4, roll: 0.3 }, { yaw: -1.1, pitch: 0.5 }]) {
+      const label = `facing [${facing}] at ${JSON.stringify(turn)}`;
+      const r = recessFaults({ ...SPECK, turn }, { centre, radius: 10, lip: 1, facing, rim }, {}, label, 48);
+      assert.strictEqual(r.wrong, 0, `${r.wrong} picture points differ, first ${r.first}`);
+      assert.ok(Math.abs(r.area - r.oracleArea) < 0.02 * r.full, `${label}: area ${r.area}, oracle ${r.oracleArea}`);
+    }
+  }
+  // Set into the housing's side, the opening shows once the volume turns that side to the viewer.
+  const spec = { centre: [20, -4, 0], radius: 8, lip: 0.8, facing: [1, -0.3, 0], rim };
+  let seen = 0;
+  for (const yaw of [0, -0.6, -1.2, -1.6, -2.2]) {
+    const r = recessFaults({ ...HOUSING, turn: { yaw, pitch: -0.2 } }, spec, {}, `side opening at ${yaw}`);
+    assert.strictEqual(r.wrong, 0, `${r.wrong} picture points differ, first ${r.first}`);
+    if (r.area > 0.1 * r.full) seen++;
+  }
+  assert.ok(seen >= 2 && seen < 5, `the side opening shows at ${seen} of 5 turns`);
+});
+
 test('a recess opening changes without a jump from its front shape to edge-on and away', () => {
   const sunk = { centre: [8, -4, -20], radius: 8, lip: 0.5, rim: ALMOND };
   const cases = [
@@ -1417,6 +1510,9 @@ test('a lip hides more of a recessed ball at an angle and keeps its radius', () 
     const open = recess(SPECK, { ...PROUD, lip: 2, rim: ALMOND.map(([a, e]) => [a * 0.8, e]) }, view);
     assert.strictEqual(open.rim.length, 1);
     assert.deepStrictEqual(open.rim[0][0], open.rim[0].at(-1), 'from the front the whole rim shows');
+    // The same rim angles on a larger shell open wider from the front.
+    const wide = [0, 1, 2].map((lip) => areaOf(recess(SPECK, { ...PROUD, lip }, view).rings[0]));
+    assert.ok(wide[1] > 1.1 * wide[0] && wide[2] > 1.1 * wide[1], `the front opening grows with the lip: ${wide}`);
     const seen = [];
     for (const lip of [0, 1, 2.5]) {
       const volume = { ...SPECK, turn: { yaw: 70 * DEG } };
@@ -1510,6 +1606,7 @@ test('volume functions refuse bad input by name', async (t) => {
     ['shift', section({ shift: [1] }), T, /^volumeOutline: section 1 shift must be \[x, z\], 2 finite numbers, got \[1\]$/],
     ['round form', out({ round: 4 }), T, /^volumeOutline: round must be \[first, last\], 2 finite numbers, got 4$/],
     ['round 0', out({ round: [4, 0] }), R, /^volumeOutline: round must hold heights above 0, got \[4, 0\]$/],
+    ['round lost to rounding', out({ round: [4, 1e-12] }), R, /^volumeOutline: round must hold heights above 3e-11, 1e-12 of the farthest section y, got \[4, 1e-12\]$/],
     ['swells form', out({ swells: {} }), T, /^volumeOutline: swells must be a list, got/],
     ['swell form', out({ swells: [5] }), T, /^volumeOutline: swell 0 must be \{ y, spread, by \}, got 5$/],
     ['swell y form', swell({ y: undefined }), T, /^volumeOutline: swell 1 y must be a finite number, got undefined$/],
@@ -1524,6 +1621,8 @@ test('volume functions refuse bad input by name', async (t) => {
     ['turn angle', out({ turn: { pitch: NaN } }), T, /^volumeOutline: turn pitch must be a finite angle in radians, got NaN$/],
     ['weak at behind the eye', out({ at: [0, 0, -60] }, { focal: 60 }), R, /^volumeOutline: focal \+ depth of at must be above 0, got 60 \+ -60/],
     ['joint surface behind the eye', out({}, { focal: 20, perspective: 'joint' }), R, /^volumeOutline: focal \+ depth of the surface must be above 0, got 20 \+ -/],
+    ['joint eye almost on the surface', () => volumeOutline({ sections: [{ y: -10.3, half: [100, 100] }, { y: 9.1, half: [100, 100] }], round: [100, 100], turn: { yaw: 0.03 } }, { focal: 100.02, perspective: 'joint' }),
+      R, /^volumeOutline: no outline found between the sampled positions: .*got focal 100\.02; move the volume away from the eye$/],
     ['no curve', line(undefined), T, /^trace: curve must be a non-empty list of \[around, y, out\], got undefined$/],
     ['empty curve', line([]), T, /^trace: curve must be a non-empty list of \[around, y, out\], got \[\]$/],
     ['curve point form', line([[0, 0], [1]]), T, /^trace: curve point 1 must be a finite \[around, y\] or \[around, y, out\], got \[1\]$/],

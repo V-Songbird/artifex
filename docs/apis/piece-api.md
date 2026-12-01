@@ -716,7 +716,7 @@ Give all lengths in one unit and all angles in radians.
 | Field | What it sets |
 | --- | --- |
 | `sections` | At least two `{ y, half: [across, depth], power, shift: [x, z] }`, with each `y` above the one before. A section is the curve `\|x / across\|^power + \|z / depth\|^power = 1`. Both halves are above 0. `power` is from 1.2 to 8: 2 (the default) is an ellipse, less pinches it toward a diamond, and more squares it. `shift` (default `[0, 0]`) moves the section's centre. Each value passes smoothly through every section and never goes past the two sections it runs between. |
-| `round` | `[first, last]`: the heights of the two rounded ends, both above 0. The default is the smaller half of the section at that end. The volume runs from `y - round[0]` at the first section to `y + round[1]` at the last. |
+| `round` | `[first, last]`: the heights of the two rounded ends, both above 0 and above 1e-12 of the farthest section's distance from `y` 0. The default is the smaller half of the section at that end. The volume runs from `y - round[0]` at the first section to `y + round[1]` at the last. |
 | `swells` | A list of `{ y, spread, by: [across, depth] }`. At its `y`, a swell adds `by` to the section's halves. The addition falls smoothly to 0 at a distance of `spread`: it is `by * (1 - t * t) ** 2`, where `t` is the distance divided by `spread`. A swell widens both opposite sides; change a section's `shift` too if only one side should move. Its `y` lies within the sections. Both numbers in `by` are 0 or more, and at least one is above 0. |
 | `at` | Where the volume's origin goes in the world. The default is `[0, 0, 0]`. |
 | `turn` | `{ yaw, pitch, roll }`, each 0 by default. The volume turns about its origin. |
@@ -767,11 +767,11 @@ The curve is a thin line, so it hides nothing. If a part that stands out needs t
 | Field | What it sets |
 | --- | --- |
 | `centre`, `radius` | The ball. `centre` is measured from the volume's origin, and `radius` is above 0. |
-| `lip` | How far the rim stands off the ball: 0 (the default) or more. The rim lies on a sphere of radius `radius + lip` around the ball. A larger `lip` hides more of the ball at an angle. |
+| `lip` | The empty gap between the ball and the rim: 0 (the default) or more. The rim lies on a sphere of radius `radius + lip` around the ball, and nothing inside that sphere hides the ball. With the same rim angles, a larger `lip` makes the opening larger from the front and at moderate turns while nothing else hides it, and leaves a smaller wedge near edge-on. To keep the size from the front, make the rim's angles smaller as `lip` grows. |
 | `facing` | The opening's `forward` direction. The default is `[0, 0, -1]`, the front. It cannot lie along the volume's `y` axis. Two more directions follow from it: `side` is `[0, -1, 0] × forward`, and `normal` is `forward × side`. At the default, `side` is `+x` and `normal` is `-y`, up the picture. |
 | `rim` | At least three `[azimuth, elevation]` points around the opening, each angle from -1.5 to 1.5. Positive azimuth is toward `side`, and positive elevation is toward `normal`. The points are joined by straight lines between their angles. List them in either direction, and do not repeat the first one. A straight line from the rim's area centroid must reach every point of the rim without crossing it. |
 
-The opening cuts a cone out of the volume, from the ball's centre out through the rim. A ball sunk below the surface is therefore clear along `forward` when the opening surrounds that direction. At an angle, the cone's walls and the rest of the volume can hide it. As the volume turns away, the opening narrows to a wedge between the rim and the ball's edge, then disappears. If the ball stands out where nothing covers it, it keeps showing until its opening turns away.
+The opening cuts a cone out of the volume, from the ball's centre out through the rim. A ball sunk below the surface is therefore clear along `forward` when the opening surrounds that direction. At an angle, the cone's walls and the rest of the volume can hide it, but only where they lie past the rim's sphere, farther than `radius + lip` from the ball's centre. As the volume turns away, the opening narrows to a wedge between the rim and the ball's edge, then disappears. If the ball stands out where nothing covers it, it keeps showing until its opening turns away.
 
 The result is `{ rings, rim, frame }`:
 
@@ -783,8 +783,8 @@ The result is `{ rings, rim, frame }`:
 
 The sizes below are fixed. Crossings are solved between the samples, so they are not tied to the sample spacing.
 
-- **Outline:** it uses 96 positions around the volume. Along the stack, it uses 16 steps between neighbouring sections or swell heights and 24 angles in each rounded end. Between those points, its edges are straight. Points closer together than about 1/100,000 of the volume's size are merged.
-- **Sight lines:** each line uses 97 samples where it crosses the volume's bounding box. It then searches for the exact low point next to every low sample, and again on any swell too thin for the samples. A part that only grazes the line can still be missed.
+- **Outline:** it uses 96 positions around the volume. Along the stack, it uses 16 steps between neighbouring sections or swell heights and 24 angles in each rounded end. A swell height is the swell's `y` or either edge of its spread. Between those points, its edges are straight. Points closer together than about 1/100,000 of the outline's width plus height are merged.
+- **Sight lines:** each line uses 97 even samples where it crosses the volume's bounding box. Where it crosses the stretch between two neighbouring section or swell heights, or a rounded end, in less than 4 of those steps, it takes 5 more samples across that stretch, its two ends included, so it finds a thin collar or seam that it passes through. It then searches for the exact low point next to every low sample. A part that only grazes the line can still be missed.
 - **Curves:** `trace` checks 8 even steps between neighbouring addresses. It can miss two changes inside one step, so use more addresses for tight curves and thin parts.
 - **Openings:** `recess` uses at least 64 positions around the rim and 16 steps from its centroid to its edge. A visible or hidden area that fits between those positions can be missed.
 
@@ -796,6 +796,7 @@ The functions never change their inputs, and their results share no arrays with 
 - a weak view that puts `at` at or behind the eye
 - a joint view where any point of the outlined surface, the curve or the opening is at or behind the eye
 - a joint view whose eye is inside the rim's sphere
+- in `volumeOutline`, a joint view whose eye is so close to the surface that the part facing it fits between the positions above
 
 #### The `fabrik` function in full
 

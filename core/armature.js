@@ -810,6 +810,8 @@ function stance(spec) {
 const BLOCK = 1e-7;
 // Samples along the part of a sight line that crosses a volume's bounding box.
 const SIGHT = 96;
+// A stretch between two marks shorter than this many of those steps gets this many of its own.
+const THIN = 4;
 
 const isRecord = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const shown = (v) => (Array.isArray(v) ? `[${v.join(', ')}]` : `${v}`);
@@ -865,6 +867,9 @@ function checkVolume(name, volume) {
   const { round = [Math.min(...sections[0].half), Math.min(...last.half)] } = volume;
   finiteNumbers(name, 'round', round, 2, '[first, last]');
   if (!round.every((v) => v > 0)) throw new RangeError(`${name}: round must hold heights above 0, got ${shown(round)}`);
+  // Thinner than this, an end's height is lost to rounding and the end is left open.
+  const least = 1e-12 * Math.max(Math.abs(sections[0].y), Math.abs(last.y));
+  if (!round.every((v) => v > least)) throw new RangeError(`${name}: round must hold heights above ${least}, 1e-12 of the farthest section y, got ${shown(round)}`);
   if (!Array.isArray(swellList)) throw new TypeError(`${name}: swells must be a list, got ${shown(swellList)}`);
   const swells = swellList.map((s, i) => {
     const where = `swell ${i}`;
@@ -891,8 +896,8 @@ function checkVolume(name, volume) {
 
 /**
  * The surface of a checked volume in its own frame: `field(x, y, z)` (below 0
- * inside, 0 on the surface), `normal(x, y, z)`, `point([around, y, out])`, and
- * the heights and bounds the searches below need.
+ * inside, 0 on the surface), `normal(x, y, z)`, `point([around, y, out])`, the
+ * bounds, and `marks`: the heights, in order, where its formula changes.
  */
 function surface({ sections, round, swells }) {
   const n = sections.length;
@@ -934,10 +939,13 @@ function surface({ sections, round, swells }) {
     return hi === 0 ? 0 : hi * Math.exp(Math.log(1 + Math.exp(p * Math.log((a > b ? b : a) / hi))) / p);
   };
   const capAt = (y) => (y < first ? (first - y) / round[0] : y > last ? (y - last) / round[1] : 0);
-  const field = (x, y, z) => {
+  // 1 on the section's own curve at height y, before an end rounds it.
+  const level = (x, y, z) => {
     shapeAt(y);
-    const m = powerNorm(Math.abs(x - now[3]) / now[0], Math.abs(z - now[4]) / now[1], now[2]);
-    const d = capAt(y);
+    return powerNorm(Math.abs(x - now[3]) / now[0], Math.abs(z - now[4]) / now[1], now[2]);
+  };
+  const field = (x, y, z) => {
+    const m = level(x, y, z), d = capAt(y);
     return (d === 0 ? m : Math.sqrt(m * m + d * d)) - 1;
   };
   const step = (high - low) * 1e-6;
@@ -946,9 +954,11 @@ function surface({ sections, round, swells }) {
     const [a, b, p, sx, sz] = now;
     const X = (x - sx) / a, Z = (z - sz) / b;
     const m = powerNorm(Math.abs(X), Math.abs(Z), p);
-    const whole = Math.hypot(m, capAt(y));
+    const d = capAt(y), whole = Math.hypot(m, d);
     const part = (v, half) => (m === 0 ? 0 : Math.sign(v) * (Math.abs(v) / m) ** (p - 1) * m / (whole * half));
-    const g = [part(X, a), (field(x, y + step, z) - field(x, y - step, z)) / (2 * step), part(Z, b)];
+    // Only the section's part is a difference: an end may be thinner than the step.
+    const rise = (level(x, y + step, z) - level(x, y - step, z)) / (2 * step);
+    const g = [part(X, a), (m * rise + (y < first ? -d / round[0] : d / round[1])) / whole, part(Z, b)];
     const len = Math.hypot(...g);
     return g.map((v) => v / len);
   };
@@ -965,7 +975,9 @@ function surface({ sections, round, swells }) {
   const reachOf = (half, shift) => Math.max(...rows.map((r) => r[half])) + swells.reduce((sum, w) => sum + w.by[half], 0)
     + Math.max(...rows.map((r) => Math.abs(r[shift])));
   const box = [reachOf(0, 3), reachOf(1, 4)];
-  return { field, normal, point, first, last, low, high, ys, round, swells, box };
+  const marks = [low, ...ys, high, ...swells.flatMap((w) => [w.y - w.spread, w.y, w.y + w.spread])]
+    .filter((y) => y >= low && y <= high).sort((a, b) => a - b);
+  return { field, normal, point, first, last, low, high, round, marks, box };
 }
 
 /** A checked volume placed by its turn and seen through `options`, in its own frame. */
@@ -1017,9 +1029,9 @@ function place(name, volume, options) {
 /**
  * The lowest value of `field` on the line p + t dir, for t from 0 to `far`,
  * inside the volume's bounding box; Infinity when the line misses the box. It
- * samples the line, then closes in on every low sample by golden section, and
- * on each swell too thin for the samples. It stops at the first value below
- * `enough`.
+ * samples the line evenly, and again across each stretch between two marks too
+ * thin for those samples, then closes in on every low sample by golden section.
+ * It stops at the first value below `enough`.
  */
 function lowest(solid, field, p, dir, far, enough) {
   let t0 = 0, t1 = far;
@@ -1046,24 +1058,36 @@ function lowest(solid, field, p, dir, far, enough) {
     return Math.min(fl, fr);
   };
   const gap = (t1 - t0) / SIGHT;
-  const values = [];
-  for (let i = 0; i <= SIGHT; i++) {
-    const f = along(t0 + i * gap);
-    values.push(f);
-    if (f < best) best = f;
-    if (best < enough) return best;
+  const times = [], values = [];
+  const sample = (t) => {
+    times.push(t);
+    values.push(along(t));
+    best = Math.min(best, values[values.length - 1]);
+    return best < enough;
+  };
+  for (let i = 0; i <= SIGHT; i++) if (sample(t0 + i * gap)) return best;
+  if (Math.abs(dir[1]) >= EPS) {
+    for (let k = 0; k + 1 < solid.marks.length; k++) {
+      const u = (solid.marks[k] - p[1]) / dir[1], v = (solid.marks[k + 1] - p[1]) / dir[1];
+      const a = Math.max(t0, Math.min(u, v)), b = Math.min(t1, Math.max(u, v));
+      if (!(b > a && b - a < THIN * gap)) continue;
+      for (let j = 0; j <= THIN; j++) if (sample(a + ((b - a) * j) / THIN)) return best;
+    }
   }
-  for (let i = 0; i <= SIGHT; i++) {
-    if ((i > 0 && !(values[i] < values[i - 1])) || (i < SIGHT && !(values[i] <= values[i + 1]))) continue;
-    best = Math.min(best, golden(t0 + Math.max(0, i - 1) * gap, t0 + Math.min(SIGHT, i + 1) * gap));
-    if (best < enough) return best;
+  // The samples in order, each place once, so every low one lies between two others.
+  let order = [...times.keys()];
+  if (order.length > SIGHT + 1) {
+    order.sort((i, j) => times[i] - times[j]);
+    order = order.filter((i, k) => k === 0 || times[i] - times[order[k - 1]] > EPS * (t1 - t0));
   }
-  for (const w of solid.swells) {
-    const half = w.spread / Math.abs(dir[1]);
-    if (!(half < 4 * gap)) continue;
-    const mid = (w.y - p[1]) / dir[1];
-    const a = Math.max(t0, mid - half), b = Math.min(t1, mid + half);
-    if (a < b) best = Math.min(best, golden(a, b));
+  const n = order.length - 1;
+  for (let i = 0; i <= n; i++) {
+    const f = values[order[i]];
+    if ((i > 0 && !(f < values[order[i - 1]])) || (i < n && !(f <= values[order[i + 1]]))) continue;
+    const t = times[order[i]], a = i > 0 ? times[order[i - 1]] : t, b = i < n ? times[order[i + 1]] : t;
+    const short = Math.min(t - a, b - t), long = Math.max(t - a, b - t);
+    // Very uneven steps are searched apart, so the long one cannot hide the short one.
+    best = Math.min(best, ...(short > 0 && long > 8 * short ? [golden(a, t), golden(t, b)] : [golden(a, b)]));
     if (best < enough) return best;
   }
   return best;
@@ -1249,22 +1273,24 @@ function outerRing(loops) {
  */
 function volumeOutline(volume, view = {}) {
   const solid = place('volumeOutline', volume, view);
-  const { first, last, low, high, round, swells } = solid;
+  const { first, last, low, high, round } = solid;
   const n = 96;
   // Rows at every section and swell, with even steps between them and even
   // angles in the rounded ends.
-  const marks = [low, ...solid.ys, high, ...swells.flatMap((w) => [w.y - w.spread, w.y, w.y + w.spread])]
-    .filter((y) => y >= low && y <= high);
+  const marks = solid.marks.slice();
   for (let k = 1; k < 24; k++) {
     const s = Math.sin((k * Math.PI) / 48);
     marks.push(first - round[0] * s, last + round[1] * s);
   }
   marks.sort((a, b) => a - b);
   const heights = [low];
+  const same = 1e-9 * Math.min(last - first, ...round);
   for (const y of marks) {
     const from = heights[heights.length - 1];
-    if (y - from <= 1e-9 * (high - low) && y !== high) continue;
-    const steps = from >= first && y <= last ? 16 : 1;
+    if (y - from <= same && y !== high) continue;
+    // The middle decides: a mark that rounds to just past an end section can stand in for it.
+    const middle = (from + y) / 2;
+    const steps = middle > first && middle < last ? 16 : 1;
     for (let k = 1; k <= steps; k++) heights.push(k === steps ? y : from + ((y - from) * k) / steps);
   }
   const heightAt = (row) => {
@@ -1286,11 +1312,22 @@ function volumeOutline(volume, view = {}) {
     }
     return row;
   });
-  // Steps far shorter than the grid's own error only tangle the outline.
-  const fine = 1e-5 * solid.picture([0, (low + high) / 2, 0], 'the surface').scale * (high - low + solid.box[0] + solid.box[1]);
-  const loops = levelLoops(n, rows, facing, false)
-    .map((loop) => withoutRepeats(loop.map(([column, row]) => solid.picture(spot(column, row), 'the surface').at), fine))
-    .filter((loop) => loop.length > 2);
+  const seen = levelLoops(n, rows, facing, false)
+    .map((loop) => loop.map(([column, row]) => solid.picture(spot(column, row), 'the surface').at));
+  // Steps far shorter than the grid's own error only tangle the outline. They are judged by the
+  // size in the picture, which a long volume seen along its axis keeps small.
+  const reach = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [x, y] of seen.flat()) {
+    reach[0] = Math.min(reach[0], x);
+    reach[1] = Math.min(reach[1], y);
+    reach[2] = Math.max(reach[2], x);
+    reach[3] = Math.max(reach[3], y);
+  }
+  const fine = 1e-5 * (reach[2] - reach[0] + reach[3] - reach[1]);
+  const loops = seen.map((loop) => withoutRepeats(loop, fine)).filter((loop) => loop.length > 2);
+  if (!loops.length) {
+    throw new RangeError(`volumeOutline: no outline found between the sampled positions: too little of the surface faces the eye, got focal ${view.focal}; move the volume away from the eye`);
+  }
   const ring = withoutRepeats(outerRing(loops)).map((p) => p.slice());
   return signedArea(ring) < 0 ? ring.reverse() : ring;
 }
@@ -1409,16 +1446,18 @@ function checkRim(rim) {
  * is `{ centre, radius, lip, facing, rim }`, with `centre` and `facing` in the
  * volume's frame before its turn. The rim lies on a shell around the ball of
  * radius `radius + lip`: `lip` (default 0) is the gap between the ball and the
- * opening. `facing` (default [0, 0, -1], the front) is the opening's forward
+ * opening, and nothing inside the shell hides the ball; the same rim angles on
+ * a larger shell open wider. `facing` (default [0, 0, -1], the front) is the opening's forward
  * axis, side = [0, -1, 0] x forward and normal = forward x side. `rim` lists at
  * least three [azimuth, elevation] points in [-1.5, 1.5] radians, positive
  * azimuth toward side and positive elevation toward normal, joined by straight
  * lines in those angles. `volume` and `view` are those of `volumeOutline`.
  *
  * Every direction from `centre` through the opening is cut out of the volume as
- * a cone, so a sunk ball is clear from the front; the cone's walls and the rest
- * of the volume still hide it at an angle. A point of the opening shows when
- * its sight line meets the ball and nothing solid is between it and the eye.
+ * a cone, so a sunk ball is clear from the front; past the shell, the cone's
+ * walls and the rest of the volume still hide it at an angle. A point of the
+ * opening shows when its sight line meets the ball and nothing solid is between
+ * that point and the eye.
  *
  * Returns `{ rings, rim, frame }`. `rings` holds each visible area with a
  * positive shoelace sum, any hole in one with a negative sum, none repeating its
