@@ -76,6 +76,60 @@ returns how far the mark is drawn at `share` (0 to 1) of their summed length
 as `{ line, at, points, tip, heading }`. A mark of your own that takes `grow`
 cuts by it, so it reveals the whole mark's geometry.
 
+`handStroke(pts, R, name, options)` in `kit.js` is one stroke of a hand along
+an open line. It returns `{ points, press }` and draws nothing:
+`outline(points, (u) => width * press(u))` fills the stroke, and `bristles`
+takes `points` and `press` as they are. Where `wobble` moves each line on
+its own, ends included, `handStroke` does this:
+
+- **The ends stay exact.** Strokes that share an end point stay joined. A
+  corner inside a line is rounded, and a stroke that ends partway along
+  another can miss it, so split the line at each corner or joint.
+- **Neighbours drift together.** Each point drifts up to about 1.4 times
+  `drift` (default 1.2 units) in x and in y, less near the ends. `shared`
+  (0.7) is the share of the drift's variance that every stroke takes from one
+  field over the sheet; the rest follows the stroke's own `name`. The field
+  changes over `cell` units (90), so the likeness fades as strokes get
+  further apart. Keep `drift` well under `cell`, and use the same `R`,
+  `drift`, `cell` and `shared` for strokes drawn side by side.
+- **A stroke bows away from the wrist.** `wrist` is the angle from the tip to
+  the wrist, with y down: π/4 by default, below and to the right. A straight
+  stroke across that direction bows by `arc` (0.01) of the distance between
+  its ends, one along it not at all, and a closed line never.
+- **Small forms stay steady.** Drift and bow shrink in proportion on a stroke
+  under `steady` units (120) from corner to corner of its box; `steady` 0
+  turns this off. `size` is the size to use instead: give every stroke of a
+  form, or of one patch of hatching, the same one.
+- **Pressure rocks along a pull.** A stroke starts and ends at `1 - rock`
+  (`rock` is 0.35), and pressure rises towards 1 and falls back once where
+  the stroke runs towards the wrist; a push stays at `1 - rock`.
+
+`step` (4) is the most length between points. The same seed, name, line and
+options give the same stroke in any order of calls, and `points` is whole, so
+`grow` can cut it. A bad value or an unknown option is refused by name. At
+the default `shared`, equal parallel strokes rarely cross when they are more
+than about 1.1 times `drift` apart. Staggered ends need more room: a stroke
+can bow by up to `4 * arc` times the stagger where its neighbour ends, and
+the drift easing in there adds to it.
+
+`stageTimes(stages, seconds, { floor, ceiling, tone })` in `kit.js` shares a
+film's drawing time among the stages of a picture. Each stage is
+`{ cost, change }` and comes back as a copy, anything else it holds included,
+with its `start` and `end` in seconds, the last one ending on `seconds`.
+`cost` is what the stage takes to draw, such as its number of marks or the
+length drawn. `change` is how much it visibly changes the picture's tones:
+the share of the picture it covers times its step in OKLab lightness there,
+or the mean lightness difference between a frame before the stage and one
+after it. Give each in the same unit for every stage. A stage's weight is its
+part of all the cost mixed with its part of all the change; `tone` (0.5) is
+how much the change counts. No stage lasts under `floor` seconds (0.5) or
+over `ceiling` seconds (half of `seconds`, or two equal parts of it when that
+is more), and the other stages share by weight what those limits leave.
+Limits that cannot fit the total are refused by name, with the total they
+need. A very low `floor` can still be under one frame: `1 / hz` is one
+frame's length. [Draw the drawing](../reference/films.md#draw-the-drawing)
+says when it helps.
+
 `kit.js` also has three optional colour tools, in OKLab lightness, for a
 piece that wants to plan its values before its marks; none is needed to use a
 style. `valueKey(colour, key)` moves a colour into a value key (`'high'`,

@@ -8,7 +8,7 @@ const { grow } = require('../../../core/path.js');
 const { noise2 } = require('../../../core/rand.js');
 const { sibling } = require('../../../core/layer.js');
 const { rgb, hex, toLinear, toSRGB, oklch, oklabOfLinear, luma, contrast } = require('../../../core/colour.js');
-const { clamp, clamp01, lerp } = require('../../../core/num.js');
+const { clamp, clamp01, lerp, smoothstep } = require('../../../core/num.js');
 
 // Place unit points at (x, y) with scale s, optional mirror and rotation.
 function place(pts, x, y, s, rot = 0, flip = false) {
@@ -38,6 +38,150 @@ function wobble(pts, R, name, amp, step, close = false) {
     x + (noise2(R, i * 0.23, 1.7, name + 'x') - 0.5) * 2 * amp,
     y + (noise2(R, i * 0.23, 5.3, name + 'y') - 0.5) * 2 * amp,
   ]);
+}
+
+// A helper's options over its `defaults`; `rules` maps each option to its test
+// and the words its refusal uses. An option it does not take is refused too.
+function optionsOf(who, given, defaults, rules) {
+  if (given === null || typeof given !== 'object') throw new TypeError(`kit ${who}: options takes an object, got ${String(given)}`);
+  const out = { ...defaults };
+  for (const key of Object.keys(given)) {
+    if (!Object.hasOwn(rules, key)) throw new Error(`kit ${who}: no option ${key}; it takes ${Object.keys(rules).join(', ')}`);
+    if (given[key] === undefined) continue;
+    const [ok, takes] = rules[key];
+    if (!Number.isFinite(given[key]) || !ok(given[key])) throw new Error(`kit ${who}: ${key} takes ${takes}, got ${String(given[key])}`);
+    out[key] = given[key];
+  }
+  return out;
+}
+
+const ABOVE_ZERO = [(v) => v > 0, 'a number above 0'];
+const FROM_ZERO = [(v) => v >= 0, 'a number of 0 or more'];
+const SHARE = [(v) => v >= 0 && v <= 1, 'a number from 0 to 1'];
+const HAND = { drift: 1.2, shared: 0.7, cell: 90, arc: 0.01, wrist: Math.PI / 4, rock: 0.35, steady: 120, step: 4 };
+const HAND_RULES = {
+  drift: FROM_ZERO, shared: SHARE, cell: ABOVE_ZERO, arc: SHARE, wrist: [() => true, 'a finite angle in radians'],
+  rock: SHARE, steady: FROM_ZERO, size: ABOVE_ZERO, step: ABOVE_ZERO,
+};
+
+// One stroke of a hand along the open line `pts`, as { points, press }: points
+// at most about `step` apart, and the pressure press(u) at the share u (0 to 1)
+// of the stroke's length, for the width of `outline` or the press of
+// `bristles`. The first and last points are exactly the line's own, so strokes
+// that share an end stay joined; a corner inside the line is rounded, so split
+// the line there. Three things move it, all 0 at both ends:
+// - Drift, up to about 1.4 `drift` in x and in y. `shared` of its variance
+//   comes from one field over the sheet, the same for every stroke drawn with
+//   this R and varying over `cell` units, so strokes side by side drift
+//   together; the rest is the stroke's own, by `name`. It eases in over half a
+//   `cell` at each end. Nothing is kept between calls.
+// - A bow away from the wrist, which lies at the angle `wrist` from the tip (y
+//   down, so by default below and to the right): `arc` of the distance between
+//   the ends on a stroke across the wrist, none on one straight towards it.
+// - Both shrink in proportion on a stroke smaller than `steady` units, corner
+//   to corner of its box, or of `size` when it is part of a larger form.
+// Pressure is 1 - rock, and rocks up to 1 and back once along the parts pulled
+// towards the wrist, less the more they cross it; a push stays light.
+function handStroke(pts, R, name, opts = {}) {
+  if (typeof R !== 'function') throw new TypeError(`kit handStroke: R takes an addressed source from rng(seed), got ${String(R)}`);
+  if (typeof name !== 'string') throw new TypeError(`kit handStroke: name takes a string, got ${String(name)}`);
+  const { drift, shared, cell, arc, wrist, rock, steady, size, step } = optionsOf('handStroke', opts, HAND, HAND_RULES);
+  if (!Array.isArray(pts) || !pts.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) {
+    throw new TypeError('kit handStroke: pts takes an array of finite [x, y] points');
+  }
+  const total = lengthOf(pts);
+  if (!(total > 0)) return { points: pts.slice(0, 1).map(([x, y]) => [x, y]), press: () => 1 };
+  const n = Math.max(8, Math.ceil(total / step));
+  const last = pts[pts.length - 1];
+  const line = [...resample(pts, total / n).slice(0, n), [last[0], last[1]]];
+  let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
+  for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  const calm = steady > 0 ? Math.min(1, (size ?? Math.hypot(x1 - x0, y1 - y0)) / steady) : 1;
+  const wx = Math.cos(wrist); const wy = Math.sin(wrist);
+  // The normal of the line between the ends, as long as that line is.
+  const nx = pts[0][1] - last[1]; const ny = last[0] - pts[0][0];
+  const across = Math.hypot(nx, ny);
+  const bow = across > 0 ? (-arc * calm * (wx * nx + wy * ny)) / across : 0;
+  const common = drift * calm * Math.sqrt(shared); const own = drift * calm * Math.sqrt(1 - shared);
+  // Value noise swings less between its lattice points, so every field starts
+  // at a seeded place on its lattice.
+  const [sheetX, sheetY] = [0, 1].map((i) => R('hand', 'sheet', i));
+  const along = R(name, 'hand along');
+  const [rowX, rowY] = [0, 1].map((i) => R(name, 'hand row', i));
+  const skew = 0.75 + 0.3 * R(name, 'hand skew');
+  const signed = (x, y, field) => (noise2(R, x, y, field) - 0.5) * 2;
+  const weights = [];
+  const points = line.map(([x, y], i) => {
+    const t = i / n;
+    const a = line[Math.max(0, i - 1)]; const b = line[Math.min(n, i + 1)];
+    const pull = Math.max(0, ((b[0] - a[0]) * wx + (b[1] - a[1]) * wy) / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 1));
+    // The peak comes at 0.4 to 0.52 of the stroke.
+    weights.push(1 - rock * (1 - pull * Math.sin(Math.PI * t ** skew) ** 2));
+    if (i === 0 || i === n) return [x, y];
+    const hold = smoothstep(0, Math.min(total, cell) / 2, Math.min(t, 1 - t) * total);
+    const lift = bow * 4 * t * (1 - t);
+    const u = x / cell + sheetX; const v = y / cell + sheetY;
+    const s = (t * total) / cell + along;
+    return [
+      x + nx * lift + hold * (common * signed(u, v, 'hand x') + own * signed(s, rowX, name + ' hand x')),
+      y + ny * lift + hold * (common * signed(u, v, 'hand y') + own * signed(s, rowY, name + ' hand y')),
+    ];
+  });
+  const press = (u) => {
+    const at = clamp01(u) * n;
+    const i = Math.min(n - 1, Math.floor(at));
+    return lerp(weights[i], weights[i + 1], at - i);
+  };
+  return { points, press };
+}
+
+// Screen time for the `stages` of a picture built on screen, in order, over
+// `seconds`: each stage { cost, change } comes back as a copy with its `start`
+// and `end`. `cost` is what it takes to draw (marks, or the length drawn) and
+// `change` how much it changes the picture's tones (the share of the picture
+// it covers times its step in lightness), each in one unit for every stage.
+// A stage's weight is its part of all the cost, and its part of all the change
+// for `tone` of the weight (0 to 1). The seconds follow the weights, none
+// under `floor` or over `ceiling` seconds; what those two take or leave is
+// shared among the other stages by weight. By default `floor` is 0.5 and
+// `ceiling` the larger of half of `seconds` and two equal parts of it.
+function stageTimes(stages, seconds, opts = {}) {
+  if (!Number.isFinite(seconds) || seconds <= 0) throw new Error(`kit stageTimes: seconds takes a number above 0, got ${String(seconds)}`);
+  if (!Array.isArray(stages) || stages.length === 0) throw new TypeError('kit stageTimes: stages takes a non-empty array of { cost, change }');
+  const n = stages.length;
+  stages.forEach((stage, i) => {
+    for (const key of ['cost', 'change']) {
+      if (!Number.isFinite(stage?.[key]) || stage[key] < 0) throw new Error(`kit stageTimes: ${key} of stage ${i} takes a number of 0 or more, got ${String(stage?.[key])}`);
+    }
+  });
+  const { floor, ceiling, tone } = optionsOf('stageTimes', opts, { floor: 0.5, ceiling: Math.max(seconds / 2, (2 * seconds) / n), tone: 0.5 },
+    { floor: FROM_ZERO, ceiling: ABOVE_ZERO, tone: SHARE });
+  // A hair of slack, so bounds that meet the total exactly are not refused for their rounding.
+  const slack = seconds * 1e-9;
+  if (floor * n > seconds + slack) throw new Error(`kit stageTimes: floor ${floor} for ${n} stages needs ${floor * n} seconds or more, got ${seconds}; lower floor, join stages or give more seconds`);
+  if (ceiling * n < seconds - slack) throw new Error(`kit stageTimes: ceiling ${ceiling} for ${n} stages fills ${ceiling * n} of ${seconds} seconds; raise ceiling, split stages or give fewer seconds`);
+  const partOf = (key) => {
+    const most = Math.max(...stages.map((s) => s[key]));
+    const sum = stages.reduce((a, s) => a + (most > 0 ? s[key] / most : 1), 0);
+    return (s) => (most > 0 ? s[key] / most : 1) / sum;
+  };
+  const cost = partOf('cost'); const change = partOf('change');
+  // A stage of no weight still takes what the ceiling leaves over.
+  const weights = stages.map((s) => Math.max(1e-9, (1 - tone) * cost(s) + tone * change(s)));
+  // One rate, in seconds per weight, that makes the bounded times add up.
+  const timesAt = (rate) => weights.map((w) => clamp(rate * w, floor, ceiling));
+  let lo = 0; let hi = ceiling / Math.min(...weights);
+  for (let k = 0; k < 200; k++) {
+    const mid = (lo + hi) / 2;
+    if (timesAt(mid).reduce((a, b) => a + b, 0) < seconds) lo = mid; else hi = mid;
+  }
+  let start = 0;
+  return timesAt(hi).map((time, i) => {
+    const end = i === n - 1 ? seconds : start + time;
+    const timed = { ...stages[i], start, end };
+    start = end;
+    return timed;
+  });
 }
 
 function ellipse(cx, cy, rx, ry, n = 48, rot = 0) {
@@ -352,4 +496,4 @@ function notan(samples, opt = {}) {
   return { bins, darkShare: share.dark / n, midShare: share.mid / n, lightShare: share.light / n, meanLuma: lumaSum / n, minL, maxL, contrastSpan: maxL - minL };
 }
 
-module.exports = { place, path, sub, wobble, ellipse, star, bristles, upTo, grain, shadow, soft, caption, valueKey, perceptualPalette, notan };
+module.exports = { place, path, sub, wobble, handStroke, stageTimes, ellipse, star, bristles, upTo, grain, shadow, soft, caption, valueKey, perceptualPalette, notan };

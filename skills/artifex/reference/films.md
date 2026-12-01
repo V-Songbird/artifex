@@ -2684,6 +2684,16 @@ laid by a moving tool. Nothing fades in.
   drawing for a second or two. A build that is one scene of a longer film
   stays shorter than the action it sets up, and its scene is whole before
   that action needs it.
+- **Time by length alone can hide the stages that matter.** When each stage's
+  time follows its marks or its length, a wide wash laid in one pass can land
+  in a single frame while a field of dots that barely changes the tones takes
+  most of the film. `stageTimes` from [`kit.js`](../styles/catalog.md#shared-helpers)
+  weighs what a stage costs to draw and how much it changes the picture's
+  tones, with a least and a most time for each. It helps most when the stages
+  differ a lot in kind, and little when they are alike. It knows nothing of
+  the story, so a stage the read turns on can still want more time, and
+  ambient fill can still run beside another stage; its windows are a start
+  for the cue table, and each stroke inside one keeps its own easing.
 - **Something besides the tip changes while the picture assembles.** One
   growing stroke on a still page is not a [frozen frame](#pace), yet it reads
   as waiting. Marks already drawn can live: a

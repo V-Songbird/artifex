@@ -14,12 +14,17 @@
 // - pointedNib: a stroke along `pull` is full width, one against it thin.
 // - skeletal: a rectangle on a straight line is outline's butt stroke; on an
 //   arc its area is the arc length times the width.
+// - handStroke: two strokes over one line correlate 0.7 in their drift, within
+//   0.05, and strokes 480 units apart under 0.1, as wobble's do anywhere;
+//   hatches 1.5 units apart at a drift of 1.2 never cross where wobble's do.
 
 const test = require('node:test');
 const assert = require('node:assert');
 
 const { bezier, spline, hobby } = require('../core/geom.js');
 const { outline, broadNib, pointedNib, skeletal } = require('../core/path.js');
+const { rng } = require('../core/rand.js');
+const { wobble, handStroke } = require('../skills/artifex/styles/kit.js');
 
 const area = (p) => Math.abs(p.reduce((a, q, i) => {
   const r = p[(i + 1) % p.length];
@@ -171,4 +176,150 @@ test('a skeletal rectangle on a straight line is the butt outline; on an arc its
   const tip = skeletal([[0.5, 0], [1, 0], [1, 1]], straight, w)[0];
   assert.ok(Math.abs(tip[0] - 25) < 1e-12 && tip[1] === 0, `tip ${tip}`);
   assert.throws(() => skeletal(rect, [[0, 0]], w), /skeletal: needs two distinct points in the line/);
+});
+
+// How far any point of `points` lies from the straight line from a to b.
+const strays = (points, a, b) => Math.max(...points.map((p) => Math.abs((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / Math.hypot(b[0] - a[0], b[1] - a[1])));
+
+// Whether two polylines cross anywhere.
+function cross(p, q) {
+  const side = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+  return p.slice(1).some((b, i) => q.slice(1).some((d, j) => side(p[i], b, q[j]) * side(p[i], b, d) < 0 && side(q[j], d, p[i]) * side(q[j], d, b) < 0));
+}
+
+test('a hand stroke keeps both ends exactly, so joined strokes stay joined where wobble splits them', () => {
+  const corners = [[20, 30], [180.1, 44.7], [150.3, 160.9], [33.3, 120.2], [20, 30]];
+  for (let seed = 0; seed < 20; seed++) {
+    const R = rng(seed);
+    const sides = corners.slice(1).map((b, i) => handStroke([corners[i], b], R, 'side ' + i, { drift: 4, arc: 0.1 }).points);
+    sides.forEach((points, i) => {
+      assert.deepStrictEqual([points[0], points[points.length - 1]], [corners[i], corners[i + 1]], `seed ${seed}, side ${i}`);
+      assert.ok(strays(points, corners[i], corners[i + 1]) > 0.5, `seed ${seed}, side ${i} must move between its ends`);
+      const next = wobble([corners[i], corners[i + 1]], R, 'side ' + i, 4, 4);
+      assert.notDeepStrictEqual(next[0], corners[i], 'wobble moves the end, or this control proves nothing');
+    });
+  }
+  // A line shorter than its step, a closed one, a collapsed one and an empty one.
+  assert.deepStrictEqual(handStroke([[0, 0], [0.5, 0]], rng(1), 'dot').points.length, 9);
+  const ring = handStroke([[0, 0], [60, 0], [60, 60], [0, 0]], rng(1), 'ring').points;
+  assert.deepStrictEqual([ring[0], ring[ring.length - 1]], [[0, 0], [0, 0]]);
+  assert.deepStrictEqual(handStroke([[3, 4], [3, 4]], rng(1), 'spot').points, [[3, 4]]);
+  assert.deepStrictEqual(handStroke([], rng(1), 'none').points, []);
+});
+
+test('neighbouring hand strokes do not cross where wobble makes them cross', () => {
+  // 20 parallel hatches 1.5 units apart, with level ends and then with ends up to 10 units apart.
+  for (const stagger of [0, 10]) {
+    let hand = 0; let control = 0;
+    for (let seed = 0; seed < 10; seed++) {
+      const R = rng(seed);
+      const hatch = (stroke) => Array.from({ length: 20 }, (_, j) => {
+        const a = stagger * R('end', 'a', j); const b = stagger * R('end', 'b', j); const o = j * 1.5 * Math.SQRT2;
+        return stroke([[20 + a, 220 - a + o], [160 - b, 80 + b + o]], 'hatch ' + j);
+      });
+      const crossings = (lines) => lines.slice(1).filter((line, j) => cross(lines[j], line)).length;
+      hand += crossings(hatch((line, name) => handStroke(line, R, name, { drift: 1.2 }).points));
+      control += crossings(hatch((line, name) => wobble(line, R, name, 1.2, 4)));
+    }
+    assert.strictEqual(hand, 0, `${hand} of 190 neighbours cross, ends ${stagger} apart`);
+    assert.ok(control > 20, `wobble crosses only ${control} of 190, so this fixture proves nothing`);
+  }
+});
+
+test('strokes drawn over one line share 0.7 of their drift, less far apart, and none of it depends on the order drawn', () => {
+  // The correlation of two level strokes' drift `gap` apart, over many seeds; the bow is off, since it is the same for both.
+  const shareOf = (gap, stroke) => {
+    let ab = 0; let aa = 0; let bb = 0;
+    for (let seed = 0; seed < 300; seed++) {
+      const R = rng(seed);
+      const a = stroke([[10, 20], [410, 20]], R, 'a'); const b = stroke([[10, 20 + gap], [410, 20 + gap]], R, 'b');
+      for (let i = 15; i < 86; i += 5) { const p = a[i][1] - 20; const q = b[i][1] - 20 - gap; ab += p * q; aa += p * p; bb += q * q; }
+    }
+    return ab / Math.sqrt(aa * bb);
+  };
+  const hand = (opts) => (line, R, name) => handStroke(line, R, name, { arc: 0, ...opts }).points;
+  const near = [[0, {}, 0.7], [5, {}, 0.7], [0, { shared: 0.3 }, 0.3], [480, {}, 0]];
+  for (const [gap, opts, want] of near) {
+    const got = shareOf(gap, hand(opts));
+    assert.ok(Math.abs(got - want) < (want ? 0.05 : 0.1), `${JSON.stringify(opts)}, ${gap} apart: shares ${got}, not ${want}`);
+  }
+  assert.ok(Math.abs(shareOf(0, hand({ shared: 1 })) - 1) < 1e-9, 'shared 1 gives one drift');
+  const control = shareOf(0, (line, R, name) => wobble(line, R, name, 1.2, 4));
+  assert.ok(Math.abs(control) < 0.1, `wobble shares ${control}`);
+  // Addressed, never remembered: a stroke is the same drawn first, again, or after another.
+  const line = [[10, 20], [200, 90]];
+  const first = handStroke(line, rng(5), 'a');
+  const R = rng(5);
+  handStroke([[0, 0], [300, 10]], R, 'other');
+  const later = handStroke(line, R, 'a');
+  assert.deepStrictEqual(later.points, first.points);
+  assert.deepStrictEqual([0, 0.3, 1].map(later.press), [0, 0.3, 1].map(first.press));
+  assert.notDeepStrictEqual(handStroke(line, rng(6), 'a').points, first.points, 'another seed draws another stroke');
+});
+
+test('a hand stroke bows away from the wrist, less the more it runs towards it, and moves less on a small form', () => {
+  // Step 5 gives each line here an even count of spans, so a middle point.
+  const still = { drift: 0, arc: 0.1, wrist: Math.PI / 2, step: 5 };
+  const middle = (line, opts) => { const { points } = handStroke(line, rng(1), 'a', { ...still, ...opts }); return points[(points.length - 1) / 2]; };
+  const at = (got, want) => assert.ok(Math.hypot(got[0] - want[0], got[1] - want[1]) < 1e-9, `${got} is not ${want}`);
+  // The wrist is below: a level line of 200 units bows up by a tenth of it, whichever way it is drawn.
+  at(middle([[0, 0], [200, 0]]), [100, -20]);
+  at(middle([[200, 0], [0, 0]]), [100, -20]);
+  at(middle([[0, 0], [200, 0]], { wrist: -Math.PI / 2 }), [100, 20]);
+  at(middle([[0, 0], [0, 200]]), [0, 100]);
+  at(middle([[0, 0], [0, 200]], { wrist: 0 }), [-20, 100]);
+  // Half of `steady` across moves half as much; `size` names the larger form a stroke belongs to.
+  at(middle([[0, 0], [60, 0]]), [30, -3]);
+  at(middle([[0, 0], [60, 0]], { steady: 0 }), [30, -6]);
+  at(middle([[0, 0], [60, 0]], { size: 120 }), [30, -6]);
+  at(middle([[0, 0], [200, 0]], { size: 30 }), [100, -5]);
+  const line = [[0, 0], [60, 0]];
+  const drifted = (steady) => handStroke(line, rng(3), 'a', { arc: 0, drift: 4, steady }).points;
+  const small = drifted(120); const full = drifted(0);
+  full.forEach(([x, y], i) => { if (y !== 0) assert.ok(Math.abs(small[i][1] / y - 0.5) < 1e-9, `point ${i} at ${x} drifts ${small[i][1]} of ${y}`); });
+  assert.ok(strays(full, ...line) > 0.1, 'the full drift must move the line');
+});
+
+test('a hand stroke\'s pressure rocks up and back once along a pull and stays light along a push', () => {
+  const opts = { rock: 0.4, wrist: Math.PI / 2 };
+  const us = Array.from({ length: 101 }, (_, i) => i / 100);
+  for (let seed = 0; seed < 10; seed++) {
+    const press = (line) => us.map(handStroke(line, rng(seed), 'a', opts).press);
+    const pull = press([[0, 0], [0, 200]]);
+    const peak = pull.indexOf(Math.max(...pull));
+    assert.ok(pull[peak] > 0.99 && pull[peak] <= 1 && peak >= 38 && peak <= 54, `seed ${seed}: peak ${pull[peak]} at ${peak}`);
+    assert.ok(pull.every((p, i) => i === 0 || (i <= peak ? p >= pull[i - 1] : p <= pull[i - 1])), `seed ${seed}: one rise and one fall`);
+    assert.ok([pull[0], pull[100]].every((p) => Math.abs(p - 0.6) < 1e-9), `seed ${seed}: ends ${pull[0]}, ${pull[100]}`);
+    const push = press([[0, 200], [0, 0]]);
+    assert.ok(push.every((p) => Math.abs(p - 0.6) < 1e-9), `seed ${seed}: a push reaches ${Math.max(...push)}`);
+    const slant = Math.max(...press([[0, 0], [200, 200]]));
+    assert.ok(Math.abs(slant - (0.6 + 0.4 * Math.SQRT1_2)) < 0.01, `seed ${seed}: a slanted pull reaches ${slant}`);
+  }
+  const { points, press } = handStroke([[0, 0], [0, 200]], rng(1), 'a', opts);
+  assert.ok(area(outline(points, (u) => 8 * press(u), { cap: 'butt' })) > 0.6 * 200 * 8, 'press gives outline its width');
+  assert.deepStrictEqual([press(-1), press(2)], [press(0), press(1)], 'a share past an end is clamped');
+});
+
+test('handStroke refuses each bad argument and option by name', async (t) => {
+  const line = [[0, 0], [10, 0]];
+  const refused = (title, args, message) => t.test(title, () => assert.throws(() => handStroke(...args), { message }));
+  await refused('R', [line, 7, 'a'], 'kit handStroke: R takes an addressed source from rng(seed), got 7');
+  await refused('name', [line, rng(1), undefined], 'kit handStroke: name takes a string, got undefined');
+  await refused('pts', [[[0, 0], [1, NaN]], rng(1), 'a'], 'kit handStroke: pts takes an array of finite [x, y] points');
+  await refused('options', [line, rng(1), 'a', null], 'kit handStroke: options takes an object, got null');
+  await refused('an unknown option', [line, rng(1), 'a', { amp: 1 }], 'kit handStroke: no option amp; it takes drift, shared, cell, arc, wrist, rock, steady, size, step');
+  const bad = [
+    ['a number of 0 or more', { drift: -1, steady: NaN }],
+    ['a number from 0 to 1', { shared: 1.2, arc: -0.1, rock: '0.5' }],
+    ['a number above 0', { cell: 0, size: 0, step: Infinity }],
+    ['a finite angle in radians', { wrist: Infinity }],
+  ];
+  for (const [takes, values] of bad) {
+    for (const [key, value] of Object.entries(values)) {
+      await refused(key, [line, rng(1), 'a', { [key]: value }], `kit handStroke: ${key} takes ${takes}, got ${value}`);
+    }
+  }
+  await t.test('an undefined option takes its default', () => {
+    assert.deepStrictEqual(handStroke(line, rng(1), 'a', { drift: undefined }).points, handStroke(line, rng(1), 'a').points);
+  });
 });

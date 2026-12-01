@@ -8881,6 +8881,48 @@ const MUTATIONS = [
     to: 'motion = motionSummary(changes, M.hz, M.cuts, M.rules);',
     expect: 'contact sheet: a --motion strip page lists the frames that pop and the mean luma of every frame, the same on every run',
   },
+  {
+    why: 'a hand stroke\'s ends move off the line\'s own, so joined strokes split',
+    file: 'skills/artifex/styles/kit.js',
+    from: '    if (i === 0 || i === n) return [x, y];\n',
+    to: '    if (i === 0 || i === n) return [x + drift, y];\n',
+    expect: 'a hand stroke keeps both ends exactly, so joined strokes stay joined where wobble splits them',
+  },
+  {
+    why: 'hand strokes share no drift, so neighbouring hatches cross',
+    file: 'skills/artifex/styles/kit.js',
+    from: 'const common = drift * calm * Math.sqrt(shared); const own = drift * calm * Math.sqrt(1 - shared);',
+    to: 'const common = 0; const own = drift * calm;',
+    expect: 'neighbouring hand strokes do not cross where wobble makes them cross',
+  },
+  {
+    why: 'a hand stroke mixes its drift by amplitude, so 0.7 shared reads as a correlation of 0.84',
+    file: 'skills/artifex/styles/kit.js',
+    from: 'const common = drift * calm * Math.sqrt(shared); const own = drift * calm * Math.sqrt(1 - shared);',
+    to: 'const common = drift * calm * shared; const own = drift * calm * (1 - shared);',
+    expect: 'strokes drawn over one line share 0.7 of their drift, less far apart, and none of it depends on the order drawn',
+  },
+  {
+    why: 'a hand stroke bows towards the wrist',
+    file: 'skills/artifex/styles/kit.js',
+    from: '(-arc * calm * (wx * nx + wy * ny)) / across',
+    to: '(arc * calm * (wx * nx + wy * ny)) / across',
+    expect: 'a hand stroke bows away from the wrist, less the more it runs towards it, and moves less on a small form',
+  },
+  {
+    why: 'a hand stroke\'s pressure rocks along a push as along a pull',
+    file: 'skills/artifex/styles/kit.js',
+    from: 'const pull = Math.max(0, (',
+    to: 'const pull = Math.abs((',
+    expect: 'a hand stroke\'s pressure rocks up and back once along a pull and stays light along a push',
+  },
+  {
+    why: 'stage times are bounded once and never shared again, so they miss the total',
+    file: 'skills/artifex/styles/kit.js',
+    from: '  return timesAt(hi).map((time, i) => {',
+    to: '  return timesAt(seconds).map((time, i) => {',
+    expect: 'kit stageTimes: cost and change share the seconds in order, adding up to the total, with no stage under the floor or over the ceiling',
+  },
 
 ];
 

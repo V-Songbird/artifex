@@ -923,6 +923,59 @@ test('kit upTo: whole lines before the share, the one it ends in up to a point i
   for (const bad of [NaN, '0.5', undefined]) assert.throws(() => upTo(lines, bad, 'manga pen'), new RegExp('^TypeError: manga pen: grow takes a number from 0 to 1, got ' + bad + '$'));
 });
 
+test('kit stageTimes: cost and change share the seconds in order, adding up to the total, with no stage under the floor or over the ceiling', async (t) => {
+  const { stageTimes } = require('../skills/artifex/styles/kit.js');
+  const stages = (list) => list.map(([cost, change]) => ({ cost, change }));
+  const lasts = (timed) => timed.map((s) => s.end - s.start);
+  const near = (got, want, why) => assert.ok(got.length === want.length && got.every((v, i) => Math.abs(v - want[i]) < 1e-9), `${why || ''} ${got} is not ${want}`);
+  await t.test('half of each weight is its part of the cost and half its part of the change', () => {
+    near(lasts(stageTimes(stages([[1, 6], [3, 2]]), 8)), [4, 4]);
+    near(lasts(stageTimes(stages([[1, 6], [3, 2]]), 8, { tone: 0 })), [2, 6], 'cost alone');
+    near(lasts(stageTimes(stages([[1, 6], [3, 2]]), 8, { tone: 1 })), [6, 2], 'change alone');
+  });
+  await t.test('a cheap stage that changes most is seen and a costly one that changes little does not drag', () => {
+    // By cost alone the second stage gets a thousandth of a second and the third over 11 of 12.
+    const list = stages([[40, 1], [1, 60], [4000, 15], [12, 8]]);
+    const linear = list.map((s) => 12 * s.cost / 4053);
+    assert.ok(linear[1] < 1 / 240 && linear[2] > 11, 'the control must flash one stage and drag another');
+    // The floor binds on the first stage and the ceiling on the third.
+    const got = lasts(stageTimes(list, 12));
+    near([got[0], got[2], got[1] + got[3]], [0.5, 6, 5.5]);
+    const weight = (s) => s.cost / 4053 + s.change / 84;
+    assert.ok(Math.abs(got[1] / got[3] - weight(list[1]) / weight(list[3])) < 1e-6, 'the stages between share the rest by weight: ' + got);
+  });
+  await t.test('the windows meet, end exactly on the total and keep what each stage holds', () => {
+    for (let n = 1; n < 30; n++) {
+      const list = Array.from({ length: n }, (_, i) => ({ name: 's' + i, cost: (i * 7919) % 13, change: 1 / (1 + ((i * 104729) % 7)) }));
+      const total = 0.31 * n + 0.1;
+      const timed = stageTimes(list, total, { floor: 0.2, ceiling: total / n + 0.15 });
+      assert.deepEqual([timed[0].start, timed[n - 1].end], [0, total]);
+      assert.equal(timed.findIndex((s, i) => i > 0 && s.start !== timed[i - 1].end), -1, 'each starts where the last ended');
+      assert.deepEqual(timed.map(({ name, cost, change }) => ({ name, cost, change })), list);
+      const out = lasts(timed).filter((v) => v < 0.2 - 1e-9 || v > total / n + 0.15 + 1e-9);
+      assert.equal(out.length, 0, `${n} stages: ${out.length} outside the bounds, such as ${out[0]}`);
+      assert.equal('start' in list[0], false, 'the given stages are left alone');
+    }
+  });
+  await t.test('stages of no weight, one stage and bounds that just fit', () => {
+    near(lasts(stageTimes(stages([[0, 0], [0, 0]]), 3)), [1.5, 1.5]);
+    near(lasts(stageTimes(stages([[1, 1], [0, 0]]), 10, { ceiling: 6 })), [6, 4], 'a stage of no weight takes what the ceiling leaves');
+    near(lasts(stageTimes(stages([[5, 0]]), 3)), [3]);
+    near(lasts(stageTimes(stages([[1, 1], [2, 2], [3, 3]]), 0.3, { floor: 0.1 })), [0.1, 0.1, 0.1]);
+    near(lasts(stageTimes(stages([[1, 1], [2, 2], [3, 3]]), 0.3, { floor: 0, ceiling: 0.1 })), [0.1, 0.1, 0.1]);
+  });
+  const two = stages([[1, 1], [2, 2]]);
+  const refused = (title, args, message) => t.test(title, () => assert.throws(() => stageTimes(...args), { message }));
+  await refused('refuses no stages', [[], 5], 'kit stageTimes: stages takes a non-empty array of { cost, change }');
+  await refused('refuses seconds', [two, 0], 'kit stageTimes: seconds takes a number above 0, got 0');
+  await refused('refuses a cost', [[two[0], { change: 1 }], 5], 'kit stageTimes: cost of stage 1 takes a number of 0 or more, got undefined');
+  await refused('refuses a change', [stages([[1, -1]]), 5], 'kit stageTimes: change of stage 0 takes a number of 0 or more, got -1');
+  await refused('refuses tone', [two, 5, { tone: 2 }], 'kit stageTimes: tone takes a number from 0 to 1, got 2');
+  await refused('refuses an unknown option', [two, 5, { min: 2 }], 'kit stageTimes: no option min; it takes floor, ceiling, tone');
+  await refused('refuses a floor that does not fit', [two, 5, { floor: 3 }], 'kit stageTimes: floor 3 for 2 stages needs 6 seconds or more, got 5; lower floor, join stages or give more seconds');
+  await refused('refuses a ceiling that cannot fill the time', [two, 5, { ceiling: 2 }], 'kit stageTimes: ceiling 2 for 2 stages fills 4 of 5 seconds; raise ceiling, split stages or give fewer seconds');
+});
+
 test('drawPng refuses a canvas whose toBlob returns null by name instead of reading null', async () => {
   const canvas = { getContext: () => ({}), toBlob: (done) => done(null) };
   const piece = { validate: (p) => p, atBox: (p) => p, solve: () => ({ stages: {}, manifest: {} }) };
