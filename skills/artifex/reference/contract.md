@@ -255,8 +255,8 @@ has the ranges, the order and the costs:
 **Sharpen an image after resizing it, never before.** `sharpen(img, amount)` of
 `core/image.js` returns a sharper copy for `show`, where no channel passes the
 range of the 3 x 3 pixels around it, so no halo forms. A neighbour counts by
-its alpha, in that range too, so a soft cut-out gets no fringe. RGBA bytes are
-straight: a transparent pixel still stores a colour, and `sample` reads it. To
+its alpha, in that range too, so a nearly invisible one changes almost
+nothing. RGBA bytes are straight: a transparent pixel still stores a colour, and `sample` reads it. To
 resize an image with alpha, weight each neighbour's colour, in linear light, by its filter weight
 times its alpha and divide by the sum of those weights; filter alpha on its
 own, and keep alpha 0 where no neighbour is visible. See
