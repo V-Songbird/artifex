@@ -212,6 +212,7 @@ require('artifex/core/deform.js')  // shapeMesh (holes + gap-safe), deformer (ge
 require('artifex/core/solid.js')   // box, prism, cylinder, loft, place, camera, outlines,
   // ellipsoid, hullOutline, bvh, sdfSphere, sdfBox, sdfCapsule, sdfTorus,
   // sdfPlace, sdfSmooth, marchSdf, sdfOutlines (3D meshes, rays, smooth SDFs & contours)
+require('artifex/core/camera.js')  // rig (depth planes, chained moves, bounds to paint)
 require('artifex/core/maps.js')    // fill, noise, cells, warp, levels, steps, blur,
   // guidedFilter, slopeBlur, combine, shade, relief, distance, summedArea, coc, variableBlur,
   // toImage, over (height, light and colour maps)
@@ -221,7 +222,7 @@ require('artifex/core/image.js')   // sample, tone, toneField, fit, show (read a
   // solved, describe, digest, clusters, MAX_PIXELS
   // (the contract's own; see images in)
 require('artifex/core/time.js')    // span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars,
-  // shots, shotAt, spring, follow, recoil
+  // shots, shotAt, spring, follow, recoil, looped, palindrome, cadence
 require('artifex/core/instruments.js') // recipe, play, INSTRUMENTS (acoustic
   // voices by name, each from its physics)
 require('artifex/core/score.js')   // euclid, tones, shift, lead, barCuts, extendChord, scale, express, phraseGrid

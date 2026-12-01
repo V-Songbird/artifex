@@ -1,7 +1,7 @@
 ---
 type: knowledge
-summary: "How to make an Artifex film: the looks to leave out, the film finish with a photographic process (stock, monochrome filter, trails, shutter blur, double exposure) and flare and vignette from a light and a lens, keeping per-pixel passes cheap, where the film plays (box, length and first second from the place, frame 0 as the thumbnail, a story that reads muted and at phone size, a loop with no seam in picture, and the sound tail the export cuts at a loop's seam), the story spine with what opposes the subject and what rises, a frame (genre or register) that sets the dominant transition, guiding sound and camera style, an opposition whose sides keep their own mark technique and a box that can mark another time, the beat sheet with intensity and what the viewer knows and whose scene it is, world laws that hold, a visible clock for the last stretch, a colour strip of the scenes with keys, daylight or weather conditions, contrast ranges, two grades and owned colours, the devices that move them and light for an inner state, art direction with a moving, motivated light in every dark scene and light events timed as cues, camera and framing (vertical angle, a camera carried on a spring, zip pans, impact shakes, lens by depth spread, staging in five planes, repeating backgrounds, depth of field with a near out-of-focus plane and bokeh), staging two or more subjects, when and why to cut, continuity (match cuts, one element carrying every state, staged morphs, a view that refits after each state, log-space zooms, split-edge and retargeted springs), parts coupled in space, pace, a drawing drawn on screen (order by medium, how a hand moves, the tool and its shadow, timelapse pacing), words in motion (phrase reveals, words in a physical role, captions that read muted), dissolves, openings and floods, travelling waves, figures that read (volumes, proportions in heads, silhouette, line of action, balance, attitude and graded loads, a face that acts, hands and feet, the smallest size at which a figure acts and how to measure it, an object that acts (its character from what it is and does, bends only where it really bends, a signature motion, idle life, a cast as one family)), figures painted as one silhouette over a hidden mannequin, hinged figures for machines and cut-outs, key poses, a gesture line, mood dials, breathing holds and path classes, walks, runs, takes and accents, blocking the whole film and a finished look frame before finishing scenes, regular patterns that strobe as they move, the look loop on frames and shot strips, with tone judged in sequence, the fresh-eyes review, and saving the MP4; read with the core skill for any piece delivered as a film."
-related_files: ["skills/artifex/SKILL.md", "skills/artifex/film-scaffold.cjs", "core/finish.js", "core/time.js", "core/path.js", "core/stroke-font.js", "core/sim.js", "core/film.js", "core/export.js", "core/render.js", "examples/cues.js", "examples/cascade.js", "tools/build-page.js", "tools/film-cli.js", "tools/contact-sheet.js"]
+summary: "How to make an Artifex film: the looks to leave out, the film finish with a photographic process (stock, monochrome filter, trails, shutter blur, double exposure) and flare and vignette from a light and a lens, keeping per-pixel passes cheap, where the film plays (box, length and first second from the place, frame 0 as the thumbnail, a story that reads muted and at phone size, a loop with no seam in picture, closed on its start or played there and back, and the sound tail the export cuts at a loop's seam), the story spine with what opposes the subject and what rises, a frame (genre or register) that sets the dominant transition, guiding sound and camera style, an opposition whose sides keep their own mark technique and a box that can mark another time, the beat sheet with intensity and what the viewer knows and whose scene it is, world laws that hold, a visible clock for the last stretch, a colour strip of the scenes with keys, daylight or weather conditions, contrast ranges, two grades and owned colours, the devices that move them and light for an inner state, art direction with a moving, motivated light in every dark scene and light events timed as cues, camera and framing (a camera rig over depth planes, vertical angle, a camera carried on a spring, zip pans, impact shakes, lens by depth spread, staging in five planes, repeating backgrounds, depth of field with a near out-of-focus plane and bokeh), staging two or more subjects, when and why to cut, continuity (match cuts, one element carrying every state, staged morphs, a view that refits after each state, log-space zooms, split-edge and retargeted springs), parts coupled in space, pace (drawings held for frames or counted per second), a drawing drawn on screen (order by medium, how a hand moves, the tool and its shadow, timelapse pacing), words in motion (phrase reveals, words in a physical role, captions that read muted), dissolves, openings and floods, travelling waves, figures that read (volumes, proportions in heads, silhouette, line of action, balance, attitude and graded loads, a face that acts, hands and feet, the smallest size at which a figure acts and how to measure it, an object that acts (its character from what it is and does, bends only where it really bends, a signature motion, idle life, a cast as one family)), figures painted as one silhouette over a hidden mannequin, hinged figures for machines and cut-outs, key poses, a gesture line, mood dials, breathing holds and path classes, walks, runs, takes and accents, blocking the whole film and a finished look frame before finishing scenes, regular patterns that strobe as they move, the look loop on frames and shot strips, with tone judged in sequence, the fresh-eyes review, and saving the MP4; read with the core skill for any piece delivered as a film."
+related_files: ["skills/artifex/SKILL.md", "skills/artifex/film-scaffold.cjs", "core/finish.js", "core/time.js", "core/camera.js", "core/path.js", "core/stroke-font.js", "core/sim.js", "core/film.js", "core/export.js", "core/render.js", "examples/cues.js", "examples/cascade.js", "tools/build-page.js", "tools/film-cli.js", "tools/contact-sheet.js"]
 ---
 
 # Films
@@ -334,6 +334,20 @@ sets what follows.
   one cell only shows. A cell
   whose shot differs from the cell before's shows no `change`, so a seam that
   crosses a cut is judged side by side.
+- **An open motion closes in two ways.** Both come from `core/time.js` and read
+  the loop's length as `clock.frames / clock.hz`: `clock.duration` can differ
+  from the time the frames fill, and leave a step at the seam.
+  `looped(f, length, blend)` keeps `f` as it is and, over the last `blend`,
+  eases it into the run-up to its own start, so it crosses the seam with the
+  position and speed it has at 0. A wander, a sway or noise shows little of it,
+  somewhat calmer while the two are mixed; a motion that travels goes back over the blend, faster the shorter the blend
+  is, and reads as a return. `f` is read before 0, so one that starts or turns
+  sharply at 0 keeps that corner.
+  `palindrome(length)`, as the moment a whole route is read at, plays the route
+  out and back over one path: it rests at the far end and at the seam, where a
+  rate such as `ease.linear` turns sharply at both. What falls, pours or walks
+  on the way out runs backwards on the way back, unless it reads the film's
+  own time.
 - **A loop's sound tail is laid over its start.** For a looping film the
   export (`renderSound` in `core/render.js`) renders what still rings past
   the last frame, up to six seconds and never more than the film's own
@@ -1442,8 +1456,12 @@ scene at a time, survives the output limit that can lose one very long write.
 
 ### Camera and framing
 
-The core has no camera: the view is the piece's own transform, the scaffold's
-camera track or `translate` and `scale` driven by `core/time.js`.
+The view is the scaffold's camera track, the piece's own `translate` and
+`scale` driven by `core/time.js`, or `rig` from `core/camera.js`, which places
+flat planes by their distance from one eye
+([its contract](../../../docs/apis/piece-api.md#camera-rig)). The scaffold's
+`--plan`, `cues.views` and contact points read only its own track, not a
+separate rig.
 Each scaffold camera key states the whole view: a key that leaves out `x`, `y`,
 `zoom` or `dolly` takes the default (the frame's centre for `x` and `y`, 1 for
 `zoom` and `dolly`), never the previous key's value. Repeat every held value on
@@ -1540,6 +1558,37 @@ every later key, in pans, tracks and push-ins alike.
   pattern the subject slides past strobes past the peak shift
   [a regular pattern strobes](#detail-and-resolution) names; more time for
   the pan, or a broken regularity, keeps it under.
+- **A rig's focal length sets how far apart its planes look.** `rig` draws a
+  plane at `focal / (focal + depth - z)` of its design size, and a sideways
+  move shifts it by that much of the move. A short focal length spreads those
+  scales and shifts, so near planes rush and far ones crawl; a long one draws
+  the planes together until the move looks nearly flat. An `x` or `y` move is a
+  track, with parallax, not a pan, which moves every layer alike. A `z` move
+  grows near planes first. In the scaffold's terms a plane travels as depth
+  `focal / (focal + depth)` at `z` 0, but the rig also scales it.
+- **A rig's travel can keep its pace across lenses.** In design units, one
+  track crosses the frame at a different speed for each focal length on every
+  plane but the one at depth 0. With `panDepth` set to the depth of the plane
+  the eye follows, each move's `x` and `y` are frame widths on that plane, so a
+  track keeps its speed there when the lens changes, while nearer and farther
+  planes still spread apart. A move that pushes in as it tracks keeps it only
+  roughly.
+- **A chain of rig moves flows, and a move of nothing holds.** Moves that carry
+  on the same way join into one move that never stops; a change of direction
+  rests for an instant at its turn. `[time, [0, 0, 0, 0]]` between two moves is
+  a hold the view eases into and out of. A quick move after a slow one picks up
+  its speed across the joint, not in one frame.
+- **A roll needs paint beyond the frame.** A turned frame's corners reach past
+  its upright edges, and a far plane shows more of itself than a near one, so
+  a plane painted to the frame leaves bare corners. `frameBoundsAt(time, depth)`
+  gives the box a plane needs at each moment, and with the painted box as its
+  third value says whether it is covered. The most paint can be needed in the
+  middle of a move, so a check of every frame finds what its two ends miss; a
+  shutter's sub-frames, a shake or the finish's weave reach further still.
+- **A view can pass through a near plane.** As the eye nears it, the plane
+  swells past the frame, and from the eye on `planeAt` answers null and it is
+  gone. Faded or moved clear of the frame by then, it reads as passed; still in
+  view, it vanishes on one frame.
 - **The view's speed against the subject's is what the viewer sees.** A view
   that follows the subject at its own speed holds it still in the frame, and
   its move shows only in the ground sliding behind it. Let the view lag, lead
@@ -2585,6 +2634,17 @@ is a still made the same way.
   early at the seam. A camera move,
   parallax planes, a slow light or grade change and the
   [film finish](#film-finish) still change on every frame.
+- **Frames a drawing, or drawings a second.** `drawingAt(clock, n)` holds every
+  drawing for exactly n frames, so the same n boils faster at a higher frame
+  rate: on twos, 12 drawings a second at 24 fps and 30 at 60.
+  `cadence(clock, rate)`, also from `core/time.js`, counts drawings a second
+  and shows the same pose and boil at one moment whatever the frame rate. Where the rate
+  does not divide the frame rate its holds differ by a frame, 3 and 2 in turn
+  for 12 a second at 30 fps, which the eye can catch as an uneven beat on a
+  steady move. In a looping film it rounds the rate to a whole number of
+  drawings, so the boil crosses the seam without a short hold. A small set of
+  variants cycled with `index % k` shows one for two holds at the seam when the
+  number of drawings leaves 1 over k; a k that divides the number does not.
 - **Only the drawing holds; its place on screen moves on ones.** Every held
   subject drawn under this frame's camera transform moves with the plane it
   belongs to. When the camera follows a subject, the subject placed from the

@@ -1,6 +1,6 @@
 ---
 type: api_spec
-summary: "Shows a runnable custom Artifex piece and the public validation, noise, responsive-box, curve-contact and spatial-relation, interactive-piece and session, solving, build-stage reuse, rendering, key-outline, depth-armature, cross-contour, path-growing, simulation, static-layer, sprite, image, colour-dissolve, soundtrack and film-finish entry points."
+summary: "Shows a runnable custom Artifex piece and the public validation, noise, responsive-box, curve-contact and spatial-relation, interactive-piece and session, solving, build-stage reuse, rendering, closed-loop and drawing-rate, camera-rig, key-outline, depth-armature, cross-contour, path-growing, simulation, static-layer, sprite, image, colour-dissolve, soundtrack and film-finish entry points."
 related_files:
   - core/piece.js
   - core/sim.js
@@ -12,6 +12,8 @@ related_files:
   - tests/rand.test.js
   - core/render.js
   - core/time.js
+  - core/camera.js
+  - tests/camera.test.js
   - core/film.js
   - core/webgpu-preview.js
   - core/surface-vector.js
@@ -350,6 +352,9 @@ Nothing falls out of the bottom of the frame, and nothing rises on its own. Run 
 | `gait(start, lengths)` | A function of the same unit as `start`: counts steps, the whole part being the step under way and the fraction how far through it. `contacts` lists where each step begins. See [key tracks and gaits](#key-tracks-and-gaits). |
 | `gaitAt(walk, x, { count, duty, phases })` | Which contacts of a `gait` are down at `x`: `count` channels (default 2) taking turns, each `{ index, planted, anchor, nextAnchor, u, duty, phase }`. See [key tracks and gaits](#key-tracks-and-gaits). |
 | `drawingAt(clock, n)` | The drawing a frame shows when each drawing is held for `n` frames, `2` (the default) on twos and `3` on threes: `{ seconds, index }`, the time of the hold's first frame and the drawing's count from `0`. `clock` is the `draw` clock or any `{ frame, hz }`. Read a held subject's pose at `seconds` and seed its marks by `index`; keep the camera on `clock`. A still's clock (`hz` 0 at frame 0) gives the first drawing, `{ seconds: 0, index: 0 }`. A looping film keeps every hold whole only when its frame count is a multiple of `n`. See [films: pace](../../skills/artifex/reference/films.md#pace). A missing frame throws `TypeError`; a rate that is not positive (outside a still's clock), or an `n` that is not a whole number of frames from `1`, throws `RangeError`. |
+| `looped(f, length, blend)` | A function of time that repeats every `length`, before 0 as well as after it. It is exactly `f` until the last `blend` of each cycle (default `length / 4`). There it eases into `f` read one cycle earlier, which runs up to `f(0)`, so it crosses the seam with the position and speed `f` has at 0. `f` must answer finite numbers from `-blend` up to `length`, because it is read before 0. A corner or a jump `f` has at 0 stays. An `f` that travels, such as `s => s`, is carried back over the blend and gains nothing a cycle. In seconds, `length` is `clock.frames / clock.hz`, the time the [frames](#state-and-time) fill, not `clock.duration`: 1.02 s at 24 Hz is 24 frames, which fill 1 s. In frames, `length` is `clock.frames`. An `f` that is not a function or a moment that is not finite throws `TypeError`; a `length` that is not positive and finite, or a `blend` that is not above 0 and at most `length`, throws `RangeError`. The returned function is frozen. |
+| `palindrome(length, rate)` | A function of time that goes from 0 at the start of each cycle to 1 half way and returns over the same values. With the default `rate`, `ease.smooth`, it rests at the turn and at the seam. A rate that moves at its ends, such as `ease.linear`, makes a corner at both. `length` is as for `looped`. A cycle of an even number of frames draws the turn; on an odd number the turn falls between two frames. A whole [camera route](#camera-rig) played there and back is `route.viewAt(route.duration * envelope(clock.seconds))`. A `rate` that is not a function or a moment that is not finite throws `TypeError`; a `length` that is not positive and finite throws `RangeError`. The returned function is frozen. |
+| `cadence(clock, rate)` | The drawing a frame shows at `rate` drawings a second, at any frame rate: `{ seconds, index }`, the drawing's own start and its count from `0`. `drawingAt` takes frames a drawing instead. A pose read at `seconds` and marks seeded by `index` are the same at each instant two frame rates share, if their films last the same time. Holds are as even as whole frames allow, so they differ by a frame at most, and `seconds` can fall between frames. On a looping clock, `rate` becomes the nearest rate that fits a whole number of drawings, at least one, in `clock.frames`, so the last drawing is not cut short: 7.3 a second over 2 s becomes 15 drawings. A rate above `hz` skips drawings. Variants cycled with `index % k` show one twice across the seam when the number of drawings leaves 1 over `k`; a `k` above 1 that divides that number does not. `clock` is as for `drawingAt`, and a still's clock gives `{ seconds: 0, index: 0 }`. A missing frame throws `TypeError`. A `hz` that is not positive and finite (outside a still's clock), a `rate` that is not positive and finite, or a looping clock without a whole number of `frames` from `1` throws `RangeError`. |
 | `bars({ bpm, beats, start, swing })` | A beat grid: `seconds(bar, beat)` is the second a bar and beat sit at, `beat` fractional for subdivisions and past the bar for the next, swung off-beats when `swing` is above 0 (two thirds through the beat at 1); `frame(bar, beat, hz)` is the nearest whole frame, rounded as `shots` rounds a cut, so a cut on a bar line shares the beat's frame. `beats` defaults to 4, `start` (the second of bar 0 beat 0) to 0 and `swing` to 0; the grid carries all four. Frozen. Invalid values throw `RangeError` or `TypeError` by name. See [music](../../skills/artifex/reference/music.md#the-beat-grid). |
 | `euclid(k, n, rotation)`, from `core/score.js` | `k` onsets spread as evenly as `n` steps allow, as a list of `n` true and false; `rotation` (default 0) starts it that many steps later. `euclid(3, 8)` is `x..x..x.`. |
 | `tones(chord)`, `shift(chord, moves)`, from `core/score.js` | A triad is `{ root, minor }`, `root` a pitch class from 0 to 11. `tones` gives its three pitch classes. `shift` takes a string of moves, each keeping two notes and moving the third by a tone at most: `'P'` to the parallel (C major to C minor), `'R'` to the relative (C major to A minor), `'L'` the root down a semitone (C major to E minor). |
@@ -394,7 +399,7 @@ const piece = {
 };
 ```
 
-[`examples/readout.js`](../../examples/readout.js) cuts a reading and a one-second rest on whole frames, and schedules its notes from the same shots. [`examples/drift.js`](../../examples/drift.js) times each stroke with `span`. [`examples/cues.js`](../../examples/cues.js) writes its moves (`tween` at named rates), its bumps (`ease.bump`, including a blink) and its scene changes into one cue table in its build; `draw` and `sound` read only that table. Each scene change starts on its `shots` boundary and turns the parts one after another over a short blend, or all at once at `blend: 0`. Run `node --test tests/time.test.js` for the span, rate, tween, key track, gait, shot, beat grid, spring and follower contracts.
+[`examples/readout.js`](../../examples/readout.js) cuts a reading and a one-second rest on whole frames, and schedules its notes from the same shots. [`examples/drift.js`](../../examples/drift.js) times each stroke with `span`. [`examples/cues.js`](../../examples/cues.js) writes its moves (`tween` at named rates), its bumps (`ease.bump`, including a blink) and its scene changes into one cue table in its build; `draw` and `sound` read only that table. Each scene change starts on its `shots` boundary and turns the parts one after another over a short blend, or all at once at `blend: 0`. Run `node --test tests/time.test.js` for the span, rate, tween, key track, gait, held drawing, closed loop, palindrome, cadence, shot, beat grid, spring and follower contracts.
 
 The [film scaffold](../../skills/artifex/film-scaffold.cjs) keeps a cue table in `s.cues` too. Its optional `blocking` rows, `{ shot, marks, line, cross }`, give each shot's subject marks in design units and the two marks its line of attention runs between; `npm run seeds -- <piece> --plan` draws them and flags a shot that shows the line from the wrong side unless its row has `cross: true`.
 
@@ -477,6 +482,97 @@ for (const frame of walk.contacts.slice(1)) {
 [`examples/stride.js`](../../examples/stride.js) walks a jointed figure this way. The legs, the hips and each arm's swing read key tracks over the phase of one gait: the hips sink and rise, each foot turns about its heel as it lands and about its toe as it leaves, and the arms swing against the legs. The chest, head, forearms and hands each hang on a damped spring behind those keys, so they lag, carry on past and settle after every contact. The camera follows the hips' mean pace, averaged over about two steps, so it does not change speed at each contact. Each contact after the first plays a footfall on its frame. Run `node --test tests/examples.test.js --test-name-pattern stride` to check that a planted foot never slides, the camera eases across contacts, the upper body overlaps the keyed walk, and each footfall sounds on the frame its heel lands.
 
 The runtime skill's [plan poses before motion](../../skills/artifex/reference/films.md#plan-poses-before-motion) orders key, extreme and breakdown poses to start from ([walks and runs](../../skills/artifex/reference/films.md#walks-and-runs) has the step timings and [takes and accents](../../skills/artifex/reference/films.md#takes-and-accents) the take charts), and a person or creature is [painted over a hidden mannequin](../../skills/artifex/reference/films.md#paint-over-a-hidden-mannequin) rather than built from hinged parts. [Hinged figures](../../skills/artifex/reference/films.md#hinged-figures) covers machines, puppets, cut-outs and styles that show their joints, like the one above.
+
+### Camera rig
+
+`rig` from [`core/camera.js`](../../core/camera.js) is one continuous view over flat planes at different depths. You draw each plane in its own flat coordinates. The rig gives the transform that places the plane on the frame, and the part of the plane the frame shows. It is pure and draws nothing.
+
+`rig({ focal, frame, moves, start, panDepth })` takes:
+
+| Option | Meaning |
+| --- | --- |
+| `focal` | The focal length in design units, as in [`project`](#depth-armature): a finite number above 0. A shorter focal length spreads the planes' scales and shifts further apart. |
+| `frame` | The box the view fills, `[x, y, w, h]`, with a positive size. |
+| `moves` | `[[time, [x, y, z, roll]], ...]`, default none. Each move is a change from where the one before landed. `time` is positive, in seconds or frames; every moment you ask for uses the same unit. A move takes no rate. |
+| `start` | The view before the first move, `[x, y, z, roll]`, default `[0, 0, 0, 0]`. It is in design units and radians, whatever `panDepth` is. |
+| `panDepth` | `null` (the default) when a move's `x` and `y` are design units, or the depth of the plane that paces them in frame widths. |
+
+**Coordinates.** `x` grows right, `y` down, and depth away from the viewer. At view `[0, 0, 0, 0]` the plane at depth 0 is drawn at its design size, and the eye sits `focal` before it. A positive `z` move takes the eye towards the planes. A positive `roll`, in radians, turns the camera clockwise, so the picture turns counter-clockwise about the frame's centre. `x` and `y` moves stay on the planes' own axes under a roll.
+
+The frozen result has:
+
+| Member | Contract |
+| --- | --- |
+| `duration` | The sum of the moves' times, 0 for none. |
+| `viewAt(time)` | The view `[x, y, z, roll]` at that moment, in design units and radians. It is absolute, not a change. It holds the start before 0 and the last landing after `duration`. |
+| `planeAt(time, depth = 0)` | The six numbers of a plane's transform, for `g.transform(...)`, [`sprite`'s `at`](#sprites) and [`framePoint`](#part-frames), or `null` once the eye has reached or passed the plane. |
+| `frameBoundsAt(time, depth = 0, box = null)` | What the frame shows of a plane, in that plane's own coordinates: `{ corners, bounds, covered }`, or `null` where `planeAt` is `null`. `corners` are the frame's four corners, from its top left clockwise on the frame. `bounds` is the upright box `[x, y, w, h]` that holds them all. `covered` says whether `box`, the box you painted, holds every corner, and is `null` without a `box`. A box equal to `bounds` covers. |
+
+Every returned array and object is frozen, and the inputs are copied.
+
+**Scale and shift.** At view `[x, y, z, roll]`, a plane is drawn at scale `k = focal / (focal + depth - z)`. A sideways move of `x` shifts the plane's picture by `-k * x`, turned by the roll. A thing drawn `1 / k` times its size, with `k` read at rest, appears at its design size at rest. Draw the planes from the farthest to the nearest. Skip a plane when `planeAt` returns `null`. Just before the eye passes a plane, its scale grows without limit, so fade or clear the plane first.
+
+**Chained moves.** Each channel is one [`flow`](#key-tracks-and-gaits) track through the landings. It keeps its speed through a landing where it keeps moving the same way. It comes to rest at both ends of the chain, where it turns back, and beside a move that does not change it. To hold the view between two moves, put `[time, [0, 0, 0, 0]]` between them.
+
+**Moves in design units.** With `panDepth` `null` and `z` at 0, a sideways move shifts the plane at depth 0 by the same amount at any focal length. Planes at other depths shift by an amount that depends on it.
+
+**Moves in frame widths.** With a `panDepth`, each move's `x` and `y` are shares of the frame's width, as the plane at that depth shows them. Both use the width, so a diagonal keeps its direction. The rig moves the eye by `share * w * (focal + panDepth - zMid) / focal`, with `zMid` half way through the move's change in `z`. `w / focal` is twice the tangent of half the horizontal field of view, so a wider view travels further. A move's share divided by its time is its mean speed in frame widths.
+
+- A move that changes only `x` and `y` shifts that plane by exactly its share in total, at any focal length, even after a move in `z`. Under a roll, that distance is the same and its direction turns.
+- If every move changes only `x` and `y`, the speed on screen also matches at every moment. Beside a move in `z`, only each `x` and `y` move's total is promised.
+- A move that also changes `z` uses the distance half way through, so its travel on screen is approximate.
+- The `panDepth` plane must be in front of the eye at both ends of every move.
+
+**Coverage.** `frameBoundsAt` answers for one moment. Check every drawn frame, because a roll in the middle of a move can show more than either end. With [`finish.shutter`](#film-finish), check the sub-frame times too. The rig knows only its own transform. A shake, a film weave or any other transform outside it needs its own margin.
+
+**Refusals.** Each invalid value throws `TypeError` or `RangeError` by name, such as `rig: move 1 must last a positive, finite time, got 0` or `frameBoundsAt: the depth must be a finite number, got NaN`. A chain whose sums pass the largest number is refused too. A plane the eye has passed is not an error.
+
+```js
+const { rig } = require('artifex/core/camera.js');
+const { palindrome } = require('artifex/core/time.js');
+
+const FRAME = [0, 0, 640, 360];
+// Farthest first. Each box is the part of its plane that is painted.
+const PLANES = [
+  { depth: 1200, box: [-500, -350, 1900, 1050], step: 150, colour: '#9db4c0' },
+  { depth: 400, box: [-200, -150, 1300, 660], step: 100, colour: '#5c6b73' },
+  { depth: 0, box: [0, -50, 900, 460], step: 75, colour: '#253237' },
+];
+// Two seconds across a quarter of the frame at depth 400, then two seconds in.
+const route = rig({
+  focal: 800, frame: FRAME, panDepth: 400,
+  moves: [[2, [0.25, 0, 0, 0.05]], [2, [0, 0, 120, 0.05]]],
+});
+
+const piece = {
+  name: 'planes',
+  size: { w: 640, h: 360 },
+  outputs: ['raster', 'vector'],
+  time: { duration: 6, hz: 24, loop: true },
+  draw(g, state, t, clock) {
+    g.fillStyle = '#e0fbfc';
+    g.fillRect(...FRAME);
+    const envelope = palindrome(clock.frames / clock.hz);   // the route, there and back
+    const at = route.duration * envelope(clock.seconds);
+    for (const { depth, box, step, colour } of PLANES) {
+      const plane = route.planeAt(at, depth);
+      if (!plane) continue;   // the eye has passed it
+      const seen = route.frameBoundsAt(at, depth, box);
+      if (!seen.covered) throw new Error(`frame ${clock.frame}: depth ${depth} needs paint over ${seen.bounds}`);
+      const [x, y, w, h] = box;
+      g.save();
+      g.transform(...plane);
+      g.fillStyle = colour;
+      for (let i = x; i < x + w; i += step) g.fillRect(i, y, step / 8, h);
+      g.restore();
+    }
+  },
+};
+```
+
+The [film scaffold](../../skills/artifex/film-scaffold.cjs) has its own camera track, and its `depth` is a different number: 0 is infinitely far and 1 is the subject's plane. At `z` 0, a plane at rig depth `depth` shifts as scaffold depth `focal / (focal + depth)` does. So rig depth 0 is scaffold depth 1, planes far away approach 0, and a negative rig depth is above 1. This compares only `x` and `y` travel. The rig also draws each plane at its own scale, while the scaffold draws every element at its design size at rest. The scaffold's `--plan`, views and contact points do not read a separate rig.
+
+For what focal length, moves, roll and coverage do to a picture, see [camera and framing](../../skills/artifex/reference/films.md#camera-and-framing). Run `node --test tests/camera.test.js` for the camera rig contracts.
 
 ### Key outlines
 

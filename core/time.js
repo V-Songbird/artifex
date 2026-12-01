@@ -10,6 +10,8 @@
 // flowing through them, and a gait counts strides that
 // the picture and the footsteps read alike. A beat grid puts bars and beats of
 // a tempo on seconds and on the frames shots cut on, with the off-beats swung.
+// A loop closes a motion on its own start, a palindrome goes there and back,
+// and a cadence counts drawings a second at any frame rate.
 // Transitions between shots are not here.
 
 'use strict';
@@ -309,6 +311,97 @@ function drawingAt(clock, n = 2) {
   // The nudge keeps a frame computed from seconds, 49.999999 for 50, in its hold.
   const index = Math.floor((frame + 1e-9) / n);
   return { seconds: (index * n) / hz, index };
+}
+
+function checkLength(who, length) {
+  if (!Number.isFinite(length) || length <= 0) throw new RangeError(`${who}: the length must be a positive, finite time, got ${length}`);
+}
+
+/** Where x falls in a cycle of `length`, as [0, length), before 0 as after it. */
+function wrapped(who, x, length) {
+  if (!Number.isFinite(x)) throw new TypeError(`${who}: the moment must be a finite number, got ${x}`);
+  const r = x % length;
+  // A hair below 0 adds up to the whole length, so it wraps again.
+  return r > 0 ? r : (r + length) % length;
+}
+
+/**
+ * A motion closed into a loop: `looped(f, length, blend)(x)` is `f` read within
+ * each cycle of `length`, and over the last `blend` of it (a quarter by
+ * default) the value eases into `f` read one cycle earlier, which runs up to
+ * `f(0)`. The last frame leads into the first with the position and the speed
+ * `f` has at 0, whatever the frame rate. Outside the blend it is exactly `f`.
+ *
+ * `f` must answer a finite number on [-blend, length): it is read before 0. A
+ * corner or a jump `f` has at 0 stays. An `f` that travels is carried back over
+ * the blend, so it gains nothing a cycle.
+ *
+ * `length` and `x` share a unit. The length is the time the frames fill:
+ * `clock.frames / clock.hz` in seconds, or `clock.frames` in frames. It is not
+ * `clock.duration`, which need not hold a whole number of frames.
+ */
+function looped(f, length, blend = length / 4) {
+  if (typeof f !== 'function') throw new TypeError('looped: the motion must be a function of time, such as a tween');
+  checkLength('looped', length);
+  if (!Number.isFinite(blend) || blend <= 0 || blend > length) {
+    throw new RangeError(`looped: the blend must be above 0 and no longer than the loop, ${length}, got ${blend}`);
+  }
+  return Object.freeze((x) => {
+    const u = wrapped('looped', x, length);
+    const back = smoothstep(length - blend, length, u);
+    return back === 0 ? f(u) : lerp(f(u), f(u - length), back);
+  });
+}
+
+/**
+ * There and back: `palindrome(length, rate)(x)` goes from 0 at the start of each
+ * cycle to 1 half way and returns over the same values, so whatever it drives
+ * comes back along its own path.
+ *
+ * `rate` shapes each way. The default, `ease.smooth`, rests at the turn and at
+ * the seam; a rate that moves at its ends, such as `ease.linear`, turns a
+ * corner at both. A cycle of an even number of frames draws the turn itself; on
+ * an odd number the turn falls between two frames. `length` is as for `looped`.
+ */
+function palindrome(length, rate = ease.smooth) {
+  checkLength('palindrome', length);
+  if (typeof rate !== 'function') throw new TypeError('palindrome: the rate must be a function of [0, 1], such as ease.smooth');
+  return Object.freeze((x) => rate(1 - Math.abs((2 * wrapped('palindrome', x, length)) / length - 1)));
+}
+
+/**
+ * The drawing a frame shows at `rate` drawings a SECOND, whatever the frame
+ * rate: `{ seconds, index }`, the drawing's own start and its count from 0.
+ * `drawingAt` takes frames a drawing instead, so its drawings a second change
+ * with `hz`. `clock` is as for `drawingAt`.
+ *
+ * A pose read at `seconds` and marks addressed by `index` are the same at each
+ * instant two frame rates share. Holds are as even as whole frames allow, and
+ * `seconds` can fall between frames. A rate above `hz` skips drawings.
+ *
+ * On a looping clock the rate becomes the nearest that fits a whole number of
+ * drawings, at least one, in the loop's frames, so the last is not cut short
+ * and `index` starts again at 0. Variants cycled with `index % k` show one twice
+ * across the seam when the count leaves 1 over `k`; a `k` that divides the
+ * count does not.
+ */
+function cadence(clock, rate) {
+  const { frame, hz, loop, frames } = clock || {};
+  if (!Number.isFinite(frame)) throw new TypeError(`cadence: needs a clock with a finite frame, got ${frame}`);
+  if (!Number.isFinite(rate) || rate <= 0) throw new RangeError(`cadence: the rate must be a positive, finite number of drawings a second, got ${rate}`);
+  if (hz === 0 && frame === 0) return { seconds: 0, index: 0 };
+  if (!Number.isFinite(hz) || hz <= 0) throw new RangeError(`cadence: needs a clock with a positive hz, or a still's (hz 0 at frame 0), got ${hz}`);
+  // The nudges are drawingAt's: a product a hair under a whole drawing is in it,
+  // and one a hair under a half rounds alike at every frame rate.
+  if (loop !== true) {
+    const index = Math.floor((frame * rate) / hz + 1e-9);
+    return { seconds: index / rate, index };
+  }
+  if (!Number.isSafeInteger(frames) || frames < 1) throw new RangeError(`cadence: a looping clock needs a whole number of frames >= 1, got ${frames}`);
+  const count = Math.max(1, Math.round((rate * frames) / hz + 1e-9));
+  const whole = Math.floor((frame * count) / frames + 1e-9);
+  const index = ((whole % count) + count) % count;
+  return { seconds: (index * frames) / (hz * count), index };
 }
 
 /**
@@ -641,4 +734,4 @@ function recoil(events, opts) {
   return Object.freeze(move);
 }
 
-module.exports = { span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars, shots, shotAt, spring, follow, recoil };
+module.exports = { span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars, shots, shotAt, spring, follow, recoil, looped, palindrome, cadence };

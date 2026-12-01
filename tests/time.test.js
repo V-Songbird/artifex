@@ -1,6 +1,7 @@
 'use strict';
 
-// Authored time: spans, rates, tweens, shots on whole frames, a beat grid, springs and followers.
+// Authored time: spans, rates, tweens, closed loops, drawings a second, shots on
+// whole frames, a beat grid, springs and followers.
 //
 // Every one of these is arithmetic a piece otherwise writes by hand, and its
 // failures do not show in a single picture: a zero-length window that never
@@ -9,7 +10,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars, shots, shotAt, spring, follow, recoil } = require('../core/time.js');
+const { span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars, shots, shotAt, spring, follow, recoil, looped, palindrome, cadence } = require('../core/time.js');
+const { rig } = require('../core/camera.js');
 const { validate, clockAt } = require('../core/piece.js');
 const { playheads, renderSound } = require('../core/render.js');
 const { fakeAudio } = require('./fake-media.js');
@@ -319,6 +321,207 @@ test('drawingAt refuses a clock without a frame or a rate, and a hold that is no
   assert.throws(() => drawingAt({ frame: 3, hz: 0 }), /drawingAt: needs a clock with a positive hz/);
   assert.throws(() => drawingAt({ frame: 3, hz: 24 }, 1.5), /whole number of frames/);
   assert.throws(() => drawingAt({ frame: 3, hz: 24 }, 0), /whole number of frames/);
+});
+
+// ---------------------------------------------------------------------------
+// looped, palindrome and cadence
+// ---------------------------------------------------------------------------
+
+// The clocks of every drawn frame of a film, through the piece's own grid.
+const clocksOf = (duration, hz, loop) => {
+  const film = validate({ name: 'grid', size: { w: 1, h: 1 }, time: { duration, hz, loop }, draw() {} });
+  return playheads(film).map((t) => clockAt(film, t));
+};
+
+test('a closed loop keeps its position and speed across the seam at every frame rate', () => {
+  const f = (s) => s + 0.3 * Math.sin(1.7 * s + 0.4);
+  const e = 1e-6;
+  const L = 2;
+  const turn = looped(f, L);
+  // Just before the seam it reaches f(0), at the speed f has there:
+  // 1 + 0.3 * 1.7 * cos(0.4).
+  const speed = 1 + 0.51 * Math.cos(0.4);
+  assert.ok(Math.abs(turn(L - e) - f(0)) < 1e-5 && Math.abs(turn(L) - f(0)) < 1e-12, 'position');
+  assert.ok(Math.abs((turn(L - e) - turn(L - 2 * e)) / e - speed) < 1e-3, 'speed arriving');
+  assert.ok(Math.abs((turn(L + e) - turn(L)) / e - speed) < 1e-3, 'speed leaving');
+
+  // Exactly f before the blend, a quarter of the loop unless it is given.
+  assert.equal([0, 0.3, 1, 1.5].filter((s) => turn(s) !== f(s)).length, 0, 'the default blend');
+  assert.notEqual(turn(1.6), f(1.6));
+  const late = looped(f, L, 0.2);
+  assert.equal([0, 1, 1.6, 1.8].filter((s) => late(s) !== f(s)).length, 0, 'a short blend');
+  assert.notEqual(late(1.9), f(1.9));
+  assert.equal(looped(f, L, L)(0), f(0), 'a blend as long as the loop');
+  // Any cycle, either side of 0.
+  for (const s of [0, 0.25, 1.75]) {
+    for (const cycles of [-3, -1, 1, 1000]) assert.ok(Math.abs(turn(s + cycles * L) - turn(s)) < 1e-9, `${s} in cycle ${cycles}`);
+  }
+  assert.ok(Math.abs(turn(-1e-20) - f(0)) < 1e-12, 'a hair before 0');
+  assert.ok(Object.isFrozen(turn));
+
+  // The step from frame N - 1 to frame 0 sits between its neighbours' steps. The
+  // steps differ by the curve's bend over a frame, so the bound is hz squared.
+  const seam = (g, hz, n) => {
+    const step = (i) => g(((i + 1 + n) % n) / hz) - g(((i + n) % n) / hz);
+    return Math.abs(step(-1) - (step(-2) + step(0)) / 2);
+  };
+  for (const [duration, hz] of [[2, 12], [2, 24], [2, 30], [2, 60], [2, 24000 / 1001], [1.02, 24]]) {
+    const clocks = clocksOf(duration, hz, true);
+    const { frames } = clocks[0];
+    const length = frames / hz;
+    const loop = looped(f, length);
+    assert.equal(clocks.length, frames);
+    const drawn = clocks.map((clock) => loop(clock.seconds));
+    assert.equal(drawn.filter((v, i) => v !== loop(i / hz)).length, 0, `${hz} Hz: the drawn frames`);
+    const bound = 18 / (hz * hz);
+    assert.ok(seam(loop, hz, frames) < bound, `${duration} s at ${hz} Hz: the seam jumps ${seam(loop, hz, frames)}, over ${bound}`);
+    assert.ok(seam(f, hz, frames) > bound, `${hz} Hz: an open motion must fail the same bound, got ${seam(f, hz, frames)}`);
+    // Sixths of a second fall on a frame at each of these rates; the last two
+    // are inside the blend.
+    if (length === 2) {
+      for (let k = 0; k < 12; k++) assert.ok(Math.abs(drawn[(k * hz) / 6] - turn(k / 6)) < 1e-12, `${hz} Hz at ${k} sixths of a second`);
+    }
+  }
+  // 1.02 s at 24 Hz is 24 frames over 1 s: a loop closed over the duration is
+  // not back at its start when the frames run out.
+  const [first] = clocksOf(1.02, 24, true);
+  assert.deepEqual([first.frames, first.duration], [24, 1.02]);
+  assert.ok(Math.abs(looped(f, first.frames / first.hz)(1) - f(0)) < 1e-12);
+  assert.ok(Math.abs(looped(f, first.duration)(1) - f(0)) > 0.005, 'its blend has not finished');
+});
+
+test('a palindrome returns on the same path and rests at both turns', () => {
+  const out = palindrome(8);
+  assert.deepEqual([0, 2, 4, 6, 8].map(out), [0, 0.5, 1, 0.5, 0]);
+  assert.equal(out(1), 0.15625, 'smoothstep of a quarter');
+  assert.deepEqual([-8, -6, -4, 10, 804].map(out), [0, 0.5, 1, 0.5, 1], 'every cycle, either side of 0');
+  // Frame i and frame N - i show one value.
+  for (const n of [24, 25]) {
+    const p = palindrome(n);
+    let apart = 0;
+    for (let i = 1; i < n; i++) if (Math.abs(p(i) - p(n - i)) > 1e-12) apart++;
+    assert.equal(apart, 0, `${n} frames`);
+    const peak = Math.max(...Array.from({ length: n }, (_, i) => p(i)));
+    assert.equal(peak === 1, n % 2 === 0, `${n} frames: an even count draws the turn and an odd one does not, got ${peak}`);
+  }
+  // Speeds either side of the seam and the turn: at rest, or a corner.
+  const e = 1e-6;
+  const sides = (p, at) => [(p(at) - p(at - e)) / e, (p(at + e) - p(at)) / e];
+  for (const at of [0, 4]) assert.ok(sides(out, at).every((v) => Math.abs(v) < 1e-5), `rests at ${at}`);
+  const sharp = palindrome(8, ease.linear);
+  assert.ok(sides(sharp, 4)[0] > 0.2 && sides(sharp, 4)[1] < -0.2, 'ease.linear turns a corner');
+  assert.equal(palindrome(8, (u) => u * u)(6), 0.25, 'any rate');
+  assert.ok(Object.isFrozen(out));
+
+  // A whole camera chain played there and back closes at the seam.
+  const route = rig({ focal: 600, frame: [0, 0, 400, 300], moves: [[1, [40, 5, 60, 0.1]], [2, [30, -9, 50, 0.2]]] });
+  const clocks = clocksOf(2, 24, true);
+  const envelope = palindrome(clocks[0].frames / clocks[0].hz);
+  const views = clocks.map((clock) => route.viewAt(route.duration * envelope(clock.seconds)));
+  assert.deepEqual([views[0], views[24]], [[0, 0, 0, 0], route.viewAt(3)]);
+  let apart = 0;
+  for (let i = 1; i < 48; i++) if (views[i].some((v, c) => Math.abs(v - views[48 - i][c]) > 1e-9)) apart++;
+  assert.equal(apart, 0);
+  assert.ok(Math.abs(views[47][0]) < 0.5, 'frame N - 1 is almost back at frame 0');
+});
+
+test('drawings per second keep one motion and boil at different frame rates', () => {
+  const at = (frame, hz, rate = 12) => cadence({ frame, hz }, rate);
+  assert.deepEqual([0, 1, 2, 3].map((f) => at(f, 24).index), [0, 0, 1, 1]);
+  assert.deepEqual(at(3, 24), { seconds: 1 / 12, index: 1 });
+  // 12 a second at 30 Hz: holds of 3 and 2 frames in turn.
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((f) => at(f, 30).index), [0, 0, 0, 1, 1, 2, 2, 2, 3, 3, 4]);
+  assert.equal(at(3, 30).seconds, 1 / 12, 'the drawing starts between two frames, at 2.5');
+
+  const RATES = [24, 30, 60];
+  const pose = (s) => Math.sin(3 * s);
+  for (let k = 0; k < 12; k++) {
+    const drawings = RATES.map((hz) => at((k * hz) / 6, hz));
+    assert.deepEqual(drawings.map((d) => [d.index, d.seconds, pose(d.seconds)]), RATES.map(() => [2 * k, (2 * k) / 12, pose(k / 6)]), `${k} sixths of a second`);
+  }
+  const count = (hz, read) => new Set(Array.from({ length: hz }, (_, frame) => read({ frame, hz }).index)).size;
+  assert.deepEqual(RATES.map((hz) => count(hz, (clock) => cadence(clock, 12))), [12, 12, 12]);
+  assert.deepEqual(RATES.map((hz) => count(hz, (clock) => drawingAt(clock, 2))), [12, 15, 30], 'frames a drawing do not');
+
+  assert.equal(at(50 - 1e-12, 24).index, 25, 'a rounding hair below a boundary is in the new drawing');
+  assert.equal(at(49.99, 24).index, 24, 'a real time before it is not');
+  assert.deepEqual([0, 1, 2].map((f) => at(f, 24, 48).index), [0, 2, 4], 'a rate above hz skips drawings');
+  assert.deepEqual(at(5, 10, 0.5), { seconds: 0, index: 0 });
+  // A still's clock, and a played session's, which has no loop and no frames.
+  const still = validate({ name: 'still', size: { w: 1, h: 1 }, draw() {} });
+  assert.deepEqual(cadence(clockAt(still, 0), 12), { seconds: 0, index: 0 });
+  assert.deepEqual(cadence({ frame: 90, tick: 90, seconds: 1.5, hz: 60, reducedMotion: false }, 12), { seconds: 1.5, index: 18 });
+});
+
+test('a looping cadence fits a whole number of drawings before the seam', () => {
+  const holds = (drawings) => {
+    const out = [];
+    drawings.forEach((d, i) => { if (i && d.index === drawings[i - 1].index) out[out.length - 1]++; else out.push(1); });
+    return out;
+  };
+  // 7.3 a second over 2 s is 14.6 drawings, so 15; 7.2 is 14.4, so 14.
+  for (const [rate, count] of [[7.3, 15], [7.2, 14], [12, 24]]) {
+    for (const hz of [24, 30, 60]) {
+      const clocks = clocksOf(2, hz, true);
+      const drawings = clocks.map((clock) => cadence(clock, rate));
+      const why = `${rate} a second at ${hz} Hz`;
+      assert.equal(drawings[clocks.length - 1].index, count - 1, `${why}: the last frame`);
+      assert.equal(cadence({ ...clocks[0], frame: clocks.length }, rate).index, 0, `${why}: the wrapped frame`);
+      assert.equal(cadence({ ...clocks[0], frame: -1 }, rate).index, count - 1, `${why}: the frame before 0`);
+      const held = holds(drawings);
+      assert.equal(held.length, count, `${why}: every drawing shows`);
+      assert.ok(Math.max(...held) - Math.min(...held) <= 1, `${why}: holds ${held}`);
+      // Every 1/6 s all three rates draw the same instant.
+      for (let k = 0; k < 12; k++) {
+        const { index, seconds } = drawings[(k * hz) / 6];
+        assert.equal(index, Math.floor((k * count) / 12), `${why}: ${k} sixths`);
+        assert.ok(Math.abs(seconds - (index * 2) / count) < 1e-12, `${why}: ${k} sixths at ${seconds} s`);
+      }
+    }
+  }
+  // Control: without the loop the same rate cuts its last hold short.
+  const open = holds(clocksOf(2, 24, false).map((clock) => cadence(clock, 7.3)));
+  assert.equal(open.length, 15);
+  assert.ok(open[14] < Math.min(...open.slice(0, 14)), `${open}`);
+
+  // 1.02 s at 24 Hz is 24 frames over 1 s, so the drawings fill 1 s.
+  const short = clocksOf(1.02, 24, true);
+  assert.deepEqual(cadence(short[23], 6), { seconds: 5 / 6, index: 5 });
+  // A half that rounds down in floating point at one frame rate (0.7 * 15) does
+  // not give that rate a drawing fewer.
+  assert.deepEqual([24, 25, 60].map((hz) => cadence({ frame: 15 * hz - 1, hz, frames: 15 * hz, loop: true }, 0.7).index), [10, 10, 10]);
+  assert.deepEqual(cadence(clocksOf(0.01, 24, true)[0], 12), { seconds: 0, index: 0 }, 'a loop of one frame');
+  assert.equal(short.filter((clock) => cadence(clock, 0.1).index !== 0).length, 0, 'never under one drawing');
+  assert.deepEqual([short[0], short[1], short[23]].map((clock) => cadence(clock, 48).index), [0, 2, 46], 'a rate above hz skips drawings');
+});
+
+test('looped, palindrome and cadence refuse bad input by name', () => {
+  const f = (x) => x;
+  assert.throws(() => looped('wave', 2), /looped: the motion must be a function of time/);
+  for (const length of [undefined, 0, -1, Infinity, Number.NaN, '2']) {
+    assert.throws(() => looped(f, length), new RegExp(`looped: the length must be a positive, finite time, got ${length}`));
+    assert.throws(() => palindrome(length), new RegExp(`palindrome: the length must be a positive, finite time, got ${length}`));
+  }
+  for (const blend of [0, -1, 2.5, Infinity, Number.NaN]) {
+    assert.throws(() => looped(f, 2, blend), new RegExp(`looped: the blend must be above 0 and no longer than the loop, 2, got ${blend}`));
+  }
+  assert.throws(() => palindrome(2, 'smooth'), /palindrome: the rate must be a function of \[0, 1\]/);
+  for (const x of [undefined, Number.NaN, Infinity]) {
+    assert.throws(() => looped(f, 2)(x), new RegExp(`looped: the moment must be a finite number, got ${x}`));
+    assert.throws(() => palindrome(2)(x), new RegExp(`palindrome: the moment must be a finite number, got ${x}`));
+  }
+  for (const clock of [undefined, null, { hz: 24 }, { frame: Number.NaN, hz: 24 }]) {
+    assert.throws(() => cadence(clock, 12), /cadence: needs a clock with a finite frame/);
+  }
+  for (const hz of [undefined, 0, -24, Infinity]) {
+    assert.throws(() => cadence({ frame: 3, hz }, 12), new RegExp(`cadence: needs a clock with a positive hz, or a still's \\(hz 0 at frame 0\\), got ${hz}`));
+  }
+  for (const rate of [undefined, 0, -12, Infinity, Number.NaN]) {
+    assert.throws(() => cadence({ frame: 0, hz: 0 }, rate), new RegExp(`cadence: the rate must be a positive, finite number of drawings a second, got ${rate}`));
+  }
+  for (const frames of [undefined, 0, 2.5]) {
+    assert.throws(() => cadence({ frame: 0, hz: 24, loop: true, frames }, 12), new RegExp(`cadence: a looping clock needs a whole number of frames >= 1, got ${frames}`));
+  }
 });
 
 // ---------------------------------------------------------------------------
