@@ -1544,6 +1544,72 @@ test('a film of blank frames the browser stops seeking at frame 7 is a named mis
   }
 });
 
+/**
+ * compareFilm run against a film of blank frames whose element reports every
+ * seek done with readyState 4 and seeking false, as Edge 158 did, while its
+ * VideoFrame throws `fail(frame, reads)`, the error of the `reads`th read since
+ * the seek to `frame`, or none. Resolves to the rows, or rejects with the
+ * page's error, and `count`: frames made and closed, and retry waits (20 ms) asked.
+ */
+function filmOfUnreadyFrames(fail) {
+  const vm = require('node:vm');
+  const hz = 12, heads = Array.from({ length: 12 }, (_, i) => i / hz);
+  const count = { made: 0, closed: 0, waits: 0 };
+  const video = { videoWidth: 32, videoHeight: 24, readyState: 4, seeking: false, time: 0, reads: 0 };
+  Object.defineProperties(video, {
+    src: { get: () => 'blob:film', set() { setTimeout(() => video.onloadeddata(), 0); } },
+    currentTime: { get: () => video.time, set(s) { video.time = s; video.reads = 0; setTimeout(() => video.onseeked(), 0); } },
+  });
+  class VideoFrame {
+    constructor(source) {
+      const error = fail(Math.floor(source.time * hz), ++source.reads);
+      if (error) throw error;
+      count.made++;
+    }
+    close() { count.closed++; }
+  }
+  const canvas = () => ({ getContext: () => ({ clearRect() {}, drawImage() {}, getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }) }) });
+  const api = { examples: { a: { name: 'a', time: { hz } } }, piece: { validate: (p) => p, atBox: (p) => p, solve: () => ({}) }, render: { playheads: () => heads, drawFrame() {} } };
+  const recipe = JSON.stringify({ piece: 'a', seed: 1, film: { scale: 1 } });
+  // Every wait runs at once and is counted by its length, so no clock decides a
+  // result; the 10 s seek wait never runs out, since the element always seeks.
+  const globals = {
+    window: { __artifex: api }, VideoFrame, Blob, clearTimeout,
+    setTimeout: (fn, ms) => { if (ms === 10000) return null; if (ms === 20) count.waits++; return setTimeout(fn, 0); },
+    URL: { createObjectURL: () => 'blob:film', revokeObjectURL() {} },
+    document: { createElement: (tag) => (tag === 'video' ? video : canvas()) },
+  };
+  const frames = heads.map((_, i) => i);
+  return { count, rows: vm.runInNewContext(`(${compareFilm})(new Uint8Array(3), ${recipe}, ${JSON.stringify(frames)}, 0)`, globals).then((rows) => JSON.parse(JSON.stringify(rows))) };
+}
+
+const NOT_READY = () => Object.assign(new Error('Failed to construct \'VideoFrame\': Invalid source state'), { name: 'InvalidStateError' });
+
+test('a film frame the browser holds nothing to read yet is read again, and one it never holds is a named mismatch, not an InvalidStateError', async () => {
+  // Three reads of every frame throw before the fourth succeeds: all 12 frames compare.
+  const late = filmOfUnreadyFrames((frame, reads) => (reads <= 3 ? NOT_READY() : null));
+  const rows = await late.rows;
+  assert.deepEqual(rows.map((r) => [r.frame, r.psnr]), Array.from({ length: 12 }, (_, i) => [i, 99]), 'every frame is compared once it can be read');
+  assert.deepEqual(late.count, { made: 12, closed: 12, waits: 36 }, 'three waits a frame, and every frame made is closed');
+  assert.deepEqual(replayVerdict(rows), { match: true, detail: `12 frames each within ${FILM_FLOOR_DB} dB of their redraw (worst 99 dB) and closest to their own` });
+  // Frame 7 is never readable: the comparison ends at it, as a row of its own.
+  const never = filmOfUnreadyFrames((frame) => (frame === 7 ? NOT_READY() : null));
+  const ended = await never.rows;
+  assert.deepEqual(ended.slice(0, 7).map((r) => [r.frame, r.psnr]), Array.from({ length: 7 }, (_, i) => [i, 99]));
+  assert.deepEqual(ended.slice(7), [{ frame: 7, readTimeoutMs: 2000, error: 'Failed to construct \'VideoFrame\': Invalid source state', readyState: 4, currentTime: 0.625 }], 'the comparison stops at frame 7');
+  assert.deepEqual(never.count, { made: 7, closed: 7, waits: 99 }, 'a hundred reads of frame 7, a wait between each');
+  assert.deepEqual(replayVerdict(ended), {
+    match: false,
+    detail: 'frame 7 cannot be read: the browser held no frame of the film to read 2 s after it finished seeking to it (Failed to construct \'VideoFrame\': Invalid source state; readyState 4, currentTime 0.625)',
+  });
+});
+
+test('a film frame whose read fails for any other reason than holding no frame yet fails at once and is not read again', async () => {
+  const refused = filmOfUnreadyFrames(() => Object.assign(new Error('the frame\'s format is not supported'), { name: 'NotSupportedError' }));
+  await assert.rejects(refused.rows, /the frame's format is not supported/);
+  assert.deepEqual(refused.count, { made: 0, closed: 0, waits: 0 }, 'no read is repeated');
+});
+
 test('a WebM frame whose read throws still closes the VideoFrame it was read through', async () => {
   const vm = require('node:vm');
   const count = { made: 0, closed: 0 };

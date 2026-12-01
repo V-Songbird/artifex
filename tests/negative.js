@@ -6228,20 +6228,48 @@ const MUTATIONS = [
   {
     why: 'replay reads a decoded film frame by drawing the video element, which Edge can convert away from the pixels the film carries',
     file: 'tools/replay.js',
-    from: "    // software-decoded frame's colours differently from the pixels it carries.\n    const frame = new VideoFrame(video);\n    let got;\n"
+    from: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n'
       + '    try { got = shrink(frame); } finally { frame.close(); }',
-    to: "    // software-decoded frame's colours differently from the pixels it carries.\n    const frame = new VideoFrame(video);\n    let got;\n"
+    to: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n'
       + '    try { got = shrink(video); } finally { frame.close(); }',
     expect: 'replay scores each decoded film frame by the pixels its VideoFrame holds, and closes every frame',
   },
   {
     why: 'replay leaves every VideoFrame it reads open, holding decoder memory',
     file: 'tools/replay.js',
-    from: "    // software-decoded frame's colours differently from the pixels it carries.\n    const frame = new VideoFrame(video);\n    let got;\n"
+    from: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n'
       + '    try { got = shrink(frame); } finally { frame.close(); }',
-    to: "    // software-decoded frame's colours differently from the pixels it carries.\n    const frame = new VideoFrame(video);\n    let got;\n"
+    to: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n'
       + '    try { got = shrink(frame); } finally { /* left open */ }',
     expect: 'replay scores each decoded film frame by the pixels its VideoFrame holds, and closes every frame',
+  },
+  {
+    why: 'replay reads a film frame once, so a frame the browser reports sought before it holds one throws InvalidStateError out of the page',
+    file: 'tools/replay.js',
+    from: '    for (let tries = 0; !frame && tries < 100; tries++) {',
+    to: '    for (let tries = 0; !frame && tries < 1; tries++) {',
+    expect: 'a film frame the browser holds nothing to read yet is read again, and one it never holds is a named mismatch, not an InvalidStateError',
+  },
+  {
+    why: 'replay reads a frame again with no wait between reads, so all of them fall in the one moment the browser holds nothing',
+    file: 'tools/replay.js',
+    from: '      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));\n      try { frame = new VideoFrame(video); }',
+    to: '      if (tries) await new Promise((resolve) => setTimeout(resolve, 0));\n      try { frame = new VideoFrame(video); }',
+    expect: 'a film frame the browser holds nothing to read yet is read again, and one it never holds is a named mismatch, not an InvalidStateError',
+  },
+  {
+    why: 'replay judges a film frame the browser never held by a picture it does not have, naming it a difference of undefined dB',
+    file: 'tools/replay.js',
+    from: '    if (r.readTimeoutMs) {',
+    to: '    if (r.readTimeoutMs < 0) {',
+    expect: 'a film frame the browser holds nothing to read yet is read again, and one it never holds is a named mismatch, not an InvalidStateError',
+  },
+  {
+    why: 'replay reads a frame again after any error, so a codec the browser refuses ends as a timeout row, not the refusal itself',
+    file: 'tools/replay.js',
+    from: "catch (e) { if (e.name !== 'InvalidStateError') throw e; refused = e; }",
+    to: 'catch (e) { refused = e; }',
+    expect: 'a film frame whose read fails for any other reason than holding no frame yet fails at once and is not read again',
   },
   {
     why: 'the browser check reads a film back in one reply, which Node\'s WebSocket refuses past 4 MiB',

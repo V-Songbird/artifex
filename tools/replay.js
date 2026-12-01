@@ -270,7 +270,17 @@ async function compareFilm(bytes, recipe, frames, first = 0) {
     // Read through a VideoFrame made from the element, closed once read, as the
     // browser check reads: drawing the element itself can convert a
     // software-decoded frame's colours differently from the pixels it carries.
-    const frame = new VideoFrame(video);
+    // The browser can report the seek done, with readyState 4 and seeking false,
+    // before it holds a frame to read, and the VideoFrame then throws
+    // InvalidStateError for a few more milliseconds. So the read is tried again
+    // every 20 ms, 100 times at most, and a frame still unread ends the
+    // comparison as a row of its own. Any other error is the read's own.
+    let frame = null, refused = null;
+    for (let tries = 0; !frame && tries < 100; tries++) {
+      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));
+      try { frame = new VideoFrame(video); } catch (e) { if (e.name !== 'InvalidStateError') throw e; refused = e; }
+    }
+    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }
     let got;
     try { got = shrink(frame); } finally { frame.close(); }
     rows.push({
@@ -995,13 +1005,17 @@ function soundVerdict(s, codec, report = null) {
  * A film's verdict from its compared frames: each must decode within
  * FILM_FLOOR_DB of its redraw and at least as close to it as to either
  * neighbour's, a held frame tying with an identical neighbour; a row with
- * `seekTimeoutMs` is a frame the browser could not seek to. `heard`, the
+ * `seekTimeoutMs` is a frame the browser could not seek to, and one with
+ * `readTimeoutMs` a frame it sought to but held nothing to read. `heard`, the
  * soundtrack's verdict where there is one, must match too.
  */
 function replayVerdict(rows, heard = null) {
   for (const r of rows) {
     if (r.seekTimeoutMs) {
       return { match: false, detail: `frame ${r.frame} cannot be sought: the browser did not finish seeking the film to it within ${r.seekTimeoutMs / 1000} s` };
+    }
+    if (r.readTimeoutMs) {
+      return { match: false, detail: `frame ${r.frame} cannot be read: the browser held no frame of the film to read ${r.readTimeoutMs / 1000} s after it finished seeking to it (${r.error}; readyState ${r.readyState}, currentTime ${r.currentTime})` };
     }
     if (!(r.psnr >= FILM_FLOOR_DB)) {
       return { match: false, detail: `frame ${r.frame} decodes at ${r.psnr} dB from its redraw, under the ${FILM_FLOOR_DB} dB floor` };
