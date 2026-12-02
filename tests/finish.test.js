@@ -749,6 +749,14 @@ test('the dispersion is nothing on the axis and grows to the corners, red out an
   };
   const a = holed([255, 0, 255]), b = holed([0, 255, 0]);
   assert.equal(count(copyOf(dispersed(a)), copyOf(dispersed(b)), (i) => a[i | 3] !== 0), 0, 'visible bytes that a transparent pixel\'s colour changed');
+  // An opaque frame takes the path that skips alpha; one corner at 254 sends the same frame down the general one.
+  const ramp = pixels(w, h, (x, y) => [(x * 5) % 256, 120, (y * 7) % 256]);
+  const corner = ramp.slice();
+  corner[3] = 254;
+  const solid = copyOf(dispersed(ramp));
+  assert.equal(count(solid, copyOf(dispersed(corner)), (i) => (i >> 2) % w > 8 || (i >> 2) / w > 8), 0, 'bytes the opaque path draws differently from the general one');
+  const edge = 4 * (85 * w + 150);
+  assert.deepEqual([solid[edge], solid[edge + 2]], [231, 89], 'red and blue read between pixels near the corner');
 
   const lit = pixels(w, h, () => [230, 220, 210]);
   const ops = dispersed(lit, 1, { bloom: 0.5, grain: 0.3, grade: { vibrance: 0.5 } }).map((x) => x.op);

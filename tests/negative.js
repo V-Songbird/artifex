@@ -1157,6 +1157,20 @@ const MUTATIONS = [
     expect: 'the dispersion is nothing on the axis and grows to the corners, red out and blue in',
   },
   {
+    why: 'the dispersion of an opaque frame reads one level brighter than the general path draws it',
+    file: 'core/finish.js',
+    from: '/ (wa + wb + wc + wd)) * FINE)];',
+    to: '/ (wa + wb + wc + wd)) * FINE)] + 1;',
+    expect: 'the dispersion is nothing on the axis and grows to the corners, red out and blue in',
+  },
+  {
+    why: 'the dispersion of a frame with any transparency reads one level brighter than the opaque path draws it',
+    file: 'core/finish.js',
+    from: '/ sum) * FINE)];',
+    to: '/ sum) * FINE)] + 1;',
+    expect: 'the dispersion is nothing on the axis and grows to the corners, red out and blue in',
+  },
+  {
     why: 'a white balance at 6500 K still takes the floating-point pass, which rounds the curves and tints differently',
     file: 'core/finish.js',
     from: ' && d.kelvin.tempK !== 6500;',
