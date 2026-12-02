@@ -2324,8 +2324,9 @@ then where things stand in space. When two conflict, the lower one gives way.
 - **Carry velocity across a match cut with `matchedCut(opts)` from `core/time.js`.**
   When a cut picks up a moving subject or camera without stopping it, pass the
   outgoing `{ track, cut, duration, to }` (or explicit `{ cut, duration, from, to, velocity }`)
-  to `matchedCut` so the incoming shot inherits exact position and speed at
-  `cut` and settles cleanly onto `to` over `duration`.
+  to `matchedCut` so the incoming shot matches outgoing position exactly at
+  `cut` and velocity to a left-hand finite-difference estimate (`eps`, or the
+  explicit `velocity`), settling cleanly onto `to` over `duration`.
 - **A hard cut between scenes is a named full stop.** One sits where one idea
   is finished and the next begins, at most once or twice a film, named in the
   beat sheet. Two frames that differ strongly there, dark to light, near to
