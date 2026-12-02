@@ -1077,6 +1077,23 @@ test('a failed required pool comparison still attaches all four full hashes to r
   assert.equal(passedThrough.poolFailed, true, 'withEdge preserves poolFailed');
   assert.equal(passedThrough.report, poolErr.report, 'withEdge preserves error.report');
 
+  // Non-pool work errors carrying .report do NOT forward .report through withEdge (preserving cleanup-only invariant).
+  const nonPoolWithReport = await withEdge('<title>x</title>', {
+    edge: process.execPath, spawn: relaunching(devtools.address().port), WebSocket: Socket, timeoutMs: 20000,
+  }, async () => { throw Object.assign(new Error('other work error'), { report: { partial: true } }); }).catch((e) => e);
+  assert.equal('report' in nonPoolWithReport, false, 'non-pool work error does not forward .report');
+
+  // When page errors also occurred during a failed required pool comparison, they are appended to the failure message.
+  const ctxWithErr = { errors: [], phase: 'page navigation', signal: new AbortController().signal, version: { Browser: 'Edge/1' } };
+  const errPooled = (name, workers) => {
+    if (workers > 1 && !ctxWithErr.errors.length) ctxWithErr.errors.push('console.error: boom');
+    return POOLED(workers, { sha: workers > 1 ? B : A });
+  };
+  const errWithPage = await checkPage(pageOf(films, undefined, undefined, errPooled), ctxWithErr, {}).catch((e) => e);
+  assert.equal(errWithPage.poolFailed, true);
+  assert.match(errWithPage.message, /\nbrowser: page errors:\nconsole\.error: boom$/);
+  assert.deepEqual(errWithPage.report.errors, ['console.error: boom']);
+
   const combined = Object.assign(new Error(poolErr.message + '\nbrowser: cleanup failed: profile p: EBUSY'), { report: poolErr.report, poolFailed: true });
   logged.length = 0;
   await assert.rejects(main([], () => runBrowserCheck({ pagePath }, { edge: async () => { throw combined; }, replay: async () => { replayed++; }, dir }), dir),

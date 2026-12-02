@@ -3037,15 +3037,17 @@ test('a frame worker\'s layers show their copy from the first draw, on its frame
   assert.deepEqual(other.painted, ['1 1', '2 2', '0 0'], 'two direct draws, then put');
 });
 
-test('a frame worker sets __artifexFrameWorkerGpu only for GPU-backed passes and applies sync messages to shutter and layer state', async () => {
+test('a frame worker sets __artifexFrameWorkerGpu only for GPU-backed page-DOM passes and applies sync messages to shutter and layer state', async () => {
   const frames = playheads(validate(require('../examples/readout.js')));
-  for (const [route, memory, rasterizer, wantGpu] of [
-    ['gpu', false, null, true],
-    ['encoder', false, null, true],
-    ['cpu', false, 'gpu', true],
-    ['cpu', false, 'memory', false],
-    ['cpu', false, null, false],
-    ['cpu', true, null, false],
+  for (const [route, memory, pageDom, rasterizer, wantGpu] of [
+    ['gpu', false, true, null, true],
+    ['encoder', false, true, null, true],
+    ['cpu', false, true, 'gpu', true],
+    ['gpu', false, false, null, false],
+    ['cpu', false, false, 'gpu', false],
+    ['cpu', false, true, 'memory', false],
+    ['cpu', false, true, null, false],
+    ['cpu', true, true, null, false],
   ]) {
     const scope = {
       OffscreenCanvas: class {
@@ -3055,17 +3057,19 @@ test('a frame worker sets __artifexFrameWorkerGpu only for GPU-backed passes and
       postMessage: (msg) => { scope.said = msg; },
     };
     workerMain(scope, require('../core/piece.js'), require('../core/render.js'), require('../examples/index.js'), rgbaToNV12);
-    await scope.onmessage({ data: { kind: 'init', name: 'readout', seed: 1, state: {}, heads: frames, width: 96, height: 64, scale: 1, route, memory, rasterizer, fw: 24, fh: 16 } });
+    await scope.onmessage({ data: { kind: 'init', name: 'readout', seed: 1, state: {}, heads: frames, width: 96, height: 64, scale: 1, route, memory, pageDom, rasterizer, fw: 24, fh: 16 } });
     assert.deepEqual(scope.said, { kind: 'ready' });
-    assert.equal(scope.__artifexFrameWorkerGpu, wantGpu, `route=${route} memory=${memory} rasterizer=${rasterizer}`);
+    assert.equal(scope.__artifexFrameWorkerGpu, wantGpu, `route=${route} memory=${memory} pageDom=${pageDom} rasterizer=${rasterizer}`);
     assert.equal(scope.__artifexWorkerShutterGpu, false);
-    assert.equal(scope.__artifexWorkerCopied, null);
-    await scope.onmessage({ data: { kind: 'sync', shutterGpu: true, copied: ['ground@1:0,0,96,64:96x64'] } });
+    assert.equal(scope.__artifexWorkerLead, null);
+    await scope.onmessage({ data: { kind: 'sync', shutterGpu: true, seen: ['f:ground'], copied: ['f:ground@1:0,0,96,64:96x64'] } });
     assert.equal(scope.__artifexWorkerShutterGpu, true);
-    assert.deepEqual([...scope.__artifexWorkerCopied], ['ground@1:0,0,96,64:96x64']);
+    assert.deepEqual([...scope.__artifexWorkerLead.seen], ['f:ground']);
+    assert.deepEqual([...scope.__artifexWorkerLead.copied], ['f:ground@1:0,0,96,64:96x64']);
+    assert.ok(scope.__artifexWorkerLead.film instanceof scope.OffscreenCanvas);
   }
 
-  // exportFilm sends sync with lead-frame copied layer ids after POOL_LEAD frames and before the first batch.
+  // exportFilm sends sync with lead-frame seen keys and copied layer ids after POOL_LEAD frames and before the first batch.
   const { layer } = require('../core/layer.js');
   const p = validate({
     name: 'synced', size: { w: 32, h: 24 }, time: { duration: 0.5, hz: 12 }, outputs: ['raster'],
@@ -3097,9 +3101,12 @@ test('a frame worker sets __artifexFrameWorkerGpu only for GPU-backed passes and
     },
   });
   await exportFilm(p, solved, made.env, { scale: 1, workers: 2, bundle: '/* sync */' });
+  const initMsg = events.find((m) => m.kind === 'init');
   const syncIdx = events.findIndex((m) => m.kind === 'sync');
   const batchIdx = events.findIndex((m) => m.kind === 'batch');
+  assert.equal(initMsg.pageDom, true, 'page canvas passes pageDom: true');
   assert.ok(syncIdx >= 0 && batchIdx > syncIdx, 'sync precedes the first batch');
-  assert.deepEqual(events[syncIdx].copied, ['bg@1:0,0,32,24:32x24'], 'sync carries the layer id copied on the lead frames');
+  assert.deepEqual(events[syncIdx].seen, ['f:bg'], 'sync carries the role-tagged layer keys seen on the lead frames');
+  assert.deepEqual(events[syncIdx].copied, ['f:bg@1:0,0,32,24:32x24'], 'sync carries the role-tagged layer id copied on the lead frames');
   assert.equal(events[syncIdx].shutterGpu, false);
 });

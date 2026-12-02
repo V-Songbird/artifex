@@ -997,8 +997,10 @@ async function withEdge(page, options, work) {
   } catch (error) {
     failure = new Error(signal.aborted ? signal.reason.message + ' during ' + context.phase
       : error.pageRefusal ? error.message : error.message + ' during ' + context.phase);
-    if (error.report) failure.report = error.report;
-    if (error.poolFailed) failure.poolFailed = true;
+    if (error.poolFailed) {
+      if (error.report) failure.report = error.report;
+      failure.poolFailed = true;
+    }
     if (/CDP connection closed|Edge exited/.test(failure.message) && browserLog) {
       failure.message += '\nEdge diagnostics:\n' + browserLog.trim();
     }
@@ -1038,7 +1040,10 @@ async function withEdge(page, options, work) {
       failure = new Error((prev ? prev.message + '\n' : '') + 'browser: cleanup failed: ' + cleanupErrors.join('; '));
       // Work that finished keeps its result; a pool failure keeps its report and tag too.
       if (result) failure.report = result;
-      else if (prev && prev.report) { failure.report = prev.report; if (prev.poolFailed) failure.poolFailed = true; }
+      else if (prev && prev.poolFailed) {
+        if (prev.report) failure.report = prev.report;
+        failure.poolFailed = true;
+      }
     }
   }
   if (failure) throw failure;
@@ -1787,7 +1792,10 @@ async function checkPage(client, context, options) {
     ...(options.allowFallback && { allowFallback: true }), pieces, still, pagePng: pagePngStill, films,
     ...(poolComparison.length && { poolComparison }), errors: context.errors,
   };
-  if (poolError) throw Object.assign(poolError, { report, poolFailed: true });
+  if (poolError) {
+    if (context.errors.length) poolError.message += '\nbrowser: page errors:\n' + context.errors.join('\n');
+    throw Object.assign(poolError, { report, poolFailed: true });
+  }
   return report;
 }
 

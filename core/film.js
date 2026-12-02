@@ -1713,12 +1713,14 @@ function workerMain(scope, pieceMod, renderMod, examples, toNV12) {
         // there, as it moves the page's; false, rather than no value, also keeps a canvas read back
         // every frame on the GPU. Anywhere else it is asked for and drawn into as the page's is.
         const onGpu = watched && d.rasterizer === 'gpu';
-        // Read by bloom() (core/finish.js): on a GPU-backed page canvas Edge promotes
-        // bloom's half-size canvas to the GPU on drawImage(g.canvas), whereas an
+        // Read by bloom() (core/finish.js): on a GPU-backed page HTMLCanvasElement Edge
+        // promotes bloom's half-size canvas to the GPU on drawImage(g.canvas), whereas an
         // OffscreenCanvas stays in memory unless asked for willReadFrequently: false.
-        scope.__artifexFrameWorkerGpu = !d.memory && (route !== 'cpu' || onGpu);
+        // When the page's film canvas is itself an OffscreenCanvas (pageDom false), the
+        // page's half-size canvas stays in memory too, so workers match by leaving it false.
+        scope.__artifexFrameWorkerGpu = !!d.pageDom && !d.memory && (route !== 'cpu' || onGpu);
         scope.__artifexWorkerShutterGpu = false;
-        scope.__artifexWorkerCopied = null;
+        scope.__artifexWorkerLead = null;
         wg = route === 'cpu' ? surface.getContext('2d', { willReadFrequently: !onGpu }) : surface.getContext('2d');
         if (onGpu && typeof wg.getContextAttributes === 'function') {
           // The page's surface says true, so sprites and other scratch canvases that ask for the
@@ -1743,7 +1745,7 @@ function workerMain(scope, pieceMod, renderMod, examples, toNV12) {
       }
       if (d.kind === 'sync') {
         scope.__artifexWorkerShutterGpu = !!d.shutterGpu;
-        scope.__artifexWorkerCopied = new Set(d.copied || []);
+        scope.__artifexWorkerLead = { seen: new Set(d.seen || []), copied: new Set(d.copied || []), film: surface };
         return;
       }
       if (d.kind === 'checkLost') {
@@ -1869,25 +1871,16 @@ async function exportFilm(piece, solved, env, opt = {}) {
   // hold one thread's bytes, and with WebGL2 hidden also a film of sprites, a soft patch and a shown
   // image. It only reports drift's: on GPU-backed canvases in Edge, drift's and growth's pooled
   // films differ even where their one-thread film repeats (and drift's one-thread film sometimes
-  // does not), while both match 0 of 240 differing frames on memory canvases and 0 differing pixels
-  // sequentially on HTMLCanvasElement vs OffscreenCanvas, confirming Edge GPU rasterization variance.
-  // Bloom, halation (linear included), a GPU-drawn canvas under a shutter (while plain shutters keep
-  // matching), unclipped pooled zooms, post-1496 moving partly off-canvas layers and layers on a
-  // single-use scratch canvas match one thread on both conversions: GPU-backed workers ask for
-  // willReadFrequently: false on bloom's half-size canvas, sync receives the page's lead-frame
-  // shutter rasterizer and copied layer ids, and workers leave unseen layer ids on the direct path.
-  // Pooled films still measured in Edge to differ: a GPU-drawn canvas drawn into a sprite on the CPU
-  // route (promotes the page's sprite canvas to the GPU while a worker's stays in memory; matches on
-  // the GPU route), a clipped zoom across fractional device edges (Edge rasterizes fractional
-  // g.clip() edges differently on HTMLCanvasElement vs OffscreenCanvas by up to 43 levels even
-  // without layer() or workers), a layer moving by whole pixels inside the canvas (the page copies
-  // at frame 1's offset and each worker at its own first frame's, differing by 1-2 levels on ~5 px
-  // even in memory), and a still layer painted past its box at two scales or partly off the canvas.
-  // From the code, a layer not copied on the page's lead frames that repeats later, or near the
-  // pixel cap, can also differ. Rare Edge GPU one-offs can occur (0 of 10 trials at 1000 x 667 CPU
-  // and 0 of 10 of pool-scratch GPU in controlled trials; Frame workers in
-  // docs/knowledge/output-formats.md lists what was measured). The default stays 1 until drift is
-  // one of the browser check's required films and passes: the asset is the reproducible film.
+  // does not), while both match with 0 of 240 differing frames on memory canvases and 0 differing
+  // pixels sequentially on HTMLCanvasElement vs OffscreenCanvas, confirming Edge GPU rasterization
+  // variance. GPU-backed workers on a page HTMLCanvasElement ask for willReadFrequently: false on
+  // bloom's half-size canvas (keeping it true on OffscreenCanvas film canvases and memory passes);
+  // after POOL_LEAD frames, sync sends the page's shutter rasterizer and lead-frame layer keys/ids
+  // tagged by canvas role so unseen scales, moving clipped places and single-use scratch canvases
+  // stay on the direct path while late static layers still copy on first draw. Frame workers in
+  // docs/knowledge/output-formats.md lists the measured Edge matrix, negative results and run counts.
+  // The default stays 1 until drift is one of the browser check's required films and passes: the
+  // asset is the reproducible film.
   const requestedWorkers = chosenWorkers !== undefined ? chosenWorkers : 1;
   const started = now();
 
@@ -1945,7 +1938,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
   const gop = Math.max(1, Math.round(hz * (opt.keySeconds || 2)));
   const stamp = (i) => Math.round((i * 1e6) / hz);
 
-  async function startPool(count, route, memory, drawnOn, from, onMessage, onFail) {
+  async function startPool(count, route, memory, drawnOn, pageDom, from, onMessage, onFail) {
     const BlobCtor = env.Blob || (typeof Blob === 'function' ? Blob : null);
     const URLObj = env.URL || (typeof URL !== 'undefined' ? URL : null);
     if (!BlobCtor || !URLObj || typeof URLObj.createObjectURL !== 'function' || typeof URLObj.revokeObjectURL !== 'function') return null;
@@ -1965,7 +1958,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
       box: !piece.reframe && piece.boxes ? piece.size : null,
       reframe: piece.reframe || null,
       seed: from.seed, state: from.state, heads,
-      width, height, scale, shutter, route, memory: !!memory, rasterizer: drawnOn, fw, fh,
+      width, height, scale, shutter, route, memory: !!memory, pageDom: !!pageDom, rasterizer: drawnOn, fw, fh,
     };
     try {
       const boots = [];
@@ -2150,10 +2143,11 @@ async function exportFilm(piece, solved, env, opt = {}) {
           w.postMessage({ kind: 'batch', start, count: batchSize });
         }
       };
-      let leadCopied = null;
+      let leadRec = null;
       let leadExposure = null;
       if (canPool) {
-        pool = await startPool(poolTarget, route, memory, drawnOn, from, (w, msg) => {
+        const pageDom = !!(canvas.ownerDocument && typeof canvas.ownerDocument.createElement === 'function');
+        pool = await startPool(poolTarget, route, memory, drawnOn, pageDom, from, (w, msg) => {
           if (!msg) return;
           if (msg.kind === 'batchDone') {
             idle.push(w);
@@ -2179,9 +2173,9 @@ async function exportFilm(piece, solved, env, opt = {}) {
           wake();
         });
         // Hold batch dispatch until the page finishes its POOL_LEAD frames so the
-        // workers receive the page's copied layer ids and shutter rasterizer.
+        // workers receive the page's seen/copied layer keys/ids and shutter rasterizer.
         if (pool) {
-          leadCopied = new Set();
+          leadRec = { seen: new Set(), copied: new Set(), film: canvas };
           leadExposure = { g: null };
           idle.push(...pool.workers);
         }
@@ -2240,13 +2234,13 @@ async function exportFilm(piece, solved, env, opt = {}) {
           g.clearRect(0, 0, width, height);
           const leading = !!(pool && i < POOL_LEAD);
           if (leading) {
-            globalThis.__artifexLeadCopied = leadCopied;
+            globalThis.__artifexLead = leadRec;
             globalThis.__artifexLeadExposure = leadExposure;
           }
           try { drawFrame(g, piece, from, heads[i], { scale, shutter, createCanvas: env.createCanvas }); }
           finally {
             if (leading) {
-              delete globalThis.__artifexLeadCopied;
+              delete globalThis.__artifexLead;
               delete globalThis.__artifexLeadExposure;
             }
           }
@@ -2259,8 +2253,8 @@ async function exportFilm(piece, solved, env, opt = {}) {
               leadExposure.g.restore();
               shutterGpu = rasterizer(env, leadExposure.g) === 'gpu';
             }
-            const copied = [...leadCopied];
-            for (const w of pool.workers) w.postMessage({ kind: 'sync', shutterGpu, copied });
+            const seen = [...leadRec.seen], copied = [...leadRec.copied];
+            for (const w of pool.workers) w.postMessage({ kind: 'sync', shutterGpu, seen, copied });
             pump();
           }
         }

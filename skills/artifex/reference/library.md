@@ -189,10 +189,12 @@ canvases can introduce differences unrelated to the piece.
 takes its copy on a canvas's second frame and shows it from the third, on an
 `OffscreenCanvas` too. On any canvas, a copy taken partly off the canvas is put
 back only in the same place, and a later copy of that layer replaces its
-previous clipped copy so a stepped pan does not fill the pixel limit. In a
-pooled film's frame workers, only layers the page copied by the end of frame 2
-take and show their copy on a worker's first draw; zooms, moving clipped layers
-and layers on single-use scratch canvases stay on the direct path. `paintGround(g, s)`
+previous clipped copy so a stepped pan does not fill the pixel limit. In a pooled film's frame workers, keys seen during the first two frames (frames 0 and 1)
+take and show their copy on a worker's first draw only for ids the page copied
+on the same canvas role (film canvas versus scratch canvas), keeping zooms,
+moving clipped layers and layers on single-use scratch canvases on the direct
+path while late static layers unseen in those first two frames still copy on
+first draw. `paintGround(g, s)`
 runs on every frame on any other surface, so an SVG keeps its paths.
 `paintGround` reads the solved state and never the playhead, and paints only
 inside its box. A layer that isn't opaque is drawn every time. It pays where
