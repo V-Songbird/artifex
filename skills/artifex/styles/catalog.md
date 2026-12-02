@@ -136,6 +136,40 @@ need. A very low `floor` can still be under one frame: `1 / hz` is one
 frame's length. [Draw the drawing](../reference/films.md#draw-the-drawing)
 says when it helps.
 
+`batchReveal(strokes, options)` in `kit.js` draws a timed progressive reveal
+over many strokes without rebuilding completed Canvas paths every frame. Each
+entry in `strokes` is `{ points | path, start, end, width?, style?, alpha?,
+close?, cap?, join? }`: `points` is indexed once with `preparePath` (or pass
+an existing `preparePath` handle as `path`), `start` and `end` (`end >= start`)
+set its reveal window, `width` defaults to `1` and `alpha` to `1`. Options are
+`chunkSize` (integer ≥ 1, default `128`), `widthStep` (≥ 0, default `0.5`; `0`
+disables width quantization, while positive values round widths to multiples of
+`widthStep` without collapsing hairlines to 0), `ease` (function `u => u`,
+default identity), `style` (`'#000000'`), `lineCap` (`'round'`), `lineJoin`
+(`'round'`) and `pad` (≥ 0, default `0`, added to each stroke's half-width
+AABB). Unknown option keys and invalid values are refused by name. It returns a
+frozen handle `{ count, chunks, bounds, start, end, draw(g, time, drawOpt) }`.
+
+`draw(g, time, { viewport = null, path2d = true })` skips chunks that have not
+started or whose padded AABB misses `viewport` (`[x0, y0, x1, y1]`). For
+finished chunks (`time >= chunk.maxEnd`), strokes are grouped into buckets by
+`(style, alpha, cap, join, quantizedWidth)`: on a raster canvas context that
+accepts `g.stroke(path2d)` when `Path2D` is present and `path2d !== false`,
+each bucket builds one `Path2D` lazily once and replays it with a single
+`g.stroke(bucket.path2d)`; on `VectorSurface`, recording/proof surfaces or Node
+without `Path2D`, each finished bucket falls back automatically to one batched
+`beginPath` / `stroke()` with the same subpaths. Active chunks grow only their
+started strokes with `preparePath().grow()`. `draw` wraps state in
+`g.save()` / `g.restore()`, multiplies stroke alpha by the caller's
+`g.globalAlpha`, and returns `{ strokeCalls, drawnStrokes, culledStrokes,
+activeStrokes, usedPath2D }`. Grouping finished strokes by style and width
+within a chunk can reorder overlapping strokes of different colours inside that
+chunk, so layers that need strict cross-colour overlap order should use
+separate `batchReveal` handles. Because the handle holds methods and lazy
+`Path2D` caches, store plain stroke arrays in solved state and build
+`batchReveal` lazily in `draw` when using `solve` cache or multi-worker
+`exportFilm`.
+
 `kit.js` also has three optional colour tools, in OKLab lightness, for a
 piece that wants to plan its values before its marks; none is needed to use a
 style. `valueKey(colour, key)` moves a colour into a value key (`'high'`,

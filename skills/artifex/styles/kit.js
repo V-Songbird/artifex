@@ -4,7 +4,7 @@
 'use strict';
 
 const { resample, lengthOf } = require('../../../core/geom.js');
-const { grow } = require('../../../core/path.js');
+const { grow, preparePath } = require('../../../core/path.js');
 const { noise2 } = require('../../../core/rand.js');
 const { sibling } = require('../../../core/layer.js');
 const { rgb, hex, toLinear, toSRGB, oklch, oklabOfLinear, luma, contrast } = require('../../../core/colour.js');
@@ -499,4 +499,366 @@ function notan(samples, opt = {}) {
   return { bins, darkShare: share.dark / n, midShare: share.mid / n, lightShare: share.light / n, meanLuma: lumaSum / n, minL, maxL, contrastSpan: maxL - minL };
 }
 
-module.exports = { place, path, sub, wobble, handStroke, stageTimes, ellipse, star, bristles, upTo, grain, shadow, soft, caption, valueKey, perceptualPalette, notan };
+const BATCH_CAPS = new Set(['butt', 'round', 'square']);
+const BATCH_JOINS = new Set(['miter', 'round', 'bevel']);
+const BATCH_OPTS = ['chunkSize', 'widthStep', 'ease', 'style', 'lineCap', 'lineJoin', 'pad'];
+
+function isPreparedPath(value) {
+  return Boolean(
+    value && typeof value === 'object'
+    && typeof value.grow === 'function'
+    && typeof value.sampleAt === 'function'
+    && Number.isFinite(value.total)
+    && Array.isArray(value.bounds)
+    && value.bounds.length === 4
+    && value.bounds.every(Number.isFinite)
+    && Number.isInteger(value.count)
+    && value.count >= 1,
+  );
+}
+
+function boxesMeet(a, b) {
+  return a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+}
+
+// True only when `g` is a raster canvas context that accepts `g.stroke(path2d)`.
+// VectorSurface (`kind === 'vector'`), tools/contact-sheet.js `recordMarks`,
+// tools/styles.js `proofSurface`, and fakeCanvas wrappers over null/recording
+// surfaces ignore a Path2D argument and must take the direct subpath fallback
+// even when `globalThis.Path2D` is defined.
+function canUsePath2D(g, enabled) {
+  if (!enabled || typeof Path2D !== 'function' || !g || typeof g.stroke !== 'function') return false;
+  if (g.kind === 'vector' || !g.canvas) return false;
+  if (typeof CanvasRenderingContext2D === 'function' && g instanceof CanvasRenderingContext2D) {
+    return g.stroke === CanvasRenderingContext2D.prototype.stroke || g.stroke.length >= 1;
+  }
+  if (typeof OffscreenCanvasRenderingContext2D === 'function' && g instanceof OffscreenCanvasRenderingContext2D) {
+    return g.stroke === OffscreenCanvasRenderingContext2D.prototype.stroke || g.stroke.length >= 1;
+  }
+  return g.stroke.length >= 1;
+}
+
+function quantizeWidth(w, step) {
+  if (step === 0) return w;
+  return Math.round(w / step) * step || w;
+}
+
+function fullPointsOf(entry) {
+  if (!entry.full) entry.full = entry.prep.grow(Infinity).points;
+  return entry.full;
+}
+
+function traceFull(target, entry) {
+  const pts = fullPointsOf(entry);
+  if (pts.length < 2) return false;
+  const closed = entry.prep.closed && pts.length > 2
+    && pts[pts.length - 1][0] === pts[0][0] && pts[pts.length - 1][1] === pts[0][1];
+  const last = closed ? pts.length - 1 : pts.length;
+  target.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < last; i++) target.lineTo(pts[i][0], pts[i][1]);
+  if (closed) target.closePath();
+  return true;
+}
+
+// Progressive reveal over many timed strokes, partitioned into chunks whose
+// finished buckets cache one Path2D per (style, alpha, cap, join, quantized
+// width) and cull cleanly by padded AABB against an optional viewport.
+// On surfaces without Path2D support (VectorSurface, recordMarks, proofSurface,
+// or Node without Path2D), finished buckets emit one batched beginPath/stroke
+// with the same subpaths. Returns a frozen handle { count, chunks, bounds,
+// start, end, draw(g, time, drawOpt) }. Because the handle carries methods and
+// lazy Path2D caches, keep raw stroke arrays in solved state and build the
+// handle lazily in draw when using solve cache or multi-worker exportFilm.
+function batchReveal(strokes, opt = {}) {
+  if (!Array.isArray(strokes)) throw new TypeError(`kit batchReveal: strokes takes an array of stroke objects, got ${String(strokes)}`);
+  if (opt === null || typeof opt !== 'object' || Array.isArray(opt)) {
+    throw new TypeError(`kit batchReveal: options takes an object, got ${String(opt)}`);
+  }
+  for (const key of Object.keys(opt)) {
+    if (!BATCH_OPTS.includes(key)) throw new Error(`kit batchReveal: no option ${key}; it takes ${BATCH_OPTS.join(', ')}`);
+  }
+  const chunkSize = opt.chunkSize === undefined ? 128 : opt.chunkSize;
+  const widthStep = opt.widthStep === undefined ? 0.5 : opt.widthStep;
+  const ease = opt.ease === undefined ? (u) => u : opt.ease;
+  const defaultStyle = opt.style === undefined ? '#000000' : opt.style;
+  const defaultCap = opt.lineCap === undefined ? 'round' : opt.lineCap;
+  const defaultJoin = opt.lineJoin === undefined ? 'round' : opt.lineJoin;
+  const pad = opt.pad === undefined ? 0 : opt.pad;
+
+  if (!Number.isInteger(chunkSize) || chunkSize < 1) {
+    throw new Error(`kit batchReveal: chunkSize takes a whole number of 1 or more, got ${String(chunkSize)}`);
+  }
+  if (!Number.isFinite(widthStep) || widthStep < 0) {
+    throw new Error(`kit batchReveal: widthStep takes a number of 0 or more, got ${String(widthStep)}`);
+  }
+  if (typeof ease !== 'function') {
+    throw new TypeError(`kit batchReveal: ease takes a function, got ${String(ease)}`);
+  }
+  if (typeof defaultStyle !== 'string' || defaultStyle.length === 0) {
+    throw new Error(`kit batchReveal: style takes a non-empty colour string, got ${String(defaultStyle)}`);
+  }
+  if (!BATCH_CAPS.has(defaultCap)) {
+    throw new Error(`kit batchReveal: lineCap takes butt, round or square, got ${JSON.stringify(defaultCap)}`);
+  }
+  if (!BATCH_JOINS.has(defaultJoin)) {
+    throw new Error(`kit batchReveal: lineJoin takes miter, round or bevel, got ${JSON.stringify(defaultJoin)}`);
+  }
+  if (!Number.isFinite(pad) || pad < 0) {
+    throw new Error(`kit batchReveal: pad takes a number of 0 or more, got ${String(pad)}`);
+  }
+
+  const entries = new Array(strokes.length);
+  let allMinX = Infinity; let allMinY = Infinity; let allMaxX = -Infinity; let allMaxY = -Infinity;
+  let allStart = Infinity; let allEnd = -Infinity;
+
+  for (let i = 0; i < strokes.length; i++) {
+    const s = strokes[i];
+    if (!s || typeof s !== 'object' || Array.isArray(s)) {
+      throw new TypeError(`kit batchReveal: stroke ${i} takes an object, got ${String(s)}`);
+    }
+    if (!Number.isFinite(s.start)) {
+      throw new Error(`kit batchReveal: start of stroke ${i} takes a finite number, got ${String(s.start)}`);
+    }
+    if (!Number.isFinite(s.end) || s.end < s.start) {
+      throw new Error(`kit batchReveal: end of stroke ${i} takes a finite number >= start (${s.start}), got ${String(s.end)}`);
+    }
+    const width = s.width === undefined ? 1 : s.width;
+    if (!Number.isFinite(width) || width <= 0) {
+      throw new Error(`kit batchReveal: width of stroke ${i} takes a number above 0, got ${String(s.width)}`);
+    }
+    const alpha = s.alpha === undefined ? 1 : s.alpha;
+    if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1) {
+      throw new Error(`kit batchReveal: alpha of stroke ${i} takes a number from 0 to 1, got ${String(s.alpha)}`);
+    }
+    const style = s.style === undefined ? defaultStyle : s.style;
+    if (typeof style !== 'string' || style.length === 0) {
+      throw new Error(`kit batchReveal: style of stroke ${i} takes a non-empty colour string, got ${String(s.style)}`);
+    }
+    const cap = s.cap === undefined ? defaultCap : s.cap;
+    if (!BATCH_CAPS.has(cap)) {
+      throw new Error(`kit batchReveal: cap of stroke ${i} takes butt, round or square, got ${JSON.stringify(s.cap)}`);
+    }
+    const join = s.join === undefined ? defaultJoin : s.join;
+    if (!BATCH_JOINS.has(join)) {
+      throw new Error(`kit batchReveal: join of stroke ${i} takes miter, round or bevel, got ${JSON.stringify(s.join)}`);
+    }
+    if (s.close !== undefined && typeof s.close !== 'boolean') {
+      throw new TypeError(`kit batchReveal: close of stroke ${i} takes a boolean, got ${String(s.close)}`);
+    }
+
+    let prep;
+    if (s.path !== undefined) {
+      if (!isPreparedPath(s.path)) {
+        throw new TypeError(`kit batchReveal: path of stroke ${i} takes a preparePath handle`);
+      }
+      prep = s.path;
+    } else if (s.points !== undefined) {
+      try {
+        prep = preparePath(s.points, { close: s.close === true });
+      } catch (err) {
+        const Err = err instanceof RangeError ? RangeError : TypeError;
+        throw new Err(`kit batchReveal: points of stroke ${i}: ${err.message}`);
+      }
+    } else {
+      throw new TypeError(`kit batchReveal: stroke ${i} needs points or path`);
+    }
+
+    const qWidth = quantizeWidth(width, widthStep);
+    const r = Math.max(width, qWidth) / 2 + pad;
+    const b = prep.bounds;
+    const bounds = [b[0] - r, b[1] - r, b[2] + r, b[3] + r];
+    if (bounds[0] < allMinX) allMinX = bounds[0];
+    if (bounds[1] < allMinY) allMinY = bounds[1];
+    if (bounds[2] > allMaxX) allMaxX = bounds[2];
+    if (bounds[3] > allMaxY) allMaxY = bounds[3];
+    if (s.start < allStart) allStart = s.start;
+    if (s.end > allEnd) allEnd = s.end;
+
+    entries[i] = { prep, start: s.start, end: s.end, width: qWidth, style, alpha, cap, join, bounds, full: null };
+  }
+
+  const chunks = [];
+  for (let offset = 0; offset < entries.length; offset += chunkSize) {
+    const items = entries.slice(offset, offset + chunkSize);
+    let minStart = Infinity; let maxEnd = -Infinity;
+    let cMinX = Infinity; let cMinY = Infinity; let cMaxX = -Infinity; let cMaxY = -Infinity;
+    let drawableCount = 0;
+    const bucketMap = new Map();
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.start < minStart) minStart = item.start;
+      if (item.end > maxEnd) maxEnd = item.end;
+      const b = item.bounds;
+      if (b[0] < cMinX) cMinX = b[0];
+      if (b[1] < cMinY) cMinY = b[1];
+      if (b[2] > cMaxX) cMaxX = b[2];
+      if (b[3] > cMaxY) cMaxY = b[3];
+      const drawable = item.prep.count >= 2;
+      if (drawable) drawableCount++;
+
+      const key = `${item.style}\0${item.alpha}\0${item.cap}\0${item.join}\0${item.width}`;
+      let bucket = bucketMap.get(key);
+      if (!bucket) {
+        bucket = {
+          style: item.style, alpha: item.alpha, cap: item.cap, join: item.join, width: item.width,
+          strokes: [], drawableCount: 0,
+          bounds: [Infinity, Infinity, -Infinity, -Infinity],
+          path2d: null,
+        };
+        bucketMap.set(key, bucket);
+      }
+      bucket.strokes.push(item);
+      if (drawable) {
+        bucket.drawableCount++;
+        if (b[0] < bucket.bounds[0]) bucket.bounds[0] = b[0];
+        if (b[1] < bucket.bounds[1]) bucket.bounds[1] = b[1];
+        if (b[2] > bucket.bounds[2]) bucket.bounds[2] = b[2];
+        if (b[3] > bucket.bounds[3]) bucket.bounds[3] = b[3];
+      }
+    }
+
+    chunks.push({
+      strokes: items,
+      minStart,
+      maxEnd,
+      drawableCount,
+      bounds: [cMinX, cMinY, cMaxX, cMaxY],
+      buckets: Array.from(bucketMap.values()),
+    });
+  }
+
+  const allBounds = entries.length > 0 ? Object.freeze([allMinX, allMinY, allMaxX, allMaxY]) : null;
+  const start = entries.length > 0 ? allStart : 0;
+  const end = entries.length > 0 ? allEnd : 0;
+
+  function draw(g, time, drawOpt = {}) {
+    if (!g || typeof g.save !== 'function' || typeof g.restore !== 'function' || typeof g.stroke !== 'function') {
+      throw new TypeError('kit batchReveal: draw takes a drawing surface');
+    }
+    if (!Number.isFinite(time)) {
+      throw new TypeError(`kit batchReveal: time takes a finite number, got ${String(time)}`);
+    }
+    if (drawOpt === null || typeof drawOpt !== 'object' || Array.isArray(drawOpt)) {
+      throw new TypeError(`kit batchReveal: draw options takes an object, got ${String(drawOpt)}`);
+    }
+    for (const key of Object.keys(drawOpt)) {
+      if (key !== 'viewport' && key !== 'path2d') {
+        throw new Error(`kit batchReveal: no draw option ${key}; it takes viewport, path2d`);
+      }
+    }
+    let viewport = null;
+    if (drawOpt.viewport !== undefined && drawOpt.viewport !== null) {
+      const vp = drawOpt.viewport;
+      if (!Array.isArray(vp) || vp.length !== 4 || !vp.every(Number.isFinite) || vp[2] < vp[0] || vp[3] < vp[1]) {
+        throw new TypeError(`kit batchReveal: viewport takes [x0, y0, x1, y1] with x1 >= x0 and y1 >= y0, got ${String(vp)}`);
+      }
+      viewport = vp;
+    }
+    if (drawOpt.path2d !== undefined && typeof drawOpt.path2d !== 'boolean') {
+      throw new TypeError(`kit batchReveal: path2d takes a boolean, got ${String(drawOpt.path2d)}`);
+    }
+
+    const usePath2D = canUsePath2D(g, drawOpt.path2d !== false);
+    let strokeCalls = 0;
+    let drawnStrokes = 0;
+    let culledStrokes = 0;
+    let activeStrokes = 0;
+
+    if (chunks.length === 0) {
+      return { strokeCalls, drawnStrokes, culledStrokes, activeStrokes, usedPath2D: usePath2D };
+    }
+
+    const baseAlpha = Number.isFinite(g.globalAlpha) ? g.globalAlpha : 1;
+    let curStyle = null; let curWidth = NaN; let curCap = null; let curJoin = null; let curAlpha = NaN;
+    const applyState = (style, width, cap, join, alpha) => {
+      const targetAlpha = baseAlpha * alpha;
+      if (curStyle !== style) { g.strokeStyle = style; curStyle = style; }
+      if (curWidth !== width) { g.lineWidth = width; curWidth = width; }
+      if (curCap !== cap) { g.lineCap = cap; curCap = cap; }
+      if (curJoin !== join) { g.lineJoin = join; curJoin = join; }
+      if (curAlpha !== targetAlpha) { g.globalAlpha = targetAlpha; curAlpha = targetAlpha; }
+    };
+
+    g.save();
+    try {
+      for (let c = 0; c < chunks.length; c++) {
+        const chunk = chunks[c];
+        if (time < chunk.minStart) continue;
+        if (viewport && !boxesMeet(chunk.bounds, viewport)) {
+          culledStrokes += chunk.drawableCount;
+          continue;
+        }
+        if (time >= chunk.maxEnd) {
+          const buckets = chunk.buckets;
+          for (let b = 0; b < buckets.length; b++) {
+            const bucket = buckets[b];
+            if (bucket.drawableCount === 0) continue;
+            if (viewport && !boxesMeet(bucket.bounds, viewport)) {
+              culledStrokes += bucket.drawableCount;
+              continue;
+            }
+            applyState(bucket.style, bucket.width, bucket.cap, bucket.join, bucket.alpha);
+            if (usePath2D) {
+              if (!bucket.path2d) {
+                const p2d = new Path2D();
+                for (let k = 0; k < bucket.strokes.length; k++) traceFull(p2d, bucket.strokes[k]);
+                bucket.path2d = p2d;
+              }
+              g.stroke(bucket.path2d);
+            } else {
+              g.beginPath();
+              for (let k = 0; k < bucket.strokes.length; k++) traceFull(g, bucket.strokes[k]);
+              g.stroke();
+            }
+            strokeCalls++;
+            drawnStrokes += bucket.drawableCount;
+          }
+          continue;
+        }
+
+        const list = chunk.strokes;
+        for (let i = 0; i < list.length; i++) {
+          const item = list[i];
+          if (time < item.start) continue;
+          if (item.prep.count < 2) continue;
+          if (viewport && !boxesMeet(item.bounds, viewport)) {
+            culledStrokes++;
+            continue;
+          }
+          if (time >= item.end) {
+            applyState(item.style, item.width, item.cap, item.join, item.alpha);
+            g.beginPath();
+            traceFull(g, item);
+            g.stroke();
+            strokeCalls++;
+            drawnStrokes++;
+          } else {
+            activeStrokes++;
+            const u = clamp01((time - item.start) / (item.end - item.start));
+            const eased = ease(u);
+            if (!Number.isFinite(eased)) {
+              throw new Error(`kit batchReveal: ease returned a non-finite value ${String(eased)}`);
+            }
+            const { points } = item.prep.grow(clamp01(eased) * item.prep.total);
+            if (points.length < 2) continue;
+            applyState(item.style, item.width, item.cap, item.join, item.alpha);
+            g.beginPath();
+            g.moveTo(points[0][0], points[0][1]);
+            for (let k = 1; k < points.length; k++) g.lineTo(points[k][0], points[k][1]);
+            g.stroke();
+            strokeCalls++;
+            drawnStrokes++;
+          }
+        }
+      }
+    } finally {
+      g.restore();
+    }
+    return { strokeCalls, drawnStrokes, culledStrokes, activeStrokes, usedPath2D: usePath2D };
+  }
+
+  return Object.freeze({ count: entries.length, chunks: chunks.length, bounds: allBounds, start, end, draw });
+}
+
+module.exports = { place, path, sub, wobble, handStroke, stageTimes, batchReveal, ellipse, star, bristles, upTo, grain, shadow, soft, caption, valueKey, perceptualPalette, notan };

@@ -10365,6 +10365,34 @@ const MUTATIONS = [
     to: '    return h00 * from + h01 * to + h11 * duration * endVelocity;',
     expect: 'matchedCut preserves C1 position and velocity continuity across explicit and track-sampled cuts',
   },
+  {
+    why: 'preparePath binary search uses <= instead of <, skipping past exact vertex hits into the next segment',
+    file: 'core/path.js',
+    from: '      if (cum[mid + 1] < want) lo = mid + 1; else hi = mid;',
+    to: '      if (cum[mid + 1] <= want) lo = mid + 1; else hi = mid;',
+    expect: 'preparePath().grow(length) matches core grow() bit-for-bit across vertices, midpoints, duplicates, sub-ULP steps, close: true and clamps',
+  },
+  {
+    why: 'preparePath sampleAt returns the segment start instead of interpolating along the segment by frac',
+    file: 'core/path.js',
+    from: '      point: [xs[idx] + dx * frac, ys[idx] + dy * frac],',
+    to: '      point: [xs[idx], ys[idx]],',
+    expect: 'preparePath().sampleAt(length) locates segments in O(log V) with exact headings, fractions and refusals',
+  },
+  {
+    why: 'batchReveal trusts global Path2D without checking the surface, sending Path2D objects to VectorSurface, recordMarks, proofSurface and fakeCanvas',
+    file: 'skills/artifex/styles/kit.js',
+    from: '    const usePath2D = canUsePath2D(g, drawOpt.path2d !== false);',
+    to: "    const usePath2D = drawOpt.path2d !== false && typeof Path2D === 'function';",
+    expect: 'kit batchReveal: falls back to direct subpaths on VectorSurface, recordMarks, proofSurface and fakeCanvas even when globalThis.Path2D is defined',
+  },
+  {
+    why: 'batchReveal rebuilds finished bucket Path2D objects on every frame instead of reusing the cache',
+    file: 'skills/artifex/styles/kit.js',
+    from: '              if (!bucket.path2d) {',
+    to: '              if (true || !bucket.path2d) {',
+    expect: 'kit batchReveal: Path2D chunk caching builds each finished bucket once and cuts stroke calls across progressive frames',
+  },
 
 ];
 

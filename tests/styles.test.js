@@ -988,3 +988,296 @@ test('drawPng refuses a canvas whose toBlob returns null by name instead of read
     for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete global[key]; else global[key] = value; }
   }
 });
+
+test('kit batchReveal: Path2D chunk caching builds each finished bucket once and cuts stroke calls across progressive frames', () => {
+  const { batchReveal } = require('../skills/artifex/styles/kit.js');
+  const savedPath2D = globalThis.Path2D;
+  let path2dBuilds = 0;
+  let path2dMoves = 0;
+  class MockPath2D {
+    constructor() { path2dBuilds++; this.ops = []; }
+    moveTo(x, y) { path2dMoves++; this.ops.push(['M', x, y]); }
+    lineTo(x, y) { this.ops.push(['L', x, y]); }
+    closePath() { this.ops.push(['Z']); }
+  }
+  const makeRaster = () => {
+    let strokes = 0;
+    let pathStrokes = 0;
+    let stateSets = 0;
+    let strokeStyle = '#000'; let lineWidth = 1; let lineCap = 'butt'; let lineJoin = 'miter'; let globalAlpha = 1;
+    const g = {
+      canvas: { width: 800, height: 600 },
+      save() {},
+      restore() {},
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      closePath() {},
+      stroke(p) { strokes++; if (p instanceof MockPath2D) pathStrokes++; },
+      get strokeStyle() { return strokeStyle; },
+      set strokeStyle(v) { stateSets++; strokeStyle = v; },
+      get lineWidth() { return lineWidth; },
+      set lineWidth(v) { stateSets++; lineWidth = v; },
+      get lineCap() { return lineCap; },
+      set lineCap(v) { stateSets++; lineCap = v; },
+      get lineJoin() { return lineJoin; },
+      set lineJoin(v) { stateSets++; lineJoin = v; },
+      get globalAlpha() { return globalAlpha; },
+      set globalAlpha(v) { stateSets++; globalAlpha = v; },
+      stats: () => ({ strokes, pathStrokes, stateSets }),
+    };
+    return g;
+  };
+
+  globalThis.Path2D = MockPath2D;
+  try {
+    const strokes = Array.from({ length: 4800 }, (_, i) => {
+      const x = (i % 80) * 10;
+      const y = Math.floor(i / 80) * 10;
+      const start = (i / 4800) * 8.0;
+      return {
+        points: [[x, y], [x + 8, y + 3], [x + 12, y + 7]],
+        start,
+        end: start + 0.5,
+        width: 0.8 + (i % 4) * 0.5,
+        style: i % 2 === 0 ? '#111111' : '#334455',
+      };
+    });
+    const batch = batchReveal(strokes);
+    assert.strictEqual(batch.count, 4800);
+    assert.strictEqual(batch.chunks, Math.ceil(4800 / 128));
+
+    const g = makeRaster();
+    // Draw progressive frames across the reveal and hold.
+    const mid = batch.draw(g, 4.5);
+    assert.strictEqual(mid.usedPath2D, true);
+    assert.ok(mid.activeStrokes > 0 && mid.drawnStrokes > mid.activeStrokes, 'mid-reveal has both finished and active strokes');
+
+    const end1 = batch.draw(g, 10.0);
+    const buildsAfterFirstEnd = path2dBuilds;
+    const movesAfterFirstEnd = path2dMoves;
+    assert.strictEqual(end1.usedPath2D, true);
+    assert.strictEqual(end1.drawnStrokes, 4800);
+    assert.strictEqual(end1.activeStrokes, 0);
+    assert.ok(end1.strokeCalls < 4800 / 10, `expected >10x stroke-call reduction, got ${end1.strokeCalls} calls for 4800 strokes`);
+    assert.strictEqual(buildsAfterFirstEnd, end1.strokeCalls, 'one Path2D built per finished bucket');
+    assert.strictEqual(movesAfterFirstEnd, 4800, 'each finished stroke traced once into Path2D');
+
+    // Repeated hold frames must reuse cached Path2D without rebuilding.
+    const end2 = batch.draw(g, 10.5);
+    const end3 = batch.draw(g, 11.0);
+    assert.strictEqual(path2dBuilds, buildsAfterFirstEnd, 'cached Path2D buckets are not rebuilt on later frames');
+    assert.strictEqual(end2.strokeCalls, end1.strokeCalls);
+    assert.strictEqual(end3.strokeCalls, end1.strokeCalls);
+    assert.ok(g.stats().pathStrokes >= end1.strokeCalls * 3, 'finished buckets stroke via Path2D');
+
+    // Explicit opt-out disables Path2D even on a capable canvas.
+    const fresh = batchReveal(strokes.slice(0, 16));
+    const buildsBefore = path2dBuilds;
+    const noP2d = fresh.draw(g, 10.0, { path2d: false });
+    assert.strictEqual(noP2d.usedPath2D, false);
+    assert.strictEqual(path2dBuilds, buildsBefore, 'path2d: false constructs no Path2D');
+  } finally {
+    if (savedPath2D === undefined) delete globalThis.Path2D; else globalThis.Path2D = savedPath2D;
+  }
+});
+
+test('kit batchReveal: falls back to direct subpaths on VectorSurface, recordMarks, proofSurface and fakeCanvas even when globalThis.Path2D is defined', () => {
+  const { batchReveal } = require('../skills/artifex/styles/kit.js');
+  const { VectorSurface } = require('../core/surface-vector.js');
+  const { recordMarks } = require('../tools/contact-sheet.js');
+  const { fakeCanvas } = require('./fake-media.js');
+  const { nullSurface } = require('../tools/bench.js');
+  const savedPath2D = globalThis.Path2D;
+  const savedCtx2D = globalThis.CanvasRenderingContext2D;
+  let path2dConstructed = 0;
+
+  class MockPath2D {
+    constructor() { path2dConstructed++; }
+    moveTo() {}
+    lineTo() {}
+    closePath() {}
+  }
+  class FakeCanvasRenderingContext2D {
+    constructor() { this.canvas = { width: 100, height: 100 }; this.globalAlpha = 1; }
+    save() {}
+    restore() {}
+    beginPath() {}
+    moveTo() {}
+    lineTo() {}
+    closePath() {}
+    // Real browser WebIDL stroke() has length 0 even though it accepts optional Path2D.
+    stroke() { this.lastArg = arguments[0]; }
+  }
+
+  globalThis.Path2D = MockPath2D;
+  globalThis.CanvasRenderingContext2D = FakeCanvasRenderingContext2D;
+  try {
+    const strokes = [
+      { points: [[10, 10], [80, 10], [80, 40]], start: 0, end: 1, style: '#222222', width: 2 },
+      { points: [[20, 60], [90, 60]], start: 0.5, end: 1.5, style: '#882222', width: 1.5 },
+    ];
+    const batch = batchReveal(strokes, { chunkSize: 4 });
+
+    // 1. VectorSurface: direct subpaths and scrub determinism.
+    const svgHalf1 = new VectorSurface({ w: 120, h: 100 });
+    const rHalf1 = batch.draw(svgHalf1, 0.75);
+    assert.strictEqual(rHalf1.usedPath2D, false);
+    assert.strictEqual(rHalf1.drawnStrokes, 2);
+    const svgEnd = new VectorSurface({ w: 120, h: 100 });
+    const rEnd = batch.draw(svgEnd, 2.0);
+    assert.strictEqual(rEnd.usedPath2D, false);
+    assert.strictEqual(rEnd.drawnStrokes, 2);
+    assert.ok(svgEnd.toSVG().includes('<path '), 'VectorSurface receives drawn paths');
+    const svgHalf2 = new VectorSurface({ w: 120, h: 100 });
+    batch.draw(svgHalf2, 0.75);
+    assert.strictEqual(svgHalf2.toSVG(), svgHalf1.toSVG(), 'scrubbing back matches earlier SVG output');
+
+    // 2. tools/contact-sheet.js recordMarks.
+    let recResult;
+    const marks = recordMarks({ w: 120, h: 100 }, (g) => { recResult = batch.draw(g, 2.0); });
+    assert.strictEqual(recResult.usedPath2D, false);
+    assert.strictEqual(marks.length, 2, 'recordMarks records every finished bucket mark');
+
+    // 3. tools/styles.js proofSurface.
+    const proof = styles.proofSurface([0, 0, 120, 100]);
+    const rProof = batch.draw(proof.g, 2.0);
+    assert.strictEqual(rProof.usedPath2D, false);
+    assert.strictEqual(proof.result().paints, 2, 'proofSurface counts both stroked buckets');
+    assert.strictEqual(proof.result().outside, null, 'proofSurface marks stay inside box');
+
+    // 4. tests/fake-media.js fakeCanvas (exposes .canvas but stroke() takes 0 args on nullSurface).
+    const fc = fakeCanvas({ width: 120, height: 100 }, nullSurface);
+    const fctx = fc.getContext('2d');
+    const rFake = batch.draw(fctx, 2.0);
+    assert.strictEqual(rFake.usedPath2D, false, 'fakeCanvas without Path2D stroke falls back safely');
+    assert.strictEqual(rFake.drawnStrokes, 2);
+
+    // 5. Proxy over CanvasRenderingContext2D overriding stroke() with a 0-arg recorder falls back.
+    const rawCtx = new FakeCanvasRenderingContext2D();
+    let proxyDirectStrokes = 0;
+    const proxyCtx = new Proxy(rawCtx, {
+      get(target, key) {
+        if (key === 'stroke') return function stroke() { proxyDirectStrokes++; };
+        return Reflect.get(target, key, target);
+      },
+    });
+    const rProxy = batch.draw(proxyCtx, 2.0);
+    assert.strictEqual(rProxy.usedPath2D, false, '0-arg proxy stroke over Canvas2D falls back safely');
+    assert.strictEqual(proxyDirectStrokes, 2);
+    assert.strictEqual(path2dConstructed, 0, 'none of the fallback surfaces built a Path2D');
+
+    // 6. Unwrapped real CanvasRenderingContext2D (native prototype.stroke with length 0) DOES use Path2D.
+    const rNative = batch.draw(rawCtx, 2.0);
+    assert.strictEqual(rNative.usedPath2D, true);
+    assert.ok(rawCtx.lastArg instanceof MockPath2D, 'native CanvasRenderingContext2D receives Path2D');
+    assert.strictEqual(path2dConstructed, 2);
+  } finally {
+    if (savedPath2D === undefined) delete globalThis.Path2D; else globalThis.Path2D = savedPath2D;
+    if (savedCtx2D === undefined) delete globalThis.CanvasRenderingContext2D; else globalThis.CanvasRenderingContext2D = savedCtx2D;
+  }
+});
+
+test('kit batchReveal: AABB viewport culling, widthStep quantization, ease, alpha composition, closed/prepared/degenerate strokes and refusals', () => {
+  const { batchReveal } = require('../skills/artifex/styles/kit.js');
+  const { preparePath } = require('../core/path.js');
+  const { VectorSurface } = require('../core/surface-vector.js');
+
+  // Viewport culling: chunk-level, bucket-level, active strokes, and pad expansion.
+  const farStrokes = [
+    { points: [[0, 0], [20, 0]], start: 0, end: 1, style: '#111', width: 2 },
+    { points: [[200, 200], [220, 200]], start: 0, end: 1, style: '#222', width: 2 },
+    { points: [[500, 500], [520, 500]], start: 1, end: 2, style: '#333', width: 2 },
+    { points: [[510, 510], [530, 510]], start: 1, end: 2, style: '#333', width: 2 },
+  ];
+  const culled = batchReveal(farStrokes, { chunkSize: 2, pad: 4 });
+  const svg1 = new VectorSurface({ w: 600, h: 600 });
+  const rFull = culled.draw(svg1, 3, { viewport: [0, 0, 50, 50] });
+  assert.strictEqual(rFull.drawnStrokes, 1, 'only first stroke is inside viewport');
+  assert.strictEqual(rFull.culledStrokes, 3, 'second bucket + second chunk are culled');
+  assert.strictEqual(rFull.strokeCalls, 1);
+  // Active stroke culling at t = 1.5 (chunk 1 active): viewport misses chunk 1 completely.
+  const rActiveCull = culled.draw(new VectorSurface({ w: 600, h: 600 }), 1.5, { viewport: [0, 0, 50, 50] });
+  assert.strictEqual(rActiveCull.drawnStrokes, 1);
+  assert.strictEqual(rActiveCull.culledStrokes, 3);
+  // Pad extends bounds: stroke at y=0 with width=2 (r=1) + pad=4 reaches y=-5..5, meeting viewport [-10, -10, 50, -4].
+  const rPad = culled.draw(new VectorSurface({ w: 600, h: 600 }), 3, { viewport: [-10, -10, 50, -4] });
+  assert.strictEqual(rPad.drawnStrokes, 1, 'pad expands stroke AABB');
+
+  // widthStep quantization (hairlines preserved, widthStep: 0 disables quantization).
+  const recQ = recorder();
+  batchReveal([
+    { points: [[0, 0], [10, 0]], start: 0, end: 1, width: 1.1 },
+    { points: [[0, 5], [10, 5]], start: 0, end: 1, width: 1.2 },
+    { points: [[0, 10], [10, 10]], start: 0, end: 1, width: 0.1 },
+  ], { widthStep: 0.5 }).draw(recQ.g, 2);
+  const widthsQ = recQ.log.filter((e) => e[0] === 'set' && e[1] === 'lineWidth').map((e) => e[2]);
+  assert.deepStrictEqual(widthsQ, [1, 0.1], '1.1 and 1.2 quantize into one width-1 bucket while hairline 0.1 stays 0.1');
+
+  const recExact = recorder();
+  batchReveal([
+    { points: [[0, 0], [10, 0]], start: 0, end: 1, width: 1.1 },
+    { points: [[0, 5], [10, 5]], start: 0, end: 1, width: 1.2 },
+  ], { widthStep: 0 }).draw(recExact.g, 2);
+  const widthsExact = recExact.log.filter((e) => e[0] === 'set' && e[1] === 'lineWidth').map((e) => e[2]);
+  assert.deepStrictEqual(widthsExact, [1.1, 1.2], 'widthStep 0 preserves exact widths');
+
+  // Ease + alpha composition + prepared path + close: true + instantaneous + degenerate + empty.
+  const recEase = recorder();
+  let curAlpha = 0.5;
+  const alphaSurface = {
+    get globalAlpha() { return curAlpha; },
+    set globalAlpha(v) { curAlpha = v; recEase.log.push(['set', 'globalAlpha', v]); },
+    save() { recEase.log.push(['save']); },
+    restore() { curAlpha = 0.5; recEase.log.push(['restore']); },
+    beginPath() { recEase.log.push(['beginPath']); },
+    moveTo(x, y) { recEase.log.push(['moveTo', x, y]); },
+    lineTo(x, y) { recEase.log.push(['lineTo', x, y]); },
+    closePath() { recEase.log.push(['closePath']); },
+    stroke() { recEase.log.push(['stroke']); },
+  };
+  const prepTri = preparePath([[0, 0], [10, 0], [10, 10]], { close: true });
+  const mixed = batchReveal([
+    { points: [[0, 0], [100, 0]], start: 0, end: 2, alpha: 0.4 },
+    { path: prepTri, start: 0, end: 0, alpha: 1 },
+    { points: [[5, 5]], start: 0, end: 1 },
+  ], { ease: (u) => u * u });
+  const rMid = mixed.draw(alphaSurface, 1);
+  assert.strictEqual(rMid.drawnStrokes, 2, 'active stroke + instantaneous prepared triangle drawn; 1-point stroke skipped');
+  assert.strictEqual(rMid.activeStrokes, 1);
+  assert.ok(recEase.log.some((e) => e[0] === 'lineTo' && e[1] === 25 && e[2] === 0), 'quadratic ease at u=0.5 reaches x=25');
+  assert.ok(recEase.log.some((e) => e[0] === 'closePath'), 'closed prepared path emits closePath');
+  assert.ok(recEase.log.some((e) => e[0] === 'set' && e[1] === 'globalAlpha' && Math.abs(e[2] - 0.2) < 1e-12), 'alpha multiplies caller globalAlpha');
+  assert.strictEqual(alphaSurface.globalAlpha, 0.5, 'caller globalAlpha restored');
+
+  const empty = batchReveal([]);
+  assert.deepStrictEqual([empty.count, empty.chunks, empty.bounds, empty.start, empty.end], [0, 0, null, 0, 0]);
+  assert.deepStrictEqual(empty.draw(new VectorSurface({ w: 10, h: 10 }), 1), {
+    strokeCalls: 0, drawnStrokes: 0, culledStrokes: 0, activeStrokes: 0, usedPath2D: false,
+  });
+
+  // Refusals by name.
+  const okStroke = [{ points: [[0, 0], [10, 0]], start: 0, end: 1 }];
+  assert.throws(() => batchReveal('bad'), /^TypeError: kit batchReveal: strokes takes an array/);
+  assert.throws(() => batchReveal(okStroke, null), /^TypeError: kit batchReveal: options takes an object/);
+  assert.throws(() => batchReveal(okStroke, { bogus: 1 }), /^Error: kit batchReveal: no option bogus; it takes chunkSize, widthStep, ease, style, lineCap, lineJoin, pad$/);
+  assert.throws(() => batchReveal(okStroke, { chunkSize: 0 }), /^Error: kit batchReveal: chunkSize takes a whole number of 1 or more/);
+  assert.throws(() => batchReveal(okStroke, { widthStep: -1 }), /^Error: kit batchReveal: widthStep takes a number of 0 or more/);
+  assert.throws(() => batchReveal(okStroke, { ease: 3 }), /^TypeError: kit batchReveal: ease takes a function/);
+  assert.throws(() => batchReveal(okStroke, { style: '' }), /^Error: kit batchReveal: style takes a non-empty colour string/);
+  assert.throws(() => batchReveal(okStroke, { lineCap: 'flat' }), /^Error: kit batchReveal: lineCap takes butt, round or square/);
+  assert.throws(() => batchReveal(okStroke, { lineJoin: 'sharp' }), /^Error: kit batchReveal: lineJoin takes miter, round or bevel/);
+  assert.throws(() => batchReveal(okStroke, { pad: -2 }), /^Error: kit batchReveal: pad takes a number of 0 or more/);
+  assert.throws(() => batchReveal([{ points: [[0, 0], [10, 0]], start: 2, end: 1 }]), /^Error: kit batchReveal: end of stroke 0 takes a finite number >= start/);
+  assert.throws(() => batchReveal([{ points: [[0, 0], [10, 0]], start: 0, end: 1, width: 0 }]), /^Error: kit batchReveal: width of stroke 0 takes a number above 0/);
+  assert.throws(() => batchReveal([{ points: [[0, 0], [10, 0]], start: 0, end: 1, alpha: 1.5 }]), /^Error: kit batchReveal: alpha of stroke 0 takes a number from 0 to 1/);
+  assert.throws(() => batchReveal([{ start: 0, end: 1 }]), /^TypeError: kit batchReveal: stroke 0 needs points or path$/);
+  assert.throws(() => batchReveal([{ path: {}, start: 0, end: 1 }]), /^TypeError: kit batchReveal: path of stroke 0 takes a preparePath handle$/);
+  const valid = batchReveal(okStroke);
+  const vs = new VectorSurface({ w: 20, h: 20 });
+  assert.throws(() => valid.draw(null, 0), /^TypeError: kit batchReveal: draw takes a drawing surface$/);
+  assert.throws(() => valid.draw(vs, NaN), /^TypeError: kit batchReveal: time takes a finite number/);
+  assert.throws(() => valid.draw(vs, 0, { foo: 1 }), /^Error: kit batchReveal: no draw option foo; it takes viewport, path2d$/);
+  assert.throws(() => valid.draw(vs, 0, { viewport: [10, 0, 5, 10] }), /^TypeError: kit batchReveal: viewport takes \[x0, y0, x1, y1\]/);
+  assert.throws(() => valid.draw(vs, 0, { path2d: 'yes' }), /^TypeError: kit batchReveal: path2d takes a boolean/);
+});

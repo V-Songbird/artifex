@@ -185,7 +185,7 @@ require('artifex/core/colour.js')  // rgb, hex, mix, mixOklch, mixPigment, mixSp
   // kelvin, kelvinLinear, gradientStops, oklabOfLinear, luma, contrast, readableOn, toLinear, toSRGB, reinhard, toneMap
 require('artifex/core/path.js')    // poly, stroke, fill, outline (variable-width
   // stroke to fill), broadNib, pointedNib, skeletal, crossContours,
-  // clipPolyline, clipSegment, clipPolygon, grow (partial path + tip), boxOf
+  // clipPolyline, clipSegment, clipPolygon, grow (partial path + tip), preparePath (indexed path), boxOf
 require('artifex/core/geom.js')    // lengthOf, bbox, centroid, pointInPoly, resample,
   // chaikin, catmullRom, chain, ring, ribbon, bezier, spline, fitBezier, hobby,
   // closestPointOnSegment, segmentIntersection, offsetPolyline,

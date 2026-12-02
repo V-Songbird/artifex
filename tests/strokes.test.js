@@ -22,7 +22,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 
 const { bezier, spline, hobby } = require('../core/geom.js');
-const { outline, broadNib, pointedNib, skeletal } = require('../core/path.js');
+const { outline, broadNib, pointedNib, skeletal, grow, preparePath } = require('../core/path.js');
 const { rng } = require('../core/rand.js');
 const { wobble, handStroke } = require('../skills/artifex/styles/kit.js');
 
@@ -322,4 +322,105 @@ test('handStroke refuses each bad argument and option by name', async (t) => {
   await t.test('an undefined option takes its default', () => {
     assert.deepStrictEqual(handStroke(line, rng(1), 'a', { drift: undefined }).points, handStroke(line, rng(1), 'a').points);
   });
+});
+
+test('preparePath().grow(length) matches core grow() bit-for-bit across vertices, midpoints, duplicates, sub-ULP steps, close: true and clamps', () => {
+  const curve128 = Array.from({ length: 128 }, (_, i) => [
+    i * 3.7 + Math.sin(i * 0.29) * 14.5,
+    Math.cos(i * 0.17) * 42.25 + i * 0.6,
+  ]);
+  const cases = [
+    { name: 'ell', pts: [[0, 0], [10, 0], [10, 10]], close: false, lens: [-5, 0, 1e-14, 5, 10, 15, 20, 25, Infinity] },
+    { name: 'closed square', pts: [[0, 0], [4, 0], [4, 4], [0, 4]], close: true, lens: [-1, 0, 4, 8, 12, 14, 16, 20, Infinity] },
+    { name: 'two-point close', pts: [[2, 3], [12, 3]], close: true, lens: [0, 5, 10, 15] },
+    { name: 'duplicates', pts: [[0, 0], [0, 0], [10, 0], [10, 0], [10, 10], [10, 10]], close: false, lens: [0, 5, 10, 15, 20] },
+    { name: 'all duplicates', pts: [[2, 2], [2, 2]], close: false, lens: [-1, 0, 1, Infinity] },
+    { name: 'single point', pts: [[7, -3]], close: false, lens: [-1, 0, 3, Infinity] },
+    { name: 'sub-ULP start', pts: [[500, 500], [600, 500]], close: false, lens: [0, 1e-14, 1e-12, 50, 100] },
+    { name: 'sub-ULP vertex', pts: [[1000, 1000], [1001, 1000], [1001, 1100]], close: false, lens: [1, 1 + 1e-14, 1 + 1e-10, 50] },
+    { name: '128-point open', pts: curve128, close: false, lens: null },
+    { name: '128-point closed', pts: curve128, close: true, lens: null },
+  ];
+
+  for (const c of cases) {
+    const prep = preparePath(c.pts, { close: c.close });
+    const lens = c.lens || [
+      -10, 0, prep.lengths[1] * 0.5, prep.lengths[1],
+      prep.lengths[63], (prep.lengths[63] + prep.lengths[64]) * 0.5,
+      prep.lengths[prep.count - 2], prep.total, prep.total + 10, Infinity,
+    ];
+    for (const d of lens) {
+      const want = grow(c.pts, d, c.close);
+      const got = prep.grow(d);
+      assert.strictEqual(got.total, want.total, `${c.name} d=${d}: total ${got.total} !== ${want.total}`);
+      assert.strictEqual(got.length, want.length, `${c.name} d=${d}: length ${got.length} !== ${want.length}`);
+      assert.strictEqual(got.heading, want.heading, `${c.name} d=${d}: heading ${got.heading} !== ${want.heading}`);
+      assert.strictEqual(got.tip[0], want.tip[0], `${c.name} d=${d}: tip.x ${got.tip[0]} !== ${want.tip[0]}`);
+      assert.strictEqual(got.tip[1], want.tip[1], `${c.name} d=${d}: tip.y ${got.tip[1]} !== ${want.tip[1]}`);
+      assert.strictEqual(got.points.length, want.points.length, `${c.name} d=${d}: point count ${got.points.length} !== ${want.points.length}`);
+      for (let i = 0; i < want.points.length; i++) {
+        if (got.points[i][0] !== want.points[i][0] || got.points[i][1] !== want.points[i][1]) {
+          assert.fail(`${c.name} d=${d}: point ${i} differs: [${got.points[i]}] !== [${want.points[i]}]`);
+        }
+      }
+    }
+  }
+
+  // Bounds, frozen metadata, and input/output isolation.
+  const src = [[10, -5], [40, 20], [40, 20], [-2, 12]];
+  const prep = preparePath(src, { close: true });
+  assert.strictEqual(Object.isFrozen(prep), true);
+  assert.strictEqual(Object.isFrozen(prep.bounds), true);
+  assert.deepStrictEqual(prep.bounds, [-2, -5, 40, 20]);
+  assert.strictEqual(prep.closed, true);
+  assert.strictEqual(prep.count, 4);
+  assert.strictEqual(prep.lengths.length, 4);
+  const snap = prep.grow(25);
+  src[0][0] = 9999;
+  snap.points[0][0] = -9999;
+  snap.tip[0] = -8888;
+  prep.lengths[1] = 123456;
+  const again = prep.grow(25);
+  assert.strictEqual(again.points[0][0], 10, 'input and output mutations do not affect prepared handle');
+  assert.strictEqual(again.tip[0], snap.tip[0] === -8888 ? grow([[10, -5], [40, 20], [40, 20], [-2, 12]], 25, true).tip[0] : -1);
+});
+
+test('preparePath().sampleAt(length) locates segments in O(log V) with exact headings, fractions and refusals', () => {
+  const poly256 = Array.from({ length: 256 }, (_, i) => [i * 2.5, Math.sin(i * 0.13) * 30]);
+  const prep = preparePath(poly256);
+  // Check exact vertices and midpoints against grow() without dumping large arrays.
+  for (let i = 0; i < prep.count - 1; i++) {
+    const midLen = (prep.lengths[i] + prep.lengths[i + 1]) * 0.5;
+    const sMid = prep.sampleAt(midLen);
+    const gMid = grow(poly256, midLen);
+    if (sMid.index !== i || Math.abs(sMid.t - 0.5) > 1e-12 || sMid.point[0] !== gMid.tip[0] || sMid.point[1] !== gMid.tip[1] || sMid.heading !== gMid.heading) {
+      assert.fail(`midpoint segment ${i} mismatch: index=${sMid.index} t=${sMid.t} pt=[${sMid.point}] vs [${gMid.tip}]`);
+    }
+    const endLen = prep.lengths[i + 1];
+    const sEnd = prep.sampleAt(endLen);
+    if (sEnd.index !== i || sEnd.t !== 1 || sEnd.length !== endLen) {
+      assert.fail(`vertex ${i + 1} mismatch: index=${sEnd.index} t=${sEnd.t}`);
+    }
+  }
+  const atZero = prep.sampleAt(-5);
+  assert.deepStrictEqual([atZero.index, atZero.t, atZero.length, atZero.point[0], atZero.point[1]], [0, 0, 0, poly256[0][0], poly256[0][1]]);
+  const atEnd = prep.sampleAt(Infinity);
+  assert.strictEqual(atEnd.length, prep.total);
+  assert.strictEqual(atEnd.index, prep.count - 2);
+  assert.strictEqual(atEnd.t, 1);
+
+  const single = preparePath([[3, 4]]);
+  assert.deepStrictEqual(single.sampleAt(10), { point: [3, 4], heading: 0, index: 0, t: 0, length: 0, total: 0 });
+
+  assert.throws(() => preparePath([]), /^RangeError: preparePath: needs at least one point$/);
+  assert.throws(() => preparePath(null), /^RangeError: preparePath: needs at least one point$/);
+  assert.throws(() => preparePath('abc'), /^TypeError: preparePath: expected finite \[x, y\] points$/);
+  assert.throws(() => preparePath([[0, 0], [1, NaN]]), /^TypeError: preparePath: expected finite \[x, y\] points$/);
+  assert.throws(() => preparePath([[0, 0]], null), /^TypeError: preparePath: options must be an object, got null$/);
+  assert.throws(() => preparePath([[0, 0]], { closed: true }), /^Error: preparePath: unknown option closed; it takes close$/);
+  assert.throws(() => preparePath([[0, 0]], { close: 1 }), /^TypeError: preparePath: close must be a boolean, got 1$/);
+  assert.throws(() => preparePath([[0, 0], [1.5e308, 1.5e308]]), /^RangeError: preparePath: length overflow$/);
+  assert.throws(() => preparePath([[0, 0], [1e308, 0], [0, 0]]), /^RangeError: preparePath: length overflow$/);
+  assert.throws(() => prep.sampleAt(NaN), /^TypeError: preparePath: length must be a number, got NaN$/);
+  assert.throws(() => prep.grow('5'), /^TypeError: preparePath: length must be a number, got 5$/);
 });

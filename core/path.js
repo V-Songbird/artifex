@@ -843,6 +843,158 @@ function grow(pts, length, close = false) {
   return { points, tip: [tip[0], tip[1]], heading, length: want, total };
 }
 
+/**
+ * Index a polyline once for O(log V) arc-length queries (`sampleAt`) and
+ * O(log V + k) prefix extraction (`grow`).
+ *
+ * `pts` is a non-empty array of finite `[x, y]` points; `opt.close` (default
+ * false) adds the closing edge when there are more than two points, matching
+ * `grow` and `lengthOf`. Vertices are copied into internal typed arrays with
+ * consecutive zero-length steps collapsed, while `bounds` covers every input
+ * point. Exact per-segment lengths are stored beside cumulative arc lengths so
+ * `grow(length)` matches `grow(pts, length, close)` bit-for-bit.
+ *
+ * The returned handle is frozen and carries methods, so pieces using `solve`
+ * cache or multi-worker `exportFilm` should store plain point arrays in state
+ * and build the handle lazily in `draw`.
+ */
+function preparePath(pts, opt = {}) {
+  if (pts === undefined || pts === null || (Array.isArray(pts) && pts.length === 0)) {
+    throw new RangeError('preparePath: needs at least one point');
+  }
+  if (!Array.isArray(pts)) {
+    throw new TypeError('preparePath: expected finite [x, y] points');
+  }
+  if (opt === null || typeof opt !== 'object' || Array.isArray(opt)) {
+    throw new TypeError(`preparePath: options must be an object, got ${String(opt)}`);
+  }
+  for (const key of Object.keys(opt)) {
+    if (key !== 'close') throw new Error(`preparePath: unknown option ${key}; it takes close`);
+  }
+  if (opt.close !== undefined && typeof opt.close !== 'boolean') {
+    throw new TypeError(`preparePath: close must be a boolean, got ${String(opt.close)}`);
+  }
+  let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    if (!Array.isArray(p) || p.length < 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) {
+      throw new TypeError('preparePath: expected finite [x, y] points');
+    }
+    if (p[0] < minX) minX = p[0];
+    if (p[0] > maxX) maxX = p[0];
+    if (p[1] < minY) minY = p[1];
+    if (p[1] > maxY) maxY = p[1];
+  }
+  const closed = opt.close === true && pts.length > 2;
+  const srcLen = closed ? pts.length + 1 : pts.length;
+  const at = (i) => (i < pts.length ? pts[i] : pts[0]);
+
+  let segCount = 0;
+  for (let i = 1; i < srcLen; i++) {
+    const a = at(i - 1); const b = at(i);
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 0) segCount++;
+  }
+
+  const count = segCount + 1;
+  const xs = new Float64Array(count);
+  const ys = new Float64Array(count);
+  const cum = new Float64Array(count);
+  const segLen = new Float64Array(segCount);
+  xs[0] = pts[0][0];
+  ys[0] = pts[0][1];
+  let total = 0;
+  let seg = 0;
+  for (let i = 1; i < srcLen; i++) {
+    const a = at(i - 1); const b = at(i);
+    const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (d > 0) {
+      segLen[seg] = d;
+      total += d;
+      cum[seg + 1] = total;
+      xs[seg + 1] = b[0];
+      ys[seg + 1] = b[1];
+      seg++;
+    }
+  }
+  if (!Number.isFinite(total)) throw new RangeError('preparePath: length overflow');
+
+  const firstHeading = segCount > 0 ? Math.atan2(ys[1] - ys[0], xs[1] - xs[0]) : 0;
+  const bounds = Object.freeze([minX, minY, maxX, maxY]);
+  const lengths = new Float64Array(cum);
+
+  const locate = (want) => {
+    let lo = 0;
+    let hi = segCount - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (cum[mid + 1] < want) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  };
+
+  function sampleAt(length) {
+    if (typeof length !== 'number' || Number.isNaN(length)) {
+      throw new TypeError(`preparePath: length must be a number, got ${String(length)}`);
+    }
+    const want = Math.min(Math.max(length, 0), total);
+    if (segCount === 0) {
+      return { point: [xs[0], ys[0]], heading: 0, index: 0, t: 0, length: 0, total: 0 };
+    }
+    if (want <= 0) {
+      return { point: [xs[0], ys[0]], heading: firstHeading, index: 0, t: 0, length: 0, total };
+    }
+    const idx = locate(want);
+    const dx = xs[idx + 1] - xs[idx];
+    const dy = ys[idx + 1] - ys[idx];
+    const heading = Math.atan2(dy, dx);
+    if (cum[idx] + segLen[idx] <= want) {
+      return { point: [xs[idx + 1], ys[idx + 1]], heading, index: idx, t: 1, length: want, total };
+    }
+    const frac = (want - cum[idx]) / segLen[idx];
+    return {
+      point: [xs[idx] + dx * frac, ys[idx] + dy * frac],
+      heading,
+      index: idx,
+      t: frac,
+      length: want,
+      total,
+    };
+  }
+
+  function growPrepared(length) {
+    if (typeof length !== 'number' || Number.isNaN(length)) {
+      throw new TypeError(`preparePath: length must be a number, got ${String(length)}`);
+    }
+    const want = Math.min(Math.max(length, 0), total);
+    if (segCount === 0) {
+      return { points: [[xs[0], ys[0]]], tip: [xs[0], ys[0]], heading: 0, length: 0, total: 0 };
+    }
+    if (want <= 0) {
+      return { points: [[xs[0], ys[0]]], tip: [xs[0], ys[0]], heading: firstHeading, length: 0, total };
+    }
+    const idx = locate(want);
+    const dx = xs[idx + 1] - xs[idx];
+    const dy = ys[idx + 1] - ys[idx];
+    const heading = Math.atan2(dy, dx);
+    if (cum[idx] + segLen[idx] <= want) {
+      const points = new Array(idx + 2);
+      for (let i = 0; i <= idx + 1; i++) points[i] = [xs[i], ys[i]];
+      return { points, tip: [xs[idx + 1], ys[idx + 1]], heading, length: want, total };
+    }
+    const frac = (want - cum[idx]) / segLen[idx];
+    const cx = xs[idx] + dx * frac;
+    const cy = ys[idx] + dy * frac;
+    const moved = cx !== xs[idx] || cy !== ys[idx];
+    const points = new Array(moved ? idx + 2 : idx + 1);
+    for (let i = 0; i <= idx; i++) points[i] = [xs[i], ys[i]];
+    if (moved) points[idx + 1] = [cx, cy];
+    const tip = moved ? [cx, cy] : [xs[idx], ys[idx]];
+    return { points, tip, heading, length: want, total };
+  }
+
+  return Object.freeze({ total, bounds, closed, count, lengths, sampleAt, grow: growPrepared });
+}
+
 /** The box of a piece's design size, as [x0, y0, x1, y1]. */
 function boxOf(size, inset = 0) {
   return [inset, inset, size.w - inset, size.h - inset];
@@ -892,4 +1044,4 @@ function clipPolygon(pts, box) {
   return ring.length < 3 ? [] : [ring];
 }
 
-module.exports = { poly, stroke, fill, outline, broadNib, pointedNib, skeletal, crossContours, clipSegment, clipPolyline, clipPolygon, grow, boxOf };
+module.exports = { poly, stroke, fill, outline, broadNib, pointedNib, skeletal, crossContours, clipSegment, clipPolyline, clipPolygon, grow, preparePath, boxOf };
