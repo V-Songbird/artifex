@@ -635,7 +635,8 @@ function ambience(ctx, R, name, at, spec) {
  *
  * Returns the convolver: feed it one send, or sum several into it with
  * `sumInto`, and connect it beside the dry signal. It is wet only. The browser
- * normalizes the impulse's power, so `size` changes the room, not its level.
+ * normalizes the impulse's mean power per sample, so a longer `size` plays
+ * louder, and its level shifts with the sample rate.
  */
 function room(ctx, R, name, opts = {}) {
   const who = `room ${name}`;
@@ -1731,8 +1732,9 @@ function nextPrime(n) {
  * Hz) direct arrival at sample 0 so Direct-to-Reverberant Ratio falls
  * monotonically with depth.
  *
- * At `level` 1 the 100% wet output sits level with `room()` at size 1.8, its
- * energy about 10 dB under the direct arrival. Its energy below 600 Hz is held
+ * At `level` 1 the 100% wet output sits level with `room()` at size 1.8 at
+ * 48 kHz, its energy about 10 dB under the direct arrival at any sample rate;
+ * `room()`'s level shifts with the rate, this one's does not. Its energy below 600 Hz is held
  * whatever `bright`, `dark` and `size` are, so a dark or small space loses
  * highs instead of gaining low-mids.
  */
@@ -1839,7 +1841,7 @@ function reverb(ctx, R, name, opts = {}) {
     lowR = (1 - aLow) * r + aLow * lowR;
     fdnEnergy += 0.5 * (lowL * lowL + lowR * lowR);
   }
-  // Calibrated so 100% wet averages level with room() at size 1.8 below 4 kHz.
+  // Calibrated so 100% wet averages level with room() at size 1.8 below 4 kHz at 48 kHz.
   const fdnScale = fdnEnergy > 0 ? (level * 0.082) / Math.sqrt(fdnEnergy) : 0;
 
   // 2. Stereo Filtered Velvet Noise early reflection cluster (first 80 ms),

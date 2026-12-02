@@ -3470,16 +3470,16 @@ test('reverb combines 8-channel unitary Hadamard FDN and filtered velvet noise, 
 test('reverb sits level with room at size 1.8 and holds its low-mids whatever bright, dark and size are', () => {
   const { Context } = fakeAudio();
   // What the browser plays: a normalizing convolver's impulse scaled as Chromium scales it.
-  const played = (conv) => {
+  const played = (conv, sr = RATE) => {
     const buf = conv.buffer, chs = [0, 1].map((c) => buf.getChannelData(c));
     let p = 0;
     for (const x of chs) for (const v of x) p += v * v;
-    const scale = conv.normalize ? (10 ** (-58 / 20) * (44100 / RATE)) / Math.max(0.000125, Math.sqrt(p / (2 * buf.length))) : 1;
+    const scale = conv.normalize ? (10 ** (-58 / 20) * (44100 / sr)) / Math.max(0.000125, Math.sqrt(p / (2 * buf.length))) : 1;
     return chs.map((x) => Float64Array.from(x, (v) => v * scale));
   };
   // Energy through a 0 dB-peak band-pass at `hz`, in dB, averaged over channels.
-  const bandDb = (chs, hz) => {
-    const w = (2 * Math.PI * hz) / RATE, alpha = Math.sin(w) / 1.4, a0 = 1 + alpha;
+  const bandDb = (chs, hz, sr = RATE) => {
+    const w = (2 * Math.PI * hz) / sr, alpha = Math.sin(w) / 1.4, a0 = 1 + alpha;
     const b0 = alpha / a0, a1 = (-2 * Math.cos(w)) / a0, a2 = (1 - alpha) / a0;
     let e = 0;
     for (const x of chs) {
@@ -3488,8 +3488,24 @@ test('reverb sits level with room at size 1.8 and holds its low-mids whatever br
     }
     return 10 * Math.log10(e / chs.length);
   };
-  const make = (f, opts, seed = 1, name = 'hall') => played(f(new Context(2, RATE, RATE), rng(seed), name, opts));
+  const make = (f, opts, seed = 1, name = 'hall', sr = RATE) => played(f(new Context(2, sr, sr), rng(seed), name, opts), sr);
   const fixed = (v) => v.toFixed(2);
+
+  // reverb holds its level and its wet against the direct arrival at any rate;
+  // room grows louder with size, size 0.45 about 9 dB under size 4.
+  const wetDbAt = (sr) => {
+    let e = 0;
+    for (const x of make(reverb, { dry: true }, 1, 'hall', sr)) for (let i = 1; i < x.length; i++) e += x[i] * x[i];
+    return 10 * Math.log10(e / 2);
+  };
+  for (const sr of [44100, 96000]) {
+    const drift = bandDb(make(reverb, {}, 1, 'hall', sr), 400, sr) - bandDb(make(reverb, {}), 400);
+    assert.ok(Math.abs(drift) < 0.5, `reverb at ${sr} Hz moves ${fixed(drift)} dB at 400 Hz from 48 kHz`);
+    const wetDrift = wetDbAt(sr) - wetDbAt(RATE);
+    assert.ok(Math.abs(wetDrift) < 1, `reverb wet against the direct arrival at ${sr} Hz moves ${fixed(wetDrift)} dB from 48 kHz`);
+  }
+  const roomGrow = bandDb(make(room, { size: 4 }), 400) - bandDb(make(room, { size: 0.45 }), 400);
+  assert.ok(roomGrow > 8 && roomGrow < 11, `room size 4 plays ${fixed(roomGrow)} dB over size 0.45`);
 
   // 100% wet, averaged over seeds, within 1 dB of room() at the same size, in the low-mids and the mids.
   const seeds = [[1, 'hall'], [2, 'room'], [7, 'a']];

@@ -462,7 +462,8 @@ const hall = room(ctx, R, 'room', { size: 1.6 });     // a convolver of seeded n
   seconds it takes to fall to -60 dB: under half a second is a small space,
   two or more a hall. Another seed is another room of the same size.
   `reverb`, the depth-coupled room, sits level with a `room` of size 1.8 at
-  `level` 1 and keeps its low-mids whatever `bright`, `dark` and `size` are;
+  `level` 1 and 48 kHz (`room` shifts with the sample rate, `reverb` does
+  not) and keeps its low-mids whatever `bright`, `dark` and `size` are;
   `room` grows louder with `size`, so a smaller `room` wants more send and a
   larger one less to match it.
 - **Lay a bed under the effects, one per place.** A film whose sounds all
