@@ -6,7 +6,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { box, prism, camera } = require('../core/solid.js');
+const { box, prism, cylinder, loft, place, camera } = require('../core/solid.js');
 const { createTexture, solidToMesh, sphereMesh, createRenderer } = require('../core/raster3d.js');
 
 const W = 160, H = 120, FRAME = [0, 0, W, H];
@@ -52,11 +52,64 @@ test('a solid lands where camera().project puts it: perspective, orthographic, a
   }
 });
 
+test('a placed cylinder and a loft land where camera().project puts them', () => {
+  const c = [0.4, -0.3, 0.5], cam = camera({ eye: [4, -5, 3], target: [1, 0.5, 0.2], lens: 50, frame: FRAME }), want = cam.project(c);
+  const square = (r, z) => [[-r, -r], [r, -r], [r, r], [-r, r]].map(([x, y]) => [c[0] + x, c[1] + y, z]);
+  const solids = {
+    place: place(cylinder(0.1, 0.2, { sides: 16 }), { move: [c[0], c[1], c[2] - 0.1], turn: 0.7 }),
+    loft: loft([square(0.1, 0.4), square(0.06, 0.6)]),
+  };
+  for (const [name, solid] of Object.entries(solids)) {
+    const got = coverage(createRenderer(W, H).render([solidToMesh(solid)], cam));
+    assert.ok(got.n > 4, `${name}: only ${got.n} pixels covered`);
+    assert.ok(Math.hypot(got.x - want[0], got.y - want[1]) < 2, `${name}: drawn at ${got.x.toFixed(2)}, ${got.y.toFixed(2)}, projected at ${want[0].toFixed(2)}, ${want[1].toFixed(2)}`);
+  }
+});
+
+test('a structured clone of a mesh and of a texture draws as the original does', () => {
+  const tex = createTexture({ w: 2, h: 2, channels: 1, data: Uint8Array.from([0, 255, 255, 0]) });
+  const cam = camera({ eye: [3, -4, 3], target: [0, 0, 0.5], frame: FRAME });
+  const mesh = solidToMesh(box([1, 1, 1], [-0.5, -0.5, 0]), { texture: tex });
+  const copy = structuredClone({ mesh, tex });
+  const r = createRenderer(W, H, { shadowSize: 0 }), a = Uint8Array.from(r.render([mesh], cam).data);
+  const b = r.render([copy.mesh], cam).data, c = Uint8Array.from(r.render([solidToMesh(box([1, 1, 1], [-0.5, -0.5, 0]), { texture: copy.tex })], cam).data);
+  let differ = 0;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i] || a[i] !== c[i]) differ++;
+  assert.ok(coverage({ w: W, h: H, data: a }).n > 100, 'the box is not drawn');
+  assert.equal(differ, 0, `${differ} bytes differ from the original's frame`);
+});
+
+test('two triangles sharing an edge through pixel centres fill every centre once', () => {
+  // A square slab one pixel per unit, its top cut on a diagonal that runs through pixel centres.
+  const cam = camera({ eye: [0, -1e-6, 50], target: [0, 0, 0], lens: Infinity, scale: 1, frame: [0, 0, 40, 40] });
+  for (const [a, b] of [[-4.2, 4.8], [-4.7, 4.3]]) {
+    const slab = solidToMesh(prism([[a, a], [b, a], [b, b], [a, b]], 1));
+    const n = coverage(createRenderer(40, 40, { shadowSize: 0 }).render([slab], cam)).n;
+    assert.equal(n, 81, `a 9 by 9 square from ${a} covers ${n} pixels`);
+  }
+});
+
 test('a solid\'s faces toward the eye are drawn, and lit from the eye\'s side', () => {
   const cam = camera({ eye: [0, -6, 0.5], target: [0, 0, 0.5], frame: FRAME });
   const img = createRenderer(W, H, { shadowSize: 0 }).render([solidToMesh(box([1, 1, 1], [-0.5, -0.5, 0]))], cam, { light: { dir: [0, -1, 0], skyIntensity: 0, groundIntensity: 0 } });
   assert.equal(alphaAt(img, W / 2, H / 2), 255, 'the middle of the box is not drawn');
   assert.ok(redAt(img, W / 2, H / 2) > 240, `the face toward a sun behind the eye reads ${redAt(img, W / 2, H / 2)}, not white`);
+});
+
+test('the sky lights faces turned up, and sky and ground share a face turned sideways', () => {
+  const cam = camera({ eye: [3, -4, 3], target: [0, 0, 0.5], frame: FRAME });
+  const img = createRenderer(W, H, { shadowSize: 0 }).render([solidToMesh(box([1, 1, 1], [-0.5, -0.5, 0]))], cam, { light: { intensity: 0, sky: '#ff0000', skyIntensity: 1, ground: '#0000ff', groundIntensity: 1 } });
+  const rgbAt = (p) => { const [x, y] = cam.project(p).map(Math.floor), o = (y * W + x) * 4; return [...img.data.subarray(o, o + 3)]; };
+  assert.deepEqual(rgbAt([0, 0, 1]), [255, 0, 0], 'the top face is not lit by the sky alone');
+  assert.deepEqual(rgbAt([0, -0.5, 0.5]), [188, 0, 188], 'the front face is not lit half by the sky, half by the ground');
+});
+
+test('a curved side marked soft is lit smooth, not facet by facet', () => {
+  const cam = camera({ eye: [0, -6, 1], target: [0, 0, 1], frame: FRAME });
+  const img = createRenderer(W, H, { shadowSize: 0 }).render([solidToMesh(cylinder(1, 2, { sides: 12 }))], cam, { light: { dir: [-1, -1, 0], skyIntensity: 0, groundIntensity: 0 } });
+  const y = Math.round(cam.project([0, 0, 1])[1]), levels = new Set();
+  for (let x = 0; x < W; x++) if (alphaAt(img, x, y)) levels.add(redAt(img, x, y));
+  assert.ok(levels.size > 30, `a row across 12 facets holds only ${levels.size} levels`);
 });
 
 test('a nearer solid hides a farther one, whichever is drawn first', () => {
@@ -116,6 +169,44 @@ test('a far, fine texture reads as its mean in linear light and holds still, whe
   assert.ok(nearest.sd > 40, `nearest varies by only ${nearest.sd.toFixed(1)} levels, so the scene does not show aliasing`);
 });
 
+test('the mip level follows the texels a pixel crosses: half a level at 1.5 texels a pixel', () => {
+  // One-texel stripes: level 0 alternates, level 1 is their even grey. At 1.5
+  // texels a pixel the level is log2(1.5), so the stripes still show, faded.
+  const tex = createTexture({ w: 2, h: 1, channels: 1, data: Uint8Array.from([0, 255]) });
+  const cam = camera({ eye: [0, -1e-6, 10], target: [0, 0, 0], lens: Infinity, scale: 4, frame: FRAME });
+  const perUnit = Math.abs(cam.project([1, 0, 0])[0] - cam.project([0, 0, 0])[0]);
+  const img = createRenderer(W, H, { shadowSize: 0 }).render([solidToMesh(box([60, 60, 0.1], [-30, -30, -0.1]), { texture: tex }, { uvMode: 'planar', uvScale: 0.75 * perUnit })], cam, { light: { dir: [0, 0, 1], skyIntensity: 0, groundIntensity: 0 } });
+  const row = stats(img, 40, 60, 120, 61);
+  assert.ok(row.sd > 10 && row.sd < 40, `the stripes vary by ${row.sd.toFixed(1)} levels, not the faded contrast of level ${Math.log2(1.5).toFixed(2)}`);
+});
+
+test('the mip level in perspective does not change when the texture is moved by whole repeats', () => {
+  // Moving v by 64 repeats changes nothing on screen, unless the level reads v itself.
+  const n = 8, data = new Uint8Array(n * n);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) data[y * n + x] = (y >> 1) & 1 ? 255 : 0;
+  const tex = createTexture({ w: n, h: n, channels: 1, data });
+  const cam = camera({ eye: [0, -2, 1.5], target: [0, 6, 0], lens: 35, frame: FRAME });
+  const r = createRenderer(W, H, { shadowSize: 0 });
+  const draw = (oy) => Uint8Array.from(r.render([solidToMesh(box([20, 20, 0.1], [-10, 0, -0.1]), { texture: tex }, { uvMode: 'planar', uvScale: 0.5, uvOrigin: [0, oy, 0] })], cam, { light: { dir: [0, 0, 1] } }).data);
+  const a = draw(0), b = draw(-128);
+  let differ = 0;
+  for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) > 3) differ++;
+  assert.ok(coverage({ w: W, h: H, data: a }).n > 5000, 'the ground is not drawn');
+  assert.equal(differ, 0, `${differ} pixels change when the texture moves by whole repeats`);
+});
+
+test('a \'cylindrical\' texture runs round a cylinder without a facet spanning the turn', () => {
+  const sides = 24, m = solidToMesh(cylinder(1, 2, { sides }), {}, { uvMode: 'cylindrical', uvScale: 2 });
+  let widest = 0, capV = Infinity;
+  for (let t = 0; t < m.count; t++) {
+    const u = [0, 2, 4].map((k) => m.uvs[t * 6 + k]), z = [2, 5, 8].map((k) => m.positions[t * 9 + k]);
+    if (z[0] === z[1] && z[1] === z[2]) { capV = Math.min(capV, ...[1, 3, 5].map((k) => m.uvs[t * 6 + k])); continue; }
+    widest = Math.max(widest, Math.max(...u) - Math.min(...u));
+  }
+  assert.ok(widest < 2 / sides + 1e-4, `a side triangle spans ${widest.toFixed(3)} in u, ${(2 / sides).toFixed(3)} at most`);
+  assert.ok(capV < 0, `the caps read v ${capV}, not y, as if they faced sideways`);
+});
+
 test('a solid between the sun and the ground darkens it, and only there', () => {
   const cam = camera({ eye: [0, -9, 8], target: [0, 0, 0], lens: 35, frame: FRAME });
   const meshes = [solidToMesh(box([10, 10, 0.2], [-5, -5, -0.2]), {}, { castShadow: false }), solidToMesh(box([1, 1, 2], [-0.5, -0.5, 0]))];
@@ -130,6 +221,22 @@ test('a solid between the sun and the ground darkens it, and only there', () => 
   const corner = cam.project([-1.8, -0.6, 0]).map(Math.round), far = cam.project([3, -3, 0]).map(Math.round);
   assert.ok(shaded[(corner[1] * W + corner[0]) * 4] < lit[(corner[1] * W + corner[0]) * 4] - 10, 'the ground behind the box is not in shadow');
   assert.equal(shaded[(far[1] * W + far[0]) * 4], lit[(far[1] * W + far[0]) * 4], 'the open ground changes with shadows on');
+});
+
+test('a shadow\'s edge is soft: the shadow map is read between texels', () => {
+  // Sky and ground off, so the open ground has one level, the shadow 0, and only a filtered edge lies between.
+  const cam = camera({ eye: [0, -9, 8], target: [0, 0, 0], lens: 35, frame: FRAME });
+  const meshes = [solidToMesh(box([10, 10, 0.2], [-5, -5, -0.2]), {}, { castShadow: false }), solidToMesh(box([1, 1, 2], [-0.5, -0.5, 0]))];
+  const r = createRenderer(W, H, { shadowSize: 64 }), light = { dir: [1, 0.3, 0.8], skyIntensity: 0, groundIntensity: 0 };
+  const lit = Uint8Array.from(r.render(meshes, cam, { light, shadows: false }).data), shaded = r.render(meshes, cam, { light }).data;
+  const open = lit[(110 * W + 80) * 4];
+  let edge = 0, dark = 0;
+  for (let i = 0; i < lit.length; i += 4) {
+    if (!lit[i + 3] || lit[i] !== open) continue;
+    if (shaded[i] <= 3) dark++; else if (shaded[i] < open - 3) edge++;
+  }
+  assert.ok(dark > 100, `only ${dark} ground pixels lie in full shadow`);
+  assert.ok(edge > 15, `only ${edge} ground pixels lie between shadow and light`);
 });
 
 test('a concave face covers itself and not its notch, wherever its ring starts', () => {
@@ -169,6 +276,19 @@ test('present puts each new frame on the surface, not the first one again', () =
   assert.deepEqual(puts, [255, 0]);
   assert.throws(() => r.present({ kind: 'vector' }), /^Error: present: a vector surface has no pixels/);
   assert.doesNotThrow(() => r.present({}));
+  // The surface recordMarks records paint order on is vector but takes drawImage.
+  const drawn = [];
+  r.present({ kind: 'vector', drawImage: (img, ...at) => drawn.push([img.width, img.height, ...at]) }, 1, 2, 8, 8);
+  assert.deepEqual(drawn, [[4, 4, 1, 2, 8, 8]]);
+});
+
+test('present smooths a frame only when it lands on more or fewer device pixels than it has', () => {
+  const copy = { getContext: () => ({ createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData() {} }) };
+  const surface = (k) => ({ canvas: { ownerDocument: { createElement: () => copy } }, save() {}, restore() {}, drawImage() {}, getTransform: () => ({ a: k, b: 0, c: 0, d: k }) });
+  const r = createRenderer(8, 8);
+  r.render([], camera({ eye: [5, -5, 3], target: [0, 0, 0], frame: [0, 0, 8, 8] }));
+  const smoothed = [[1, 8], [2, 4], [2, 8]].map(([k, size]) => { const g = surface(k); r.present(g, 0, 0, size, size); return g.imageSmoothingEnabled; });
+  assert.deepEqual(smoothed, [false, false, true], 'smoothing for 1x at full size, 2x at half size, 2x at full size');
 });
 
 test('refusals name the function and what was given', async (t) => {

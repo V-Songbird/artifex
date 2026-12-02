@@ -26,8 +26,10 @@ const toByte = (v) => (v <= 0 ? 0 : v >= 1 ? 255 : SRGB[(v * SRGB_STEPS + 0.5) |
 const MAX_SIDE = 16384;
 const FILTERS = ['trilinear', 'bilinear', 'nearest'];
 const UV_MODES = ['box', 'planar', 'cylindrical'];
-const TEXTURES = new WeakSet();
-const MESHES = new WeakSet();
+// Screen corners snap to 1/16 pixel, so edge values at pixel centres are whole
+// numbers, exact while they stay under 2^53 (corners within some four million
+// pixels of the frame), and two triangles sharing an edge read it with opposite signs.
+const SUB = 16;
 
 const linearColour = (who, what, c) => {
   try { return rgb(c).slice(0, 3).map(toLinear); } catch {
@@ -84,10 +86,22 @@ function createTexture(img, opt = {}) {
     levels.push(level(nw, nh, next));
     cw = nw; ch = nh; prev = next;
   }
-  const tex = { w, h, levels, maxLevel: levels.length - 1, wrap, filter, mipBias };
-  TEXTURES.add(tex);
-  return tex;
+  return { w, h, levels, maxLevel: levels.length - 1, wrap, filter, mipBias };
 }
+
+// Textures and meshes are checked by shape, not identity, so a structured clone
+// of one (a solved state from a worker) still draws.
+const isTexture = (t) => !!t && Array.isArray(t.levels) && t.levels.length >= 1 && t.maxLevel === t.levels.length - 1
+  && (t.wrap === 'repeat' || t.wrap === 'clamp') && FILTERS.includes(t.filter) && Number.isFinite(t.mipBias)
+  && t.levels.every((l) => l && Number.isInteger(l.w) && l.w > 0 && Number.isInteger(l.h) && l.h > 0
+    && l.data instanceof Float32Array && l.data.length === l.w * l.h * 3 && (l.mW === -1 || l.mW === l.w - 1) && (l.mH === -1 || l.mH === l.h - 1));
+const isMesh = (m) => {
+  if (!(m && Number.isInteger(m.count) && m.count >= 0 && m.positions instanceof Float32Array && m.positions.length === m.count * 9
+    && m.normals instanceof Float32Array && m.normals.length === m.count * 9 && m.uvs instanceof Float32Array && m.uvs.length === m.count * 6)) return false;
+  const mt = m.material;
+  return !!mt && Array.isArray(mt.color) && mt.color.length === 3 && mt.color.every(Number.isFinite) && (mt.texture === null || isTexture(mt.texture))
+    && [mt.specular, mt.shininess, mt.metallic, mt.ambient].every(Number.isFinite);
+};
 
 function wrapIndex(i, n, mask, repeat) {
   if (repeat) return mask >= 0 ? i & mask : ((i % n) + n) % n;
@@ -168,18 +182,22 @@ function faceTriangles(ring, pts, n) {
   return out;
 }
 
-function projectUV(p, n, mode, s, o) {
+const turnOf = (p, o) => Math.atan2(p[1] - o[1], p[0] - o[0]) / (Math.PI * 2) + 0.5;
+
+// `ref` is the turn of the face's first point: each 'cylindrical' u is taken
+// within half a turn of it, so a face across the seam does not span the whole texture.
+function projectUV(p, n, mode, s, o, ref) {
   const x = (p[0] - o[0]) * s, y = (p[1] - o[1]) * s, z = (p[2] - o[2]) * s;
   if (mode === 'planar') return [x, y];
-  if (mode === 'cylindrical') return [(Math.atan2(p[1] - o[1], p[0] - o[0]) / (Math.PI * 2) + 0.5) * s, z];
-  const ax = Math.abs(n[0]), ay = Math.abs(n[1]), az = Math.abs(n[2]);
-  return az >= ax && az >= ay ? [x, y] : ax >= ay ? [y, z] : [x, z];
+  const ax = Math.abs(n[0]), ay = Math.abs(n[1]), az = Math.abs(n[2]), facesZ = az >= ax && az >= ay;
+  if (mode === 'cylindrical' && !facesZ) { const turn = turnOf(p, o); return [(turn + Math.round(ref - turn)) * s, z]; }
+  return facesZ ? [x, y] : ax >= ay ? [y, z] : [x, z];
 }
 
 function material(who, mat = {}) {
   if (!mat || typeof mat !== 'object') throw new TypeError(`${who}: material must be an object such as { color: '#ffffff' }`);
   const { color = '#ffffff', texture = null, specular = 0, shininess = 32, metallic = 0, ambient = 1 } = mat;
-  if (texture !== null && !TEXTURES.has(texture)) throw new TypeError(`${who}: material.texture must come from createTexture`);
+  if (texture !== null && !isTexture(texture)) throw new TypeError(`${who}: material.texture must come from createTexture`);
   finite(who, 'material.specular', specular, 0);
   finite(who, 'material.ambient', ambient, 0);
   if (!(finite(who, 'material.shininess', shininess) > 0)) throw new RangeError(`${who}: material.shininess must be over 0, got ${shininess}`);
@@ -187,18 +205,14 @@ function material(who, mat = {}) {
   return { color: linearColour(who, 'material.color', color), texture, specular, shininess, metallic, ambient };
 }
 
-function meshOf(m) {
-  MESHES.add(m);
-  return m;
-}
-
 /**
  * A solid `{ points, faces }` of core/solid.js as triangles to `render`, in
  * `material` { color, texture, specular, shininess, metallic, ambient }. A
  * face marked `soft` (a curved side) is lit smooth across its facets.
  * `opt.uvMode` lays the texture on: 'box' (default; each face from the axis it
- * faces most), 'planar' (x and y) or 'cylindrical' (round z through
- * `uvOrigin`); `uvScale` repeats it per world unit; `castShadow`,
+ * faces most), 'planar' (x and y) or 'cylindrical' (u once round z through
+ * `uvOrigin`, v along z; faces turned up or down take x and y); `uvScale`
+ * repeats it per world unit, and per turn for a 'cylindrical' u; `castShadow`,
  * `receiveShadow` (both default true) and `doubleSided` (default false: faces
  * turned away from the eye are left out).
  */
@@ -231,14 +245,14 @@ function solidToMesh(solid, mat = {}, opt = {}) {
   const positions = new Float32Array(count * 9), normals = new Float32Array(count * 9), uvs = new Float32Array(count * 6);
   let t = 0;
   faces.forEach((f, fi) => {
-    const fn = fNormals[fi], vn = (pi) => (f.soft ? smooth.get(`${pi}:${f.soft}`) : fn);
+    const fn = fNormals[fi], vn = (pi) => (f.soft ? smooth.get(`${pi}:${f.soft}`) : fn), ref = turnOf(pts[f.ring[0]], uvOrigin);
     const put = (slot, pi) => {
-      const p = pts[pi], n = vn(pi), uv = projectUV(p, fn, uvMode, uvScale, uvOrigin);
+      const p = pts[pi], n = vn(pi), uv = projectUV(p, fn, uvMode, uvScale, uvOrigin, ref);
       positions.set(p, t * 9 + slot * 3); normals.set(n, t * 9 + slot * 3); uvs.set(uv, t * 6 + slot * 2);
     };
     for (const [a, b, c] of tris[fi]) { put(0, a); put(1, b); put(2, c); t++; }
   });
-  return meshOf({ positions, normals, uvs, count, material: mt, castShadow: !!castShadow, receiveShadow: !!receiveShadow, doubleSided: !!doubleSided });
+  return { positions, normals, uvs, count, material: mt, castShadow: !!castShadow, receiveShadow: !!receiveShadow, doubleSided: !!doubleSided };
 }
 
 /**
@@ -275,7 +289,7 @@ function sphereMesh(center, radius, mat = {}, opt = {}) {
       if (j + 1 < stacks) push(b, c, d);
     }
   }
-  return meshOf({ positions, normals, uvs, count, material: mt, castShadow: !!castShadow, receiveShadow: !!receiveShadow, doubleSided: false });
+  return { positions, normals, uvs, count, material: mt, castShadow: !!castShadow, receiveShadow: !!receiveShadow, doubleSided: false };
 }
 
 // One vertex in camera space, clipped: [x, y, depth, u, v, nx, ny, nz, wx, wy, wz].
@@ -391,20 +405,26 @@ function createRenderer(w, h, opt = {}) {
   // Interpolated per pixel: 1/depth (depth itself when orthographic), then u, v, normal and world point over depth.
   const SLOTS = 9, DX = new Float64Array(SLOTS), DY = new Float64Array(SLOTS), ROW = new Float64Array(SLOTS), CUR = new Float64Array(SLOTS);
 
+  // A pixel centre on an edge goes to the triangle for which that edge runs
+  // down the screen, or leftward when level: of two triangles sharing the edge,
+  // wound alike, exactly one. -1 (one unit of the snapped grid) leaves it out.
+  const own = (ax, ay, bx, by) => ((ay === by && bx < ax) || by > ay ? 0 : -1);
+
   // One screen triangle, wound so its area is positive; every attribute is
   // carried divided by depth, so it is linear across the screen.
-  function rasterTri(verts, i0, i1, i2, sx0, sy0, sx1, sy1, sx2, sy2, area, flip, c) {
-    const minX = Math.max(0, Math.floor(Math.min(sx0, sx1, sx2))), maxX = Math.min(w - 1, Math.ceil(Math.max(sx0, sx1, sx2)) - 1);
-    const minY = Math.max(0, Math.floor(Math.min(sy0, sy1, sy2))), maxY = Math.min(h - 1, Math.ceil(Math.max(sy0, sy1, sy2)) - 1);
+  function rasterTri(verts, i0, i1, i2, fx0, fy0, fx1, fy1, fx2, fy2, flip, c) {
+    const sx0 = Math.round(fx0 * SUB), sy0 = Math.round(fy0 * SUB), sx1 = Math.round(fx1 * SUB), sy1 = Math.round(fy1 * SUB), sx2 = Math.round(fx2 * SUB), sy2 = Math.round(fy2 * SUB);
+    const area = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
+    if (!(area > 0)) return;
+    const minX = Math.max(0, Math.floor(Math.min(sx0, sx1, sx2) / SUB)), maxX = Math.min(w - 1, Math.ceil(Math.max(sx0, sx1, sx2) / SUB) - 1);
+    const minY = Math.max(0, Math.floor(Math.min(sy0, sy1, sy2) / SUB)), maxY = Math.min(h - 1, Math.ceil(Math.max(sy0, sy1, sy2) / SUB) - 1);
     if (minX > maxX || minY > maxY) return;
-    const e0x = sy1 - sy2, e0y = sx2 - sx1, e1x = sy2 - sy0, e1y = sx0 - sx2, e2x = sy0 - sy1, e2y = sx1 - sx0;
-    // Top-left rule: a pixel centre on a shared edge belongs to one triangle only.
-    const b0 = (sy1 === sy2 && sx2 < sx1) || sy2 > sy1 ? 0 : -1e-6;
-    const b1 = (sy2 === sy0 && sx0 < sx2) || sy0 > sy2 ? 0 : -1e-6;
-    const b2 = (sy0 === sy1 && sx1 < sx0) || sy1 > sy0 ? 0 : -1e-6;
+    // Edge values change by these per pixel step.
+    const e0x = (sy1 - sy2) * SUB, e0y = (sx2 - sx1) * SUB, e1x = (sy2 - sy0) * SUB, e1y = (sx0 - sx2) * SUB, e2x = (sy0 - sy1) * SUB, e2y = (sx1 - sx0) * SUB;
+    const b0 = own(sx1, sy1, sx2, sy2), b1 = own(sx2, sy2, sx0, sy0), b2 = own(sx0, sy0, sx1, sy1);
     const { ortho } = c;
     const q0 = ortho ? 1 : 1 / verts[i0 + 2], q1 = ortho ? 1 : 1 / verts[i1 + 2], q2 = ortho ? 1 : 1 / verts[i2 + 2];
-    const px = minX + 0.5, py = minY + 0.5;
+    const px = minX * SUB + SUB / 2, py = minY * SUB + SUB / 2;
     const w0 = (sx2 - sx1) * (py - sy1) - (sy2 - sy1) * (px - sx1), w1 = (sx0 - sx2) * (py - sy2) - (sy0 - sy2) * (px - sx2), w2 = (sx1 - sx0) * (py - sy0) - (sy1 - sy0) * (px - sx0);
     for (let k = 0; k < SLOTS; k++) {
       const s = k + 2, nk = k >= 3 && k <= 5 ? flip : 1;
@@ -489,7 +509,7 @@ function createRenderer(w, h, opt = {}) {
    */
   function render(meshes, cam, ropt = {}) {
     const rw = 'render';
-    if (!(Array.isArray(meshes) && meshes.every((m) => MESHES.has(m)))) throw new TypeError(`${rw}: meshes must be a list of meshes from solidToMesh or sphereMesh`);
+    if (!(Array.isArray(meshes) && meshes.every(isMesh))) throw new TypeError(`${rw}: meshes must be a list of meshes from solidToMesh or sphereMesh`);
     const cd = unpackCamera(cam);
     const { frame = [0, 0, w, h], near = 0.05, background, light = {}, shadows = true, fog = null } = ropt;
     if (!(Array.isArray(frame) && frame.length === 4 && frame.every(Number.isFinite) && frame[2] > 0 && frame[3] > 0)) throw new RangeError(`${rw}: frame must be [x, y, w, h] with a positive size, got ${JSON.stringify(frame)}`);
@@ -534,12 +554,12 @@ function createRenderer(w, h, opt = {}) {
           const sxy = (i) => { const q = cd.ortho ? 1 : 1 / verts[i + 2]; return [cx + fx * verts[i] * q, cy - fy * verts[i + 1] * q]; };
           const [sx0, sy0] = sxy(0);
           let [sx1, sy1] = sxy(i1), [sx2, sy2] = sxy(i2);
-          let area = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
+          const area = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
           if (Math.abs(area) < 1e-9) continue;
           let flip = 1;
           // Outward faces wind clockwise on a screen whose y runs down; one wound the other way faces away.
-          if (area > 0) { if (!mesh.doubleSided) continue; flip = -1; } else { [i1, i2] = [i2, i1]; [sx1, sx2] = [sx2, sx1]; [sy1, sy2] = [sy2, sy1]; area = -area; }
-          rasterTri(verts, 0, i1, i2, sx0, sy0, sx1, sy1, sx2, sy2, area, flip, c);
+          if (area > 0) { if (!mesh.doubleSided) continue; flip = -1; } else { [i1, i2] = [i2, i1]; [sx1, sx2] = [sx2, sx1]; [sy1, sy2] = [sy2, sy1]; }
+          rasterTri(verts, 0, i1, i2, sx0, sy0, sx1, sy1, sx2, sy2, flip, c);
         }
       }
     }
@@ -548,15 +568,22 @@ function createRenderer(w, h, opt = {}) {
 
   /**
    * Put the last frame on raster surface `g` at [x, y, dw, dh] (default
-   * [0, 0, w, h]) in its current units, smoothed when scaled. A vector surface
-   * refuses by name; another surface without a canvas, such as the
-   * benchmark's null surface, gets nothing.
+   * [0, 0, w, h]) in its current units, smoothed when it lands on more or
+   * fewer device pixels than the frame has. A vector surface refuses by name,
+   * unless it records drawImage, as recordMarks (tools/contact-sheet.js) does:
+   * that gets one drawImage of the frame's size. Another surface without a
+   * canvas, such as the benchmark's null surface, gets nothing.
    */
   function present(g, x = 0, y = 0, dw = w, dh = h) {
     if (![x, y, dw, dh].every(Number.isFinite)) throw new RangeError(`present: x, y, w and h must be finite numbers, got ${x}, ${y}, ${dw}, ${dh}`);
     if (!g || !g.canvas || typeof g.drawImage !== 'function') {
-      if (g && g.kind === 'vector') throw new Error('present: a vector surface has no pixels; a piece that renders filled solids declares outputs: [\'raster\']');
-      return;
+      if (!g || g.kind !== 'vector') return;
+      try {
+        g.drawImage({ width: w, height: h }, x, y, dw, dh);
+        return;
+      } catch {
+        throw new Error('present: a vector surface has no pixels; a piece that renders filled solids declares outputs: [\'raster\']');
+      }
     }
     let copy = presented.get(g.canvas);
     if (!copy) {
@@ -569,9 +596,11 @@ function createRenderer(w, h, opt = {}) {
     }
     copy.img.data.set(rgba);
     copy.cg.putImageData(copy.img, 0, 0);
+    const m = typeof g.getTransform === 'function' ? g.getTransform() : null;
+    const kx = m ? Math.hypot(m.a, m.b) : 1, ky = m ? Math.hypot(m.c, m.d) : 1;
     g.save();
     try {
-      g.imageSmoothingEnabled = dw !== w || dh !== h;
+      g.imageSmoothingEnabled = Math.abs(dw * kx - w) > 1e-6 || Math.abs(dh * ky - h) > 1e-6;
       g.imageSmoothingQuality = 'high';
       g.drawImage(copy.cv, x, y, dw, dh);
     } finally {

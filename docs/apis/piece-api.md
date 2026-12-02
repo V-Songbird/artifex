@@ -1666,7 +1666,7 @@ Run `node --test tests/image.test.js` for the pixel readers, `show`, `sharpen` a
 | Function | Returns |
 | --- | --- |
 | `createTexture(img, opt)` | A texture from an image `{ w, h, channels, data }` with 1, 3 or 4 channels of sRGB bytes, such as `toImage` and `over` of [the map helpers](maps.md) give, or a solved image. It keeps the image in linear light and each smaller level as the average of the one above. `opt.wrap` is `'repeat'` (default) or `'clamp'`; `opt.filter` is `'trilinear'` (default), `'bilinear'` or `'nearest'`; `opt.mipBias` (default 0) adds to the chosen level. Alpha is not read. |
-| `solidToMesh(solid, material, opt)` | The solid as triangles. A face marked `soft`, such as a cylinder's side, is lit smooth. `opt.uvMode` lays the texture on: `'box'` (default, each face from the axis it faces most), `'planar'` (x and y) or `'cylindrical'` (round z through `opt.uvOrigin`); `opt.uvScale` (default 1) repeats it per world unit. `opt.castShadow` and `opt.receiveShadow` default to `true`; `opt.doubleSided` (default `false`) also draws faces turned away from the eye. |
+| `solidToMesh(solid, material, opt)` | The solid as triangles. A face marked `soft`, such as a cylinder's side, is lit smooth. `opt.uvMode` lays the texture on: `'box'` (default, each face from the axis it faces most), `'planar'` (x and y) or `'cylindrical'` (u once round z through `opt.uvOrigin`, v along z; faces turned up or down take x and y); `opt.uvScale` (default 1) repeats it per world unit, and per turn for a `'cylindrical'` u. `opt.castShadow` and `opt.receiveShadow` default to `true`; `opt.doubleSided` (default `false`) also draws faces turned away from the eye. |
 | `sphereMesh(center, radius, material, opt)` | A smooth sphere of `opt.stacks` (default 16) by `opt.slices` (default 28) facets, its texture laid round it `opt.uvScale` times (`[across, down]`, default `[2, 1]`). |
 | `createRenderer(w, h, opt)` | A renderer of `w` x `h` pixels, each side from 1 to 16384, with a shadow map `opt.shadowSize` texels square (default 512, 0 for none): `{ w, h, rgba, depth, render, present }`. |
 
@@ -1683,9 +1683,9 @@ A material is `{ color, texture, specular, shininess, metallic, ambient }`: `col
 | `shadows` | `false` leaves the shadow map out. Default `true`. |
 | `fog` | `{ color, start, end }`: the colour mixes in between those depths. Default none. |
 
-`present(g, x, y, dw, dh)` puts the last frame on a raster surface at `[x, y, dw, dh]` (default `[0, 0, w, h]`) in the surface's current units, smoothed when scaled. It copies the frame on every call, so an animation shows each new frame. A vector surface refuses by name; another surface without a canvas, such as the benchmark's null surface, gets nothing.
+`present(g, x, y, dw, dh)` puts the last frame on a raster surface at `[x, y, dw, dh]` (default `[0, 0, w, h]`) in the surface's current units, smoothed when it lands on more or fewer device pixels than the frame has. It copies the frame on every call, so an animation shows each new frame. A vector surface refuses by name, unless it records `drawImage`, as the paint-order surface of `recordMarks` does: that gets one `drawImage` of the frame's size. Another surface without a canvas, such as the benchmark's null surface, gets nothing.
 
-Make meshes and textures in a build stage. Size the renderer in device pixels, not design units: an export at 2x scales the surface, and a design-size frame drawn there is blurred. Keep one renderer per pixel size in the state, such as a `Map` that `state()` creates:
+Make meshes and textures in a build stage. Meshes and textures are plain data, so a structured clone of a solved state, as a build worker returns, draws as the original does. Size the renderer in device pixels, not design units: an export at 2x scales the surface, and a design-size frame drawn there is blurred. Keep one renderer per pixel size in the state, such as a `Map` that `state()` creates:
 
 ```js
 draw(g, state, t) {
@@ -1701,12 +1701,12 @@ draw(g, state, t) {
 
 Limits to plan for:
 
-- **Cost.** A 960 x 540 frame of about 1,000 to 1,400 triangles with textures and shadows took about 100 ms in Edge with the prototype this module was built from, and about 120 ms in Node with the module (1,044 triangles, a 1,024-texel shadow map, on a shared machine). Stills and films have time for that; live play does not. For live play, render at half the pixel size, with `frame: [0, 0, W, H]`, and `present` it at full size.
+- **Cost.** A 960 x 540 frame of about 1,000 to 1,400 triangles with textures and shadows took about 100 ms in Edge with the prototype this module was built from, and about 80 ms in Node with the module (1,056 triangles, a 1,024-texel shadow map, on a shared machine). Stills and films have time for that; live play does not. For live play, render at half the pixel size. `draw` gets no sign of live play or export, so the piece chooses: declare a param, such as `detail` from 0.5 to 1, multiply `pw` and `ph` by it, keep `frame: [0, 0, W, H]` and `present(g, 0, 0, W, H)`, and set it back to 1 before saving a still or a film. `present` smooths the smaller frame up.
 - **Faces.** A face with more than three points is ear cut on its own plane, so a concave face fills only itself. A face that is not flat is cut as if it were.
 - **Grazing surfaces blur.** The mip level follows the faster of the two screen directions (isotropic filtering), so a surface seen almost edge-on fades to its mean colour. A `mipBias` under 0 keeps it sharper and lets it shimmer.
 - **Mipmaps calm detail, not patterns.** Texture detail smaller than a pixel holds still as the camera moves. Large high-contrast patterns that sweep fast across the frame can still flash: check the film's [flash count](#the-exports-flash-count).
 
-Run `node --test tests/raster3d.test.js` for the camera fit, culling, depth, near-plane cut, perspective texture, mip level, shadow, cracks, `present` and refusals.
+Run `node --test tests/raster3d.test.js` for the camera fit of boxes, placed cylinders and lofts, cloned meshes, shared edges, culling, sky and ground light, smooth sides, depth, near-plane cut, perspective texture, mip level, `'cylindrical'` texture, shadow and its soft edge, cracks, `present` and refusals.
 
 ## Soundtrack
 

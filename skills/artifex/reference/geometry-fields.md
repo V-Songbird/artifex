@@ -317,16 +317,18 @@ beside `pts`, and you add whatever end a nib, brush or cut edge needs.
   the design size times `g.getTransform().a`, so a 2x export stays sharp, and
   keep one per size in the state: `render(meshes, cam, { frame, light, fog })`
   takes the `camera` that `outlines` uses, with `frame` the camera's frame,
-  and `present(g, 0, 0, W, H)` puts the result on the surface. The frame starts transparent, so paint the ground
+  and `present(g, 0, 0, W, H)` puts the result on the surface. The frame starts transparent, so paint the backdrop
   under it or pass `background`. Know these limits:
   - **Raster only.** Declare `outputs: ['raster']`; `present` refuses an SVG
     surface.
   - **Cost.** One 960 x 540 frame took about 100 ms in Edge with the
-    prototype this module came from, and about 120 ms in Node with the module.
+    prototype this module came from, and about 80 ms in Node with the module.
     That is fine for stills and films. For live play, render at half the
-    pixel size and let `present` scale it up.
+    pixel size and let `present` smooth it up. `draw` cannot tell live play
+    from an export, so declare a param such as `detail` (0.5 to 1) that
+    scales the renderer's size, and set it to 1 before saving.
   - **Grazing surfaces blur.** The mip level follows the faster of the two
-    screen directions, so a ground seen almost edge-on loses its pattern to
+    screen directions, so a surface seen almost edge-on loses its pattern to
     its mean colour. A `mipBias` under 0 keeps it sharper and lets it shimmer.
   - **Mipmaps calm detail smaller than a pixel, not large patterns.** A fine
     texture stays still as the camera moves. A bold pattern of tiles some
