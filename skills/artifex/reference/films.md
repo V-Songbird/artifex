@@ -2297,8 +2297,8 @@ then where things stand in space. When two conflict, the lower one gives way.
   move and `--sound` show it: the red cut line on the blurred middle frame,
   no detail of either place reading there, and the ambiences crossing at that
   line.
-- **A journey across many scales zooms in log space.** Interpolate the
-  zoom's logarithm, `z0 * (z1 / z0) ** e` with `e` the eased progress, so
+- **A journey across many scales zooms in log space.** Use `expoScale(from, to, u)`
+  from `core/time.js` (`z0 * (z1 / z0) ** e` with `e` the eased progress) so
   every doubling takes the same time; a zoom moved in value from 1 to 1000 at
   an even rate spends a thousandth of its time on the first doubling and half
   on the last,
@@ -2310,6 +2310,22 @@ then where things stand in space. When two conflict, the lower one gives way.
   and a cue of scale, such as a thing of known size passing or a count of
   the steps, or the viewer loses how far they have gone. `--at` at even
   seconds through the middle shows the same size ratio from cell to cell.
+- **Custom spacing curves use `cubicBezier(x1, y1, x2, y2)` from `core/time.js`.**
+  When `ease`'s seven built-in curves do not match a beat's hang time, snap or
+  overshoot, build a parametric cubic Bézier rate (`x1, x2` in `[0, 1]`, `y1, y2`
+  outside `[0, 1]` for anticipation or overshoot) and pass it straight into
+  `tween()` or `keys()`.
+- **Speed ramps integrate analytically with `timeRemap(keys)` from `core/time.js`.**
+  Multiplying `t * speed(t)` runs scene time backward whenever a ramp slows down
+  and desynchronizes cues. Define positive speed keys `[[at, speed, mode?], ...]`
+  (`'linear'` or `'smooth'`), drive picture motion from `remap(clock.seconds)`,
+  and schedule every soundtrack cue at `remap.filmTimeOf(sceneCue)` so picture
+  and sound land on the same frame across ramps and speed cuts.
+- **Carry velocity across a match cut with `matchedCut(opts)` from `core/time.js`.**
+  When a cut picks up a moving subject or camera without stopping it, pass the
+  outgoing `{ track, cut, duration, to }` (or explicit `{ cut, duration, from, to, velocity }`)
+  to `matchedCut` so the incoming shot inherits exact position and speed at
+  `cut` and settles cleanly onto `to` over `duration`.
 - **A hard cut between scenes is a named full stop.** One sits where one idea
   is finished and the next begins, at most once or twice a film, named in the
   beat sheet. Two frames that differ strongly there, dark to light, near to

@@ -1433,4 +1433,313 @@ function speechTrack(cues, opts = {}) {
   return Object.freeze(track);
 }
 
-module.exports = { span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars, shots, shotAt, spring, follow, recoil, looped, palindrome, cadence, speechTrack };
+/**
+ * Geometric (log-space) interpolation between two positive scales:
+ * `expoScale(from, to, u)` holds a constant relative step ratio across uniform
+ * steps of `u`, so a deep zoom (such as 1x to 50x or 1000x) spends equal time
+ * on every doubling instead of leaping early and crawling late.
+ *
+ * `u` is not clamped, so overshoot rates such as `ease.back` or `cubicBezier`
+ * carry past the endpoints cleanly. Exact `from` at `u === 0` or `from === to`,
+ * and exact `to` at `u === 1`.
+ */
+function expoScale(from, to, u) {
+  if (!Number.isFinite(from) || from <= 0) {
+    throw new RangeError(`expoScale: from must be a positive, finite number, got ${from}`);
+  }
+  if (!Number.isFinite(to) || to <= 0) {
+    throw new RangeError(`expoScale: to must be a positive, finite number, got ${to}`);
+  }
+  if (!Number.isFinite(u)) {
+    throw new TypeError(`expoScale: u must be a finite number, got ${u}`);
+  }
+  if (u === 0 || from === to) return from;
+  if (u === 1) return to;
+  const ratio = to / from;
+  if (Number.isFinite(ratio) && ratio > 0) return from * Math.pow(ratio, u);
+  return Math.exp(Math.log(from) + u * (Math.log(to) - Math.log(from)));
+}
+
+/**
+ * A custom cubic Bézier rate curve from (0, 0) to (1, 1) with control points
+ * `(x1, y1)` and `(x2, y2)`: `cubicBezier(x1, y1, x2, y2)(u)` solves `Bx(s) = u`
+ * and returns `By(s)`. Plugs directly into `tween()` and `keys()`.
+ *
+ * `x1` and `x2` must lie in `[0, 1]` so `Bx(s)` is strictly increasing; `y1`
+ * and `y2` may lie outside `[0, 1]` for anticipation or overshoot. Clamps
+ * `u <= 0` to `0` and `u >= 1` to `1`, matching `ease.*`. Frozen.
+ */
+function cubicBezier(x1, y1, x2, y2) {
+  if (!Number.isFinite(x1) || x1 < 0 || x1 > 1) {
+    throw new RangeError(`cubicBezier: x1 must be a finite number in [0, 1], got ${x1}`);
+  }
+  if (!Number.isFinite(x2) || x2 < 0 || x2 > 1) {
+    throw new RangeError(`cubicBezier: x2 must be a finite number in [0, 1], got ${x2}`);
+  }
+  if (!Number.isFinite(y1)) {
+    throw new TypeError(`cubicBezier: y1 must be a finite number, got ${y1}`);
+  }
+  if (!Number.isFinite(y2)) {
+    throw new TypeError(`cubicBezier: y2 must be a finite number, got ${y2}`);
+  }
+  const linear = x1 === y1 && x2 === y2;
+  const cx = 3 * x1;
+  const bx = 3 * (x2 - x1) - cx;
+  const ax = 1 - cx - bx;
+  const cy = 3 * y1;
+  const by = 3 * (y2 - y1) - cy;
+  const ay = 1 - cy - by;
+
+  const curve = (u) => {
+    if (!Number.isFinite(u)) {
+      throw new TypeError(`cubicBezier: the moment must be a finite number, got ${u}`);
+    }
+    if (u <= 0) return 0;
+    if (u >= 1) return 1;
+    if (linear) return u;
+    let lo = 0;
+    let hi = 1;
+    let s = u;
+    for (let i = 0; i < 80; i++) {
+      const err = ((ax * s + bx) * s + cx) * s - u;
+      if (err === 0) break;
+      if (err < 0) lo = s;
+      else hi = s;
+      if (hi - lo <= 1e-14) break;
+      const d = (3 * ax * s + 2 * bx) * s + cx;
+      const next = d > 0 ? s - err / d : Number.NaN;
+      if (next > lo && next < hi) {
+        const ds = Math.abs(next - s);
+        s = next;
+        if (Math.abs(err) <= 1e-14 && ds <= 1e-13) break;
+      } else {
+        s = 0.5 * (lo + hi);
+      }
+    }
+    return ((ay * s + by) * s + cy) * s;
+  };
+  return Object.freeze(curve);
+}
+
+const REMAP_MODES = new Set(['linear', 'smooth']);
+
+/**
+ * Analytical time remapping from a speed curve: `timeRemap(keys)` integrates a
+ * piecewise speed schedule `[[at, speed], ...]` (with optional `'linear'` or
+ * `'smooth'` mode per key, default `'linear'`) anchored at `sceneTime(0) = 0`.
+ *
+ * Speeds must be strictly positive, so scene time never runs backwards and has
+ * an exact monotone inverse `remap.filmTimeOf(sceneTime)` for picture/sound cue
+ * alignment. Holds the first speed before `keys[0]` and the last after
+ * `keys[last]`. Two keys at one `at` make a step cut in speed. Frozen.
+ */
+function timeRemap(list) {
+  if (!Array.isArray(list) || list.length === 0) {
+    throw new TypeError('timeRemap: needs a non-empty list of [at, speed] or [at, speed, mode]');
+  }
+  const at = [];
+  const speed = [];
+  const mode = [];
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    if (!Array.isArray(item) || item.length < 2 || item.length > 3) {
+      throw new TypeError(`timeRemap: entry ${i} must be [at, speed] or [at, speed, mode]`);
+    }
+    const [t, v, m = 'linear'] = item;
+    if (!Number.isFinite(t)) {
+      throw new TypeError(`timeRemap: entry ${i} needs a finite time, got ${t}`);
+    }
+    if (i > 0 && t < at[i - 1]) {
+      throw new RangeError(`timeRemap: entry ${i} at ${t} comes before entry ${i - 1} at ${at[i - 1]}; list keys in time order`);
+    }
+    if (!Number.isFinite(v) || v <= 0) {
+      throw new RangeError(`timeRemap: entry ${i} speed must be a positive, finite number, got ${v}`);
+    }
+    if (!REMAP_MODES.has(m)) {
+      throw new RangeError(`timeRemap: entry ${i} mode must be 'linear' or 'smooth', got ${m}`);
+    }
+    at.push(t);
+    speed.push(v);
+    mode.push(m);
+  }
+  const last = at.length - 1;
+  // Antiderivative anchored at at[0] first, then shifted so raw(0) === 0.
+  const segIntegral = (i, u) => {
+    const dt = at[i + 1] - at[i];
+    const v0 = speed[i];
+    const dv = speed[i + 1] - v0;
+    if (mode[i] === 'smooth') {
+      const u2 = u * u;
+      return dt * (v0 * u + dv * u2 * u * (1 - 0.5 * u));
+    }
+    return dt * (v0 * u + 0.5 * dv * u * u);
+  };
+  const cum = [0];
+  for (let i = 0; i < last; i++) {
+    const dt = at[i + 1] - at[i];
+    cum.push(cum[i] + (dt > 0 ? 0.5 * (speed[i] + speed[i + 1]) * dt : 0));
+  }
+  const raw = (t) => {
+    const i = lastAtOrBefore(at, t);
+    if (i < 0) return speed[0] * (t - at[0]);
+    if (i === last) return cum[last] + speed[last] * (t - at[last]);
+    const u = (t - at[i]) / (at[i + 1] - at[i]);
+    return cum[i] + segIntegral(i, u);
+  };
+  const offset = raw(0);
+  const sceneAtKey = cum.map((c) => c - offset);
+
+  const remap = (filmTime) => {
+    if (!Number.isFinite(filmTime)) {
+      throw new TypeError(`timeRemap: filmTime must be a finite number, got ${filmTime}`);
+    }
+    const i = lastAtOrBefore(at, filmTime);
+    if (i < 0) return sceneAtKey[0] + speed[0] * (filmTime - at[0]);
+    if (i === last) return sceneAtKey[last] + speed[last] * (filmTime - at[last]);
+    const u = (filmTime - at[i]) / (at[i + 1] - at[i]);
+    return sceneAtKey[i] + segIntegral(i, u);
+  };
+
+  remap.speedAt = (filmTime) => {
+    if (!Number.isFinite(filmTime)) {
+      throw new TypeError(`timeRemap.speedAt: filmTime must be a finite number, got ${filmTime}`);
+    }
+    const i = lastAtOrBefore(at, filmTime);
+    if (i < 0) return speed[0];
+    if (i === last) return speed[last];
+    const u = (filmTime - at[i]) / (at[i + 1] - at[i]);
+    const v0 = speed[i];
+    const dv = speed[i + 1] - v0;
+    return mode[i] === 'smooth' ? v0 + dv * u * u * (3 - 2 * u) : v0 + dv * u;
+  };
+
+  remap.filmTimeOf = (sceneTime) => {
+    if (!Number.isFinite(sceneTime)) {
+      throw new TypeError(`timeRemap.filmTimeOf: sceneTime must be a finite number, got ${sceneTime}`);
+    }
+    if (sceneTime <= sceneAtKey[0]) {
+      return at[0] + (sceneTime - sceneAtKey[0]) / speed[0];
+    }
+    if (sceneTime >= sceneAtKey[last]) {
+      return at[last] + (sceneTime - sceneAtKey[last]) / speed[last];
+    }
+    const i = lastAtOrBefore(sceneAtKey, sceneTime);
+    const dt = at[i + 1] - at[i];
+    const target = (sceneTime - sceneAtKey[i]) / dt;
+    const v0 = speed[i];
+    const v1 = speed[i + 1];
+    const dv = v1 - v0;
+    let u;
+    if (mode[i] === 'linear') {
+      const disc = Math.max(0, v0 * v0 + 2 * dv * target);
+      u = (2 * target) / (v0 + Math.sqrt(disc));
+    } else {
+      let lo = 0;
+      let hi = 1;
+      u = clamp01(target / (0.5 * (v0 + v1)));
+      const tol = 1e-14 * Math.min(v0, v1);
+      for (let k = 0; k < 64; k++) {
+        const u2 = u * u;
+        const err = v0 * u + dv * u2 * u * (1 - 0.5 * u) - target;
+        if (Math.abs(err) <= tol) break;
+        if (err < 0) lo = u;
+        else hi = u;
+        if (hi - lo <= 1e-14) break;
+        const d = v0 + dv * u2 * (3 - 2 * u);
+        const next = d > 0 ? u - err / d : Number.NaN;
+        if (next > lo && next < hi) u = next;
+        else u = 0.5 * (lo + hi);
+      }
+    }
+    return at[i] + clamp01(u) * dt;
+  };
+
+  return Object.freeze(remap);
+}
+
+/**
+ * Velocity-continuous cubic Hermite carry across a cut: `matchedCut(opts)(t)`
+ * carries an outgoing position and velocity across `[cut, cut + duration]` to
+ * arrive at `to` with `endVelocity` (default `0`).
+ *
+ * Supply either explicit `{ cut, duration, from, to, velocity, endVelocity }`
+ * or an outgoing `{ track, cut, duration, to, from?, velocity?, endVelocity?, eps? }`
+ * from which `from = track(cut)` and left-hand `velocity = (track(cut) - track(cut - eps)) / eps`
+ * are sampled. Returns `track(t)` (or `from`) before `cut`, the Hermite carry
+ * inside `[cut, cut + duration]`, and `to` (or `to + endVelocity * (t - end)`)
+ * afterwards. Frozen, with `cut`, `duration`, `from`, `to`, `velocity`,
+ * `endVelocity` and `velocityAt(t)`.
+ */
+function matchedCut(opts) {
+  if (!opts || typeof opts !== 'object' || Array.isArray(opts)) {
+    throw new TypeError(`matchedCut: options must be an object, got ${Array.isArray(opts) ? '[...]' : opts}`);
+  }
+  const { track, cut, duration, to, endVelocity = 0, eps = 1e-5 } = opts;
+  let { from, velocity } = opts;
+  if (!Number.isFinite(cut)) {
+    throw new TypeError(`matchedCut: cut must be a finite number, got ${cut}`);
+  }
+  if (!Number.isFinite(duration) || duration <= 0) {
+    throw new RangeError(`matchedCut: duration must be a positive, finite time, got ${duration}`);
+  }
+  if (track !== undefined) {
+    if (typeof track !== 'function') {
+      throw new TypeError('matchedCut: track must be a function of time');
+    }
+    if (!Number.isFinite(eps) || eps <= 0) {
+      throw new RangeError(`matchedCut: eps must be a positive, finite step, got ${eps}`);
+    }
+    const atCut = track(cut);
+    if (from === undefined) from = atCut;
+    if (velocity === undefined) velocity = (atCut - track(cut - eps)) / eps;
+  }
+  if (!Number.isFinite(from)) {
+    throw new TypeError(`matchedCut: from must be a finite number, got ${from}`);
+  }
+  if (!Number.isFinite(to)) {
+    throw new TypeError(`matchedCut: to must be a finite number, got ${to}`);
+  }
+  if (!Number.isFinite(velocity)) {
+    throw new TypeError(`matchedCut: velocity must be a finite number, got ${velocity}`);
+  }
+  if (!Number.isFinite(endVelocity)) {
+    throw new TypeError(`matchedCut: endVelocity must be a finite number, got ${endVelocity}`);
+  }
+  const end = cut + duration;
+  const carryFn = (t) => {
+    if (!Number.isFinite(t)) {
+      throw new TypeError(`matchedCut: the moment must be a finite number, got ${t}`);
+    }
+    if (t < cut) return track ? track(t) : from;
+    if (t >= end) return endVelocity === 0 ? to : to + endVelocity * (t - end);
+    const u = (t - cut) / duration;
+    const u2 = u * u;
+    const u3 = u2 * u;
+    const h00 = 2 * u3 - 3 * u2 + 1;
+    const h10 = u3 - 2 * u2 + u;
+    const h01 = -2 * u3 + 3 * u2;
+    const h11 = u3 - u2;
+    return h00 * from + h10 * duration * velocity + h01 * to + h11 * duration * endVelocity;
+  };
+  carryFn.cut = cut;
+  carryFn.duration = duration;
+  carryFn.from = from;
+  carryFn.to = to;
+  carryFn.velocity = velocity;
+  carryFn.endVelocity = endVelocity;
+  carryFn.velocityAt = (t) => {
+    if (!Number.isFinite(t)) {
+      throw new TypeError(`matchedCut.velocityAt: the moment must be a finite number, got ${t}`);
+    }
+    if (t < cut) return track ? (track(t) - track(t - eps)) / eps : 0;
+    if (t >= end) return endVelocity;
+    const u = (t - cut) / duration;
+    const u2 = u * u;
+    return (6 * (u2 - u) * (from - to)) / duration
+      + (3 * u2 - 4 * u + 1) * velocity
+      + (3 * u2 - 2 * u) * endVelocity;
+  };
+  return Object.freeze(carryFn);
+}
+
+module.exports = { span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars, shots, shotAt, spring, follow, recoil, looped, palindrome, cadence, speechTrack, expoScale, cubicBezier, timeRemap, matchedCut };

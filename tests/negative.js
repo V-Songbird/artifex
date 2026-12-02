@@ -10330,6 +10330,41 @@ const MUTATIONS = [
     to: '          const invN = 1 / Math.sqrt(1 + u * u + v * v); ox = ex; oy = ey; oz = ez;\n          dx = (fx + u * rx + v * ux) * invN; dy = (fy + u * ry + v * uy) * invN; dz = (fz + u * rz + v * uz) * invN;',
     expect: 'orthographic camera works across outlines, hullOutline, marchSdf and sdfOutlines',
   },
+  {
+    why: 'expoScale interpolates linearly instead of geometrically in log space',
+    file: 'core/time.js',
+    from: '  if (Number.isFinite(ratio) && ratio > 0) return from * Math.pow(ratio, u);',
+    to: '  if (Number.isFinite(ratio) && ratio > 0) return from + (to - from) * u;',
+    expect: 'expoScale holds constant relative step ratios across deep zooms and hits exact endpoints',
+  },
+  {
+    why: 'cubicBezier skips solving Bx(s)=u and evaluates By(u) directly at s=u',
+    file: 'core/time.js',
+    from: '    for (let i = 0; i < 80; i++) {',
+    to: '    for (let i = 0; i < 0; i++) {',
+    expect: 'cubicBezier solves Bx(s)=u within 1e-11 across interior, edge and overshoot control points',
+  },
+  {
+    why: 'timeRemap uses the linear segment integral on smooth speed ramps',
+    file: 'core/time.js',
+    from: "    if (mode[i] === 'smooth') {\n      const u2 = u * u;\n      return dt * (v0 * u + dv * u2 * u * (1 - 0.5 * u));\n    }",
+    to: "    if (false && mode[i] === 'smooth') {\n      const u2 = u * u;\n      return dt * (v0 * u + dv * u2 * u * (1 - 0.5 * u));\n    }",
+    expect: 'timeRemap integrates piecewise linear and smooth speed ramps analytically without running backward',
+  },
+  {
+    why: 'timeRemap.filmTimeOf divides by average speed instead of solving the quadratic inverse',
+    file: 'core/time.js',
+    from: '      u = (2 * target) / (v0 + Math.sqrt(disc));',
+    to: '      u = target / (0.5 * (v0 + v1));',
+    expect: 'timeRemap.filmTimeOf inverts scene time within 1e-9 s across all segments for exact audio cue sync',
+  },
+  {
+    why: 'matchedCut drops the outgoing velocity carry term across the cut boundary',
+    file: 'core/time.js',
+    from: '    return h00 * from + h10 * duration * velocity + h01 * to + h11 * duration * endVelocity;',
+    to: '    return h00 * from + h01 * to + h11 * duration * endVelocity;',
+    expect: 'matchedCut preserves C1 position and velocity continuity across explicit and track-sampled cuts',
+  },
 
 ];
 

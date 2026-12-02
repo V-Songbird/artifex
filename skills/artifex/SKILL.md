@@ -222,7 +222,8 @@ require('artifex/core/image.js')   // sample, tone, toneField, fit, show (read a
   // solved, describe, digest, clusters, MAX_PIXELS
   // (the contract's own; see images in)
 require('artifex/core/time.js')    // span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars,
-  // shots, shotAt, spring, follow, recoil, looped, palindrome, cadence, speechTrack
+  // shots, shotAt, spring, follow, recoil, looped, palindrome, cadence, speechTrack,
+  // expoScale, cubicBezier, timeRemap, matchedCut
 require('artifex/core/instruments.js') // recipe, play, INSTRUMENTS (acoustic
   // voices by name, each from its physics)
 require('artifex/core/score.js')   // euclid, tones, shift, lead, barCuts, extendChord, scale, express, phraseGrid

@@ -10,7 +10,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars, shots, shotAt, spring, follow, recoil, looped, palindrome, cadence, speechTrack } = require('../core/time.js');
+const { span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars, shots, shotAt, spring, follow, recoil, looped, palindrome, cadence, speechTrack, expoScale, cubicBezier, timeRemap, matchedCut } = require('../core/time.js');
 const { rig } = require('../core/camera.js');
 const { validate, clockAt } = require('../core/piece.js');
 const { playheads, renderSound } = require('../core/render.js');
@@ -1289,4 +1289,297 @@ test('speechTrack refuses invalid cues, timings, options and query moments by na
   assert.throws(() => speechTrack([{ at: 0, length: 0.2, phonemes: ['???'] }]), /speechTrack: cue 0: unknown phoneme token/);
   const t = speechTrack([{ at: 0, length: 0.2, formants: 'a' }]);
   assert.throws(() => t(Number.NaN), /speechTrack: the moment must be a finite number/);
+});
+
+// ---------------------------------------------------------------------------
+// expoScale, cubicBezier, timeRemap and matchedCut
+// ---------------------------------------------------------------------------
+
+test('expoScale holds constant relative step ratios across deep zooms and hits exact endpoints', () => {
+  assert.strictEqual(expoScale(1, 50, 0), 1);
+  assert.strictEqual(expoScale(1, 50, 1), 50);
+  assert.strictEqual(expoScale(7, 7, 0.37), 7);
+  assert.strictEqual(expoScale(7, 7, 1.5), 7);
+  assert.strictEqual(expoScale(1, 4, 0.5), 2);
+
+  // 1x to 50x over 20 equal steps: every step has the same relative growth ratio.
+  const steps = 20;
+  const wantRatio = Math.pow(50, 1 / steps);
+  let bad = 0;
+  for (let i = 0; i < steps; i++) {
+    const a = expoScale(1, 50, i / steps);
+    const b = expoScale(1, 50, (i + 1) / steps);
+    if (Math.abs(b / a - wantRatio) > 1e-12) bad++;
+  }
+  assert.equal(bad, 0, 'all 20 zoom-in steps share one relative ratio');
+
+  // Reverse zoom holds the reciprocal ratio.
+  const revRatio = Math.pow(1 / 50, 1 / steps);
+  let revBad = 0;
+  for (let i = 0; i < steps; i++) {
+    const a = expoScale(50, 1, i / steps);
+    const b = expoScale(50, 1, (i + 1) / steps);
+    if (Math.abs(b / a - revRatio) > 1e-12) revBad++;
+  }
+  assert.equal(revBad, 0, 'reverse zoom steps share the reciprocal ratio');
+
+  // Unclamped u allows overshoot curves such as ease.back.
+  assert.ok(expoScale(1, 50, 1.1) > 50, 'u > 1 overshoots past to');
+  assert.ok(expoScale(1, 50, -0.1) < 1, 'u < 0 anticipates below from');
+  assert.ok(expoScale(1, 10, ease.back(0.8)) > 10, 'pairs with ease.back overshoot');
+
+  // Extreme positive scales avoid overflow/underflow in to / from.
+  assert.ok(Math.abs(expoScale(1e-200, 1e200, 0.5) - 1) < 1e-12);
+
+  for (const v of [0, -1, Number.NaN, Infinity, '1']) {
+    assert.throws(() => expoScale(v, 10, 0.5), RangeError);
+    assert.throws(() => expoScale(1, v, 0.5), RangeError);
+  }
+  for (const u of [Number.NaN, Infinity, -Infinity, '0.5']) {
+    assert.throws(() => expoScale(1, 10, u), TypeError);
+  }
+});
+
+test('cubicBezier solves Bx(s)=u within 1e-11 across interior, edge and overshoot control points', () => {
+  const bern = (p1, p2, s) => {
+    const m = 1 - s;
+    return 3 * m * m * s * p1 + 3 * m * s * s * p2 + s * s * s;
+  };
+  const cases = [
+    [0.25, 0.1, 0.25, 1],       // CSS ease
+    [0.42, 0, 0.58, 1],         // CSS ease-in-out
+    [0.25, 0.25, 0.75, 0.75],   // linear fast path
+    [0.34, 1.56, 0.64, 1],      // overshoot y > 1
+    [0.68, -0.55, 0.27, 1.55],  // anticipation y < 0 and overshoot y > 1
+    [0, 0, 0, 1],               // degenerate x1 = x2 = 0
+    [0, 1, 0, 1],               // steep vertical start at x1 = x2 = 0
+    [1, 0, 1, 1],               // degenerate x1 = x2 = 1
+    [1, 0, 0, 1],               // inflection with zero slope at s = 0.5
+    [0, 0, 1, 1],               // zero slope at both ends
+  ];
+  let worstErr = 0;
+  let worstCase = '';
+  for (const [x1, y1, x2, y2] of cases) {
+    const f = cubicBezier(x1, y1, x2, y2);
+    assert.ok(Object.isFrozen(f));
+    assert.strictEqual(f(-0.5), 0);
+    assert.strictEqual(f(0), 0);
+    assert.strictEqual(f(1), 1);
+    assert.strictEqual(f(1.5), 1);
+    for (let k = 1; k < 40; k++) {
+      const s = k / 40;
+      const u = bern(x1, x2, s);
+      const wantY = bern(y1, y2, s);
+      const gotY = f(u);
+      const err = Math.abs(gotY - wantY);
+      if (err > worstErr) {
+        worstErr = err;
+        worstCase = `[${x1},${y1},${x2},${y2}] s=${s}`;
+      }
+    }
+  }
+  assert.ok(worstErr < 1e-11, `cubicBezier max error ${worstErr} at ${worstCase}`);
+
+  // Overshoot and anticipation shapes actually leave [0, 1] inside (0, 1).
+  const over = cubicBezier(0.34, 1.56, 0.64, 1);
+  assert.ok(over(0.5) > 1, `overshoot curve should exceed 1 at u=0.5, got ${over(0.5)}`);
+  const antic = cubicBezier(0.68, -0.55, 0.27, 1.55);
+  assert.ok(antic(0.2) < 0 && antic(0.8) > 1, 'anticipation dips below 0 and overshoots above 1');
+
+  // Plugs directly into tween() and keys().
+  const tw = tween(2, 4, over);
+  assert.strictEqual(tw(2), 0);
+  assert.strictEqual(tw(4), 1);
+  assert.strictEqual(tw(3), over(0.5));
+  const kt = keys([[0, 10, over], [2, 20]]);
+  assert.strictEqual(kt(1), 10 + 10 * over(0.5));
+
+  // Refusals.
+  for (const bad of [-0.01, 1.01, Number.NaN, Infinity]) {
+    assert.throws(() => cubicBezier(bad, 0, 0.5, 1), RangeError);
+    assert.throws(() => cubicBezier(0.5, 0, bad, 1), RangeError);
+  }
+  for (const bad of [Number.NaN, Infinity, -Infinity]) {
+    assert.throws(() => cubicBezier(0.5, bad, 0.5, 1), TypeError);
+    assert.throws(() => cubicBezier(0.5, 0, 0.5, bad), TypeError);
+    assert.throws(() => over(bad), TypeError);
+  }
+});
+
+test('timeRemap integrates piecewise linear and smooth speed ramps analytically without running backward', () => {
+  // Decelerating 1 -> 0.25 over [2, 3]s: naive t*speed(t) runs backward and lands at 0.75,
+  // while the analytical integral stays strictly increasing and lands at 2.625.
+  for (const m of ['linear', 'smooth']) {
+    const remap = timeRemap([[2, 1, m], [3, 0.25]]);
+    assert.ok(Object.isFrozen(remap));
+    assert.strictEqual(remap(0), 0);
+    assert.strictEqual(remap(2), 2);
+    assert.ok(Math.abs(remap(3) - 2.625) < 1e-12, `${m}: sceneTime(3) = ${remap(3)}`);
+    assert.ok(Math.abs(remap(5) - (2.625 + 2 * 0.25)) < 1e-12, `${m}: holds final speed after last key`);
+    assert.ok(Math.abs(remap(-1) - (-1)) < 1e-12, `${m}: holds initial speed before first key`);
+    assert.strictEqual(remap.speedAt(0), 1);
+    assert.strictEqual(remap.speedAt(4), 0.25);
+    // Strict monotonicity across 24 fps frames on [0, 4]s.
+    let backSteps = 0;
+    for (let f = 1; f <= 96; f++) {
+      if (remap(f / 24) <= remap((f - 1) / 24)) backSteps++;
+    }
+    assert.equal(backSteps, 0, `${m}: scene time never runs backward`);
+    // Derivative matches speedAt inside the ramp.
+    const h = 1e-6;
+    let derivBad = 0;
+    for (const t of [-0.5, 1.0, 2.2, 2.5, 2.8, 3.5]) {
+      const slope = (remap(t + h) - remap(t - h)) / (2 * h);
+      if (Math.abs(slope - remap.speedAt(t)) > 1e-6) derivBad++;
+    }
+    assert.equal(derivBad, 0, `${m}: d(sceneTime)/dt matches speedAt`);
+  }
+
+  // Smooth vs linear differ in interior of a ramp even though full-segment areas match.
+  const lin = timeRemap([[0, 1, 'linear'], [2, 3]]);
+  const smo = timeRemap([[0, 1, 'smooth'], [2, 3]]);
+  assert.ok(Math.abs(lin(2) - smo(2)) < 1e-12);
+  assert.ok(Math.abs(lin(0.5) - smo(0.5)) > 0.05, 'smooth ramp stays slower early than linear');
+
+  // Step cut in speed: continuous sceneTime, discontinuous speed.
+  const step = timeRemap([[0, 1], [2, 1], [2, 0.25], [4, 0.25]]);
+  assert.strictEqual(step(2), 2);
+  assert.strictEqual(step.speedAt(1.999), 1);
+  assert.strictEqual(step.speedAt(2), 0.25);
+  assert.strictEqual(step(4), 2.5);
+
+  // Single key holds constant speed everywhere, anchored at 0.
+  const steady = timeRemap([[5, 2]]);
+  assert.strictEqual(steady(0), 0);
+  assert.strictEqual(steady(3), 6);
+  assert.strictEqual(steady(-2), -4);
+
+  // Keeps its own copy of the input list.
+  const src = [[0, 1], [2, 2]];
+  const copy = timeRemap(src);
+  src[1][1] = 99;
+  src.push([4, 1]);
+  assert.strictEqual(copy(2), 3);
+});
+
+test('timeRemap.filmTimeOf inverts scene time within 1e-9 s across all segments for exact audio cue sync', () => {
+  const remap = timeRemap([
+    [-1, 0.5, 'smooth'],
+    [1, 2.0, 'linear'],
+    [3, 0.25, 'smooth'],
+    [5, 0.25],
+    [5, 1.5, 'smooth'],
+    [7, 1e-4, 'linear'],
+    [8, 1.0],
+  ]);
+
+  let forwardBad = 0;
+  let inverseBad = 0;
+  let worstForward = 0;
+  let worstInverse = 0;
+  for (let k = 0; k <= 200; k++) {
+    const t = -2.5 + (12.5 * k) / 200;
+    const s = remap(t);
+    const tBack = remap.filmTimeOf(s);
+    const e1 = Math.abs(tBack - t);
+    if (e1 > worstForward) worstForward = e1;
+    if (e1 >= 1e-9) forwardBad++;
+
+    const sBack = remap(tBack);
+    const e2 = Math.abs(sBack - s);
+    if (e2 > worstInverse) worstInverse = e2;
+    if (e2 >= 1e-9) inverseBad++;
+  }
+  assert.equal(forwardBad, 0, `filmTimeOf(remap(t)) max error ${worstForward}`);
+  assert.equal(inverseBad, 0, `remap(filmTimeOf(s)) max error ${worstInverse}`);
+
+  // Audio cue sync: sound scheduled at filmTimeOf(sceneCue) hits the exact remapped picture frame.
+  const ramp = timeRemap([[2, 1, 'smooth'], [3, 0.25]]);
+  const sceneCue = 2.4;
+  const filmCue = ramp.filmTimeOf(sceneCue);
+  assert.ok(Math.abs(ramp(filmCue) - sceneCue) < 1e-12, 'sound cue aligns with remapped scene time');
+  assert.ok(filmCue > 2 && filmCue < 3, 'cue falls inside the decelerating window');
+
+  // Refusals.
+  assert.throws(() => timeRemap([]), TypeError);
+  assert.throws(() => timeRemap('bad'), TypeError);
+  assert.throws(() => timeRemap([[0]]), TypeError);
+  assert.throws(() => timeRemap([[0, 1, 'linear', 4]]), TypeError);
+  assert.throws(() => timeRemap([[Number.NaN, 1]]), TypeError);
+  assert.throws(() => timeRemap([[2, 1], [1, 1]]), RangeError);
+  assert.throws(() => timeRemap([[0, 0]]), RangeError);
+  assert.throws(() => timeRemap([[0, -0.5]]), RangeError);
+  assert.throws(() => timeRemap([[0, Infinity]]), RangeError);
+  assert.throws(() => timeRemap([[0, 1, 'cubic']]), RangeError);
+  assert.throws(() => ramp(Number.NaN), TypeError);
+  assert.throws(() => ramp.speedAt(Infinity), TypeError);
+  assert.throws(() => ramp.filmTimeOf(Number.NaN), TypeError);
+});
+
+test('matchedCut preserves C1 position and velocity continuity across explicit and track-sampled cuts', () => {
+  // Explicit velocity carry arriving at rest.
+  const carry = matchedCut({ cut: 2, duration: 0.5, from: 100, to: 260, velocity: 120 });
+  assert.ok(Object.isFrozen(carry));
+  assert.deepEqual(
+    [carry.cut, carry.duration, carry.from, carry.to, carry.velocity, carry.endVelocity],
+    [2, 0.5, 100, 260, 120, 0],
+  );
+  assert.strictEqual(carry(1), 100, 'holds from before cut when no track is given');
+  assert.strictEqual(carry(2), 100, 'exact from at cut');
+  assert.strictEqual(carry(2.5), 260, 'exact to at cut + duration');
+  assert.strictEqual(carry(4), 260, 'holds to after cut + duration when endVelocity is 0');
+  assert.strictEqual(carry.velocityAt(2), 120);
+  assert.strictEqual(carry.velocityAt(2.5), 0);
+  assert.strictEqual(carry.velocityAt(4), 0);
+
+  const h = 1e-5;
+  const rightSlope = (-3 * carry(2) + 4 * carry(2 + h) - carry(2 + 2 * h)) / (2 * h);
+  assert.ok(Math.abs(rightSlope - 120) < 1e-4, `right-hand velocity at cut: ${rightSlope}`);
+  const endLeftSlope = (3 * carry(2.5) - 4 * carry(2.5 - h) + carry(2.5 - 2 * h)) / (2 * h);
+  assert.ok(Math.abs(endLeftSlope) < 1e-4, `left-hand velocity at arrival: ${endLeftSlope}`);
+
+  let derivBad = 0;
+  for (const t of [2.05, 2.15, 2.25, 2.35, 2.45]) {
+    const fd = (carry(t + h) - carry(t - h)) / (2 * h);
+    if (Math.abs(fd - carry.velocityAt(t)) > 1e-4) derivBad++;
+  }
+  assert.equal(derivBad, 0, 'velocityAt matches numerical derivative across carry window');
+
+  // Non-zero endVelocity continues linearly after arrival without velocity jump.
+  const glide = matchedCut({ cut: 1, duration: 1, from: 0, to: 100, velocity: 50, endVelocity: -40 });
+  assert.strictEqual(glide(2), 100);
+  assert.strictEqual(glide(3), 60);
+  assert.strictEqual(glide.velocityAt(2), -40);
+  assert.strictEqual(glide.velocityAt(3), -40);
+  const glideLeft = (3 * glide(2) - 4 * glide(2 - h) + glide(2 - 2 * h)) / (2 * h);
+  const glideRight = (-3 * glide(2) + 4 * glide(2 + h) - glide(2 + 2 * h)) / (2 * h);
+  assert.ok(Math.abs(glideLeft - (-40)) < 1e-4 && Math.abs(glideRight - (-40)) < 1e-4, 'C1 at non-zero endVelocity');
+
+  // Track-sampled outgoing motion: exact position and C1 velocity across cut boundary.
+  const outgoing = (t) => 10 + 80 * t + 20 * Math.sin(2 * t);
+  const trueVel = 80 + 40 * Math.cos(3);
+  const sampled = matchedCut({ track: outgoing, cut: 1.5, duration: 0.6, to: 500 });
+  assert.strictEqual(sampled(0.5), outgoing(0.5), 'reads track before cut');
+  assert.strictEqual(sampled(1.5), outgoing(1.5), 'exact position at cut');
+  assert.ok(Math.abs(sampled.velocity - trueVel) < 1e-3, `sampled velocity ${sampled.velocity} vs ${trueVel}`);
+  const leftV = (3 * sampled(1.5) - 4 * sampled(1.5 - h) + sampled(1.5 - 2 * h)) / (2 * h);
+  const rightV = (-3 * sampled(1.5) + 4 * sampled(1.5 + h) - sampled(1.5 + 2 * h)) / (2 * h);
+  assert.ok(Math.abs(rightV - leftV) < 1e-3, `C1 continuity across cut: left=${leftV}, right=${rightV}`);
+  assert.strictEqual(sampled(2.1), 500);
+  assert.strictEqual(sampled(3.0), 500);
+
+  // Refusals.
+  assert.throws(() => matchedCut(null), TypeError);
+  assert.throws(() => matchedCut([]), TypeError);
+  assert.throws(() => matchedCut({ cut: Number.NaN, duration: 1, from: 0, to: 1, velocity: 0 }), TypeError);
+  assert.throws(() => matchedCut({ cut: 1, duration: 0, from: 0, to: 1, velocity: 0 }), RangeError);
+  assert.throws(() => matchedCut({ cut: 1, duration: -1, from: 0, to: 1, velocity: 0 }), RangeError);
+  assert.throws(() => matchedCut({ track: 'x', cut: 1, duration: 1, to: 1 }), TypeError);
+  assert.throws(() => matchedCut({ track: outgoing, cut: 1, duration: 1, to: 1, eps: 0 }), RangeError);
+  assert.throws(() => matchedCut({ cut: 1, duration: 1, to: 1, velocity: 0 }), TypeError);
+  assert.throws(() => matchedCut({ cut: 1, duration: 1, from: 0, velocity: 0 }), TypeError);
+  assert.throws(() => matchedCut({ cut: 1, duration: 1, from: 0, to: 1 }), TypeError);
+  assert.throws(() => matchedCut({ cut: 1, duration: 1, from: 0, to: 1, velocity: 0, endVelocity: Infinity }), TypeError);
+  assert.throws(() => carry(Number.NaN), TypeError);
+  assert.throws(() => carry.velocityAt(Infinity), TypeError);
 });
