@@ -501,7 +501,7 @@ function notan(samples, opt = {}) {
 
 const BATCH_CAPS = new Set(['butt', 'round', 'square']);
 const BATCH_JOINS = new Set(['miter', 'round', 'bevel']);
-const BATCH_OPTS = ['chunkSize', 'widthStep', 'ease', 'style', 'lineCap', 'lineJoin', 'pad'];
+const BATCH_OPTS = ['chunkSize', 'widthStep', 'ease', 'style', 'lineCap', 'lineJoin', 'miterLimit', 'pad'];
 
 function isPreparedPath(value) {
   return Boolean(
@@ -583,6 +583,8 @@ function batchReveal(strokes, opt = {}) {
   const defaultStyle = opt.style === undefined ? '#000000' : opt.style;
   const defaultCap = opt.lineCap === undefined ? 'round' : opt.lineCap;
   const defaultJoin = opt.lineJoin === undefined ? 'round' : opt.lineJoin;
+  const hasMiterLimit = opt.miterLimit !== undefined;
+  const miterLimit = hasMiterLimit ? opt.miterLimit : 10;
   const pad = opt.pad === undefined ? 0 : opt.pad;
 
   if (!Number.isInteger(chunkSize) || chunkSize < 1) {
@@ -602,6 +604,9 @@ function batchReveal(strokes, opt = {}) {
   }
   if (!BATCH_JOINS.has(defaultJoin)) {
     throw new Error(`kit batchReveal: lineJoin takes miter, round or bevel, got ${JSON.stringify(defaultJoin)}`);
+  }
+  if (!Number.isFinite(miterLimit) || miterLimit <= 0) {
+    throw new Error(`kit batchReveal: miterLimit takes a number above 0, got ${String(miterLimit)}`);
   }
   if (!Number.isFinite(pad) || pad < 0) {
     throw new Error(`kit batchReveal: pad takes a number of 0 or more, got ${String(pad)}`);
@@ -664,7 +669,13 @@ function batchReveal(strokes, opt = {}) {
     }
 
     const qWidth = quantizeWidth(width, widthStep);
-    const r = Math.max(width, qWidth) / 2 + pad;
+    const wMax = Math.max(width, qWidth);
+    let extent = wMax / 2;
+    if (cap === 'square') extent = Math.max(extent, wMax * Math.SQRT1_2);
+    if (join === 'miter' && (prep.count >= 3 || prep.closed)) {
+      extent = Math.max(extent, (miterLimit * wMax) / 2);
+    }
+    const r = extent + pad;
     const b = prep.bounds;
     const bounds = [b[0] - r, b[1] - r, b[2] + r, b[3] + r];
     if (bounds[0] < allMinX) allMinX = bounds[0];
@@ -687,22 +698,24 @@ function batchReveal(strokes, opt = {}) {
 
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
-      if (item.start < minStart) minStart = item.start;
-      if (item.end > maxEnd) maxEnd = item.end;
       const b = item.bounds;
-      if (b[0] < cMinX) cMinX = b[0];
-      if (b[1] < cMinY) cMinY = b[1];
-      if (b[2] > cMaxX) cMaxX = b[2];
-      if (b[3] > cMaxY) cMaxY = b[3];
       const drawable = item.prep.count >= 2;
-      if (drawable) drawableCount++;
+      if (drawable) {
+        drawableCount++;
+        if (item.start < minStart) minStart = item.start;
+        if (item.end > maxEnd) maxEnd = item.end;
+        if (b[0] < cMinX) cMinX = b[0];
+        if (b[1] < cMinY) cMinY = b[1];
+        if (b[2] > cMaxX) cMaxX = b[2];
+        if (b[3] > cMaxY) cMaxY = b[3];
+      }
 
       const key = `${item.style}\0${item.alpha}\0${item.cap}\0${item.join}\0${item.width}`;
       let bucket = bucketMap.get(key);
       if (!bucket) {
         bucket = {
           style: item.style, alpha: item.alpha, cap: item.cap, join: item.join, width: item.width,
-          strokes: [], drawableCount: 0,
+          strokes: [], drawableCount: 0, minStart: Infinity, maxEnd: -Infinity,
           bounds: [Infinity, Infinity, -Infinity, -Infinity],
           path2d: null,
         };
@@ -711,6 +724,8 @@ function batchReveal(strokes, opt = {}) {
       bucket.strokes.push(item);
       if (drawable) {
         bucket.drawableCount++;
+        if (item.start < bucket.minStart) bucket.minStart = item.start;
+        if (item.end > bucket.maxEnd) bucket.maxEnd = item.end;
         if (b[0] < bucket.bounds[0]) bucket.bounds[0] = b[0];
         if (b[1] < bucket.bounds[1]) bucket.bounds[1] = b[1];
         if (b[2] > bucket.bounds[2]) bucket.bounds[2] = b[2];
@@ -782,22 +797,39 @@ function batchReveal(strokes, opt = {}) {
 
     g.save();
     try {
+      if (hasMiterLimit) g.miterLimit = miterLimit;
       for (let c = 0; c < chunks.length; c++) {
         const chunk = chunks[c];
-        if (time < chunk.minStart) continue;
+        if (chunk.drawableCount === 0 || time < chunk.minStart) continue;
+        const chunkFinished = time >= chunk.maxEnd;
         if (viewport && !boxesMeet(chunk.bounds, viewport)) {
-          culledStrokes += chunk.drawableCount;
+          if (chunkFinished) {
+            culledStrokes += chunk.drawableCount;
+          } else {
+            for (let i = 0; i < chunk.strokes.length; i++) {
+              const item = chunk.strokes[i];
+              if (time >= item.start && item.prep.count >= 2) culledStrokes++;
+            }
+          }
           continue;
         }
-        if (time >= chunk.maxEnd) {
-          const buckets = chunk.buckets;
-          for (let b = 0; b < buckets.length; b++) {
-            const bucket = buckets[b];
-            if (bucket.drawableCount === 0) continue;
-            if (viewport && !boxesMeet(bucket.bounds, viewport)) {
+        const buckets = chunk.buckets;
+        for (let b = 0; b < buckets.length; b++) {
+          const bucket = buckets[b];
+          if (bucket.drawableCount === 0 || time < bucket.minStart) continue;
+          const bucketFinished = chunkFinished || time >= bucket.maxEnd;
+          if (viewport && !boxesMeet(bucket.bounds, viewport)) {
+            if (bucketFinished) {
               culledStrokes += bucket.drawableCount;
-              continue;
+            } else {
+              for (let k = 0; k < bucket.strokes.length; k++) {
+                const item = bucket.strokes[k];
+                if (time >= item.start && item.prep.count >= 2) culledStrokes++;
+              }
             }
+            continue;
+          }
+          if (bucketFinished) {
             applyState(bucket.style, bucket.width, bucket.cap, bucket.join, bucket.alpha);
             if (usePath2D) {
               if (!bucket.path2d) {
@@ -813,42 +845,50 @@ function batchReveal(strokes, opt = {}) {
             }
             strokeCalls++;
             drawnStrokes += bucket.drawableCount;
-          }
-          continue;
-        }
-
-        const list = chunk.strokes;
-        for (let i = 0; i < list.length; i++) {
-          const item = list[i];
-          if (time < item.start) continue;
-          if (item.prep.count < 2) continue;
-          if (viewport && !boxesMeet(item.bounds, viewport)) {
-            culledStrokes++;
             continue;
           }
-          if (time >= item.end) {
-            applyState(item.style, item.width, item.cap, item.join, item.alpha);
-            g.beginPath();
-            traceFull(g, item);
-            g.stroke();
-            strokeCalls++;
-            drawnStrokes++;
-          } else {
-            activeStrokes++;
-            const u = clamp01((time - item.start) / (item.end - item.start));
-            const eased = ease(u);
-            if (!Number.isFinite(eased)) {
-              throw new Error(`kit batchReveal: ease returned a non-finite value ${String(eased)}`);
+
+          // Active bucket: emit all started visible strokes (finished and
+          // in-progress) as one subpath union in the same bucket order as a
+          // finished chunk, avoiding paint-order or alpha-overlap pops on completion.
+          let bucketDrawn = 0;
+          const list = bucket.strokes;
+          for (let k = 0; k < list.length; k++) {
+            const item = list[k];
+            if (time < item.start || item.prep.count < 2) continue;
+            if (viewport && !boxesMeet(item.bounds, viewport)) {
+              culledStrokes++;
+              continue;
             }
-            const { points } = item.prep.grow(clamp01(eased) * item.prep.total);
-            if (points.length < 2) continue;
-            applyState(item.style, item.width, item.cap, item.join, item.alpha);
-            g.beginPath();
-            g.moveTo(points[0][0], points[0][1]);
-            for (let k = 1; k < points.length; k++) g.lineTo(points[k][0], points[k][1]);
+            if (time >= item.end) {
+              if (bucketDrawn === 0) {
+                applyState(bucket.style, bucket.width, bucket.cap, bucket.join, bucket.alpha);
+                g.beginPath();
+              }
+              traceFull(g, item);
+              bucketDrawn++;
+            } else {
+              activeStrokes++;
+              const u = clamp01((time - item.start) / (item.end - item.start));
+              const eased = ease(u);
+              if (!Number.isFinite(eased)) {
+                throw new Error(`kit batchReveal: ease returned a non-finite value ${String(eased)}`);
+              }
+              const { points } = item.prep.grow(clamp01(eased) * item.prep.total);
+              if (points.length < 2) continue;
+              if (bucketDrawn === 0) {
+                applyState(bucket.style, bucket.width, bucket.cap, bucket.join, bucket.alpha);
+                g.beginPath();
+              }
+              g.moveTo(points[0][0], points[0][1]);
+              for (let j = 1; j < points.length; j++) g.lineTo(points[j][0], points[j][1]);
+              bucketDrawn++;
+            }
+          }
+          if (bucketDrawn > 0) {
             g.stroke();
             strokeCalls++;
-            drawnStrokes++;
+            drawnStrokes += bucketDrawn;
           }
         }
       }

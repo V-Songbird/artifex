@@ -1203,6 +1203,69 @@ test('kit batchReveal: AABB viewport culling, widthStep quantization, ease, alph
   // Pad extends bounds: stroke at y=0 with width=2 (r=1) + pad=4 reaches y=-5..5, meeting viewport [-10, -10, 50, -4].
   const rPad = culled.draw(new VectorSurface({ w: 600, h: 600 }), 3, { viewport: [-10, -10, 50, -4] });
   assert.strictEqual(rPad.drawnStrokes, 1, 'pad expands stroke AABB');
+  // Unstarted chunks are not counted in culledStrokes at t = 0.5.
+  const rEarlyCull = culled.draw(new VectorSurface({ w: 600, h: 600 }), 0.5, { viewport: [0, 0, 50, 50] });
+  assert.strictEqual(rEarlyCull.drawnStrokes, 1);
+  assert.strictEqual(rEarlyCull.culledStrokes, 1, 'only started off-viewport stroke is counted as culled');
+
+  // Miter join spikes and diagonal square caps are not falsely culled by viewport AABB.
+  const miterBatch = batchReveal([
+    { points: [[0, 0], [100, 0], [2.47, 22.08]], start: 0, end: 1, width: 10, join: 'miter' },
+  ]);
+  const rMiterTip = miterBatch.draw(new VectorSurface({ w: 200, h: 100 }), 2, { viewport: [139.7, -10, 149.7, 0] });
+  assert.deepStrictEqual([rMiterTip.drawnStrokes, rMiterTip.culledStrokes], [1, 0], 'miter tip at x=144.7 is not culled');
+  const rMiterFar = miterBatch.draw(new VectorSurface({ w: 200, h: 100 }), 2, { viewport: [155, -10, 170, 10] });
+  assert.deepStrictEqual([rMiterFar.drawnStrokes, rMiterFar.culledStrokes], [0, 1], 'viewport beyond miterLimit*width/2 culls cleanly');
+  const tightMiter = batchReveal([
+    { points: [[0, 0], [100, 0], [2.47, 22.08]], start: 0, end: 1, width: 10, join: 'miter' },
+  ], { miterLimit: 2 });
+  const svgMiter = new VectorSurface({ w: 200, h: 100 });
+  const rTightMiter = tightMiter.draw(svgMiter, 2, { viewport: [105, -5, 115, 5] });
+  assert.strictEqual(rTightMiter.drawnStrokes, 1);
+  assert.ok(svgMiter.toSVG().includes('stroke-miterlimit="2"'), 'explicit miterLimit applies to surface during draw');
+  assert.strictEqual(svgMiter.miterLimit, 10, 'surface miterLimit is restored after draw');
+
+  const squareCapBatch = batchReveal([
+    { points: [[0, 0], [10, 10]], start: 0, end: 1, width: 10, cap: 'square' },
+  ]);
+  const rSquareCap = squareCapBatch.draw(new VectorSurface({ w: 100, h: 100 }), 2, { viewport: [16, 0, 30, 30] });
+  assert.deepStrictEqual([rSquareCap.drawnStrokes, rSquareCap.culledStrokes], [1, 0], 'diagonal square cap reaching x=17.07 is not culled');
+  const rSquareFar = squareCapBatch.draw(new VectorSurface({ w: 100, h: 100 }), 2, { viewport: [18, 0, 30, 30] });
+  assert.deepStrictEqual([rSquareFar.drawnStrokes, rSquareFar.culledStrokes], [0, 1], 'viewport beyond square cap diagonal culls cleanly');
+
+  // Chunk-completion stability: crossing multi-colour and alpha<1 strokes ending at t=1
+  // keep identical bucket paint order and single-stroke alpha union at t=4.9 (active chunk) and t=5.0 (finished chunk).
+  const popBatch = batchReveal([
+    { points: [[0, 10], [80, 10]], start: 0, end: 1, style: '#cc0000', width: 4, alpha: 0.5 },
+    { points: [[40, 0], [40, 60]], start: 0, end: 1, style: '#0044cc', width: 4, alpha: 0.5 },
+    { points: [[0, 30], [80, 30]], start: 0, end: 1, style: '#cc0000', width: 4, alpha: 0.5 },
+    { points: [[10, 50], [90, 50]], start: 0, end: 5, style: '#008844', width: 4, alpha: 0.5 },
+  ], { chunkSize: 16 });
+  const svgActive = new VectorSurface({ w: 100, h: 80 });
+  const rPopActive = popBatch.draw(svgActive, 4.9);
+  const svgFinished = new VectorSurface({ w: 100, h: 80 });
+  const rPopFinished = popBatch.draw(svgFinished, 5.0);
+  const pathsOf = (svg) => [...svg.toSVG().matchAll(/<path [^>]+\/>/g)].map((m) => m[0]);
+  const activePaths = pathsOf(svgActive);
+  const finishedPaths = pathsOf(svgFinished);
+  assert.strictEqual(rPopActive.strokeCalls, 3, 'active chunk batches into one stroke call per bucket');
+  assert.strictEqual(rPopFinished.strokeCalls, 3, 'finished chunk uses the same 3 bucket stroke calls');
+  assert.deepStrictEqual(activePaths.slice(0, 2), finishedPaths.slice(0, 2), 'red and blue buckets render identically at t=4.9 and t=5.0 with no paint-order or alpha pop');
+  assert.ok(activePaths[0].includes('stroke="#cc0000"') && activePaths[1].includes('stroke="#0044cc"') && activePaths[2].includes('stroke="#008844"'), 'bucket order stays red, blue, green');
+
+  // Same-bucket translucent crossing strokes also stay a single stroke union while active and when finished.
+  const sameBucketAlpha = batchReveal([
+    { points: [[0, 20], [80, 20]], start: 0, end: 1, style: '#222222', width: 6, alpha: 0.4 },
+    { points: [[40, 0], [40, 40]], start: 0, end: 5, style: '#222222', width: 6, alpha: 0.4 },
+  ], { chunkSize: 16 });
+  const svgAlphaActive = new VectorSurface({ w: 100, h: 60 });
+  const rAlphaActive = sameBucketAlpha.draw(svgAlphaActive, 4.9);
+  const svgAlphaDone = new VectorSurface({ w: 100, h: 60 });
+  const rAlphaDone = sameBucketAlpha.draw(svgAlphaDone, 5.0);
+  assert.strictEqual(rAlphaActive.strokeCalls, 1, 'same-bucket active + finished translucent strokes emit one union stroke');
+  assert.strictEqual(rAlphaDone.strokeCalls, 1, 'finished bucket emits one union stroke');
+  assert.strictEqual(pathsOf(svgAlphaActive).length, 1);
+  assert.strictEqual(pathsOf(svgAlphaDone).length, 1);
 
   // widthStep quantization (hairlines preserved, widthStep: 0 disables quantization).
   const recQ = recorder();
@@ -1260,13 +1323,14 @@ test('kit batchReveal: AABB viewport culling, widthStep quantization, ease, alph
   const okStroke = [{ points: [[0, 0], [10, 0]], start: 0, end: 1 }];
   assert.throws(() => batchReveal('bad'), /^TypeError: kit batchReveal: strokes takes an array/);
   assert.throws(() => batchReveal(okStroke, null), /^TypeError: kit batchReveal: options takes an object/);
-  assert.throws(() => batchReveal(okStroke, { bogus: 1 }), /^Error: kit batchReveal: no option bogus; it takes chunkSize, widthStep, ease, style, lineCap, lineJoin, pad$/);
+  assert.throws(() => batchReveal(okStroke, { bogus: 1 }), /^Error: kit batchReveal: no option bogus; it takes chunkSize, widthStep, ease, style, lineCap, lineJoin, miterLimit, pad$/);
   assert.throws(() => batchReveal(okStroke, { chunkSize: 0 }), /^Error: kit batchReveal: chunkSize takes a whole number of 1 or more/);
   assert.throws(() => batchReveal(okStroke, { widthStep: -1 }), /^Error: kit batchReveal: widthStep takes a number of 0 or more/);
   assert.throws(() => batchReveal(okStroke, { ease: 3 }), /^TypeError: kit batchReveal: ease takes a function/);
   assert.throws(() => batchReveal(okStroke, { style: '' }), /^Error: kit batchReveal: style takes a non-empty colour string/);
   assert.throws(() => batchReveal(okStroke, { lineCap: 'flat' }), /^Error: kit batchReveal: lineCap takes butt, round or square/);
   assert.throws(() => batchReveal(okStroke, { lineJoin: 'sharp' }), /^Error: kit batchReveal: lineJoin takes miter, round or bevel/);
+  assert.throws(() => batchReveal(okStroke, { miterLimit: 0 }), /^Error: kit batchReveal: miterLimit takes a number above 0/);
   assert.throws(() => batchReveal(okStroke, { pad: -2 }), /^Error: kit batchReveal: pad takes a number of 0 or more/);
   assert.throws(() => batchReveal([{ points: [[0, 0], [10, 0]], start: 2, end: 1 }]), /^Error: kit batchReveal: end of stroke 0 takes a finite number >= start/);
   assert.throws(() => batchReveal([{ points: [[0, 0], [10, 0]], start: 0, end: 1, width: 0 }]), /^Error: kit batchReveal: width of stroke 0 takes a number above 0/);

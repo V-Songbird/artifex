@@ -382,7 +382,7 @@ test('preparePath().grow(length) matches core grow() bit-for-bit across vertices
   prep.lengths[1] = 123456;
   const again = prep.grow(25);
   assert.strictEqual(again.points[0][0], 10, 'input and output mutations do not affect prepared handle');
-  assert.strictEqual(again.tip[0], snap.tip[0] === -8888 ? grow([[10, -5], [40, 20], [40, 20], [-2, 12]], 25, true).tip[0] : -1);
+  assert.strictEqual(again.tip[0], grow([[10, -5], [40, 20], [40, 20], [-2, 12]], 25, true).tip[0]);
 });
 
 test('preparePath().sampleAt(length) locates segments in O(log V) with exact headings, fractions and refusals', () => {
