@@ -311,6 +311,95 @@ test('a frame worker synced with lead-frame roles keeps unseen scales, clipped m
   assert.deepEqual([run(worker, 'late', 1, 0), run(worker, 'late', 1, 0)], [2, 0], 'late static layer unseen during lead frames copies on first draw, then puts');
 });
 
+test('a lead-seen key settling on a new held id falls back to the two-draw rule on each frame worker', (t) => {
+  frameWorker(t, false);
+  t.after(() => { delete globalThis.__artifexLead; delete globalThis.__artifexWorkerLead; });
+
+  // Single worker: a key seen in lead frames ('zoom' changing scale, 'cut' copied at 1x, 'pan'
+  // moving partly off-canvas) that later holds a new id not copied during frames 0..1 follows
+  // the two-draw rule [direct (1), direct + opacity probe (2), put (0)].
+  const pageCanvas = canvas(20, 12);
+  const page = pageCanvas.getContext('2d'), state = {};
+  const leadRec = { seen: new Set(), copied: new Set(), film: pageCanvas };
+  globalThis.__artifexLead = leadRec;
+  try {
+    for (let f = 0; f < 2; f++) {
+      page.setTransform(1 + f * 0.5, 0, 0, 1 + f * 0.5, 0, 0);
+      layer(page, state, 'zoom', [0, 0, 10, 6], ground);
+      page.setTransform(1, 0, 0, 1, 0, 0);
+      layer(page, state, 'cut', [0, 0, 10, 6], ground);
+      page.setTransform(1, 0, 0, 1, -2 - f, 0);
+      layer(page, state, 'pan', [0, 0, 10, 6], ground);
+    }
+  } finally {
+    delete globalThis.__artifexLead;
+  }
+  assert.deepEqual([...leadRec.copied], ['f:cut@1:0,0,10,6:20x12'], 'only the held 1x cut id was copied during lead frames');
+
+  globalThis.__artifexFrameWorker = true;
+  const workerCanvas = new OffscreenCanvas(20, 12);
+  globalThis.__artifexWorkerLead = { seen: leadRec.seen, copied: leadRec.copied, film: workerCanvas };
+  const worker = workerCanvas.getContext('2d'), wState = {};
+  const paints = (key, k, dx) => {
+    const paint = counted(ground);
+    worker.setTransform(k, 0, 0, k, dx, 0);
+    layer(worker, wState, key, [0, 0, 10, 6], paint);
+    return paint.calls;
+  };
+  assert.deepEqual([paints('zoom', 2, 0), paints('zoom', 2, 0), paints('zoom', 2, 0)], [1, 2, 0], 'zoom settling at a new held scale draws directly twice before putting');
+  assert.deepEqual([paints('cut', 2, 0), paints('cut', 2, 0), paints('cut', 2, 0)], [1, 2, 0], 'cut to a new held scale draws directly twice before putting');
+  assert.deepEqual([paints('pan', 1, -4), paints('pan', 1, -4), paints('pan', 1, -4)], [1, 2, 0], 'clipped pan stopping at a new offset draws directly twice before putting');
+  assert.deepEqual([paints('cut', 1, 0), paints('cut', 1, 0)], [2, 0], 'the lead-copied scale still copies on first draw');
+
+  // Across an 8-worker pool over 120 frames (matching core/film.js batching), each worker does
+  // 2 direct draws of the post-lead held id (16 direct draws vs 2 on one thread = 14 put/direct mismatches).
+  const opaque = (g) => { g.fillStyle = '#e8e0d0'; g.fillRect(0, 0, 60, 6); };
+  const modeOf = (g, st, key, k, dx, box) => {
+    let putCalled = false;
+    const { drawImage } = g;
+    g.drawImage = (...a) => { putCalled = true; return drawImage.apply(g, a); };
+    g.setTransform(k, 0, 0, k, dx, 0);
+    layer(g, st, key, box, opaque);
+    g.drawImage = drawImage;
+    return putCalled ? 'put' : 'direct';
+  };
+  const comparePool = (step) => {
+    const N = 120, W = 8;
+    delete globalThis.__artifexFrameWorker;
+    delete globalThis.__artifexWorkerLead;
+    const oneCanvas = canvas(64, 12), oneG = oneCanvas.getContext('2d'), oneS = {};
+    const one = Array.from({ length: N }, (_, i) => modeOf(oneG, oneS, ...step(i)));
+
+    const leadCanvas = canvas(64, 12), leadG = leadCanvas.getContext('2d'), leadS = {};
+    const rec = { seen: new Set(), copied: new Set(), film: leadCanvas };
+    const pooled = new Array(N);
+    for (let i = 0; i < 2; i++) {
+      globalThis.__artifexLead = rec;
+      try { pooled[i] = modeOf(leadG, leadS, ...step(i)); } finally { delete globalThis.__artifexLead; }
+    }
+    const ws = Array.from({ length: W }, () => {
+      const c = new OffscreenCanvas(64, 12);
+      return { c, g: c.getContext('2d'), s: {} };
+    });
+    let next = 2, wi = 0;
+    globalThis.__artifexFrameWorker = true;
+    while (next < N) {
+      const rem = N - next;
+      const b = (next < 2 + W || rem <= W * 2) ? 1 : Math.min(2, rem);
+      const w = ws[wi++ % W];
+      globalThis.__artifexWorkerLead = { seen: rec.seen, copied: rec.copied, film: w.c };
+      for (let i = next; i < next + b; i++) pooled[i] = modeOf(w.g, w.s, ...step(i));
+      next += b;
+    }
+    let mismatches = 0;
+    for (let i = 0; i < N; i++) if (one[i] !== pooled[i]) mismatches++;
+    return mismatches;
+  };
+  assert.equal(comparePool((i) => ['zoom', i === 0 ? 1 : i === 1 ? 1.5 : 2, 0, [0, 0, 10, 6]]), 14, 'zoom settling at 2x from frame 2 mismatches put/direct on 14 of 120 frames across 8 workers');
+  assert.equal(comparePool((i) => ['cut', i < 48 ? 1 : 2, 0, [0, 0, 10, 6]]), 14, 'cut to 2x at frame 48 mismatches put/direct on 14 of 120 frames across 8 workers');
+  assert.equal(comparePool((i) => ['pan', 1, i < 48 ? -1 - i : -48, [0, 0, 60, 6]]), 14, 'pan stopping partly off-canvas at frame 48 mismatches put/direct on 14 of 120 frames across 8 workers');
+});
+
 test('each device scale keeps its own copy', () => {
   const paint = counted(ground);
   const state = {};
