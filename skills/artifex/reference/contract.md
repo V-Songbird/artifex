@@ -249,15 +249,17 @@ off unless declared, and the [piece API](../../../docs/apis/piece-api.md#film-fi
 has the ranges, the order and the costs:
 
 - `grade.kelvin: { tempK, mix }` shows the frame under light of that
-  temperature: below 6500 K warms, 6500 K changes nothing and above it cools,
-  except for some light colours. A camera's setting runs the other way. Each
-  pixel keeps its luminance and CIE L\*, so the values hold. Black, white and
-  the pure sRGB primaries keep their colour, and a grey near white takes
-  little tint. Where the balance raises a channel already at or near full, a
-  light colour, even a pale one, can lose some of its own colour: a warm one
-  gets less warm below 6500 K (`#ffe0b0` at 4200 K and `mix` 0.4 becomes
-  `#ffdfb7`), and a cool one less cool above it. A lower `mix` makes the loss
-  smaller but does not prevent it. For one colour rather than the frame, reuse
+  temperature: below 6500 K warms, 6500 K changes nothing and above it cools.
+  A camera's setting runs the other way. Each pixel keeps its luminance and
+  CIE L\*, so the values hold. Black, white and the pure sRGB primaries keep
+  their colour, and a grey near white takes little tint. A colour whose
+  channel the balance raises is already full keeps its colour: `#ffe0b0` and
+  `#ffff00` below 6500 K, `#b0e0ff` above it, and also `#00ffff` below it, so
+  light colours never wash out. Below about 3000 K a near-pure blue's red of 1
+  becomes many levels (`[1, 0, 246]` turns `[53, 0, 234]` at 2000 K), and the
+  balance runs after `grain` and `bloom`, so deep blue gradients band and
+  speckle violet there: keep their red at 0 or well above it, or stay at
+  3000 K or above. For one colour rather than the frame, reuse
   the function that `kelvin(tempK, mix)` of `core/colour.js` returns;
   `kelvinLinear` is the same for linear light.
 - `grade.vibrance` scales a colour's distance from its own grey by

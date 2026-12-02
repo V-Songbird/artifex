@@ -561,7 +561,8 @@ test('the white balance keeps each pixel\'s lightness and leaves 6500 K as it wa
   for (const tempK of [2700, 9000]) {
     const pairs = chartAt({ kelvin: { tempK } });
     assert.equal(pairs.filter(([a, b]) => Math.abs(lightness(a) - lightness(b)) > 0.5).length, 0, `${tempK} K: colours whose L* moved by over 0.5`);
-    assert.ok(changed(pairs) > 600, `${tempK} K changes ${changed(pairs)} of the 729 colours`);
+    // About 590: a colour whose channel the balance raises is already at 255 stays as it was.
+    assert.ok(changed(pairs) > 550, `${tempK} K changes ${changed(pairs)} of the 729 colours`);
     for (const v of [0, 255]) assert.deepEqual(pairs.find(([a]) => a.every((c) => c === v))[1], [v, v, v], `${tempK} K: level ${v} stays`);
     const [r, g, b] = pairs.find(([a]) => a.every((c) => c === 110))[1];
     assert.ok(tempK < 6500 ? r > g && g > b : b > g && g > r, `${tempK} K turns a mid grey to ${[r, g, b]}`);
@@ -569,6 +570,45 @@ test('the white balance keeps each pixel\'s lightness and leaves 6500 K as it wa
   // 6500 K alone is off and draws nothing; with a vibrance it must add nothing to it.
   const alone = chartAt({ vibrance: 0.4 }), beside = chartAt({ vibrance: 0.4, kelvin: { tempK: 6500 } });
   assert.equal(alone.filter(([, a], i) => a.some((v, q) => v !== beside[i][1][q])).length, 0, 'colours 6500 K changed');
+});
+
+test('a balance or vibrance with straight curves and no tints takes a shorter pass that gives the same bytes', () => {
+  const at = (x, y) => [(x * 37 + y * 11) & 255, (x * 13 + y * 29) & 255, (x * 7 + y * 53) & 255];
+  const drawn = (finish) => {
+    const p = piece(finish);
+    const g = new Surface(W, H);
+    g.canvas.bytes = pixels(W, H, at);
+    return frame(p, solve(p, 1), 0, 1, g).find((x) => x.op === 'copy').bytes;
+  };
+  const count = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n; };
+  const src = pixels(W, H, at);
+  // The full pass, one pixel at a time: vibrance, then the straight curve, then one rounding.
+  const straight = curve();
+  const vivid = (vibrance) => {
+    const out = Buffer.from(src);
+    for (let i = 0; i < out.length; i += 4) {
+      const c = [...src.slice(i, i + 3)], max = Math.max(...c), min = Math.min(...c), l = Y(c);
+      const k = max > min ? Math.min(1 + vibrance * (1 - (max - min) / max), Math.max(1, Math.min((255 - l) / (max - l), l / (l - min)))) : 1;
+      for (let q = 0; q < 3; q++) {
+        const v = Math.min(255, Math.max(0, l + k * (c[q] - l))), at = Math.floor(v);
+        out[i + q] = Math.round(at < 255 ? straight[at] + (v - at) * (straight[at + 1] - straight[at]) : straight[255]);
+      }
+    }
+    return out;
+  };
+  for (const grade of [{ kelvin: { tempK: 2000 } }, { kelvin: { tempK: 9000, mix: 0.6 } }, { vibrance: 0.6 }, { vibrance: -0.8 }, { kelvin: { tempK: 2700, mix: 0.7 }, vibrance: 0.5 }]) {
+    const short = drawn({ grade }), name = JSON.stringify(grade);
+    // A dither too small to move a level sends a balance through the full pass, as a curve, a tint or any dither
+    // does. A vibrance alone lands on exact halves, which any dither moves, so it is held to the steps above.
+    const full = grade.kelvin ? drawn({ grade, dither: 1e-9 }) : vivid(grade.vibrance);
+    assert.equal(count(short, full), 0, `${name}: bytes the shorter pass changed`);
+    assert.ok(count(short, src) > 5000, `${name} changes ${count(short, src)} bytes`);
+    assert.ok(count(drawn({ grade: { ...grade, shadows: { tint: '#4060a0', amount: 0.5 } } }), short) > 5000, `${name}: a tint is still laid`);
+  }
+  // Where the balance raises a channel already full, the frame keeps the colour, as kelvinLinear does.
+  for (const [colour, tempK] of [[[255, 224, 176], 2700], [[176, 224, 255], 9000], [[0, 255, 255], 2700]]) {
+    assert.deepEqual(graded({ kelvin: { tempK } }, () => colour).at(3, 3), colour, `${tempK} K`);
+  }
 });
 
 test('a white balance\'s mix is its share of the way in linear light', () => {

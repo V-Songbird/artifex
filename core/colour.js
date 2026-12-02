@@ -355,12 +355,16 @@ function kelvinLinear(tempK, mix = 1) {
     }
     const k = Y / (0.2126 * (r * gr) + 0.7152 * (g * gg) + 0.0722 * (b * gb));
     const x = r * gr * k, y = g * gg * k, z = b * gb * k;
-    // Each channel passes white at its own rate, so all three move toward the grey of the same luminance together.
-    const top = Math.max(x, y, z);
-    const t = top > 1 ? Math.max(0, (1 - Y) / (top - Y)) : 1;
-    out[0] = r + mix * (Y + t * (x - Y) - r);
-    out[1] = g + mix * (Y + t * (y - Y) - g);
-    out[2] = b + mix * (Y + t * (z - Y) - b);
+    // Stop on the line from the colour to its balance where the first channel reaches white:
+    // the line keeps the luminance and never turns red against blue the wrong way.
+    let t = 1;
+    if (x > 1) t = Math.min(t, (1 - r) / (x - r));
+    if (y > 1) t = Math.min(t, (1 - g) / (y - g));
+    if (z > 1) t = Math.min(t, (1 - b) / (z - b));
+    const u = mix * t;
+    out[0] = r + u * (x - r);
+    out[1] = g + u * (y - g);
+    out[2] = b + u * (z - b);
     return out;
   };
 }
@@ -369,19 +373,18 @@ function kelvinLinear(tempK, mix = 1) {
  * White balance: returns `(colour) => hex`, the colour under a black body's
  * light (the Planckian locus) of `tempK` kelvins, 2000 to 25000, instead of
  * 6500, and `mix` in [0, 1] of the way there in linear light. Below 6500 K it
- * warms and above it cools, except for some light colours (see below). A
+ * warms and above it cools; red never moves against blue the other way. A
  * camera's setting, which corrects for the light, runs the other way. Alpha is
  * kept. Call it once and reuse what it returns.
  *
  * Every colour keeps its relative luminance, and so its CIE lightness L*, at
  * any `mix`; its OKLab lightness can move. Where the full balance leaves sRGB,
- * its colour gives way toward the grey of that luminance, before `mix` scales
- * the change. So black, white and the pure sRGB primaries do not change, and a
- * grey near white takes little tint. Where the balance raises a channel already
- * at or near full, a light colour, even a pale one, can lose some of its own
- * colour: a warm one gets less warm below 6500 K (`#ffe0b0` at 4200 K and `mix`
- * 0.4 gives `#ffdfb7`), and a cool one less cool above it. A lower `mix` makes
- * that smaller but does not prevent it. At 6500 K, or `mix` 0, nothing changes.
+ * the colour stops on the line toward it where its first channel reaches full,
+ * before `mix` scales the change. So black, white and the pure sRGB primaries
+ * do not change, a grey near white takes little tint, and a colour whose
+ * channel the balance raises is already full does not change at all: warm
+ * `#ffe0b0` and `#ffff00` below 6500 K, cool `#b0e0ff` above it, and also
+ * `#00ffff` below it, whose green rises. At 6500 K, or `mix` 0, nothing changes.
  */
 function kelvin(tempK, mix = 1) {
   const balance = kelvinLinear(tempK, mix);

@@ -127,6 +127,32 @@ test('kelvin keeps the luminance of every colour, warms it below 6500 K and cool
   assert.ok(Math.abs(luma(lit) - luma('#808080')) < 0.003 && lit !== '#808080', lit);
 });
 
+test('where kelvin leaves sRGB it never turns red against blue the wrong way, and a light colour keeps its own', () => {
+  // The grey limit 1476 shipped added blue to warm light colours: #ffff00 at 2700 K became #fff5ed.
+  const steps = Array.from({ length: 20 }, (_, i) => i / 19);
+  const grid = steps.flatMap((r) => steps.flatMap((g) => steps.map((b) => [r, g, b])));
+  for (const tempK of [2000, 2700, 3200, 5000, 9000]) {
+    for (const mix of [0.4, 1]) {
+      const balance = kelvinLinear(tempK, mix);
+      let wrong = 0;
+      for (const c of grid) {
+        const out = balance(...c), cross = out[0] * c[2] - out[2] * c[0];
+        if (tempK < 6500 ? cross < -1e-12 : cross > 1e-12) wrong++;
+      }
+      assert.equal(wrong, 0, `${tempK} K, mix ${mix}: of ${grid.length} colours, those whose red over blue moved against the light`);
+    }
+  }
+  const at = (tempK, mix, colours) => colours.map((c) => kelvin(tempK, mix)(c));
+  assert.deepEqual(at(2700, 1, ['#ffff00', '#ffe0b0']), ['#ffff00', '#ffe0b0'], 'warm light colours with red at full, at 2700 K');
+  assert.deepEqual(at(4200, 0.4, ['#ffe0b0']), ['#ffe0b0']);
+  assert.deepEqual(at(9000, 1, ['#b0e0ff', '#00ffff']), ['#b0e0ff', '#00ffff'], 'cool light colours with blue at full, at 9000 K');
+  // A channel the balance raises that is already full holds the colour where it is, even an opposite one.
+  assert.deepEqual(at(2700, 1, ['#00ffff']), ['#00ffff']);
+  // Below full, the colour moves along the line toward its balance until that channel is full.
+  assert.deepEqual(at(2700, 1, ['#f5d8a0']), ['#ffd598']);
+  assert.deepEqual(at(9000, 1, ['#a0d8f5']), ['#9cd8ff']);
+});
+
 test('kelvin follows the Planckian locus, and refuses a temperature or a mix out of range by name', () => {
   // Published chromaticities: CIE standard illuminant A, 2856 K (CIE 15), and the
   // 6500 K point of the Planckian locus, through the XYZ to linear sRGB matrix of

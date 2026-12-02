@@ -84,11 +84,16 @@ const ROOTS = 1024;
 // Linear light back to levels of 255, unrounded, at FINE even steps of light:
 // near black, where sRGB is steepest, one step is a twentieth of a level.
 const FINE = 1 << 16;
-let decoded = null, shoulder = null, display = null;
+let decoded = null, shoulder = null, display = null, level = null, straight = null, levelStraight = null;
 
 function linearTables() {
   decoded = Float64Array.from({ length: 256 }, (_, v) => toLinear(v / 255));
   display = Float32Array.from({ length: FINE + 1 }, (_, i) => 255 * toSRGB(i / FINE));
+  // The byte each FINE step of light rounds to, and the byte it rounds to through
+  // the straight curve, as the passes below would compute them one pixel at a time.
+  level = Uint8Array.from(display, Math.round);
+  straight = curve();
+  levelStraight = Uint8Array.from(display, (v) => Math.min(255, Math.max(0, Math.round(curveAt(straight, v)))));
   const encoded = Uint8Array.from({ length: ENCODE + 1 }, (_, i) => Math.round(255 * toSRGB(i / ENCODE)));
   shoulder = new Uint8Array(256 * ROOTS);
   for (let v = 0; v < 256; v++) {
@@ -366,6 +371,7 @@ function tables(d) {
   const highlight = tint('highlights', (L) => L * L);
   const rawCurves = CHANNELS.map((k) => curve(d[k]));
   const rawOffsets = [0, 1, 2].map((q) => Float64Array.from({ length: 256 }, (_, l) => shadow(l, q) + highlight(l, q)));
+  const flat = curve();
   // Whole levels, so the pass over every pixel is integer arithmetic.
   return {
     curves: rawCurves.map((c) => Uint8ClampedArray.from(c)),
@@ -374,7 +380,15 @@ function tables(d) {
     rawOffsets,
     light: balances(d) ? kelvinLinear(d.kelvin.tempK, d.kelvin.mix) : null,
     vibrance: d.vibrance || 0,
+    // Straight curves and no tints: the balanced pass can skip both and give the same bytes.
+    plain: rawCurves.every((c) => c.every((v, i) => v === flat[i])) && rawOffsets.every((o) => o.every((v) => v === 0)),
   };
+}
+
+/** The curve `c`, 256 levels, read at `v` in [0, 255] between its levels. */
+function curveAt(c, v) {
+  const at = Math.floor(v);
+  return at < 255 ? c[at] + (v - at) * (c[at + 1] - c[at]) : c[255];
 }
 
 /**
@@ -454,8 +468,9 @@ function gradedDither(px, pw, ph, { rawCurves: [R, G, B], rawOffsets: [or, og, o
  * 1 + vibrance x (1 - saturation), with saturation (max - min) / max, and never
  * so far that a channel passes black or white: so the luma stays.
  */
-function balanced(px, pw, ph, { rawCurves, rawOffsets: [or, og, ob], light, vibrance }, blue, amount) {
+function balanced(px, pw, ph, { rawCurves, rawOffsets: [or, og, ob], light, vibrance, plain }, blue, amount) {
   if (!decoded) linearTables();
+  if (plain && !blue) return straightPass(px, light, vibrance);
   const c = [0, 0, 0];
   const through = (curve, v) => {
     const at = Math.floor(v);
@@ -487,6 +502,50 @@ function balanced(px, pw, ph, { rawCurves, rawOffsets: [or, og, ob], light, vibr
 }
 
 /**
+ * `balanced` for a grade whose curves are straight, with no tints and no
+ * dither: the same bytes, without the work those leave undone.
+ */
+function straightPass(px, light, vibrance) {
+  const c = [0, 0, 0];
+  const fine = (v) => (v <= 0 ? 0 : v >= 1 ? FINE : Math.round(v * FINE));
+  if (!vibrance) {
+    for (let i = 0; i < px.length; i += 4) {
+      light(decoded[px[i]], decoded[px[i + 1]], decoded[px[i + 2]], c);
+      px[i] = levelStraight[fine(c[0])];
+      px[i + 1] = levelStraight[fine(c[1])];
+      px[i + 2] = levelStraight[fine(c[2])];
+    }
+    return;
+  }
+  for (let i = 0; i < px.length; i += 4) {
+    let r = px[i], gr = px[i + 1], b = px[i + 2];
+    if (light) {
+      light(decoded[r], decoded[gr], decoded[b], c);
+      r = display[fine(c[0])];
+      gr = display[fine(c[1])];
+      b = display[fine(c[2])];
+    }
+    const max = r > gr ? (r > b ? r : b) : (gr > b ? gr : b), min = r < gr ? (r < b ? r : b) : (gr < b ? gr : b);
+    // A grey keeps its bytes: the straight curve rounds every whole level back to itself.
+    if (max === min && !light) continue;
+    if (max > min) {
+      const l = (54 * r + 183 * gr + 19 * b) / 256, s = (max - min) / max;
+      const up = (255 - l) / (max - l), down = l / (l - min), most = up < down ? up : down;
+      const want = 1 + vibrance * (1 - s), k = most > 1 ? (want < most ? want : most) : (want < 1 ? want : 1);
+      r = l + k * (r - l);
+      gr = l + k * (gr - l);
+      b = l + k * (b - l);
+      r = r < 0 ? 0 : r > 255 ? 255 : r;
+      gr = gr < 0 ? 0 : gr > 255 ? 255 : gr;
+      b = b < 0 ? 0 : b > 255 ? 255 : b;
+    }
+    px[i] = Math.round(curveAt(straight, r));
+    px[i + 1] = Math.round(curveAt(straight, gr));
+    px[i + 2] = Math.round(curveAt(straight, b));
+  }
+}
+
+/**
  * The RGBA `px` as a lens with lateral colour draws it, in place: red larger by
  * the share `k` of its distance from the frame's middle and blue smaller by it,
  * green and alpha as they were. So a point's red and blue part by nothing at
@@ -497,6 +556,8 @@ function balanced(px, pw, ph, { rawCurves, rawOffsets: [or, og, ob], light, vibr
 function disperse(px, w, h, k) {
   if (!decoded) linearTables();
   const src = px.slice();
+  let opaque = true;
+  for (let i = 3; i < src.length && opaque; i += 4) opaque = src[i] === 255;
   const axis = (n, factor) => {
     const at = new Int32Array(n), part = new Float64Array(n), c = (n - 1) / 2;
     for (let i = 0; i < n; i++) {
@@ -508,18 +569,41 @@ function disperse(px, w, h, k) {
   };
   for (const [q, factor] of [[0, 1 - k], [2, 1 + k]]) {
     const [X, FX] = axis(w, factor), [Y, FY] = axis(h, factor);
+    // Each column's left and right sample, as byte offsets into a row.
+    const L = new Int32Array(w), R = new Int32Array(w), FL = new Float64Array(w);
+    for (let x = 0; x < w; x++) {
+      L[x] = 4 * X[x];
+      R[x] = X[x] < w - 1 ? L[x] + 4 : L[x];
+      FL[x] = 1 - FX[x];
+    }
     for (let y = 0, i = 0; y < h; y++) {
-      const top = 4 * w * Y[y], low = Y[y] < h - 1 ? top + 4 * w : top, fy = FY[y];
+      const top = 4 * w * Y[y], low = Y[y] < h - 1 ? top + 4 * w : top, fy = FY[y], gy = 1 - fy;
+      if (opaque) {
+        // Every alpha is 255: the same weights, without reading them.
+        for (let x = 0; x < w; x++, i += 4) {
+          const a = top + L[x] + q, b = top + R[x] + q, c = low + L[x] + q, d = low + R[x] + q;
+          const sa = src[a], sb = src[b], sc = src[c], sd = src[d];
+          if (sa === sb && sa === sc && sa === sd) {
+            px[i + q] = sa;
+            continue;
+          }
+          const fx = FX[x], gx = FL[x];
+          const wa = gx * gy * 255, wb = fx * gy * 255, wc = gx * fy * 255, wd = fx * fy * 255;
+          px[i + q] = level[Math.round(((wa * decoded[sa] + wb * decoded[sb] + wc * decoded[sc] + wd * decoded[sd]) / (wa + wb + wc + wd)) * FINE)];
+        }
+        continue;
+      }
       for (let x = 0; x < w; x++, i += 4) {
         if (src[i + 3] === 0) continue;
-        const left = 4 * X[x], right = X[x] < w - 1 ? left + 4 : left, fx = FX[x];
-        const a = top + left, b = top + right, c = low + left, d = low + right;
+        const a = top + L[x], b = top + R[x], c = low + L[x], d = low + R[x];
+        const sa = src[a + q], sb = src[b + q], sc = src[c + q], sd = src[d + q];
+        const fx = FX[x];
         const wa = (1 - fx) * (1 - fy) * src[a + 3], wb = fx * (1 - fy) * src[b + 3];
         const wc = (1 - fx) * fy * src[c + 3], wd = fx * fy * src[d + 3];
         const sum = wa + wb + wc + wd;
         if (sum === 0) continue;
-        const v = (wa * decoded[src[a + q]] + wb * decoded[src[b + q]] + wc * decoded[src[c + q]] + wd * decoded[src[d + q]]) / sum;
-        px[i + q] = Math.round(display[Math.round(v * FINE)]);
+        // Four equal samples read back as their own byte: every level survives the round trip through light.
+        px[i + q] = sa === sb && sa === sc && sa === sd ? sa : level[Math.round(((wa * decoded[sa] + wb * decoded[sb] + wc * decoded[sc] + wd * decoded[sd]) / sum) * FINE)];
       }
     }
   }
