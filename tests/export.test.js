@@ -192,3 +192,27 @@ test('a WebM that cannot be written is refused by name, with nothing written', (
   assert.throws(() => muxWebm({ ...ok, colour: { fullRange: 'yes' } }), /^Error: webm: the colour fullRange must be true or false, got yes; nothing was written$/);
   assert.throws(() => muxWebm({ ...ok, colour: { matrix: 'bt2020-ncl' } }), /^Error: webm: the colour matrix must be one of rgb, bt709, bt470bg, smpte170m, got bt2020-ncl; nothing was written$/);
 });
+
+test('captionSidecar formats WebVTT and SRT sidecars, fileName names them, and mp4 refuses missing or invalid captions before encoding', async () => {
+  const { fileName, captionSidecar, mp4 } = require('../core/export.js');
+  assert.equal(fileName('vtt', 'drift', 7), 'drift-7.vtt');
+  assert.equal(fileName('srt', 'drift', 7), 'drift-7.srt');
+
+  const cues = [{ start: 0, end: 1.25, text: 'Hello --> world' }];
+  const vtt = captionSidecar(cues);
+  assert.equal(vtt.format, 'vtt');
+  assert.equal(vtt.ext, '.vtt');
+  assert.equal(vtt.mime, 'text/vtt;charset=utf-8');
+  assert.match(vtt.text, /^WEBVTT\n\n00:00:00\.000 --> 00:00:01\.250\nHello --&gt; world\n$/);
+
+  const srt = captionSidecar(cues, 'srt');
+  assert.equal(srt.format, 'srt');
+  assert.equal(srt.ext, '.srt');
+  assert.equal(srt.mime, 'application/x-subrip;charset=utf-8');
+  assert.match(srt.text, /^1\n00:00:00,000 --> 00:00:01,250\nHello --> world\n$/);
+
+  assert.throws(() => captionSidecar(cues, 'ass'), /^Error: export: caption format must be vtt or srt, got ass; nothing was written$/);
+  const timed = { name: 'c', size: { w: 16, h: 16 }, time: { duration: 1, hz: 24 }, outputs: ['raster'] };
+  await assert.rejects(mp4(timed, { seed: 1, state: {} }, 'c', { captions: 'ass' }), /^Error: export: caption format must be vtt, srt or both, got ass; nothing was written$/);
+  await assert.rejects(mp4(timed, { seed: 1, state: {} }, 'c', { captions: 'vtt' }), /^Error: export: captions requested \(vtt\), but state\.cues\.captions holds no cues; nothing was written$/);
+});

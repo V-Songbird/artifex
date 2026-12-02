@@ -20,6 +20,7 @@ const render = require('./render.js');
 const film = require('./film.js');
 const { flashReader, flashNote } = require('./flash.js');
 const { VectorSurface } = require('./surface-vector.js');
+const captions = require('./captions.js');
 
 /**
  * The head of the EBML element at `at`: its id, the widths of its id and size
@@ -701,6 +702,31 @@ function fileName(kind, name, seed, extra) {
 }
 
 /**
+ * Format timed caption `cues` as a WebVTT ('vtt') or SubRip ('srt') sidecar:
+ * `{ format, ext, mime, text }`. Refuses any other format by name.
+ */
+function captionSidecar(cues, format = 'vtt') {
+  if (format === 'vtt') return { format: 'vtt', ext: '.vtt', mime: 'text/vtt;charset=utf-8', text: captions.toVtt(cues) };
+  if (format === 'srt') return { format: 'srt', ext: '.srt', mime: 'application/x-subrip;charset=utf-8', text: captions.toSrt(cues) };
+  throw new Error('export: caption format must be vtt or srt, got ' + format + '; nothing was written');
+}
+
+function captionSidecarsFor(s, name, want) {
+  if (want !== 'vtt' && want !== 'srt' && want !== 'both') {
+    throw new Error('export: caption format must be vtt, srt or both, got ' + want + '; nothing was written');
+  }
+  var cues = s && s.state && s.state.cues && s.state.cues.captions;
+  if (!Array.isArray(cues) || !cues.length) {
+    throw new Error('export: captions requested (' + want + '), but state.cues.captions holds no cues; nothing was written');
+  }
+  var formats = want === 'both' ? ['vtt', 'srt'] : [want];
+  return formats.map(function (fmt) {
+    var sidecar = captionSidecar(cues, fmt);
+    return { format: sidecar.format, name: fileName(fmt, name, s.seed), mime: sidecar.mime, text: sidecar.text };
+  });
+}
+
+/**
  * Frame `t` as a PNG drawn `k` times over, carrying its recipe and the scale: a
  * piece may draw finer detail at a higher one. The raster backend, entire: an
  * offscreen canvas at any scale, not capped. Drawn when called; a promise of
@@ -939,6 +965,7 @@ async function webm(p, s, name) {
 // The report names the file `name`-seed-WxH.mp4.
 async function mp4(p, s, name, opts) {
   if (!p || !p.time) throw new Error(film.stillFilmRefusal(p));
+  var sidecars = opts && opts.captions ? captionSidecarsFor(s, name, opts.captions) : null;
   var scale = opts && opts.scale !== undefined ? opts.scale : film.filmScale(p);
   var mc = typeof MessageChannel === 'function' ? new MessageChannel() : null;
   var result = await film.exportFilm(p, s, {
@@ -964,6 +991,7 @@ async function mp4(p, s, name, opts) {
   var report = result.report;
   report.name = fileName('mp4', name, s.seed, report.width + 'x' + report.height);
   report.blob = new Blob([result.bytes], { type: 'video/mp4' });
+  if (sidecars) report.captions = sidecars;
   return report;
 }
 
@@ -989,5 +1017,5 @@ function save(blob, name) {
 
 module.exports = {
   ebmlHead, ebmlResize, crc32, webmInsert, webmBlockTimes, webmWithDuration, webmWithManifest, webmManifest, muxWebm,
-  pngWithManifest, pngManifest, filmNote, filmSaved, filmFigures, filmDrawnAgain, flashNote, filmVerdict, filmChoice, webmNote, filmOffer, recipe, fileName, png, svg, webm, mp4, save,
+  pngWithManifest, pngManifest, filmNote, filmSaved, filmFigures, filmDrawnAgain, flashNote, filmVerdict, filmChoice, webmNote, filmOffer, recipe, fileName, captionSidecar, png, svg, webm, mp4, save,
 };

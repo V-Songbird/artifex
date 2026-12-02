@@ -242,6 +242,8 @@ require('artifex/core/play.js')    // session, rerun, checkSession, digest, film
   // cueNode, renderCues, MAX_EVENTS, MAX_TICKS (play sessions)
 require('artifex/core/stroke-font.js') // text, width, display, metrics, glyph, missing,
   // runCount, faces, KERN, GLYPHS, ascent, descent, leading (polyline lettering)
+require('artifex/core/captions.js') // LATIN_CPS, CJK_CPS, MIN_DURATION, readingTime, wrapCaption,
+  // fitCaption, timeCaptions, toVtt, toSrt (phrase-aware captions & WebVTT/SRT)
 require('<library root>/core/render.js') // drawFrame, renderVector, playheads, renderSound, exportShutter
   // (draw or hear a piece from a script or test,
   // with piece.js's validate and solve)

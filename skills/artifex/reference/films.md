@@ -1,7 +1,7 @@
 ---
 type: knowledge
 summary: "How to make an Artifex film: the looks to leave out, the film finish with a photographic process (stock, monochrome filter, trails, shutter blur, double exposure) and flare and vignette from a light and a lens, keeping per-pixel passes cheap, where the film plays (box, length and first second from the place, frame 0 as the thumbnail, a story that reads muted and at phone size, a loop with no seam in picture, closed on its start or played there and back, and the sound tail the export cuts at a loop's seam), the story spine with what opposes the subject and what rises, a frame (genre or register) that sets the dominant transition, guiding sound and camera style, an opposition whose sides keep their own mark technique and a box that can mark another time, the beat sheet with intensity and what the viewer knows and whose scene it is, world laws that hold, a visible clock for the last stretch, a colour strip of the scenes with keys, daylight or weather conditions, contrast ranges, two grades and owned colours, the devices that move them and light for an inner state, art direction with a moving, motivated light in every dark scene and light events timed as cues, camera and framing (a camera rig over depth planes, vertical angle, a camera carried on a spring, zip pans, impact shakes, lens by depth spread, staging in five planes, repeating backgrounds, depth of field with a near out-of-focus plane and bokeh), staging two or more subjects, when and why to cut, continuity (match cuts, one element carrying every state, staged morphs, a view that refits after each state, log-space zooms, split-edge and retargeted springs), parts coupled in space, particles with trails and what they release, pace (drawings held for frames or counted per second), a drawing drawn on screen (order by medium, how a hand moves, the tool and its shadow, timelapse pacing), words in motion (phrase reveals, words in a physical role, captions that read muted), dissolves, openings and floods, travelling waves, figures that read (volumes, proportions in heads, silhouette, line of action, balance, attitude and graded loads, a face that acts, hands and feet, the smallest size at which a figure acts and how to measure it, an object that acts (its character from what it is and does, bends only where it really bends, a signature motion, idle life, a cast as one family)), figures painted as one silhouette over a hidden mannequin, hinged figures for machines and cut-outs, key poses, a gesture line, mood dials, breathing holds and path classes, walks, runs, takes and accents, blocking the whole film and a finished look frame before finishing scenes, regular patterns that strobe as they move, the look loop on frames and shot strips, with tone judged in sequence, the fresh-eyes review, and saving the MP4; read with the core skill for any piece delivered as a film."
-related_files: ["skills/artifex/SKILL.md", "skills/artifex/film-scaffold.cjs", "core/finish.js", "core/time.js", "core/camera.js", "core/path.js", "core/stroke-font.js", "core/sim.js", "core/particles.js", "core/film.js", "core/export.js", "core/render.js", "examples/cues.js", "examples/cascade.js", "tools/build-page.js", "tools/film-cli.js", "tools/contact-sheet.js"]
+related_files: ["skills/artifex/SKILL.md", "skills/artifex/film-scaffold.cjs", "core/finish.js", "core/time.js", "core/camera.js", "core/path.js", "core/stroke-font.js", "core/captions.js", "core/sim.js", "core/particles.js", "core/film.js", "core/export.js", "core/render.js", "examples/cues.js", "examples/cascade.js", "tools/build-page.js", "tools/film-cli.js", "tools/contact-sheet.js"]
 ---
 
 # Films
@@ -2952,6 +2952,15 @@ titling and captioning, not measured limits.
   sung or spoken line, appear on screen, and the words with the picture tell
   the beat alone. A [fresh-eyes reviewer](#fresh-eyes-review) given only the
   frames, asked what each line says and when, names them.
+- **Wrap, fit and time captions with `core/captions.js`.** Use `wrapCaption` for
+  balanced phrase-aware line breaks (keeping numbers with units, titles and short
+  articles/prepositions intact, plus CJK kinsoku punctuation rules), `fitCaption`
+  to binary-search font size inside a box without mid-word splits, and
+  `readingTime` / `timeCaptions` to enforce mixed-script reading floors (15 cps
+  Latin, 4.5 cps CJK, at least 0.7 s per cue) with forward and backward slack
+  borrowing. Keep the final timed cues in `state.cues.captions` so `toVtt` /
+  `toSrt` and `npm --prefix "<library root>" run film -- <piece> --captions vtt|srt|both` write subtitle
+  sidecars beside the MP4.
 - **A second face, kerned at display size.** Hierarchy can come from a
   second face as well as size, stroke width, value and timing: the stroke
   font has `mono` and the Hershey faces, `kern: true` closes the gaps a large
@@ -4990,7 +4999,7 @@ frames with `0 <= start < end <= frames`, `end` being the first frame after
 the shot. From a
 shell, `npm --prefix "<library root>" run film -- "./my-piece.cjs"` saves that same export beside the piece
 as `my-piece.mp4`, with its report as `my-piece.mp4.json`, and takes `--out`,
-`--seed` (without `--out`, the film at seed 7 is `my-piece-seed7.mp4`), `--scale`, `--bitrate`, `--reframe t:WxH,...`, `--force
+`--seed` (without `--out`, the film at seed 7 is `my-piece-seed7.mp4`), `--scale`, `--bitrate`, `--reframe t:WxH,...`, `--captions vtt|srt|both` (writes `.vtt`/`.srt` sidecars beside the MP4 from `state.cues.captions`), `--force
 no-aac|no-webgl2`, `--crash-gpu ms`, which crashes its own Edge's GPU process
 that many milliseconds into the export and records `gpuCrash` in the report,
 and `--timeout-ms` (ten minutes by default, an hour at most); do not write your

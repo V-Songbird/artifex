@@ -795,3 +795,53 @@ test('film: a forced film names its condition in its report and first in its sum
     assert.match(lines[0], /^film with AAC refused: .*o\.mp4: .*with an Opus soundtrack/);
   } finally { console.log = log; }
 });
+
+test('film: --captions parses vtt|srt|both, validates state.cues.captions fail-fast, and writes sidecars beside the MP4', async (t) => {
+  assert.equal(parseArgs(['readout', '--captions', 'vtt']).captions, 'vtt');
+  assert.equal(parseArgs(['readout', '--captions', 'srt']).captions, 'srt');
+  assert.equal(parseArgs(['readout', '--captions', 'both']).captions, 'both');
+  assert.equal('captions' in parseArgs(['readout']), false, 'no --captions, no key');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-captions-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  // Piece with no captions is refused before Edge starts.
+  assert.throws(() => filmTarget(parseArgs(['readout', '--captions', 'vtt']), dir), /film: --captions: readout keeps no cues in state\.cues\.captions; nothing was written/);
+
+  // Piece with invalid cues is refused before Edge starts.
+  const badPiece = path.join(dir, 'bad-cap.cjs');
+  fs.writeFileSync(badPiece, "module.exports={name:'bad-cap',size:{w:64,h:36},time:{duration:2,hz:24},build:[['c',(s)=>{s.cues={captions:[{start:2,end:1,text:'oops'}]};}]],draw(){}};");
+  assert.throws(() => filmTarget(parseArgs(['./bad-cap.cjs', '--captions', 'vtt']), dir), /film: --captions: cue 0 end must be a finite number after start/);
+
+  // Still piece is refused before Edge starts.
+  const stillPiece = path.join(dir, 'still-cap.cjs');
+  fs.writeFileSync(stillPiece, "module.exports={name:'still-cap',size:{w:64,h:36},draw(){}};");
+  assert.throws(() => filmTarget(parseArgs(['./still-cap.cjs', '--captions', 'vtt']), dir), /film: still-cap declares no timeline/);
+
+  // Piece with valid state.cues.captions writes .vtt and .srt beside the MP4, records them in the report, and names them in the summary line.
+  const goodPiece = path.join(dir, 'captioned.cjs');
+  fs.writeFileSync(goodPiece, "module.exports={name:'captioned',size:{w:64,h:36},time:{duration:3,hz:24},build:[['c',(s)=>{s.cues={captions:[{start:0,end:1.5,text:'Opening line'},{start:1.5,end:3,lines:['Second','line']}]};}]],draw(){}};");
+  const report = { frames: 72, width: 64, height: 36, seconds: 3, bytes: 3, conversion: 'cpu', convertMs: 1, drawMs: 2, totalMs: 3, realtime: 1 };
+  const lines = [];
+  const log = console.log;
+  const err = console.error;
+  console.log = (line) => lines.push(line);
+  console.error = () => {};
+  try {
+    await main(['./captioned.cjs', '--out', 'clip.mp4', '--captions', 'both'], async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('abc') }), dir);
+  } finally {
+    console.log = log;
+    console.error = err;
+  }
+  const vttPath = path.join(dir, 'clip.vtt');
+  const srtPath = path.join(dir, 'clip.srt');
+  assert.equal(fs.existsSync(vttPath), true, 'writes clip.vtt beside clip.mp4');
+  assert.equal(fs.existsSync(srtPath), true, 'writes clip.srt beside clip.mp4');
+  assert.match(fs.readFileSync(vttPath, 'utf8'), /^WEBVTT\n\n00:00:00\.000 --> 00:00:01\.500\nOpening line\n\n00:00:01\.500 --> 00:00:03\.000\nSecond\nline\n$/);
+  assert.match(fs.readFileSync(srtPath, 'utf8'), /^1\n00:00:00,000 --> 00:00:01,500\nOpening line\n\n2\n00:00:01,500 --> 00:00:03,000\nSecond\nline\n$/);
+  const savedReport = JSON.parse(fs.readFileSync(path.join(dir, 'clip.mp4.json'), 'utf8'));
+  assert.deepEqual(savedReport.captions.map((c) => c.format), ['vtt', 'srt']);
+  assert.equal(savedReport.captions[0].file, vttPath);
+  assert.equal(savedReport.captions[1].file, srtPath);
+  assert.match(lines[0], / Captions: .*clip\.vtt, .*clip\.srt\. Report: /);
+});

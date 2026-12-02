@@ -29,7 +29,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const EXAMPLES = require('../examples/index.js');
 const { bundle, html } = require('./build-page.js');
-const { filmNote } = require('../core/export.js');
+const { filmNote, captionSidecar } = require('../core/export.js');
 const { validate, atBox, parseReframe, solve } = require('../core/piece.js');
 const { withEdge, waitFor, evaluate, evaluateInPieces, pageErrors, FORCED, timeoutArg } = require('./check-browser.js');
 const { callerDirectory, shown, resolvePiece, outputDirectory, quote, quoteWord, hint, sessionInput, keepSessionBeside } = require('./piece-input.js');
@@ -38,7 +38,7 @@ const { SOUND_HELPERS, soundPicture, soundSummary, drawSound, silentSpans, conta
 const soundSquares = new Function(SOUND_HELPERS + '\nreturn soundSquares;')();
 
 const USAGE = 'usage: npm run film -- <piece | ./piece.cjs> [--out file.mp4] [--seed n] [--scale n] [--bitrate bit/s] [--shutter n] [--reframe t:WxH,t:WxH,...]'
-  + ' [--session file.session.json] [--force no-aac|no-webgl2] [--crash-gpu ms] [--edge PATH] [--timeout-ms N] [--headed]';
+  + ' [--session file.session.json] [--captions vtt|srt|both] [--force no-aac|no-webgl2] [--crash-gpu ms] [--edge PATH] [--timeout-ms N] [--headed]';
 // A long film takes minutes to draw and encode; the deadline still ends a hung export.
 const TIMEOUT_MS = 600000, MAX_TIMEOUT_MS = 3600000;
 // Bytes carried out of the page per base64 reply: a multiple of 3 (2,359,296 bytes -> 3 MiB base64),
@@ -89,6 +89,15 @@ function parseArgs(args) {
       if (out.session) throw refuse('give --session only once');
       out.session = value(i++);
     }
+    // Optional WebVTT and/or SRT sidecars formatted from state.cues.captions.
+    else if (a === '--captions') {
+      if (out.captions) throw refuse('give --captions only once');
+      const format = value(i++);
+      if (format !== 'vtt' && format !== 'srt' && format !== 'both') {
+        throw refuse('--captions takes vtt, srt or both, got ' + format);
+      }
+      out.captions = format;
+    }
     else if (a === '--edge') out.browser.edge = value(i++);
     else if (a === '--timeout-ms') {
       out.browser.timeoutMs = timeoutArg(value(i++), refuse, { max: MAX_TIMEOUT_MS, fallback: TIMEOUT_MS });
@@ -134,6 +143,35 @@ function parseArgs(args) {
  * refused with where the style's guide and mark functions are, since a style
  * is no piece.
  */
+/**
+ * Build and format caption sidecars from `target`'s `state.cues.captions` before
+ * Edge starts, refusing stills, build errors, missing cues or invalid cues by name.
+ */
+function captionSidecars(target, want) {
+  const own = validate(target.external ? target.external.piece : EXAMPLES[target.name]);
+  if (!own.time) throw refuse(`${target.name} declares no timeline, so it has no film or caption sidecar; nothing was written`);
+  const piece = target.reframe ? atBox(own, target.reframe) : own;
+  const seed = target.seed ?? piece.seed;
+  const solved = solve(piece, seed);
+  if (solved.stages.error) {
+    throw refuse(`--captions: build stage "${solved.stages.error.stage}" failed: ${solved.stages.error.message}; nothing was written`);
+  }
+  const cues = solved.state && solved.state.cues && solved.state.cues.captions;
+  if (!Array.isArray(cues) || !cues.length) {
+    throw refuse(`--captions: ${target.name} keeps no cues in state.cues.captions; nothing was written`);
+  }
+  const formats = want === 'both' ? ['vtt', 'srt'] : [want];
+  const stem = target.file.replace(/\.mp4$/i, '');
+  try {
+    return formats.map((fmt) => {
+      const sidecar = captionSidecar(cues, fmt);
+      return { format: sidecar.format, file: stem + sidecar.ext, text: sidecar.text };
+    });
+  } catch (e) {
+    throw refuse('--captions: ' + e.message.replace(/^(?:captions|export): /, '') + '; nothing was written');
+  }
+}
+
 function filmTarget(options, cwd = callerDirectory()) {
   const { name, external, file } = resolvePiece(options, cwd, refuse, '.mp4');
   const target = { name, external, file, ...(options.seed !== undefined && { seed: options.seed }) };
@@ -144,14 +182,16 @@ function filmTarget(options, cwd = callerDirectory()) {
   // A saved session is read and checked here, before Edge starts, and names the film after itself.
   if (options.session) {
     if (options.reframe) throw refuse('give --reframe or --session, not both: a session plays at the box it was played at');
+    if (options.captions) throw refuse('give --captions only for a timed piece, not with --session');
     const session = sessionInput(options, cwd, refuse, validate(external ? external.piece : EXAMPLES[name]), file);
     return { ...target, file: session.output, session };
   }
-  if (!options.reframe) return target;
+  const withCaptions = (t) => (options.captions ? { ...t, captions: captionSidecars(t, options.captions) } : t);
+  if (!options.reframe) return withCaptions(target);
   // A box timeline the piece cannot play is refused by name before Edge starts.
   try { atBox(validate(external ? external.piece : EXAMPLES[name]), options.reframe); }
   catch (e) { throw refuse('--reframe: ' + e.message.replace(/^atBox: /, '')); }
-  return { ...target, reframe: options.reframe };
+  return withCaptions({ ...target, reframe: options.reframe });
 }
 
 // Serialized into the page. The page's own export of `name`, along the box
@@ -380,6 +420,10 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   if (bytes.length !== report.bytes) throw new Error(`film: ${bytes.length} of the film's ${report.bytes} bytes arrived; nothing was written`);
   fs.mkdirSync(path.dirname(target.file), { recursive: true });
   fs.writeFileSync(target.file, bytes);
+  const writtenCaptions = target.captions && target.captions.map((c) => {
+    fs.writeFileSync(c.file, c.text, 'utf8');
+    return { format: c.format, file: c.file, bytes: Buffer.byteLength(c.text, 'utf8') };
+  });
   // Replay reads a session's film beside the session it was played from.
   if (target.session) keepSessionBeside(target.session);
   // The decoded soundtrack's picture; an earlier run's is removed, so a film without sound leaves none.
@@ -396,14 +440,15 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   const forced = options.browser.force;
   const gpuCrash = options.crashGpu !== undefined && { atMs: options.crashGpu, crashed: !!crashed };
   const looks = filmLooks(target, report);
-  fs.writeFileSync(reportFile, JSON.stringify({ file: target.file, piece: target.name, browser, ...report, ...(forced && { forced }), ...(gpuCrash && { gpuCrash }), ...(decoded && { decoded }), looks }, null, 2) + '\n');
+  fs.writeFileSync(reportFile, JSON.stringify({ file: target.file, piece: target.name, browser, ...report, ...(forced && { forced }), ...(gpuCrash && { gpuCrash }), ...(decoded && { decoded }), ...(writtenCaptions && { captions: writtenCaptions }), looks }, null, 2) + '\n');
   const crashNote = !gpuCrash ? '' : gpuCrash.crashed ? ' GPU process crashed ' + gpuCrash.atMs + ' ms into the export.' : ' The export ended before ' + gpuCrash.atMs + ' ms, so the GPU process was not crashed.';
   const soundNote = !decoded ? '' : decoded.file ? ' Decoded soundtrack: ' + shown(soundFile) + '.' : ' The soundtrack could not be decoded to draw it: ' + decoded.error + '.';
+  const captionsNote = !writtenCaptions ? '' : ' Captions: ' + writtenCaptions.map((c) => shown(c.file)).join(', ') + '.';
   // Where the frames were drawn, in the browser check's words, when the export could tell.
   const drawn = report.rasterizer ? ' Film made from frames drawn ' + (report.rasterizer === 'gpu' ? 'on the GPU' : 'in memory') + '.' : '';
   // A forced film says so first, as a forced browser check does.
   const sessionNote = target.session ? ' Played from ' + shown(target.session.beside) + ', which replay reads beside it.' : '';
-  console.log('film' + (forced ? ' with ' + FORCED[forced].means : '') + ': ' + shown(target.file) + ': ' + filmNote(report) + drawn + crashNote + soundNote + sessionNote + ' Report: ' + shown(reportFile));
+  console.log('film' + (forced ? ' with ' + FORCED[forced].means : '') + ': ' + shown(target.file) + ': ' + filmNote(report) + drawn + crashNote + soundNote + captionsNote + sessionNote + ' Report: ' + shown(reportFile));
   // filmLooks does not track session strips (which npm run seeds draws with --session), so a session's film is shown no looks to draw.
   if (target.session) return console.error(`film: a fresh-eyes review by a subagent without this work's context finds what the plan's author cannot see: ${shown(FILMS_MD)}#fresh-eyes-review`);
   // The film is saved either way; the looks not drawn since the piece changed go to stderr, one per line,

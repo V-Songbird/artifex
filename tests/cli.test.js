@@ -171,6 +171,20 @@ test('film: a refused argument is named, then the usage line', () => {
   assert.equal('crashGpu' in parseArgs(['cues']), false);
 });
 
+test('film: --captions argument refusals are named, then the usage line', async (t) => {
+  const { parseArgs } = require('../tools/film-cli.js');
+  for (const [args, cause] of [
+    [['readout', '--captions'], 'film: --captions needs a value'],
+    [['readout', '--captions', '--headed'], 'film: --captions needs a value'],
+    [['readout', '--captions', 'ass'], 'film: --captions takes vtt, srt or both, got ass'],
+    [['readout', '--captions', 'vtt', '--captions', 'srt'], 'film: give --captions only once'],
+  ]) {
+    await t.test(args.join(' '), () => {
+      assert.throws(() => parseArgs(args), refusal(cause));
+    });
+  }
+});
+
 test('film: crashAfter crashes the GPU process only while the export still runs', async (t) => {
   const { crashAfter } = require('../tools/film-cli.js');
   const client = (ended) => ({ sent: [], async send(method) { this.sent.push(method); return { result: { value: ended } }; } });

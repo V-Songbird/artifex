@@ -60,6 +60,8 @@ related_files:
   - tools/fixtures/play-piece.cjs
   - tools/build-page.js
   - tests/page-preview.test.js
+  - core/captions.js
+  - tests/captions.test.js
 ---
 
 # Piece API
@@ -2052,3 +2054,20 @@ WGSL noise/warp implementations. Its named build stage prepares immutable octave
 weights, frequencies and normalization shared by the CPU draw and GPU uniforms.
 Approximate equality is measured for that
 workload, not guaranteed for arbitrary shaders or other hardware.
+
+## Captions
+
+`artifex/core/captions.js` provides pure, deterministic caption layout, mixed-script reading timing, and Web Video Text Tracks (WebVTT) and SubRip Text (SRT) sidecar formatting in both Node and the browser.
+
+| Export | Contract |
+| --- | --- |
+| `LATIN_CPS`, `CJK_CPS`, `MIN_DURATION` | Default reading-rate constants: `15` characters per second (cps) for Latin and narrow characters, `4.5` cps for CJK and fullwidth characters, and `0.7` s minimum cue duration. |
+| `readingTime(text, opts)` | Returns the reading duration in seconds for `text` (`0` when empty or whitespace-only, otherwise `Math.max(minDuration, latin / latinCps + cjk / cjkCps)` after trimming and collapsing whitespace). `opts` accepts positive `latinCps`, positive `cjkCps`, and non-negative `minDuration`. |
+| `wrapCaption(text, maxWidth, opts)` | Wraps `text` into balanced lines within `maxWidth` using O(N²) dynamic programming that minimizes line count first and then squared raggedness across all lines. Respects explicit newlines and non-breaking spaces (`\u00a0`, `\u202f`), keeps numbers with units (such as `10 km`, `24 fps`, `3.5 ms`, `100 %`), prefix titles/labels (such as `Dr.`, `Prof.`, `Fig.`, `No.`), and short leading articles or prepositions glued to their following token unless `opts.glue === false`, and breaks CJK runs by character under kinsoku punctuation rules (no line-start closing marks or line-end opening marks). `opts` accepts `size` (default `16`), `measure(str, size)`, `face` and `kern` (delegating to `core/stroke-font.js` `width`), `maxLines`, and `glue`. Without `measure` or `face`, width uses `0.6 * size` per narrow code point and `1.0 * size` per CJK/fullwidth code point. Returns `{ lines, lineWidths, width, overflows }`. |
+| `fitCaption(text, box, opts)` | Binary-searches font size in `[minSize, maxSize]` over 40 fixed iterations for the largest size where every atomic token fits `box.w` without mid-word splits, wrapped lines fit `box.w`, total block height `lines.length * size * leadingRatio <= box.h`, and optional `maxLines` holds. `opts.leading` sets the line step in multiples of `size` (default `1.3`, or `metrics(face).leading` when `opts.face` is set). Returns `{ size, lines, lineWidths, width, height, leading, fits }`, where `leading` and `height` are in design units. |
+| `timeCaptions(cues, opts)` | Computes `readingTime` for each cue (`{ start, end?, text }` or `{ start, end?, lines }`, monotonic non-decreasing `start >= 0`), expands forward into trailing slack (trimming authored overlap excess above `readingTime`), borrows backward from leading slack when the final cue exceeds `opts.duration`, and packs proportionally within `[0, duration]` if total required time plus `opts.gap` (default `0`) exceeds `duration`. Returns new cue objects carrying `{ ...cue, start, end, readingTime, deficit }`. |
+| `toVtt(cues)` / `toSrt(cues)` | Validate cues (`start >= 0`, `end > start` at millisecond precision, monotonic non-decreasing `start`, non-empty `text` or `lines`) and format deterministic LF-terminated WebVTT (`WEBVTT` header, `.` milliseconds, `-->` escaped as `--&gt;` in cue text) or SRT (1-based cue numbers, `,` milliseconds). Timestamps round with `Math.round(seconds * 1000)` so `59.9996` s rolls over cleanly to `00:01:00.000` / `00:01:00,000`. |
+
+A timed piece that exports subtitle sidecars stores its timed cues in `state.cues.captions`, each an object with `{ start, end, text }` or `{ start, end, lines }`. `captionSidecar(cues, format = 'vtt')` in [`core/export.js`](../../core/export.js) formats `'vtt'` or `'srt'` and returns `{ format, ext, mime, text }`, refusing unknown formats by name; `mp4(p, s, name, opts)` accepts `opts.captions` (`'vtt'`, `'srt'`, or `'both'`) to attach formatted sidecars on `report.captions`, and `npm run film -- <piece> --captions vtt|srt|both` writes them beside the MP4.
+
+Run `node --test tests/captions.test.js` for the caption layout, timing, and WebVTT/SRT contracts.
