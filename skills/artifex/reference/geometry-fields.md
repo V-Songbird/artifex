@@ -313,17 +313,18 @@ beside `pts`, and you add whatever end a nib, brush or cut edge needs.
   `solidToMesh` turns a solid into triangles in a material (`color`, a
   `texture` from `createTexture` of an image that `toImage` or `over` made,
   `specular`, `metallic`); `sphereMesh` makes a smooth ball. Build meshes and
-  textures in a build stage. Keep one `createRenderer(w, h)` per pixel size in
-  the state and reuse it: `render(meshes, cam, { frame, light, fog })` takes
-  the `camera` that `outlines` uses, and `present(g, 0, 0, W, H)` puts the
-  frame on the surface. The frame starts transparent, so paint the ground
+  textures in a build stage. Size `createRenderer(w, h)` in device pixels,
+  the design size times `g.getTransform().a`, so a 2x export stays sharp, and
+  keep one per size in the state: `render(meshes, cam, { frame, light, fog })`
+  takes the `camera` that `outlines` uses, with `frame` the camera's frame,
+  and `present(g, 0, 0, W, H)` puts the result on the surface. The frame starts transparent, so paint the ground
   under it or pass `background`. Know these limits:
   - **Raster only.** Declare `outputs: ['raster']`; `present` refuses an SVG
     surface.
   - **Cost.** One 960 x 540 frame took about 100 ms in Edge with the
     prototype this module came from, and about 120 ms in Node with the module.
-    That is fine for stills and films. For live play, render at half size
-    with the camera's `frame` passed to `render`, and draw the frame scaled up.
+    That is fine for stills and films. For live play, render at half the
+    pixel size and let `present` scale it up.
   - **Grazing surfaces blur.** The mip level follows the faster of the two
     screen directions, so a ground seen almost edge-on loses its pattern to
     its mean colour. A `mipBias` under 0 keeps it sharper and lets it shimmer.

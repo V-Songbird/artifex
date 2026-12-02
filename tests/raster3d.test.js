@@ -6,7 +6,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { box, camera } = require('../core/solid.js');
+const { box, prism, camera } = require('../core/solid.js');
 const { createTexture, solidToMesh, sphereMesh, createRenderer } = require('../core/raster3d.js');
 
 const W = 160, H = 120, FRAME = [0, 0, W, H];
@@ -91,11 +91,14 @@ test('a texture is read in perspective: a seam lands where the camera projects i
   const ground = solidToMesh(box([10, 10, 0.1], [-5, 0, -0.1]), { texture: seam }, { uvMode: 'planar', uvScale: 0.1, uvOrigin: [0, -10, 0] });
   const cam = camera({ eye: [0, -2, 2], target: [0, 6, 0], lens: 30, frame: FRAME });
   const img = createRenderer(W, H, { shadowSize: 0 }).render([ground], cam, { light: { dir: [0, 0, 1] } });
-  let row = -1;
-  for (let y = 1; y < H; y++) if (alphaAt(img, W / 2, y - 1) && redAt(img, W / 2, y - 1) > 120 && redAt(img, W / 2, y) < 60) { row = y; break; }
   const want = cam.project([0, 5, 0])[1], near = cam.project([0, 0, 0])[1], far = cam.project([0, 10, 0])[1];
   assert.ok(Math.abs((near + far) / 2 - want) > 5, 'the scene does not tell a perspective seam from an affine one');
-  assert.ok(Math.abs(row - want) <= 1.5, `the seam is at row ${row}, the camera projects it to ${want.toFixed(2)}`);
+  // The seam is level on the screen, so every column, in either triangle of the face, finds it on one row.
+  for (const x of [W / 8, W / 2, W * 7 / 8]) {
+    let row = -1;
+    for (let y = 1; y < H; y++) if (alphaAt(img, x, y - 1) && redAt(img, x, y - 1) > 120 && redAt(img, x, y) < 60) { row = y; break; }
+    assert.ok(Math.abs(row - want) <= 1.5, `in column ${x} the seam is at row ${row}, the camera projects it to ${want.toFixed(2)}`);
+  }
 });
 
 test('a far, fine texture reads as its mean in linear light and holds still, where nearest flickers', () => {
@@ -127,6 +130,22 @@ test('a solid between the sun and the ground darkens it, and only there', () => 
   const corner = cam.project([-1.8, -0.6, 0]).map(Math.round), far = cam.project([3, -3, 0]).map(Math.round);
   assert.ok(shaded[(corner[1] * W + corner[0]) * 4] < lit[(corner[1] * W + corner[0]) * 4] - 10, 'the ground behind the box is not in shadow');
   assert.equal(shaded[(far[1] * W + far[0]) * 4], lit[(far[1] * W + far[0]) * 4], 'the open ground changes with shadows on');
+});
+
+test('a concave face covers itself and not its notch, wherever its ring starts', () => {
+  // An L-shaped slab seen from straight above; a fan from corner 2 would fill the notch.
+  const L = [[0, 0], [4, 0], [4, 1], [1, 1], [1, 4], [0, 4]], S = 100;
+  const cam = camera({ eye: [2, 1.99, 20], target: [2, 2, 0], lens: Infinity, scale: 20, frame: [0, 0, S, S] });
+  for (const start of [0, 2, 3]) {
+    const img = createRenderer(S, S, { shadowSize: 0 }).render([solidToMesh(prism([...L.slice(start), ...L.slice(0, start)], 1))], cam);
+    let notch = 0, holes = 0;
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const wx = 2 + (x + 0.5 - 50) / 20, wy = 2 - (y + 0.5 - 50) / 20, a = alphaAt(img, x, y);
+      if (wx > 1.1 && wy > 1.1 && wx < 3.9 && wy < 3.9 && a) notch++;
+      if (wx > 0.1 && wy > 0.1 && ((wx < 3.9 && wy < 0.9) || (wx < 0.9 && wy < 3.9)) && !a) holes++;
+    }
+    assert.deepEqual({ start, notch, holes }, { start, notch: 0, holes: 0 });
+  }
 });
 
 test('a sphere is drawn without cracks between its triangles', () => {

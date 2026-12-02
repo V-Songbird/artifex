@@ -1584,6 +1584,13 @@ const MUTATIONS = [
     expect: 'a solid between the sun and the ground darkens it, and only there',
   },
   {
+    why: 'every face is cut as a fan from its first point, so a concave face fills its notch',
+    file: 'core/raster3d.js',
+    from: '  if (ring.length === 3) return [ring];\n',
+    to: '  return ring.slice(2).map((p, i) => [ring[0], ring[i + 1], p]);\n',
+    expect: 'a concave face covers itself and not its notch, wherever its ring starts',
+  },
+  {
     why: 'present keeps putting the first frame it copied, so an animation freezes',
     file: 'core/raster3d.js',
     from: '    copy.img.data.set(rgba);\n',

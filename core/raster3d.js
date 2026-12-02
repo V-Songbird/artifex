@@ -15,6 +15,7 @@
 
 const { rgb, toLinear, toSRGB } = require('./colour.js');
 const { sibling } = require('./layer.js');
+const { earcut } = require('./earcut.js');
 
 const LINEAR = Float32Array.from({ length: 256 }, (_, v) => toLinear(v / 255));
 const SRGB_STEPS = 4096;
@@ -152,6 +153,21 @@ function faceNormal(pts) {
   return unit3([nx, ny, nz]);
 }
 
+// A face's ring as triangles of point indices, ear cut on the face's own plane so
+// a concave face (an L, a star) covers only itself, each wound as the ring is.
+function faceTriangles(ring, pts, n) {
+  if (ring.length === 3) return [ring];
+  const u = unit3(cross3(n, Math.abs(n[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0])), v = cross3(n, u);
+  const flat = ring.map((i) => { const p = pts[i]; return [p[0] * u[0] + p[1] * u[1] + p[2] * u[2], p[0] * v[0] + p[1] * v[1] + p[2] * v[2]]; });
+  const index = earcut(flat.flat()), out = [];
+  for (let k = 0; k < index.length; k += 3) {
+    const [a, b, c] = [index[k], index[k + 1], index[k + 2]];
+    const area = (flat[b][0] - flat[a][0]) * (flat[c][1] - flat[a][1]) - (flat[b][1] - flat[a][1]) * (flat[c][0] - flat[a][0]);
+    out.push(area >= 0 ? [ring[a], ring[b], ring[c]] : [ring[a], ring[c], ring[b]]);
+  }
+  return out;
+}
+
 function projectUV(p, n, mode, s, o) {
   const x = (p[0] - o[0]) * s, y = (p[1] - o[1]) * s, z = (p[2] - o[2]) * s;
   if (mode === 'planar') return [x, y];
@@ -210,7 +226,8 @@ function solidToMesh(solid, mat = {}, opt = {}) {
     }
   });
   for (const [k, v] of smooth) smooth.set(k, unit3(v));
-  const count = faces.reduce((n, f) => n + f.ring.length - 2, 0);
+  const tris = faces.map((f, fi) => faceTriangles(f.ring, pts, fNormals[fi]));
+  const count = tris.reduce((n, list) => n + list.length, 0);
   const positions = new Float32Array(count * 9), normals = new Float32Array(count * 9), uvs = new Float32Array(count * 6);
   let t = 0;
   faces.forEach((f, fi) => {
@@ -219,7 +236,7 @@ function solidToMesh(solid, mat = {}, opt = {}) {
       const p = pts[pi], n = vn(pi), uv = projectUV(p, fn, uvMode, uvScale, uvOrigin);
       positions.set(p, t * 9 + slot * 3); normals.set(n, t * 9 + slot * 3); uvs.set(uv, t * 6 + slot * 2);
     };
-    for (let i = 1; i + 1 < f.ring.length; i++, t++) { put(0, f.ring[0]); put(1, f.ring[i]); put(2, f.ring[i + 1]); }
+    for (const [a, b, c] of tris[fi]) { put(0, a); put(1, b); put(2, c); t++; }
   });
   return meshOf({ positions, normals, uvs, count, material: mt, castShadow: !!castShadow, receiveShadow: !!receiveShadow, doubleSided: !!doubleSided });
 }
@@ -545,7 +562,9 @@ function createRenderer(w, h, opt = {}) {
     if (!copy) {
       const cv = sibling(g.canvas, w, h);
       if (!cv) throw new Error('present: this surface\'s canvas has no document and there is no OffscreenCanvas, so the frame has no canvas to go on');
-      const cg = cv.getContext('2d');
+      // Backed as the target is: a copy between a CPU-backed and a GPU-backed canvas can shift a colour by a few levels.
+      const attrs = typeof g.getContextAttributes === 'function' ? g.getContextAttributes() : {};
+      const cg = cv.getContext('2d', { willReadFrequently: attrs.willReadFrequently });
       presented.set(g.canvas, copy = { cv, cg, img: cg.createImageData(w, h) });
     }
     copy.img.data.set(rgba);

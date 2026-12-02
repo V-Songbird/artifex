@@ -1685,19 +1685,24 @@ A material is `{ color, texture, specular, shininess, metallic, ambient }`: `col
 
 `present(g, x, y, dw, dh)` puts the last frame on a raster surface at `[x, y, dw, dh]` (default `[0, 0, w, h]`) in the surface's current units, smoothed when scaled. It copies the frame on every call, so an animation shows each new frame. A vector surface refuses by name; another surface without a canvas, such as the benchmark's null surface, gets nothing.
 
-Make meshes and textures in a build stage, and keep one renderer per pixel size in the state:
+Make meshes and textures in a build stage. Size the renderer in device pixels, not design units: an export at 2x scales the surface, and a design-size frame drawn there is blurred. Keep one renderer per pixel size in the state, such as a `Map` that `state()` creates:
 
 ```js
 draw(g, state, t) {
+  const k = g.getTransform ? g.getTransform().a : 1, pw = Math.round(W * k), ph = Math.round(H * k);
+  const key = pw + 'x' + ph;
+  if (!state.renderers.has(key)) state.renderers.set(key, createRenderer(pw, ph));
+  const r = state.renderers.get(key);
   const cam = camera({ eye: orbit(t), target: [0, 0, 1], lens: 40, frame: [0, 0, W, H] });
-  state.renderer.render(state.meshes, cam, { light: { dir: [-0.6, -0.3, 0.55] } });
-  state.renderer.present(g, 0, 0, W, H);
+  r.render(state.meshes, cam, { frame: [0, 0, W, H], light: { dir: [-0.6, -0.3, 0.55] } });
+  r.present(g, 0, 0, W, H);
 }
 ```
 
 Limits to plan for:
 
-- **Cost.** A 960 x 540 frame of about 1,000 to 1,400 triangles with textures and shadows took about 100 ms in Edge with the prototype this module was built from, and about 120 ms in Node with the module. Stills and films have time for that; live play does not. For live play, render at half size, `createRenderer(W / 2, H / 2)` with `frame: [0, 0, W, H]`, and `present` it at full size.
+- **Cost.** A 960 x 540 frame of about 1,000 to 1,400 triangles with textures and shadows took about 100 ms in Edge with the prototype this module was built from, and about 120 ms in Node with the module (1,044 triangles, a 1,024-texel shadow map, on a shared machine). Stills and films have time for that; live play does not. For live play, render at half the pixel size, with `frame: [0, 0, W, H]`, and `present` it at full size.
+- **Faces.** A face with more than three points is ear cut on its own plane, so a concave face fills only itself. A face that is not flat is cut as if it were.
 - **Grazing surfaces blur.** The mip level follows the faster of the two screen directions (isotropic filtering), so a surface seen almost edge-on fades to its mean colour. A `mipBias` under 0 keeps it sharper and lets it shimmer.
 - **Mipmaps calm detail, not patterns.** Texture detail smaller than a pixel holds still as the camera moves. Large high-contrast patterns that sweep fast across the frame can still flash: check the film's [flash count](#the-exports-flash-count).
 
