@@ -134,16 +134,6 @@ function parseArgs(args) {
 }
 
 /**
- * The piece to film and where its film goes: `{ name, external, file }`. A
- * registered example writes under out/ (the library's own from inside it, else
- * the caller's, so an installed copy holds no output), an external piece beside
- * its module (a piece inside the library goes under out/pieces/ instead; see
- * docs/knowledge/command-line-tools.md#external-pieces), unless `--out` names
- * the file, relative to the caller's directory. `--style` is
- * refused with where the style's guide and mark functions are, since a style
- * is no piece.
- */
-/**
  * Build and format caption sidecars from `target`'s `state.cues.captions` before
  * Edge starts, refusing stills, build errors, missing cues or invalid cues by name.
  */
@@ -172,6 +162,16 @@ function captionSidecars(target, want) {
   }
 }
 
+/**
+ * The piece to film and where its film goes: `{ name, external, file }`. A
+ * registered example writes under out/ (the library's own from inside it, else
+ * the caller's, so an installed copy holds no output), an external piece beside
+ * its module (a piece inside the library goes under out/pieces/ instead; see
+ * docs/knowledge/command-line-tools.md#external-pieces), unless `--out` names
+ * the file, relative to the caller's directory. `--style` is
+ * refused with where the style's guide and mark functions are, since a style
+ * is no piece.
+ */
 function filmTarget(options, cwd = callerDirectory()) {
   const { name, external, file } = resolvePiece(options, cwd, refuse, '.mp4');
   const target = { name, external, file, ...(options.seed !== undefined && { seed: options.seed }) };

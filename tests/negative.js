@@ -10415,6 +10415,13 @@ const MUTATIONS = [
     expect: 'captions: wrapCaption keeps numbers+units, titles and short articles/prepositions intact',
   },
   {
+    why: 'wrapCaption fails to expand over-wide glued units back into constituent words so fittable captions overflow',
+    file: 'core/captions.js',
+    from: '    if (unit.parts && measure(unit.text, size) > maxWidth) {',
+    to: '    if (false && unit.parts && measure(unit.text, size) > maxWidth) {',
+    expect: 'captions: wrapCaption keeps numbers+units, titles and short articles/prepositions intact',
+  },
+  {
     why: 'wrapCaption ignores kinsoku no-line-start punctuation so closing marks can open a CJK line',
     file: 'core/captions.js',
     from: '    } else if (atom.length === 1 && NO_LINE_START.has(atom)) {',
@@ -10436,10 +10443,10 @@ const MUTATIONS = [
     expect: 'captions: timeCaptions enforces mixed-script reading floors with forward expansion and backward slack borrowing',
   },
   {
-    why: 'toVtt leaves literal --> unescaped inside WebVTT cue payload lines',
+    why: 'toVtt leaves &, <, > and --> unescaped inside WebVTT cue payload lines',
     file: 'core/captions.js',
-    from: "    const body = c.lines.map((l) => l.replace(/-->/g, '--&gt;')).join('\\n');",
-    to: "    const body = c.lines.join('\\n');",
+    from: "  const escapeVtt = (l) => l.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');",
+    to: '  const escapeVtt = (l) => l;',
     expect: 'captions: toVtt and toSrt format deterministic LF output, ms rollover, VTT escaping and refuse invalid cues',
   },
   {

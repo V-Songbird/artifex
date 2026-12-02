@@ -266,10 +266,12 @@ function tokenizeParagraph(paragraph, useGlue) {
   const tight = [];
   for (let i = 0; i < units.length; i++) {
     let cur = units[i];
+    const parts = [units[i]];
     while (i + 1 < units.length && units[i + 1].join === ' ') {
       const next = units[i + 1];
       if ((isNumberToken(cur.text) && isUnitToken(next.text)) || isTitleToken(cur.text)) {
-        cur = { text: cur.text + ' ' + next.text, join: cur.join };
+        parts.push(next);
+        cur = { text: cur.text + ' ' + next.text, join: cur.join, parts };
         i++;
       } else {
         break;
@@ -283,6 +285,7 @@ function tokenizeParagraph(paragraph, useGlue) {
   const glued = [];
   for (let i = 0; i < tight.length; i++) {
     let cur = tight[i];
+    const parts = [tight[i]];
     let chain = 0;
     while (
       chain < MAX_LEADING_CHAIN
@@ -291,7 +294,8 @@ function tokenizeParagraph(paragraph, useGlue) {
       && isLeadingGlueToken(tight[i].text)
     ) {
       i++;
-      cur = { text: cur.text + ' ' + tight[i].text, join: cur.join };
+      parts.push(tight[i]);
+      cur = { text: cur.text + ' ' + tight[i].text, join: cur.join, parts };
       chain++;
     }
     glued.push(cur);
@@ -299,8 +303,29 @@ function tokenizeParagraph(paragraph, useGlue) {
   return glued;
 }
 
+/**
+ * Split any glued unit whose own width exceeds `maxWidth` back into its
+ * constituent parts (leading-glue chains first, then tight pairs) so DP wraps
+ * within `maxWidth` whenever individual atomic words fit.
+ */
+function expandOversizedUnits(units, maxWidth, size, measure) {
+  const out = [];
+  const push = (unit, join) => {
+    if (unit.parts && measure(unit.text, size) > maxWidth) {
+      for (let k = 0; k < unit.parts.length; k++) {
+        push(unit.parts[k], k === 0 ? join : unit.parts[k].join);
+      }
+    } else {
+      out.push(join === unit.join ? unit : { text: unit.text, join });
+    }
+  };
+  for (const u of units) push(u, u.join);
+  return out;
+}
+
 /** Wrap one tokenized paragraph via O(N^2) DP minimizing (lineCount, squared raggedness). */
-function wrapParagraph(units, maxWidth, size, measure) {
+function wrapParagraph(rawUnits, maxWidth, size, measure) {
+  const units = expandOversizedUnits(rawUnits, maxWidth, size, measure);
   const n = units.length;
   if (n === 0) return { lines: [], lineWidths: [] };
 
@@ -643,13 +668,14 @@ function validateCuesForExport(cues) {
   return out;
 }
 
-/** Format validated cues as deterministic WebVTT (LF line endings, '-->' escaped in cue text). */
+/** Format validated cues as deterministic WebVTT (LF line endings, &, <, > escaped in cue text). */
 function toVtt(cues) {
   const valid = validateCuesForExport(cues);
   if (!valid.length) return 'WEBVTT\n';
+  const escapeVtt = (l) => l.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const blocks = valid.map((c) => {
     const timing = `${formatTimestamp(c.startMs, '.')} --> ${formatTimestamp(c.endMs, '.')}`;
-    const body = c.lines.map((l) => l.replace(/-->/g, '--&gt;')).join('\n');
+    const body = c.lines.map(escapeVtt).join('\n');
     return `${timing}\n${body}`;
   });
   return `WEBVTT\n\n${blocks.join('\n\n')}\n`;

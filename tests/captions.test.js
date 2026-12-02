@@ -110,6 +110,22 @@ test('captions: wrapCaption keeps numbers+units, titles and short articles/prepo
   assert.deepEqual(gluedTight.lines, ['Move', '10 km', 'north']);
   const unglued = wrapCaption('Move 10 km north', 8, { measure: charMeasure, glue: false });
   assert.deepEqual(unglued.lines, ['Move 10', 'km north']);
+
+  // Over-wide glued phrases fall back to their constituent words rather than overflowing maxWidth.
+  const rain = wrapCaption('in 5 in of rain', 30, { size: 10 });
+  assert.equal(rain.overflows, false, `over-wide glued phrase must fall back: ${JSON.stringify(rain)}`);
+  assert.ok(rain.lineWidths.every((w) => w <= 30), JSON.stringify(rain.lineWidths));
+  assert.equal(rain.lines.join(' '), 'in 5 in of rain');
+
+  const chain = wrapCaption('of the a an the end', 40, { size: 10 });
+  assert.equal(chain.overflows, false, `over-wide article chain must fall back: ${JSON.stringify(chain)}`);
+  assert.ok(chain.lineWidths.every((w) => w <= 40), JSON.stringify(chain.lineWidths));
+  assert.equal(chain.lines.join(' '), 'of the a an the end');
+
+  // Tight pair stays intact when leading-glue chain falls back to fit maxWidth.
+  const nested = wrapCaption('to the 10 km mark', 40, { size: 10 });
+  assert.equal(nested.overflows, false);
+  assert.ok(nested.lines.some((l) => l.includes('10 km')), JSON.stringify(nested.lines));
 });
 
 test('captions: wrapCaption breaks CJK text by character while enforcing kinsoku punctuation rules', () => {
@@ -182,6 +198,12 @@ test('captions: fitCaption binary-searches font size to fit box without mid-word
   const empty = fitCaption('   ', box, { minSize: 8, maxSize: 40 });
   assert.deepEqual(empty, { size: 40, lines: [], lineWidths: [], width: 0, height: 0, leading: 40 * 1.3, fits: true });
 
+  // Glued leading-article chains fall back so fitCaption does not shrink font size unnecessarily.
+  const gluedFit = fitCaption('to the end of the line in a box', { w: 60, h: 120 }, { minSize: 6, maxSize: 30 });
+  const ungluedFit = fitCaption('to the end of the line in a box', { w: 60, h: 120 }, { minSize: 6, maxSize: 30, glue: false });
+  assert.equal(gluedFit.fits, true);
+  assert.ok(gluedFit.size >= ungluedFit.size - 0.5, `glued size ${gluedFit.size} should not shrink far below unglued ${ungluedFit.size}`);
+
   assert.throws(() => fitCaption('hi', { w: 0, h: 10 }), /captions: box must be an object/);
   assert.throws(() => fitCaption('hi', box, { minSize: 30, maxSize: 10 }), /captions: minSize \(30\) must not exceed maxSize \(10\)/);
 });
@@ -245,7 +267,7 @@ test('captions: toVtt and toSrt format deterministic LF output, ms rollover, VTT
   assert.equal(toSrt([]), '');
 
   const cues = [
-    { start: 0, end: 1.5, lines: ['Line one', 'A --> B'] },
+    { start: 0, end: 1.5, lines: ['Line one', 'A --> B', 'x < 5 and y > 3 & z'] },
     { start: 59.9996, end: 3599.9996, text: 'Rollover\r\nsecond line' },
   ];
   const vtt = toVtt(cues);
@@ -261,6 +283,7 @@ test('captions: toVtt and toSrt format deterministic LF output, ms rollover, VTT
     '00:00:00.000 --> 00:00:01.500',
     'Line one',
     'A --&gt; B',
+    'x &lt; 5 and y &gt; 3 &amp; z',
     '',
     '00:01:00.000 --> 01:00:00.000',
     'Rollover',
@@ -273,6 +296,7 @@ test('captions: toVtt and toSrt format deterministic LF output, ms rollover, VTT
     '00:00:00,000 --> 00:00:01,500',
     'Line one',
     'A --> B',
+    'x < 5 and y > 3 & z',
     '',
     '2',
     '00:01:00,000 --> 01:00:00,000',
