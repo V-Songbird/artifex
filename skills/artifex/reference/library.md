@@ -187,16 +187,18 @@ canvases can introduce differences unrelated to the piece.
 **A frame's unchanging ground can be drawn once per scale.** Called first in
 `draw`, `layer(g, s, 'ground', [0, 0, W, H], paintGround)` from `core/layer.js`
 takes its copy on a canvas's second frame and shows it from the third, on an
-`OffscreenCanvas` too. Only in a pooled film's frame workers does each canvas
-take and show it on its first frame. There a copy taken partly off the canvas
-is put back only in the same place, and a new copy replaces that layer's last,
-so a layer whose scale changes is copied again each time. `paintGround(g, s)`
+`OffscreenCanvas` too. On any canvas, a copy taken partly off the canvas is put
+back only in the same place, and a later copy of that layer replaces its
+previous clipped copy so a stepped pan does not fill the pixel limit. In a
+pooled film's frame workers, only layers the page copied by the end of frame 2
+take and show their copy on a worker's first draw; zooms, moving clipped layers
+and layers on single-use scratch canvases stay on the direct path. `paintGround(g, s)`
 runs on every frame on any other surface, so an SVG keeps its paths.
 `paintGround` reads the solved state and never the playhead, and paints only
 inside its box. A layer that isn't opaque is drawn every time. It pays where
 frames are rasterized on the CPU. `drift`, `growth` and `readout` use it.
-Pooled films of layers that move, change scale or paint past their box can
-differ from one thread's
+Pooled films of layers that move inside the canvas, clip to fractional edges
+while zooming, or paint past their box can differ from one thread's
 ([static layers](../../../docs/apis/piece-api.md#static-layers)).
 
 **A cutout or a growing sheet is a sprite.** `sprite(g, s, name, box, paint,

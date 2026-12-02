@@ -362,3 +362,35 @@ test('a piece drawn from an image renders an SVG of its marks alone, whose manif
   const bare = { ...fixture, draw: (g, s) => show(g, s.images.ground, 0, 0, 320, 180) };
   assert.match(grab(() => renderVector(bare, { seed: 1 })).message, /show: a vector surface has no pixels, so it cannot show an image\. Call show under if \(g\.canvas\)/);
 });
+
+test('expose asks for a GPU-backed shutter canvas only when a frame worker is told the page promoted it, and records its context during lead frames', (t) => {
+  t.after(() => { delete globalThis.__artifexWorkerShutterGpu; delete globalThis.__artifexLeadExposure; });
+  const { fakeCanvas } = require('./fake-media.js');
+  const { nullSurface } = require('../tools/bench.js');
+  const p = validate({
+    name: 'shuttered', size: { w: 12, h: 8 }, time: { duration: 1, hz: 4 }, finish: { shutter: 2 },
+    draw(g) { g.fillStyle = '#cc8844'; g.fillRect(0, 0, 12, 8); },
+  });
+  const run = (flag, lead) => {
+    const asked = [];
+    const createCanvas = (w, h) => {
+      const c = fakeCanvas({ width: w, height: h }, nullSurface);
+      const orig = c.getContext.bind(c);
+      c.getContext = (type, opt) => { asked.push(opt); return orig(type, opt); };
+      return c;
+    };
+    const surface = fakeCanvas({ width: 12, height: 8 }, nullSurface).getContext('2d');
+    if (flag === undefined) delete globalThis.__artifexWorkerShutterGpu; else globalThis.__artifexWorkerShutterGpu = flag;
+    if (lead) globalThis.__artifexLeadExposure = lead; else delete globalThis.__artifexLeadExposure;
+    drawFrame(surface, p, solve(p, 1), 0, { export: true, createCanvas });
+    return { asked, pixels: Array.from(surface.getImageData(0, 0, 12, 8).data) };
+  };
+  const lead = { g: null };
+  const one = run(undefined, lead);
+  assert.deepEqual(one.asked, [{ willReadFrequently: true }], 'one thread keeps willReadFrequently: true');
+  assert.ok(lead.g && typeof lead.g.getImageData === 'function', 'lead frame records the shutter context');
+  assert.deepEqual(run(false).asked, [{ willReadFrequently: true }], 'plain worker shutter stays in memory');
+  const gpu = run(true);
+  assert.deepEqual(gpu.asked, [{ willReadFrequently: false }], 'promoted worker shutter asks for willReadFrequently: false');
+  assert.deepEqual(gpu.pixels, one.pixels, 'stand-in pixels are unchanged');
+});

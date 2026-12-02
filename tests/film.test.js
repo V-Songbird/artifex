@@ -3036,3 +3036,70 @@ test('a frame worker\'s layers show their copy from the first draw, on its frame
     for (const t of [0, 0.25, 0.5]) __require("")("core/render.js").drawFrame(g, piece, solved, t, { scale: 1, createCanvas: (w, h) => new OffscreenCanvas(w, h) });`, other);
   assert.deepEqual(other.painted, ['1 1', '2 2', '0 0'], 'two direct draws, then put');
 });
+
+test('a frame worker sets __artifexFrameWorkerGpu only for GPU-backed passes and applies sync messages to shutter and layer state', async () => {
+  const frames = playheads(validate(require('../examples/readout.js')));
+  for (const [route, memory, rasterizer, wantGpu] of [
+    ['gpu', false, null, true],
+    ['encoder', false, null, true],
+    ['cpu', false, 'gpu', true],
+    ['cpu', false, 'memory', false],
+    ['cpu', false, null, false],
+    ['cpu', true, null, false],
+  ]) {
+    const scope = {
+      OffscreenCanvas: class {
+        constructor(w, h) { this.width = w; this.height = h; }
+        getContext() { return { clearRect() {}, drawImage() {} }; }
+      },
+      postMessage: (msg) => { scope.said = msg; },
+    };
+    workerMain(scope, require('../core/piece.js'), require('../core/render.js'), require('../examples/index.js'), rgbaToNV12);
+    await scope.onmessage({ data: { kind: 'init', name: 'readout', seed: 1, state: {}, heads: frames, width: 96, height: 64, scale: 1, route, memory, rasterizer, fw: 24, fh: 16 } });
+    assert.deepEqual(scope.said, { kind: 'ready' });
+    assert.equal(scope.__artifexFrameWorkerGpu, wantGpu, `route=${route} memory=${memory} rasterizer=${rasterizer}`);
+    assert.equal(scope.__artifexWorkerShutterGpu, false);
+    assert.equal(scope.__artifexWorkerCopied, null);
+    await scope.onmessage({ data: { kind: 'sync', shutterGpu: true, copied: ['ground@1:0,0,96,64:96x64'] } });
+    assert.equal(scope.__artifexWorkerShutterGpu, true);
+    assert.deepEqual([...scope.__artifexWorkerCopied], ['ground@1:0,0,96,64:96x64']);
+  }
+
+  // exportFilm sends sync with lead-frame copied layer ids after POOL_LEAD frames and before the first batch.
+  const { layer } = require('../core/layer.js');
+  const p = validate({
+    name: 'synced', size: { w: 32, h: 24 }, time: { duration: 0.5, hz: 12 }, outputs: ['raster'],
+    draw(g, s) { layer(g, s, 'bg', [0, 0, 32, 24], (b) => { b.fillStyle = '#e0d8c8'; b.fillRect(0, 0, 32, 24); }); },
+  });
+  const solved = solve(p, 1);
+  const events = [];
+  const made = env();
+  const doc = { createElement: () => fakeCanvas({ width: 0, height: 0, ownerDocument: doc }, nullSurface) };
+  const origCreate = made.env.createCanvas;
+  made.env.createCanvas = (w, h) => Object.assign(origCreate(w, h), { ownerDocument: doc });
+  Object.assign(made.env, {
+    Blob,
+    URL: { createObjectURL: () => 'blob:sync-test', revokeObjectURL: () => {} },
+    OffscreenCanvas: class { constructor(w, h) { this.width = w; this.height = h; fakeCanvas(this, nullSurface); } },
+    Worker: class {
+      postMessage(msg) {
+        events.push(msg);
+        if (msg.kind === 'init') setImmediate(() => this.onmessage({ data: { kind: 'ready' } }));
+        else if (msg.kind === 'checkLost') setImmediate(() => this.onmessage({ data: { kind: 'lostState', lost: false } }));
+        else if (msg.kind === 'batch') {
+          const items = Array.from({ length: msg.count }, (_, k) => ({
+            i: msg.start + k, nv12: new Uint8Array(32 * 24 * 1.5), flash: new Uint8Array(32 * 24 * 4),
+          }));
+          setImmediate(() => this.onmessage({ data: { kind: 'batchDone', items } }));
+        }
+      }
+      terminate() {}
+    },
+  });
+  await exportFilm(p, solved, made.env, { scale: 1, workers: 2, bundle: '/* sync */' });
+  const syncIdx = events.findIndex((m) => m.kind === 'sync');
+  const batchIdx = events.findIndex((m) => m.kind === 'batch');
+  assert.ok(syncIdx >= 0 && batchIdx > syncIdx, 'sync precedes the first batch');
+  assert.deepEqual(events[syncIdx].copied, ['bg@1:0,0,32,24:32x24'], 'sync carries the layer id copied on the lead frames');
+  assert.equal(events[syncIdx].shutterGpu, false);
+});

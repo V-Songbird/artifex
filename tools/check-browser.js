@@ -997,6 +997,8 @@ async function withEdge(page, options, work) {
   } catch (error) {
     failure = new Error(signal.aborted ? signal.reason.message + ' during ' + context.phase
       : error.pageRefusal ? error.message : error.message + ' during ' + context.phase);
+    if (error.report) failure.report = error.report;
+    if (error.poolFailed) failure.poolFailed = true;
     if (/CDP connection closed|Edge exited/.test(failure.message) && browserLog) {
       failure.message += '\nEdge diagnostics:\n' + browserLog.trim();
     }
@@ -1032,9 +1034,11 @@ async function withEdge(page, options, work) {
       try { await removeProfile(profile); } catch (error) { cleanupErrors.push('profile ' + profile + ': ' + error.message); }
     }
     if (cleanupErrors.length) {
-      failure = new Error((failure ? failure.message + '\n' : '') + 'browser: cleanup failed: ' + cleanupErrors.join('; '));
-      // Work that finished keeps its result; the command still fails.
+      const prev = failure;
+      failure = new Error((prev ? prev.message + '\n' : '') + 'browser: cleanup failed: ' + cleanupErrors.join('; '));
+      // Work that finished keeps its result; a pool failure keeps its report and tag too.
       if (result) failure.report = result;
+      else if (prev && prev.report) { failure.report = prev.report; if (prev.poolFailed) failure.poolFailed = true; }
     }
   }
   if (failure) throw failure;
@@ -1131,7 +1135,7 @@ async function runBrowserCheck(options = {}, { edge = withEdge, exportFilm, repl
   // Each example and each film export gets the whole deadline: together they
   // pass a minute on a loaded machine, and the list grows with the examples.
   const report = await edge(page, { ...options, command: 'browser', phaseDeadline: true }, (client, context) => checkPage(client, context, options))
-    .catch((error) => { if (!error.report) throw error; cleanup = error; return error.report; });
+    .catch((error) => { if (!error.report || error.poolFailed) throw error; cleanup = error; return error.report; });
   try {
     await replayFilms(report, options, { dir, replay });
     // A forced run makes no flash fixture film; without H.264 no MP4 film can be made.
@@ -1484,7 +1488,7 @@ async function crashPartway(client, context, exported) {
 // The films one thread and POOL_WORKERS frame workers draw, by the --force a run
 // installs ('' for none); any other forced run compares none. A required film
 // must hold the same bytes either way: readout draws through a static layer,
-// and on the CPU route scratchExamples' piece through every kind of scratch
+// and on the CPU route scratchExamples' piece through every other kind of scratch
 // canvas that takes its surface's attributes. drift's is only reported. In Edge
 // its pooled films, and growth's, differ even where the one-thread film
 // repeats, and drift's one-thread film sometimes does not repeat. Frame workers
@@ -1673,7 +1677,9 @@ function poolVerdict(options, name, runs) {
 /**
  * Each film POOL_PIECES compares in this run, from one thread and from a pool,
  * by poolVerdict; `named` is checkPage's. A film that failed is refused, and so
- * is a required one that neither matches nor is allowed not to be comparable.
+ * is a required one that neither matches nor is allowed not to be comparable;
+ * the failing film and all four of its hashes stay in `error.poolComparison` so
+ * checkPage still returns them on `error.report`.
  */
 async function checkPool(client, context, named, options) {
   const compared = [];
@@ -1686,8 +1692,10 @@ async function checkPool(client, context, named, options) {
       runs.push(await named(name, evaluate(client, call + workers + source + ')')));
     }
     const { result, why } = poolVerdict(options, name, runs);
-    if (result === 'failed' || (required && result !== 'matches' && result !== 'not comparable')) throw new Error('browser: ' + why);
     compared.push({ name, required, workers: POOL_WORKERS, result, why, films: runs.map(({ conversion, bytes, sha }) => ({ conversion, bytes, sha })) });
+    if (result === 'failed' || (required && result !== 'matches' && result !== 'not comparable')) {
+      throw Object.assign(new Error('browser: ' + why), { poolComparison: compared });
+    }
   }
   return compared;
 }
@@ -1767,13 +1775,20 @@ async function checkPage(client, context, options) {
     }
     films.push(film);
   }
-  const poolComparison = await checkPool(client, context, named, options);
-  if (context.errors.length) throw new Error('browser: page errors:\n' + context.errors.join('\n'));
-  return {
+  let poolComparison, poolError;
+  try { poolComparison = await checkPool(client, context, named, options); } catch (error) {
+    if (!error.poolComparison) throw error;
+    poolComparison = error.poolComparison;
+    poolError = error;
+  }
+  if (!poolError && context.errors.length) throw new Error('browser: page errors:\n' + context.errors.join('\n'));
+  const report = {
     browser: context.version.Browser, mode: options.headed ? 'headed' : 'headless', ...(options.force && { forced: options.force }),
     ...(options.allowFallback && { allowFallback: true }), pieces, still, pagePng: pagePngStill, films,
     ...(poolComparison.length && { poolComparison }), errors: context.errors,
   };
+  if (poolError) throw Object.assign(poolError, { report, poolFailed: true });
+  return report;
 }
 
 // Serialized into the contact sheet. Ready once every planned cell has

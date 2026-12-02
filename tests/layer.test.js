@@ -259,6 +259,43 @@ test('a layer drawn at many scales in a frame worker leaves room under the cap f
   assert.deepEqual([draw('still', 2), draw('still', 2), draw('zoom', 1.95)], [2, 0, 0], 'and the still layer is put from its copy, beside the last scale\'s');
 });
 
+test('a frame worker synced with the page\'s lead copies only copies ids the page kept, leaving unseen scales, clipped moves and new canvases direct', (t) => {
+  frameWorker(t, false);
+  t.after(() => { delete globalThis.__artifexLeadCopied; delete globalThis.__artifexWorkerCopied; });
+  // Lead frames on the page: 'still' is drawn twice at scale 1 (copied), while 'zoom' and 'pan' change each frame (never copied).
+  const leadCopied = new Set();
+  const page = canvas(10, 6).getContext('2d'), state = {};
+  globalThis.__artifexLeadCopied = leadCopied;
+  try {
+    for (let f = 0; f < 2; f++) {
+      page.setTransform(1, 0, 0, 1, 0, 0);
+      layer(page, state, 'still', [0, 0, 10, 6], ground);
+      page.setTransform(1 + f * 0.2, 0, 0, 1 + f * 0.2, 0, 0);
+      layer(page, state, 'zoom', [0, 0, 10, 6], ground);
+      page.setTransform(1, 0, 0, 1, 2 + f, 0);
+      layer(page, state, 'pan', [0, 0, 10, 6], ground);
+    }
+  } finally {
+    delete globalThis.__artifexLeadCopied;
+  }
+  assert.equal(leadCopied.size, 1, 'only the static layer id was copied on the lead frames');
+
+  // In a frame worker synced with leadCopied: 'still' copies and puts on first draw, while unseen scales, clipped moves and fresh canvases draw directly.
+  globalThis.__artifexFrameWorker = true;
+  globalThis.__artifexWorkerCopied = leadCopied;
+  const worker = new OffscreenCanvas(10, 6).getContext('2d'), wState = {};
+  const run = (g, key, k, dx) => {
+    const paint = counted(ground);
+    g.setTransform(k, 0, 0, k, dx, 0);
+    layer(g, wState, key, [0, 0, 10, 6], paint);
+    return paint.calls;
+  };
+  assert.deepEqual([run(worker, 'still', 1, 0), run(worker, 'still', 1, 0)], [2, 0], 'synced static id copies on first draw, then puts');
+  assert.deepEqual([run(worker, 'zoom', 1.4, 0), run(worker, 'zoom', 1.6, 0)], [1, 1], 'unseen zoom scales draw directly without copying');
+  assert.deepEqual([run(worker, 'pan', 1, 4), run(worker, 'pan', 1, 5)], [1, 1], 'unseen clipped moves draw directly without copying');
+  assert.equal(run(new OffscreenCanvas(8, 6).getContext('2d'), 'fresh', 1, 0), 1, 'single-use scratch canvas draws directly without copying');
+});
+
 test('each device scale keeps its own copy', () => {
   const paint = counted(ground);
   const state = {};

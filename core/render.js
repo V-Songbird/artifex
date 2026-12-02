@@ -64,9 +64,13 @@ function expose(g, piece, solved, tt, clock, scale, spec, createCanvas) {
   if (!x || x.W !== W || x.H !== H || x.doc !== (createCanvas || g.canvas.ownerDocument)) {
     const canvas = createCanvas ? createCanvas(W, H) : sibling(g.canvas, W, H);
     if (!canvas) throw new Error('render: this environment has no canvas to expose a shutter on');
-    x = { W, H, doc: createCanvas || g.canvas.ownerDocument, canvas, g: canvas.getContext('2d', { willReadFrequently: true }), sum: new Float32Array(W * H * 4) };
+    // A frame worker whose page shutter canvas was promoted to the GPU during the
+    // lead frames (core/film.js) asks for willReadFrequently: false so its
+    // OffscreenCanvas rasterises on the GPU too; plain shutters stay in memory.
+    x = { W, H, doc: createCanvas || g.canvas.ownerDocument, canvas, g: canvas.getContext('2d', { willReadFrequently: globalThis.__artifexWorkerShutterGpu !== true }), sum: new Float32Array(W * H * 4) };
     EXPOSURES.set(solved, x);
   }
+  if (globalThis.__artifexLeadExposure) globalThis.__artifexLeadExposure.g = x.g;
   const { sum } = x;
   sum.fill(0);
   const n = spec.samples, duty = spec.angle / 360;

@@ -56,14 +56,13 @@ const caches = new WeakMap();
  * at a scale on one canvas in one solve. A layer that cannot be kept is painted
  * on every draw.
  *
- * In a frame worker of a pooled film (core/film.js), every canvas instead
- * paints, judges and copies the layer on its first draw and puts the copy back
- * at once, so a layer whose paint keeps to its box and stays at one scale in one
- * place, within the cap, looks the same whichever frame that canvas drew first.
- * There a new copy replaces that layer's last one. So a layer drawn at
- * a new scale on every frame, or at two scales in each, is copied every time, and
- * where a page draws it directly the pixels can differ: in Edge, the pooled film
- * of such a zoom held other bytes than one thread's. A copy still uses its part
+ * In a frame worker of a pooled film (core/film.js), after the page finishes
+ * its first two lead frames it sends the workers the layer ids it copied; only
+ * those ids paint, judge and copy on a worker's first draw and put the copy
+ * back at once, so a static layer whose paint keeps to its box and stays at one
+ * scale in one place, within the cap, looks the same whichever frame that
+ * canvas drew first, while unseen scales, moving clipped places and single-use
+ * scratch canvases stay on the page's direct path. A copy still uses its part
  * of the cap. An OffscreenCanvas anywhere else, such as one a piece draws on in
  * a one-thread film, follows the first rule.
  *
@@ -76,15 +75,12 @@ function layer(g, state, key, box, paint, opt = {}) {
   }
   const at = place(g, box);
   if (!at) return direct(g, state, paint);
-  // workerMain in core/film.js sets this name in each frame worker. A worker
-  // draws whichever frames it is handed, so the first draw on each canvas there,
-  // its own or one the piece makes, already shows the copy. A missing document
-  // is no sign of one: an OffscreenCanvas in a one-thread film has none either,
-  // on the page or in a worker of the caller's own, and keeps the page's rule. A
-  // copy holds only what was on the canvas, so one taken partly off it is put
-  // back only in the same place. That is also where a ground larger than a
-  // film's rounded-down canvas by a pixel lies, on every frame.
-  const inWorker = globalThis.__artifexFrameWorker === true;
+  // workerMain in core/film.js sets __artifexFrameWorker in each frame worker,
+  // and after the page's lead frames sets __artifexWorkerCopied with the layer
+  // ids the page actually copied. Limiting copy-on-first-draw to ids the page
+  // copied keeps single-use canvases, zooms and moving clipped layers on the
+  // page's direct path while static layers still show their copy from frame 2.
+  const copiedSet = globalThis.__artifexWorkerCopied;
   const clipped = !(at.dx >= 0 && at.dy >= 0 && at.dx + at.w <= g.canvas.width && at.dy + at.h <= g.canvas.height);
   let solves = caches.get(g.canvas);
   if (!solves) caches.set(g.canvas, solves = new WeakMap());
@@ -92,6 +88,7 @@ function layer(g, state, key, box, paint, opt = {}) {
   if (!cache) solves.set(state, cache = { pixels: 0, entries: new Map(), last: new Map() });
   const name = `${key}:${box.join(',')}`;
   const id = `${key}@${at.scale}:${box.join(',')}:${g.canvas.width}x${g.canvas.height}${clipped ? `:${at.dx},${at.dy}` : ''}`;
+  const inWorker = globalThis.__artifexFrameWorker === true && (!copiedSet || copiedSet.has(id));
   const entry = cache.entries.get(id);
   if (entry === 'direct' || (entry === undefined && !inWorker)) {
     if (entry === undefined) cache.entries.set(id, 'seen');
@@ -114,6 +111,7 @@ function layer(g, state, key, box, paint, opt = {}) {
   const copy = cache.pixels + at.w * at.h <= cap ? keep(g, state, at, paint) : null;
   cache.entries.set(id, copy || 'direct');
   if (copy) cache.pixels += at.w * at.h;
+  if (copy && globalThis.__artifexLeadCopied) globalThis.__artifexLeadCopied.add(id);
   if (copy && (inWorker || clipped)) cache.last.set(name, id);
   if (copy && inWorker) put(g, copy, at);
 }

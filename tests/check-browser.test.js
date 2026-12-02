@@ -1009,6 +1009,82 @@ test('a browser run compares its pool pieces from one thread and from a pool, re
   assert.deepEqual(Object.keys(POOL_PIECES), ['', 'no-webgl2']);
 });
 
+test('a failed required pool comparison still attaches all four full hashes to report.poolComparison, skips replays, preserves cleanup errors, and saves the report', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-pool-fail-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const pagePath = path.join(dir, 'index.html');
+  await fs.writeFile(pagePath, '<!doctype html>');
+  const A = 'a'.repeat(64), B = 'b'.repeat(64);
+  const films = { readout: { offered: 'mp4', frames: 48, conversion: 'encoder', mp4: Buffer.from('readout film').toString('base64') } };
+  const runFail = async (at, extra) => {
+    let count = 0;
+    const pooled = (name, workers) => {
+      count++;
+      return POOLED(workers, { sha: A, ...(at(count, workers) && extra) });
+    };
+    const context = { errors: [], phase: 'page navigation', signal: new AbortController().signal, version: { Browser: 'Edge/1' } };
+    let caught;
+    await assert.rejects(checkPage(pageOf(films, undefined, undefined, pooled), context, {}), (error) => { caught = error; return true; });
+    return caught;
+  };
+  for (const [label, at, extra, wantResult, wantShas] of [
+    ['differs', (n, w) => w > 1, { sha: B }, 'differs', [A, B, A, B]],
+    ['control did not repeat', (n) => n === 3, { sha: B }, 'control did not repeat', [A, A, B, A]],
+    ['failed', (n) => n === 2, { workers: 1 }, 'failed', [A, A, A, A]],
+  ]) {
+    const err = await runFail(at, extra);
+    assert.equal(err.poolFailed, true, label + ': tagged as poolFailed');
+    assert.ok(err.report && Array.isArray(err.report.poolComparison), label + ': report attached');
+    assert.equal(err.report.poolComparison.length, 1, label + ': failing entry recorded');
+    const entry = err.report.poolComparison[0];
+    assert.deepEqual([entry.name, entry.required, entry.result], ['readout', true, wantResult], label);
+    assert.deepEqual(entry.films.map((f) => f.sha), wantShas, label + ': all four full 64-char SHA-256 hashes kept');
+  }
+
+  // runBrowserCheck skips replays and flash fixture on poolFailed, still carrying error.report, and main() saves out/browser.json.
+  const poolErr = await runFail((n, w) => w > 1, { sha: B });
+  let replayed = 0, flashed = 0;
+  const check = () => runBrowserCheck({ pagePath }, {
+    edge: async () => { throw poolErr; },
+    replay: async () => { replayed++; return { match: true }; },
+    exportFilm: async () => { flashed++; return {}; },
+    dir,
+  });
+  const logged = [];
+  t.mock.method(console, 'log', (line) => logged.push(line));
+  await assert.rejects(main([], check, dir), (error) => error === poolErr);
+  assert.deepEqual([replayed, flashed], [0, 0], 'replays and flash fixture are skipped on pool failure');
+  assert.match(logged[0], /; readout's film differed between one thread, which repeated, and 8 frame workers; owned browser, server and profile cleaned up$/);
+  const saved = JSON.parse(await fs.readFile(path.join(dir, 'browser.json'), 'utf8'));
+  assert.deepEqual(saved.poolComparison[0].films.map((f) => f.sha), [A, B, A, B], 'saved browser.json holds all four full hashes');
+
+  // When cleanup also fails on a pool failure, withEdge preserves error.report and poolFailed and combines both messages.
+  const devtools = http.createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/json/version') res.end(JSON.stringify({ Browser: 'Fake/1' }));
+    else if (req.url === '/json/list') res.end(JSON.stringify([{ type: 'page', url: 'about:blank', webSocketDebuggerUrl: 'ws://127.0.0.1:1/devtools/page/fake' }]));
+    else res.writeHead(404).end();
+  });
+  await new Promise((resolve) => devtools.listen(0, '127.0.0.1', resolve));
+  t.after(() => devtools.close());
+  class Socket extends FakeSocket {
+    constructor(url) { super(url); queueMicrotask(() => this.open()); }
+    send(data) { this.reply({ id: JSON.parse(data).id, result: {} }); }
+  }
+  const passedThrough = await withEdge('<title>x</title>', {
+    edge: process.execPath, spawn: relaunching(devtools.address().port), WebSocket: Socket, timeoutMs: 20000,
+  }, async () => { throw poolErr; }).catch((e) => e);
+  assert.equal(passedThrough.poolFailed, true, 'withEdge preserves poolFailed');
+  assert.equal(passedThrough.report, poolErr.report, 'withEdge preserves error.report');
+
+  const combined = Object.assign(new Error(poolErr.message + '\nbrowser: cleanup failed: profile p: EBUSY'), { report: poolErr.report, poolFailed: true });
+  logged.length = 0;
+  await assert.rejects(main([], () => runBrowserCheck({ pagePath }, { edge: async () => { throw combined; }, replay: async () => { replayed++; }, dir }), dir),
+    { message: /^browser: readout: .*\nbrowser: cleanup failed: profile p: EBUSY$/ });
+  assert.equal(replayed, 0, 'still skips replays when cleanup also failed');
+  assert.match(logged[0], /; cleanup failed$/);
+});
+
 test('a still PNG must keep the pixels its piece leaves unpainted at alpha 0 and the ones it paints opaque', async (t) => {
   // inspectStill in Node: drawPng is handed the half-painted piece by name, and
   // the decoded PNG's alphas are read per half, unpremultiplied.
