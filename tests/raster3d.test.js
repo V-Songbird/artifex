@@ -7,6 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { box, prism, cylinder, loft, place, camera } = require('../core/solid.js');
+const { fill, toImage, over } = require('../core/maps.js');
 const { createTexture, solidToMesh, sphereMesh, createRenderer } = require('../core/raster3d.js');
 
 const W = 160, H = 120, FRAME = [0, 0, W, H];
@@ -67,7 +68,8 @@ test('a placed cylinder and a loft land where camera().project puts them', () =>
 });
 
 test('a structured clone of a mesh and of a texture draws as the original does', () => {
-  const tex = createTexture({ w: 2, h: 2, channels: 1, data: Uint8Array.from([0, 255, 255, 0]) });
+  // A texture made by the map helpers: white, laid over with red where the mask is 1.
+  const tex = createTexture(over(toImage(fill(2, 2, 1), ['#000000', '#ffffff']), '#ff0000', fill(2, 2, 1)));
   const cam = camera({ eye: [3, -4, 3], target: [0, 0, 0.5], frame: FRAME });
   const mesh = solidToMesh(box([1, 1, 1], [-0.5, -0.5, 0]), { texture: tex });
   const copy = structuredClone({ mesh, tex });
@@ -76,6 +78,8 @@ test('a structured clone of a mesh and of a texture draws as the original does',
   let differ = 0;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i] || a[i] !== c[i]) differ++;
   assert.ok(coverage({ w: W, h: H, data: a }).n > 100, 'the box is not drawn');
+  const [tx, ty] = cam.project([0, 0, 1]).map(Math.floor), o = (ty * W + tx) * 4;
+  assert.ok(a[o] > 200 && a[o + 1] < 20 && a[o + 2] < 20, `the top face reads ${[...a.subarray(o, o + 3)]}, not the texture's red`);
   assert.equal(differ, 0, `${differ} bytes differ from the original's frame`);
 });
 
