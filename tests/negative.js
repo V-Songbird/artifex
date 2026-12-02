@@ -10373,7 +10373,7 @@ const MUTATIONS = [
     expect: 'decorrelate phase-spreads stereo channels deterministically with exact mono-sum preservation and bass-mono centering',
   },
   {
-    why: 'reverb returns to its uncalibrated FDN gain, about 4 dB over room() wet',
+    why: 'reverb returns to its old FDN gain constant, over 10 dB above room() wet once normalised below 600 Hz',
     file: 'core/sound.js',
     from: '  const fdnScale = fdnEnergy > 0 ? (level * 0.082) / Math.sqrt(fdnEnergy) : 0;',
     to: '  const fdnScale = fdnEnergy > 0 ? (level * 0.4) / Math.sqrt(fdnEnergy) : 0;',
