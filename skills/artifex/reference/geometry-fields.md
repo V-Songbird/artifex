@@ -1,7 +1,7 @@
 ---
 type: knowledge
 summary: "Artifex's geometry, path and field helpers and their traps: clipping runs, variable-width stroke outlines, segment queries, offsets, polygon booleans, even scatters, point neighbours and inner circles, isolines, streamlines, resampling, Bézier and corner-spline sampling, height-field shading and capped placement loops, creased and tiling noise; read before a piece clips, offsets, resamples, places marks, draws a line that varies in width or draws a field."
-related_files: ["skills/artifex/SKILL.md", "core/geom.js", "core/mesh.js", "core/spatial.js", "core/clip.js", "core/path.js", "core/field.js", "core/rand.js", "docs/apis/geometry.md", "docs/apis/fields.md"]
+related_files: ["skills/artifex/SKILL.md", "core/geom.js", "core/mesh.js", "core/spatial.js", "core/clip.js", "core/path.js", "core/field.js", "core/rand.js", "core/raster3d.js", "docs/apis/geometry.md", "docs/apis/fields.md"]
 ---
 
 # Geometry and fields
@@ -309,6 +309,28 @@ beside `pts`, and you add whatever end a nib, brush or cut edge needs.
   casts rays at them: the face a ray meets, whether a light reaches a
   point, how open the sky is above it. See
   [solids drawn as lines](../../../docs/apis/solids.md).
+- **Fill the same solids with light, texture and shadow with `core/raster3d.js`.**
+  `solidToMesh` turns a solid into triangles in a material (`color`, a
+  `texture` from `createTexture` of an image that `toImage` or `over` made,
+  `specular`, `metallic`); `sphereMesh` makes a smooth ball. Build meshes and
+  textures in a build stage. Keep one `createRenderer(w, h)` per pixel size in
+  the state and reuse it: `render(meshes, cam, { frame, light, fog })` takes
+  the `camera` that `outlines` uses, and `present(g, 0, 0, W, H)` puts the
+  frame on the surface. The frame starts transparent, so paint the ground
+  under it or pass `background`. Know these limits:
+  - **Raster only.** Declare `outputs: ['raster']`; `present` refuses an SVG
+    surface.
+  - **Cost.** One 960 x 540 frame took about 100 ms in Edge with the
+    prototype this module came from, and about 120 ms in Node with the module.
+    That is fine for stills and films. For live play, render at half size
+    with the camera's `frame` passed to `render`, and draw the frame scaled up.
+  - **Grazing surfaces blur.** The mip level follows the faster of the two
+    screen directions, so a ground seen almost edge-on loses its pattern to
+    its mean colour. A `mipBias` under 0 keeps it sharper and lets it shimmer.
+  - **Mipmaps calm detail smaller than a pixel, not large patterns.** A fine
+    texture stays still as the camera moves. A bold pattern of tiles some
+    pixels wide that sweeps fast across the frame can still flash: count the
+    film's flashes before you keep a fast move over high contrast.
 - **`worley2` and `turbulence` have creases by design.** `f1`, `f2` and each
   folded octave change slope abruptly along cell edges and fold lines, so
   `gradient`, `curl` or `streamline` read off them turn sharply there. Feed a

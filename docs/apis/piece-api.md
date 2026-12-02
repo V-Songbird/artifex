@@ -1,6 +1,6 @@
 ---
 type: api_spec
-summary: "Shows a runnable custom Artifex piece and the public validation, noise, responsive-box, curve-contact and spatial-relation, interactive-piece and session, solving, build-stage reuse, rendering, closed-loop and drawing-rate, camera-rig, key-outline, depth-armature, closed-volume and recess, cross-contour, path-growing, simulation, particle and ribbon, static-layer, sprite, image, colour-dissolve, soundtrack and film-finish entry points."
+summary: "Shows a runnable custom Artifex piece and the public validation, noise, responsive-box, curve-contact and spatial-relation, interactive-piece and session, solving, build-stage reuse, rendering, closed-loop and drawing-rate, camera-rig, key-outline, depth-armature, closed-volume and recess, cross-contour, path-growing, simulation, particle and ribbon, static-layer, sprite, image, filled-solid raster, colour-dissolve, soundtrack and film-finish entry points."
 related_files:
   - core/piece.js
   - core/sim.js
@@ -62,6 +62,8 @@ related_files:
   - tests/page-preview.test.js
   - core/captions.js
   - tests/captions.test.js
+  - core/raster3d.js
+  - tests/raster3d.test.js
 ---
 
 # Piece API
@@ -1656,6 +1658,50 @@ The replay manifest of every saved file names each image under `images`: its `w`
 The page built by `npm run page` shows an **Images** group for a piece that declares images, with each image's name, size, source and rights. The page's `read()` returns them as `images`, a list of `{ name, w, h, channels, source, rights }`, empty for a piece without images.
 
 Run `node --test tests/image.test.js` for the pixel readers, `show`, `sharpen` and `inkRegions`, and `node --test tests/piece.test.js` for the refusals, the copy per solve and the digest. [`tools/fixtures/image-piece.cjs`](../../tools/fixtures/image-piece.cjs) draws discs sized by the tones of an image made in code; `npm run browser` draws it in installed Edge and replays its PNG and its film.
+
+## Filled solids
+
+[`core/raster3d.js`](../../core/raster3d.js) draws the solids of [`core/solid.js`](solids.md) filled, as pixels: each surface lit by a sun and a sky, coloured by a texture, hidden by whatever lies nearer, and shaded where another solid blocks the sun. It computes every pixel on the CPU in a fixed order, so a frame is the same in Node and in every browser. It has no default scene: a frame starts transparent, and every light is white until the piece sets it. A piece that uses it declares `outputs: ['raster']`, because an SVG has no pixels to hold the frame.
+
+| Function | Returns |
+| --- | --- |
+| `createTexture(img, opt)` | A texture from an image `{ w, h, channels, data }` with 1, 3 or 4 channels of sRGB bytes, such as `toImage` and `over` of [the map helpers](maps.md) give, or a solved image. It keeps the image in linear light and each smaller level as the average of the one above. `opt.wrap` is `'repeat'` (default) or `'clamp'`; `opt.filter` is `'trilinear'` (default), `'bilinear'` or `'nearest'`; `opt.mipBias` (default 0) adds to the chosen level. Alpha is not read. |
+| `solidToMesh(solid, material, opt)` | The solid as triangles. A face marked `soft`, such as a cylinder's side, is lit smooth. `opt.uvMode` lays the texture on: `'box'` (default, each face from the axis it faces most), `'planar'` (x and y) or `'cylindrical'` (round z through `opt.uvOrigin`); `opt.uvScale` (default 1) repeats it per world unit. `opt.castShadow` and `opt.receiveShadow` default to `true`; `opt.doubleSided` (default `false`) also draws faces turned away from the eye. |
+| `sphereMesh(center, radius, material, opt)` | A smooth sphere of `opt.stacks` (default 16) by `opt.slices` (default 28) facets, its texture laid round it `opt.uvScale` times (`[across, down]`, default `[2, 1]`). |
+| `createRenderer(w, h, opt)` | A renderer of `w` x `h` pixels, each side from 1 to 16384, with a shadow map `opt.shadowSize` texels square (default 512, 0 for none): `{ w, h, rgba, depth, render, present }`. |
+
+A material is `{ color, texture, specular, shininess, metallic, ambient }`: `color` (default `'#ffffff'`) multiplies the texture; `specular` (default 0) is the highlight's strength and `shininess` (default 32) its tightness; `metallic` (0 to 1, default 0) tints the highlight by the surface colour; `ambient` (default 1) scales the sky's light.
+
+`render(meshes, cam, opt)` clears the renderer's buffers, draws `meshes` seen by a [`camera`](solids.md), perspective or orthographic, and returns the frame as an image `{ w, h, channels: 4, data }`. The same buffer comes back on every call, so copy it to keep a frame. Its options:
+
+| Option | Meaning |
+| --- | --- |
+| `frame` | The camera's `[x, y, w, h]` in design units, laid over the whole buffer. Default `[0, 0, w, h]`. Pass the camera's own frame when the renderer's size is not the design size. |
+| `near` | The depth, in world units, at which triangles reaching towards or behind the eye are cut. Default 0.05. |
+| `background` | A colour that fills the pixels no mesh covers. By default they stay transparent. |
+| `light` | `{ dir, color, intensity, sky, skyIntensity, ground, groundIntensity }`. The sun shines along `-dir` (default `[0.55, -0.45, 0.72]`); the sky lights surfaces facing up (+z) and the ground those facing down. Colours default to `'#ffffff'`, intensities to 1, 0.3 and 0.15. |
+| `shadows` | `false` leaves the shadow map out. Default `true`. |
+| `fog` | `{ color, start, end }`: the colour mixes in between those depths. Default none. |
+
+`present(g, x, y, dw, dh)` puts the last frame on a raster surface at `[x, y, dw, dh]` (default `[0, 0, w, h]`) in the surface's current units, smoothed when scaled. It copies the frame on every call, so an animation shows each new frame. A vector surface refuses by name; another surface without a canvas, such as the benchmark's null surface, gets nothing.
+
+Make meshes and textures in a build stage, and keep one renderer per pixel size in the state:
+
+```js
+draw(g, state, t) {
+  const cam = camera({ eye: orbit(t), target: [0, 0, 1], lens: 40, frame: [0, 0, W, H] });
+  state.renderer.render(state.meshes, cam, { light: { dir: [-0.6, -0.3, 0.55] } });
+  state.renderer.present(g, 0, 0, W, H);
+}
+```
+
+Limits to plan for:
+
+- **Cost.** A 960 x 540 frame of about 1,000 to 1,400 triangles with textures and shadows took about 100 ms in Edge with the prototype this module was built from, and about 120 ms in Node with the module. Stills and films have time for that; live play does not. For live play, render at half size, `createRenderer(W / 2, H / 2)` with `frame: [0, 0, W, H]`, and `present` it at full size.
+- **Grazing surfaces blur.** The mip level follows the faster of the two screen directions (isotropic filtering), so a surface seen almost edge-on fades to its mean colour. A `mipBias` under 0 keeps it sharper and lets it shimmer.
+- **Mipmaps calm detail, not patterns.** Texture detail smaller than a pixel holds still as the camera moves. Large high-contrast patterns that sweep fast across the frame can still flash: check the film's [flash count](#the-exports-flash-count).
+
+Run `node --test tests/raster3d.test.js` for the camera fit, culling, depth, near-plane cut, perspective texture, mip level, shadow, cracks, `present` and refusals.
 
 ## Soundtrack
 

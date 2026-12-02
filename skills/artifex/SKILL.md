@@ -212,6 +212,8 @@ require('artifex/core/deform.js')  // shapeMesh (holes + gap-safe), deformer (ge
 require('artifex/core/solid.js')   // box, prism, cylinder, loft, tube, place, clipSolid, camera, outlines,
   // ellipsoid, hullOutline, bvh, sdfSphere, sdfBox, sdfCapsule, sdfTorus,
   // sdfPlace, sdfSmooth, marchSdf, sdfOutlines (3D meshes, rays, smooth SDFs & contours)
+require('artifex/core/raster3d.js') // createTexture, solidToMesh, sphereMesh, createRenderer
+  // (solids filled, textured, shadowed as pixels; raster only; see geometry and fields)
 require('artifex/core/camera.js')  // rig (depth planes, chained moves, bounds to paint)
 require('artifex/core/maps.js')    // fill, noise, cells, warp, levels, steps, blur,
   // guidedFilter, slopeBlur, combine, shade, relief, distance, summedArea, coc, variableBlur,

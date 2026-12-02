@@ -1526,6 +1526,71 @@ const MUTATIONS = [
     expect: 'steps antialias changes only cells at a boundary and follows the edge\'s coverage',
   },
 
+  // --- filled solids -----------------------------------------------------------
+  {
+    why: 'an empty frame clears to opaque black, so the piece\'s own ground is hidden',
+    file: 'core/raster3d.js',
+    from: 'if (background === undefined || background === null) u32.fill(0);',
+    to: 'if (background === undefined || background === null) u32.fill(0xff000000);',
+    expect: 'a frame starts transparent, and a background colour fills it opaque',
+  },
+  {
+    why: 'an orthographic camera is read back without its eye, so solids land off their projected place',
+    file: 'core/raster3d.js',
+    from: 'cx: m[0][3] + scale * dot(right, eye)',
+    to: 'cx: m[0][3]',
+    expect: 'a solid lands where camera().project puts it: perspective, orthographic, an offset frame and half size',
+  },
+  {
+    why: 'faces toward the eye are culled instead of the ones turned away',
+    file: 'core/raster3d.js',
+    from: 'if (area > 0) { if (!mesh.doubleSided) continue;',
+    to: 'if (area < 0) { if (!mesh.doubleSided) continue;',
+    expect: 'a solid\'s faces toward the eye are drawn, and lit from the eye\'s side',
+  },
+  {
+    why: 'the depth test is dropped, so the last solid drawn covers a nearer one',
+    file: 'core/raster3d.js',
+    from: 'if (z > c.near && z < depth[idx]) {',
+    to: 'if (z > c.near) {',
+    expect: 'a nearer solid hides a farther one, whichever is drawn first',
+  },
+  {
+    why: 'triangles reaching behind the eye are not cut at the near plane',
+    file: 'core/raster3d.js',
+    from: 'const verts = behind ? CLIP_OUT : CLIP_IN, n = behind ? clipNear(near) : 3;',
+    to: 'const verts = CLIP_IN, n = 3;',
+    expect: 'a ground passing under the eye is cut at the near plane, and fills the picture below the horizon',
+  },
+  {
+    why: 'one vertex\'s attributes are not divided by its depth, so a texture slides across the screen',
+    file: 'core/raster3d.js',
+    from: 'verts[i0 + s] * nk * q0;',
+    to: 'verts[i0 + s] * nk;',
+    expect: 'a texture is read in perspective: a seam lands where the camera projects it',
+  },
+  {
+    why: 'the mip level is never chosen, so a far fine texture aliases',
+    file: 'core/raster3d.js',
+    from: 'lod = rho2 > 1 ? 0.5 * Math.log2(rho2) : 0;',
+    to: 'lod = 0;',
+    expect: 'a far, fine texture reads as its mean in linear light and holds still, where nearest flickers',
+  },
+  {
+    why: 'the shadow map is never read, so nothing is in shadow',
+    file: 'core/raster3d.js',
+    from: 'const sh = c.sm && c.receive && ndotl > 0 ? lit(c.sm, wx, wy, wz, nx, ny, nz, ndotl) : 1;',
+    to: 'const sh = 1;',
+    expect: 'a solid between the sun and the ground darkens it, and only there',
+  },
+  {
+    why: 'present keeps putting the first frame it copied, so an animation freezes',
+    file: 'core/raster3d.js',
+    from: '    copy.img.data.set(rgba);\n',
+    to: '',
+    expect: 'present puts each new frame on the surface, not the first one again',
+  },
+
   // --- the frame lattice --------------------------------------------------
   {
     why: 'a piece that does not loop is walked on the looping lattice, so a frame is lost',
