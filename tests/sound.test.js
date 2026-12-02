@@ -3467,6 +3467,60 @@ test('reverb combines 8-channel unitary Hadamard FDN and filtered velvet noise, 
   assert.throws(() => makeRev({ density: 50 }), /reverb hall: density must be pulses a second from 200 to 10000/);
 });
 
+test('reverb sits level with room at size 1.8 and holds its low-mids whatever bright, dark and size are', () => {
+  const { Context } = fakeAudio();
+  // What the browser plays: a normalizing convolver's impulse scaled as Chromium scales it.
+  const played = (conv) => {
+    const buf = conv.buffer, chs = [0, 1].map((c) => buf.getChannelData(c));
+    let p = 0;
+    for (const x of chs) for (const v of x) p += v * v;
+    const scale = conv.normalize ? (10 ** (-58 / 20) * (44100 / RATE)) / Math.max(0.000125, Math.sqrt(p / (2 * buf.length))) : 1;
+    return chs.map((x) => Float64Array.from(x, (v) => v * scale));
+  };
+  // Energy through a 0 dB-peak band-pass at `hz`, in dB, averaged over channels.
+  const bandDb = (chs, hz) => {
+    const w = (2 * Math.PI * hz) / RATE, alpha = Math.sin(w) / 1.4, a0 = 1 + alpha;
+    const b0 = alpha / a0, a1 = (-2 * Math.cos(w)) / a0, a2 = (1 - alpha) / a0;
+    let e = 0;
+    for (const x of chs) {
+      let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+      for (const v of x) { const y = b0 * (v - x2) - a1 * y1 - a2 * y2; x2 = x1; x1 = v; y2 = y1; y1 = y; e += y * y; }
+    }
+    return 10 * Math.log10(e / chs.length);
+  };
+  const make = (f, opts, seed = 1, name = 'hall') => played(f(new Context(2, RATE, RATE), rng(seed), name, opts));
+  const fixed = (v) => v.toFixed(2);
+
+  // 100% wet, averaged over seeds, within 1 dB of room() at the same size, in the low-mids and the mids.
+  const seeds = [[1, 'hall'], [2, 'room'], [7, 'a']];
+  for (const hz of [400, 1500]) {
+    const gap = seeds.reduce((s, [seed, name]) => s + bandDb(make(reverb, { size: 1.8 }, seed, name), hz)
+      - bandDb(make(room, { size: 1.8 }, seed, name), hz), 0) / seeds.length;
+    assert.ok(Math.abs(gap) < 1, `reverb wet sits ${fixed(gap)} dB from room wet at ${hz} Hz`);
+  }
+
+  // Low-mids within 1 dB across bright, dark and size; bright and dark still take the highs.
+  const spaces = { defaults: {}, dark350: { dark: 350 }, dark4500: { dark: 4500 }, warm: { size: 2, bright: 2800, dark: 350 },
+    lit: { size: 2, bright: 12000, dark: 4500 }, small: { size: 0.45, predelay: 0.008 }, hall: { size: 4, predelay: 0.045 } };
+  const low = Object.entries(spaces).map(([k, o]) => [k, bandDb(make(reverb, o), 400)]);
+  const lows = low.map(([, v]) => v);
+  assert.ok(Math.max(...lows) - Math.min(...lows) < 1, `low-mids across spaces: ${low.map(([k, v]) => `${k} ${fixed(v)}`).join(', ')}`);
+  const highs = ['warm', 'lit', 'dark350', 'dark4500'].map((k) => bandDb(make(reverb, spaces[k]), 4000));
+  assert.ok(highs[1] - highs[0] > 3, `bright 12000 keeps ${fixed(highs[1] - highs[0])} dB more at 4 kHz than bright 2800`);
+  assert.ok(highs[3] - highs[2] > 0.5, `dark 4500 keeps ${fixed(highs[3] - highs[2])} dB more at 4 kHz than dark 350`);
+
+  // With dry: true the wet tail sits 9 to 11.5 dB under the direct arrival, so dry and wet leave headroom.
+  const staged = make(reverb, { dry: true });
+  let wet = 0;
+  for (const x of staged) for (let i = 1; i < x.length; i++) wet += x[i] * x[i];
+  const wetDb = 10 * Math.log10(wet / 2);
+  assert.ok(wetDb < -9 && wetDb > -11.5, `wet energy ${fixed(wetDb)} dB against the direct arrival`);
+
+  // level scales the whole wet linearly, as a foley send does.
+  const halfDb = bandDb(make(reverb, { level: 0.5 }), 400) - bandDb(make(reverb, {}), 400);
+  assert.ok(Math.abs(halfDb + 6.0206) < 0.01, `level 0.5 moves the wet ${halfDb.toFixed(4)} dB`);
+});
+
 // ---------------------------------------------------------------------------
 // Pre-registered predictions for modal materials & null-free Gaussian contact,
 // unpitched sub weight & 4x oversampled saturation, 30-150 Hz roughness tremolo,

@@ -1730,6 +1730,11 @@ function nextPrime(n) {
  * includes the distance-attenuated (`-15 * z` dB) and air-absorbed (`16000 / 8^z`
  * Hz) direct arrival at sample 0 so Direct-to-Reverberant Ratio falls
  * monotonically with depth.
+ *
+ * At `level` 1 the 100% wet output sits level with `room()` at size 1.8, its
+ * energy about 10 dB under the direct arrival. Its energy below 600 Hz is held
+ * whatever `bright`, `dark` and `size` are, so a dark or small space loses
+ * highs instead of gaining low-mids.
  */
 function reverb(ctx, R, name, opts = {}) {
   const who = `reverb ${name}`;
@@ -1801,7 +1806,10 @@ function reverb(ctx, R, name, opts = {}) {
   const fdnL = new Float64Array(tailN), fdnR = new Float64Array(tailN);
   const d = new Float64Array(8), f = new Float64Array(8);
   const s8 = 1 / Math.sqrt(8);
-  let fdnEnergy = 0;
+  // Wet energy is normalised below 600 Hz, so `bright`, `dark` and `size` take
+  // highs away or move them in time instead of lifting the low-mids.
+  const aLow = Math.exp((-2 * Math.PI * 600) / sr);
+  let fdnEnergy = 0, lowL = 0, lowR = 0;
   const riseTau = 0.012 * sr;
   for (let i = 0; i < tailN; i++) {
     for (let k = 0; k < 8; k++) {
@@ -1827,9 +1835,12 @@ function reverb(ctx, R, name, opts = {}) {
     const r = 0.5 * swell * (d[1] - d[3] + d[5] - d[7]);
     fdnL[i] = l;
     fdnR[i] = r;
-    fdnEnergy += 0.5 * (l * l + r * r);
+    lowL = (1 - aLow) * l + aLow * lowL;
+    lowR = (1 - aLow) * r + aLow * lowR;
+    fdnEnergy += 0.5 * (lowL * lowL + lowR * lowR);
   }
-  const fdnScale = fdnEnergy > 0 ? (level * 0.4) / Math.sqrt(fdnEnergy) : 0;
+  // Calibrated so 100% wet averages level with room() at size 1.8 below 4 kHz.
+  const fdnScale = fdnEnergy > 0 ? (level * 0.082) / Math.sqrt(fdnEnergy) : 0;
 
   // 2. Stereo Filtered Velvet Noise early reflection cluster (first 80 ms),
   // progressively low-passed and coupled to depth `z`.
@@ -1847,18 +1858,19 @@ function reverb(ctx, R, name, opts = {}) {
       raw[idx] = (R(name, key, 2 * m + 1) < 0.5 ? -1 : 1) * Math.exp((-2.2 * idx) / earlyN);
     }
     // Reference z=0 energy uses `bright -> dark` so `z` genuinely darkens and attenuates early energy.
-    let lpZ = 0, lp0 = 0;
+    let lpZ = 0, lp0 = 0, low0 = 0;
     for (let i = 0; i < earlyN; i++) {
       const u = i / earlyN;
       const aZ = Math.exp((-2 * Math.PI * earlyTop * (earlyFloor / earlyTop) ** u) / sr);
       const a0 = Math.exp((-2 * Math.PI * bright * (dark / bright) ** u) / sr);
       lpZ = (1 - aZ) * raw[i] + aZ * lpZ;
       lp0 = (1 - a0) * raw[i] + a0 * lp0;
+      low0 = (1 - aLow) * lp0 + aLow * low0;
       arr[i] = lpZ;
-      earlyRefEnergy += 0.5 * lp0 * lp0;
+      earlyRefEnergy += 0.5 * low0 * low0;
     }
   });
-  const earlyScale = earlyRefEnergy > 0 ? (level * 0.3 * (1 - 0.55 * z)) / Math.sqrt(earlyRefEnergy) : 0;
+  const earlyScale = earlyRefEnergy > 0 ? (level * 0.0615 * (1 - 0.55 * z)) / Math.sqrt(earlyRefEnergy) : 0;
 
   const fadeStart = tailN - fadeN;
   for (let i = 0; i < tailN; i++) {

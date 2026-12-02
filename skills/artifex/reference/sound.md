@@ -461,6 +461,9 @@ const hall = room(ctx, R, 'room', { size: 1.6 });     // a convolver of seeded n
   `wet`, which suits events you want heard in the same space. `size` is the
   seconds it takes to fall to -60 dB: under half a second is a small space,
   two or more a hall. Another seed is another room of the same size.
+  `reverb`, the depth-coupled room, sits level with a `room` of size 1.8 at
+  `level` 1 and keeps its low-mids whatever `bright`, `dark` and `size` are, so
+  either takes the same send.
 - **Lay a bed under the effects, one per place.** A film whose sounds all
   start and stop on events has silence between them. A bed per place, one or
   two voices with a slow attack and a hold across the place, low in pitch and
