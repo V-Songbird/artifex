@@ -8835,10 +8835,10 @@ const MUTATIONS = [
     expect: 'the command streams the joined film to disk, byte for byte the film joined in memory, and leaves nothing when it refuses',
   },
   {
-    why: '--joins counts flashes from each join on, scene by scene, so a flash that straddles a join is not counted',
+    why: '--joins reports flashes only from each join on, so a flash that straddles a join goes unreported',
     file: 'tools/stitch.js',
-    from: 'from = Math.max(0, at - 2 * ring)',
-    to: 'from = at',
+    from: 'reportStart: Math.max(0, at - ring)',
+    to: 'reportStart: at',
     expect: '--joins reads each join of a joined film: a planted 5% shift as a jump, another picture as a new shot, the same frame as no cut, and a flash that straddles a join',
   },
   {

@@ -5073,9 +5073,10 @@ test('contact sheet: joinCut reads a join\'s planted 5% shift as a jump, another
   const turned = joinCut(before, shapesFrame(a, { k: 1.2, deg: 5 }));
   assert.equal(turned.cut, 'jump', JSON.stringify(turned));
   assert.ok(Math.abs(turned.scale - 1.2) <= 0.02 && Math.abs(turned.tilt - 5) <= 0.5 && turned.jump <= 0.005, JSON.stringify(turned));
-  // Past 1.5 times the scale is a new framing, and other discs on the same ground a new shot.
+  // Past 1.5 times the scale is a new framing, and other discs on the same ground a new shot:
+  // seeds 9, 22 and 5 fit only at a bound, while 7 and 15 fit inside the bounds and leave half their edges off.
   assert.equal(joinCut(before, shapesFrame(a, { k: 1.6 })).cut, 'new shot');
-  for (const seed of [9, 22, 5]) {
+  for (const seed of [9, 22, 5, 7, 15]) {
     const other = joinCut(before, shapesFrame(someShapes(seed)));
     assert.equal(other.cut, 'new shot', `seed ${seed}: ${JSON.stringify(other)}`);
     assert.ok(other.off >= JOIN_RULES.off && other.jump === null && other.shift === null);
