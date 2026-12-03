@@ -1,6 +1,6 @@
 # Artifex
 
-[![A cream bird in a night sky, drawn by code](assets/icon.png)](assets/icon.cjs)
+[![A cream swift climbing over a vermilion underwing on an obsidian ground, drawn by code](assets/icon.png)](assets/icon.cjs)
 
 **Art from code: one seeded piece draws a page, a PNG, an SVG and a film with sound, and each file carries the recipe that redraws it.**
 
