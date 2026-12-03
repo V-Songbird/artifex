@@ -2318,7 +2318,9 @@ ${parts.join('\n')}
 // Edge 158 at 1920 x 1080, a picture moved 5% left 0 of its edge blocks off
 // and other pictures 0.50 to 0.68; on frames drawn at 320 x 180, the same
 // picture moved, scaled or tilted left 0 to 0.01, with one or two discs added
-// 0.24 to 0.29, and other discs on the same ground 0.39 to 0.50.
+// 0.24 to 0.29, and 59 other placements of discs on the same ground 0.23 to
+// 0.62: three fall under `off`, and two of them fit inside the bounds and read
+// as a jump, so a jump between two unlike pictures of the same kind can occur.
 const JOIN_RULES = { shift: 1 / 3, scale: 1.5, tilt: 15, overlap: 0.5, off: 1 / 3 };
 
 // A bilinear read of grid `img`, `w` wide and `h` tall, at (x, y) inside it.
