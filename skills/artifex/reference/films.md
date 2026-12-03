@@ -3637,10 +3637,11 @@ them as its pivots.
   least √(a² + b² + 2ab cos θ), with a and b the two lengths and θ the
   range's end: about 0.86 head for an upper arm of 1.5 heads and a forearm of
   1.2 at 145°, and about 1.25 heads for a thigh of 1.54 and a shin of 1.71 to
-  the ankle at 135°. The end then lands short of the old target and
-  `reached` stays true, so a hand on a support or a planted foot that the
-  clamp would move takes the difference in the root instead: the trunk
-  leans or the pelvis drops until the target lies at that span. One
+  the ankle at 135°. The end then lands past the old target, farther from
+  the root, and `reached` stays true, so a hand on a support or a planted
+  foot that must stay put takes the difference in the root instead: the
+  shoulder or the pelvis moves away from it until the target lies at that
+  span, as the trunk leans back or the hips rise. One
   `bendDir` per limb in the body's own frame, the same on every key, as
   [paint over a hidden mannequin](#paint-over-a-hidden-mannequin) sets it,
   keeps the joint on its side. `fabrik` holds a range with a hinge on the
@@ -3653,8 +3654,11 @@ them as its pivots.
   same angle, or `maxBend`, caps only the amount: the joint can fold out of
   the hinge's plane or to the wrong side, so they suit a ball joint such as a
   shoulder or a hip. On about 350 targets in front of a hanging arm, the
-  hinge kept the side and the range on every one, and a 145° cone folded the
-  forearm to the wrong side on 154.
+  hinge kept the side and the range on every one, and a round 145° cone
+  folded the forearm to the wrong side on 154. An elliptic cone,
+  `[up, down, left, right]` with `up` on the fold's side and the other three
+  at 2°, kept the side too but left 319 of 350 targets within the span
+  unreached, so the hinge is the limit for an elbow or a knee.
 - **A limb's paint order is decided part by part, from its far end, against
   the trunk.** In a three-quarter view one limb can lie on both sides of the
   trunk: a far arm whose hand rests on the chest has its upper arm behind the
@@ -3671,9 +3675,11 @@ them as its pivots.
   that changes side on a frame is a planned change `layerSwaps` reports. It
   orders whole fills where the limb is another material, such as a sleeve,
   or a [hinged part](#hinged-figures), which `partFrames` paints in any
-  order; on one painted silhouette it orders the contour and modelling marks,
-  far to near, as [paint over a hidden mannequin](#paint-over-a-hidden-mannequin)
-  says.
+  order. On one painted silhouette it refines the far-to-near order of the
+  contour and modelling marks that
+  [paint over a hidden mannequin](#paint-over-a-hidden-mannequin) sets by
+  mean depth: where a limb's part overlaps the trunk, its side of the trunk's
+  near surface decides, whatever the two mean depths say.
 - **Each row shows on the poses.** A front and a profile key, and a `--loupe`
   crop at the middle of each blend, show a raised shoulder rising only past
   40°, the elbow point holding still through a forearm roll, and the heel
@@ -4091,7 +4097,7 @@ face.
 - **A hand that holds keeps its wrist in a working range.** Holding a
   handle, a hook or a cup, the wrist stays within about 30° back and 5°
   forward of the forearm's line, and 10° toward the thumb and 15° toward the
-  little finger: the range ten adults used across 52 standardized tasks
+  little finger: the range ten normal subjects used across 52 standardized tasks
   (Palmer, Werner, Murphy and Glisson, "Functional wrist motion: a
   biomechanical study", *Journal of Hand Surgery* 10A, 1985, 39-46). A pose
   that needs more turns the forearm or moves the elbow instead; the
