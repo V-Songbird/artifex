@@ -13,7 +13,7 @@ const {
   page, parseArgs, printData, photoCrop, cropReference, measureSound, soundProfile, soundStems, shotGaps, silentSpans, SOUND_HELPERS, cellViews, styleStats, styleGap, styleText, frameGap, frameText, FRAME_THRESHOLD, FRAME_GRID, planSheet, sweepLabels, planStrip, pixelBounds, measureFrame, frameDetail, gridChange, stripFlags, trustedCell, STRIP_RULES,
   main, sheetPlans, sheetStem, sheetWidth, drawsInPage, refuseSheet, soundPicture, soundSummary, beatSummary, shotList, USAGE,
   contactList, CONTACT_WINDOW, MAX_CONTACTS, recordMarks, paintOrder, layerSwaps, partCover, figureFill, silhouette, PAINT, armatureList, jointFaults, armatureText, ARMATURE_RULES,
-  viewPlan, planText, planPage, cutPlan, cutOverlay, strayEdge, massShare, litArea, CUT_RULES, declaredValues, levelText, failureText,
+  viewPlan, planText, planPage, cutPlan, cutOverlay, strayEdge, massShare, litArea, CUT_RULES, joinCut, JOIN_RULES, declaredValues, levelText, failureText,
   SENSITIVITY, sweepAxes, sweepSensitivity, sensitivityText,
 } = require('../tools/contact-sheet.js');
 const { styleCause } = require('../tools/styles.js');
@@ -5029,6 +5029,64 @@ test('contact sheet: strayEdge finds a strong outgoing edge in the ring around t
   assert.ok(massShare(block(true)) > 0.55);
   assert.ok(massShare(block(false)) < 0.45);
   assert.equal(massShare(frameDetail(greyImage(160, 80, () => 90))), null);
+});
+
+/**
+ * A 320 x 180 frame of `shapes`, [x, y, radius, [r, g, b]] discs in frame
+ * widths from the frame's middle, on a ground darkening downwards, the picture
+ * moved by `dx` frame widths, `k` times as large and turned `deg` degrees
+ * clockwise about the middle.
+ */
+function shapesFrame(shapes, { dx = 0, k = 1, deg = 0 } = {}) {
+  const W = 320, H = 180, data = new Uint8ClampedArray(W * H * 4), t = (deg * Math.PI) / 180;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const u = (x + 0.5 - W / 2) / W - dx, v = (y + 0.5 - H / 2) / W;
+      const cu = (Math.cos(t) * u + Math.sin(t) * v) / k, cv = (Math.cos(t) * v - Math.sin(t) * u) / k;
+      const disc = shapes.find(([sx, sy, r]) => (cu - sx) ** 2 + (cv - sy) ** 2 < r * r);
+      data.set([...(disc ? disc[3] : [60, 70, 110 - 50 * cv]), 255], (y * W + x) * 4);
+    }
+  }
+  return { data, width: W, height: H };
+}
+
+/** `n` discs placed by `seed`, as shapesFrame takes them. */
+function someShapes(seed, n = 14) {
+  const r = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
+  return Array.from({ length: n }, () => [r() * 1.2 - 0.6, r() * 0.7 - 0.35, 0.03 + r() * 0.08, [r() * 255, r() * 255, r() * 255].map(Math.round)]);
+}
+
+test('contact sheet: joinCut reads a join\'s planted 5% shift as a jump, another picture as a new shot and the same frame as no cut', () => {
+  const a = someShapes(1), before = shapesFrame(a);
+  // The same frame again: no cut.
+  const same = joinCut(before, shapesFrame(a));
+  assert.equal(same.cut, 'none');
+  assert.equal(same.change, 0);
+  assert.equal(same.jump, null);
+  // The picture moved 5% of the frame's width to the right: a jump of 0.05 frame widths.
+  const moved = joinCut(before, shapesFrame(a, { dx: 0.05 }));
+  assert.equal(moved.cut, 'jump', JSON.stringify(moved));
+  assert.ok(Math.abs(moved.jump - 0.05) <= 0.005 && Math.abs(moved.shift.x - 0.05) <= 0.005 && Math.abs(moved.shift.y) <= 0.005, JSON.stringify(moved));
+  assert.ok(Math.abs(moved.scale - 1) <= 0.01 && Math.abs(moved.tilt) <= 0.5, JSON.stringify(moved));
+  assert.ok(moved.off < JOIN_RULES.off);
+  // Scaled 1.2 times and turned 5 degrees about the middle: a jump that stays put.
+  const turned = joinCut(before, shapesFrame(a, { k: 1.2, deg: 5 }));
+  assert.equal(turned.cut, 'jump', JSON.stringify(turned));
+  assert.ok(Math.abs(turned.scale - 1.2) <= 0.02 && Math.abs(turned.tilt - 5) <= 0.5 && turned.jump <= 0.005, JSON.stringify(turned));
+  // Past 1.5 times the scale is a new framing, and other discs on the same ground a new shot.
+  assert.equal(joinCut(before, shapesFrame(a, { k: 1.6 })).cut, 'new shot');
+  for (const seed of [9, 22, 5]) {
+    const other = joinCut(before, shapesFrame(someShapes(seed)));
+    assert.equal(other.cut, 'new shot', `seed ${seed}: ${JSON.stringify(other)}`);
+    assert.ok(other.off >= JOIN_RULES.off && other.jump === null && other.shift === null);
+  }
+  // Two flat frames have no edge to compare.
+  assert.deepEqual(joinCut(greyImage(320, 180, () => 40), greyImage(320, 180, () => 200)).off, null);
+  assert.equal(joinCut(greyImage(320, 180, () => 40), greyImage(320, 180, () => 200)).cut, 'new shot');
+  // The mass is the cut pair's: a dark block left, then right, is flipped.
+  const block = (left) => greyImage(320, 180, (x, y) => ((left ? x < 100 : x >= 220) && y > 40 && y < 140 ? 20 : 230));
+  const flipped = joinCut(block(true), block(false));
+  assert.ok(flipped.mass.out > 0.55 && flipped.mass.in < 0.45 && flipped.flipped, JSON.stringify(flipped));
 });
 
 test('contact sheet: a --shots --cuts page blends each cut\'s last frame under the next first frame and reports each cut in window.__sheet.cuts', (t) => {

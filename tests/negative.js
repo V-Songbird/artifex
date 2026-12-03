@@ -8835,6 +8835,20 @@ const MUTATIONS = [
     expect: 'the command streams the joined film to disk, byte for byte the film joined in memory, and leaves nothing when it refuses',
   },
   {
+    why: '--joins counts flashes from each join on, scene by scene, so a flash that straddles a join is not counted',
+    file: 'tools/stitch.js',
+    from: 'from = Math.max(0, at - 2 * ring)',
+    to: 'from = at',
+    expect: '--joins reads each join of a joined film: a planted 5% shift as a jump, another picture as a new shot, the same frame as no cut, and a flash that straddles a join',
+  },
+  {
+    why: 'a join reads as a jump however much of the picture still differs after the re-framing',
+    file: 'tools/contact-sheet.js',
+    from: 'cut.off === null || cut.off >= JOIN_RULES.off || bounded',
+    to: 'cut.off === null || bounded',
+    expect: 'contact sheet: joinCut reads a join\'s planted 5% shift as a jump, another picture as a new shot and the same frame as no cut',
+  },
+  {
     why: 'shots takes two shots with one name, so a cue table or a strip that finds a shot by name finds the first',
     file: 'core/time.js',
     from: '    if (out.some((shot) => shot.name === name)) throw',

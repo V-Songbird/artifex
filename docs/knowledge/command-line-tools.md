@@ -705,7 +705,7 @@ Run `node --test tests/flash.test.js tests/flash-cli.test.js tests/cli.test.js` 
 
 ## Joining films
 
-`npm run stitch -- <a.mp4> <b.mp4> [more.mp4 ...] -o <out.mp4>` joins MP4 films saved by Artifex into one film, in the order given, without encoding them again. Use it for a film too long to export in one tab: export each scene with `npm run film`, then join the scene films. The films must share their size, frame rate and codec configuration, so export every scene at the same `--scale` and `--bitrate`, and with the same soundtrack codec. [Joining scene films](output-formats.md#joining-scene-films) describes what the join does to the pictures, the sound and the replay manifest.
+`npm run stitch -- <a.mp4> <b.mp4> [more.mp4 ...] -o <out.mp4> [--joins]` joins MP4 films saved by Artifex into one film, in the order given, without encoding them again. Use it for a film too long to export in one tab: export each scene with `npm run film`, then join the scene films. The films must share their size, frame rate and codec configuration, so export every scene at the same `--scale` and `--bitrate`, and with the same soundtrack codec. [Joining scene films](output-formats.md#joining-scene-films) describes what the join does to the pictures, the sound and the replay manifest.
 
 1. Export each scene, for example `npm run film -- ./scene-1.cjs --out scenes/1.mp4`, and the same for the other scenes.
 2. Join them: `npm run stitch -- scenes/1.mp4 scenes/2.mp4 scenes/3.mp4 -o film.mp4`. The command prints one line with the scene count, frames, length, size, rate and soundtrack codec, and how many milliseconds after its first frame each later scene's sound starts.
@@ -713,7 +713,32 @@ Run `node --test tests/flash.test.js tests/flash-cli.test.js tests/cli.test.js` 
 
 `-o` (or `--out`) is required, must end in `.mp4`, and must not name one of the films being joined. Relative paths resolve from npm's invocation directory. A film that cannot be joined is refused before anything is written, naming the film and the difference, and the command exits nonzero.
 
-Run `node --test tests/stitch.test.js` for the joined frames and packets with AAC and Opus, each scene's recorded frames, sound position and judged samples, films without sound, every refusal, the command's arguments and output, and replay's plan, seeks, sound judgement and output for a joined film. The tests join films exported against stand-in encoders. Hearing a joined soundtrack and decoding its frames needs installed Edge, through `npm run replay`.
+### Reading the joins
+
+When each scene is its own piece, the cuts between scenes sit at the joins, where neither the scene's own [cut pairs](#cut-pairs) nor its own flash count can see them. Add `--joins` to measure every join once the joined film is written. It needs installed Edge, which decodes each join's frames from the film.
+
+```sh
+npm run stitch -- scenes/1.mp4 scenes/2.mp4 scenes/3.mp4 -o film.mp4 --joins
+```
+
+After its usual line, the command prints one line per join, such as:
+
+```text
+  join 1 at 1.000 s, scene 1 to 2: jump: the same picture moved 0.05 frame widths (0.05 right, 0 down), 1 times as large, turned 0 degrees (change 17.964, 0.0% of its edges off); from a second before it to a second after, 0 general and 0 red flashes.
+```
+
+Each line measures the last frame before the join against the first frame after it, both read at most 320 pixels wide, in the cut pairs' terms:
+
+- **change** is the mean luma step between the two frames' block grids, from 0 to 255, as the [time strips](#time-strips) measure a change. Under 2, the hold threshold, the line reads `no cut, the picture holds`.
+- **jump** means the frame after is the frame before re-framed. The command searches for the move, scale and turn that best lay the frame before over the frame after, within a third of the frame's width each way, 1.5 times larger or smaller, and 15 degrees either way. The **edges** are the blocks where luma steps by 32 or more to a neighbour, in either frame. When under a third of them still differ by more than 32 after that re-framing, the line gives how far the middle of the picture moved, in frame widths as a cut pair's jump is given, how many times larger it is and how many degrees it turned clockwise. A smaller change than 1.5 times the scale or about 30 degrees around the subject reads as lost frames; see [continuity](../../skills/artifex/reference/films.md#continuity).
+- **new shot** means no re-framing in those bounds lays the pictures over each other, a re-framing reaches a bound, or neither frame has an edge.
+- **mass flipped** appears when the two frames' mass lies on opposite sides, as a cut pair's `flipped`.
+
+The flashes come from `flashCounter` in [`core/flash.js`](../../core/flash.js), run over the frames on both sides of the join as one stretch. A flash that starts in one scene and ends in the next therefore counts, though neither scene's own count shows it. Each line gives the general and red flashes from a second before the join to a second after, counted with one more second of context each side and clipped to the film. When some second holds more than three, the line ends with the same warning a film export gives. In a scratch film whose two scenes each flashed twice in a second, the count across their join found four.
+
+The measures report and never change the exit code. The joined film is written before Edge starts. If Edge cannot run or decode a join, the command names the failure and exits 1, and the joined film stays in place. From Node, `measureJoins(file)` in `tools/stitch.js` returns each join's measures, and `joinCut(before, after)` in `tools/contact-sheet.js` measures two RGBA frames.
+
+Run `node --test tests/stitch.test.js` for the joined frames and packets with AAC and Opus, each scene's recorded frames, sound position and judged samples, films without sound, every refusal, the command's arguments and output, `--joins` against a stand-in page, and replay's plan, seeks, sound judgement and output for a joined film. The tests join films exported against stand-in encoders. Hearing a joined soundtrack and decoding its frames needs installed Edge, through `npm run replay` or `--joins`. Run `node --test tests/contact-sheet.test.js` for `joinCut`.
 
 ## Replaying a saved file
 

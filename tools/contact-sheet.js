@@ -2306,6 +2306,169 @@ ${parts.join('\n')}
 `;
 }
 
+// npm run stitch --joins: how far the picture after a join may be moved
+// (`shift`, a share of the frame's width, each way), scaled (`scale` times
+// either way) and tilted (`tilt` degrees either way) to be read as the
+// picture before it re-framed, and how much of the after frame the re-framed
+// picture must still cover (`overlap`). A re-framing past the scale is a new
+// framing, as films.md's continuity has it (1.5 to 2 times), so the search
+// stops there. `off` is the share of edge blocks still differing by more
+// than FRAME_THRESHOLD after the best re-framing under which the join reads as
+// a jump. Measured on scene films of discs on a ground decoded in installed
+// Edge 158 at 1920 x 1080, a picture moved 5% left 0 of its edge blocks off
+// and other pictures 0.50 to 0.68; on frames drawn at 320 x 180, the same
+// picture moved, scaled or tilted left 0 to 0.01, with one or two discs added
+// 0.24 to 0.29, and other discs on the same ground 0.39 to 0.50.
+const JOIN_RULES = { shift: 1 / 3, scale: 1.5, tilt: 15, overlap: 0.5, off: 1 / 3 };
+
+// A bilinear read of grid `img`, `w` wide and `h` tall, at (x, y) inside it.
+function bilinear(img, w, h, x, y) {
+  const x0 = Math.floor(x), y0 = Math.floor(y), x1 = Math.min(w - 1, x0 + 1), y1 = Math.min(h - 1, y0 + 1), fx = x - x0, fy = y - y0;
+  return (img[y0 * w + x0] * (1 - fx) + img[y0 * w + x1] * fx) * (1 - fy) + (img[y1 * w + x0] * (1 - fx) + img[y1 * w + x1] * fx) * fy;
+}
+
+/**
+ * The re-framing that best carries frameDetail result `a`'s grid onto `b`'s,
+ * two grids of one size: [p, q, tx, ty], under which the block (x, y) of `b`
+ * lies at c + [[1 + p, -q], [q, 1 + p]] ((x, y) - c) + (tx, ty) of `a`, c the
+ * grid's centre. Found by a search over scales, tilts and whole-block shifts on
+ * the grids pooled to a quarter, then by Gauss-Newton steps on each finer
+ * grid. Each fit is scored by its mean luma difference over the whole of `b`,
+ * where `b` reaches past `a` counted at `b`'s own mean spread, so a fit cannot
+ * gain by leaving the picture; one covering less than JOIN_RULES.overlap of `b`
+ * is no fit.
+ */
+function reframe(a, b) {
+  const pool = ({ img, w, h }) => {
+    const pw = Math.max(1, w >> 1), ph = Math.max(1, h >> 1), out = new Float64Array(pw * ph);
+    for (let y = 0; y < ph; y++) {
+      for (let x = 0; x < pw; x++) {
+        const r0 = 2 * y * w, r1 = Math.min(h - 1, 2 * y + 1) * w, x1 = Math.min(w - 1, 2 * x + 1);
+        out[y * pw + x] = (img[r0 + 2 * x] + img[r0 + x1] + img[r1 + 2 * x] + img[r1 + x1]) / 4;
+      }
+    }
+    return { img: out, w: pw, h: ph };
+  };
+  const levels = [[{ img: Float64Array.from(a.grid), w: a.cols, h: a.rows }, { img: Float64Array.from(b.grid), w: b.cols, h: b.rows }]];
+  while (levels.length < 3 && levels[levels.length - 1][1].w >= 16) levels.push(levels[levels.length - 1].map(pool));
+  for (const [, B] of levels) {
+    const mean = B.img.reduce((s, v) => s + v, 0) / B.img.length;
+    B.spread = B.img.reduce((s, v) => s + Math.abs(v - mean), 0) / B.img.length;
+  }
+  // Calls `each(x, y, ux, uy, qx, qy)` for every block of `B` that fit `f` carries inside `A`.
+  const walk = (B, f, each) => {
+    const { w, h } = B, cx = (w - 1) / 2, cy = (h - 1) / 2;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const ux = x - cx, uy = y - cy, qx = cx + (1 + f[0]) * ux - f[1] * uy + f[2], qy = cy + f[1] * ux + (1 + f[0]) * uy + f[3];
+        if (qx >= 0 && qy >= 0 && qx <= w - 1 && qy <= h - 1) each(x, y, ux, uy, qx, qy);
+      }
+    }
+  };
+  const score = (A, B, f) => {
+    let sum = 0, n = 0;
+    walk(B, f, (x, y, ux, uy, qx, qy) => { sum += Math.abs(bilinear(A.img, B.w, B.h, qx, qy) - B.img[y * B.w + x]); n++; });
+    return n >= JOIN_RULES.overlap * B.w * B.h ? (sum + (B.w * B.h - n) * B.spread) / (B.w * B.h) : Infinity;
+  };
+  const radians = (JOIN_RULES.tilt * Math.PI) / 180;
+  const bound = (f, w) => {
+    const s = Math.min(JOIN_RULES.scale, Math.max(1 / JOIN_RULES.scale, Math.hypot(1 + f[0], f[1])));
+    const t = Math.min(radians, Math.max(-radians, Math.atan2(f[1], 1 + f[0]))), m = JOIN_RULES.shift * w;
+    return [s * Math.cos(t) - 1, s * Math.sin(t), Math.min(m, Math.max(-m, f[2])), Math.min(m, Math.max(-m, f[3]))];
+  };
+  const [A0, B0] = levels[levels.length - 1];
+  const reach = Math.round(JOIN_RULES.shift * B0.w);
+  let fit = [0, 0, 0, 0], best = score(A0, B0, fit);
+  for (let k = -3; k <= 3; k++) {
+    for (let d = -JOIN_RULES.tilt; d <= JOIN_RULES.tilt; d += 5) {
+      const s = JOIN_RULES.scale ** (k / 4), t = (d * Math.PI) / 180;
+      for (let ty = -reach; ty <= reach; ty++) {
+        for (let tx = -reach; tx <= reach; tx++) {
+          const f = [s * Math.cos(t) - 1, s * Math.sin(t), tx, ty], e = score(A0, B0, f);
+          if (e < best) { fit = f; best = e; }
+        }
+      }
+    }
+  }
+  for (let l = levels.length - 1; l >= 0; l--) {
+    const [A, B] = levels[l], { w, h } = B;
+    const gx = A.img.map((_, i) => (A.img[i - (i % w) + Math.min(w - 1, (i % w) + 1)] - A.img[i - (i % w) + Math.max(0, (i % w) - 1)]) / 2);
+    const gy = A.img.map((_, i) => (A.img[Math.min(h - 1, Math.floor(i / w) + 1) * w + (i % w)] - A.img[Math.max(0, Math.floor(i / w) - 1) * w + (i % w)]) / 2);
+    for (let step = 0; step < 10; step++) {
+      const H = Array.from({ length: 4 }, () => [0, 0, 0, 0, 0]);
+      walk(B, fit, (x, y, ux, uy, qx, qy) => {
+        const r = bilinear(A.img, w, h, qx, qy) - B.img[y * w + x], ax = bilinear(gx, w, h, qx, qy), ay = bilinear(gy, w, h, qx, qy);
+        const J = [ax * ux + ay * uy, ay * ux - ax * uy, ax, ay];
+        for (let i = 0; i < 4; i++) { for (let j = 0; j < 4; j++) H[i][j] += J[i] * J[j]; H[i][4] += J[i] * r; }
+      });
+      // Gaussian elimination with partial pivoting; a singular system ends the steps.
+      let solved = true;
+      for (let c = 0; c < 4 && solved; c++) {
+        const r = [0, 1, 2, 3].filter((i) => i >= c).reduce((m, i) => (Math.abs(H[i][c]) > Math.abs(H[m][c]) ? i : m), c);
+        [H[c], H[r]] = [H[r], H[c]];
+        if (!(Math.abs(H[c][c]) > 1e-9)) solved = false;
+        else for (let i = 0; i < 4; i++) if (i !== c) { const k = H[i][c] / H[c][c]; for (let j = c; j < 5; j++) H[i][j] -= k * H[c][j]; }
+      }
+      if (!solved) break;
+      const next = bound(fit.map((v, i) => v - H[i][4] / H[i][i]), w), e = score(A, B, next);
+      if (!(e < score(A, B, fit))) break;
+      fit = next;
+    }
+    if (l) fit = [fit[0], fit[1], fit[2] * 2, fit[3] * 2];
+  }
+  return fit;
+}
+
+/**
+ * npm run stitch --joins: the cut at a join, from the last frame before it to
+ * the first frame after it, two RGBA images { data, width, height } of one
+ * size, measured on their frameDetail grids. `change`, gridChange of the two;
+ * under STRIP_RULES.still the picture holds and `cut` is 'none'. Otherwise
+ * the picture before is re-framed onto the picture after (see reframe), and
+ * `off` is the share of the blocks holding an edge in either (a step of
+ * CUT_RULES.edge or more to a neighbour) still more than FRAME_THRESHOLD apart;
+ * `cut` is 'jump', the same picture re-framed, when `off` is under
+ * JOIN_RULES.off with the re-framing inside JOIN_RULES' bounds, and 'new shot'
+ * otherwise, as it is with no edge to compare. A jump gives how the picture
+ * after lies against the picture before: `shift` { x, y }, how far its middle
+ * moved, right and down, and `jump`, that distance, both in frame widths as
+ * cut pairs give a jump; `scale`, how many times larger it is; and `tilt`, how
+ * many degrees it turned clockwise. `mass` { out, in } and `flipped` are the
+ * cut pair's, by massShare and CUT_RULES.side. Reports, never fails.
+ */
+function joinCut(before, after) {
+  const a = frameDetail(before), b = frameDetail(after);
+  const r3 = (v) => +v.toFixed(3);
+  const change = gridChange(a.grid, b.grid);
+  const mass = { out: massShare(a), in: massShare(b) };
+  const side = (s) => (s === null ? 0 : s >= 0.5 + CUT_RULES.side ? -1 : s <= 0.5 - CUT_RULES.side ? 1 : 0);
+  const cut = { cut: 'none', change: r3(change), off: null, jump: null, shift: null, scale: null, tilt: null, mass, flipped: side(mass.out) !== 0 && side(mass.out) === -side(mass.in) };
+  if (change < STRIP_RULES.still) return cut;
+  const fit = reframe(a, b);
+  const { cols: w, rows: h } = b, cx = (w - 1) / 2, cy = (h - 1) / 2;
+  const edges = ({ grid, cols, rows }) => Uint8Array.from(grid, (v, i) => {
+    const x = i % cols, y = Math.floor(i / cols), step = (j) => Math.abs(grid[j] - v) >= CUT_RULES.edge;
+    return (x > 0 && step(i - 1)) || (x + 1 < cols && step(i + 1)) || (y > 0 && step(i - cols)) || (y + 1 < rows && step(i + cols)) ? 1 : 0;
+  });
+  const ea = edges(a), eb = edges(b);
+  let edged = 0, off = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const ux = x - cx, uy = y - cy, qx = cx + (1 + fit[0]) * ux - fit[1] * uy + fit[2], qy = cy + fit[1] * ux + (1 + fit[0]) * uy + fit[3];
+      if (qx < 0 || qy < 0 || qx > w - 1 || qy > h - 1 || (!eb[y * w + x] && !ea[Math.round(qy) * w + Math.round(qx)])) continue;
+      edged++;
+      if (Math.abs(bilinear(a.grid, w, h, qx, qy) - b.grid[y * w + x]) > FRAME_THRESHOLD) off++;
+    }
+  }
+  cut.off = edged ? r3(off / edged) : null;
+  const s = Math.hypot(1 + fit[0], fit[1]), t = Math.atan2(fit[1], 1 + fit[0]), near = (v, m) => Math.abs(v) >= m * (1 - 1e-6);
+  const bounded = near(Math.log(s), Math.log(JOIN_RULES.scale)) || near(t, (JOIN_RULES.tilt * Math.PI) / 180) || near(fit[2], JOIN_RULES.shift * w) || near(fit[3], JOIN_RULES.shift * w);
+  if (cut.off === null || cut.off >= JOIN_RULES.off || bounded) return { ...cut, cut: 'new shot' };
+  // The middle of the picture before lies at c - (s R(t))^-1 (tx, ty) after.
+  const mx = -(Math.cos(t) * fit[2] + Math.sin(t) * fit[3]) / s, my = -(Math.cos(t) * fit[3] - Math.sin(t) * fit[2]) / s;
+  return { ...cut, cut: 'jump', shift: { x: r3(mx / w), y: r3(my / w) }, jump: r3(Math.hypot(mx, my) / w), scale: r3(1 / s), tilt: +((-t * 180) / Math.PI).toFixed(1) };
+}
+
 /**
  * The marks `draw` paints on a vector surface of `size`, in paint order, each
  * { index, op, style, width, box, starts, composite }: the paint call, the
@@ -4756,5 +4919,5 @@ module.exports = {
   main, sheetPlans, sheetStem, sheetWidth, drawsInPage, refuseSheet, soundPicture, soundSummary, beatSummary, shotList, drawSound, SOUND_WAVE, SOUND_ROWS, USAGE, motionSummary, drawMotion, MOTION,
   SENSITIVITY, sweepAxes, sweepSensitivity, sensitivityText,
   contactList, CONTACT_WINDOW, MAX_CONTACTS, recordMarks, paintOrder, layerSwaps, partCover, figureFill, silhouette, PAINT, armatureList, jointFaults, armatureText, ARMATURE_RULES,
-  viewPlan, planText, planPage, parsePlan, cutPlan, cutOverlay, strayEdge, massShare, litArea, CUT_RULES, declaredValues, levelText, failureText, readSession, clonesWhole,
+  viewPlan, planText, planPage, parsePlan, cutPlan, cutOverlay, strayEdge, massShare, litArea, CUT_RULES, joinCut, JOIN_RULES, declaredValues, levelText, failureText, readSession, clonesWhole,
 };

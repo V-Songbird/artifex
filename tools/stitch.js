@@ -30,14 +30,26 @@
 // writes the joined film's, then copies every sample from its scene as it goes,
 // so a long film needs about the memory of its sample tables, not of its bytes.
 //
-//   npm run stitch -- a.mp4 b.mp4 c.mp4 -o film.mp4
+// WITH --joins IT READS EACH JOIN, once the joined film is written. Installed
+// Edge decodes the frames from two seconds before each join to two seconds
+// after it, from the keyframe before them; the last frame before and the first
+// after are measured as a cut by joinCut from tools/contact-sheet.js, and
+// core/flash.js's counter runs across the join as one stretch. It reports and
+// never fails.
+//
+//   npm run stitch -- a.mp4 b.mp4 c.mp4 -o film.mp4 [--joins]
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { readMp4, muxMp4, writeMp4, filmCheck } = require('../core/film.js');
+const { flashNote } = require('../core/flash.js');
 const { callerDirectory } = require('./piece-input.js');
 
-const USAGE = 'usage: npm run stitch -- <a.mp4> <b.mp4> [more.mp4 ...] -o <out.mp4>';
+const USAGE = 'usage: npm run stitch -- <a.mp4> <b.mp4> [more.mp4 ...] -o <out.mp4> [--joins]';
+
+// --joins measures the last frame before a join and the first after it at most
+// this many pixels wide.
+const JOIN_WIDTH = 320;
 
 // The writer's box sizes and chunk offsets are 32-bit; this much is left for
 // everything ahead of the media.
@@ -255,6 +267,111 @@ function stitchFile(films, target) {
   }
 }
 
+// Serialized into a page holding the bundle: decodes window `w`'s samples
+// with WebCodecs, from a keyframe, and hands each frame from `w.from` to
+// `w.to` to core/flash.js's flashReader in order; reads the last frame before
+// the join at frame `w.at` and the first after it, at most `w.measure` pixels
+// wide, as base64 RGBA. Resolves to { w, h, before, after, flashes }.
+async function readJoin(w) {
+  const flash = __require('')('core/flash.js');
+  const canvas = (cw, ch) => { const c = document.createElement('canvas'); c.width = cw; c.height = ch; return c; };
+  const bytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+  const text = (data) => { let s = ''; for (let i = 0; i < data.length; i += 0x8000) s += String.fromCharCode.apply(null, data.subarray(i, i + 0x8000)); return btoa(s); };
+  const full = canvas(w.width, w.height), fg = full.getContext('2d');
+  const mw = Math.min(w.width, w.measure), mh = Math.max(1, Math.round((mw * w.height) / w.width));
+  const small = canvas(mw, mh), sg = small.getContext('2d', { willReadFrequently: true });
+  const reader = flash.flashReader(canvas, w.width, w.height, w.hz, { over: true, startFrame: w.from, reportStart: w.reportStart, reportEnd: w.reportEnd });
+  const pair = {};
+  let next = w.from, failure = null;
+  const decoder = new VideoDecoder({
+    output(frame) {
+      try {
+        const i = Math.round(frame.timestamp / 1000);
+        if (failure || i < w.from || i >= w.to) return;
+        if (i !== next) throw new Error(`stitch: --joins decoded frame ${i} of the joined film where frame ${next} was due`);
+        next++;
+        fg.clearRect(0, 0, w.width, w.height);
+        fg.drawImage(frame, 0, 0);
+        reader.read(full);
+        if (i === w.at - 1 || i === w.at) {
+          sg.clearRect(0, 0, mw, mh);
+          sg.drawImage(frame, 0, 0, mw, mh);
+          pair[i === w.at ? 'after' : 'before'] = text(sg.getImageData(0, 0, mw, mh).data);
+        }
+      } catch (e) { failure = failure || e; } finally { frame.close(); }
+    },
+    error(e) { failure = failure || e; },
+  });
+  try {
+    decoder.configure({ codec: w.codec, description: bytes(w.avcC), codedWidth: w.width, codedHeight: w.height });
+    for (const s of w.samples) decoder.decode(new EncodedVideoChunk({ type: s.key ? 'key' : 'delta', timestamp: s.at * 1000, data: bytes(s.data) }));
+    await decoder.flush();
+  } catch (e) { failure = failure || e; } finally { if (decoder.state !== 'closed') decoder.close(); }
+  if (!failure && next !== w.to) failure = new Error(`stitch: --joins decoded the joined film's frames ${w.from} to ${next - 1} of ${w.from} to ${w.to - 1}`);
+  if (failure) { reader.close(); throw failure; }
+  return { w: mw, h: mh, before: pair.before, after: pair.after, flashes: await reader.result({ w: w.width, h: w.height }) };
+}
+
+/**
+ * --joins: each join of the joined film at `file`, read in installed Edge
+ * through `open` (withEdge by default), one join at a time with the samples it
+ * needs read from disk: [{ join, scenes, seconds, ...joinCut, flashes }], the
+ * cut from its last frame before to its first after, and `flashes`,
+ * flashCounter's result ({ general, red, worst, over }, in the film's pixels)
+ * over the second each side of the join, counted with a second more of context
+ * each side. `scenes` names the two scenes by number, from 1.
+ */
+async function measureJoins(file, open = null) {
+  const { joinCut } = require('./contact-sheet.js');
+  const { bundle } = require('./build-page.js');
+  const { withEdge, waitFor, evaluateInPieces, pageErrors } = require('./check-browser.js');
+  const film = source({ name: file, file });
+  try {
+    const joined = readMp4(film.head, film);
+    const v = joined.tracks.find((t) => t.kind === 'vide');
+    const scenes = joined.manifest.scenes, hz = scenes[0].recipe.film.hz, ring = Math.ceil(hz);
+    const isKey = (i) => !v.keys || v.keys.includes(i + 1);
+    const offsets = v.offsets ? expand(v.offsets) : null, delta = v.deltas[0][1];
+    const shared = {
+      codec: 'avc1.' + [...v.avcC.subarray(1, 4)].map((b) => b.toString(16).padStart(2, '0')).join(''),
+      avcC: Buffer.from(v.avcC).toString('base64'), width: v.width, height: v.height, hz, measure: JOIN_WIDTH,
+    };
+    const page = '<!doctype html><meta charset="utf-8"><script>\n' + bundle() + '\n</script>\n';
+    return await (open || withEdge)(page, { command: 'stitch', phaseDeadline: true },async (client, context) => {
+      await waitFor(client, context, 'document.readyState === "complete" && typeof __require === "function"');
+      const out = [];
+      for (const [k, scene] of scenes.slice(1).entries()) {
+        context.phase = `join ${k + 1}`;
+        const at = scene.frames[0], from = Math.max(0, at - 2 * ring), to = Math.min(v.samples, at + 2 * ring);
+        let first = from;
+        while (first > 0 && !isKey(first)) first--;
+        // A film whose frames are reordered decodes on to its next keyframe.
+        let end = to;
+        while (offsets && end < v.samples && !isKey(end)) end++;
+        const samples = [];
+        for (let i = first; i < end; i++) {
+          samples.push({ key: isKey(i), at: i + (offsets ? offsets[i] / delta : 0), data: Buffer.from(film.read(v.positions[i], v.sizes[i])).toString('base64') });
+        }
+        const w = { ...shared, at, from, to, reportStart: Math.max(0, at - ring), reportEnd: Math.min(v.samples, at + ring), samples };
+        const got = await evaluateInPieces(client, '(' + readJoin + ')(' + JSON.stringify(w) + ')');
+        pageErrors(client, context);
+        const image = (b64) => ({ data: new Uint8ClampedArray(Buffer.from(b64, 'base64')), width: got.w, height: got.h });
+        out.push({ join: k + 1, scenes: [k + 1, k + 2], seconds: +(at / hz).toFixed(3), ...joinCut(image(got.before), image(got.after)), flashes: got.flashes });
+      }
+      return out;
+    });
+  } finally { film.close(); }
+}
+
+/** The line --joins prints for a join measureJoins measured. */
+function joinLine(j) {
+  const cut = j.cut === 'none' ? 'no cut, the picture holds'
+    : j.cut === 'jump' ? `jump: the same picture moved ${j.jump} frame widths (${j.shift.x} right, ${j.shift.y} down), ${j.scale} times as large, turned ${j.tilt} degrees`
+      : 'new shot';
+  const measured = [`change ${j.change}`, ...(j.off === null ? [] : [`${(100 * j.off).toFixed(1)}% of its edges off`]), ...(j.flipped ? ['mass flipped'] : [])].join(', ');
+  return `  join ${j.join} at ${j.seconds.toFixed(3)} s, scene ${j.scenes[0]} to ${j.scenes[1]}: ${cut} (${measured}); from a second before it to a second after, ${j.flashes.general} general and ${j.flashes.red} red flashes.${flashNote(j.flashes)}`;
+}
+
 function parseArgs(args) {
   const out = { films: [], out: null };
   const refuse = (cause) => new Error('stitch: ' + cause + '\n' + USAGE);
@@ -264,7 +381,8 @@ function parseArgs(args) {
       if (args[i + 1] === undefined || args[i + 1].startsWith('-')) throw refuse(a + ' needs the .mp4 file to write');
       if (out.out) throw refuse('give -o only once');
       out.out = args[++i];
-    } else if (a.startsWith('-')) throw refuse('unknown option ' + a);
+    } else if (a === '--joins') out.joins = true;
+    else if (a.startsWith('-')) throw refuse('unknown option ' + a);
     else out.films.push(a);
   }
   if (!out.out) throw refuse('name the joined film with -o <out.mp4>');
@@ -274,8 +392,9 @@ function parseArgs(args) {
 }
 
 // Relative paths resolve from npm's invocation directory; the joined film never
-// replaces one of the films it is made from.
-function main(args = process.argv.slice(2), cwd = callerDirectory()) {
+// replaces one of the films it is made from. With --joins, resolves once each
+// join's line is printed; `open` stands in for withEdge.
+function main(args = process.argv.slice(2), cwd = callerDirectory(), open = null) {
   if (args.includes('--help') || args.includes('-h')) return console.log(USAGE);
   const options = parseArgs(args);
   const target = path.resolve(cwd, options.out);
@@ -288,10 +407,12 @@ function main(args = process.argv.slice(2), cwd = callerDirectory()) {
   const { report, joins } = stitchFile(films, target);
   const sound = report.sound ? `, ${report.sound.codec === 'mp4a' ? 'AAC' : report.sound.codec}; ` + joins.map((j, i) => `scene ${i + 2}'s sound starts ${j.lateMs} ms after its first frame`).join(', ') : ', no soundtrack';
   console.log(`stitch: ${target}: ${films.length} scenes, ${report.frames} frames (${report.seconds.toFixed(3)} s), ${report.width} x ${report.height} at ${report.hz} Hz${sound}`);
+  if (options.joins) return measureJoins(target, open).then((measured) => { for (const j of measured) console.log(joinLine(j)); });
 }
 
 if (require.main === module) {
-  try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; }
+  const fail = (error) => { console.error(error.message); process.exitCode = 1; };
+  try { Promise.resolve(main()).catch(fail); } catch (error) { fail(error); }
 }
 
-module.exports = { stitch, stitchFile, parseArgs, main };
+module.exports = { stitch, stitchFile, parseArgs, main, measureJoins };

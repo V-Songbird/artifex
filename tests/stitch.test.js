@@ -15,7 +15,8 @@ const vm = require('node:vm');
 const { validate, solve } = require('../core/piece.js');
 const { exportFilm, readMp4, muxMp4, normalizeLoudness } = require('../core/film.js');
 const { nullSurface } = require('../tools/bench.js');
-const { stitch, stitchFile, parseArgs, main } = require('../tools/stitch.js');
+const { stitch, stitchFile, parseArgs, main, measureJoins } = require('../tools/stitch.js');
+const { flashCounter } = require('../core/flash.js');
 const replayTool = require('../tools/replay.js');
 const EXAMPLES = require('../examples/index.js');
 const { fakeAudio, fakeCodecs, fakeCanvas } = require('./fake-media.js');
@@ -193,6 +194,119 @@ test('the command streams the joined film to disk, byte for byte the film joined
   const target = path.join(dir, 'refused.mp4');
   assert.throws(() => stitchFile(onDisk([films[0], films[3]]), target), /^Error: stitch: b\.mp4 runs at 24 frames a second and a\.mp4 at 30;/);
   assert.deepEqual(fs.readdirSync(dir).filter((f) => f.startsWith('refused')), [], 'no joined film and no part of one');
+});
+
+// ---- reading the joins of a joined film -------------------------------------
+
+/** A stand-in 2D canvas whose pixels are copied one to one, as every read at a stand-in film's size is. */
+class Canvas {
+  constructor() { this.w = 0; this.h = 0; this.px = new Uint8ClampedArray(0); }
+  get width() { return this.w; }
+  set width(v) { this.w = v; this.px = new Uint8ClampedArray(this.w * this.h * 4); }
+  get height() { return this.h; }
+  set height(v) { this.h = v; this.px = new Uint8ClampedArray(this.w * this.h * 4); }
+  getContext() { return this; }
+  clearRect(x, y, w, h) { for (let r = y; r < y + h; r++) this.px.fill(0, (r * this.w + x) * 4, (r * this.w + x + w) * 4); }
+  drawImage(src, ...a) {
+    const [sx, sy, sw, sh, dx, dy] = a.length < 6 ? [0, 0, src.width, src.height, a[0], a[1]] : a;
+    for (let r = 0; r < sh; r++) this.px.set(src.px.subarray(((sy + r) * src.width + sx) * 4, ((sy + r) * src.width + sx + sw) * 4), ((dy + r) * this.w + dx) * 4);
+  }
+  getImageData(x, y, w, h) { const c = new Canvas(); c.width = w; c.height = h; c.drawImage(this, x, y, w, h, 0, 0); return { data: c.px }; }
+}
+
+/**
+ * Frame `f` of a joined stand-in film of five 30-frame scenes at 160 x 90:
+ * discs on a ground; the second scene's moved right 5% of the width; the last
+ * three another set of discs under a dark panel, which the fourth flashes
+ * white twice in its last half second and the fifth twice in its first.
+ */
+function joinedPicture(f) {
+  const W = 160, H = 90, scene = Math.floor(f / 30), k = f % 30, px = new Uint8ClampedArray(W * H * 4);
+  const discs = (seed) => {
+    const r = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
+    return Array.from({ length: 12 }, () => [r() * 1.2 - 0.6, r() * 0.7 - 0.35, 0.04 + r() * 0.08, [r() * 255, r() * 255, r() * 255].map(Math.round)]);
+  };
+  const shapes = discs(scene < 2 ? 1 : 9), dx = scene === 1 ? 0.05 : 0;
+  const white = (scene === 3 && k >= 16 && k < 28 && Math.floor((k - 16) / 4) % 2 === 0) || (scene === 4 && k >= 2 && k < 14 && Math.floor((k - 2) / 4) % 2 === 0);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const u = (x + 0.5 - W / 2) / W - dx, v = (y + 0.5 - H / 2) / W, disc = shapes.find(([sx, sy, r]) => (u - sx) ** 2 + (v - sy) ** 2 < r * r);
+      const panel = scene >= 2 && x >= 10 && x < 80 && y >= 10 && y < 60;
+      px.set([...(panel ? (white ? [255, 255, 255] : [16, 16, 16]) : disc ? disc[3] : [60, 70, Math.round(110 - 50 * v)]), 255], (y * W + x) * 4);
+    }
+  }
+  return { px, width: W, height: H };
+}
+
+/**
+ * withEdge as a stand-in: runs each evaluation in a context with a canvas, a
+ * VideoDecoder that hands back joinedPicture by each chunk's timestamp, the
+ * bundle's __require and base64, and records the samples each window decodes.
+ */
+function pageStandIn(decoded) {
+  return async (page, options, work) => {
+    const context = vm.createContext({
+      document: { readyState: 'complete', createElement: () => new Canvas() },
+      __require: () => (id) => require('../' + id),
+      atob, btoa,
+      EncodedVideoChunk: class { constructor(init) { Object.assign(this, init); } },
+      VideoDecoder: class {
+        constructor({ output, error }) { Object.assign(this, { output, error, state: 'unconfigured', queue: [] }); }
+        configure(config) { this.config = config; this.state = 'configured'; }
+        decode(chunk) {
+          if (!this.queue.length && chunk.type !== 'key') { this.error(new Error('a decode must start on a keyframe')); return; }
+          this.queue.push(chunk.timestamp);
+        }
+        async flush() {
+          decoded.push(this.queue.map((t) => t / 1000));
+          for (const t of this.queue) this.output({ timestamp: t, ...joinedPicture(t / 1000), close() {} });
+        }
+        close() { this.state = 'closed'; }
+      },
+    });
+    const client = {
+      command: options.command,
+      send: async (method, { expression }) => {
+        try { return { result: { value: await vm.runInContext(expression, context) } }; } catch (e) { return { exceptionDetails: { text: e.message } }; }
+      },
+    };
+    return work(client, { errors: [], phase: 'startup', version: { Browser: 'Stand-in/1' }, signal: new AbortController().signal });
+  };
+}
+
+test('--joins reads each join of a joined film: a planted 5% shift as a jump, another picture as a new shot, the same frame as no cut, and a flash that straddles a join', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-stitch-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const films = await Promise.all('abcde'.split('').map((n) => filmOf(scene(n, 1, { size: { w: 160, h: 90 }, sound: false }))));
+  films.forEach((bytes, i) => fs.writeFileSync(path.join(dir, `${i}.mp4`), bytes));
+  const lines = [], decoded = [];
+  t.mock.method(console, 'log', (line) => lines.push(line));
+  await main([...films.keys()].map((i) => `${i}.mp4`).concat(['-o', 'joined.mp4', '--joins']), dir, pageStandIn(decoded));
+  const joins = await measureJoins(path.join(dir, 'joined.mp4'), pageStandIn([]));
+  assert.deepEqual(joins.map((j) => [j.join, j.scenes, j.seconds, j.cut]), [[1, [1, 2], 1, 'jump'], [2, [2, 3], 2, 'new shot'], [3, [3, 4], 3, 'none'], [4, [4, 5], 4, 'none']]);
+  assert.ok(Math.abs(joins[0].jump - 0.05) <= 0.01 && Math.abs(joins[0].shift.x - 0.05) <= 0.01, JSON.stringify(joins[0]));
+  // Each window decodes from the keyframe before it, a second and its context either side, clipped to the film.
+  assert.deepEqual(decoded.map((d) => [d[0], d[d.length - 1]]), [[0, 89], [0, 119], [30, 149], [60, 149]]);
+  // The flash: twice in the last half second of scene 4 and twice in the first of scene 5.
+  const alone = [3, 4].map((s) => {
+    const counter = flashCounter(160, 90, 30);
+    for (let f = 30 * s; f < 30 * s + 30; f++) counter.add(joinedPicture(f).px);
+    return counter.result().worst.flashes;
+  });
+  assert.deepEqual(alone, [2, 2], 'each scene alone flashes twice in a second');
+  assert.equal(joins[3].flashes.worst.flashes, 4, 'four times in the second across the join');
+  assert.equal(joins[3].flashes.worst.start, 3.533);
+  assert.equal(joins[3].flashes.over.length, 1);
+  assert.equal(joins[0].flashes.worst, null, 'no flash near the first join');
+  assert.equal(lines.length, 5);
+  assert.match(lines[1], /^ {2}join 1 at 1\.000 s, scene 1 to 2: jump: the same picture moved 0\.0\d+ frame widths \(0\.0\d+ right, -?0(\.\d+)? down\), 1(\.\d+)? times as large, turned -?0(\.\d)? degrees \(change [\d.]+, [\d.]+% of its edges off\); from a second before it to a second after, 0 general and 0 red flashes\.$/);
+  assert.match(lines[2], /^ {2}join 2 at 2\.000 s, scene 2 to 3: new shot \(change [\d.]+, [\d.]+% of its edges off/);
+  assert.match(lines[4], /^ {2}join 4 at 4\.000 s, scene 4 to 5: no cut, the picture holds \(change 0\); from a second before it to a second after, \d+ general and 0 red flashes\. Warning: it flashes 4 times in the second from 3\.533 s \(brightness, /);
+});
+
+test('--joins is taken beside -o, and without -o the command still asks for the film to write', () => {
+  assert.deepEqual(parseArgs(['a.mp4', 'b.mp4', '-o', 'x.mp4', '--joins']), { films: ['a.mp4', 'b.mp4'], out: 'x.mp4', joins: true });
+  assert.throws(() => parseArgs(['a.mp4', 'b.mp4', '--joins']), /^Error: stitch: name the joined film with -o <out\.mp4>\nusage: npm run stitch -- .* \[--joins\]$/);
 });
 
 // ---- replaying a joined film ------------------------------------------------
