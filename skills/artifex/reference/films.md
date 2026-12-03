@@ -3558,6 +3558,27 @@ anything moves.
 - **The numbers are state.** The head count and the landmarks written once in
   `build`, with every shot and every pose drawn from them, keep the figure
   one build across the film.
+- **One ruler per place.** Every figure and every built thing in one place
+  is sized from one unit, written once in `build`: the standing adult's
+  height at the thing's depth. A door, a window, a table or a chair, whose
+  size the viewer already knows, sets the scale before any figure does;
+  sized from another ruler, the room reads as a toy's or a giant's. Common
+  sizes in present-day buildings, not a standard, since they vary by
+  country, era and use, beside an adult of 1.7 m at 7.5 heads, a head of
+  about 0.23 m:
+
+  | Thing | Common size | In that adult's heads | Against the figure |
+  | --- | --- | --- | --- |
+  | Door | 2.0-2.1 m tall, 0.8-0.9 m wide | 8.8-9.3 tall, 3.5-4 wide | Its top at about 1.2 times the adult's height; about 2.1-2.5 shoulder widths across. |
+  | Window | Sill 0.8-1.1 m; top level with a door's | Sill 3.5-4.9 | The sill between the hip joints and a little above the navel. |
+  | Table | Top 0.72-0.76 m | 3.2-3.35 | The top between the fingertips and the wrists of hanging arms. |
+  | Chair | Seat 0.42-0.46 m | 1.85-2.0 | The seat at or just under the knee. |
+
+  A style that moves the head count keeps these against the landmarks, the
+  seat at the knee and the table between fingertips and wrists, not against
+  the count. A seat of 2 heads puts a straight sitter's crown at about
+  2 + 3.95 = 5.95 heads, 0.79 of standing height, a little above the
+  sitting row's "about 0.75" below.
 
 These landmarks place the whole figure's outline. The numbers are starting
 values from drawing books, not measured on films. Each one moves contour
@@ -3587,6 +3608,7 @@ them as its pivots.
 | Place the landmarks first, then hang each mass between two of them. | Any biped | Anatomy | Every contour stroke starts and ends at a landmark: a joint, a tip, or a bony point such as the elbow point or an ankle knob. A key pose moves the landmarks; the outline follows them. |
 | The upper arm is about 1.5 heads, the forearm about 0.8 of it, and the hand about 0.75 of the forearm. | Human; a humanoid takes the ratios unless its design sets its own | Anatomy; shorter or equal segments are stylisation | With the shoulder top about 1.3 heads below the crown, a hanging arm puts the elbow near 2.8 heads and the wrist near 4. The outer arm stroke ends at the elbow point, and the forearm stroke starts there. |
 | The knee sits 0.43-0.45 of the way down from the hip joint to the sole. The thigh pivots inside the pelvis, level with the pubis. | The share, human only; the pivot, any biped | Anatomy | The thigh and shin strokes overlap at the knee landmark. The hip joint is a hidden pivot, not a ball on the outline: the outer hip swells there and moves with the thigh. |
+| The elbow bends from straight, 0°, to about 145°, and the knee to about 135°. Each bends one way: a joint keeps its side, and a bone keeps its length. | The ranges, an adult human; the side and the length, any biped | Anatomy; a few degrees past straight is a child's or a supple adult's, and a fold past the range is a [joint bent past where it would go](#joints-that-break-in-succession) for a frame or two | The upper arm and forearm strokes meet at the elbow at no less than about 35° inside, and the thigh and shin strokes at the knee at no less than about 45°. The elbow point stays on the arm's back and the knee on the leg's front in every key and blend, and each segment keeps its length, so a fold shortens the limb's span, never a bone. |
 | The shoulder girdle lifts little below about 40° of arm raise, then rises to about chin level with the arm overhead. The shoulder blades slide forward on a reach and back on a draw. | Any biped with a shoulder blade | Anatomy | The shoulder's contour stroke rises with its landmark only past 40°, and the neck stroke on that side shortens. When both arms reach forward, the shoulder landmarks move in and the front width narrows; on a draw they move back. |
 | The forearm rolls about an axis from the outer elbow to the knob on the little-finger side of the wrist, up to about 80-90° each way from thumb-up. | Any biped with a hand that turns | Anatomy | The elbow point and the wrist knob stay still. The thumb-side contour changes, spread along the forearm, not pinched at the wrist, and the hand turns toward edge-on. |
 | The trunk bends along its length: sideways at most about 30° between chest and pelvis, forward mainly at the hip. | Any biped; the 30° limit, human only | Anatomy | A side bend turns the chest, waist and pelvis landmarks a share each, so one side contour bunches and the other stretches as one curve. A forward bend tilts the pelvis at the hip joints, keeps the trunk near straight and moves the hips back over the feet. |
@@ -3600,6 +3622,58 @@ them as its pivots.
   in the table.
 - **A body that is not human keeps the any-biped rows**, measured in its own
   unit.
+- **The bend ranges are measured.** Adults of 20 to 69 bend the elbow to
+  143.5-150° and the knee to 133-142° by goniometer, women further than men,
+  and women and children straighten a few degrees past 0, up to about 7°
+  (Soucie and others, "Range of motion measurements: reference values and a
+  database for comparison studies", *Haemophilia* 17, 2011, 500-507, the US
+  CDC's normal joint range of motion study). Those are passive ranges, pushed
+  by an examiner; a pose keeps to about 145° and 135°, near the lowest adult
+  means, those of men of 45 to 69.
+- **The ranges hold in the solver, not by eye.** `reach` keeps both lengths
+  exactly and puts the middle joint on `bendDir`'s side, but it has no range:
+  a target nearer the root than the range allows folds the joint up to 180°.
+  Before calling it, move the target out along its line from the root to at
+  least √(a² + b² + 2ab cos θ), with a and b the two lengths and θ the
+  range's end: about 0.86 head for an upper arm of 1.5 heads and a forearm of
+  1.2 at 145°, and about 1.25 heads for a thigh of 1.54 and a shin of 1.71 to
+  the ankle at 135°. The end then lands short of the old target and
+  `reached` stays true, so a hand on a support or a planted foot that the
+  clamp would move takes the difference in the root instead: the trunk
+  leans or the pelvis drops until the target lies at that span. One
+  `bendDir` per limb in the body's own frame, the same on every key, as
+  [paint over a hidden mannequin](#paint-over-a-hidden-mannequin) sets it,
+  keeps the joint on its side. `fabrik` holds a range with a hinge on the
+  middle joint, `constraints: { 1: { axis, angles: [0, max] } }` with `max`
+  in radians, the axis given for the chain's starting joints: for a limb
+  hanging straight down in the body's frame, `[-1, 0, 0]` for an elbow, so
+  the forearm folds forward, and `[1, 0, 0]` for a knee, so the shin folds
+  back. Without `ref` the axis turns with the segment before it. That hinge
+  holds the range, the side and both lengths exactly. A round `cone` of the
+  same angle, or `maxBend`, caps only the amount: the joint can fold out of
+  the hinge's plane or to the wrong side, so they suit a ball joint such as a
+  shoulder or a hip. On about 350 targets in front of a hanging arm, the
+  hinge kept the side and the range on every one, and a 145° cone folded the
+  forearm to the wrong side on 154.
+- **A limb's paint order is decided part by part, from its far end, against
+  the trunk.** In a three-quarter view one limb can lie on both sides of the
+  trunk: a far arm whose hand rests on the chest has its upper arm behind the
+  trunk and its forearm and hand in front of it. Painted as one layer, the
+  arm either hides the hand or crosses the chest at the far shoulder. Start
+  at the hand or the foot, whose side the action shows, and walk back toward
+  the root. Each part goes behind or in front by its depth along the view
+  against the trunk's near surface where the two overlap on screen, not
+  against the trunk's centre line; a part clear of the trunk keeps the side
+  of the part before it. On a trunk built of convex masses, a part found on
+  both sides passes through the trunk, and the pose changes instead. This is
+  a planned order by depth in the scene
+  ([depth order and contacts](making.md#depth-order-and-contacts)), so a part
+  that changes side on a frame is a planned change `layerSwaps` reports. It
+  orders whole fills where the limb is another material, such as a sleeve,
+  or a [hinged part](#hinged-figures), which `partFrames` paints in any
+  order; on one painted silhouette it orders the contour and modelling marks,
+  far to near, as [paint over a hidden mannequin](#paint-over-a-hidden-mannequin)
+  says.
 - **Each row shows on the poses.** A front and a profile key, and a `--loupe`
   crop at the middle of each blend, show a raised shoulder rising only past
   40°, the elbow point holding still through a forearm roll, and the heel
@@ -4014,6 +4088,22 @@ face.
   side the palm faces decide the grip, not the thing held. Written once as a
   comment beside the pose, such as "right hand, forearm from below, palm on
   the far side: thumb hidden", it stops the hand flipping between shots.
+- **A hand that holds keeps its wrist in a working range.** Holding a
+  handle, a hook or a cup, the wrist stays within about 30° back and 5°
+  forward of the forearm's line, and 10° toward the thumb and 15° toward the
+  little finger: the range ten adults used across 52 standardized tasks
+  (Palmer, Werner, Murphy and Glisson, "Functional wrist motion: a
+  biomechanical study", *Journal of Hand Surgery* 10A, 1985, 39-46). A pose
+  that needs more turns the forearm or moves the elbow instead; the
+  relaxed bend of [joints that break in succession](#joints-that-break-in-succession)
+  is for a hand that holds nothing. A handle lies at a slant across the
+  palm, from the heel of the hand on the little finger's side toward the
+  thumb's web, so the tool's working end leaves the fist on the thumb's
+  side and its butt on the little finger's side. A hook hangs from the four
+  curled fingers with the thumb free and the wrist straight in line with
+  the forearm. A cup's rim stays level by the forearm's roll and the
+  elbow, not by the wrist folding past its range. These three are drawing
+  practice, not checked against a measured source.
 - **A hand is one skin.** Palm, fingers, thumb and the web between them are
   filled and inked as one outline in one colour, shaded through one clip; a
   darker piece is one really in shadow. Pieces filled apart show seams at
