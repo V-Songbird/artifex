@@ -25,7 +25,7 @@ Read with [the core skill](../SKILL.md) and [interactive pieces in the piece API
 - **Session flash counting.** Live play does not count WCAG 2.3.1 flashes (`<= 3` large-area luminance or saturated-red flashes/s); only `npm --prefix "<library root>" run film -- "./my-piece.cjs" --session <file>` counts flashes on a saved session ([the export's flash count](../../../docs/apis/piece-api.md#the-exports-flash-count)).
 - **Photosensitivity safety warning.** Triggering flashes during live play or watching a flashing export can induce seizures; never expose photosensitive viewers to untested interactive flash sweeps — evaluate `flashes` numerically in `<film>.mp4.json` across rapid reversals, stops and repeated inputs. Mitigate excessive counts by bounding per-tick displacement in `play.step`, averaging sub-pixel procedural textures over pixel footprints, fading high-frequency contrast toward local mean luminance during rapid motion, or limiting overlapping reaction areas.
 - **Frame budget.** Interactive pages redraw at display refresh rate; keep `draw` under ~10 ms by caching static backdrops in `layer` and settled elements in `sprite` (`core/layer.js`).
-- **Runtime particles.** Compile `particles(R, SPEC)` once in `draw` and read `at(age, event.id)` or `ribbons(age, event.id)` with a safe-integer or non-empty-string `key` so runtime events stay independent without per-event recompilation.
+- **Runtime particles.** Compile `particles(R, SPEC)` once per `draw` call and pass your own safe-integer or non-empty-string event key to `at(age, key)` / `ribbons(age, key)` so runtime events stay independent without recompiling.
 
 ## Delivery and session verification
 

@@ -1127,22 +1127,44 @@ test('an instance key gives each runtime event its own seeded particles and ribb
   }
   assert.equal(firstDifference(source.at(1.2, -0), atByKey.get(0)), null, '-0 matches 0');
 
-  // Omitting key (or passing undefined) stays bit-for-bit identical before and after keyed calls.
+  // Omitting key (or passing undefined) stays bit-for-bit identical before and after keyed calls,
+  // and matches the pinned unkeyed output from before instance keys were added.
   assert.equal(firstDifference(source.at(1.2), plainAt), null, 'unkeyed at unchanged after keyed calls');
   assert.equal(firstDifference(source.ribbons(1.2), plainRibbons), null, 'unkeyed ribbons unchanged after keyed calls');
   assert.equal(firstDifference(source.at(1.2, undefined), plainAt), null, 'undefined matches omitted at');
   assert.equal(firstDifference(source.ribbons(1.2, undefined), plainRibbons), null, 'undefined matches omitted ribbons');
+  const pinned = make({
+    bursts: burst(2), shape: { type: 'ring', radius: 10 }, life: [0.6, 1.4], speed: [20, 60], size: [2, 5],
+    gravity: [0, 30], noise: { amplitude: 4, frequency: 2 }, curl: { scale: 40, strength: 25 }, ribbon: { seconds: 0.4, samples: 4 },
+  });
+  assert.deepEqual(
+    pinned.at(0.5).map(({ id, x, y, vx, vy, life, size }) => ({ id, x, y, vx, vy, life, size })),
+    [
+      { id: 89942416, x: 39.00992924018388, y: -16.61223182113691, vx: 64.02443790314001, vy: -21.15517674879772, life: 1.1963816352188585, size: 4.801578264916316 },
+      { id: -1491276342, x: 37.14092335687298, y: -13.300064748835727, vx: 74.57812191800578, vy: -27.006079101094745, life: 0.8349953634664415, size: 3.9925768966786563 },
+    ],
+    'unkeyed at matches pinned baseline bit-for-bit',
+  );
+  assert.deepEqual(
+    pinned.ribbons(0.5).map(({ id, points }) => ({ id, head: points[0], tail: points[points.length - 1] })),
+    [
+      { id: 89942416, head: [39.00992924018388, -16.61223182113691], tail: [15.092063583158659, -4.474443913224059] },
+      { id: -1491276342, head: [37.14092335687298, -13.300064748835727], tail: [15.75694821104296, -3.26041719832786] },
+    ],
+    'unkeyed ribbons match pinned baseline bit-for-bit',
+  );
 
   // Curl-only emitters also diverge by key, keep ribbons on their particle's path, and restore curl shift across throws and reentrant reads.
   let failOnce = false;
-  let nestOnce = false;
+  let nestMode = null;
   const curlSpec = {
     bursts: burst(), life: 2,
     curl: {
       scale: 40,
       strength: () => {
         if (failOnce) throw new Error('boom');
-        if (nestOnce) { nestOnce = false; curled.at(0.5); }
+        if (nestMode === 'unkeyed') { nestMode = null; curled.at(0.5); }
+        else if (nestMode === 'keyed') { nestMode = null; curled.at(0.5, 99); }
         return 30;
       },
     },
@@ -1156,8 +1178,10 @@ test('an instance key gives each runtime event its own seeded particles and ribb
   assert.ok(Math.hypot(c1[0].x - cPlain[0].x, c1[0].y - cPlain[0].y) > 0.5, 'keyed curl diverges from unkeyed');
   const r1 = curled.ribbons(1, 1)[0];
   nearAll(r1.points[0], [c1[0].x, c1[0].y], 'keyed curl ribbon head matches keyed particle', 1e-9);
-  nestOnce = true;
+  nestMode = 'unkeyed';
   assert.equal(firstDifference(curled.at(1, 1), c1), null, 'reentrant unkeyed read leaves outer keyed curl intact');
+  nestMode = 'keyed';
+  assert.equal(firstDifference(curled.at(1, 1), c1), null, 'reentrant keyed read leaves outer keyed curl intact');
   failOnce = true;
   assert.throws(() => curled.at(1, 7), /boom/);
   failOnce = false;
