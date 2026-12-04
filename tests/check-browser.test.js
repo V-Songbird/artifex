@@ -2746,3 +2746,69 @@ test('a run whose page or fixture Edge failed only to clean up still replays eve
     { message: /^browser: stride: its film DIFFERS on replay: frame 3 .*\nbrowser: cleanup failed: profile page: EBUSY$/ });
   assert.match(logged[0], /and DIFFERS on replay; readout's film held the same bytes from one thread and from 8 frame workers; drift's film, .*; cleanup failed$/);
 });
+
+test('checkPlayFixture records parameter-slider session preservation and fails when moving a slider resets or mismatches', async (t) => {
+  const { checkPlayFixture } = require('../tools/check-browser.js');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-play-fix-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const baseSession = {
+    artifex: '0.2.0', piece: 'play-piece', seed: 1, size: { w: 160, h: 120 }, outputs: ['raster'],
+    params: { reach: 10 }, hz: 60, ticks: 10,
+    log: [[1, 'down', 30, 30], [2, 'up', 30, 30], [3, 'move', 70, 50], [4, 'key', 'Enter', true]],
+  };
+  const makePlayed = (override = {}) => ({
+    session: baseSession,
+    frames: Array.from({ length: 10 }, (_, i) => i + 1),
+    rerun: 10,
+    differs: null,
+    heard: { cues: 2, heard: 2, sounding: 0, dropped: 0, sound: 'running' },
+    paramChange: {
+      before: { play: { cues: 2, heard: 2 }, saved: baseSession },
+      beforeState: '{"marks":[1],"cursor":{"x":4,"y":2}}',
+      after: {
+        play: { cues: 2, heard: 2 },
+        saved: { ...baseSession, params: { reach: 16 } },
+        note: 'Session played again to tick 10 with the new parameters; state may differ where a parameter feeds step.',
+      },
+      next: {
+        tick: 11,
+        state: '{"marks":[1],"cursor":{"x":4,"y":2}}',
+        liveDigest: 111,
+        saved: { ...baseSession, ticks: 11, params: { reach: 16 } },
+      },
+      newDigest: 111,
+      oldDigest: 222,
+      restarted: { play: { tick: 0, inputs: 0 }, note: '' },
+      ...override,
+    },
+  });
+  const deps = (played) => ({
+    dir,
+    edge: async () => played,
+    exportFilm: async () => ({ bytes: Buffer.from('mp4') }),
+    still: async () => ({ bytes: Buffer.from('png') }),
+    replay: async () => ({ match: true, detail: 'ok', frames: [{ frame: 0, psnr: 50 }] }),
+  });
+
+  const okReport = {};
+  await checkPlayFixture(okReport, { timeoutMs: 60000 }, deps(makePlayed()));
+  assert.deepEqual(okReport.playFixture.paramChange, {
+    ticks: 10, nextTick: 11, inputs: 4, param: 16, frameMatch: true, stateUnchanged: true,
+    note: 'Session played again to tick 10 with the new parameters; state may differ where a parameter feeds step.',
+    restartCleared: true,
+  });
+
+  // Fails if slider move reset ticks to 0.
+  const badReport = {};
+  await assert.rejects(
+    checkPlayFixture(badReport, { timeoutMs: 60000 }, deps(makePlayed({
+      after: { play: { cues: 0, heard: 0 }, saved: { ...baseSession, ticks: 0, log: [], params: { reach: 16 } }, note: '' },
+    }))),
+    /parameter slider move did not keep the session/,
+  );
+  // Fails if saved session frame does not match live frame.
+  await assert.rejects(
+    checkPlayFixture({}, { timeoutMs: 60000 }, deps(makePlayed({ newDigest: 999 }))),
+    /parameter slider move did not keep the session/,
+  );
+});

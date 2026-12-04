@@ -1472,8 +1472,44 @@ async function playFixtureSteps(report, options, { dir, edge, exportFilm, still,
     const heard = await evaluate(client, '(({ cues, heard, sounding, dropped, sound }) => ({ cues, heard, sounding, dropped, sound }))(window.__artifex.read().play)');
     const recorded = await evaluateInPieces(client, '(' + stopTicks + ')()');
     const verdict = await evaluate(client, '(' + rerunTicks + ')(' + [name, recorded.session, recorded.frames].map((v) => JSON.stringify(v)).join(', ') + ')');
+    // Moving a parameter slider keeps the live session by replaying its log
+    // silently with the new parameters, without resetting ticks or sounding cues again.
+    await clickEl('studioOpen');
+    const paramMove = await evaluate(client, `(() => {
+      const api = window.__artifex, p = api.examples[${JSON.stringify(name)}];
+      const before = { play: api.read().play, saved: api.saveSession() };
+      const beforeRerun = api.play.rerun(p, before.saved);
+      const beforeState = JSON.stringify({ marks: beforeRerun.state.marks, cursor: beforeRerun.state.cursor });
+      const slider = document.querySelector('#params input[type=range]');
+      slider.value = '16';
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      const after = { play: api.read().play, saved: api.saveSession(), note: document.getElementById('paramnote').textContent };
+      window.__paramNext = null;
+      api.onTick((s) => {
+        if (window.__paramNext) return;
+        window.__paramNext = {
+          tick: s.tick,
+          state: JSON.stringify({ marks: s.state.marks, cursor: s.state.cursor }),
+          liveDigest: window.__playDigest(s),
+          saved: api.saveSession(),
+        };
+        api.onTick(null);
+      });
+      return { before, beforeState, after };
+    })()`);
+    await waitFor(client, context, '!!window.__paramNext');
+    const paramAfter = await evaluate(client, `(() => {
+      const api = window.__artifex, p = api.examples[${JSON.stringify(name)}], next = window.__paramNext;
+      const rerunNew = api.play.rerun(p, next.saved);
+      const rerunOld = api.play.rerun(p, { ...next.saved, params: { reach: 10 } });
+      const newDigest = window.__playDigest(rerunNew);
+      const oldDigest = window.__playDigest(rerunOld);
+      document.getElementById('restart').onclick();
+      const restarted = { play: api.read().play, note: document.getElementById('paramnote').textContent };
+      return { next, newDigest, oldDigest, restarted };
+    })()`);
     pageErrors(client, context);
-    return { ...recorded, ...verdict, heard };
+    return { ...recorded, ...verdict, heard, paramChange: { ...paramMove, ...paramAfter } };
   });
   const { session } = played;
   const kinds = [...new Set(session.log.map((row) => row[1]))].sort();
@@ -1485,6 +1521,25 @@ async function playFixtureSteps(report, options, { dir, edge, exportFilm, still,
     throw new Error(`browser: the play fixture recorded ${played.frames.length} frames over ${session.ticks} ticks and its re-run drew ${played.rerun}`);
   }
   if (played.differs !== null) throw new Error(`browser: the play fixture's saved session ran again to another frame at tick ${played.differs} of ${session.ticks}`);
+  const pc = played.paramChange;
+  if (!pc || pc.after.saved.ticks !== pc.before.saved.ticks || JSON.stringify(pc.after.saved.log) !== JSON.stringify(pc.before.saved.log)
+    || pc.after.saved.params.reach !== 16 || pc.after.play.cues !== pc.before.play.cues || pc.after.play.heard !== pc.before.play.heard
+    || !pc.after.note || pc.next.tick <= pc.after.saved.ticks || pc.next.state !== pc.beforeState
+    || pc.next.liveDigest !== pc.newDigest || pc.next.liveDigest === pc.oldDigest
+    || pc.restarted.play.tick !== 0 || pc.restarted.play.inputs !== 0 || pc.restarted.note !== '') {
+    throw new Error('browser: the play fixture\'s parameter slider move did not keep the session as specified: ' + JSON.stringify({
+      beforeTicks: pc?.before?.saved?.ticks, afterTicks: pc?.after?.saved?.ticks, nextTick: pc?.next?.tick,
+      reach: pc?.after?.saved?.params?.reach, note: pc?.after?.note, restartNote: pc?.restarted?.note,
+      sameLog: JSON.stringify(pc?.after?.saved?.log) === JSON.stringify(pc?.before?.saved?.log),
+      sameState: pc?.next?.state === pc?.beforeState,
+      frameMatch: pc?.next?.liveDigest === pc?.newDigest, changedFrame: pc?.next?.liveDigest !== pc?.oldDigest,
+    }));
+  }
+  fixture.paramChange = {
+    ticks: pc.after.saved.ticks, nextTick: pc.next.tick, inputs: pc.after.saved.log.length,
+    param: pc.after.saved.params.reach, frameMatch: true, stateUnchanged: true,
+    note: pc.after.note, restartCleared: true,
+  };
   // Every kind of input sent reached the log, through the page's own input handling.
   const want = ['down', 'key', 'move', 'up'];
   if (want.some((k) => !kinds.includes(k))) throw new Error(`browser: the play fixture's log holds inputs of kinds ${JSON.stringify(kinds)}, not each of ${JSON.stringify(want)} the check sent`);

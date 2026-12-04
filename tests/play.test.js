@@ -812,3 +812,76 @@ test('cueEstimate returns deterministic duration, level, and hold across all 12 
   assert.throws(() => play.cueEstimate(null), PieceError);
   assert.throws(() => play.cueEstimate({ tick: 1, name: 'bad' }), PieceError);
 });
+
+test('rerun supports params overrides, merges over file.params, preserves reducedMotion, and enforces maxMs timeout', () => {
+  const { s, frames } = playGame(FIXTURE, 5, { reach: 10 }, 20);
+  const saved = JSON.parse(JSON.stringify(s.save()));
+  // Moving reach (only read in draw) leaves tick, log and state unchanged, and updates saved params and drawn frame.
+  const r = play.rerun(FIXTURE, saved, null, { params: { reach: 18 } });
+  assert.equal(r.tick, 20);
+  assert.deepEqual(r.log, saved.log);
+  assert.deepEqual(r.state.marks, s.state.marks);
+  assert.deepEqual(r.save().params, { reach: 18 });
+  const expected = playGame(FIXTURE, 5, { reach: 18 }, 20);
+  assert.equal(marks(r.piece, r.solved, 20 / 60), expected.frames[20]);
+  assert.notEqual(marks(r.piece, r.solved, 20 / 60), frames[20]);
+
+  // Merging over file.params preserves untouched parameters and reducedMotion.
+  const multi = {
+    name: 'multi-param',
+    size: { w: 40, h: 40 },
+    params: {
+      a: { min: 0, max: 10, value: 1, meaning: 'a' },
+      b: { min: 0, max: 10, value: 2, meaning: 'b' },
+    },
+    state: () => ({ sum: 0 }),
+    play: { step(st) { st.sum += st.params.a + st.params.b; } },
+    draw(g, st) { g.fillRect(0, 0, st.sum, 1); },
+  };
+  const ms = play.session(multi, 3, { a: 3, b: 4 }, { reducedMotion: true });
+  ms.advance([]);
+  ms.advance([]);
+  const msSaved = JSON.parse(JSON.stringify(ms.save()));
+  const mr = play.rerun(multi, msSaved, null, { params: { a: 7 } });
+  assert.deepEqual(mr.save().params, { a: 7, b: 4 });
+  assert.equal(mr.reducedMotion, true);
+  assert.equal(mr.state.sum, (7 + 4) * 2);
+
+  // maxMs is checked between ticks after solve: exceeding maxMs before file.ticks throws RERUN_TIMEOUT,
+  // a slow build (> maxMs) with fast replay still succeeds, and finishing the final tick is kept.
+  let t = 0;
+  const stepping = {
+    ...FIXTURE,
+    play: { ...FIXTURE.play, step(st, inputs, tick, R) { t += 20; FIXTURE.play.step(st, inputs, tick, R); } },
+  };
+  assert.throws(
+    () => play.rerun(stepping, saved, null, { maxMs: 50, now: () => t }),
+    (e) => e instanceof PieceError && e.code === 'RERUN_TIMEOUT' && /rerun exceeded 50 ms at tick 3 of 20/.test(e.message),
+  );
+  // Crossing maxMs on the very last tick keeps the completed replay instead of throwing it away.
+  let lastT = 0;
+  const shortSaved = JSON.parse(JSON.stringify(playGame(FIXTURE, 5, { reach: 10 }, 3).s.save()));
+  const lastCrossing = {
+    ...FIXTURE,
+    play: { ...FIXTURE.play, step(st, inputs, tick, R) { lastT += 20; FIXTURE.play.step(st, inputs, tick, R); } },
+  };
+  assert.equal(play.rerun(lastCrossing, shortSaved, null, { maxMs: 50, now: () => lastT }).tick, 3);
+  // A slow build (> maxMs) does not trip the replay timeout when tick replay itself stays within maxMs.
+  let buildT = 0;
+  const slowBuild = {
+    ...FIXTURE,
+    build: [['slow', () => { buildT += 80; }]],
+  };
+  const slowReplayed = play.rerun(slowBuild, saved, null, { params: { reach: 18 }, maxMs: 50, now: () => buildT });
+  assert.equal(slowReplayed.tick, 20);
+  assert.deepEqual(slowReplayed.save().params, { reach: 18 });
+
+  // Invalid rerun options are refused by name.
+  assert.throws(() => play.rerun(FIXTURE, saved, null, 5), (e) => e instanceof PieceError && /options must be an object/.test(e.message));
+  assert.throws(() => play.rerun(FIXTURE, saved, null, { nope: 1 }), (e) => e instanceof PieceError && /unknown option\(s\): nope/.test(e.message));
+  assert.throws(() => play.rerun(FIXTURE, saved, null, { params: 5 }), (e) => e instanceof PieceError && /params must be an object/.test(e.message));
+  for (const bad of [0, -10, NaN, Infinity, '50']) {
+    assert.throws(() => play.rerun(FIXTURE, saved, null, { maxMs: bad }), (e) => e instanceof PieceError && /maxMs must be a positive finite number/.test(e.message));
+  }
+  assert.throws(() => play.rerun(FIXTURE, saved, null, { now: 123 }), (e) => e instanceof PieceError && /now must be a function/.test(e.message));
+});

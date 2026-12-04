@@ -794,3 +794,274 @@ test('live drawPlay skips declared finish passes and api.session supports custom
   api.select('game');
   assert.equal('fps' in plain(api.manifest().session), false);
 });
+
+test('moving a parameter slider keeps a live play session by replaying its log silently, suppresses replayed sound cues while keeping live cues sounding, updates saved params and #paramnote, and resets on seed/piece/restart', () => {
+  const { html, bundle } = require('../tools/build-page.js');
+  const rawHtml = html(bundle());
+  assert.match(rawHtml, /<div class="note" id="paramnote" role="status" aria-live="polite"><\/div>/, '#paramnote is a polite status region beside the sliders');
+
+  const { fakeAudio } = require('./fake-media.js');
+  const { Context, record } = fakeAudio();
+  class Live extends Context {
+    constructor() { super(2, 0, 48000); Object.assign(this, { state: 'suspended', currentTime: 1, baseLatency: 0.01 }); }
+    resume() { this.state = 'running'; }
+  }
+  const drawn = [];
+  function tunedGame(module) {
+    module.exports = {
+      game: {
+        name: 'game', size: { w: 80, h: 60 }, seed: 5,
+        params: {
+          reach: { min: 4, max: 20, value: 10, meaning: 'visual mark radius (draw only)' },
+          scale: { min: 1, max: 5, value: 1, meaning: 'score multiplier (feeds step)' },
+        },
+        state: () => ({ hits: [], score: 0, cues: { sounds: [] } }),
+        play: {
+          hz: 60,
+          step(s, inputs, tick) {
+            for (const e of inputs) {
+              if (e.kind !== 'down') continue;
+              s.hits.push({ tick, x: e.x, y: e.y });
+              s.score += s.params.scale;
+              s.cues.sounds.push({ tick, name: 'hit-' + s.hits.length, impact: { modes: [[500, 0.3, 1]] }, wet: 0.2 });
+            }
+          },
+          describe: (s) => s.hits.length + ' hits, score ' + s.score,
+        },
+        draw(g, s) {
+          globalThis.drawn.push({ reach: s.params.reach, score: s.score, hits: s.hits.length });
+          g.fillRect(0, 0, s.params.reach, 10 + s.score);
+        },
+      },
+      other: {
+        name: 'other', size: { w: 80, h: 60 }, seed: 1,
+        play: { step() {} },
+        draw(g) { g.fillRect(0, 0, 1, 1); },
+      },
+    };
+  }
+  const clock = { now: 0 };
+  const page = fakePage({
+    modules: { 'examples/index.js': tunedGame }, now: () => clock.now,
+    fields: () => ({ disabled: false, getBoundingClientRect: () => ({ left: 0, top: 0, width: 80, height: 60 }), focus() {} }),
+    window: { matchMedia: (q) => ({ matches: q === '(prefers-reduced-motion: reduce)' }) },
+    globals: { AudioContext: Live, drawn },
+  });
+  const { api, frame, elements } = page;
+  const c = elements.get('c'), note = elements.get('paramnote');
+  const sliders = () => elements.get('params').children.filter((ch) => ch.tag === 'input');
+  const sources = () => record.nodes.filter((n) => n.kind === 'bufferSource');
+
+  // Play to tick 6 with two presses -> 2 live cues sounding.
+  c.onpointerdown(press('down', 20, 20));
+  frame(clock.now = 50);
+  c.onpointerdown(press('down', 40, 30));
+  frame(clock.now = 100);
+  const before = plain(api.saveSession());
+  assert.equal(before.ticks, 6);
+  assert.deepEqual(before.log, [[1, 'down', 20, 20], [4, 'down', 40, 30]]);
+  assert.equal(before.reducedMotion, true);
+  assert.equal(sources().length, 2);
+  assert.equal(api.read().play.sounding, 2);
+  assert.equal(note.textContent, '');
+
+  // Move reach (read only in draw): tick, log, state and reducedMotion stay identical; zero replayed cues sound; live cues continue.
+  const [reachSlider, scaleSlider] = sliders();
+  const drawsBefore = drawn.length;
+  reachSlider.value = '16';
+  reachSlider.oninput();
+  const afterReach = plain(api.saveSession());
+  assert.equal(afterReach.ticks, 6);
+  assert.deepEqual(afterReach.log, before.log);
+  assert.deepEqual(afterReach.params, { reach: 16, scale: 1 });
+  assert.equal(afterReach.reducedMotion, true);
+  assert.equal(api.read().play.describe, '2 hits, score 2');
+  assert.equal(drawn.length, drawsBefore + 1, 'silent replay draws only once at the preserved tick, not per replayed tick');
+  assert.deepEqual(plain(drawn.at(-1)), { reach: 16, score: 2, hits: 2 });
+  assert.equal(sources().length, 2, 'replayed ticks do not sound cues again');
+  assert.equal(api.read().play.cues, 2);
+  assert.equal(api.read().play.heard, 2);
+  assert.equal(api.read().play.sounding, 2, 'already-sounding live cues continue naturally');
+  assert.equal(record.nodes.filter((n) => n.kind === 'convolver').length, 1, 'shared liveRoom stays connected');
+  assert.match(note.textContent, /Session played again to tick 6 with the new parameters/);
+
+  // Continuing live advances cleanly from tick 6 -> tick 7 without stalling or replaying cues, and a new press plays only 1 new cue.
+  c.onpointerdown(press('down', 60, 40));
+  frame(clock.now = 120);
+  assert.equal(api.read().play.tick, 7);
+  assert.equal(sources().length, 3, 'only the new press cue sounded');
+  assert.equal(api.read().play.cues, 3);
+  assert.equal(api.read().play.heard, 3);
+
+  // Move scale (feeds step): tick and log stay preserved while replayed state reflects new scale across all 3 presses.
+  scaleSlider.value = '4';
+  scaleSlider.oninput();
+  const afterScale = plain(api.saveSession());
+  assert.equal(afterScale.ticks, 7);
+  assert.equal(afterScale.log.length, 3);
+  assert.deepEqual(afterScale.params, { reach: 16, scale: 4 });
+  assert.equal(api.read().play.describe, '3 hits, score 12');
+  assert.equal(sources().length, 3, 'second parameter move also suppresses replayed cues');
+  assert.equal(api.play.rerun(api.examples.game, afterScale).state.score, 12);
+
+  // Seed change, reroll, Restart, and piece change all start a fresh tick-0 session with empty log and clear #paramnote.
+  api.setSeed(9);
+  assert.equal(api.read().play.tick, 0);
+  assert.equal(api.read().play.inputs, 0);
+  assert.equal(note.textContent, '');
+
+  c.onpointerdown(press('down', 10, 10));
+  frame(clock.now = 170);
+  sliders()[0].value = '12';
+  sliders()[0].oninput();
+  assert.ok(api.read().play.tick > 0 && note.textContent.length > 0);
+  elements.get('seed').value = 11;
+  elements.get('seed').onchange();
+  assert.equal(api.read().play.tick, 0);
+  assert.equal(api.read().play.inputs, 0);
+  assert.equal(note.textContent, '');
+
+  c.onpointerdown(press('down', 10, 10));
+  frame(clock.now = 220);
+  sliders()[0].value = '14';
+  sliders()[0].oninput();
+  assert.ok(api.read().play.tick > 0 && note.textContent.length > 0);
+  elements.get('restart').onclick();
+  assert.equal(api.read().play.tick, 0);
+  assert.equal(api.read().play.inputs, 0);
+  assert.equal(note.textContent, '');
+
+  c.onpointerdown(press('down', 10, 10));
+  frame(clock.now = 270);
+  sliders()[0].value = '18';
+  sliders()[0].oninput();
+  assert.ok(api.read().play.tick > 0 && note.textContent.length > 0);
+  api.select('other');
+  assert.equal(api.read().play.tick, 0);
+  assert.equal(note.textContent, '');
+
+  // --player Studio drawer: moving a parameter slider inside the opened Studio panel also keeps the live session.
+  const playerClock = { now: 0 };
+  const playerPage = fakePage({
+    modules: { 'examples/index.js': tunedGame }, now: () => playerClock.now,
+    search: '?player=1',
+    window: { innerWidth: 320, innerHeight: 240, devicePixelRatio: 1, addEventListener() {} },
+    fields: () => ({ disabled: false, style: {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 80, height: 60 }), focus() {} }),
+    globals: { AudioContext: Live, drawn: [] },
+  });
+  const pc = playerPage.elements.get('c');
+  assert.equal(playerPage.api.read().player, true);
+  pc.onpointerdown(press('down', 15, 15));
+  playerPage.frame(playerClock.now = 50);
+  assert.equal(playerPage.api.read().play.tick, 3);
+  playerPage.elements.get('studioOpen').onclick();
+  assert.equal(playerPage.api.read().player, false);
+  const pSlider = playerPage.elements.get('params').children.find((ch) => ch.tag === 'input');
+  pSlider.value = '15';
+  pSlider.oninput();
+  assert.equal(playerPage.api.read().play.tick, 3);
+  assert.equal(playerPage.api.read().play.inputs, 1);
+  assert.equal(plain(playerPage.api.saveSession()).params.reach, 15);
+  assert.match(playerPage.elements.get('paramnote').textContent, /Session played again to tick 3/);
+  playerPage.elements.get('playerLink').onclick({ button: 0, preventDefault() {} });
+  assert.equal(playerPage.api.read().player, true);
+  assert.equal(playerPage.api.read().play.tick, 3);
+  assert.equal(playerPage.api.read().play.inputs, 1);
+});
+
+test('moving a parameter slider falls back cleanly to a fresh tick-0 session when silent replay throws or exceeds 500 ms, and reports the fallback in #paramnote', () => {
+  const { fakeAudio } = require('./fake-media.js');
+  const { Context } = fakeAudio();
+  class Live extends Context {
+    constructor() { super(2, 0, 48000); Object.assign(this, { state: 'suspended', currentTime: 1, baseLatency: 0.01 }); }
+    resume() { this.state = 'running'; }
+  }
+  const clock = { now: 0 };
+  function brittleGame(module) {
+    module.exports = {
+      game: {
+        name: 'game', size: { w: 80, h: 60 }, seed: 2,
+        params: {
+          limit: { min: 0, max: 10, value: 10, meaning: 'step threshold' },
+          slow: { min: 0, max: 1, value: 0, meaning: 'slow replay trigger' },
+          slowBuild: { min: 0, max: 1, value: 0, meaning: 'slow build stage trigger' },
+          badBuild: { min: 0, max: 1, value: 0, meaning: 'build failure trigger' },
+        },
+        build: [['check', (s) => {
+          if (s.params.slowBuild > 0.5) globalThis.tickClock.now += 600;
+          if (s.params.badBuild > 0.5) throw new Error('broken build');
+        }]],
+        state: () => ({ n: 0, cues: { sounds: [] } }),
+        play: {
+          hz: 60,
+          step(s, inputs, tick) {
+            if (s.params.limit < 5 && tick >= 2) throw new Error('step overflow');
+            if (s.params.slow > 0.5) globalThis.tickClock.now += 200;
+            s.n = tick;
+            for (const e of inputs) if (e.kind === 'down') s.cues.sounds.push({ tick, name: 'c' + tick, impact: { modes: [[500, 0.3, 1]] } });
+          },
+        },
+        draw(g, s) { g.fillRect(0, 0, 1 + s.n, 1); },
+      },
+    };
+  }
+  const page = fakePage({
+    modules: { 'examples/index.js': brittleGame }, now: () => clock.now,
+    fields: () => ({ disabled: false, getBoundingClientRect: () => ({ left: 0, top: 0, width: 80, height: 60 }), focus() {} }),
+    globals: { AudioContext: Live, tickClock: clock },
+  });
+  const { api, frame, elements } = page;
+  const c = elements.get('c'), note = elements.get('paramnote');
+  const [limitSlider, slowSlider, slowBuildSlider, buildSlider] = elements.get('params').children.filter((ch) => ch.tag === 'input');
+
+  // Slow build (> 500 ms) with fast tick replay keeps the live session instead of triggering replay timeout.
+  c.onpointerdown(press('down', 10, 10));
+  frame(clock.now = 60);
+  assert.equal(api.read().play.tick, 3);
+  slowBuildSlider.value = '1';
+  slowBuildSlider.oninput();
+  assert.equal(api.read().error, null);
+  assert.equal(api.read().play.tick, 3, 'slow build stage does not count toward replay timeout');
+  assert.equal(api.read().play.inputs, 1);
+  assert.match(note.textContent, /Session played again to tick 3/);
+  slowBuildSlider.value = '0';
+  slowBuildSlider.oninput();
+
+  // Step throws during replay -> clean fallback to tick 0, empty log, sound reset, polite fallback note.
+  assert.equal(api.read().play.tick, 3);
+  assert.equal(api.read().play.sounding, 1);
+  limitSlider.value = '1';
+  limitSlider.oninput();
+  assert.equal(api.read().error, null);
+  assert.equal(api.read().play.tick, 0);
+  assert.equal(api.read().play.inputs, 0);
+  assert.equal(api.read().play.sounding, 0, 'fallback resets live cues');
+  assert.equal(plain(api.saveSession()).params.limit, 1);
+  assert.match(note.textContent, /Replaying the session with the new parameters failed \(step overflow\); started a new session from tick 0\./);
+
+  // Restore safe limit, advance 4 ticks, then trigger timeout (> 500 ms between ticks) -> clean fallback to tick 0 with timeout note.
+  limitSlider.value = '10';
+  limitSlider.oninput();
+  c.onpointerdown(press('down', 20, 20));
+  frame(clock.now += 70);
+  assert.ok(api.read().play.tick >= 4);
+  slowSlider.value = '1';
+  slowSlider.oninput();
+  assert.equal(api.read().error, null);
+  assert.equal(api.read().play.tick, 0);
+  assert.equal(api.read().play.inputs, 0);
+  assert.equal(plain(api.saveSession()).params.slow, 1);
+  assert.match(note.textContent, /took over 500 ms; started a new session from tick 0\./);
+
+  // Build failure on slider move still reports build error via failBuild and clears #paramnote.
+  slowSlider.value = '0';
+  slowSlider.oninput();
+  buildSlider.value = '1';
+  buildSlider.oninput();
+  assert.match(api.read().error, /build stage "check" .* threw: broken build/);
+  assert.equal(note.textContent, '');
+  buildSlider.value = '0';
+  buildSlider.oninput();
+  assert.equal(api.read().error, null);
+  assert.equal(api.read().play.tick, 0);
+});

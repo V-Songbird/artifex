@@ -440,7 +440,7 @@ function session(piece, seed, params, opt = {}) {
   const p = playable(piece);
   const solved = solve(p, seed, params);
   const e = solved.stages.error;
-  if (e) throw refuse(`build stage "${e.stage}" (${e.at + 1} of ${e.of}) threw: ${e.message}`);
+  if (e) throw Object.assign(refuse(`build stage "${e.stage}" (${e.at + 1} of ${e.of}) threw: ${e.message}`), { buildError: true });
   const R = rng(solved.seed);
   const s = {
     piece: p, solved, state: solved.state, tick: 0, log: [], sounds: [], reducedMotion: !!opt.reducedMotion,
@@ -536,17 +536,46 @@ function byTick(log) {
  * Run the saved session `file` of `piece` again, tick by tick from its seed
  * and parameters, calling `onTick(session)` at tick 0 and after every tick.
  * Returns the session at its last tick. The file is checked by shape first,
- * and only its numbers and names are read.
+ * and only its numbers and names are read. `opt.params`, when given, overrides
+ * `file.params` (merged over `file.params`, validated against `piece.params`),
+ * so a live session can run again with new parameters and the same seed,
+ * reducedMotion and log. `opt.maxMs`, when given (positive finite number), is
+ * checked between replayed ticks after `solve` finishes (using `opt.now` or
+ * `performance.now`), throwing `PieceError` with `code: 'RERUN_TIMEOUT'` if
+ * exceeded before reaching `file.ticks` (never interrupting a single long
+ * solve or step, and keeping a replay that already reached `file.ticks`).
  */
-function rerun(piece, file, onTick = null) {
+function rerun(piece, file, onTick = null, opt = {}) {
   const p = playable(piece);
   checkSession(p, file);
-  const s = session(p, file.seed, file.params, { reducedMotion: !!file.reducedMotion });
+  if (opt !== undefined && opt !== null && (typeof opt !== 'object' || Array.isArray(opt))) {
+    throw refuse('rerun: options must be an object, such as { params, maxMs }');
+  }
+  const opts = opt || {};
+  const extra = Object.keys(opts).filter((k) => k !== 'params' && k !== 'maxMs' && k !== 'now');
+  if (extra.length) throw refuse(`rerun: unknown option(s): ${extra.join(', ')}; known: params, maxMs, now`);
+  if (opts.params !== undefined && (!opts.params || typeof opts.params !== 'object' || Array.isArray(opts.params))) {
+    throw refuse('rerun: params must be an object of declared parameters');
+  }
+  if (opts.maxMs !== undefined && !(typeof opts.maxMs === 'number' && Number.isFinite(opts.maxMs) && opts.maxMs > 0)) {
+    throw refuse(`rerun: maxMs must be a positive finite number, got ${opts.maxMs}`);
+  }
+  if (opts.now !== undefined && typeof opts.now !== 'function') {
+    throw refuse('rerun: now must be a function');
+  }
+  const params = opts.params !== undefined ? { ...file.params, ...opts.params } : file.params;
+  const s = session(p, file.seed, params, { reducedMotion: !!file.reducedMotion });
   const rows = byTick(file.log);
+  const clock = opts.now || (() => performance.now());
+  const maxMs = opts.maxMs;
+  const t0 = maxMs !== undefined ? clock() : 0;
   if (onTick) onTick(s);
   while (s.tick < file.ticks) {
     s.advance(rows.get(s.tick + 1) || []);
     if (onTick) onTick(s);
+    if (s.tick < file.ticks && maxMs !== undefined && clock() - t0 > maxMs) {
+      throw Object.assign(refuse(`rerun exceeded ${maxMs} ms at tick ${s.tick} of ${file.ticks}`), { code: 'RERUN_TIMEOUT' });
+    }
   }
   return s;
 }

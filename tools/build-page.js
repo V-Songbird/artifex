@@ -328,6 +328,7 @@ function html(bundle, options = {}) {
     <div class="group" id="paramsGroup" hidden>
       <div class="label">${caps('Declared parameters')}</div>
       <div id="params"></div>
+      <div class="note" id="paramnote" role="status" aria-live="polite"></div>
     </div>
 
     <div class="group" id="boxGroup" hidden>
@@ -616,7 +617,7 @@ function buildParams() {
     r.oninput = function () {
       overrides[k] = Number(r.value);
       val.textContent = Number(r.value).toFixed(2);
-      resolve();
+      resolve(true);
     };
     host.appendChild(lab);
     host.appendChild(why);
@@ -734,6 +735,7 @@ function failBuild(message) {
   // A partial solve is diagnostic state, never a frame or an export recipe.
   solved = null;
   playSession = null;
+  setParamNote('');
   focusedTarget = null;
   lastTargets = [];
   hoverPoint = null;
@@ -752,17 +754,52 @@ function failBuild(message) {
   document.getElementById('tread').textContent = '';
 }
 
-function resolve() {
+// Ceiling checked between ticks for silent log replay on a parameter move
+// (after solve finishes); measured in Edge at 6.6 ms for 36000 light ticks and
+// 62 ms for 3600 heavy ticks, so 500 ms keeps live tuning responsive.
+var PARAM_RERUN_MS = 500;
+
+function setParamNote(message) {
+  var node = document.getElementById('paramnote');
+  if (node && node.textContent !== message) node.textContent = message;
+}
+
+function resolve(keepSession) {
   var t0 = performance.now();
+  var prev = keepSession && current && current.play && playSession ? playSession.save() : null;
+  var replayed = false, note = '';
   // A new solve has its own soundtrack: the old one stops and is dropped.
   soundtrack = null;
   silence();
   try {
-    // An interactive piece starts a session at tick 0, with an empty log, on its own solve.
+    // An interactive piece keeps a live session on a parameter change by
+    // solving again with the new parameters and replaying its input log
+    // silently up to the present tick (bounded between ticks by PARAM_RERUN_MS),
+    // falling back to a fresh session at tick 0 if replay throws or exceeds that
+    // bound. A seed change, piece change or Restart starts a fresh session at tick 0.
     playSession = null;
     if (current.play) {
-      playSession = playMod.session(current, Number(document.getElementById('seed').value), overrides, { reducedMotion: reducedMotion() });
-      solved = playSession.solved;
+      var seedVal = Number(document.getElementById('seed').value);
+      if (prev) {
+        try {
+          playSession = playMod.rerun(current, prev, null, { params: overrides, maxMs: PARAM_RERUN_MS });
+          solved = playSession.solved;
+          replayed = true;
+          note = prev.ticks > 0
+            ? 'Session played again to tick ' + playSession.tick + ' with the new parameters; state may differ where a parameter feeds step.'
+            : '';
+        } catch (replayErr) {
+          if (replayErr && replayErr.buildError) throw replayErr;
+          playSession = playMod.session(current, seedVal, overrides, { reducedMotion: reducedMotion() });
+          solved = playSession.solved;
+          note = replayErr && replayErr.code === 'RERUN_TIMEOUT'
+            ? 'Replaying the session with the new parameters took over ' + PARAM_RERUN_MS + ' ms; started a new session from tick 0.'
+            : 'Replaying the session with the new parameters failed (' + String(replayErr.message || replayErr) + '); started a new session from tick 0.';
+        }
+      } else {
+        playSession = playMod.session(current, seedVal, overrides, { reducedMotion: reducedMotion() });
+        solved = playSession.solved;
+      }
     } else solved = piece.solve(current, Number(document.getElementById('seed').value), overrides, { cache: buildCache });
     err.textContent = '';
     errNext.textContent = '';
@@ -779,7 +816,8 @@ function resolve() {
     previewInfo.presented = null;
   }
   buildControls(true);
-  if (playSession) return startPlay();
+  setParamNote(note);
+  if (playSession) return startPlay(replayed);
   frame();
   // A parameter changed while playing: the transport plays on, so its sound
   // does too, from the new solve.
@@ -1044,19 +1082,22 @@ function playCues(s) {
   }
 }
 
-function startPlay() {
+function startPlay(keepLive) {
   cancelAnimationFrame(playRaf);
-  resetLiveSound();
-  playQueue = [];
-  keysDown = {};
-  described = null;
-  focusedTarget = null;
-  lastTargets = [];
-  hoverPoint = null;
+  if (!keepLive) {
+    resetLiveSound();
+    playQueue = [];
+    keysDown = {};
+    described = null;
+    focusedTarget = null;
+    lastTargets = [];
+    hoverPoint = null;
+    document.getElementById('describe').textContent = '';
+  }
   heardCues = playSession.sounds.length;
-  liveSource = rand.rng(solved.seed);
-  document.getElementById('describe').textContent = '';
-  playOrigin = performance.now();
+  if (!keepLive || !liveSource) liveSource = rand.rng(solved.seed);
+  var now = performance.now();
+  holdTick(now);
   if (!player) c.setAttribute('aria-label', currentName + ', seed ' + solved.seed + ': an interactive piece; press on it, or focus it and use the keys');
   facts.innerHTML = [
     'declared <b>' + current.outputs.join(' + ') + '</b>',
@@ -1066,7 +1107,7 @@ function startPlay() {
     'ticks <b>' + current.play.hz + '</b> a second',
   ].join('<br>');
   toUrl();
-  drawPlay(playOrigin);
+  drawPlay(now);
   playRaf = requestAnimationFrame(playStep);
 }
 
