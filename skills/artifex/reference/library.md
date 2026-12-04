@@ -28,7 +28,7 @@ const drain = (c, u) => mixOklch(c, greyOf(c), u);
 ## Angles, lettering and particles
 
 - **Angles and spread (`core/num.js`).** Use `turn(from, to)` for headings across `±π` (`turn(from, to, Math.PI)` for undirected lines); `centred(u, v)` averages two uniforms.
-- **Stroke lettering (`core/stroke-font.js`).** Polyline glyphs survive SVG. `mono` includes Spanish glyphs; Hershey faces (`sans`, `serif`, `italic`, `bold`, `script`, `gothic`) are ASCII-only (`font.missing(str, { face })`). Step lines by `size * font.metrics(face).leading + lineWidth`, pass `kern: true` at display sizes, and keep `lineWidth >= 0.05 * size` on parallel-stem `bold`/`gothic`.
+- **Stroke lettering (`core/stroke-font.js`).** Polyline glyphs survive SVG. Every face (`mono`, `sans`, `serif`, `italic`, `bold`, `script`, `gothic`) covers Spanish letters (`áéíóúüñÁÉÍÓÚÜÑ¿¡`) and common symbols (`+ % = ° — « » €`); check unsupported characters with `font.missing(str, { face })`. Step lines by `size * font.metrics(face).leading + lineWidth`, pass `kern: true` at display sizes, and keep `lineWidth >= 0.05 * size` on parallel-stem `bold`/`gothic`.
 - **`particles` vs `simulate`.** `particles(rng(s.seed), SPEC)` (`core/particles.js`) evaluates `at(seconds)` and `ribbons(seconds)` statelessly in `draw` (keep `SPEC` at module scope, never store functions in `state`; [particles and ribbons](../../../docs/apis/piece-api.md#particles-and-ribbons)). Use `simulate` (`core/sim.js`) in `build` for collisions and `contactCues`.
 
 ## Stills, checks and layers

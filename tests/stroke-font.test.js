@@ -60,7 +60,7 @@ test('every face sets printable ASCII in the shared units and names what it lack
     assert.equal(font.runCount('H H', { face }), 2 * font.glyph('H', { face }).length);
   }
   // Every Hershey face preserves its ASCII 32..126 outlines, metrics and widths
-  // bit for bit from main, covers Spanish and Latin-1 symbols, and still reports
+  // bit for bit from main, covers Spanish and common symbols, and still reports
   // unsupported characters as gaps.
   const fullAscii = ' ' + ascii;
   const asciiPin = [];
@@ -182,7 +182,7 @@ test('the stroke font names each character of a string it has no glyph for', () 
   for (const ch of font.missing('é§🙂\nß')) assert.deepEqual(font.glyph(ch), [], ch + ' draws as a gap');
 });
 
-test('every face sets Spanish letters and Latin-1 symbols with finite bounds, positive advance and clear diacritics', () => {
+test('every face sets Spanish letters and common symbols with finite bounds, positive advance and clear diacritics', () => {
   const extended = 'áéíóúüñÁÉÍÓÚÜÑ¿¡+%=°—«»€';
   const near = (p, a, b) => {
     const dx = b[0] - a[0], dy = b[1] - a[1];
@@ -190,10 +190,19 @@ test('every face sets Spanish letters and Latin-1 symbols with finite bounds, po
     return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
   };
   const apart = (P, Q) => Math.min(...P.flatMap((r) => r.flatMap((p) => Q.flatMap((s) => s.slice(1).map((b, i) => near(p, s[i], b))))));
+  const midY = (run) => {
+    const ys = run.map((p) => p[1]);
+    return (Math.min(...ys) + Math.max(...ys)) / 2;
+  };
+  const spanY = (run) => {
+    const ys = run.map((p) => p[1]);
+    return Math.max(...ys) - Math.min(...ys);
+  };
 
   for (const face of font.faces) {
     assert.deepEqual(font.missing(extended, { face }), [], `${face} missing extended glyphs`);
     const m = font.metrics(face);
+    const xTop = face === 'mono' ? 2.6 : face === 'script' ? 4 : 7 / 3;
     for (const ch of extended) {
       const runs = font.glyph(ch, { face });
       assert.ok(runs.length > 0, `${face} ${ch} has runs`);
@@ -201,8 +210,42 @@ test('every face sets Spanish letters and Latin-1 symbols with finite bounds, po
       const adv = font.width(ch, 7, { face });
       assert.ok(Number.isFinite(adv) && adv > 0, `${face} ${ch} has positive advance`);
     }
+    // Degree ring sits near the cap line, strictly above x-height.
+    const degYs = font.glyph('°', { face }).flat().map((p) => p[1]);
+    assert.ok(Math.min(...degYs) >= -0.05 && Math.max(...degYs) < xTop, `${face} ° sits above x-height`);
+    // Guillemets: at least two chevrons each, « pointing left and » pointing right.
+    for (const [ch, dir] of [['«', -1], ['»', 1]]) {
+      const chevrons = font.glyph(ch, { face }).filter((r) => r.length === 3);
+      assert.ok(chevrons.length >= 2, `${face} ${ch} has two chevrons`);
+      for (const [a, tip, b] of chevrons) {
+        if (dir < 0) assert.ok(tip[0] < Math.min(a[0], b[0]), `${face} « points left`);
+        else assert.ok(tip[0] > Math.max(a[0], b[0]), `${face} » points right`);
+      }
+    }
+    // Euro adds at least two horizontal crossbars across C at distinct middle heights.
+    const euroRuns = font.glyph('€', { face });
+    const cRuns = font.glyph('C', { face });
+    assert.ok(euroRuns.length >= cRuns.length + 2, `${face} € adds crossbars to C`);
+    const hBars = euroRuns.slice(cRuns.length).filter((r) => r.length === 2 && Math.abs(r[0][1] - r[1][1]) < 1e-6 && Math.abs(r[1][0] - r[0][0]) > 2);
+    assert.ok(hBars.length >= 2 && new Set(hBars.map((r) => Math.round(r[0][1] * 2))).size >= 2, `${face} € has twin horizontal crossbars`);
+    // Diaeresis has two horizontally separated dots on ü and Ü.
+    for (const ch of 'üÜ') {
+      const baseCount = font.glyph(ch.normalize('NFD')[0], { face }).length;
+      const markPts = font.glyph(ch, { face }).slice(baseCount).flat();
+      const xs = markPts.map((p) => p[0]);
+      const midX = (Math.min(...xs) + Math.max(...xs)) / 2;
+      const leftXs = xs.filter((x) => x < midX);
+      const rightXs = xs.filter((x) => x > midX);
+      assert.ok(leftXs.length > 0 && rightXs.length > 0 && Math.min(...rightXs) - Math.max(...leftXs) >= 0.5, `${face} ${ch} has two separated diaeresis dots`);
+    }
+    // Turned ¡ and ¿ place their dot above their stem/hook.
+    for (const ch of '¡¿') {
+      const runs = font.glyph(ch, { face });
+      const longest = runs.reduce((best, r) => (spanY(r) > spanY(best) ? r : best), runs[0]);
+      const dot = runs.reduce((best, r) => (midY(r) < midY(best) ? r : best), runs[0]);
+      assert.ok(midY(dot) < midY(longest) - 1, `${face} ${ch} places dot above body`);
+    }
     if (face === 'mono') continue;
-    const xTop = face === 'script' ? 4 : 7 / 3;
     for (const ch of 'áéíóúüñÁÉÍÓÚÜÑ') {
       const [base] = ch.normalize('NFD');
       const cap = base === base.toUpperCase();
@@ -227,10 +270,16 @@ test('every face sets Spanish letters and Latin-1 symbols with finite bounds, po
         assert.ok(top >= 0 && Math.max(...mark.flat().map((p) => p[1])) < xTop, `${face} ${ch} mark sits above x-height`);
       }
     }
+    // Turned ¡ and ¿ are 180-degree rotations (both x and y inverted) of ! and ?, hung to descender depth.
     for (const [turned, upright] of [['¡', '!'], ['¿', '?']]) {
-      assert.equal(font.width(turned, 7, { face }), font.width(upright, 7, { face }), `${face} ${turned} matches ${upright} advance`);
-      const ys = font.glyph(turned, { face }).flat().map((p) => p[1]);
+      const adv = font.width(upright, 7, { face });
+      assert.equal(font.width(turned, 7, { face }), adv, `${face} ${turned} matches ${upright} advance`);
+      const tRuns = font.glyph(turned, { face });
+      const uRuns = font.glyph(upright, { face });
+      const ys = tRuns.flat().map((p) => p[1]);
       assert.ok(Math.min(...ys) >= 0 && Math.max(...ys) <= 7 + 7 * m.descent + 1e-9, `${face} ${turned} stays within metrics`);
+      assert.ok(Math.abs(tRuns[0][0][0] + uRuns[0][0][0] - adv) < 1e-6, `${face} ${turned} rotates x by 180 degrees`);
+      assert.ok(Math.abs(tRuns[0][0][1] + uRuns[0][0][1] - (7 + 7 / 3)) < 1e-6, `${face} ${turned} rotates y by 180 degrees`);
     }
     for (const sym of '°—«»€') {
       const ys = font.glyph(sym, { face }).flat().map((p) => p[1]);
@@ -241,6 +290,18 @@ test('every face sets Spanish letters and Latin-1 symbols with finite bounds, po
       return Math.max(...xs) - Math.min(...xs);
     };
     assert.ok(dashSpan('—') > dashSpan('-'), `${face} em dash is wider than hyphen`);
+    // Slanted faces (italic, script) shear ° right at the top and shift Á's acute over its slanted apex.
+    const degPts = font.glyph('°', { face })[0];
+    const topPt = degPts.reduce((a, b) => (b[1] < a[1] ? b : a));
+    const botPt = degPts.reduce((a, b) => (b[1] > a[1] ? b : a));
+    if (face === 'italic' || face === 'script') {
+      assert.ok(topPt[0] - botPt[0] > 0.3, `${face} ° slants right at top`);
+      const aMarkXs = font.glyph('Á', { face }).slice(font.glyph('A', { face }).length).flat().map((p) => p[0]);
+      const aMarkCx = (Math.min(...aMarkXs) + Math.max(...aMarkXs)) / 2;
+      assert.ok(aMarkCx > font.width('A', 7, { face }) / 2 + 0.5, `${face} Á acute tracks slanted apex`);
+    } else {
+      assert.ok(Math.abs(topPt[0] - botPt[0]) < 0.05, `${face} ° stays upright`);
+    }
   }
   assert.notEqual(JSON.stringify(font.glyph('é', { face: 'serif' })), JSON.stringify(font.glyph('é', { face: 'sans' })));
   assert.notEqual(JSON.stringify(font.glyph('€', { face: 'gothic' })), JSON.stringify(font.glyph('€', { face: 'sans' })));

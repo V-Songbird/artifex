@@ -18,8 +18,8 @@
 // FACES. That face is `mono`, the default; nothing below changes it. The other
 // faces are Hershey fonts, proportional and in the same units (3 Hershey units
 // to 1, cap line 0, baseline 7, left bearing at x 0): ASCII 32 to 126 from the
-// Hershey records below, extended with Spanish glyphs and common Latin-1
-// symbols (`°`, `—`, `«`, `»`, `€`) built in each face's stroke style:
+// Hershey records below, extended with Spanish glyphs and common symbols
+// (`°`, `—`, `«`, `»`, `€`) built in each face's stroke style:
 // sans from futural.jhf, serif timesr.jhf, italic timesi.jhf, bold
 // timesrb.jhf, script scripts.jhf and gothic gothiceng.jhf.
 // The data is the .jhf files of https://github.com/kamalmostafa/hershey-fonts
@@ -189,7 +189,7 @@ for (const ch of 'áéíóúüñÁÉÍÓÚÜÑ') {
   const body = base === 'i' ? GLYPHS.i.split('|')[0] : GLYPHS[base];
   GLYPHS[ch] = body + '|' + MARKS[mark][base === base.toUpperCase() ? 1 : 0];
 }
-// Common Latin-1 technical and typographic symbols in mono's 0..4 x 0..7 box
+// Common technical and typographic symbols in mono's 0..4 x 0..7 box
 // (added after the metrics and Spanish set so existing keys and metrics stay
 // identical bit for bit).
 Object.assign(GLYPHS, {
@@ -209,7 +209,7 @@ Object.assign(GLYPHS, {
  * substituted glyph, because a specimen that quietly draws something else is
  * exactly the class of silent wrongness this project refuses.
  * `opts.face` picks a face; every face covers Spanish letters (`áéíóúüñÁÉÍÓÚÜÑ¿¡`)
- * and common Latin-1 symbols (`+`, `%`, `=`, `°`, `—`, `«`, `»`, `€`), while
+ * and common symbols (`+`, `%`, `=`, `°`, `—`, `«`, `»`, `€`), while
  * unsupported characters remain gaps.
  */
 function glyph(ch, opts) {
@@ -229,8 +229,8 @@ function faceOf(opts) {
   return opts.face;
 }
 
-// Per-face geometry parameters used to build extended Spanish and Latin-1
-// glyphs in each Hershey face's stroke style, slant, weight and x-height.
+// Per-face slant and x-height used to build extended Spanish and symbol glyphs
+// in each Hershey face's geometry.
 const FACE_STYLE = {
   sans: { slant: 0, xTop: 7 / 3 },
   serif: { slant: 0, xTop: 7 / 3 },
@@ -241,7 +241,7 @@ const FACE_STYLE = {
 };
 
 const shiftRuns = (runs, dx, dy) => runs.map((run) => run.map(([x, y]) => [x + dx, y + dy]));
-const shearRuns = (runs, cx, cy, s) => (s === 0 ? runs : runs.map((run) => run.map(([x, y]) => [x + (cy - y) * s, y])));
+const shearRuns = (runs, cy, s) => (s === 0 ? runs : runs.map((run) => run.map(([x, y]) => [x + (cy - y) * s, y])));
 const rot180Runs = (runs, cx, cy) => runs.map((run) => run.map(([x, y]) => [2 * cx - x, 2 * cy - y]));
 
 // Face-styled diacritic marks centred around (cx, yMid), kept clear of the
@@ -301,7 +301,7 @@ function hersheyMark(face, mark, cx, cap) {
       }
       if (face === 'script') {
         const r = 0.20;
-        return shearRuns([[[x - r, yMid - r], [x - r, yMid + r], [x + r, yMid + r], [x + r, yMid - r], [x - r, yMid - r]]], x, yMid, slant);
+        return shearRuns([[[x - r, yMid - r], [x - r, yMid + r], [x + r, yMid + r], [x + r, yMid - r], [x - r, yMid - r]]], yMid, slant);
       }
       const r = face === 'sans' ? 0.28 : 0.30;
       return [[[x, yMid - r], [x - r, yMid], [x, yMid + r], [x + r, yMid], [x, yMid - r]]];
@@ -319,13 +319,13 @@ function hersheyMark(face, mark, cx, cap) {
     const taper = k === 0 || k === a.length - 1 ? 0 : 1;
     return [cx + u * hw, yMid + v * ha * dyScale + dyOff * taper];
   });
-  if (face === 'sans' || face === 'script') return shearRuns([wave(1, 0)], cx, yMid, slant);
-  if (face === 'serif' || face === 'italic') return shearRuns([wave(1, -0.09), wave(1, 0.11)], cx, yMid, slant);
+  if (face === 'sans' || face === 'script') return shearRuns([wave(1, 0)], yMid, slant);
+  if (face === 'serif' || face === 'italic') return shearRuns([wave(1, -0.09), wave(1, 0.11)], yMid, slant);
   // bold and gothic: three stacked modulated strokes
   return [wave(1, -0.15), wave(1, 0), wave(1, 0.15)];
 }
 
-// Add the 16 Spanish glyphs and 5 non-ASCII Latin-1 symbols (° — « » €) to one
+// Add the 16 Spanish glyphs and 5 non-ASCII symbols (° — « » €) to one
 // decoded Hershey face map without modifying any ASCII 32..126 record.
 function extendHershey(face, map) {
   const { slant, xTop } = FACE_STYLE[face];
@@ -381,9 +381,9 @@ function extendHershey(face, map) {
         const a = a0 + ((a1 - a0) * k) / 4;
         return [cx + Math.cos(a) * 0.78, cy + Math.sin(a) * 0.98];
       });
-      runs = shearRuns([ring(12, 1.02, 1.05), arc(-Math.PI / 3, Math.PI / 3), arc((2 * Math.PI) / 3, (4 * Math.PI) / 3)], cx, cy, slant);
+      runs = shearRuns([ring(12, 1.02, 1.05), arc(-Math.PI / 3, Math.PI / 3), arc((2 * Math.PI) / 3, (4 * Math.PI) / 3)], cy, slant);
     } else {
-      runs = shearRuns([ring(12, 1.0, 1.05)], cx, cy, slant);
+      runs = shearRuns([ring(12, 1.0, 1.05)], cy, slant);
     }
     map.set('°', { runs, advance: adv });
   }
@@ -417,7 +417,7 @@ function extendHershey(face, map) {
           runs.push([[xTip + d, cy], [xEnd + d, cy + hh]]);
         }
       }
-      map.set(ch, { runs: shearRuns(runs, adv / 2, cy, slant), advance: adv });
+      map.set(ch, { runs: shearRuns(runs, cy, slant), advance: adv });
     }
   }
   // 6. Euro sign (€): face's own C shifted right with twin crossbars.
@@ -478,13 +478,16 @@ function runCount(text, opts) {
 
 /**
  * A face's `ascent`, `descent` and `leading` in cap heights; the default face's
- * are the exported ones. A Hershey face is measured over all its glyphs, as
- * the default face is, and its brackets rise and hang furthest (script's
+ * are the exported ones. A Hershey face is measured over its ASCII 32..126
+ * glyphs (accented capitals are excluded, as in `mono`, so setting them never
+ * re-spaces stacked text), and its brackets rise and hang furthest (script's
  * swashes hang deeper still). Its `leading` leaves the default face's clear
- * gap, `2 * descent` of mono (0.23 cap heights), between the deepest mark of
- * one line and the highest of the next. Measured on stroke centrelines: lines
- * drawn with a wide pen, or with display()'s outline and shadow, need that
- * pen's width and the shadow's drop added.
+ * gap, `2 * descent` of mono (0.23 cap heights), between ASCII marks on
+ * adjacent lines; an accented capital rises above `ascent` into `leading`
+ * (to at most -1.66 font units), leaving at least 0.18 cap heights clear under
+ * the deepest descender above. Measured on stroke centrelines: lines drawn with
+ * a wide pen, or with display()'s outline and shadow, need that pen's width and
+ * the shadow's drop added.
  */
 const measured = { mono: Object.freeze({ ascent, descent, leading }) };
 function metrics(face = 'mono') {
