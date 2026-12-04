@@ -169,8 +169,9 @@ function sessionInput(options, cwd, refuse, piece, file) {
   }
   try { session = JSON.parse(text); } catch (e) { throw refuse(`--session: ${shown(where)} is not JSON: ${e.message}`); }
   const name = path.basename(where);
+  const filmOpt = options.fps !== undefined ? { fps: options.fps } : undefined;
   let film;
-  try { film = require('../core/play.js').film(piece, session, name); } catch (e) {
+  try { film = require('../core/play.js').film(piece, session, name, filmOpt); } catch (e) {
     if (e.name !== 'PieceError') throw e;
     throw refuse('--session: ' + e.message);
   }
@@ -179,7 +180,7 @@ function sessionInput(options, cwd, refuse, piece, file) {
   if (fold(beside) !== fold(where) && fs.existsSync(beside) && fs.readFileSync(beside, 'utf8') !== text) {
     throw refuse(`--session: ${shown(beside)} already holds another session, and replay reads the session beside the file it checks; move it, or write the file elsewhere with --out`);
   }
-  return { file: session, name, film, text, path: where, beside, output };
+  return { file: session, name, film, text, path: where, beside, output, ...(options.fps !== undefined && { fps: options.fps }) };
 }
 
 /** Copies a sessionInput's session beside its output, where replay reads it, unless it is there already. */
@@ -208,8 +209,9 @@ function autoSessionInput(piece, options, file, refuse, ext = path.extname(file)
     ? path.basename(file.slice(0, -ext.length))
     : path.basename(file, path.extname(file));
   const name = stem + '-auto.session.json';
+  const filmOpt = options.fps !== undefined ? { fps: options.fps } : undefined;
   let film;
-  try { film = playMod.film(piece, auto.session, name); } catch (e) {
+  try { film = playMod.film(piece, auto.session, name, filmOpt); } catch (e) {
     if (e.name !== 'PieceError') throw e;
     throw refuse(e.message);
   }
@@ -218,6 +220,7 @@ function autoSessionInput(piece, options, file, refuse, ext = path.extname(file)
   const beside = path.join(path.dirname(output), name);
   return {
     file: auto.session, name, film, text, path: null, beside, output,
+    ...(options.fps !== undefined && { fps: options.fps }),
     auto: true, presses: auto.presses, unreachable: auto.unreachable, smallTargets: auto.smallTargets,
   };
 }

@@ -879,3 +879,77 @@ test('film: interactive piece declaring play.targets writes -auto.session.json b
   assert.deepEqual(savedReport.autoSession.presses.map((p) => p.name), ['a', 'b']);
   assert.ok(lines.some((l) => /small targets \(< 24 px\): b \(16 x 16, "Mini dot"\)/.test(l)));
 });
+
+test('film: --fps sets a session film frame rate, validates arguments and target, and forwards fps to api.session', async (t) => {
+  const play = require('../core/play.js');
+  assert.equal(parseArgs(['./game.cjs', '--session', 's.json', '--fps', '60']).fps, 60);
+  assert.equal('fps' in parseArgs(['./game.cjs', '--session', 's.json']), false, 'no --fps, no key');
+  for (const [args, why] of [
+    [['./game.cjs', '--fps'], /film: --fps needs a value/],
+    [['./game.cjs', '--fps', '0'], /film: --fps must be a positive number, got 0/],
+    [['./game.cjs', '--fps', '-24'], /film: --fps must be a positive number, got -24/],
+    [['./game.cjs', '--fps', 'fast'], /film: --fps must be a positive number, got fast/],
+    [['./game.cjs', '--fps', 'Infinity'], /film: --fps must be a positive number, got Infinity/],
+    [['./game.cjs', '--fps', '30', '--fps', '60'], /film: give --fps only once/],
+  ]) assert.throws(() => parseArgs(args), why, args.join(' '));
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-fps-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // Non-play pieces refuse --fps before Edge starts.
+  assert.throws(() => filmTarget(parseArgs(['readout', '--fps', '60']), dir), /film: --fps sets a session film's frame rate, and readout declares no play/);
+
+  // Interactive piece with --session and --fps 60 on a 30 hz session.
+  const piecePath = path.join(dir, 'smooth.cjs');
+  fs.writeFileSync(piecePath, [
+    'module.exports = {',
+    '  name: "smooth", size: { w: 60, h: 40 },',
+    '  play: { hz: 30, targets: () => [{ name: "a", label: "A", x: 10, y: 10, w: 30, h: 30 }], step() {} },',
+    '  draw() {},',
+    '};',
+  ].join('\n'));
+  const piece = require(piecePath);
+  const s = play.session(piece, 1);
+  s.advance([]);
+  s.advance([]);
+  const sessFile = path.join(dir, 'run.session.json');
+  fs.writeFileSync(sessFile, JSON.stringify(s.save()));
+
+  const target = filmTarget(parseArgs(['./smooth.cjs', '--session', './run.session.json', '--fps', '60']), dir);
+  assert.equal(target.session.fps, 60);
+  assert.equal(target.session.film.time.hz, 60);
+  assert.equal(target.session.film.time.duration, 3 / 30);
+
+  // Automatic session also accepts --fps.
+  const autoTarget = filmTarget(parseArgs(['./smooth.cjs', '--fps', '48']), dir);
+  assert.equal(autoTarget.session.fps, 48);
+  assert.equal(autoTarget.session.film.time.hz, 48);
+
+  // exportInPage forwards { fps } to api.session when present and omits it when absent.
+  const calls = [];
+  globalThis.window = { __artifex: {
+    session: (...args) => calls.push(['session', ...args]),
+    select: (name) => calls.push(['select', name]),
+    film: async () => { calls.push(['film']); return { bytes: 1, blob: new Blob([new Uint8Array(1)]) }; },
+  } };
+  try {
+    await exportInPage('smooth', {}, null, null, null, { file: { piece: 'smooth' }, name: 'run.session.json', fps: 60 });
+    assert.deepEqual(calls, [['session', { piece: 'smooth' }, 'run.session.json', { fps: 60 }], ['select', 'smooth'], ['film']]);
+    calls.length = 0;
+    await exportInPage('smooth', {}, null, null, null, { file: { piece: 'smooth' }, name: 'run.session.json' });
+    assert.deepEqual(calls, [['session', { piece: 'smooth' }, 'run.session.json'], ['select', 'smooth'], ['film']]);
+  } finally { delete globalThis.window; delete globalThis.__artifexFilmBytes; }
+
+  // exportFilm serializes fps in the session argument.
+  const reply = JSON.stringify({ report: { bytes: 1 }, length: 1, sound: null });
+  const sent = [];
+  const client = { send: async (_method, { expression }) => {
+    sent.push(expression);
+    if (expression.startsWith('(async () => (globalThis.__artifexValue')) return { result: { value: reply.length } };
+    if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value: reply } };
+    if (expression.startsWith('(' + filmSlice.toString() + ')')) return { result: { value: 'YQ==' } };
+    return { result: { value: true } };
+  } };
+  const edge = async (_page, _browser, work) => work(client, { errors: [], version: { Browser: 'stub' } });
+  await exportFilm({ name: 'smooth', external: { piece: EXAMPLES.readout, source: '' }, session: { file: { piece: 'smooth', ticks: 2 }, name: 'run.session.json', fps: 60 } }, {}, {}, undefined, edge);
+  assert.ok(sent.some((e) => e.includes('"fps":60')), 'exportFilm forwards session.fps to exportInPage');
+});

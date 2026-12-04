@@ -735,11 +735,14 @@ function captionSidecarsFor(s, name, want) {
 function png(p, s, t, k, opts) {
   var manifest = Object.assign(recipe(p, s, t), { scale: k });
   var shutter = render.exportShutter(p, opts && opts.shutter);
-  if (shutter) manifest.shutter = shutter;
+  if (shutter) {
+    manifest.shutter = shutter;
+    if (manifest.session) manifest.session = Object.assign({}, manifest.session, { subTick: true });
+  }
   var o = document.createElement('canvas');
   o.width = Math.round(p.size.w * k);
   o.height = Math.round(p.size.h * k);
-  render.drawFrame(o.getContext('2d'), p, s, t, { scale: k, shutter: shutter });
+  render.drawFrame(o.getContext('2d'), p, s, t, { scale: k, shutter: shutter === undefined ? null : shutter, export: true });
   return new Promise(function (resolve, reject) {
     o.toBlob(function (blob) { if (blob) resolve(blob); else reject(new Error('the browser could not encode a ' + o.width + ' x ' + o.height + ' PNG')); });
   }).then(function (blob) { return blob.arrayBuffer(); }).then(function (buf) {
@@ -967,27 +970,36 @@ async function mp4(p, s, name, opts) {
   if (!p || !p.time) throw new Error(film.stillFilmRefusal(p));
   var sidecars = opts && opts.captions ? captionSidecarsFor(s, name, opts.captions) : null;
   var scale = opts && opts.scale !== undefined ? opts.scale : film.filmScale(p);
+  var shutter = render.exportShutter(p, opts && opts.shutter);
+  var solved = shutter && s && s.manifest && s.manifest.session
+    ? Object.assign({}, s, { manifest: Object.assign({}, s.manifest, { session: Object.assign({}, s.manifest.session, { subTick: true }) }) })
+    : s;
   var mc = typeof MessageChannel === 'function' ? new MessageChannel() : null;
-  var result = await film.exportFilm(p, s, {
-    VideoEncoder: typeof VideoEncoder === 'function' ? VideoEncoder : undefined,
-    VideoFrame: typeof VideoFrame === 'function' ? VideoFrame : undefined,
-    VideoDecoder: typeof VideoDecoder === 'function' ? VideoDecoder : undefined,
-    EncodedVideoChunk: typeof EncodedVideoChunk === 'function' ? EncodedVideoChunk : undefined,
-    AudioEncoder: typeof AudioEncoder === 'function' ? AudioEncoder : undefined,
-    AudioData: typeof AudioData === 'function' ? AudioData : undefined,
-    OfflineAudioContext: typeof OfflineAudioContext === 'function' ? OfflineAudioContext : undefined,
-    Worker: typeof Worker === 'function' ? Worker : undefined,
-    OffscreenCanvas: typeof OffscreenCanvas === 'function' ? OffscreenCanvas : undefined,
-    createImageBitmap: typeof createImageBitmap === 'function' ? createImageBitmap : undefined,
-    workers: opts && opts.workers,
-    bundle: opts && opts.bundle,
-    createCanvas: function (w, h) { var o = document.createElement('canvas'); o.width = w; o.height = h; return o; },
-    now: function () { return performance.now(); },
-    // A macrotask, not a timer: a timer is clamped to a second in a hidden page.
-    pause: mc ? function () {
-      return new Promise(function (r) { mc.port1.onmessage = function () { r(); }; mc.port2.postMessage(0); });
-    } : undefined,
-  }, { scale: scale, bitrate: opts && opts.bitrate, shutter: opts && opts.shutter, onProgress: opts && opts.onProgress });
+  var result;
+  try {
+    result = await film.exportFilm(p, solved, {
+      VideoEncoder: typeof VideoEncoder === 'function' ? VideoEncoder : undefined,
+      VideoFrame: typeof VideoFrame === 'function' ? VideoFrame : undefined,
+      VideoDecoder: typeof VideoDecoder === 'function' ? VideoDecoder : undefined,
+      EncodedVideoChunk: typeof EncodedVideoChunk === 'function' ? EncodedVideoChunk : undefined,
+      AudioEncoder: typeof AudioEncoder === 'function' ? AudioEncoder : undefined,
+      AudioData: typeof AudioData === 'function' ? AudioData : undefined,
+      OfflineAudioContext: typeof OfflineAudioContext === 'function' ? OfflineAudioContext : undefined,
+      Worker: typeof Worker === 'function' ? Worker : undefined,
+      OffscreenCanvas: typeof OffscreenCanvas === 'function' ? OffscreenCanvas : undefined,
+      createImageBitmap: typeof createImageBitmap === 'function' ? createImageBitmap : undefined,
+      workers: opts && opts.workers,
+      bundle: opts && opts.bundle,
+      createCanvas: function (w, h) { var o = document.createElement('canvas'); o.width = w; o.height = h; return o; },
+      now: function () { return performance.now(); },
+      // A macrotask, not a timer: a timer is clamped to a second in a hidden page.
+      pause: mc ? function () {
+        return new Promise(function (r) { mc.port1.onmessage = function () { r(); }; mc.port2.postMessage(0); });
+      } : undefined,
+    }, { scale: scale, bitrate: opts && opts.bitrate, shutter: opts && opts.shutter, onProgress: opts && opts.onProgress });
+  } finally {
+    if (mc) { mc.port1.close(); mc.port2.close(); }
+  }
   var report = result.report;
   report.name = fileName('mp4', name, s.seed, report.width + 'x' + report.height);
   report.blob = new Blob([result.bytes], { type: 'video/mp4' });

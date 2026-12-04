@@ -190,6 +190,28 @@ test('film: --captions argument refusals are named, then the usage line', async 
   }
 });
 
+test('film: --fps argument refusals are named, then the usage line', async (t) => {
+  const { parseArgs, filmTarget } = require('../tools/film-cli.js');
+  for (const [args, cause] of [
+    [['readout', '--fps'], 'film: --fps needs a value'],
+    [['readout', '--fps', '--headed'], 'film: --fps needs a value'],
+    [['readout', '--fps', '0'], 'film: --fps must be a positive number, got 0'],
+    [['readout', '--fps', '-12'], 'film: --fps must be a positive number, got -12'],
+    [['readout', '--fps', 'abc'], 'film: --fps must be a positive number, got abc'],
+    [['readout', '--fps', '30', '--fps', '60'], 'film: give --fps only once'],
+  ]) {
+    await t.test(args.join(' '), () => {
+      assert.throws(() => parseArgs(args), refusal(cause));
+    });
+  }
+  await t.test('non-play piece refuses --fps', () => {
+    assert.throws(
+      () => filmTarget(parseArgs(['readout', '--fps', '60'])),
+      refusal("film: --fps sets a session film's frame rate, and readout declares no play; set time.hz on a timed piece instead"),
+    );
+  });
+});
+
 test('film: crashAfter crashes the GPU process only while the export still runs', async (t) => {
   const { crashAfter } = require('../tools/film-cli.js');
   const client = (ended) => ({ sent: [], async send(method) { this.sent.push(method); return { result: { value: ended } }; } });

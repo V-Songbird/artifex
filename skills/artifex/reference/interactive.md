@@ -10,7 +10,7 @@ Read with [the core skill](../SKILL.md) and [interactive pieces in the piece API
 
 ## State, ticks and sound cues
 
-- **Pure `play.step(state, inputs, tick, R)`.** All state mutation occurs inside `play.step`, one tick at a time (`tick / hz` seconds, default `hz: 60`), driven solely by that tick's `inputs` and unique `R(entity, prop, index)` addresses. Store event start ticks (`{ id, tick }`) in `state` so `draw` remains pure and renders any moment or between-tick interpolation deterministically in any order.
+- **Pure `play.step(state, inputs, tick, R)`.** All state mutation occurs inside `play.step`, one tick at a time (`tick / hz` seconds, default `hz: 60`), driven solely by that tick's `inputs` and unique `R(entity, prop, index)` addresses. Keep what `draw` needs between ticks (earlier values or event start ticks) in `state` so `draw` stays pure at any sub-tick instant rather than extrapolating past discrete step transitions.
 - **Sound cues.** Append `{ tick, name, wet?, pan?, <kind>: spec }` onto `state.cues.sounds` inside `play.step` (`<kind>` in `CUE_KINDS`, `wet` in `[0, 1]`, `pan` in `[-1, 1]`; unknown keys throw `PieceError`). Live play schedules cues immediately (`cueNode`) and session MP4 export renders them offline (`renderCues`) via `core/sound.js` / `core/instruments.js` ([sound](sound.md)).
 
 ## Accessibility and reduced motion
@@ -29,10 +29,10 @@ Read with [the core skill](../SKILL.md) and [interactive pieces in the piece API
 
 ## Delivery and session verification
 
-Build the standalone player page to hand over with `npm --prefix "<library root>" run page -- --player "./my-piece.cjs"` (opens full-window in the live player with `cursor: pointer` on the canvas and a discreet `Studio` button that opens seed, parameter and **save session** controls without resetting the live session). Save an input log from the page, then export and verify deterministically:
+Build the standalone player page to hand over with `npm --prefix "<library root>" run page -- --player "./my-piece.cjs"` (opens full-window in the live player with `cursor: pointer` on the canvas and a discreet `Studio` button that opens seed, parameter and **save session** controls without resetting the live session). Declared `finish` (including `shutter`) applies only to session films and exported stills, never live play. Save an input log from the page, then export (optionally at `--fps <n>`) and verify deterministically:
 
 ```shell
-npm --prefix "<library root>" run film -- "./my-piece.cjs" --session "./run.session.json"
+npm --prefix "<library root>" run film -- "./my-piece.cjs" --session "./run.session.json" --fps 60
 npm --prefix "<library root>" run replay -- "./my-piece-run.mp4" --piece "./my-piece.cjs"
 npm --prefix "<library root>" run still -- "./my-piece.cjs" --session "./run.session.json" --at 1.5
 npm --prefix "<library root>" run seeds -- "./my-piece.cjs" --frames 12 --session "./run.session.json" --sound --png

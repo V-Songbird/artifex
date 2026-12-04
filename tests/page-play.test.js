@@ -510,3 +510,45 @@ test('the page wires StereoPannerNode and wet send for panned cues and omits pan
   assert.ok(sources[2].to.some((n) => n.kind === 'gain' && n.gain.value === 0.2 && n.to.includes(convs[0])));
   assert.deepEqual(sources[3].to, [ctx.destination]);
 });
+
+test('live drawPlay skips declared finish passes and api.session supports custom fps', () => {
+  const ops = [];
+  function finishedGame(module) {
+    module.exports = {
+      game: {
+        name: 'game', size: { w: 40, h: 30 }, seed: 2,
+        finish: { grain: 0.35, vignette: 0.4, shutter: 4 },
+        state: () => ({ n: 0 }),
+        play: { hz: 30, step(s) { s.n++; } },
+        draw(g, s, t) {
+          g.fillStyle = '#808080';
+          g.fillRect(0, 0, 10 + t * 5, 10);
+        },
+      },
+    };
+  }
+  const clock = { now: 0 };
+  const page = fakePage({
+    modules: { 'examples/index.js': finishedGame },
+    fields: () => ({ disabled: false, getBoundingClientRect: () => ({ left: 0, top: 0, width: 40, height: 30 }), focus() {} }),
+    now: () => clock.now,
+  });
+  const { api, frame } = page;
+  const ctx = page.elements.get('c').getContext('2d');
+  const origFillRect = ctx.fillRect.bind(ctx);
+  ctx.fillRect = (...args) => { ops.push(ctx.globalCompositeOperation); return origFillRect(...args); };
+  frame(clock.now = 50);
+  frame(clock.now = 100);
+  assert.equal(api.read().play.tick, 3);
+  assert.ok(ops.length > 0 && ops.every((op) => op === 'source-over'), 'live drawPlay runs no finish passes: ' + ops.join(','));
+
+  const saved = plain(api.saveSession());
+  assert.deepEqual(plain(api.session(saved, 'game-2.session.json', { fps: 60 })), { piece: 'game', ticks: 3, hz: 30, frames: 8, fps: 60 });
+  api.select('game');
+  assert.equal(api.read().frames, 8);
+  assert.equal(api.manifest().session.fps, 60);
+  // Explicit fps equal to play.hz omits fps from the summary and manifest.
+  assert.deepEqual(plain(api.session(saved, 'game-2.session.json', { fps: 30 })), { piece: 'game', ticks: 3, hz: 30, frames: 4 });
+  api.select('game');
+  assert.equal('fps' in plain(api.manifest().session), false);
+});

@@ -1481,17 +1481,20 @@ window.__artifex = {
   // Called with the session after every tick the page plays, or never again with null.
   onTick: function (fn) { tickHook = typeof fn === 'function' ? fn : null; },
   // The saved session file of one of this page's pieces becomes that piece:
-  // its film, one frame per tick, which select, the exports and a replay's
-  // redraw then take as any piece with a timeline. name, the session file's
-  // name, goes in the manifest of every file made from it. Refused by name
-  // when the file is not a session of the piece it names.
-  session: function (file, name) {
+  // its film, one frame per tick (or at opt.fps when given), which select, the
+  // exports and a replay's redraw then take as any piece with a timeline.
+  // name, the session file's name, goes in the manifest of every file made
+  // from it. Refused by name when the file is not a session of the piece it names.
+  session: function (file, name, opt) {
     var n = file && file.piece;
     if (!Object.prototype.hasOwnProperty.call(EXAMPLES, n)) throw new Error('session: this page has no piece named ' + JSON.stringify(n));
     var own = declared[n] || EXAMPLES[n];
-    EXAMPLES[n] = playMod.film(own, file, name || null);
+    var f = playMod.film(own, file, name || null, opt);
+    EXAMPLES[n] = f;
     declared[n] = own;
-    return { piece: n, ticks: file.ticks, hz: file.hz, frames: file.ticks + 1 };
+    var out = { piece: n, ticks: file.ticks, hz: file.hz, frames: piece.frameCount(f) };
+    if (f.time.hz !== file.hz) out.fps = f.time.hz;
+    return out;
   },
   // Stop the build after a named stage and describe what it had made. read()
   // above answers what is on screen; this answers what the piece was holding

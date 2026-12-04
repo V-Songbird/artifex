@@ -85,10 +85,11 @@ function webm(times, w = 32, h = 24) {
 async function filmOf(piece, options = {}) {
   const codecs = fakeCodecs(options);
   let clock = 0;
+  const doc = { createElement: () => fakeCanvas({ width: 0, height: 0, ownerDocument: doc }, nullSurface) };
   const env = {
     VideoEncoder: codecs.VideoEncoder, VideoFrame: codecs.VideoFrame, AudioEncoder: codecs.AudioEncoder, AudioData: codecs.AudioData,
     OfflineAudioContext: fakeAudio().Context,
-    createCanvas: (w, h) => fakeCanvas({ width: w, height: h }, nullSurface),
+    createCanvas: (w, h) => fakeCanvas({ width: w, height: h, ownerDocument: doc }, nullSurface),
     now: () => (clock += 1), pause: async () => {},
   };
   const { solve } = require('../core/piece.js');
@@ -2061,4 +2062,175 @@ test('an Opus film of chirps over a noise bed replays, and a wrong soundtrack st
     assert.equal(other.match, false, `${what}: ${other.detail}`);
     assert.match(other.detail, /under the 15 dB floor for Opus/, what);
   }
+});
+
+test('replay rebuilds custom-fps session films from manifest.session.fps, keeps older manifests at play.hz, and passes export: true with recipe.shutter ?? null in comparePng', async (t) => {
+  const vm = require('node:vm');
+  const play = require('../core/play.js');
+  const dir = scratch(t);
+  const modulePath = path.join(dir, 'smooth-vector.cjs');
+  fs.writeFileSync(modulePath, [
+    'module.exports = {',
+    '  name: "smooth-vector", size: { w: 40, h: 30 }, outputs: ["raster", "vector"],',
+    '  state: () => ({ n: 0 }),',
+    '  finish: { grain: 0.25, shutter: 4 },',
+    '  play: { hz: 30, step(s) { s.n++; } },',
+    '  draw(g, s, t) { g.fillStyle = "#445566"; g.beginPath(); g.rect(Math.round(t * 30 * 2), 4, 8, 8); g.fill(); },',
+    '};',
+  ].join('\n'));
+  const { piece } = loadExternal(modulePath, dir);
+  const s = play.session(piece, 3);
+  for (let i = 0; i < 4; i++) s.advance([]);
+  const saved = JSON.parse(JSON.stringify(s.save()));
+  const sessFile = path.join(dir, 'run.session.json');
+  fs.writeFileSync(sessFile, JSON.stringify(saved));
+
+  // Custom fps (60 fps on 30 hz session) SVG frame at mid-tick playhead replays cleanly.
+  const f60 = play.film(piece, saved, 'run.session.json', { fps: 60 });
+  const heads60 = playheads(f60);
+  const svg60 = path.join(dir, 'mid.svg');
+  fs.writeFileSync(svg60, renderVector(f60, { t: heads60[1] }).svg);
+  const ok60 = await replay(svg60, { piece: modulePath, cwd: dir });
+  assert.equal(ok60.match, true, ok60.detail);
+  assert.equal(ok60.manifest.session.fps, 60);
+
+  // MP4 session film at 60 fps forwards { fps: 60 } to window.__artifex.session() in Edge replay,
+  // while an older manifest without session.fps calls window.__artifex.session(file, name) at play.hz.
+  const mp460 = path.join(dir, 'run-60.mp4');
+  fs.writeFileSync(mp460, await filmOf(f60));
+  const seenCalls60 = [];
+  const edge60 = async (_page, _browser, work) => work({
+    send: async (_method, { expression }) => {
+      seenCalls60.push(expression);
+      if (expression.startsWith('fetch("/file")')) return { result: { value: fs.statSync(mp460).size } };
+      if (expression.includes('compareFilm')) return { result: { value: playheads(f60).map((_, i) => ({ frame: i, psnr: 50, neighbours: [] })) } };
+      return { result: { value: true } };
+    },
+  }, { errors: [], version: { Browser: 'stub' } });
+  const r60 = await replay(mp460, { piece: modulePath, cwd: dir, withEdge: edge60 });
+  assert.equal(r60.match, true, r60.detail);
+  assert.ok(seenCalls60.some((e) => e.includes('window.__artifex.session(') && e.includes('{"fps":60}')), 'useSession forwards { fps: 60 }');
+
+  const f30 = play.film(piece, saved, 'run.session.json');
+  const mp430 = path.join(dir, 'run-30.mp4');
+  fs.writeFileSync(mp430, await filmOf(f30));
+  const seenCalls30 = [];
+  const edge30 = async (_page, _browser, work) => work({
+    send: async (_method, { expression }) => {
+      seenCalls30.push(expression);
+      if (expression.startsWith('fetch("/file")')) return { result: { value: fs.statSync(mp430).size } };
+      if (expression.includes('compareFilm')) return { result: { value: playheads(f30).map((_, i) => ({ frame: i, psnr: 50, neighbours: [] })) } };
+      return { result: { value: true } };
+    },
+  }, { errors: [], version: { Browser: 'stub' } });
+  const r30 = await replay(mp430, { piece: modulePath, cwd: dir, withEdge: edge30 });
+  assert.equal(r30.match, true, r30.detail);
+  assert.equal('fps' in r30.manifest.session, false);
+  assert.equal(r30.manifest.session.subTick, true, 'declared finish.shutter writes subTick: true on manifest.session');
+  assert.ok(seenCalls30.some((e) => e.includes('window.__artifex.session(') && !e.includes('"fps"') && !e.includes('"subTick"')), 'new shuttered default-fps session omits 3rd arg (subTick defaults true)');
+
+  // Legacy pre-1519 --session --shutter 4 MP4 (no finish.shutter, no session.subTick or session.fps) replays with { subTick: false } (frame-held t).
+  const plainPath = path.join(dir, 'plain-shutter.cjs');
+  fs.writeFileSync(plainPath, [
+    'module.exports = {',
+    '  name: "plain-shutter", size: { w: 40, h: 30 }, outputs: ["raster", "vector"],',
+    '  state: () => ({ n: 0 }),',
+    '  play: { hz: 30, step(s) { s.n++; } },',
+    '  draw(g, s, t) { g.fillStyle = "#445566"; g.fillRect(Math.round(t * 30 * 2), 4, 8, 8); },',
+    '};',
+  ].join('\n'));
+  const { piece: plainPiece } = loadExternal(plainPath, dir);
+  const ps = play.session(plainPiece, 3);
+  for (let i = 0; i < 4; i++) ps.advance([]);
+  const plainSaved = JSON.parse(JSON.stringify(ps.save()));
+  fs.writeFileSync(path.join(dir, 'plain.session.json'), JSON.stringify(plainSaved));
+  const fPlain = play.film(plainPiece, plainSaved, 'plain.session.json');
+  const legacyShutterBytes = await (async () => {
+    const codecs = fakeCodecs({});
+    let clock = 0;
+    const doc = { createElement: () => fakeCanvas({ width: 0, height: 0, ownerDocument: doc }, nullSurface) };
+    const env = {
+      VideoEncoder: codecs.VideoEncoder, VideoFrame: codecs.VideoFrame, AudioEncoder: codecs.AudioEncoder, AudioData: codecs.AudioData,
+      OfflineAudioContext: fakeAudio().Context,
+      createCanvas: (w, h) => fakeCanvas({ width: w, height: h, ownerDocument: doc }, nullSurface),
+      now: () => (clock += 1), pause: async () => {},
+    };
+    return (await exportFilm(fPlain, solve(fPlain, fPlain.seed), env, { shutter: 4 })).bytes;
+  })();
+  const mp4LegacyShutter = path.join(dir, 'legacy-shutter.mp4');
+  fs.writeFileSync(mp4LegacyShutter, legacyShutterBytes);
+  const seenLegacy = [];
+  const edgeLegacy = async (_page, _browser, work) => work({
+    send: async (_method, { expression }) => {
+      seenLegacy.push(expression);
+      if (expression.startsWith('fetch("/file")')) return { result: { value: fs.statSync(mp4LegacyShutter).size } };
+      if (expression.includes('compareFilm')) return { result: { value: playheads(fPlain).map((_, i) => ({ frame: i, psnr: 50, neighbours: [] })) } };
+      return { result: { value: true } };
+    },
+  }, { errors: [], version: { Browser: 'stub' } });
+  const rLegacy = await replay(mp4LegacyShutter, { piece: plainPath, cwd: dir, withEdge: edgeLegacy });
+  assert.equal(rLegacy.match, true, rLegacy.detail);
+  assert.equal(rLegacy.manifest.film.shutter, 4);
+  assert.equal('subTick' in rLegacy.manifest.session, false);
+  assert.ok(seenLegacy.some((e) => e.includes('window.__artifex.session(') && e.includes('{"subTick":false}')), 'legacy shuttered session forwards { subTick: false }');
+
+  // New shuttered session exports via core/export.js png() and mp4() record session.subTick: true (without mutating the default non-shutter manifest).
+  const { png: exportPng, mp4: exportMp4, pngManifest } = require('../core/export.js');
+  const origGlobals = {
+    document: globalThis.document, VideoEncoder: globalThis.VideoEncoder, VideoFrame: globalThis.VideoFrame,
+    AudioEncoder: globalThis.AudioEncoder, AudioData: globalThis.AudioData, OfflineAudioContext: globalThis.OfflineAudioContext,
+  };
+  try {
+    const stubDoc = {
+      createElement: () => {
+        const c = fakeCanvas({ width: 40, height: 30, ownerDocument: stubDoc }, nullSurface);
+        c.toBlob = (cb) => cb(new Blob([png(c.width, c.height)], { type: 'image/png' }));
+        return c;
+      },
+    };
+    const codecs = fakeCodecs({});
+    Object.assign(globalThis, {
+      document: stubDoc, VideoEncoder: codecs.VideoEncoder, VideoFrame: codecs.VideoFrame,
+      AudioEncoder: codecs.AudioEncoder, AudioData: codecs.AudioData, OfflineAudioContext: fakeAudio().Context,
+    });
+    const plainSolved = solve(fPlain, fPlain.seed);
+    const pngNoShutter = new Uint8Array(await (await exportPng(fPlain, plainSolved, 0, 1)).arrayBuffer());
+    const pngWithShutter = new Uint8Array(await (await exportPng(fPlain, plainSolved, 0, 1, { shutter: 4 })).arrayBuffer());
+    assert.equal('subTick' in pngManifest(pngNoShutter).session, false, 'non-shutter PNG keeps legacy session keys');
+    assert.equal(pngManifest(pngWithShutter).shutter, 4);
+    assert.equal(pngManifest(pngWithShutter).session.subTick, true, 'shuttered session PNG marks session.subTick: true');
+    const mp4NoShutter = await exportMp4(fPlain, plainSolved, 'plain-shutter', { scale: 1 });
+    const mp4WithShutter = await exportMp4(fPlain, plainSolved, 'plain-shutter', { scale: 1, shutter: 4 });
+    assert.equal('subTick' in mp4NoShutter.manifest.session, false, 'non-shutter MP4 keeps legacy session keys');
+    assert.equal(mp4WithShutter.manifest.film.shutter, 4);
+    assert.equal(mp4WithShutter.manifest.session.subTick, true, 'shuttered session MP4 marks session.subTick: true');
+  } finally {
+    Object.assign(globalThis, origGlobals);
+  }
+
+  // Invalid manifest.session.fps and manifest.session.subTick are refused before Edge starts.
+  const badSvg = path.join(dir, 'bad-fps.svg');
+  const rendered60 = renderVector(f60, { t: 0 });
+  fs.writeFileSync(badSvg, withManifest(rendered60.svg, { ...rendered60.manifest, session: { ...rendered60.manifest.session, fps: 0 } }));
+  await assert.rejects(replay(badSvg, { piece: modulePath, cwd: dir }), /replay: the file names an invalid session frame rate, 0/);
+  const badSubTickSvg = path.join(dir, 'bad-subtick.svg');
+  fs.writeFileSync(badSubTickSvg, withManifest(rendered60.svg, { ...rendered60.manifest, session: { ...rendered60.manifest.session, subTick: 'yes' } }));
+  await assert.rejects(replay(badSubTickSvg, { piece: modulePath, cwd: dir }), /replay: the file names an invalid session subTick flag, "yes"/);
+
+  // comparePng passes export: true and shutter: recipe.shutter ?? null so tick-0 play stills apply finish without enabling an unrecorded shutter.
+  const drawOpts = [];
+  const px = [10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255];
+  const ctxStub = () => ({ drawImage() {}, getImageData: () => ({ data: Uint8ClampedArray.from(px) }) });
+  const api = {
+    examples: { pf: {} },
+    piece: { validate: (p) => ({ ...p, size: { w: 2, h: 2 } }), atBox: (p) => p, solve: () => ({}) },
+    render: { drawFrame(_g, _p, _s, _h, opts) { drawOpts.push(opts); } },
+  };
+  const globals = { window: { __artifex: api }, Blob, createImageBitmap: async () => ({}), document: { createElement: () => ({ getContext: ctxStub }) } };
+  await vm.runInNewContext(`(${comparePng})(new Uint8Array(0), { piece: 'pf', scale: 1 }, [0], [0])`, globals);
+  await vm.runInNewContext(`(${comparePng})(new Uint8Array(0), { piece: 'pf', scale: 2, shutter: 4 }, [0], [0])`, globals);
+  assert.deepEqual(JSON.parse(JSON.stringify(drawOpts)), [
+    { scale: 1, shutter: null, export: true },
+    { scale: 2, shutter: 4, export: true },
+  ]);
 });

@@ -1019,7 +1019,7 @@ const MUTATIONS = [
   {
     why: 'a finish is applied to a surface with no pixels, so an SVG carries raster passes',
     file: 'core/render.js',
-    from: '  const film = !!(piece.finish && surface.canvas);',
+    from: '  const film = !!(piece.finish && surface.canvas && (!piece.play || opt.export));',
     to: '  const film = !!piece.finish;',
     expect: 'a finish is drawn only where there are pixels',
   },
@@ -1425,7 +1425,7 @@ const MUTATIONS = [
   {
     why: 'a still takes a film finish',
     file: 'core/piece.js',
-    from: '  if (out.finish && !out.time) {',
+    from: '  if (out.finish && !out.time && !out.play) {',
     to: '  if (false) {',
     expect: 'a still refuses a finish',
   },
@@ -9726,8 +9726,8 @@ const MUTATIONS = [
   {
     why: 'a session film forgets the reduced motion it was played with, so its export moves where the live page held still',
     file: 'core/play.js',
-    from: '      p.draw(surface, s.state, s.tick / hz, clockAt(p, s.tick / hz, { reducedMotion }));',
-    to: '      p.draw(surface, s.state, s.tick / hz, clockAt(p, s.tick / hz));',
+    from: '      const inner = clockAt(p, drawSeconds, { reducedMotion });',
+    to: '      const inner = clockAt(p, drawSeconds);',
     expect: 'reduced motion is the player\'s: draw sees it in the clock, the saved session keeps it, and its film draws with it',
   },
   {
@@ -9771,6 +9771,48 @@ const MUTATIONS = [
     from: 'reed, impact, shaker, friction, bubble, wind, chip or ambience',
     to: 'impact, shaker or ambience',
     expect: 'FIELDS.play.doc names every cue kind in core/play.js CUE_KINDS',
+  },
+  {
+    why: 'a session film drops its piece\'s declared finish, so session exports lose grain, grade and shutter',
+    file: 'core/play.js',
+    from: '    ...(p.finish && { finish: p.finish }),',
+    to: '',
+    expect: 'a session film renders at any frame rate with sub-tick timing, applies finish including shutter across ticks, and keeps default fps === hz byte-identical',
+  },
+  {
+    why: 'a session film steps ticks by clock.frame instead of clock.seconds * hz, breaking custom frame rates and cross-tick shutter samples',
+    file: 'core/play.js',
+    from: '        ? Math.min(file.ticks, Math.floor(seconds * hz + 1e-9))',
+    to: '        ? Math.min(file.ticks, clock.frame)',
+    expect: 'a session film renders at any frame rate with sub-tick timing, applies finish including shutter across ticks, and keeps default fps === hz byte-identical',
+  },
+  {
+    why: 'a session film ignores subTick: false, breaking frame-held shutter replay for prior sessions',
+    file: 'core/play.js',
+    from: '      const drawSeconds = subTick ? seconds : targetTick / hz;',
+    to: '      const drawSeconds = seconds;',
+    expect: 'a session film renders at any frame rate with sub-tick timing, applies finish including shutter across ticks, and keeps default fps === hz byte-identical',
+  },
+  {
+    why: 'live interactive play applies declared finish passes on every animation frame instead of skipping them until export',
+    file: 'core/render.js',
+    from: '  const film = !!(piece.finish && surface.canvas && (!piece.play || opt.export));',
+    to: '  const film = !!(piece.finish && surface.canvas);',
+    expect: 'drawFrame skips finish on live play pieces, applies finish on exported play stills without shutter, and applies finish with shutter on session films',
+  },
+  {
+    why: 'replay ignores manifest.session.fps and rebuilds custom-fps session films at play.hz',
+    file: 'tools/replay.js',
+    from: '  try { film = playFilm(piece, saved, s.file, Object.keys(filmOpt).length ? filmOpt : undefined); } catch (e) {',
+    to: '  try { film = playFilm(piece, saved, s.file); } catch (e) {',
+    expect: 'replay rebuilds custom-fps session films from manifest.session.fps, keeps older manifests at play.hz, and passes export: true with recipe.shutter ?? null in comparePng',
+  },
+  {
+    why: 'replay treats legacy shuttered session manifests without session.subTick as sub-tick instead of frame-held',
+    file: 'tools/replay.js',
+    from: '  const subTick = !hasShutter || Boolean(s.subTick || s.fps !== undefined);',
+    to: '  const subTick = true;',
+    expect: 'replay rebuilds custom-fps session films from manifest.session.fps, keeps older manifests at play.hz, and passes export: true with recipe.shutter ?? null in comparePng',
   },
   {
     why: 'the page never plays a session\'s cues live',

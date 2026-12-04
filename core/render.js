@@ -48,6 +48,7 @@ function halton(i, base) {
 
 /** Compact manifest encoding of the shutter used when exporting `piece`, or undefined at S=1. */
 function exportShutter(piece, override) {
+  if (piece && piece.play) return undefined;
   const raw = override !== undefined ? override : (piece && piece.finish && piece.finish.shutter);
   return raw !== undefined && raw !== null ? shutterValue(shutterSpec(raw, 'render: shutter', true)) : undefined;
 }
@@ -152,8 +153,8 @@ function drawFrame(surface, piece, solved, t, opt = {}) {
   if (!Number.isFinite(scale) || scale <= 0) throw new Error('render: scale must be a positive finite number');
   const tt = frameT(piece, t);
   const clock = clockAt(piece, t, opt);
-  // A declared finish needs pixels; a surface without a canvas gets the marks.
-  const film = !!(piece.finish && surface.canvas);
+  // A declared finish needs pixels; live interactive play skips it so the live page stays fast.
+  const film = !!(piece.finish && surface.canvas && (!piece.play || opt.export));
   // Export supersampling (`opt.shutter`, or `piece.finish.shutter` under `opt.export`); live preview stays at S=1.
   const rawShutter = opt.shutter !== undefined ? opt.shutter : (opt.export && piece.finish ? piece.finish.shutter : null);
   const shutter = rawShutter !== null && rawShutter !== undefined ? shutterSpec(rawShutter, 'render: shutter', true) : null;

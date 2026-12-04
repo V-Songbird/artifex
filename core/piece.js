@@ -257,8 +257,10 @@ const FIELDS = {
        + 'vibrance is -1..1, strongest on dull colours; '
        + 'dispersion is 0..0.05, the share of its distance from the middle of the frame that red moves out and blue moves in; '
        + 'shutter takes 2..16, that many instants across the first half of each frame averaged in linear light, or { samples, angle, jitter } for centred instants over angle degrees with sub-pixel jitter; export only (live preview stays at S=1). '
-       + 'Pure in (seed, frame), so replay reproduces it. Films only: a still '
-       + 'keeps its texture on its marks, and an SVG has no pixels to finish.',
+       + 'Pure in (seed, frame), so replay reproduces it. Films and interactive '
+       + 'pieces only (on play pieces, applied to session films and exported '
+       + 'stills, never live play): a still keeps its texture on its marks, and '
+       + 'an SVG has no pixels to finish.',
   },
 
   images: {
@@ -288,14 +290,15 @@ const FIELDS = {
        + 'for a screen reader; targets(state, t) returns named target regions in design units with '
        + 'labels for hit testing, cursor, focus, assistive technology and automatic sessions. '
        + 'draw gets the session time in seconds, tick / hz plus the part of a tick already passed '
-       + 'in the live page, tick / hz in an export, clock.reducedMotion, and clock.focus (focused '
+       + 'in the live page and in a session film (including at a custom frame rate or shutter), clock.reducedMotion, and clock.focus (focused '
        + 'target name or null) when targets is declared. step makes sound by pushing cues onto '
        + 'state.cues.sounds, { tick, name, wet, pan } with one of voice, pluck, formant, bowed, '
        + 'reed, impact, shaker, friction, bubble, wind, chip or ambience (wet in [0, 1], pan in '
        + '[-1, 1]; unknown keys are refused); the page plays them live and a session film renders '
        + 'them. A session is a pure '
        + 'function of seed, parameters and the input log it records, so a saved session '
-       + 'makes its film and stills again. Takes no time, sound, preview or boxes.',
+       + 'makes its film and stills again. Takes no time, sound, preview or boxes; may declare '
+       + 'finish (applied to session films and exported stills, never live play).',
   },
 };
 
@@ -322,7 +325,7 @@ function checkPlay(v) {
 }
 
 // Where a session's film keeps what its manifest records of the session, on
-// the state its own state() returns: { hz, ticks, digest, file }. A symbol, so
+// the state its own state() returns: { hz, ticks, digest, file, fps?, subTick? }. A symbol, so
 // no piece's own state key can be read as one. Set by core/play.js film().
 const SESSION = Symbol('artifex session');
 
@@ -390,7 +393,7 @@ function validate(piece) {
     throw conflict('sound', 'sound: a soundtrack needs a timeline; declare time: { duration, hz }');
   }
   // A finish models a film's process; a still keeps its texture on its marks.
-  if (out.finish && !out.time) {
+  if (out.finish && !out.time && !out.play) {
     throw conflict('finish', 'finish: a film finish needs a timeline; a still keeps its texture on its marks');
   }
   const off = out.boxes && outside(out.boxes, out.size);

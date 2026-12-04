@@ -38,7 +38,7 @@ const { SOUND_HELPERS, soundPicture, soundSummary, drawSound, silentSpans, conta
 const soundSquares = new Function(SOUND_HELPERS + '\nreturn soundSquares;')();
 
 const USAGE = 'usage: npm run film -- <piece | ./piece.cjs> [--out file.mp4] [--seed n] [--scale n] [--bitrate bit/s] [--shutter n] [--reframe t:WxH,t:WxH,...]'
-  + ' [--session file.session.json] [--captions vtt|srt|both] [--force no-aac|no-webgl2] [--crash-gpu ms] [--edge PATH] [--timeout-ms N] [--headed]';
+  + ' [--session file.session.json] [--fps n] [--captions vtt|srt|both] [--force no-aac|no-webgl2] [--crash-gpu ms] [--edge PATH] [--timeout-ms N] [--headed]';
 // A long film takes minutes to draw and encode; the deadline still ends a hung export.
 const TIMEOUT_MS = 600000, MAX_TIMEOUT_MS = 3600000;
 // Bytes carried out of the page per base64 reply: a multiple of 3 (2,359,296 bytes -> 3 MiB base64),
@@ -88,6 +88,13 @@ function parseArgs(args) {
     else if (a === '--session') {
       if (out.session) throw refuse('give --session only once');
       out.session = value(i++);
+    }
+    // Frame rate for a session film; filmTarget refuses it on a non-interactive piece.
+    else if (a === '--fps') {
+      if (out.fps !== undefined) throw refuse('give --fps only once');
+      const text = value(i++), n = Number(text);
+      if (!(Number.isFinite(n) && n > 0)) throw refuse('--fps must be a positive number, got ' + text);
+      out.fps = n;
     }
     // Optional WebVTT and/or SRT sidecars formatted from state.cues.captions.
     else if (a === '--captions') {
@@ -193,6 +200,9 @@ function filmTarget(options, cwd = callerDirectory()) {
     const session = sessionInput(options, cwd, refuse, own, file);
     return { ...target, file: session.output, session };
   }
+  if (options.fps !== undefined) {
+    throw refuse(`--fps sets a session film's frame rate, and ${name} declares no play; set time.hz on a timed piece instead`);
+  }
   const withCaptions = (t) => (options.captions ? { ...t, captions: captionSidecars(t, options.captions) } : t);
   if (!options.reframe) return withCaptions(target);
   // A box timeline the piece cannot play is refused by name before Edge starts.
@@ -211,7 +221,10 @@ function filmTarget(options, cwd = callerDirectory()) {
 // `sound`.
 async function exportInPage(name, opts, reframe = null, picture = null, seed = null, session = null) {
   const api = window.__artifex;
-  if (session) api.session(session.file, session.name);
+  if (session) {
+    if (session.fps !== undefined) api.session(session.file, session.name, { fps: session.fps });
+    else api.session(session.file, session.name);
+  }
   api.select(name);
   if (reframe) api.setReframe(reframe);
   // After select, which resets the seed to the piece's own.
@@ -328,7 +341,7 @@ async function exportFilm(target, film = {}, browser = {}, crashGpu, edge = with
     const picture = '(bytes, report) => (' + soundInPage + ')(bytes, report, ' + [SOUND_WIDTH, SOUND_WAVE, SOUND_ROWS] + ', report.shots)';
     const exported = evaluateInPieces(client, '(() => {\n' + SOUND_HELPERS + soundPicture + '\n' + soundSummary + '\n' + drawSound + '\n' + silentSpans + '\nreturn (' + exportInPage.toString() + ')('
       + JSON.stringify(target.name) + ', ' + JSON.stringify(film) + ', ' + JSON.stringify(target.reframe || null) + ', ' + picture + ', ' + JSON.stringify(target.seed ?? null)
-      + ', ' + JSON.stringify(target.session ? { file: target.session.file, name: target.session.name } : null) + ');\n})()');
+      + ', ' + JSON.stringify(target.session ? { file: target.session.file, name: target.session.name, ...(target.session.fps !== undefined && { fps: target.session.fps }) } : null) + ');\n})()');
     const crashed = crashGpu === undefined ? undefined : await crashAfter(client, context, exported, crashGpu);
     const { report, length = 0, sound } = await exported;
     pageErrors(client, context);

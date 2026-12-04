@@ -459,21 +459,47 @@ function digest(log) {
 
 /**
  * The film of the saved session `file` of `piece`: a validated piece with a
- * timeline of one frame per tick, frame i drawing the session at tick i, at
- * the session's seed and parameters. Every film, still and replay tool takes
- * it as any piece with a timeline, and its manifest records the session as
- * { hz, ticks, digest, file }, `file` the session file's name when one is given,
- * and reducedMotion when the session was played with it. Each solve of the
- * film steps a session of its own, forward to the frame asked for, and runs
- * again from tick 0 for an earlier one. A session whose steps pushed sound cues
- * makes a film with a soundtrack: every cue, rendered by renderCues, so the
- * export levels it as any film's.
+ * timeline of `(file.ticks + 1) / hz` seconds at `opt.fps` frames per second
+ * (default `piece.play.hz`, one frame per tick), at the session's seed and
+ * parameters, carrying any declared `finish`. Each frame draws at
+ * `clock.seconds` with the session stepped to `floor(clock.seconds * hz)` and
+ * sub-tick time passed through (`opt.subTick`, default `true`), so custom frame
+ * rates and shutter exposures sample smoothly inside and across ticks; passing
+ * `subTick: false` holds each frame at `tick / hz` for replaying pre-sub-tick
+ * shuttered session exports. Every film, still and replay tool takes it as any
+ * piece with a timeline, and its manifest records the session as
+ * `{ hz, ticks, digest, file?, fps?, subTick?, reducedMotion? }` (`fps` only
+ * when it differs from `hz`; `subTick: true` when the piece declares
+ * `finish.shutter`). Each solve of the film steps a session of its own,
+ * forward to the tick asked for, and runs again from tick 0 for an earlier
+ * one. A session whose steps pushed sound cues makes a film with a soundtrack:
+ * every cue, rendered by renderCues, so the export levels it as any film's.
  */
-function film(piece, file, name = null) {
+function film(piece, file, name = null, opt = {}) {
   const p = playable(piece);
   checkSession(p, file);
+  if (opt !== undefined && opt !== null && (typeof opt !== 'object' || Array.isArray(opt))) {
+    throw refuse('film: options must be an object, such as { fps }');
+  }
+  const opts = opt || {};
+  const extra = Object.keys(opts).filter((k) => k !== 'fps' && k !== 'subTick');
+  if (extra.length) throw refuse(`film: unknown option(s): ${extra.join(', ')}; known: fps, subTick`);
   const { hz } = p.play, rows = byTick(file.log), reducedMotion = !!file.reducedMotion;
-  const info = { hz, ticks: file.ticks, digest: digest(file.log), ...(name && { file: name }), ...(reducedMotion && { reducedMotion }) };
+  const fps = opts.fps === undefined ? hz : opts.fps;
+  if (!(typeof fps === 'number' && Number.isFinite(fps) && fps > 0)) {
+    throw refuse(`film: fps must be a positive finite number, got ${opts.fps}`);
+  }
+  if (opts.subTick !== undefined && typeof opts.subTick !== 'boolean') {
+    throw refuse(`film: subTick must be a boolean, got ${opts.subTick}`);
+  }
+  const subTick = opts.subTick !== false;
+  const info = {
+    hz, ticks: file.ticks, digest: digest(file.log),
+    ...(name && { file: name }),
+    ...(fps !== hz && { fps }),
+    ...(subTick && p.finish && p.finish.shutter && { subTick: true }),
+    ...(reducedMotion && { reducedMotion }),
+  };
   const params = {};
   for (const [k, d] of Object.entries(p.params)) params[k] = { ...d, value: k in file.params ? file.params[k] : d.value };
   const cursors = new WeakMap();
@@ -482,14 +508,22 @@ function film(piece, file, name = null) {
   return validate({
     name: p.name, size: { w: p.size.w, h: p.size.h }, seed: file.seed, params, outputs: p.outputs.slice(),
     ...(p.images && { images: p.images }),
-    time: { duration: (file.ticks + 1) / hz, hz },
+    ...(p.finish && { finish: p.finish }),
+    time: { duration: (file.ticks + 1) / hz, hz: fps },
     state: () => ({ [SESSION]: { ...info } }),
     ...(cues.length && { sound: (ctx, state, timeline) => renderCues(ctx, rng(state.seed), cues, hz, timeline.duration) }),
     draw(surface, state, t, clock) {
+      const seconds = Math.max(0, clock.seconds);
+      const targetTick = subTick || fps !== hz
+        ? Math.min(file.ticks, Math.floor(seconds * hz + 1e-9))
+        : Math.min(file.ticks, clock.frame);
       let s = cursors.get(state);
-      if (!s || s.tick > clock.frame) cursors.set(state, s = session(p, state.seed, state.params, { reducedMotion }));
-      while (s.tick < clock.frame) s.advance(rows.get(s.tick + 1) || []);
-      p.draw(surface, s.state, s.tick / hz, clockAt(p, s.tick / hz, { reducedMotion }));
+      if (!s || s.tick > targetTick) cursors.set(state, s = session(p, state.seed, state.params, { reducedMotion }));
+      while (s.tick < targetTick) s.advance(rows.get(s.tick + 1) || []);
+      const drawSeconds = subTick ? seconds : targetTick / hz;
+      const inner = clockAt(p, drawSeconds, { reducedMotion });
+      if (inner.tick > file.ticks) inner.tick = inner.frame = file.ticks;
+      p.draw(surface, s.state, drawSeconds, inner);
     },
   });
 }

@@ -394,3 +394,60 @@ test('expose asks for a GPU-backed shutter canvas only when a frame worker is to
   assert.deepEqual(gpu.asked, [{ willReadFrequently: false }], 'promoted worker shutter asks for willReadFrequently: false');
   assert.deepEqual(gpu.pixels, one.pixels, 'stand-in pixels are unchanged');
 });
+
+test('drawFrame skips finish on live play pieces, applies finish on exported play stills without shutter, and applies finish with shutter on session films', () => {
+  const { exportShutter } = require('../core/render.js');
+  const play = require('../core/play.js');
+  const { fakeCanvas } = require('./fake-media.js');
+  const { nullSurface } = require('../tools/bench.js');
+  let drawCalls = 0;
+  const p = validate({
+    name: 'play-finish',
+    size: { w: 20, h: 16 },
+    finish: { grain: 0.35, vignette: 0.4, shutter: 4 },
+    play: { hz: 30, step() {} },
+    draw(g) {
+      drawCalls++;
+      g.fillStyle = '#888888';
+      g.fillRect(0, 0, 20, 16);
+    },
+  });
+  const doc = { createElement: () => fakeCanvas({ width: 20, height: 16, ownerDocument: doc }, nullSurface) };
+  const makeSurface = () => {
+    const ops = [];
+    const c = fakeCanvas({ width: 20, height: 16, ownerDocument: doc }, nullSurface);
+    const g = c.getContext('2d');
+    const orig = g.fillRect.bind(g);
+    g.fillRect = (...args) => { ops.push(g.globalCompositeOperation); return orig(...args); };
+    return { g, ops };
+  };
+  const solved = solve(p, 1);
+
+  // Live play (no opt.export): skips finish and shutter completely.
+  drawCalls = 0;
+  const live = makeSurface();
+  drawFrame(live.g, p, solved, 0);
+  assert.equal(drawCalls, 1, 'live play draws once (no shutter)');
+  assert.deepEqual(live.ops, ['source-over'], 'live play runs no finish passes');
+
+  // Exported tick-0 still of play piece (opt.export: true): applies finish (grain + vignette) but no shutter; exportShutter is undefined.
+  assert.equal(exportShutter(p), undefined, 'bare play piece records no shutter');
+  drawCalls = 0;
+  const still = makeSurface();
+  drawFrame(still.g, p, solved, 0, { export: true });
+  assert.equal(drawCalls, 1, 'bare play still draws once (no shutter)');
+  assert.ok(still.ops.includes('soft-light'), 'exported play still applies grain');
+  assert.ok(still.ops.length > 1, 'exported play still applies develop passes');
+
+  // Session film: play is null, so exportShutter reports 4 and drawFrame applies both shutter and finish.
+  const sess = play.session(p, 1);
+  sess.advance([]);
+  const film = play.film(p, sess.save(), 's.session.json', { fps: 60 });
+  assert.equal(exportShutter(film), 4, 'session film reports declared shutter');
+  drawCalls = 0;
+  const filmed = makeSurface();
+  const createCanvas = (w, h) => fakeCanvas({ width: w, height: h, ownerDocument: doc }, nullSurface);
+  drawFrame(filmed.g, film, solve(film), 0, { export: true, createCanvas });
+  assert.equal(drawCalls, 4, 'session film evaluates all 4 shutter sub-samples');
+  assert.ok(filmed.ops.includes('soft-light'), 'session film applies finish develop passes');
+});

@@ -636,3 +636,142 @@ test('sound cues pan across stereo in renderCues, silence the opposite channel a
   assert.equal(zeroPan.panners, 0, 'no StereoPannerNode created when pan is 0');
   assert.equal(zeroPan.digest, baseline.digest, 'pan: 0 renders bit-identically to omitted pan');
 });
+
+test('a session film renders at any frame rate with sub-tick timing, applies finish including shutter across ticks, and keeps default fps === hz byte-identical', () => {
+  const { fakeCanvas } = require('./fake-media.js');
+  const { nullSurface } = require('../tools/bench.js');
+  const seen = [];
+  const moving = {
+    name: 'smooth-play',
+    size: { w: 40, h: 20 },
+    state: () => ({ ticks: 0, presses: 0 }),
+    finish: { grain: 0.25, shutter: { samples: 4, angle: 360, jitter: 0 } },
+    play: {
+      hz: 30,
+      step(st, inputs, tick) {
+        st.ticks = tick;
+        for (const e of inputs) if (e.kind === 'down') st.presses++;
+      },
+    },
+    draw(g, st, t, clock) {
+      seen.push({ t, tick: clock.tick, frame: clock.frame, seconds: clock.seconds, hz: clock.hz, stateTick: st.ticks, presses: st.presses });
+      // Linear sub-tick motion driven by elapsed time t, plus state from step.
+      const x = Math.min(32, Math.floor(t * 30 * 4));
+      g.fillStyle = st.presses ? '#ee8844' : '#ffffff';
+      g.fillRect(x, 4, 6, 12);
+    },
+  };
+  const validated = validate(moving);
+  assert.deepEqual(validated.finish, moving.finish, 'play piece accepts declared finish');
+  const s = play.session(moving, 7);
+  s.advance([]);
+  s.advance([{ kind: 'down', x: 10, y: 10 }]);
+  s.advance([]);
+  s.advance([]);
+  const saved = JSON.parse(JSON.stringify(s.save()));
+
+  // 60 fps film of a 30 hz session: 5 ticks (0..4) -> duration 5/30 s -> 10 frames at 60 fps.
+  const f60 = play.film(moving, saved, 'smooth.session.json', { fps: 60 });
+  assert.equal(f60.play, null);
+  assert.deepEqual(f60.time, { duration: 5 / 30, hz: 60 });
+  assert.deepEqual(f60.finish, moving.finish, 'session film forwards declared finish');
+  const heads60 = playheads(f60);
+  assert.equal(heads60.length, 10);
+  const solved60 = solve(f60);
+  assert.deepEqual(solved60.manifest.session, {
+    hz: 30, ticks: 4, digest: play.digest(saved.log), file: 'smooth.session.json', fps: 60, subTick: true,
+  });
+
+  // Sub-tick timing: frame 0 is t=0 (tick 0), frame 1 is t=1/60 (tick 0, mid-tick), frame 2 is t=2/60 (tick 1).
+  seen.length = 0;
+  const m0 = marks(f60, solved60, heads60[0]);
+  const m1 = marks(f60, solved60, heads60[1]);
+  const m2 = marks(f60, solved60, heads60[2]);
+  const m4 = marks(f60, solved60, heads60[4]);
+  const m9 = marks(f60, solved60, heads60[9]);
+  assert.notEqual(m0, m1, 'sub-tick frame 1 moves inside tick 0');
+  assert.notEqual(m1, m2, 'frame 2 advances into tick 1');
+  assert.equal(seen[0].tick, 0);
+  assert.equal(seen[0].t, 0);
+  assert.equal(seen[1].tick, 0);
+  assert.ok(Math.abs(seen[1].t - 1 / 60) < 1e-12, `expected 1/60, got ${seen[1].t}`);
+  assert.equal(seen[1].seconds, seen[1].t);
+  assert.equal(seen[1].hz, 30);
+  assert.equal(seen[1].stateTick, 0);
+  assert.equal(seen[2].tick, 1);
+  assert.equal(seen[2].stateTick, 1);
+  assert.equal(seen[3].tick, 2);
+  assert.equal(seen[3].presses, 1, 'input at tick 2 takes effect on tick 2');
+  assert.equal(seen[4].tick, 4, 'last frame clamps to file.ticks');
+  assert.ok(Math.abs(seen[4].t - 9 / 60) < 1e-12);
+  assert.ok(m4 && m9);
+
+  // Lower frame rate (15 fps on 30 hz) with 360-degree shutter sweeps across a tick boundary inside one frame.
+  const f15 = play.film(moving, saved, 'smooth.session.json', { fps: 15 });
+  assert.equal(f15.time.hz, 15);
+  const solved15 = solve(f15);
+  assert.equal(solved15.manifest.session.fps, 15);
+  assert.equal(solved15.manifest.session.subTick, true, 'declared finish.shutter records subTick: true on manifest.session');
+  const heads15 = playheads(f15);
+  const doc = { createElement: () => fakeCanvas({ width: 40, height: 20, ownerDocument: doc }, nullSurface) };
+  const createCanvas = (w, h) => fakeCanvas({ width: w, height: h, ownerDocument: doc }, nullSurface);
+  const surf = createCanvas(40, 20).getContext('2d');
+  const ops = [];
+  const origFillRect = surf.fillRect.bind(surf);
+  surf.fillRect = (...args) => { ops.push(surf.globalCompositeOperation); return origFillRect(...args); };
+  seen.length = 0;
+  drawFrame(surf, f15, solved15, heads15[0], { export: true, createCanvas });
+  assert.equal(seen.length, 4, 'shutter evaluates all 4 sub-samples');
+  assert.deepEqual(seen.map((x) => x.tick), [0, 0, 1, 1], 'shutter crosses tick 0 -> 1 cleanly inside a 15 fps frame');
+  assert.deepEqual(seen.map((x) => x.stateTick), [0, 0, 1, 1], 'session cursor steps forward across the tick boundary during shutter');
+  assert.ok(seen[0].t < seen[1].t && seen[1].t < seen[2].t && seen[2].t < seen[3].t, 'sub-sample seconds increase strictly');
+  assert.equal(seen[3].presses, 0, 'tick 2 press has not occurred yet at tick 1');
+  assert.ok(ops.includes('soft-light'), 'declared finish grain runs on session film');
+
+  // Legacy subTick: false keeps frame-held t = tick / hz across shutter sub-samples (matching pre-1519 main),
+  // whereas default subTick: true moves t across the shutter window.
+  const fLegacyShutter = play.film(moving, saved, 'smooth.session.json', { subTick: false });
+  const sLegacyShutter = solve(fLegacyShutter);
+  assert.equal('subTick' in sLegacyShutter.manifest.session, false);
+  const hLegacy = playheads(fLegacyShutter);
+  seen.length = 0;
+  drawFrame(surf, fLegacyShutter, sLegacyShutter, hLegacy[1], { export: true, shutter: 4, createCanvas });
+  assert.equal(seen.length, 4);
+  assert.deepEqual(seen.map((x) => x.t), [1 / 30, 1 / 30, 1 / 30, 1 / 30], 'subTick: false holds every shutter sample at tick / hz');
+
+  // Default fps (omitted or equal to play.hz) omits fps and subTick from manifest.session and matches main's frame output byte-for-byte.
+  const crypto = require('node:crypto');
+  const plainSaved = JSON.parse(JSON.stringify(playGame().s.save()));
+  const fDefault = play.film(FIXTURE, plainSaved, 'game.session.json');
+  const fSame = play.film(FIXTURE, plainSaved, 'game.session.json', { fps: 60 });
+  assert.equal('fps' in solve(fDefault).manifest.session, false);
+  assert.equal('subTick' in solve(fDefault).manifest.session, false);
+  assert.equal('fps' in solve(fSame).manifest.session, false);
+  assert.deepEqual(solve(fSame).manifest, solve(fDefault).manifest);
+  const { frames } = playGame();
+  const hDef = playheads(fDefault), sDef = solve(fDefault), sSame = solve(fSame);
+  for (let i = 0; i < hDef.length; i++) {
+    assert.equal(marks(fDefault, sDef, hDef[i]), frames[i], 'default frame ' + i + ' matches live tick');
+    assert.equal(marks(fSame, sSame, hDef[i]), frames[i], 'explicit fps === hz frame ' + i + ' matches live tick');
+  }
+  // Exact pre-change baseline digest recorded on main (cbf55d4) so default fps === hz without finish never drifts.
+  const baseSession = play.session(FIXTURE, 5);
+  baseSession.advance([]);
+  baseSession.advance([{ kind: 'down', x: 30, y: 40 }]);
+  baseSession.advance([]);
+  const baseFilm = play.film(FIXTURE, baseSession.save(), 'g.session.json');
+  const baseSolved = solve(baseFilm);
+  const baseOut = playheads(baseFilm).map((t) => JSON.parse(marks(baseFilm, baseSolved, t)));
+  const baseDigest = crypto.createHash('sha256').update(JSON.stringify({ manifest: baseSolved.manifest, out: baseOut })).digest('hex');
+  assert.equal(baseDigest, 'd6caa1d80c3b10beb90e7d3191b03a14f203941fc7441288e9cba56b5c223e78');
+
+  // Invalid fps, subTick or options are refused with PieceError.
+  for (const bad of [0, -10, NaN, Infinity, '60', null]) {
+    assert.throws(() => play.film(FIXTURE, plainSaved, null, { fps: bad }), (e) => e instanceof PieceError && /play: film: fps must be a positive finite number/.test(e.message), String(bad));
+  }
+  for (const bad of ['no', 1, null]) {
+    assert.throws(() => play.film(FIXTURE, plainSaved, null, { subTick: bad }), (e) => e instanceof PieceError && /play: film: subTick must be a boolean/.test(e.message), String(bad));
+  }
+  assert.throws(() => play.film(FIXTURE, plainSaved, null, { hz: 60 }), (e) => e instanceof PieceError && /unknown option\(s\): hz/.test(e.message));
+  assert.throws(() => play.film(FIXTURE, plainSaved, null, 60), (e) => e instanceof PieceError && /options must be an object/.test(e.message));
+});

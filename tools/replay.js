@@ -140,7 +140,17 @@ function sessionFor(file, manifest, piece) {
     throw e;
   }
   try { saved = JSON.parse(text); } catch (e) { throw new Error(`replay: ${slash(beside)} is not a session: ${e.message}`); }
-  try { film = playFilm(piece, saved, s.file); } catch (e) {
+  if (s.fps !== undefined && !(typeof s.fps === 'number' && Number.isFinite(s.fps) && s.fps > 0)) {
+    throw new Error(`replay: the file names an invalid session frame rate, ${JSON.stringify(s.fps)}`);
+  }
+  if (s.subTick !== undefined && typeof s.subTick !== 'boolean') {
+    throw new Error(`replay: the file names an invalid session subTick flag, ${JSON.stringify(s.subTick)}`);
+  }
+  const shutterOn = (v) => (typeof v === 'number' ? v > 1 : !!(v && typeof v === 'object' && v.samples > 1));
+  const hasShutter = shutterOn(manifest.film && manifest.film.shutter) || shutterOn(manifest.shutter);
+  const subTick = !hasShutter || Boolean(s.subTick || s.fps !== undefined);
+  const filmOpt = { ...(s.fps !== undefined && { fps: s.fps }), ...(!subTick && { subTick: false }) };
+  try { film = playFilm(piece, saved, s.file, Object.keys(filmOpt).length ? filmOpt : undefined); } catch (e) {
     if (e.name !== 'PieceError') throw e;
     throw new Error(`replay: ${slash(beside)}: ${e.message}`);
   }
@@ -149,11 +159,18 @@ function sessionFor(file, manifest, piece) {
     throw new Error(`replay: the file was drawn from a session whose log has digest ${JSON.stringify(s.digest)}, and ${slash(beside)} holds another log, digest ${now}; replay it beside the session it was played from`);
   }
   if (saved.ticks !== s.ticks) throw new Error(`replay: the file was drawn from ${JSON.stringify(s.ticks)} ticks of its session, and ${slash(beside)} holds ${saved.ticks}`);
-  return { piece: film, session: { file: saved, name: s.file } };
+  return { piece: film, session: { file: saved, name: s.file, ...(s.fps !== undefined && { fps: s.fps }), ...(!subTick && { subTick: false }) } };
 }
 
-/** Makes the page's piece of `session` ({ file, name }) that session's film, as the export drew it. */
-const useSession = (client, session) => evaluate(client, 'window.__artifex.session(' + JSON.stringify(session.file) + ', ' + JSON.stringify(session.name) + '), true');
+/** Makes the page's piece of `session` ({ file, name, fps?, subTick? }) that session's film, as the export drew it. */
+const useSession = (client, session) => {
+  const opt = { ...(session.fps !== undefined && { fps: session.fps }), ...(session.subTick === false && { subTick: false }) };
+  return evaluate(
+    client,
+    'window.__artifex.session(' + JSON.stringify(session.file) + ', ' + JSON.stringify(session.name)
+    + (Object.keys(opt).length ? ', ' + JSON.stringify(opt) : '') + '), true',
+  );
+};
 
 /** How the images a file names differ from those `piece` declares, naming the first image that differs, or null. */
 function imageChange(saved, piece) {
@@ -1103,7 +1120,7 @@ async function comparePng(bytes, recipe, heads, frames) {
   let before = null;
   return frames.map((i) => {
     const g = canvas();
-    api.render.drawFrame(g, p, solved, heads[i], { scale: recipe.scale, shutter: recipe.shutter });
+    api.render.drawFrame(g, p, solved, heads[i], { scale: recipe.scale, shutter: recipe.shutter ?? null, export: true });
     const drawn = g.getImageData(0, 0, W, H).data;
     let se = 0, max = 0, pixels = 0, stepPixels = 0, stepMax = 0;
     for (let q = 0; q < saved.length; q += 4) {

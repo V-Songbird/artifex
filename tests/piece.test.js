@@ -769,3 +769,14 @@ test('FIELDS.play.doc names every cue kind in core/play.js CUE_KINDS', () => {
   const documented = [...match[1].split(', ').map((s) => s.trim()), match[2].trim()];
   assert.deepEqual(documented, kinds, 'FIELDS.play.doc cue kinds match CUE_KINDS exactly');
 });
+
+test('finish validates alongside play while stills still refuse finish', () => {
+  const fin = { grain: 0.3, weave: 1, vignette: 0.25, shutter: 4 };
+  const interactive = validate({ ...minimal(), play: { step() {} }, finish: fin });
+  assert.deepEqual(interactive.finish, fin);
+  assert.equal(interactive.time, null);
+  const stillErr = grab(() => validate({ ...minimal(), finish: fin }));
+  assert.ok(stillErr instanceof PieceError);
+  assert.match(stillErr.message, /finish: a film finish needs a timeline/);
+  assert.deepEqual(stillErr.diagnostic, { code: 'conflict', path: 'finish' });
+});
