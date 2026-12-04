@@ -28,19 +28,12 @@ const SKILL = path.join(ROOT, 'skills', 'artifex');
 const TIMEOUT = 20000;
 
 // How many samples run clean today; a sample that drops to a fragment changes it.
-const CLEAN_RUNS = 25;
+const CLEAN_RUNS = 6;
 
 // Samples that throw today: doc path (from the repository root), the nearest heading, why, and the
 // error it must throw (`message`, matched against the first line of the error), so a moved
 // module the sample requires first is not mistaken for the expected failure.
-const KNOWN_FAILURES = [
-  {
-    doc: 'skills/artifex/reference/films.md',
-    heading: 'The smallest figure that still acts',
-    why: "loads './my-piece.cjs', a placeholder for the reader's own piece, so it cannot run as written",
-    message: /^Error: piece: cannot load .*my-piece\.cjs: Cannot find module/,
-  },
-];
+const KNOWN_FAILURES = [];
 
 /** Why a known failure's result does not count as the expected failure, or '' when it does. */
 function knownFailureProblem(entry, result) {

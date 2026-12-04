@@ -164,8 +164,7 @@ quality separately when comparing several works.
 
 For authors and agents, the useful starting point is the form's silhouette,
 light plane and shadow plane. Make those readable at the intended display size
-before adding grain or individual strands. The [still-painting reference](../../skills/artifex/reference/stills.md#paint-in-masses-values-and-edges)
-covers value groups, edge choices and marks that turn around a volume.
+before adding grain or individual strands.
 
 Render that construction before finishing. Use the final picture's geometry,
 overlaps and light masses; an unrelated simplified drawing does not check them.
@@ -191,7 +190,7 @@ marks. A reflection, a moist cut surface and a woven fold need different shapes,
 transition widths and contrast. Brush texture describes the painting medium;
 it does not by itself establish the material of the depicted object. A mark
 that could move to another surface unchanged may be decoration rather than
-useful material information. See the [material reference](../../skills/artifex/reference/materials.md).
+useful material information.
 
 Carry each major plane into the finish as a region with its own base color,
 nearby value family and mark direction. Keep contact accents within their planes;
@@ -377,7 +376,7 @@ Review wrist direction, thumb/finger grouping, elbow silhouette and apparent
 limb volume in the preparation, contact and release poses before painting the
 whole sequence. Keep this drawing review separate from the contact-coordinate check.
 See [authored time](piece-api.md#authored-time) and
-[paint over a hidden mannequin](../../skills/artifex/reference/films.md#paint-over-a-hidden-mannequin).
+[motion and armature](../../skills/artifex/reference/contract.md#motion-and-armature).
 
 Build a static background once, then construct each painted drawing during
 `build`. Reuse pigment objects, a stable paper seed and stable logical mark

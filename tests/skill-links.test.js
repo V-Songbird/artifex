@@ -240,9 +240,9 @@ test('links into private folders and malformed % escapes are broken, whatever th
     assert.strictEqual(linkProblem(skill, target), 'links to a private folder', target);
   }
   assert.strictEqual(linkProblem(skill, '../../docs/knowledge/privateer.md'), fs.existsSync(path.join(ROOT, 'docs')) ? 'no such file' : null);
-  assert.strictEqual(linkProblem(skill, 'reference/stills%zz.md'), 'malformed % escape');
-  assert.strictEqual(linkProblem(skill, 'reference/stills.md#%E0'), 'malformed % escape');
-  assert.strictEqual(linkProblem(skill, 'reference/stills.md#scaling-to-print'), null);
+  assert.strictEqual(linkProblem(skill, 'reference/library%zz.md'), 'malformed % escape');
+  assert.strictEqual(linkProblem(skill, 'reference/library.md#%E0'), 'malformed % escape');
+  assert.strictEqual(linkProblem(skill, 'reference/library.md#stills-checks-and-layers'), null);
 });
 
 test('link targets skip code fences and inline code', () => {
@@ -250,10 +250,10 @@ test('link targets skip code fences and inline code', () => {
 });
 
 test('a link whose text or target wraps across lines is read and judged', () => {
-  const doc = 'Intro [a link whose text\nwraps](reference/stills.md#no-such-heading) end.\n\n[split\ntarget](\n  reference/stills.md#scaling-to-print\n)\n\n[open text\n\nnot a link](x.md#y)\n\n[blank in target](\n\nz.md#q)\n';
+  const doc = 'Intro [a link whose text\nwraps](reference/library.md#no-such-heading) end.\n\n[split\ntarget](\n  reference/library.md#stills-checks-and-layers\n)\n\n[open text\n\nnot a link](x.md#y)\n\n[blank in target](\n\nz.md#q)\n';
   assert.deepStrictEqual(links(doc), [
-    { target: 'reference/stills.md#no-such-heading', n: 1 },
-    { target: 'reference/stills.md#scaling-to-print', n: 4 },
+    { target: 'reference/library.md#no-such-heading', n: 1 },
+    { target: 'reference/library.md#stills-checks-and-layers', n: 4 },
   ]);
   const skill = path.join(ROOT, 'skills', 'artifex', 'SKILL.md');
   assert.strictEqual(linkProblem(skill, links(doc)[0].target), 'no heading #no-such-heading');
@@ -663,12 +663,11 @@ test('the films.md anchors npm run film names exist', () => {
   for (const id of ids) assert.strictEqual(linkProblem(films, '#' + id), null, `films.md#${id}`);
 });
 
-test('the music reference is routed from the skill and from films.md, and routes back', () => {
+test('the sound reference documents score and beat grids and is routed from the skill', () => {
   const skillDir = path.join(ROOT, 'skills', 'artifex');
   const targets = (file) => links(fs.readFileSync(path.join(skillDir, file), 'utf8')).map((l) => l.target);
-  assert.ok(targets('SKILL.md').some((t) => t.startsWith('reference/music.md')), 'SKILL.md links to reference/music.md');
-  assert.ok(targets(path.join('reference', 'films.md')).some((t) => t.startsWith('music.md#')), 'films.md links into music.md');
-  assert.ok(targets(path.join('reference', 'music.md')).some((t) => t.startsWith('sound.md')), 'music.md links back to the sound reference');
+  assert.ok(targets('SKILL.md').some((t) => t.startsWith('reference/sound.md')), 'SKILL.md links to reference/sound.md');
+  assert.strictEqual(linkProblem(path.join(skillDir, 'reference', 'sound.md'), '#score-and-beat-grids'), null);
 });
 
 test('the films.md anchors the film scaffold comments name exist', () => {

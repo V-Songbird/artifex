@@ -8367,9 +8367,9 @@ const MUTATIONS = [
   },
   {
     why: 'a heading the skill links to is renamed, and the link still points at the old anchor',
-    file: 'skills/artifex/reference/making.md',
-    from: '[stills](stills.md#looks-to-leave-out)',
-    to: '[stills](stills.md#looks-to-avoid)',
+    file: 'skills/artifex/SKILL.md',
+    from: '[stills, checks and layers](reference/library.md#stills-checks-and-layers)',
+    to: '[stills, checks and layers](reference/library.md#stills-and-layers)',
     expect: 'every relative link and anchor in the skills resolves',
   },
   {

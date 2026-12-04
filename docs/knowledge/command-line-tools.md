@@ -31,7 +31,7 @@ In PowerShell, use `npm.cmd` when forwarding options such as `--param`; a PowerS
 
 Parameter strips and grids use the same `--param` option and fixed-seed rules for external pieces. Run `node --test tests/external-piece.test.js tests/contact-sheet.test.js` for module loading, the `artifex/core/` import, Node and page parity, confinement refusals, nested dependencies, invocation paths, filenames, error cases and sweep contracts. Inspect the generated page and sheet in a browser to verify native rendering.
 
-For a runnable `--param` sweep, use `tests/fixtures/key-lift.cjs`, a sphere lit by one key light. It declares `key` from 0 to 1 and `lift` from -0.25 to 0.25. A sweep includes both ends, so give `key` a count of 9: the cells are 45 degrees apart and the first and last share one angle. For example, `npm run seeds -- tests/fixtures/key-lift.cjs 9 0.5 --param key`. [One light plan](../../skills/artifex/reference/materials.md#one-light-plan) explains the angles.
+For a runnable `--param` sweep, use `tests/fixtures/key-lift.cjs`, a sphere lit by one key light. It declares `key` from 0 to 1 and `lift` from -0.25 to 0.25. A sweep includes both ends, so give `key` a count of 9: the cells are 45 degrees apart and the first and last share one angle. For example, `npm run seeds -- tests/fixtures/key-lift.cjs 9 0.5 --param key`.
 
 ### Where output goes
 
@@ -262,7 +262,7 @@ Four flags add views under each cell, so you can check value structure, greyscal
 
 Each view is the cell's size and has its own caption. Every view lays the cell's pixels over the sheet's white first, as the sheet shows them.
 
-- **Lightness.** Each view starts from OKLab lightness L, from 0 (black) to 1 (white). A lightness is shown as the grey sRGB(L³), the `greyOf` rule in [a distinction that survives greyscale survives every view](../../skills/artifex/reference/stills.md#art-direction-preset-focal-composition).
+- **Lightness.** Each view starts from OKLab lightness L, from 0 (black) to 1 (white). A lightness is shown as the grey sRGB(L³), the `greyOf` rule in [colour and tone](../../skills/artifex/reference/library.md#colour-and-tone).
 - **Value view.** Lightness is blurred by three box passes each way, each of half-width h = round(2% of the cell's width), with h at least 1. Three passes are close to a Gaussian blur of standard deviation h: 13 pixels on a 640-pixel strip cell, 10 on a 480-pixel seed-sheet cell. The blurred lightness is then cut into 3 levels: under 1/3 is dark, under 2/3 is mid, and the rest is light. The levels are painted as the greys of L 1/6, 1/2 and 5/6. Fine lines on a light ground blur into the light level, as they do when you squint, so a line drawing can show one level only.
 - **Greyscale view.** Each pixel is the grey of its own lightness, with no blur. Two colours that merge here differ only in hue.
 - **Colour-vision views.** Each simulates one dichromacy with the severity-1.0 matrices of Machado, Oliveira and Fernandes, "A Physiologically-based Model for Simulation of Color Vision Deficiency" (IEEE TVCG 15(6), 2009), [as the authors publish them](https://www.inf.ufrgs.br/~oliveira/pubs_files/CVD_Simulation/CVD_Simulation.html), applied to linear RGB and clamped. Greys keep their value. A red and a green of one lightness merge under deuteranopia and protanopia, and a pure blue turns teal under tritanopia.
@@ -275,7 +275,7 @@ The file name gains a suffix for each flag, in the order `+values`, `+grey`, `+c
 
 ### Print-gamut view
 
-`--gamut` shows which colours of a still or frame printing ink is unlikely to reproduce. Use it before you print a still, as the [soft-proof step in stills](../../skills/artifex/reference/stills.md#scaling-to-print) asks.
+`--gamut` shows which colours of a still or frame printing ink is unlikely to reproduce. Use it before you print a still, as [stills, checks and layers](../../skills/artifex/reference/library.md#stills-checks-and-layers) describes.
 
 `--gamut` takes the path of `FOGRA39L.txt`, Fogra's characterization data for offset printing on coated paper. Artifex does not ship that file, because its redistribution terms are not confirmed. Download it from the [ICC characterization data registry](https://registry.color.org/cmyk-registry/fogra39). The path is found from the directory you run the command in. For example, `npm run seeds -- specimen --at 0 --gamut FOGRA39L.txt --json`.
 
@@ -422,7 +422,7 @@ In installed Edge at 640 pixels, frame 0 gives red `covered` 0.4992, blue 0 and 
 
 ### Figure silhouettes
 
-A figure must read as a flat fill: its painted silhouette in one colour on a plain ground, as [the silhouette rules of the film guide](../../skills/artifex/reference/films.md#silhouette-and-line-of-action) ask. `--figure` draws that fill under each frame of a time strip and measures it: the gaps of ground between its parts, the holes, the width and the widest single run at each tenth of the figure's height, and whether its mass stands over its base.
+`--figure` draws a figure's painted silhouette in one colour on a plain ground under each frame of a time strip and measures it: the gaps of ground between its parts, the holes, the width and the widest single run at each tenth of the figure's height, and whether its mass stands over its base.
 
 `--figure <name>=<colour>` names a figure by the colours its painted fill and contour strokes use. Join several colours with `+`, such as `--figure body=#b07a5a+#2a2320`, and repeat `--figure` for each figure. It works on any time strip (`--frames`, `--at`, `--shots` or `--contacts`), on the plain page, with `--png` and with `--json`. Each of these is refused by name: a value without a name or a colour, an empty colour after `+`, a name given twice, and `--figure` without a strip. The page and its PNG take `+figure` at the end of their file name, so they never replace the plain strip.
 

@@ -1,60 +1,20 @@
 ---
 type: knowledge
-summary: "Traps that break an Artifex piece without an error: blends that read their destination, cached layers that read the playhead, simulations advanced in draw, display values taken as linear light, binding limiters, unstable addresses, checks that pass on nothing, timing, dead parameters, botanical flow fields and an agent host's sandbox that stops Edge."
+summary: "Silent determinism, numerical, caching, timing and sandbox traps in Artifex pieces: self-reading blends, playhead reads in cached layers, stateful draw simulations, sRGB vs linear light, clamp saturation, unstable RNG addresses, vacuous tests, deferred canvas timing, dead params, and Edge sandboxes."
 related_files: ["skills/artifex/SKILL.md", "core/sim.js", "core/layer.js", "core/rand.js"]
 ---
 
 # Traps
 
-Read this with [the core skill](../SKILL.md).
+Read with [the core skill](../SKILL.md). Each item below silently breaks determinism, fidelity or verification without throwing an error:
 
-- **A blend may not read its own destination.** Writing a blend back into the
-  value it read makes the result a function of how many times the page has been
-  re-rolled, not of the seed.
-- **A cached layer may not read the playhead.** It freezes the frame it was built
-  on and the piece silently stops animating there.
-- **Solve a simulation in `build`; make `draw` a lookup.** Advancing a system
-  inside `draw` makes `draw` stateful, so landing on t=0.3 gives whatever the
-  previous call left behind and the piece is unscrubbable. Step the whole
-  trajectory once, store a snapshot per drawn frame, and have `draw` read
-  `clock.frame`. Quantise the whole frame, not just the reveal: a simulation
-  advanced continuously under a stepped drawing slides. For bodies that push,
-  bounce, hang or pile, `simulate` from `core/sim.js` does this: hand it the
-  piece's frame count and rate, read `at(clock.frame, i)`, and schedule sound
-  from its `contacts` log (see [films](films.md#parts-coupled-in-space)).
-  Boxes and shapes that turn, topple and stack are its `bodies`, read with
-  `pose(clock.frame, k)`. For a medium that flows, such as smoke, mist, dye
-  or a current behind the action, `fluid` from `core/sim.js` bakes a coarse
-  grid the same way: give it sources that add density and a push, read
-  `density(clock.frame)` in draw, and paint it as soft cells or as
-  `isolines` contours. A grid of 48 by 27 is enough for a background; draw
-  it large and soft, and let `sample(frame, x, y)` carry small marks along.
-- **Display values are not linear light.** Passing linear-light values directly
-  to `round(v*255)`, without sRGB encoding, produces an incorrectly dark display
-  result.
-- **A limiter that binds throughout a simulation can determine the animation.**
-  With a falling displacement ceiling, the ceiling may dictate motion magnitude
-  while the forces only choose direction. Measure how often the clamp binds
-  across frames and seeds.
-- **Address stable entities, not output positions.** `R('dither', 'f', facets.length)`
-  changes its address whenever an earlier facet is removed. Use an entity index
-  that remains stable when other output is filtered or reordered.
-- **A check whose pass condition is "no difference" is satisfied by nothing
-  happening.** Pair every bound with a floor that must be non-zero.
-- **A clock read after the drawing calls return measures their submission.**
-  A browser canvas defers rasterization; force it, for example with a one-pixel
-  `getImageData`, before timing a frame.
-- **A declared parameter must affect the output.** Sweep each parameter at min,
-  value and max: cyclic parameters may produce the same output at both endpoints.
-  Check that the build or draw actually reads its validated value.
-- **A flow field plus starts around a focus defaults to looking botanical.**
-  If `f` changes little along a stroke, integrating `(f - 0.5)` into its heading
-  produces an approximately circular arc. To avoid that default, steer *towards*
-  the field with inertia and let the focus modulate size and density rather
-  than position.
-- **An agent host's command sandbox can stop Edge.** Every command that
-  drives Edge, such as `film`, `still`, `browser` and `seeds --png`, fails
-  inside some hosts' sandboxes. Codex's `workspace-write` on Windows denies
-  the launch or ends Edge at startup, and no Edge flag gets past it. The
-  command then says that a sandbox is the likely cause: run that same
-  command outside the sandbox, as the host allows. The piece is fine.
+- **Blends reading their own destination.** Mutating an accumulator read across frames or re-rolls makes output depend on view history rather than `(seed, t)`.
+- **Cached layers reading the playhead.** `layer()` (`core/layer.js`) freezes after its capture frame; any playhead-dependent mark inside it stops animating silently.
+- **Stepping simulations inside `draw`.** Advancing physics or fluids in `draw` breaks scrubbing and worker-pool frame export. Solve full trajectories once in `build` via `simulate` (`at(clock.frame, i)`, `pose(clock.frame, k)`, `contacts`) or `fluid` (`density(clock.frame)`, `sample(frame, x, y)`) from `core/sim.js`, and keep `draw` a pure lookup on `clock.frame`.
+- **Writing linear light directly to 8-bit sRGB channels.** Encode linear values with `toSRGB` (`core/colour.js`) before `Math.round(v * 255)` or hex formatting.
+- **Always-binding displacement clamps.** When a ceiling clamps every step of a simulation, the ceiling rather than the force model dictates motion; log clamp-hit rates across frames and seeds.
+- **Output-length RNG addresses.** Addressing `R('item', 'jit', kept.length)` shifts every later draw when an earlier candidate is culled; index `R` by stable candidate IDs before filtering.
+- **Vacuous zero-difference checks.** An assertion requiring only `diff === 0` passes on a blank canvas; pair equality bounds with a non-zero mark/pixel floor.
+- **Timing deferred Canvas2D submission.** Force rasterisation (e.g. a 1×1 `getImageData` on a scratch canvas) before stopping a frame timer.
+- **Dead or cyclic endpoint parameters.** Verify every declared `params` knob moves output across `min`, `value` and `max` (`seeds --param <key> --json` checks `sensitivity.state`).
+- **Host sandboxes blocking headless Edge.** Restricted agent sandboxes (such as Windows `workspace-write`) can terminate Edge at launch during `film`, `still`, `browser`, `flashes` or `seeds --png`; re-run the reported command outside the sandbox when the host permits.

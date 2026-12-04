@@ -1,14 +1,14 @@
 ---
 type: api_spec
 summary: "Defines the map helpers of core/maps.js: grids of numbers composed into a surface, a height first, light and wear derived from it, colour read last; read when a piece builds a material from formulas instead of marks."
-related_files: ["core/maps.js", "core/image.js", "core/rand.js", "tests/maps.test.js", "skills/artifex/reference/materials.md"]
+related_files: ["core/maps.js", "core/image.js", "core/rand.js", "tests/maps.test.js", "skills/artifex/SKILL.md"]
 ---
 
 # Surfaces as maps
 
 Import helpers from `core/maps.js`. A map is `{ w, h, data }`: `data` is a `Float32Array` of `w * h` numbers, row by row from the top left. Every helper returns a new map and changes none it is given, so maps compose like nodes of a graph: generators make them, filters change them, and the last step turns one into an image. Sizes and distances are in cells; a piece decides how many cells cover its design units. One map may hold at most 2^24 cells.
 
-The order that works for a material: a **height** first, built from noises that are bent, stretched and cut; then the maps **derived** from that height, light and standing; then **tone**, a sum of those; and **colour** last, read through a ramp and laid by masks. [Materials and light](../../skills/artifex/reference/materials.md#a-surface-built-as-maps) explains why.
+The order that works for a material: a **height** first, built from noises that are bent, stretched and cut; then the maps **derived** from that height, light and standing; then **tone**, a sum of those; and **colour** last, read through a ramp and laid by masks.
 
 ## Generators
 

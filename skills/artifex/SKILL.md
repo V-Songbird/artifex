@@ -1,353 +1,145 @@
 ---
 name: artifex
-description: Make art out of code — a piece whose every mark comes from code rather than a traced reference, rendered from one source to an interactive page, a frame-exact MP4 film with its own soundtrack, a print-resolution still or a plotter-ready SVG, with checks that can actually fail. Use when asked to create generative, algorithmic or procedural art; a poster, plate, pattern, diagram-as-art, type specimen, data piece, abstract composition, illustration, creature, scene or object built out of code; an animated or growing piece, or an animated short with sound; a seeded artwork that can be re-rolled; an SVG for a pen plotter; or to debug, optimise or art-direct an existing piece. Not for chart libraries, dashboards, UI mockups, or image generation from a prompt.
-argument-hint: "<what to make — optional seed, size, output or style name>"
+description: Deterministic JavaScript engine and CLI toolkit for programmatic visuals, geometry, 3D solids, simulation, procedural sound and interactive pieces — rendered from one seeded source to a self-contained HTML page, high-resolution PNG still, plotter-ready SVG, or frame-exact MP4 film with offline Web Audio soundtrack. Use when building, inspecting, testing, profiling or exporting seeded algorithmic/procedural visuals, animations, vector/plotter drawings, audio-reactive or physical-synthesis films, or interactive canvas pieces. Not for chart dashboards, standard CRUD UI mockups, or prompt-to-image diffusion tools.
+argument-hint: "<piece goal — optional seed, size, output format or style pack>"
 license: FSL-1.1-ALv2
-compatibility: Requires Node 22 or later and the whole Artifex plugin, not this skill folder alone — the piece contract, the core modules and the npm scripts named here ship with the plugin or a clone of the repository. PNG contact sheets and time strips (--png), npm run film, a PNG from npm run still, npm run browser and replay of a PNG or film also need installed Microsoft Edge, or Chrome or Chromium where Edge is absent. Nothing here needs network access or a dependency install.
+compatibility: Requires Node 22+ and the full Artifex plugin or repository clone. PNG strips/sheets (--png), npm run film, PNG output from npm run still, npm run browser, flash checks and PNG/MP4 replay require installed Microsoft Edge (or Chrome/Chromium). Zero npm dependencies; no network access required.
 metadata:
   version: "0.2.0"
 ---
 
 # Artifex
 
-A piece is **solved, not traced**: every mark comes out of code you wrote -- a
-mechanism that finds it, or motion you author over the playhead, such as an
-eased move, a blink or a cut on a frame. An image the user gives is data like
-any other: a piece may draw **over** it (the image shown, marks on top), **from**
-it (marks whose place, width, density, colour or direction follow its pixels)
-or **after** it (measures that keep no positions, such as its palette or its
-spread of tones), and it names the image's source and rights
-([images in](reference/images-in.md)). A **replica**, a piece made to match one image,
-stays a named study ([replica mode](#replica-mode)). Either way the frame is a
-function of the seed, the playhead and the declared data, and so is the sound.
+Artifex is a subject-neutral engine and verification toolkit: every mark and audio event is computed deterministically from code, declared data, parameters, seed and playhead. Art direction, subject matter, composition, palette and style come solely from the user brief or an explicitly requested [style pack](#named-styles).
 
-## The one property everything rests on
+## Core invariants
 
-> **For a fixed piece, data, parameters, output configuration and execution
-> environment, the same seed and playhead always produce the same frame —
-> forwards, backwards, or after a scrub.**
-
-That is what makes your work reviewable (share those inputs and the reviewer sees
-exactly what you saw), a video reproducible rather than recorded, a print
-re-renderable at any size, and a plotter file trustworthy.
-
-Everything else here is negotiable. This is not.
-
-Reproducibility holds on one JS engine and rendering backend; `sin`, `cos`,
-`exp`, `hypot`, Canvas rasterization and encoding are not byte-identical across
-engines or devices.
-Read [verification limits](../../docs/knowledge/verification-culture.md) before
-claiming portable output equality.
-
-## Non-negotiables
-
-**1. The subject can be anything, and nothing in this library may assume
-otherwise.** A city, a poster, a data field, a letterform, a creature, a
-pattern, something abstract nobody has named. If you find a default, a
-primitive or an example that only makes sense for one kind of art, that is a
-defect — report it. This rule outranks convenience, elegance and performance.
-
-This is subject neutrality, not a promise to support every medium. The piece
-contract has seeded drawing, declared parameters, an optional timeline and
-optional [play](#play), pointer and key input stepped on fixed ticks; it does
-not define network streams or an asset-loading lifecycle.
-See [subject neutrality](../../docs/knowledge/subject-neutrality.md).
-
-**2. Randomness is addressed, never sequential.** `core/rand.js`:
-`const R = rng(seed)`, then `R(entity, property, index)` hashes its arguments:
-two strings and a whole number.
-There is no stream. Adding one element must not move another, because on a
-generic piece people edit constantly. `noise2(R, x, y, name)` and
-`fbm(R, x, y, octaves, name)` are built on it, and the **name** is what keeps
-two fields independent — one field serving every irregularity is why generative
-work looks generated.
-
-**3. The playhead is the only clock.** No `Date.now()`, no `performance.now()`,
-no `requestAnimationFrame` timestamp reaching a mark. A still has no advancing
-timeline. A soundtrack schedules on its offline context, whose seconds are the
-film's seconds: frame `i` sits at `i / hz`, the `clock.seconds` that `draw` sees.
-A piece with `play` counts ticks instead: real time only decides how fast they
-pass, and what a person did reaches the state only through `play.step`.
-
-**4. A still is a legal piece.** `time: null`. Do not invent a fake reveal to
-satisfy a timeline.
-
-**5. Never cut in a way that weakens 1–4.** A wall clock, sequential draw or GPU
-path must not decide reference geometry or export behavior. An explicitly
-authored approximate pixel preview may coexist with the required CPU reference;
-its float32 results are not portable output identity.
+1. **Deterministic identity.** Fixed piece, data, parameters, output config and JS/render engine yield the same frame and audio for `(seed, playhead)` forwards, backwards or after scrubbing ([verification limits](../../docs/knowledge/verification-culture.md)).
+2. **Subject neutrality.** Shared helpers assume nothing about subject matter ([subject neutrality](../../docs/knowledge/subject-neutrality.md)).
+3. **Addressed randomness.** `const R = rng(seed)` hashes `R(entity, property, index)` (two strings + integer) with no sequential stream; pass distinct `name` strings to `noise2`/`fbm` so independent fields stay uncorrelated.
+4. **Playhead or tick clock only.** Never read `Date.now()`, `performance.now()`, `Math.random()` or `requestAnimationFrame` timestamps. Frame `i` sits at `i / hz` (`clock.seconds`); `play` mutates state only in `play.step(state, inputs, tick, R)`.
+5. **Stills and CPU authority.** Stills set `time: null`. `draw` is the authoritative CPU implementation for exports, sheets and replay; [WebGPU preview](reference/webgpu.md) is live-only.
 
 ## Start here
 
-Every file path inside the library (`core/…`, `examples/…`) and the
-repository's own scripts are relative to the **library
-root**: the nearest folder above this file that holds
-`core/piece.js`. If no folder above this file holds `core/piece.js`, this skill
-was copied without its library and nothing here can run: stop and install the
-whole plugin from `https://github.com/V-Songbird/artifex`, whose README gives
-each host's command. In a clone it is the repository root; in an installed plugin,
-the plugin's folder, a full copy of the library: `require` it by
-absolute path, and run a script from anywhere with
-`npm --prefix "<library root>" run check`. Every relative file path you pass to
-an npm script (a piece, a replay PNG or film, `--out`, `--compare`,
-`--reference`, for example) resolves from the directory where you run npm, not
-from the library root; this skill writes those as `./name`.
-
-Run this example from your own project folder so `out/first.svg` lands there. Replace
-`<library root>` with the absolute library directory, written with forward
-slashes: a Windows backslash inside the quoted `require` becomes a JavaScript
-escape. In a clone, run it from the repository root and require `./core/render.js`.
+Library paths (`core/…`) sit under the **library root** (nearest parent directory above this file holding `core/piece.js`; if absent, install the full plugin from `https://github.com/V-Songbird/artifex`). Invoke scripts from any folder via `npm --prefix "<library root>" run <script>`; relative paths (`./my-piece.cjs`, `--out`, `--compare`, `--reference`, `--session`) resolve from the caller's working directory, never into an installed plugin. Use forward slashes in JS `require('<library root>/...')` strings on Windows.
 
 ```bash
 node -e "
 const { renderVector } = require('<library root>/core/render.js');
 const r = renderVector({
-  name: 'first',
-  size: { w: 400, h: 300 },
-  outputs: ['raster', 'vector'],
+  name: 'first', size: { w: 400, h: 300 }, outputs: ['raster', 'vector'],
   draw(g) {
     g.strokeStyle = '#1b1b1b';
-    for (let i = 0; i < 24; i++) {
-      g.beginPath();
-      g.arc(200, 150, 8 + i * 5, i * 0.3, i * 0.3 + 2.2);
-      g.stroke();
-    }
+    for (let i = 0; i < 24; i++) { g.beginPath(); g.arc(200, 150, 8 + i * 5, i * 0.3, i * 0.3 + 2.2); g.stroke(); }
   },
 }, { seed: 1 });
-console.log(r.marks, 'marks');
-const fs = require('fs');
-fs.mkdirSync('out', { recursive: true });
-fs.writeFileSync('out/first.svg', r.svg);
+require('fs').mkdirSync('out', { recursive: true });
+require('fs').writeFileSync('out/first.svg', r.svg);
 "
 ```
 
-Then run `npm --prefix "<library root>" run check` (lint, then the tests).
-When a check or contract key changes, run
-`npm --prefix "<library root>" run negative` to mutate the library and prove
-the intended check rejects each mutation.
+Export external pieces via `module.exports` in `.cjs` files (load from custom Node scripts with `loadExternal` from `<library root>/tools/piece-input.js`).
 
-`npm --prefix "<library root>" run page` builds `out/index.html` in the folder
-you run it from — every example, a seed field, a transport, PNG at 1x/4x/8x and SVG
-export, in one self-contained file. No command writes into an installed plugin:
-a registered example's film, still and sheets go to your folder's `out/` too.
-Run from inside a clone, they go to the clone's own `out/`.
-To render your own piece without editing the plugin, export it with
-`module.exports` from a `.cjs` file. From the user's project, run
-`npm --prefix "<library root>" run page -- "./my-piece.cjs"`.
-This writes `my-piece-page.html` beside the piece.
-
-## Read the reference your piece needs
-
-This file holds the core; every piece also goes through the first two rows. Open a reference when the piece needs it:
-
-| when | read |
+| Goal | Command (`npm --prefix "<library root>" run …`) |
 |---|---|
-| every piece, before and while making it | [making a piece](reference/making.md): find the idea, look at nine seeds, depth order and contacts, vary with intention, ask which looks to leave out, read an example, text in the frame |
-| every piece, before writing its fields | [the contract](reference/contract.md): the playhead `t`, motion with `core/time.js`, declared parameters, loops and boxes |
-| a piece that mixes colours, tone-maps a density, steers a heading, sets text, caches a ground or a sprite, or is saved as a still from a shell | [library notes](reference/library.md): value and gradient noise, `mix` in linear light, `mixOklch`, `mixPigment`, `mixSpectral`, draining chroma, `toneMap`, `turn`, `centred`, lettering with `core/stroke-font.js`, the `still` flags and replay, a raster check in its own canvas, `layer` and `sprite` |
-| a piece that blends, caches a layer, simulates, limits a motion, addresses filtered output, times a frame, declares a parameter or walks a flow field | [traps](reference/traps.md) |
-| a copy, replica or faithful study of one image | [replica mode](reference/replica.md), whole |
-| a style asked for by name | [named styles](reference/named-styles.md) |
-| a piece that takes an image the user gives | [images in](reference/images-in.md): drawing over, from or after it, and naming its source and rights |
-| a still, the focal preset for any piece, or any piece in a painted style | [stills](reference/stills.md): its looks to leave out, focal composition and placement, shape language, [painting in masses, value groups, edges, temperature and few strokes](reference/stills.md#paint-in-masses-values-and-edges), [line weight](reference/stills.md#line-weight), [marks that model form](reference/stills.md#marks-that-model-form), scaling to print |
-| a piece delivered as a film | [the film route](reference/film-route.md), whole: the short map from a brief to the saved film, each line linked to its section of [films](reference/films.md), the full reference |
-| a piece with a timeline that should sound | [sound](reference/sound.md): the soundtrack contract, recorded tracks, voices, a place and a room, loudness |
-| a film the music tells, a music video, a dance or a loop, or a score under a film's sounds | [music](reference/music.md): when music leads and when it sits under caused sounds, form, tempo and metre, the beat grid cuts and motion land on, [the picture on the beat](reference/music.md#the-picture-on-the-beat), harmony by mood, a hook, swing, an arrangement that enters part by part, instruments by genre, a score that loops |
-| a figure that acts, in a film or a still | [figures that read](reference/films.md#figures-that-read): volumes, proportions in heads, silhouette, line of action, a face that acts, hands and feet, the smallest size at which it acts and how to measure it; a person or creature is [painted over a hidden mannequin](reference/films.md#paint-over-a-hidden-mannequin), as tapered brush strokes, posed in depth with `pose` and `reach` and checked with [`--armature`](../../docs/knowledge/command-line-tools.md#armature-overlay); an object that acts takes its traits, feet and one way of moving from [what it already is](reference/films.md#an-object-that-acts); choose [one body physics](reference/films.md#one-body-physics) for every figure in the film |
-| a face or head large enough to show its features, or a face on an object at any size, down to two dots, in a still or a film | [faces](reference/faces.md): [a face on an object](reference/faces.md#a-face-on-an-object), found on its own parts; head units placed by one transform, proportions as ratios, measuring a reference, asymmetry and a slight turn, eyes, brows, nose, mouth, hair, jaw, neck, skin, hands towards the camera |
-| a plotter or print SVG | [vector and plotter output](reference/vector.md) |
-| a GPU pixel preview | [WebGPU preview](reference/webgpu.md) |
-| clipping, offsets, resampling or fields | [geometry and fields](reference/geometry-fields.md) |
-| real-looking surfaces, light, sky, air or water | [materials and light](reference/materials.md): [one light plan](reference/materials.md#one-light-plan) (one source reads as white and every other sits on a warm-to-cool scale of kinds), light roles, key placement, falloff, shadow colour, texture, the cast-shadow rules in [form: tones, ratio, occlusion](reference/materials.md#form-tones-ratio-occlusion), translucency, specular, catchlights, sheen, mirrors, the [rim and highlight check at 100%](reference/materials.md#check-rims-and-highlights-at-100), wear on a built place, one palette family for a place, believable nature, iridescence, glow, greys, sky, distance, [rain, snow, fog and dust](reference/materials.md#rain-snow-fog-and-dust), [time of day, weather and night](reference/materials.md#time-of-day-weather-and-night), water |
-| a chart, map, timeline or diagram meant to be read for its data | [data images](reference/data-images.md): what the data decides, a frame that reads alone and its fresh-reader test, the form that fits the data, colour steps and how many categories |
-
-Add new guidance as one line per rule, in the file and section that already
-hold its topic, merged into any rule it repeats or overlaps rather than set
-beside it.
+| HTML viewer / live player | `page -- "./my-piece.cjs"` (writes `my-piece-page.html`; `?player=1` opens live player) |
+| PNG still or plotter SVG | `still -- "./my-piece.cjs" --scale 8` or `--out "./my-piece.svg"` (`--seed`, `--at`, `--session`; see [stills, checks and layers](reference/library.md#stills-checks-and-layers)) |
+| Frame-exact MP4 + audio | `film -- "./my-piece.cjs"` (`--seed`, `--reframe`, `--session`, `--out`) |
+| Sweeps, strips & metrics | `seeds -- "./my-piece.cjs" 9 0.5 --png --json` (`--param`, `--frames`, `--at`, `--shots --cuts`, `--contacts`, `--plan`, `--armature`, `--figure`, `--loupe`, `--values`, `--readout`, `--gamut`, `--sound`) |
+| Flash / stitch / replay | `flashes -- "./my-piece.cjs"` (`--mark`) · `stitch -- "./s1.mp4" "./s2.mp4" --out "./full.mp4" --joins` · `replay -- "./out.png" --piece "./my-piece.cjs"` |
+| Image / measure / styles / tests | `image -- "./p.jpg" --source "…" --rights "…"` · `measure -- "./ref.png" --out "./ref.json"` · `styles -- --json` · `check` · `negative` |
 
 ## What the library gives you
 
-Small on purpose — nothing here assumes a subject. Everything else you write.
-
-A piece or a style pack requires a core module as `artifex/core/<file>.js`, as
-below; a plain Node script requires it by path, as `<library root>/core/<file>.js`,
-like the first-run sample above and `render.js` at the end of this list.
-In a piece the path is one literal string: the tools read each `require`
-without running the piece, so a path built from a variable or joined from
-parts is refused.
+Pieces and style packs require literal `'artifex/core/<file>.js'` strings (`artifex/styles/kit.js` also exports `stageTimes`, `batchReveal`, `bristles`, `shadow`, `valueKey`, `perceptualPalette`, `notan`; see [style catalog](styles/catalog.md)).
 
 ```js
-require('artifex/core/rand.js')    // rng(seed) -> R(entity, property, index), noise2, gradient2, fbm,
-  // periodic2 (seamless), turbulence, worley2 (cells), blueTile, blue2 (blue noise)
-require('artifex/core/num.js')     // clamp, clamp01, lerp, unlerp, remap, smoothstep,
-  // turn, pick, chance, centred
-require('artifex/core/colour.js')  // rgb, hex, mix, mixOklch, mixPigment, mixSpectral, oklch,
-  // kelvin, kelvinLinear, gradientStops, oklabOfLinear, luma, contrast, readableOn, toLinear, toSRGB, reinhard, toneMap
-require('artifex/core/path.js')    // poly, stroke, fill, outline (variable-width
-  // stroke to fill), broadNib, pointedNib, skeletal, crossContours,
-  // clipPolyline, clipSegment, clipPolygon, grow (partial path + tip), preparePath (indexed path), boxOf
-require('artifex/core/geom.js')    // lengthOf, bbox, centroid, pointInPoly, resample,
-  // chaikin, catmullRom, chain, ring, ribbon, bezier, spline, fitBezier, hobby,
-  // closestPointOnSegment, segmentIntersection, offsetPolyline,
-  // keyOutline, keyFaults, matchOutlines, morphOutline,
-  // restOnCurve, within, above, clearOf, distribute
-require('artifex/core/mesh.js')    // triangulate, delaunay, voronoi (meshes
-  // and cells on points)
-require('artifex/core/spatial.js') // pointIndex (points within a radius), innerCircle
-  // (largest circle in a shape), poissonDisk (even scatter from R)
+require('artifex/core/rand.js')    // rng(seed) -> R(entity, property, index), noise2, gradient2, fbm, periodic2, turbulence, worley2, blueTile, blue2
+require('artifex/core/num.js')     // clamp, clamp01, lerp, unlerp, remap, smoothstep, turn, pick, chance, centred
+require('artifex/core/colour.js')  // rgb, hex, mix, mixOklch, mixPigment, mixSpectral, oklch, kelvin, kelvinLinear, gradientStops, oklabOfLinear, luma, contrast, readableOn, toLinear, toSRGB, reinhard, toneMap
+require('artifex/core/path.js')    // poly, stroke, fill, outline, broadNib, pointedNib, skeletal, crossContours, clipPolyline, clipSegment, clipPolygon, grow, preparePath, boxOf
+require('artifex/core/geom.js')    // lengthOf, bbox, centroid, pointInPoly, resample, chaikin, catmullRom, chain, ring, ribbon, bezier, spline, fitBezier, hobby, closestPointOnSegment, segmentIntersection, offsetPolyline, keyOutline, keyFaults, matchOutlines, morphOutline, restOnCurve, within, above, clearOf, distribute
+require('artifex/core/mesh.js')    // triangulate, delaunay, voronoi
+require('artifex/core/spatial.js') // pointIndex, innerCircle, poissonDisk
 require('artifex/core/clip.js')    // union, intersection, difference, xor, offset
-  // (polygon booleans; outlines that never cross)
-require('artifex/core/armature.js') // pose, reach, project, fabrik, stance,
-  // volumeOutline, trace, recess (3D joints and volumes)
-require('artifex/core/field.js')   // sampleGrid, gradient, curl, warp, threshold,
-  // isolines, streamline, streamlines,
-  // evenStreamlines (long lines that fill a box), hatchField,
-  // gabor (directional & narrowband surface noise)
-require('artifex/core/grow.js')    // stipple, colonise, lsystem, turtle,
-  // differential, grayScott (rule growth)
-require('artifex/core/diagram.js') // radar, timeline, layered, sankey (diagrams laid
-  // out as geometry for the piece to draw)
-require('artifex/core/deform.js')  // shapeMesh (holes + gap-safe), deformer (geodesic falloff),
-  // riders, squashStretch (a filled outline bent by pins; marks that ride it)
-require('artifex/core/solid.js')   // box, prism, cylinder, loft, tube, place, clipSolid, camera, outlines,
-  // ellipsoid, hullOutline, bvh, sdfSphere, sdfBox, sdfCapsule, sdfTorus,
-  // sdfPlace, sdfSmooth, marchSdf, sdfOutlines (3D meshes, rays, smooth SDFs & contours)
+require('artifex/core/armature.js') // pose, reach, project, fabrik, stance, volumeOutline, trace, recess
+require('artifex/core/field.js')   // sampleGrid, gradient, curl, warp, threshold, isolines, streamline, streamlines, evenStreamlines, hatchField, gabor
+require('artifex/core/grow.js')    // stipple, colonise, lsystem, turtle, differential, grayScott
+require('artifex/core/diagram.js') // radar, timeline, layered, sankey
+require('artifex/core/deform.js')  // shapeMesh, deformer, riders, squashStretch
+require('artifex/core/solid.js')   // box, prism, cylinder, loft, tube, place, clipSolid, camera, outlines, ellipsoid, hullOutline, bvh, sdfSphere, sdfBox, sdfCapsule, sdfTorus, sdfPlace, sdfSmooth, marchSdf, sdfOutlines
 require('artifex/core/raster3d.js') // createTexture, solidToMesh, sphereMesh, createRenderer
-  // (solids filled, textured, shadowed as pixels; raster only; see geometry and fields)
-require('artifex/core/camera.js')  // rig (depth planes, chained moves, bounds to paint)
-require('artifex/core/maps.js')    // fill, noise, cells, warp, levels, steps, blur,
-  // guidedFilter, slopeBlur, combine, shade, relief, distance, summedArea, coc, variableBlur,
-  // toImage, over (height, light and colour maps)
-require('artifex/core/image.js')   // sample, tone, toneField, fit, show (read and show
-  // state.images.<name>), sharpen, palette, values,
-  // structureField, regions (read it whole), inkRegions, check,
-  // solved, describe, digest, clusters, MAX_PIXELS
-  // (the contract's own; see images in)
-require('artifex/core/time.js')    // span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars,
-  // shots, shotAt, spring, follow, recoil, looped, palindrome, cadence, speechTrack,
-  // expoScale, cubicBezier, timeRemap, matchedCut
-require('artifex/core/instruments.js') // recipe, play, INSTRUMENTS (acoustic
-  // voices by name, each from its physics)
+require('artifex/core/camera.js')  // rig
+require('artifex/core/maps.js')    // fill, noise, cells, warp, levels, steps, blur, guidedFilter, slopeBlur, combine, shade, relief, distance, summedArea, coc, variableBlur, toImage, over
+require('artifex/core/image.js')   // sample, tone, toneField, fit, show, sharpen, palette, values, structureField, regions, inkRegions, check, solved, describe, digest, clusters, MAX_PIXELS
+require('artifex/core/time.js')    // span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars, shots, shotAt, spring, follow, recoil, looped, palindrome, cadence, speechTrack, expoScale, cubicBezier, timeRemap, matchedCut
+require('artifex/core/instruments.js') // recipe, play, INSTRUMENTS
 require('artifex/core/score.js')   // euclid, tones, shift, lead, barCuts, extendChord, scale, express, phraseGrid
-  // (a score by rule)
-require('artifex/core/layer.js')   // layer, sibling, sprite, held,
-  // BUDGET, MAX_SCALE, MAX_BAKE (sprite limits),
-  // partFrames, framePoint (attached part trees)
+require('artifex/core/layer.js')   // layer, sibling, sprite, held, BUDGET, MAX_SCALE, MAX_BAKE, partFrames, framePoint
 require('artifex/core/sim.js')     // simulate, chain, ring, grid, fluid, contactCues
-require('artifex/core/particles.js') // particles (seeded emitters by time: subs, ribbons, warm loops)
-require('artifex/core/medium.js')  // medium, pigment (watercolour and body paint sheet:
-  // wash, stroke, tilt, dry, paint, knife; raster only)
-require('artifex/core/sound.js')   // sumInto, voice, ambience, room, reverb, pluck, formant, formantVisemes,
-  // bowed, reed, modes, impact, shaker, friction, bubble, wind, chip, foley, ducking, duck, hertz, scoreCurves,
-  // virtualBass, haasWidth, decorrelate
-require('artifex/core/play.js')    // session, rerun, checkSession, digest, film,
-  // cueNode, renderCues, MAX_EVENTS, MAX_TICKS (play sessions)
-require('artifex/core/stroke-font.js') // text, width, display, metrics, glyph, missing,
-  // runCount, faces, KERN, GLYPHS, ascent, descent, leading (polyline lettering)
-require('artifex/core/captions.js') // LATIN_CPS, CJK_CPS, MIN_DURATION, readingTime, wrapCaption,
-  // fitCaption, timeCaptions, toVtt, toSrt (phrase-aware captions & WebVTT/SRT)
-require('<library root>/core/render.js') // drawFrame, renderVector, playheads, renderSound, exportShutter
-  // (draw or hear a piece from a script or test,
-  // with piece.js's validate and solve)
+require('artifex/core/particles.js') // particles
+require('artifex/core/medium.js')  // medium, pigment
+require('artifex/core/sound.js')   // sumInto, voice, ambience, room, reverb, pluck, formant, formantVisemes, bowed, reed, modes, impact, shaker, friction, bubble, wind, chip, foley, ducking, duck, hertz, scoreCurves, virtualBass, haasWidth, decorrelate
+require('artifex/core/play.js')    // session, rerun, checkSession, digest, film, cueNode, renderCues, MAX_EVENTS, MAX_TICKS
+require('artifex/core/stroke-font.js') // text, width, display, metrics, glyph, missing, runCount, faces, KERN, GLYPHS, ascent, descent, leading
+require('artifex/core/captions.js') // LATIN_CPS, CJK_CPS, MIN_DURATION, readingTime, wrapCaption, fitCaption, timeCaptions, toVtt, toSrt
+require('<library root>/core/render.js') // drawFrame, renderVector, playheads, renderSound, exportShutter (with piece.js's validate and solve)
 ```
 
-These modules provide subject-independent arithmetic, path and colour operations.
-If a reusable operation needed across pieces is missing, report the gap.
-Before clipping, offsetting or walking a field, read
-[geometry and fields](reference/geometry-fields.md): `clipPolyline` returns
-runs, not one line.
+### Capability and math index
 
-Before calling these helpers, read [library notes](reference/library.md), which
-also names the [core modules a piece never requires](reference/library.md#core-modules-a-piece-does-not-require).
-
-## Named styles
-
-When someone asks for a style by name, read [named styles](reference/named-styles.md).
-
-## Images in
-
-Before a piece takes an image the user gives, read [images in](reference/images-in.md).
-
-## Replica mode
-
-A replica is a piece made to match one reference image, to copy an artwork or
-to study a style. It is a named study, entered only on an explicit request,
-drawn from shapes you write and scored against the reference. Before making
-one, read [replica mode](reference/replica.md), whole.
+| Problem | Core modules |
+|---|---|
+| Variable-width/nib/patterned strokes, curve fitting & morphing | `path.js` (`outline`, `broadNib`, `pointedNib`, `skeletal`, `preparePath`, `grow`), `geom.js` (`chaikin`, `catmullRom`, `spline`, `bezier`, `hobby`, `fitBezier`, `keyOutline`, `matchOutlines`, `morphOutline`) |
+| Polygon booleans, offsets, triangulations, Voronoi & scatters | `clip.js` (`union`, `intersection`, `difference`, `xor`, `offset`), `mesh.js` (`triangulate`, `delaunay`, `voronoi`), `spatial.js` (`poissonDisk`, `pointIndex`, `innerCircle`) |
+| Differential fields, contours, streamlines & plotter hatching | `rand.js` (`gradient2`, `periodic2`, `worley2`, `blue2`), `field.js` (`gradient`, `curl`, `warp`, `isolines`, `streamlines`, `evenStreamlines`, `hatchField`, `gabor`) |
+| 3D hidden-line solids, ray BVH, smooth SDFs & software PBR | `solid.js` (`box`, `prism`, `cylinder`, `loft`, `tube`, `clipSolid`, `ellipsoid`, `hullOutline`, `camera`, `outlines`, `bvh`, `sdf*`, `marchSdf`, `sdfOutlines`), `raster3d.js`, `camera.js` (`rig`) |
+| 3D armatures, IK, turned volumes & geodesic mesh skinning | `armature.js` (`pose`, `reach`, `fabrik`, `stance`, `project`, `volumeOutline`, `trace`, `recess`), `path.js` (`crossContours`), `deform.js` (`shapeMesh`, `deformer`, `riders`, `squashStretch`) |
+| Rule growth, rigid/cloth physics, 2D fluids & stateless particles | `grow.js` (`stipple`, `colonise`, `lsystem`, `turtle`, `differential`, `grayScott`), `sim.js` (`simulate`, `fluid`, `contactCues`), `particles.js` |
+| Perceptual/spectral colour, height/DOF maps & wet paint sheets | `colour.js` (`mix`, `mixOklch`, `mixPigment`, `mixSpectral`, `gradientStops`, `kelvin`, `toneMap`), `maps.js` (`guidedFilter`, `slopeBlur`, `shade`, `relief`, `coc`, `variableBlur`, `toImage`), `medium.js` |
+| Frame-exact cuts, springs, gaits, lip-sync, captions & caching | `time.js` (`shots`, `spring`, `follow`, `recoil`, `gaitAt`, `looped`, `speechTrack`, `timeRemap`, `matchedCut`), `captions.js`, `layer.js` (`layer`, `sprite`, `partFrames`) |
+| Physical synthesis, waveguides, acoustic instruments & scores | `sound.js` (`sumInto`, `voice`, `ambience`, `room`, `reverb`, `pluck`, `formant`, `bowed`, `reed`, `modes`, `impact`, `shaker`, `friction`, `bubble`, `wind`, `chip`, `foley`, `duck`, `virtualBass`, `haasWidth`, `decorrelate`), `instruments.js`, `score.js` |
 
 ## The contract
 
-`core/piece.js` defines the authoritative contract through `FIELDS`. Consult its
-validator and field documentation when changing a piece or the contract.
-
-Required: `name`, `size`, `draw`.
-Optional: `state`, `build`, `seed`, `time`, `outputs`, `params`, `sound`,
-`preview`, `boxes`, `reframe`, `finish`, `images`, `play`.
-**Unknown keys are refused by name.** This catches misspelled or unsupported
-contract fields.
+`core/piece.js` validates `FIELDS` and refuses unknown keys by name (`name`, `size`, `draw` required; `VectorSurface` refuses raster calls by name).
 
 ```js
 {
-  name: 'kebab-case',
-  size: { w, h },                 // the DESIGN BOX. It never changes unless `boxes` says so.
-  state: () => ({}),              // a fresh object per solve
-  build: [['stage name', fn, [params read]]], // pure in seed, data, params; named for errors; opt-in
-  draw(surface, state, t, clock), // pure in (state, t). t is NORMALISED, [0,1]
-  seed: 1,                        // zero is a seed
-  time: null,                     // or { duration (seconds), hz, loop? }
-  outputs: ['raster'],            // add 'vector' to claim plotter/print output
-  params: {},                     // { name: { value, min, max, meaning } }, each of which must move the output
-  sound: null,                    // or sound(ctx, state, timeline); needs a timeline
-  preview: null,                  // optional explicit webgpu-pixels descriptor
-  boxes: null,                    // or { w: [min, max], h: [min, max] }: it recomposes to its box
-  reframe: null,                  // or [{ t, w, h }, ...]: a box timeline; needs boxes and time, size is the largest box
-  finish: null,                   // or a film's finish: grain, weave, flicker (<= 0.025), vignette, grade (ends, tone, per-channel toe/mid/shoulder curves, shadow and highlight tints, kelvin white balance, vibrance), bloom, halation, linear (light on dark), dispersion, dither, shutter (n blurs; {samples} adds Halton AA); never flash large-area brightness or saturated red more than 3 times a second (the film export warns, report `flashes`)
-  images: null,                   // or { name: require('./photo.image.js') }: decoded pixels with source and rights (see images in)
-  play: null,                     // or { hz, inputs, step(state, inputs, tick, R), describe }: interactive, no time
+  name: 'kebab-case', size: { w, h }, state: () => ({}),
+  build: [['stage', fn, [params]]], // pure; [] caches across slider moves
+  draw(surface, state, t, clock),   // pure in (state, t); t in [0, 1]
+  seed: 1, time: null,              // or { duration, hz, loop? }
+  outputs: ['raster'],              // add 'vector' for SVG
+  params: {}, sound: null, preview: null, boxes: null, reframe: null,
+  finish: null, images: null, play: null,
 }
 ```
 
-Before writing a piece's fields, read [the contract](reference/contract.md):
-the playhead and the clock, authored motion, build stages and the params
-they read, declared parameters, boxes and reframing, and the WebGPU preview.
+## Technical references
 
-## The four outputs
+- [contract.md](reference/contract.md) — `clock`, `core/time.js`, `core/armature.js`, `build` caching, `params`, `boxes`/`reframe`, `finish`.
+- [library.md](reference/library.md) — noise, colour spaces, `toneMap`, lettering, `particles`, `still`/`replay`/`--gamut`, `layer`/`sprite`, internal modules.
+- [geometry-fields.md](reference/geometry-fields.md) — clipping runs, booleans, variable-width/nib strokes, curves, fields, growth, deform, 3D solids/SDFs, `raster3d`.
+- [sound.md](reference/sound.md) — `sound(ctx, state, timeline)`, `sumInto`, `-14 LUFS`/`-2 dBTP` loudness, synthesis engines, `core/score.js`.
+- [films.md](reference/films.md) — MP4 export, `camera.js`, progressive reveal, `seeds` strips, `stitch`, optional `film-scaffold.cjs` schemas.
+- [vector.md](reference/vector.md) — `VectorSurface` constraints, `chain`, `hatchField`.
+- [traps.md](reference/traps.md) — silent determinism, linear-light, simulation and sandbox traps.
+- [webgpu.md](reference/webgpu.md) — optional `webgpu-pixels` shader ABI and limits.
 
-| you want | how |
-|---|---|
-| an interactive page | pass a real `CanvasRenderingContext2D` to `drawFrame` |
-| a print-resolution still | same, at `scale: 8` or higher. **Not capped.** From a shell, `npm --prefix "<library root>" run still -- "./my-piece.cjs" --scale 8` saves the PNG beside the piece. Read [scaling to print](reference/stills.md#scaling-to-print) |
-| a film | walk `playheads(piece)`; the frames are a property of the piece, never of how fast the machine is. The built page's **MP4** export, or `npm --prefix "<library root>" run film -- "./my-piece.cjs"` from a shell, saves it frame-exact with its soundtrack; do not write your own browser driver. Read [look, then export](reference/film-route.md#look-then-export) |
-| a plotter / print SVG | `renderVector(piece)`, or `npm --prefix "<library root>" run still -- "./my-piece.cjs" --out "./my-piece.svg"` from a shell — declare `outputs: ['raster','vector']` first, then read [vector and plotter output](reference/vector.md) |
+### Named styles
 
-Before saving a still from a shell, checking a raster or drawing a ground or
-a cutout once, read [stills, checks and layers](reference/library.md#stills-checks-and-layers).
+Inspect installed packs via `styles` and read [named-styles.md](reference/named-styles.md).
 
-The surface is **Canvas2D-shaped** in all four, so one `draw` reaches all of
-them unchanged, except that a vector surface refuses raster operations by name.
+### Images in
 
-## Play
+For user-supplied input images (`images`), read [images-in.md](reference/images-in.md).
 
-A piece that answers a person declares `play` instead of `time`; a session is
-a pure function of seed, parameters and input log, and `film` or `still` with
-`--session` make its files. Read [interactive pieces](reference/interactive.md) first.
+### Replica mode
 
-## Sound
+For explicit-request studies of a reference image, read [replica.md](reference/replica.md).
 
-A piece with a timeline may declare `sound(ctx, state, timeline)`. Before a
-film gets a soundtrack, read [sound](reference/sound.md): the soundtrack
-contract, voices, a place and a room, loudness and how to check what you hear.
+### Play
 
-## Traps
-
-Each trap breaks a piece without an error: read [traps](reference/traps.md).
-
-## What this cannot do
-
-The checks and measurements here report mechanical properties and differences
-from a reference; nothing in them establishes artistic quality. The picture is
-judged by the painter's own look at the rendered seeds and by the review tools
-above ([nine seeds](reference/making.md#look-at-nine-seeds), the contact strip in
-[depth order and contacts](reference/making.md#depth-order-and-contacts), the
-[fresh-eyes review](reference/films.md#fresh-eyes-review)), each reached for
-when its question is open.
+For interactive pieces (`play` instead of `time`), read [interactive.md](reference/interactive.md).

@@ -1,7 +1,7 @@
 ---
 type: api_spec
 summary: "Defines core/diagram.js: a radar, a timeline, a layered graph (flow chart or state diagram) and a sankey laid out from data as geometry only, with text measured by the caller; read when a piece draws one of these diagrams in any style."
-related_files: ["core/diagram.js", "tests/diagram.test.js", "skills/artifex/reference/data-images.md"]
+related_files: ["core/diagram.js", "tests/diagram.test.js", "skills/artifex/SKILL.md"]
 ---
 
 # Diagrams

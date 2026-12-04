@@ -45,7 +45,7 @@ A painted outline can follow a [depth armature](piece-api.md#depth-armature) wit
 - **Pins sit inside the bone, never on the joint.** Leave a gap at each end of a bone, so the mesh around the joint is free to fold. A gap of about the limb's width over the bone's length is a starting value, judged on a proof. Pins on the joint itself pinch the inner side of the bend.
 - **Carry each pin in its bone's frame.** Store each pin's place on the rest pose as a share along the bone and an offset across it. Each frame, put it at the same share along the posed bone, and scale the offset by the bone's projected width. A bone turned toward the viewer then shortens, and the outline shortens with it.
 - **Pins on the joints alone do not hold the bones.** Three pins at the root, the joint and the end bend each bone like a hose, since nothing holds it straight between them.
-- **A tight bend folds the inner side.** Past about 100°, the inside of the joint must overlap itself in any rig. Paint that side as a crease or as one part over the other, as [hinged figures](../../skills/artifex/reference/films.md#hinged-figures) and [paint over a hidden mannequin](../../skills/artifex/reference/films.md#paint-over-a-hidden-mannequin) describe. Do not stretch it.
+- **A tight bend folds the inner side.** Past about 100°, the inside of the joint must overlap itself in any rig. Paint that side as a crease or as one part over the other rather than stretching it (see [motion and armature](../../skills/artifex/reference/contract.md#motion-and-armature)).
 
 ```js
 const { pose, project } = require('artifex/core/armature.js');
