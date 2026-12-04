@@ -1594,4 +1594,828 @@ function recess(volume, spec, view = {}) {
   return { rings, rim, frame: { centre: world(centre), forward: turned(forward), side: turned(side), normal: turned(normal) } };
 }
 
-module.exports = { pose, reach, project, fabrik, stance, volumeOutline, trace, recess };
+// ---------------------------------------------------------------------------
+// Articulated chain outline: continuous closed contour, inner creases & frames
+// ---------------------------------------------------------------------------
+
+function pointInRing(pt, ring) {
+  let inside = false;
+  const x = pt[0], y = pt[1];
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0], yi = ring[i][1];
+    const xj = ring[j][0], yj = ring[j][1];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function pointOnSegDist(p, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const l2 = dx * dx + dy * dy;
+  const t = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+  const cx = a[0] + t * dx, cy = a[1] + t * dy;
+  return { dist: Math.hypot(p[0] - cx, p[1] - cy), point: [cx, cy] };
+}
+
+/**
+ * Outer boundary of a connected set of overlapping closed 2D loops. Splits
+ * crossing and collinearly overlapping segments, welds near-coincident nodes,
+ * prunes zero-area spurs and walks the outer face with positive signed area.
+ */
+function chainOuterBoundary(rawLoops, scale) {
+  const snap = 1e-8 * Math.max(1, scale);
+  const loops = rawLoops
+    .map((loop) => withoutRepeats(loop, snap))
+    .filter((loop) => loop.length >= 3 && Math.abs(signedArea(loop)) > 1e-12 * scale * scale);
+  if (loops.length === 0) return [];
+  const points = [], segments = [];
+  for (const loop of loops) {
+    const base = points.length;
+    for (let i = 0; i < loop.length; i++) {
+      points.push([loop[i][0], loop[i][1]]);
+      segments.push([base + i, base + (i + 1) % loop.length]);
+    }
+  }
+  const parent = points.map((_, i) => i);
+  const find = (i) => {
+    let r = i;
+    while (parent[r] !== r) r = parent[r];
+    while (parent[i] !== r) { const nx = parent[i]; parent[i] = r; i = nx; }
+    return r;
+  };
+  const unite = (a, b) => {
+    const ra = find(a), rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
+  const cuts = segments.map(() => []);
+  const spans = segments.map(([a, b], k) => ({
+    k, a, b,
+    lo: Math.min(points[a][0], points[b][0]),
+    hi: Math.max(points[a][0], points[b][0]),
+  }));
+  spans.sort((s, t) => s.lo - t.lo || s.k - t.k);
+  const NEAR = 1e-9;
+  for (let m = 0; m < spans.length; m++) {
+    const s = spans[m], p = points[s.a], p2 = points[s.b];
+    const rx = p2[0] - p[0], ry = p2[1] - p[1];
+    const ls = Math.hypot(rx, ry);
+    if (!(ls > 0)) continue;
+    const sMinY = Math.min(p[1], p2[1]) - snap, sMaxY = Math.max(p[1], p2[1]) + snap;
+    for (let o = m + 1; o < spans.length && spans[o].lo <= s.hi + snap; o++) {
+      const t = spans[o], q = points[t.a], e = points[t.b];
+      if (Math.max(q[1], e[1]) < sMinY || Math.min(q[1], e[1]) > sMaxY) continue;
+      const ux = e[0] - q[0], uy = e[1] - q[1];
+      const lt = Math.hypot(ux, uy);
+      if (!(lt > 0)) continue;
+      const den = rx * uy - ry * ux;
+      if (Math.abs(den) <= EPS * ls * lt) {
+        // Collinear overlap: split each segment at any interior endpoint of the other.
+        const perp = Math.abs((q[0] - p[0]) * ry - (q[1] - p[1]) * rx) / ls;
+        if (perp > snap) continue;
+        const projOnS = (pt) => ((pt[0] - p[0]) * rx + (pt[1] - p[1]) * ry) / (ls * ls);
+        const projOnT = (pt) => ((pt[0] - q[0]) * ux + (pt[1] - q[1]) * uy) / (lt * lt);
+        for (const vIdx of [t.a, t.b]) {
+          if (vIdx === s.a || vIdx === s.b) continue;
+          const u = projOnS(points[vIdx]);
+          if (u < -NEAR || u > 1 + NEAR) continue;
+          if (u < NEAR) unite(s.a, vIdx);
+          else if (u > 1 - NEAR) unite(s.b, vIdx);
+          else cuts[s.k].push([u, vIdx]);
+        }
+        for (const vIdx of [s.a, s.b]) {
+          if (vIdx === t.a || vIdx === t.b) continue;
+          const u = projOnT(points[vIdx]);
+          if (u < -NEAR || u > 1 + NEAR) continue;
+          if (u < NEAR) unite(t.a, vIdx);
+          else if (u > 1 - NEAR) unite(t.b, vIdx);
+          else cuts[t.k].push([u, vIdx]);
+        }
+        continue;
+      }
+      if (s.a === t.a || s.a === t.b || s.b === t.a || s.b === t.b) continue;
+      const along = ((q[0] - p[0]) * uy - (q[1] - p[1]) * ux) / den;
+      const other = ((q[0] - p[0]) * ry - (q[1] - p[1]) * rx) / den;
+      if (along < -NEAR || along > 1 + NEAR || other < -NEAR || other > 1 + NEAR) continue;
+      const onS = along < NEAR ? s.a : along > 1 - NEAR ? s.b : -1;
+      const onT = other < NEAR ? t.a : other > 1 - NEAR ? t.b : -1;
+      if (onS >= 0 && onT >= 0) {
+        unite(onS, onT);
+        continue;
+      }
+      let at = Math.max(onS, onT);
+      if (at < 0) {
+        at = points.length;
+        points.push([p[0] + along * rx, p[1] + along * ry]);
+        parent.push(at);
+      }
+      if (onS < 0) cuts[s.k].push([along, at]);
+      if (onT < 0) cuts[t.k].push([other, at]);
+    }
+  }
+  // Weld vertices within `snap` so near-triple crossings stay planar.
+  const order = points.map((_, i) => i).sort((a, b) => points[a][0] - points[b][0] || points[a][1] - points[b][1]);
+  for (let i = 0; i < order.length; i++) {
+    const a = order[i], pa = points[a];
+    for (let j = i + 1; j < order.length && points[order[j]][0] - pa[0] <= snap; j++) {
+      const b = order[j];
+      if (Math.hypot(points[b][0] - pa[0], points[b][1] - pa[1]) <= snap) unite(a, b);
+    }
+  }
+  const links = new Map();
+  const addLink = (a, b) => {
+    if (a === b) return;
+    if (!links.has(a)) links.set(a, new Set());
+    links.get(a).add(b);
+  };
+  for (let k = 0; k < segments.length; k++) {
+    const [a, b] = segments[k];
+    const chain = [a, ...cuts[k].sort((u, v) => u[0] - v[0]).map((c) => c[1]), b].map(find);
+    for (let i = 0; i + 1 < chain.length; i++) {
+      if (chain[i] !== chain[i + 1]) {
+        addLink(chain[i], chain[i + 1]);
+        addLink(chain[i + 1], chain[i]);
+      }
+    }
+  }
+  // Prune any dangling degree-1 spurs from collapsed slivers.
+  let pruned = true;
+  while (pruned) {
+    pruned = false;
+    for (const [v, set] of [...links]) {
+      if (set.size <= 1) {
+        for (const u of set) {
+          const us = links.get(u);
+          if (us) us.delete(v);
+        }
+        links.delete(v);
+        pruned = true;
+      }
+    }
+  }
+  if (links.size < 3) return [];
+  const branches = new Map();
+  let halfEdges = 0;
+  for (const [a, set] of links) {
+    halfEdges += set.size;
+    const angle = (b) => Math.atan2(points[b][1] - points[a][1], points[b][0] - points[a][0]);
+    branches.set(a, [...set].sort((b, c) => angle(b) - angle(c) || b - c));
+  }
+  let start = -1;
+  for (const a of branches.keys()) {
+    if (start < 0 || points[a][0] < points[start][0] || (points[a][0] === points[start][0] && points[a][1] < points[start][1])) start = a;
+  }
+  const lead = branches.get(start)[0];
+  const ring = [];
+  let prev = start, cur = lead;
+  for (let step = 0; step <= halfEdges + 2; step++) {
+    ring.push(points[prev].slice());
+    const nbrs = branches.get(cur);
+    const next = nbrs[(nbrs.indexOf(prev) + 1) % nbrs.length];
+    prev = cur;
+    cur = next;
+    if (prev === start && cur === lead) break;
+  }
+  const clean = withoutRepeats(ring, snap);
+  return signedArea(clean) < 0 ? clean.reverse() : clean;
+}
+
+/**
+ * Wraps an articulated 2D chain or the output of `project()` into one simple
+ * closed outline, inner bend creases and per-joint frames.
+ *
+ * `chain` is either a list of at least two finite `[x, y]` joints (consecutive
+ * joints distinct) or the `{ segments }` result (or `segments` array) of
+ * `project()`. `radii` sets symmetric or asymmetric `[left, right]` offsets
+ * (`left` on `+normal = [-ty, tx]`, `right` on `-normal`, matching
+ * `core/path.js`): a finite number `>= 0`, an array of one number or
+ * `[left, right]` pair per joint, a function `(u, i) => r | [left, right]`, or
+ * `{ left, right }` (each a number, per-joint array or function of `(u, i)`).
+ * For projected 3D chains `radii` is optional and defaults to each segment's
+ * section `major` radii; passing an options object as the second argument uses
+ * those section radii. End joints may taper to `0`, while every interior joint
+ * must have positive total width (`left + right > 0`) so the outline stays one
+ * connected simple ring without self-touching pinches.
+ *
+ * `options` takes `{ cap = 'round', arcSteps = 16, creaseDepth = 0.7,
+ * creaseAngle = 0.2 }`. With `cap: 'round'` (the default), each segment uses
+ * the external bitangents of its end joint circles/half-disks (falling back to
+ * the enclosing disk whenever `|r1 - r0| >= segment length`, so foreshortened
+ * 3D section disks stay fully enclosed) with smooth round caps and outer joint
+ * arcs. With `cap: 'butt'`, segment edges run as perpendicular offsets from
+ * the centerline with flat perpendicular end cuts. `arcSteps` (integer in
+ * `2..64`) sets arc subdivisions per `PI` radians; `creaseDepth` (in
+ * `[0, 0.95]`, `0` disables creases) sets how far each inner crease reaches
+ * from its concave pinch toward the joint; `creaseAngle` (in `(0, PI)`) sets
+ * the minimum bend angle in radians that emits a crease.
+ *
+ * Returns `{ outline, creases, frames }`: `outline` is one non-self-crossing
+ * closed ring of `[x, y]` (first point not repeated, positive shoelace sum);
+ * `creases` is a list of open polylines `[[x0, y0], [x1, y1]]` starting at
+ * each exposed concave pinch on `outline` and staying inside it; `frames` holds
+ * one `{ point, tangent, normal, radius: [left, right], bend, u, length }` per
+ * joint.
+ */
+function chainOutline(chain, radiiSpec, options) {
+  const showVal = (v) => (typeof v === 'string' ? JSON.stringify(v) : shown(v));
+  const finite2 = (what, p) => {
+    if (!Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) {
+      throw new TypeError(`chainOutline: ${what} must be a finite [x, y], got ${showVal(p)}`);
+    }
+    return [p[0], p[1]];
+  };
+  const nonNeg = (what, v) => {
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) {
+      throw new RangeError(`chainOutline: ${what} must be a finite number not below 0, got ${showVal(v)}`);
+    }
+    return v;
+  };
+
+  let isProjected = false;
+  let projectedSegs = null;
+  let joints = null;
+  if (isRecord(chain)) {
+    if (!Array.isArray(chain.segments) || chain.segments.length === 0) {
+      throw new TypeError(`chainOutline: projected chain must have a non-empty segments array, got ${showVal(chain.segments)}`);
+    }
+    isProjected = true;
+    projectedSegs = chain.segments;
+  } else if (Array.isArray(chain) && chain.length > 0 && isRecord(chain[0])) {
+    isProjected = true;
+    projectedSegs = chain;
+  } else if (Array.isArray(chain)) {
+    if (chain.length < 2) {
+      throw new TypeError(`chainOutline: joints must be a list of at least 2 [x, y] points, got ${chain.length}`);
+    }
+    joints = chain.map((p, i) => finite2(`joint ${i}`, p));
+    for (let i = 0; i < joints.length - 1; i++) {
+      if (!(Math.hypot(joints[i + 1][0] - joints[i][0], joints[i + 1][1] - joints[i][1]) > 0)) {
+        throw new RangeError(`chainOutline: joints ${i} and ${i + 1} must not coincide, got ${showVal(joints[i])}`);
+      }
+    }
+  } else {
+    throw new TypeError(`chainOutline: chain must be a list of at least 2 [x, y] joints or the output of project(), got ${showVal(chain)}`);
+  }
+
+  let rawSegRadii = null;
+  if (isProjected) {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    const checked = projectedSegs.map((seg, i) => {
+      const at = `segment ${i}`;
+      if (!isRecord(seg)) throw new TypeError(`chainOutline: ${at} must be a projected segment { a, b, sections }, got ${showVal(seg)}`);
+      const a = finite2(`${at} a`, seg.a);
+      const b = finite2(`${at} b`, seg.b);
+      if (!Array.isArray(seg.sections) || seg.sections.length !== 2 || !seg.sections.every((s) => isRecord(s))) {
+        throw new TypeError(`chainOutline: ${at} sections must be two section objects with finite major radii, got ${showVal(seg.sections)}`);
+      }
+      const r0 = nonNeg(`${at} sections[0].major`, seg.sections[0].major);
+      const r1 = nonNeg(`${at} sections[1].major`, seg.sections[1].major);
+      for (const p of [a, b]) {
+        if (p[0] < minX) minX = p[0];
+        if (p[0] > maxX) maxX = p[0];
+        if (p[1] < minY) minY = p[1];
+        if (p[1] > maxY) maxY = p[1];
+      }
+      return { a, b, r0, r1 };
+    });
+    const span = Math.max(1, maxX - minX, maxY - minY);
+    for (let i = 1; i < checked.length; i++) {
+      const gap = Math.hypot(checked[i].a[0] - checked[i - 1].b[0], checked[i].a[1] - checked[i - 1].b[1]);
+      if (gap > 1e-6 * span) {
+        throw new RangeError(`chainOutline: projected segment ${i} start ${showVal(checked[i].a)} must meet segment ${i - 1} end ${showVal(checked[i - 1].b)}`);
+      }
+    }
+    joints = [checked[0].a.slice(), ...checked.map((s) => s.b.slice())];
+    rawSegRadii = checked.map((s) => ({ l0: s.r0, r0: s.r0, l1: s.r1, r1: s.r1 }));
+  }
+
+  const OPT_KEYS = new Set(['cap', 'arcSteps', 'creaseDepth', 'creaseAngle']);
+  let rSpec = radiiSpec;
+  let opt = options;
+  if (isProjected && opt === undefined && isRecord(rSpec) && !Object.hasOwn(rSpec, 'left') && !Object.hasOwn(rSpec, 'right')) {
+    opt = rSpec;
+    rSpec = undefined;
+  }
+  if (!isProjected && rSpec === undefined) {
+    throw new TypeError('chainOutline: radii must be given for 2D joints (number, array, function, or { left, right }), got undefined');
+  }
+  if (opt === undefined) opt = {};
+  if (!isRecord(opt)) throw new TypeError(`chainOutline: options must be an object, got ${showVal(opt)}`);
+  for (const key of Object.keys(opt)) {
+    if (!OPT_KEYS.has(key)) {
+      throw new RangeError(`chainOutline: unknown option ${showVal(key)}; it takes cap, arcSteps, creaseDepth, creaseAngle`);
+    }
+  }
+  const { cap = 'round', arcSteps = 16, creaseDepth = 0.7, creaseAngle = 0.2 } = opt;
+  if (cap !== 'round' && cap !== 'butt') {
+    throw new RangeError(`chainOutline: cap must be 'round' or 'butt', got ${showVal(cap)}`);
+  }
+  if (!Number.isInteger(arcSteps) || arcSteps < 2 || arcSteps > 64) {
+    throw new RangeError(`chainOutline: arcSteps must be a whole number from 2 to 64, got ${showVal(arcSteps)}`);
+  }
+  if (typeof creaseDepth !== 'number' || !Number.isFinite(creaseDepth) || creaseDepth < 0 || creaseDepth > 0.95) {
+    throw new RangeError(`chainOutline: creaseDepth must be a finite number in [0, 0.95], got ${showVal(creaseDepth)}`);
+  }
+  if (typeof creaseAngle !== 'number' || !Number.isFinite(creaseAngle) || creaseAngle <= 0 || creaseAngle >= Math.PI) {
+    throw new RangeError(`chainOutline: creaseAngle must be a finite angle in (0, PI), got ${showVal(creaseAngle)}`);
+  }
+
+  const n = joints.length;
+  const m = n - 1;
+  const run = [0];
+  for (let i = 0; i < m; i++) {
+    run.push(run[i] + Math.hypot(joints[i + 1][0] - joints[i][0], joints[i + 1][1] - joints[i][1]));
+  }
+  const totalLen = run[m];
+  const us = run.map((s, i) => (totalLen > 0 ? s / totalLen : (m > 0 ? i / m : 0)));
+
+  let segRadii = rawSegRadii;
+  let jointRadii;
+  if (rSpec !== undefined) {
+    const parsePair = (val, what) => {
+      if (typeof val === 'number') { const r = nonNeg(what, val); return [r, r]; }
+      if (Array.isArray(val) && val.length === 2) return [nonNeg(`${what}[0]`, val[0]), nonNeg(`${what}[1]`, val[1])];
+      throw new RangeError(`chainOutline: ${what} must be a non-negative number or [left, right], got ${showVal(val)}`);
+    };
+    const parseSide = (val, sideName) => {
+      if (typeof val === 'number') { const r = nonNeg(`radii.${sideName}`, val); return Array(n).fill(r); }
+      if (Array.isArray(val)) {
+        if (val.length !== n) throw new RangeError(`chainOutline: radii.${sideName} must have ${n} entries (one per joint), got ${val.length}`);
+        return val.map((v, i) => nonNeg(`radii.${sideName}[${i}]`, v));
+      }
+      if (typeof val === 'function') return us.map((u, i) => nonNeg(`radii.${sideName}(${u}, ${i})`, val(u, i)));
+      throw new TypeError(`chainOutline: radii.${sideName} must be a number, an array of length ${n}, or a function, got ${showVal(val)}`);
+    };
+    if (typeof rSpec === 'number') {
+      const r = nonNeg('radii', rSpec);
+      jointRadii = Array.from({ length: n }, () => [r, r]);
+    } else if (Array.isArray(rSpec)) {
+      if (rSpec.length !== n) throw new RangeError(`chainOutline: radii must have ${n} entries (one per joint), got ${rSpec.length}`);
+      jointRadii = rSpec.map((v, i) => parsePair(v, `radii[${i}]`));
+    } else if (typeof rSpec === 'function') {
+      jointRadii = us.map((u, i) => parsePair(rSpec(u, i), `radii(${u}, ${i})`));
+    } else if (isRecord(rSpec)) {
+      for (const key of Object.keys(rSpec)) {
+        if (key !== 'left' && key !== 'right') {
+          const hint = isProjected && options === undefined && OPT_KEYS.has(key)
+            ? '; pass radii { left, right } as the second argument and options as the third'
+            : '; it takes left, right';
+          throw new RangeError(`chainOutline: unknown radii key ${showVal(key)}${hint}`);
+        }
+      }
+      if (rSpec.left === undefined || rSpec.right === undefined) {
+        throw new TypeError(`chainOutline: radii object must define both left and right, got keys [${Object.keys(rSpec).join(', ')}]`);
+      }
+      const ls = parseSide(rSpec.left, 'left');
+      const rs = parseSide(rSpec.right, 'right');
+      jointRadii = ls.map((l, i) => [l, rs[i]]);
+    } else {
+      throw new TypeError(`chainOutline: radii must be a number, array, function, or { left, right }, got ${showVal(rSpec)}`);
+    }
+    segRadii = Array.from({ length: m }, (_, i) => ({
+      l0: jointRadii[i][0], r0: jointRadii[i][1],
+      l1: jointRadii[i + 1][0], r1: jointRadii[i + 1][1],
+    }));
+  } else {
+    jointRadii = Array.from({ length: n }, (_, i) => {
+      if (i === 0) return [segRadii[0].l0, segRadii[0].r0];
+      if (i === m) return [segRadii[m - 1].l1, segRadii[m - 1].r1];
+      return [Math.max(segRadii[i - 1].l1, segRadii[i].l0), Math.max(segRadii[i - 1].r1, segRadii[i].r0)];
+    });
+  }
+
+  let maxR = 0;
+  for (const s of segRadii) maxR = Math.max(maxR, s.l0, s.r0, s.l1, s.r1);
+  if (!(maxR > 0)) throw new RangeError('chainOutline: at least one joint must have a radius above 0, got all 0');
+  // Every interior joint must have positive total width so the outline stays one connected simple ring.
+  for (let i = 1; i < n - 1; i++) {
+    if (!(jointRadii[i][0] + jointRadii[i][1] > 0)) {
+      throw new RangeError(`chainOutline: interior joint ${i} must have positive width (left + right > 0) so the outline stays one connected simple ring, got [0, 0]`);
+    }
+  }
+  for (let i = 0; i < m; i++) {
+    const sr = segRadii[i];
+    if (!(sr.l0 + sr.r0 + sr.l1 + sr.r1 > 0)) {
+      throw new RangeError(`chainOutline: segment ${i} must have positive width so the outline stays connected, got all 0`);
+    }
+  }
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const p of joints) {
+    if (p[0] < minX) minX = p[0];
+    if (p[0] > maxX) maxX = p[0];
+    if (p[1] < minY) minY = p[1];
+    if (p[1] > maxY) maxY = p[1];
+  }
+  const extent = Math.max(1, maxX - minX, maxY - minY, maxR * 2);
+  const segTol = EPS * extent;
+
+  const circleLoop = (c, r) => {
+    const steps = 2 * arcSteps;
+    const pts = [];
+    for (let k = 0; k < steps; k++) {
+      const a = (k * 2 * Math.PI) / steps;
+      pts.push([c[0] + Math.cos(a) * r, c[1] + Math.sin(a) * r]);
+    }
+    return pts;
+  };
+  const polarDisk = (c, t, nrm, rL, rR) => {
+    if (Math.abs(rL - rR) <= 1e-12 * Math.max(1, rL, rR)) return circleLoop(c, rL);
+    const steps = 2 * arcSteps;
+    const pts = [];
+    for (let k = 0; k < steps; k++) {
+      const phi = (k * 2 * Math.PI) / steps;
+      const rad = 0.5 * (rL + rR) + 0.5 * (rL - rR) * Math.sin(phi);
+      const cp = Math.cos(phi), sp = Math.sin(phi);
+      pts.push([c[0] + rad * (cp * t[0] + sp * nrm[0]), c[1] + rad * (cp * t[1] + sp * nrm[1])]);
+    }
+    return pts;
+  };
+
+  // Build active non-zero segments (bitangent hulls for 'round', perpendicular offsets for 'butt')
+  // and record any collapsed end-on 3D disks.
+  const active = [];
+  const disks = [];
+  const segToActive = new Array(m).fill(-1);
+  for (let i = 0; i < m; i++) {
+    const a = joints[i], b = joints[i + 1];
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    const sr = segRadii[i];
+    if (len <= segTol) {
+      const rDisk = Math.max(sr.l0, sr.r0, sr.l1, sr.r1);
+      if (rDisk > 0) disks.push({ c: a.slice(), r: rDisk });
+      continue;
+    }
+    const tx = dx / len, ty = dy / len;
+    const nx = -ty, ny = tx;
+    let alphaL = 0, alphaR = 0;
+    let uL = [nx, ny], uR = [-nx, -ny];
+    let leftSwallow = 0, rightSwallow = 0;
+    if (cap === 'round') {
+      const dL = sr.l0 - sr.l1;
+      if (len > Math.abs(dL) + 1e-12 * len) {
+        const sinL = dL / len;
+        const cosL = Math.sqrt(Math.max(0, 1 - sinL * sinL));
+        alphaL = Math.asin(Math.max(-1, Math.min(1, sinL)));
+        uL = [sinL * tx + cosL * nx, sinL * ty + cosL * ny];
+      } else {
+        leftSwallow = sr.l0 >= sr.l1 ? 1 : 2;
+        alphaL = leftSwallow === 1 ? Math.PI / 2 : -Math.PI / 2;
+        uL = leftSwallow === 1 ? [tx, ty] : [-tx, -ty];
+      }
+      const dR = sr.r0 - sr.r1;
+      if (len > Math.abs(dR) + 1e-12 * len) {
+        const sinR = dR / len;
+        const cosR = Math.sqrt(Math.max(0, 1 - sinR * sinR));
+        alphaR = Math.asin(Math.max(-1, Math.min(1, sinR)));
+        uR = [sinR * tx - cosR * nx, sinR * ty - cosR * ny];
+      } else {
+        rightSwallow = sr.r0 >= sr.r1 ? 1 : 2;
+        alphaR = rightSwallow === 1 ? Math.PI / 2 : -Math.PI / 2;
+        uR = rightSwallow === 1 ? [tx, ty] : [-tx, -ty];
+      }
+    }
+    segToActive[i] = active.length;
+    active.push({
+      segIdx: i,
+      a: a.slice(), b: b.slice(), len,
+      t: [tx, ty], n: [nx, ny],
+      l0: sr.l0, r0: sr.r0, l1: sr.l1, r1: sr.r1,
+      alphaL, alphaR, uL, uR, leftSwallow, rightSwallow,
+      L0: [a[0] + sr.l0 * uL[0], a[1] + sr.l0 * uL[1]],
+      L1: [b[0] + sr.l1 * uL[0], b[1] + sr.l1 * uL[1]],
+      R0: [a[0] + sr.r0 * uR[0], a[1] + sr.r0 * uR[1]],
+      R1: [b[0] + sr.r1 * uR[0], b[1] + sr.r1 * uR[1]],
+    });
+  }
+
+  // All segments collapsed end-on (e.g. a 3D chain pointing directly at the camera).
+  if (active.length === 0) {
+    const c = joints[0];
+    const frames = joints.map((p, i) => ({
+      point: p.slice(),
+      tangent: [1, 0],
+      normal: [0, 1],
+      radius: jointRadii[i].slice(),
+      bend: 0,
+      u: us[i],
+      length: run[i],
+    }));
+    return { outline: circleLoop(c, maxR), creases: [], frames };
+  }
+
+  // Per-joint frames (always one per input joint, matching pathFrames naming).
+  const segTangent = (i) => {
+    if (segToActive[i] >= 0) return active[segToActive[i]].t;
+    for (let d = 1; d < m; d++) {
+      if (i - d >= 0 && segToActive[i - d] >= 0) return active[segToActive[i - d]].t;
+      if (i + d < m && segToActive[i + d] >= 0) return active[segToActive[i + d]].t;
+    }
+    return [1, 0];
+  };
+  const frames = joints.map((p, i) => {
+    let t, bend = 0;
+    if (i === 0) {
+      t = segTangent(0).slice();
+    } else if (i === m) {
+      t = segTangent(m - 1).slice();
+    } else {
+      const tp = segTangent(i - 1), tn = segTangent(i);
+      const cr = tp[0] * tn[1] - tp[1] * tn[0];
+      const dt = tp[0] * tn[0] + tp[1] * tn[1];
+      bend = Math.atan2(cr, dt);
+      const sx = tp[0] + tn[0], sy = tp[1] + tn[1], sl = Math.hypot(sx, sy);
+      t = sl > 1e-12 ? [sx / sl, sy / sl] : [-tp[1], tp[0]];
+    }
+    return {
+      point: p.slice(),
+      tangent: t,
+      normal: [-t[1], t[0]],
+      radius: jointRadii[i].slice(),
+      bend,
+      u: us[i],
+      length: run[i],
+    };
+  });
+
+  // Interior joins between consecutive active segments.
+  const K = active.length;
+  const joins = new Array(K + 1).fill(null);
+  const loops = [];
+  for (const d of disks) loops.push(circleLoop(d.c, d.r));
+
+  const pushArcFan = (J, p0, p1, u0, r0, r1, sweep) => {
+    if (!(Math.max(r0, r1) > 0) || Math.abs(sweep) <= 1e-9) return;
+    const a0 = Math.atan2(u0[1], u0[0]);
+    const steps = Math.max(2, Math.round((arcSteps * Math.abs(sweep)) / Math.PI));
+    const fan = [J.slice(), p0.slice()];
+    for (let s = 1; s < steps; s++) {
+      const f = s / steps;
+      const ang = a0 + f * sweep;
+      const rad = r0 + (r1 - r0) * f;
+      fan.push([J[0] + Math.cos(ang) * rad, J[1] + Math.sin(ang) * rad]);
+    }
+    fan.push(p1.slice());
+    loops.push(fan);
+  };
+
+  const intersectInner = (a0, a1, b0, b1) => {
+    const rx = a1[0] - a0[0], ry = a1[1] - a0[1];
+    const sx = b1[0] - b0[0], sy = b1[1] - b0[1];
+    const den = rx * sy - ry * sx;
+    if (Math.abs(den) <= EPS * Math.hypot(rx, ry) * Math.hypot(sx, sy)) return null;
+    const tPrev = ((b0[0] - a0[0]) * sy - (b0[1] - a0[1]) * sx) / den;
+    const uNext = ((b0[0] - a0[0]) * ry - (b0[1] - a0[1]) * rx) / den;
+    if (tPrev >= -1e-9 && tPrev <= 1 + 1e-9 && uNext >= -1e-9 && uNext <= 1 + 1e-9) {
+      const tc = Math.max(0, Math.min(1, tPrev));
+      const uc = Math.max(0, Math.min(1, uNext));
+      return { point: [a0[0] + tc * rx, a0[1] + tc * ry], tPrev: tc, uNext: uc };
+    }
+    return null;
+  };
+
+  // Cap an untrimmed inner endpoint flush with the neighbouring segment's outer boundary on acute asymmetric bends.
+  const capOverhang = (J, pt, rIn, uIn, rOutNbr, uOutNbr) => {
+    if (!(rIn > 0)) return null;
+    const proj = (pt[0] - J[0]) * uOutNbr[0] + (pt[1] - J[1]) * uOutNbr[1];
+    if (proj <= rOutNbr + 1e-9 * extent) return null;
+    const scale = rOutNbr / proj;
+    return [J[0] + scale * rIn * uIn[0], J[1] + scale * rIn * uIn[1]];
+  };
+
+  for (let k = 1; k < K; k++) {
+    const prev = active[k - 1], next = active[k];
+    const J = next.a;
+    const cr = prev.t[0] * next.t[1] - prev.t[1] * next.t[0];
+    const dt = prev.t[0] * next.t[0] + prev.t[1] * next.t[1];
+    let theta = Math.atan2(cr, dt);
+    if (Math.abs(cr) <= 1e-12 && dt < 0) theta = Math.PI;
+
+    const anySwallow = prev.leftSwallow || prev.rightSwallow || next.leftSwallow || next.rightSwallow;
+    if (anySwallow && cap === 'round') {
+      const rLJ = Math.max(prev.l1, next.l0);
+      const rRJ = Math.max(prev.r1, next.r0);
+      const avgX = prev.t[0] + next.t[0], avgY = prev.t[1] + next.t[1], al = Math.hypot(avgX, avgY);
+      const avgT = al > 1e-12 ? [avgX / al, avgY / al] : prev.t;
+      const avgN = [-avgT[1], avgT[0]];
+      if (rLJ + rRJ > 0) loops.push(polarDisk(J, avgT, avgN, rLJ, rRJ));
+      joins[k] = { theta, joint: J, cutL: null, cutR: null, capPrevL: null, capNextL: null, capPrevR: null, capNextR: null };
+      continue;
+    }
+
+    // Side-by-side convex arc vs concave cut:
+    // Left (+1) turns convexly when sweepL < 0, concavely when sweepL > 0.
+    // Right (-1) turns convexly when sweepR > 0, concavely when sweepR < 0.
+    const sweepL = theta - (next.alphaL - prev.alphaL);
+    const sweepR = theta + (next.alphaR - prev.alphaR);
+    let cutL = null, cutR = null;
+    let capPrevL = null, capNextL = null, capPrevR = null, capNextR = null;
+
+    if (sweepL < -1e-9) {
+      pushArcFan(J, prev.L1, next.L0, prev.uL, prev.l1, next.l0, sweepL);
+    } else if (sweepL > 1e-9) {
+      cutL = intersectInner(prev.L0, prev.L1, next.L0, next.L1);
+      if (!cutL && dt < 0) {
+        capPrevL = capOverhang(J, prev.L1, prev.l1, prev.uL, next.r0, next.uR);
+        capNextL = capOverhang(J, next.L0, next.l0, next.uL, prev.r1, prev.uR);
+      }
+    }
+
+    if (sweepR > 1e-9) {
+      pushArcFan(J, prev.R1, next.R0, prev.uR, prev.r1, next.r0, sweepR);
+    } else if (sweepR < -1e-9) {
+      cutR = intersectInner(prev.R0, prev.R1, next.R0, next.R1);
+      if (!cutR && dt < 0) {
+        capPrevR = capOverhang(J, prev.R1, prev.r1, prev.uR, next.l0, next.uL);
+        capNextR = capOverhang(J, next.R0, next.r0, next.uR, prev.l1, prev.uL);
+      }
+    }
+
+    joins[k] = { theta, joint: J, cutL, cutR, capPrevL, capNextL, capPrevR, capNextR };
+  }
+
+  // Build segment hulls (or full enclosing disks when |r1 - r0| >= segment length under 'round').
+  for (let k = 0; k < K; k++) {
+    const seg = active[k];
+    if (cap === 'round' && (seg.leftSwallow || seg.rightSwallow)) {
+      if (seg.leftSwallow === 1 || seg.rightSwallow === 1) {
+        if (seg.l0 + seg.r0 > 0) loops.push(polarDisk(seg.a, seg.t, seg.n, seg.l0, seg.r0));
+      }
+      if (seg.leftSwallow === 2 || seg.rightSwallow === 2) {
+        if (seg.l1 + seg.r1 > 0) loops.push(polarDisk(seg.b, seg.t, seg.n, seg.l1, seg.r1));
+      }
+      // If only one side was swallowed (or ends are asymmetric), keep both end disks and the bridging hull.
+      if (!seg.leftSwallow || !seg.rightSwallow || seg.l0 !== seg.r0 || seg.l1 !== seg.r1) {
+        if (!(seg.leftSwallow === 1 || seg.rightSwallow === 1) && seg.l0 + seg.r0 > 0) {
+          loops.push(polarDisk(seg.a, seg.t, seg.n, seg.l0, seg.r0));
+        }
+        if (!(seg.leftSwallow === 2 || seg.rightSwallow === 2) && seg.l1 + seg.r1 > 0) {
+          loops.push(polarDisk(seg.b, seg.t, seg.n, seg.l1, seg.r1));
+        }
+        const pL0 = seg.leftSwallow ? [seg.a[0] + seg.l0 * seg.n[0], seg.a[1] + seg.l0 * seg.n[1]] : seg.L0;
+        const pL1 = seg.leftSwallow ? [seg.b[0] + seg.l1 * seg.n[0], seg.b[1] + seg.l1 * seg.n[1]] : seg.L1;
+        const pR0 = seg.rightSwallow ? [seg.a[0] - seg.r0 * seg.n[0], seg.a[1] - seg.r0 * seg.n[1]] : seg.R0;
+        const pR1 = seg.rightSwallow ? [seg.b[0] - seg.r1 * seg.n[0], seg.b[1] - seg.r1 * seg.n[1]] : seg.R1;
+        loops.push([pL0.slice(), pL1.slice(), pR1.slice(), pR0.slice()]);
+      }
+      continue;
+    }
+
+    const jStart = joins[k], jEnd = joins[k + 1];
+    let l0 = seg.L0, l1 = seg.L1, r0 = seg.R0, r1 = seg.R1;
+    let lStartTrim = false, lEndTrim = false, rStartTrim = false, rEndTrim = false;
+
+    const lStartCut = jStart && jStart.cutL;
+    const lEndCut = jEnd && jEnd.cutL;
+    if (lStartCut && lEndCut && lStartCut.uNext > lEndCut.tPrev + 1e-9) {
+      l0 = seg.a; l1 = seg.b;
+    } else {
+      if (lStartCut) { l0 = lStartCut.point; lStartTrim = true; }
+      else if (jStart && jStart.capNextL) { l0 = jStart.capNextL; }
+      if (lEndCut) { l1 = lEndCut.point; lEndTrim = true; }
+      else if (jEnd && jEnd.capPrevL) { l1 = jEnd.capPrevL; }
+    }
+
+    const rStartCut = jStart && jStart.cutR;
+    const rEndCut = jEnd && jEnd.cutR;
+    if (rStartCut && rEndCut && rStartCut.uNext > rEndCut.tPrev + 1e-9) {
+      r0 = seg.a; r1 = seg.b;
+    } else {
+      if (rStartCut) { r0 = rStartCut.point; rStartTrim = true; }
+      else if (jStart && jStart.capNextR) { r0 = jStart.capNextR; }
+      if (rEndCut) { r1 = rEndCut.point; rEndTrim = true; }
+      else if (jEnd && jEnd.capPrevR) { r1 = jEnd.capPrevR; }
+    }
+
+    const poly = [];
+    if (lStartTrim || (cap === 'round' && (seg.alphaL !== 0 || seg.alphaR !== 0))) poly.push(seg.a.slice());
+    poly.push(l0.slice(), l1.slice());
+    if (lEndTrim || rEndTrim || (cap === 'round' && (seg.alphaL !== 0 || seg.alphaR !== 0))) poly.push(seg.b.slice());
+    poly.push(r1.slice(), r0.slice());
+    if (rStartTrim && !lStartTrim && !(cap === 'round' && (seg.alphaL !== 0 || seg.alphaR !== 0))) poly.push(seg.a.slice());
+    loops.push(poly);
+  }
+
+  // Round end caps: tangent circular arcs (smooth polar ease when left != right) enclosing the end disks.
+  if (cap === 'round') {
+    const first = active[0];
+    if (first.l0 + first.r0 > 0 && !(first.leftSwallow === 1 && first.rightSwallow === 1)) {
+      if (first.leftSwallow === 1 || first.rightSwallow === 1) {
+        loops.push(polarDisk(first.a, first.t, first.n, first.l0, first.r0));
+      } else {
+        const phiL = Math.PI / 2 - first.alphaL;
+        const phiR = 1.5 * Math.PI + first.alphaR;
+        const spanPhi = phiR - phiL;
+        const steps = Math.max(2, Math.round((arcSteps * spanPhi) / Math.PI));
+        const capLoop = [first.a.slice(), first.L0.slice()];
+        for (let s = 1; s < steps; s++) {
+          const f = s / steps;
+          const phi = phiL + f * spanPhi;
+          const rad = first.l0 === first.r0 ? first.l0 : first.l0 + (first.r0 - first.l0) * 0.5 * (1 - Math.cos(Math.PI * f));
+          const cp = Math.cos(phi), sp = Math.sin(phi);
+          capLoop.push([
+            first.a[0] + rad * (cp * first.t[0] + sp * first.n[0]),
+            first.a[1] + rad * (cp * first.t[1] + sp * first.n[1]),
+          ]);
+        }
+        capLoop.push(first.R0.slice());
+        loops.push(capLoop);
+      }
+    }
+    const last = active[K - 1];
+    if (last.l1 + last.r1 > 0 && !(last.leftSwallow === 2 && last.rightSwallow === 2)) {
+      if (last.leftSwallow === 2 || last.rightSwallow === 2) {
+        loops.push(polarDisk(last.b, last.t, last.n, last.l1, last.r1));
+      } else {
+        const phiL = Math.PI / 2 - last.alphaL;
+        const phiR = -Math.PI / 2 + last.alphaR;
+        const spanPhi = phiL - phiR;
+        const steps = Math.max(2, Math.round((arcSteps * spanPhi) / Math.PI));
+        const capLoop = [last.b.slice(), last.L1.slice()];
+        for (let s = 1; s < steps; s++) {
+          const f = s / steps;
+          const phi = phiL - f * spanPhi;
+          const rad = last.l1 === last.r1 ? last.l1 : last.l1 + (last.r1 - last.l1) * 0.5 * (1 - Math.cos(Math.PI * f));
+          const cp = Math.cos(phi), sp = Math.sin(phi);
+          capLoop.push([
+            last.b[0] + rad * (cp * last.t[0] + sp * last.n[0]),
+            last.b[1] + rad * (cp * last.t[1] + sp * last.n[1]),
+          ]);
+        }
+        capLoop.push(last.R1.slice());
+        loops.push(capLoop);
+      }
+    }
+  }
+
+  const outline = chainOuterBoundary(loops, extent);
+
+  // Extract inner bend creases starting at each exposed concave pinch on `outline`.
+  const creases = [];
+  if (creaseDepth > 0 && outline.length >= 3) {
+    const matchTol = 1e-4 * extent;
+    for (let k = 1; k < K; k++) {
+      const j = joins[k];
+      if (!j || Math.abs(j.theta) < creaseAngle) continue;
+      const bendCut = j.theta > 0 ? j.cutL : j.cutR;
+      let pinch = null;
+      if (bendCut) {
+        // Snap pinch to the exact boundary of `outline` if it was not swallowed.
+        let bestD = Infinity, bestP = null;
+        for (let i = 0; i < outline.length; i++) {
+          const hit = pointOnSegDist(bendCut.point, outline[i], outline[(i + 1) % outline.length]);
+          if (hit.dist < bestD) { bestD = hit.dist; bestP = hit.point; }
+        }
+        if (bestD <= matchTol) pinch = bestP;
+      } else {
+        // Short-segment acute bend fallback: locate the concave pinch vertex on `outline` nearest the joint.
+        const prev = active[k - 1], next = active[k];
+        const maxReach = Math.max(prev.len, next.len) + maxR * 2;
+        const bx = next.t[0] - prev.t[0], by = next.t[1] - prev.t[1];
+        let bestD = Infinity;
+        for (let i = 0; i < outline.length; i++) {
+          const p0 = outline[(i + outline.length - 1) % outline.length];
+          const p1 = outline[i];
+          const p2 = outline[(i + 1) % outline.length];
+          const e1x = p1[0] - p0[0], e1y = p1[1] - p0[1];
+          const e2x = p2[0] - p1[0], e2y = p2[1] - p1[1];
+          // Positive-area outline: negative cross product marks a concave (reflex) vertex.
+          if (e1x * e2y - e1y * e2x >= -1e-7 * Math.hypot(e1x, e1y) * Math.hypot(e2x, e2y)) continue;
+          const dx = p1[0] - j.joint[0], dy = p1[1] - j.joint[1];
+          if (dx * bx + dy * by <= 0) continue;
+          const d = Math.hypot(dx, dy);
+          if (d < bestD && d <= maxReach) { bestD = d; pinch = p1.slice(); }
+        }
+      }
+      if (!pinch) continue;
+      const dx = j.joint[0] - pinch[0], dy = j.joint[1] - pinch[1];
+      const distToJ = Math.hypot(dx, dy);
+      if (!(distToJ > 1e-6 * extent)) continue;
+      const frac = creaseDepth * Math.sin(Math.abs(j.theta) / 2);
+      let maxS = frac;
+      // Clip the crease ray against every non-incident edge of `outline`.
+      for (let i = 0; i < outline.length; i++) {
+        const a = outline[i], b = outline[(i + 1) % outline.length];
+        if (Math.hypot(a[0] - pinch[0], a[1] - pinch[1]) <= matchTol
+          || Math.hypot(b[0] - pinch[0], b[1] - pinch[1]) <= matchTol) continue;
+        const ex = b[0] - a[0], ey = b[1] - a[1];
+        const den = dx * ey - dy * ex;
+        if (Math.abs(den) <= EPS * distToJ * Math.hypot(ex, ey)) continue;
+        const s = ((a[0] - pinch[0]) * ey - (a[1] - pinch[1]) * ex) / den;
+        const u = ((a[0] - pinch[0]) * dy - (a[1] - pinch[1]) * dx) / den;
+        if (s > 1e-9 && s <= maxS && u >= -1e-9 && u <= 1 + 1e-9) {
+          maxS = Math.min(maxS, s * 0.9);
+        }
+      }
+      const end = [pinch[0] + dx * maxS, pinch[1] + dy * maxS];
+      const mid = [pinch[0] + dx * maxS * 0.5, pinch[1] + dy * maxS * 0.5];
+      if (Math.hypot(end[0] - pinch[0], end[1] - pinch[1]) > 1e-6 * extent
+        && pointInRing(mid, outline) && pointInRing(end, outline)) {
+        creases.push([pinch, end]);
+      }
+    }
+  }
+
+  return { outline, creases, frames };
+}
+
+module.exports = { pose, reach, project, fabrik, stance, volumeOutline, trace, recess, chainOutline };

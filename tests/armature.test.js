@@ -9,7 +9,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { pose, reach, project, fabrik, stance, volumeOutline, trace, recess } = require('../core/armature.js');
+const { pose, reach, project, fabrik, stance, volumeOutline, trace, recess, chainOutline } = require('../core/armature.js');
 const { gait, gaitAt } = require('../core/time.js');
 
 const near = (a, b, eps = 1e-9) => Math.abs(a - b) < eps;
@@ -1775,4 +1775,359 @@ test('volume functions leave inputs alone and share no arrays with their results
     structuredClone(a);
   }
   assert.strictEqual(JSON.stringify(given), before);
+});
+
+// ---------------------------------------------------------------------------
+// Articulated chain outline: continuous closed contour, inner creases & frames
+// ---------------------------------------------------------------------------
+
+function chainSignedArea(ring) {
+  let a = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i], q = ring[(i + 1) % ring.length];
+    a += p[0] * q[1] - q[0] * p[1];
+  }
+  return a / 2;
+}
+
+function chainPointInRing(pt, ring) {
+  let inside = false;
+  const x = pt[0], y = pt[1];
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0], yi = ring[i][1];
+    const xj = ring[j][0], yj = ring[j][1];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function chainSegCross(a, b, c, d) {
+  const rx = b[0] - a[0], ry = b[1] - a[1];
+  const sx = d[0] - c[0], sy = d[1] - c[1];
+  const den = rx * sy - ry * sx;
+  const lr = Math.hypot(rx, ry), ls = Math.hypot(sx, sy);
+  if (Math.abs(den) <= 1e-12 * lr * ls) return false;
+  const t = ((c[0] - a[0]) * sy - (c[1] - a[1]) * sx) / den;
+  const u = ((c[0] - a[0]) * ry - (c[1] - a[1]) * rx) / den;
+  return t > 1e-7 && t < 1 - 1e-7 && u > 1e-7 && u < 1 - 1e-7;
+}
+
+function chainCrossings(ring) {
+  let hits = 0;
+  const n = ring.length;
+  for (let i = 0; i < n; i++) {
+    const a = ring[i], b = ring[(i + 1) % n];
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      if (chainSegCross(a, b, ring[j], ring[(j + 1) % n])) hits++;
+    }
+  }
+  return hits;
+}
+
+function chainDistToRing(pt, ring) {
+  let best = Infinity;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], b = ring[(i + 1) % ring.length];
+    const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+    const t = l2 > 0 ? Math.max(0, Math.min(1, ((pt[0] - a[0]) * dx + (pt[1] - a[1]) * dy) / l2)) : 0;
+    const d = Math.hypot(pt[0] - (a[0] + t * dx), pt[1] - (a[1] + t * dy));
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+function assertCleanChain(res, label, { minCreases = 0, maxCreases = Infinity } = {}) {
+  const { outline, creases, frames } = res;
+  assert.ok(Array.isArray(outline) && outline.length >= 3, `${label}: outline needs >= 3 points, got ${outline.length}`);
+  assert.ok(outline.every((p) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1])), `${label}: non-finite outline coordinate`);
+  const area = chainSignedArea(outline);
+  assert.ok(area > 0, `${label}: signed area must be positive, got ${area}`);
+  assert.strictEqual(chainCrossings(outline), 0, `${label}: outline has non-adjacent self-intersections`);
+  // Ensure the closed outline has no duplicate / self-touching vertices.
+  for (let i = 0; i < outline.length; i++) {
+    for (let j = i + 1; j < outline.length; j++) {
+      assert.ok(Math.hypot(outline[i][0] - outline[j][0], outline[i][1] - outline[j][1]) > 1e-6, `${label}: duplicate/self-touching vertex at ${i} and ${j}`);
+    }
+  }
+  assert.ok(creases.length >= minCreases && creases.length <= maxCreases, `${label}: creases count ${creases.length} outside [${minCreases}, ${maxCreases}]`);
+  for (let ci = 0; ci < creases.length; ci++) {
+    const c = creases[ci];
+    assert.ok(c.length >= 2, `${label}: crease ${ci} needs >= 2 points`);
+    assert.ok(chainDistToRing(c[0], outline) < 1e-2, `${label}: crease ${ci} start does not lie on outline`);
+    for (let s = 1; s <= 8; s++) {
+      const f = s / 8;
+      const p = [c[0][0] + (c[1][0] - c[0][0]) * f, c[0][1] + (c[1][1] - c[0][1]) * f];
+      assert.ok(chainPointInRing(p, outline), `${label}: crease ${ci} sample at ${f} escaped outline`);
+    }
+    for (let ei = 0; ei < outline.length; ei++) {
+      assert.ok(!chainSegCross(c[0], c[1], outline[ei], outline[(ei + 1) % outline.length]), `${label}: crease ${ci} crosses outline edge ${ei}`);
+    }
+  }
+  for (let fi = 0; fi < frames.length; fi++) {
+    const f = frames[fi];
+    assert.ok(near(Math.hypot(f.tangent[0], f.tangent[1]), 1, 1e-9), `${label}: frame ${fi} tangent not unit`);
+    assert.ok(near(Math.hypot(f.normal[0], f.normal[1]), 1, 1e-9), `${label}: frame ${fi} normal not unit`);
+    assert.ok(near(f.normal[0], -f.tangent[1], 1e-9) && near(f.normal[1], f.tangent[0], 1e-9), `${label}: frame ${fi} normal mismatch`);
+  }
+}
+
+test('chainOutline wraps straight chains with exact butt and round caps, asymmetric radii and joint frames', () => {
+  const straight = [[0, 0], [50, 0], [100, 0]];
+  const butt = chainOutline(straight, [16, 12, 8], { cap: 'butt' });
+  assertCleanChain(butt, 'straight butt', { minCreases: 0, maxCreases: 0 });
+  // Exact trapezoid area: 50 * (16 + 12) + 50 * (12 + 8) = 2400.
+  assert.ok(near(chainSignedArea(butt.outline), 2400, 1e-6), `straight butt area ${chainSignedArea(butt.outline)}`);
+  assert.strictEqual(butt.frames.length, 3);
+  assert.ok(near(butt.frames[0].u, 0) && near(butt.frames[1].u, 0.5) && near(butt.frames[2].u, 1));
+  assert.ok(near(butt.frames[1].length, 50) && near(butt.frames[1].bend, 0));
+  assert.ok(near(butt.frames[0].normal[0], 0) && near(butt.frames[0].normal[1], 1));
+
+  const round = chainOutline([[0, 0], [80, 0]], [14, 6], { cap: 'round', arcSteps: 32 });
+  assertCleanChain(round, 'straight round', { minCreases: 0, maxCreases: 0 });
+  const alpha = Math.asin((14 - 6) / 80);
+  const wantRound = 80 * Math.cos(alpha) * (14 + 6) + (Math.PI / 2 + alpha) * 14 * 14 + (Math.PI / 2 - alpha) * 6 * 6;
+  assert.ok(Math.abs(chainSignedArea(round.outline) - wantRound) < 2, `round area ${chainSignedArea(round.outline)}, want ~${wantRound}`);
+
+  // When |r1 - r0| >= segment length under cap: 'round', the larger end disk stays fully enclosed,
+  // and asymmetric single-side swallows still enclose the non-swallowing end joint and its section.
+  const swallowed2d = chainOutline([[0, 0], [5, 0]], [10, 0], { cap: 'round', arcSteps: 32 });
+  assertCleanChain(swallowed2d, 'swallowed 2D disk', { minCreases: 0, maxCreases: 0 });
+  assert.ok(chainPointInRing([8.5, 0], swallowed2d.outline), 'swallowed 2D disk must contain [8.5, 0]');
+  assert.ok(Math.abs(chainSignedArea(swallowed2d.outline) - Math.PI * 100) < 3, `swallowed disk area ${chainSignedArea(swallowed2d.outline)}`);
+
+  const asymSwallow = chainOutline([[0, 0], [19.5, 0]], [[4.57, 21.7], [5.2, 1.18]], { cap: 'round' });
+  assertCleanChain(asymSwallow, 'asymmetric single-side swallow', { minCreases: 0, maxCreases: 0 });
+  assert.ok(chainPointInRing([19.5, 0], asymSwallow.outline), 'far joint must lie inside outline');
+  assert.ok(chainPointInRing([19.5, -1.06], asymSwallow.outline), 'far joint swallowed-side section must lie inside outline');
+  const asymSwallowRot = chainOutline([[0, 0], [-3.95, 19.1]], [[4.568, 21.735], [5.197, 1.177]], { cap: 'round' });
+  assertCleanChain(asymSwallowRot, 'asymmetric single-side swallow rotated', { minCreases: 0, maxCreases: 0 });
+  assert.ok(chainPointInRing([-3.95, 19.1], asymSwallowRot.outline), 'rotated far joint must lie inside outline');
+
+  // Straight bulging and pinching chains under bitangent round caps.
+  const bulge = chainOutline([[0, 0], [50, 0], [100, 0]], [6, 16, 6], { cap: 'round' });
+  assertCleanChain(bulge, 'straight bulge', { minCreases: 0, maxCreases: 0 });
+  assert.ok(chainPointInRing([50, 15.5], bulge.outline) && chainPointInRing([50, -15.5], bulge.outline));
+  const waist = chainOutline([[0, 0], [50, 0], [100, 0]], [16, 6, 16], { cap: 'round' });
+  assertCleanChain(waist, 'straight waist', { minCreases: 0, maxCreases: 0 });
+
+  const asym = chainOutline(straight, { left: [20, 16, 12], right: [6, 4, 2] }, { cap: 'butt' });
+  assertCleanChain(asym, 'straight asym', { minCreases: 0, maxCreases: 0 });
+  const ys = asym.outline.map((p) => p[1]);
+  assert.ok(near(Math.max(...ys), 20, 1e-6) && near(Math.min(...ys), -6, 1e-6), `asym extents [${Math.min(...ys)}, ${Math.max(...ys)}]`);
+
+  const byFn = chainOutline(straight, (u) => [16 - 8 * u, 8 - 4 * u], { cap: 'butt' });
+  assertCleanChain(byFn, 'straight fn', { minCreases: 0, maxCreases: 0 });
+  assert.ok(near(byFn.frames[1].radius[0], 12) && near(byFn.frames[1].radius[1], 6));
+});
+
+test('chainOutline stays simple with zero crossings and valid interior creases across 0 to 165 degree bends and asymmetric radii', () => {
+  for (const deg of [0, 15, 45, 90, 120, 145, 150, 155, 165]) {
+    for (const sign of [1, -1]) {
+      if (deg === 0 && sign === -1) continue;
+      const rad = (sign * deg * Math.PI) / 180;
+      const j = [[0, 0], [80, 0], [80 + 80 * Math.cos(rad), 80 * Math.sin(rad)]];
+      const expectC = deg >= 15 ? 1 : 0;
+      const sym = chainOutline(j, [18, 14, 8]);
+      assertCleanChain(sym, `sym ${sign * deg}deg`, { minCreases: expectC, maxCreases: expectC });
+      assert.ok(near(sym.frames[1].bend, rad, 1e-9), `frame bend ${sym.frames[1].bend}, want ${rad}`);
+
+      const asym = chainOutline(j, [[20, 9], [16, 10], [8, 4]]);
+      assertCleanChain(asym, `asym ${sign * deg}deg`, { minCreases: deg >= 15 && deg <= 155 ? 1 : 0, maxCreases: 1 });
+      if (deg === 90 && sign > 0) {
+        // Outer elbow arc must reach radius 14 along the outer bisector (80 + 14/sqrt(2), -14/sqrt(2)).
+        const bisector = [80 + 14 * Math.SQRT1_2, -14 * Math.SQRT1_2];
+        assert.ok(chainDistToRing(bisector, sym.outline) < 0.25, `90deg outer elbow arc missed bisector by ${chainDistToRing(bisector, sym.outline)}`);
+      }
+      if (deg === 155 && sign > 0) {
+        // Inner crease must start at the exact analytical intersection of the two bitangent inner edges,
+        // and the asymmetric inner corner must not poke past the outer elbow (rOut = 10).
+        const n1 = [-Math.sin(rad), Math.cos(rad)], t1 = [Math.cos(rad), Math.sin(rad)];
+        const s0 = (20 - 16) / 80, c0 = Math.sqrt(1 - s0 * s0);
+        const u0 = [s0, c0];
+        const s1 = (16 - 8) / 80, c1 = Math.sqrt(1 - s1 * s1);
+        const u1 = [s1 * t1[0] + c1 * n1[0], s1 * t1[1] + c1 * n1[1]];
+        const a0 = [20 * u0[0], 20 * u0[1]], a1 = [80 + 16 * u0[0], 16 * u0[1]];
+        const b0 = [80 + 16 * u1[0], 16 * u1[1]], b1 = [j[2][0] + 8 * u1[0], j[2][1] + 8 * u1[1]];
+        const rx = a1[0] - a0[0], ry = a1[1] - a0[1], sx = b1[0] - b0[0], sy = b1[1] - b0[1];
+        const t = ((b0[0] - a0[0]) * sy - (b0[1] - a0[1]) * sx) / (rx * sy - ry * sx);
+        const wantPinch = [a0[0] + t * rx, a0[1] + t * ry];
+        assert.ok(dist(asym.creases[0][0], wantPinch) < 1e-2, `155deg asym pinch [${asym.creases[0][0]}] != [${wantPinch}]`);
+        const elbow = asym.outline.filter((p) => p[0] > 65 && p[1] < 0);
+        assert.ok(elbow.every((p) => p[1] >= -10.2), `asymmetric inner corner poked past outer elbow: min y ${Math.min(...elbow.map((p) => p[1]))}`);
+      }
+    }
+  }
+  // Steep asymmetric bend where inner edges miss each other (rIn > rOut at 160 deg): must not carve a bite into J or overhang either outer edge.
+  const rad160 = (-160 * Math.PI) / 180;
+  const n160 = [-Math.sin(rad160), Math.cos(rad160)];
+  const tightAsym = chainOutline([[0, 0], [80, 0], [80 + 80 * Math.cos(rad160), 80 * Math.sin(rad160)]], [[8, 18], [10, 16], [4, 10]]);
+  assertCleanChain(tightAsym, 'tight asym -160deg', { minCreases: 0, maxCreases: 1 });
+  assert.ok(chainPointInRing([78, -2], tightAsym.outline), 'tight asymmetric bend must not carve a bite into the joint center');
+  const lowerEdge = tightAsym.outline.filter((p) => p[0] > 65 && p[1] > 0);
+  assert.ok(lowerEdge.every((p) => p[1] <= 10.2), `tight asymmetric bend overhung outer radius 10: max y ${Math.max(...lowerEdge.map((p) => p[1]))}`);
+  const nearJ = tightAsym.outline.filter((p) => Math.hypot(p[0] - 80, p[1]) < 30);
+  const maxNextOut = Math.max(...nearJ.map((p) => (p[0] - 80) * n160[0] + p[1] * n160[1]));
+  assert.ok(maxNextOut <= 10.2, `tight asymmetric bend overhung next outer edge: max projection ${maxNextOut}`);
+  const tightAsymButt = chainOutline([[0, 0], [80, 0], [80 + 80 * Math.cos(rad160), 80 * Math.sin(rad160)]], [[8, 18], [10, 16], [4, 10]], { cap: 'butt' });
+  assertCleanChain(tightAsymButt, 'tight asym -160deg butt', { minCreases: 0, maxCreases: 1 });
+  const nearJButt = tightAsymButt.outline.filter((p) => Math.hypot(p[0] - 80, p[1]) < 30);
+  const maxNextOutButt = Math.max(...nearJButt.map((p) => (p[0] - 80) * n160[0] + p[1] * n160[1]));
+  assert.ok(maxNextOutButt <= 10.2, `tight asymmetric butt bend overhung next outer edge: max projection ${maxNextOutButt}`);
+
+  // Crease options: creaseDepth: 0 suppresses creases, high creaseAngle suppresses gentle bends.
+  const bent90 = [[0, 0], [60, 0], [60, 60]];
+  assertCleanChain(chainOutline(bent90, 12, { creaseDepth: 0 }), 'creaseDepth 0', { minCreases: 0, maxCreases: 0 });
+  assertCleanChain(chainOutline(bent90, 12, { creaseAngle: 2.0 }), 'high creaseAngle', { minCreases: 0, maxCreases: 0 });
+  const deep = chainOutline(bent90, 12, { creaseDepth: 0.9 });
+  const shallow = chainOutline(bent90, 12, { creaseDepth: 0.25 });
+  assertCleanChain(deep, 'deep crease', { minCreases: 1, maxCreases: 1 });
+  assertCleanChain(shallow, 'shallow crease', { minCreases: 1, maxCreases: 1 });
+  assert.ok(dist(deep.creases[0][0], deep.creases[0][1]) > dist(shallow.creases[0][0], shallow.creases[0][1]) * 2);
+});
+
+test('chainOutline resolves multi-joint S-bends, overlapping C-curls, short segments and zero-radius tapers', () => {
+  const sBend = [[0, 0], [70, 0], [30, 60], [100, 75]];
+  assertCleanChain(chainOutline(sBend, [16, 14, 11, 6]), 'S-bend sym', { minCreases: 2, maxCreases: 2 });
+  assertCleanChain(chainOutline(sBend, [[18, 10], [14, 12], [11, 8], [6, 4]]), 'S-bend asym', { minCreases: 2, maxCreases: 2 });
+
+  // Tight overlapping C-curl where non-adjacent segments collide: merges into one simple outline.
+  const cCurl = [[0, 0], [90, 0], [98, 26], [20, 18]];
+  assertCleanChain(chainOutline(cCurl, [16, 15, 14, 10]), 'overlapping C-curl');
+
+  // Short middle segment where two same-side inner pinches cross.
+  const shortMid = [[0, 0], [70, 0], [70, 16], [0, 16]];
+  assertCleanChain(chainOutline(shortMid, 14), 'short middle C-bend');
+
+  // Tapered zero-radius tips, double-tapered spindle, one-sided zero radius, and 180-deg fold.
+  assertCleanChain(chainOutline([[0, 0], [60, 0], [60, 60]], [16, 10, 0]), 'zero tip end', { minCreases: 1, maxCreases: 1 });
+  assertCleanChain(chainOutline([[0, 0], [60, 0], [60, 60]], [0, 10, 16]), 'zero tip start', { minCreases: 1, maxCreases: 1 });
+  assertCleanChain(chainOutline([[0, 0], [60, 0], [120, 0]], [0, 14, 0]), 'double zero tips', { minCreases: 0, maxCreases: 0 });
+  assertCleanChain(chainOutline([[0, 0], [60, 0], [60, 60]], { left: [16, 12, 6], right: 0 }), 'one-sided zero', { minCreases: 1, maxCreases: 1 });
+  assertCleanChain(chainOutline([[0, 0], [80, 0], [10, 0]], [14, 12, 8]), '180-deg fold');
+});
+
+test('chainOutline accepts armature.project() output directly, including joint perspective and end-on segments', () => {
+  const chain3 = pose([0, 0, 30], { forward: [1, 0, 0], side: [0, 0, 1] }, [
+    { length: 65, radius: [16, 12], bend: 0.3, twist: 0.4 },
+    { length: 60, radius: [12, 9], bend: 1.4, twist: 0.8 },
+    { length: 50, radius: [9, 5], bend: -1.1, twist: 0.3 },
+  ]);
+  const weak = project(chain3, { focal: 260, centre: [80, 40, 0] });
+  const joint = project(chain3, { focal: 260, centre: [80, 40, 0], perspective: 'joint' });
+  const rWeak = chainOutline(weak);
+  const rJoint = chainOutline(joint);
+  const rSegs = chainOutline(weak.segments, { cap: 'butt' });
+  assertCleanChain(rWeak, 'project weak');
+  assertCleanChain(rJoint, 'project joint');
+  assertCleanChain(rSegs, 'project segments array');
+  assert.strictEqual(rWeak.frames.length, 4);
+  assert.ok(near(rJoint.frames[0].radius[0], joint.segments[0].sections[0].major, 1e-9));
+  assert.ok(near(rJoint.frames[3].radius[0], joint.segments[2].sections[1].major, 1e-9));
+
+  // Explicit asymmetric radii override on projected output.
+  const rOverride = chainOutline(weak, [[18, 8], [14, 6], [10, 4], [6, 2]]);
+  assertCleanChain(rOverride, 'project override');
+  assert.ok(near(rOverride.frames[0].radius[0], 18) && near(rOverride.frames[0].radius[1], 8));
+
+  // Single segment seen dead end-on collapses to a disk of its max section major radius.
+  const endOn = project(pose([20, 30, 40], BASE, [{ length: 50, radius: [14, 10], bend: Math.PI / 2 }]));
+  const rEndOn = chainOutline(endOn);
+  assertCleanChain(rEndOn, 'project end-on single', { minCreases: 0, maxCreases: 0 });
+  assert.strictEqual(rEndOn.frames.length, 2);
+  assert.ok(Math.abs(chainSignedArea(rEndOn.outline) - Math.PI * 14 * 14) < 8, `end-on disk area ${chainSignedArea(rEndOn.outline)}`);
+
+  // Viewer-aimed foreshortened 3D limb under joint perspective where |r1 - r0| > projected segment length:
+  // the outline must enclose the full end section disk without slicing it in half.
+  for (const bend of [1.45, 1.5, 1.53]) {
+    const aimed = project(pose([0, 0, 0], BASE, [
+      { length: 40, radius: [6, 6], bend: 0 },
+      { length: 60, radius: [6, 14], bend },
+    ]), { focal: 80, centre: [0, 40, 0], perspective: 'joint' });
+    const rAimed = chainOutline(aimed);
+    assertCleanChain(rAimed, `project aimed bend ${bend}`);
+    const endSeg = aimed.segments[1];
+    const endC = endSeg.b, endR = endSeg.sections[1].major;
+    for (let s = 0; s < 24; s++) {
+      const ang = (s * 2 * Math.PI) / 24;
+      const sample = [endC[0] + 0.9 * endR * Math.cos(ang), endC[1] + 0.9 * endR * Math.sin(ang)];
+      assert.ok(chainPointInRing(sample, rAimed.outline), `aimed bend ${bend}: end disk sample ${s} fell outside outline`);
+    }
+  }
+
+  // Chain whose middle segment points dead end-on stays continuous and simple.
+  const midEndOn = project(pose([0, 0, 40], { forward: [1, 0, 0], side: [0, 1, 0] }, [
+    { length: 50, radius: [14, 12], bend: 0 },
+    { length: 40, radius: [12, 10], bend: Math.PI / 2 },
+    { length: 50, radius: [10, 6], bend: -Math.PI / 2 },
+  ]));
+  const rMidEndOn = chainOutline(midEndOn);
+  assertCleanChain(rMidEndOn, 'project end-on middle');
+  assert.strictEqual(rMidEndOn.frames.length, 4);
+});
+
+test('chainOutline refuses invalid chains, radii and options by name', async (t) => {
+  const T = TypeError, R = RangeError;
+  const line = [[0, 0], [40, 0], [80, 0]];
+  const disc = [
+    { a: [0, 0], b: [40, 0], sections: [{ major: 8 }, { major: 8 }] },
+    { a: [60, 0], b: [100, 0], sections: [{ major: 8 }, { major: 8 }] },
+  ];
+  const proj1 = project(pose([0, 0, 0], { forward: [1, 0, 0], side: [0, 0, 1] }, [{ length: 40, radius: [6, 6] }]));
+  const cases = [
+    ['non-chain', () => chainOutline(42, 10), T, /^chainOutline: chain must be/],
+    ['one joint', () => chainOutline([[0, 0]], 10), T, /^chainOutline: joints must be a list of at least 2/],
+    ['bad joint', () => chainOutline([[0, 0], [1, NaN]], 10), T, /^chainOutline: joint 1 must be a finite \[x, y\]/],
+    ['coinciding joints', () => chainOutline([[5, 5], [5, 5]], 10), R, /^chainOutline: joints 0 and 1 must not coincide, got \[5, 5\]$/],
+    ['empty projected segments', () => chainOutline({ segments: [] }), T, /^chainOutline: projected chain must have a non-empty segments array/],
+    ['disconnected projected segments', () => chainOutline(disc), R, /^chainOutline: projected segment 1 start .* must meet segment 0 end/],
+    ['missing 2D radii', () => chainOutline(line), T, /^chainOutline: radii must be given for 2D joints/],
+    ['string radii quotes type', () => chainOutline(line, '5'), T, /^chainOutline: radii must be .*, got "5"$/],
+    ['negative radius', () => chainOutline(line, -2), R, /^chainOutline: radii must be a finite number not below 0, got -2$/],
+    ['wrong radii length', () => chainOutline(line, [10, 10]), R, /^chainOutline: radii must have 3 entries \(one per joint\), got 2$/],
+    ['wrong side radii length', () => chainOutline(line, { left: [10, 10], right: 10 }), R, /^chainOutline: radii\.left must have 3 entries \(one per joint\), got 2$/],
+    ['bad radii pair', () => chainOutline(line, [[10, 10], [10, -1], [10, 10]]), R, /^chainOutline: radii\[1\]\[1\] must be/],
+    ['all zero radii', () => chainOutline(line, [0, 0, 0]), R, /^chainOutline: at least one joint must have a radius above 0, got all 0$/],
+    ['interior zero-radius pinch', () => chainOutline(line, [10, 0, 10]), R, /^chainOutline: interior joint 1 must have positive width/],
+    ['disconnected zero-radius middle segment', () => chainOutline([[0, 0], [50, 0], [80, 0], [130, 0]], [10, 0, 0, 10]), R, /^chainOutline: interior joint 1 must have positive width/],
+    ['disconnected asymmetric zero-radius segment', () => chainOutline([[0, 0], [60, 0], [60, 60], [120, 60]], { left: [10, 0, 0, 10], right: 0 }), R, /^chainOutline: interior joint 1 must have positive width/],
+    ['unknown radii key', () => chainOutline(line, { left: 10, right: 10, extra: 1 }), R, /^chainOutline: unknown radii key "extra"; it takes left, right$/],
+    ['projected mixed radii/options hint', () => chainOutline(proj1, { cap: 'butt', left: 1 }), R, /^chainOutline: unknown radii key "cap"; pass radii \{ left, right \} as the second argument and options as the third$/],
+    ['incomplete radii object', () => chainOutline(line, { left: 10 }), T, /^chainOutline: radii object must define both left and right/],
+    ['unknown option', () => chainOutline(line, 10, { bogus: 1 }), R, /^chainOutline: unknown option "bogus"; it takes cap, arcSteps, creaseDepth, creaseAngle$/],
+    ['bad cap', () => chainOutline(line, 10, { cap: 'square' }), R, /^chainOutline: cap must be 'round' or 'butt', got "square"$/],
+    ['bad arcSteps', () => chainOutline(line, 10, { arcSteps: 1 }), R, /^chainOutline: arcSteps must be a whole number from 2 to 64/],
+    ['bad creaseDepth', () => chainOutline(line, 10, { creaseDepth: 1 }), R, /^chainOutline: creaseDepth must be a finite number in \[0, 0\.95\]/],
+    ['bad creaseAngle', () => chainOutline(line, 10, { creaseAngle: 0 }), R, /^chainOutline: creaseAngle must be a finite angle in \(0, PI\)/],
+  ];
+  for (const [name, fn, type, message] of cases) {
+    await t.test(name, () => assert.throws(fn, (e) => {
+      assert.ok(e instanceof type, `${e.constructor.name}, want ${type.name}: ${e.message}`);
+      assert.match(e.message, message);
+      return true;
+    }));
+  }
+});
+
+test('chainOutline leaves inputs alone and returns unshared cloneable arrays', () => {
+  const joints = [[0, 0], [60, 0], [60, 60]];
+  const rads = [[14, 10], [12, 8], [8, 4]];
+  const opt = { cap: 'round', arcSteps: 12 };
+  const before = JSON.stringify([joints, rads, opt]);
+  const a = chainOutline(joints, rads, opt);
+  const b = chainOutline(joints, rads, opt);
+  assert.strictEqual(JSON.stringify(a), JSON.stringify(b));
+  assert.strictEqual(JSON.stringify([joints, rads, opt]), before);
+  const seen = new Set();
+  const walk = (v) => {
+    if (Array.isArray(v)) {
+      assert.ok(!seen.has(v), 'shared array in chainOutline result');
+      seen.add(v);
+    }
+    if (v && typeof v === 'object') for (const x of Object.values(v)) walk(x);
+  };
+  walk(a);
+  for (const p of joints) assert.ok(!seen.has(p), 'input joint shared with result');
+  for (const r of rads) assert.ok(!seen.has(r), 'input radius shared with result');
+  structuredClone(a);
 });

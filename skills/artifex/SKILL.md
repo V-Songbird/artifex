@@ -63,7 +63,7 @@ require('artifex/core/geom.js')    // lengthOf, bbox, centroid, pointInPoly, res
 require('artifex/core/mesh.js')    // triangulate, delaunay, voronoi
 require('artifex/core/spatial.js') // pointIndex, innerCircle, poissonDisk
 require('artifex/core/clip.js')    // union, intersection, difference, xor, offset
-require('artifex/core/armature.js') // pose, reach, project, fabrik, stance, volumeOutline, trace, recess
+require('artifex/core/armature.js') // pose, reach, project, fabrik, stance, volumeOutline, trace, recess, chainOutline
 require('artifex/core/field.js')   // sampleGrid, gradient, curl, warp, threshold, isolines, streamline, streamlines, evenStreamlines, hatchField, gabor
 require('artifex/core/grow.js')    // stipple, colonise, lsystem, turtle, differential, grayScott
 require('artifex/core/diagram.js') // radar, timeline, layered, sankey
@@ -95,7 +95,7 @@ require('<library root>/core/render.js') // drawFrame, renderVector, playheads, 
 | Polygon booleans, offsets, triangulations, Voronoi & scatters | `clip.js` (`union`, `intersection`, `difference`, `xor`, `offset`), `mesh.js` (`triangulate`, `delaunay`, `voronoi`), `spatial.js` (`poissonDisk`, `pointIndex`, `innerCircle`) |
 | Differential fields, contours, streamlines & plotter hatching | `rand.js` (`gradient2`, `periodic2`, `worley2`, `blue2`), `field.js` (`gradient`, `curl`, `warp`, `isolines`, `streamlines`, `evenStreamlines`, `hatchField`, `gabor`) |
 | 3D hidden-line solids, ray BVH, smooth SDFs & software PBR | `solid.js` (`box`, `prism`, `cylinder`, `loft`, `tube`, `clipSolid`, `ellipsoid`, `hullOutline`, `camera`, `outlines`, `bvh`, `sdf*`, `marchSdf`, `sdfOutlines`), `raster3d.js`, `camera.js` (`rig`) |
-| 3D armatures, IK, turned volumes & geodesic mesh skinning | `armature.js` (`pose`, `reach`, `fabrik`, `stance`, `project`, `volumeOutline`, `trace`, `recess`), `path.js` (`crossContours`), `deform.js` (`shapeMesh`, `deformer`, `riders`, `squashStretch`) |
+| 3D armatures, IK, turned volumes & geodesic mesh skinning | `armature.js` (`pose`, `reach`, `fabrik`, `stance`, `project`, `chainOutline`, `volumeOutline`, `trace`, `recess`), `path.js` (`crossContours`), `deform.js` (`shapeMesh`, `deformer`, `riders`, `squashStretch`) |
 | Rule growth, rigid/cloth physics, 2D fluids & stateless particles | `grow.js` (`stipple`, `colonise`, `lsystem`, `turtle`, `differential`, `grayScott`), `sim.js` (`simulate`, `fluid`, `contactCues`), `particles.js` |
 | Perceptual/spectral colour, height/DOF maps & wet paint sheets | `colour.js` (`mix`, `mixOklch`, `mixPigment`, `mixSpectral`, `gradientStops`, `kelvin`, `toneMap`), `maps.js` (`guidedFilter`, `slopeBlur`, `shade`, `relief`, `coc`, `variableBlur`, `toImage`), `medium.js` |
 | Frame-exact cuts, springs, gaits, lip-sync, captions & caching | `time.js` (`shots`, `spring`, `follow`, `recoil`, `gaitAt`, `looped`, `speechTrack`, `timeRemap`, `matchedCut`), `captions.js`, `layer.js` (`layer`, `sprite`, `partFrames`) |
