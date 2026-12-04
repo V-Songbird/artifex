@@ -81,7 +81,7 @@ require('artifex/core/sim.js')     // simulate, chain, ring, grid, fluid, contac
 require('artifex/core/particles.js') // particles
 require('artifex/core/medium.js')  // medium, pigment
 require('artifex/core/sound.js')   // sumInto, voice, ambience, room, reverb, pluck, formant, formantVisemes, bowed, reed, modes, impact, shaker, friction, bubble, wind, chip, foley, ducking, duck, hertz, scoreCurves, virtualBass, haasWidth, decorrelate
-require('artifex/core/play.js')    // session, rerun, checkSession, digest, film, cueNode, renderCues, targetsAt, hitTarget, targetCenter, hitPoint, smallTargets, autoSession, MAX_EVENTS, MAX_TICKS, MIN_TARGET_PX, MAX_TARGETS
+require('artifex/core/play.js')    // session, rerun, checkSession, digest, film, cueNode, renderCues, targetsAt, hitTarget, targetCenter, hitPoint, smallTargets, autoSession, CUE_KINDS, MAX_EVENTS, MAX_TICKS, MIN_TARGET_PX, MAX_TARGETS
 require('artifex/core/stroke-font.js') // text, width, display, metrics, glyph, missing, runCount, faces, KERN, GLYPHS, ascent, descent, leading
 require('artifex/core/captions.js') // LATIN_CPS, CJK_CPS, MIN_DURATION, readingTime, wrapCaption, fitCaption, timeCaptions, toVtt, toSrt
 require('<library root>/core/render.js') // drawFrame, renderVector, playheads, renderSound, exportShutter (with piece.js's validate and solve)

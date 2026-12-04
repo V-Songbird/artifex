@@ -755,3 +755,17 @@ test('play.targets is validated and clock.focus is exposed only when play.target
     /^play: play\.targets must be a function \(state, t\) returning named target regions$/,
   );
 });
+
+test('FIELDS.play.doc names every cue kind in core/play.js CUE_KINDS', () => {
+  const { FIELDS } = require('../core/piece.js');
+  const { CUE_KINDS } = require('../core/play.js');
+  const kinds = Object.keys(CUE_KINDS);
+  assert.equal(Object.isFrozen(CUE_KINDS), true);
+  assert.equal(kinds.length, 12);
+  const doc = FIELDS.play.doc;
+  assert.match(doc, /\bpan\b/, 'FIELDS.play.doc mentions pan');
+  const match = /with one of ([a-z, ]+?) or ([a-z]+)/.exec(doc);
+  assert.ok(match, 'FIELDS.play.doc lists cue kinds');
+  const documented = [...match[1].split(', ').map((s) => s.trim()), match[2].trim()];
+  assert.deepEqual(documented, kinds, 'FIELDS.play.doc cue kinds match CUE_KINDS exactly');
+});

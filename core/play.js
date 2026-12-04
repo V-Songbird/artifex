@@ -246,14 +246,18 @@ function smallTargets(targets, minSize = MIN_TARGET_PX) {
 
 // SOUND CUES. step pushes rows onto state.cues.sounds, { tick, name, and one
 // of the CUE_KINDS below with that function's spec },
-// with `wet` from 0 to 1 sending it to the session's room. The page plays each
-// row as it arrives; an export renders them all offline. The row is data: a
-// session keeps a copy of each as it is pushed.
-const CUE_KINDS = { voice, pluck, formant, bowed, reed, impact, shaker, friction, bubble, wind, chip, ambience };
+// with optional `wet` from 0 to 1 sending it to the session's room and optional
+// `pan` from -1 to 1 placing it across stereo. The page plays each row as it
+// arrives; an export renders them all offline. The row is data: a session keeps
+// a copy of each as it is pushed.
+const CUE_KINDS = Object.freeze({ voice, pluck, formant, bowed, reed, impact, shaker, friction, bubble, wind, chip, ambience });
+const CUE_KEYS = Object.freeze(['tick', 'name', 'wet', 'pan', ...Object.keys(CUE_KINDS)]);
 
 /** Why `row`, pushed while tick `tick` played, is not a sound cue, or null. */
 function cueShape(row, tick) {
   if (!row || typeof row !== 'object' || Array.isArray(row)) return `a cue is { tick, name, ${Object.keys(CUE_KINDS).join(' | ')} }`;
+  const extra = Object.keys(row).filter((k) => !CUE_KEYS.includes(k));
+  if (extra.length) return `unknown key(s): ${extra.join(', ')}; known: tick, name, wet, pan, and one of ${Object.keys(CUE_KINDS).join(', ')}`;
   if (!(Number.isInteger(row.tick) && row.tick >= tick && row.tick <= MAX_TICKS)) return `its tick must be a whole number from the tick it was pushed in, ${tick}, to ${MAX_TICKS}, got ${row.tick}`;
   if (!(typeof row.name === 'string' && row.name.length >= 1 && row.name.length <= 64)) return 'its name must be 1 to 64 characters, the address of its seeded noise';
   const kinds = Object.keys(CUE_KINDS).filter((k) => row[k] !== undefined);
@@ -261,13 +265,25 @@ function cueShape(row, tick) {
   const spec = row[kinds[0]];
   if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return `its ${kinds[0]} must be the object ${kinds[0]}() takes`;
   if (row.wet !== undefined && !(Number.isFinite(row.wet) && row.wet >= 0 && row.wet <= 1)) return `its wet must be from 0 to 1, got ${row.wet}`;
+  if (row.pan !== undefined && !(Number.isFinite(row.pan) && row.pan >= -1 && row.pan <= 1)) return `its pan must be from -1 to 1, got ${row.pan}`;
   return null;
 }
 
-/** The cue's sound started at `at` seconds on `ctx`: its kind's function, its noise from `R` under its name. */
+/** The cue's sound started at `at` seconds on `ctx`: its kind's function, its noise from `R` under its name, panned when `row.pan` is non-zero. */
 function cueNode(ctx, R, row, at) {
   const kind = Object.keys(CUE_KINDS).find((k) => row[k] !== undefined);
-  return CUE_KINDS[kind](ctx, R, row.name, at, row[kind]);
+  if (row.pan !== undefined && !(Number.isFinite(row.pan) && row.pan >= -1 && row.pan <= 1)) {
+    throw refuse(`cue ${row.name}: pan must be from -1 to 1, got ${row.pan}`);
+  }
+  const spec = kind === 'voice' && row.pan && row[kind].pan === undefined
+    ? { ...row[kind], pan: row.pan }
+    : row[kind];
+  const src = CUE_KINDS[kind](ctx, R, row.name, at, spec);
+  if (!row.pan || (kind === 'voice' && row[kind].pan === undefined)) return src;
+  const panner = ctx.createStereoPanner();
+  panner.pan.value = row.pan;
+  src.connect(panner);
+  return panner;
 }
 
 /**
@@ -552,5 +568,5 @@ function autoSession(piece, opt = {}) {
 module.exports = {
   session, rerun, checkSession, digest, film, cueNode, renderCues,
   targetsAt, hitTarget, targetCenter, hitPoint, smallTargets, autoSession,
-  MAX_EVENTS, MAX_TICKS, MIN_TARGET_PX, MAX_TARGETS,
+  CUE_KINDS, MAX_EVENTS, MAX_TICKS, MIN_TARGET_PX, MAX_TARGETS,
 };

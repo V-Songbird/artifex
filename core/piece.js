@@ -290,8 +290,10 @@ const FIELDS = {
        + 'draw gets the session time in seconds, tick / hz plus the part of a tick already passed '
        + 'in the live page, tick / hz in an export, clock.reducedMotion, and clock.focus (focused '
        + 'target name or null) when targets is declared. step makes sound by pushing cues onto '
-       + 'state.cues.sounds, { tick, name, wet } with one of voice, pluck, impact, shaker or '
-       + 'ambience; the page plays them live and a session film renders them. A session is a pure '
+       + 'state.cues.sounds, { tick, name, wet, pan } with one of voice, pluck, formant, bowed, '
+       + 'reed, impact, shaker, friction, bubble, wind, chip or ambience (wet in [0, 1], pan in '
+       + '[-1, 1]; unknown keys are refused); the page plays them live and a session film renders '
+       + 'them. A session is a pure '
        + 'function of seed, parameters and the input log it records, so a saved session '
        + 'makes its film and stills again. Takes no time, sound, preview or boxes.',
   },

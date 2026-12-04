@@ -446,3 +446,67 @@ test('a piece declaring play.targets toggles cursor over targets, passes clock.f
   const occRerun = api.play.rerun(api.examples.occluded, plain(api.saveSession()));
   assert.deepEqual(plain(occRerun.state.hits), ['panel']);
 });
+
+test('the page wires StereoPannerNode and wet send for panned cues and omits panner when pan is 0 or absent', () => {
+  const { fakeAudio } = require('./fake-media.js');
+  const { Context, record } = fakeAudio();
+  class Live extends Context {
+    constructor() { super(2, 0, 48000); Object.assign(this, { state: 'suspended', currentTime: 1, baseLatency: 0.01 }); }
+    resume() { this.state = 'running'; }
+  }
+  function pannedGame(module) {
+    module.exports = {
+      game: {
+        name: 'game', size: { w: 100, h: 60 }, state: () => ({ cues: { sounds: [] }, n: 0 }),
+        play: {
+          step(s, inputs, tick) {
+            for (const e of inputs) {
+              if (e.kind !== 'down') continue;
+              const k = s.n++;
+              const row = { tick, name: 'hit ' + k, impact: { modes: [[500, 0.2, 1]] } };
+              if (k === 0) { row.pan = -1; row.wet = 0.3; }
+              else if (k === 1) { row.pan = 1; row.wet = 0.25; }
+              else if (k === 2) { row.wet = 0.2; }
+              else { row.pan = 0; }
+              s.cues.sounds.push(row);
+            }
+          },
+        },
+        draw(g) { g.fillRect(0, 0, 1, 1); },
+      },
+    };
+  }
+  const clock = { now: 0 };
+  const page = fakePage({
+    modules: { 'examples/index.js': pannedGame }, now: () => clock.now,
+    fields: () => ({ disabled: false, getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 60 }), focus() {} }),
+    globals: { AudioContext: Live },
+  });
+  const c = page.elements.get('c');
+  for (let i = 0; i < 4; i++) {
+    c.onpointerdown(press('down', 10 + i * 25, 30));
+    page.frame(clock.now = (i + 1) * 20);
+  }
+  const ctx = record.contexts[0];
+  const sources = record.nodes.filter((n) => n.kind === 'bufferSource');
+  const panners = record.nodes.filter((n) => n.kind === 'stereoPanner');
+  const convs = record.nodes.filter((n) => n.kind === 'convolver');
+  assert.equal(sources.length, 4);
+  assert.equal(panners.length, 2, 'only non-zero pan cues create a StereoPannerNode');
+  assert.deepEqual(panners.map((p) => p.pan.value), [-1, 1]);
+  assert.equal(convs.length, 1, 'one live room shared by all wet cues');
+  // Cue 0 (pan: -1, wet: 0.3): source -> panner(-1) -> destination + wet send -> room.
+  assert.deepEqual(sources[0].to, [panners[0]]);
+  assert.ok(panners[0].to.includes(ctx.destination), 'left panner connects dry to destination');
+  const send0 = panners[0].to.find((n) => n.kind === 'gain' && n.gain.value === 0.3);
+  assert.ok(send0 && send0.to.includes(convs[0]), 'left panner feeds wet send to liveRoom');
+  // Cue 1 (pan: 1, wet: 0.25): source -> panner(1) -> destination + wet send -> room.
+  assert.deepEqual(sources[1].to, [panners[1]]);
+  assert.ok(panners[1].to.includes(ctx.destination), 'right panner connects dry to destination');
+  const send1 = panners[1].to.find((n) => n.kind === 'gain' && n.gain.value === 0.25);
+  assert.ok(send1 && send1.to.includes(convs[0]), 'right panner feeds wet send to liveRoom');
+  // Cue 2 (no pan, wet: 0.2) and Cue 3 (pan: 0): source connects directly to destination with no panner.
+  assert.ok(sources[2].to.includes(ctx.destination));
+  assert.ok(sources[2].to.some((n) => n.kind === 'gain' && n.gain.value === 0.2 && n.to.includes(convs[0])));
+  assert.deepEqual(sources[3].to, [ctx.destination]);
+});

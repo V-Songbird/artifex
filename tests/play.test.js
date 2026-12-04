@@ -418,3 +418,221 @@ test('play.targets validates shapes, resolves painter-order hits and moving targ
   assert.throws(() => play.autoSession(FIXTURE), /declares no play\.targets/);
   assert.throws(() => play.autoSession({ ...piece, play: { ...piece.play, inputs: ['key'] } }), /listens only to key/);
 });
+
+test('sound cues validate pan in [-1, 1] and refuse unknown keys by name', () => {
+  const { fakeAudio } = require('./fake-media.js');
+  const { rng } = require('../core/rand.js');
+  assert.equal(Object.isFrozen(play.CUE_KINDS), true, 'CUE_KINDS is frozen');
+  assert.deepEqual(Object.keys(play.CUE_KINDS), [
+    'voice', 'pluck', 'formant', 'bowed', 'reed', 'impact',
+    'shaker', 'friction', 'bubble', 'wind', 'chip', 'ambience',
+  ]);
+  const knock = { modes: [[440, 0.2, 1]] };
+  const pushing = (row) => play.session({
+    ...FIXTURE,
+    state: () => ({ cues: { sounds: [] } }),
+    play: { step: (st) => { st.cues.sounds.push(row); } },
+  }, 1);
+  // Valid pan values across [-1, 1] and omitted pan are accepted and kept.
+  for (const pan of [-1, -0.5, 0, 0.5, 1, undefined]) {
+    const row = pan === undefined ? { tick: 1, name: 'ok', impact: knock } : { tick: 1, name: 'ok', impact: knock, pan };
+    const s = pushing(row).advance([]);
+    assert.equal(s.sounds[0].pan, pan);
+  }
+  const bad = (row, pattern) => assert.throws(
+    () => pushing(row).advance([]),
+    (e) => e instanceof PieceError && pattern.test(e.message),
+    JSON.stringify(row),
+  );
+  for (const pan of [-1.01, 1.01, 2, NaN, Infinity, -Infinity, 'left', null]) {
+    bad({ tick: 1, name: 'a', impact: knock, pan }, /^play: sound cue 0, pushed at tick 1: its pan must be from -1 to 1, got /);
+  }
+  bad({ tick: 1, name: 'a', impact: knock, pna: -0.5 }, /^play: sound cue 0, pushed at tick 1: unknown key\(s\): pna; known: tick, name, wet, pan, and one of voice, /);
+  bad({ tick: 1, name: 'a', impact: knock, pna: undefined }, /^play: sound cue 0, pushed at tick 1: unknown key\(s\): pna; known: /);
+  bad({ tick: 1, name: 'a', impact: knock, foo: 1, bar: 2 }, /^play: sound cue 0, pushed at tick 1: unknown key\(s\): foo, bar; known: /);
+  // Direct cueNode calls also refuse out-of-range pan.
+  const { Context } = fakeAudio();
+  const ctx = new Context(2, 48000, 48000);
+  for (const pan of [-2, 1.5, NaN]) {
+    assert.throws(
+      () => play.cueNode(ctx, rng(1), { tick: 1, name: 'direct', impact: knock, pan }, 0),
+      (e) => e instanceof PieceError && /^play: cue direct: pan must be from -1 to 1, got /.test(e.message),
+    );
+  }
+});
+
+test('sound cues pan across stereo in renderCues, silence the opposite channel at -1 and 1, and leave unpanned sessions bit-identical', () => {
+  const crypto = require('node:crypto');
+  const { fakeAudio } = require('./fake-media.js');
+  const { rng } = require('../core/rand.js');
+  const SR = 48000;
+
+  // Evaluate a recorded stereo Web Audio graph per the W3C StereoPannerNode equal-power law.
+  function hearStereo(record, target, seconds) {
+    const n = Math.round(seconds * SR);
+    const from = new Map();
+    for (const m of record.nodes) for (const t of m.to) from.set(t, [...(from.get(t) || []), m]);
+    const cache = new Map();
+    const sum = (node) => {
+      const inputs = (from.get(node) || []).map(evalNode);
+      const isMono = inputs.length > 0 && inputs.every((x) => x.channels === 1);
+      if (isMono) {
+        const mono = new Float64Array(n);
+        for (const inp of inputs) for (let i = 0; i < n; i++) mono[i] += inp.l[i];
+        return { channels: 1, l: mono, r: mono };
+      }
+      const l = new Float64Array(n), r = new Float64Array(n);
+      for (const inp of inputs) for (let i = 0; i < n; i++) { l[i] += inp.l[i]; r[i] += inp.r[i]; }
+      return { channels: 2, l, r };
+    };
+    const evalNode = (node) => {
+      if (cache.has(node)) return cache.get(node);
+      let out;
+      if (node.kind === 'bufferSource') {
+        const ch = node.buffer.numberOfChannels;
+        const l = new Float64Array(n), r = ch > 1 ? new Float64Array(n) : l;
+        const srcL = node.buffer.getChannelData(0), srcR = ch > 1 ? node.buffer.getChannelData(1) : null;
+        for (let i = Math.ceil(node.at * SR), j = 0; i < n && j < srcL.length; i++, j++) {
+          l[i] = srcL[j];
+          if (srcR) r[i] = srcR[j];
+        }
+        out = { channels: ch, l, r };
+      } else if (node.kind === 'oscillator') {
+        const mono = new Float64Array(n);
+        const f = node.frequency.value;
+        let phase = 0;
+        for (let i = Math.ceil(node.at * SR); i < n && (node.end === null || i < node.end * SR); i++) {
+          mono[i] = Math.sin(phase);
+          phase += (2 * Math.PI * f) / SR;
+        }
+        out = { channels: 1, l: mono, r: mono };
+      } else if (node.kind === 'gain') {
+        const inp = sum(node);
+        const g = node.gain.value;
+        const l = new Float64Array(n), r = inp.channels === 1 ? l : new Float64Array(n);
+        const at = (i) => {
+          let v = g, t0 = 0, t = i / SR;
+          for (const [k, x, when] of node.gain.events) {
+            if (when > t) {
+              if (k === 'linearRampToValueAtTime') return v + ((x - v) * (t - t0)) / (when - t0);
+              if (k === 'exponentialRampToValueAtTime') return v * (x / v) ** ((t - t0) / (when - t0));
+              return v;
+            }
+            [v, t0] = [x, when];
+          }
+          return v;
+        };
+        const flat = node.gain.events.length === 0;
+        for (let i = 0; i < n; i++) {
+          const k = flat ? g : at(i);
+          l[i] = inp.l[i] * k;
+          if (inp.channels > 1) r[i] = inp.r[i] * k;
+        }
+        out = { channels: inp.channels, l, r };
+      } else if (node.kind === 'stereoPanner') {
+        const inp = sum(node);
+        const p = Math.max(-1, Math.min(1, node.pan.value));
+        const l = new Float64Array(n), r = new Float64Array(n);
+        if (inp.channels === 1) {
+          const x = (p + 1) * 0.5;
+          const gl = Math.cos(x * Math.PI * 0.5), gr = Math.sin(x * Math.PI * 0.5);
+          for (let i = 0; i < n; i++) { l[i] = inp.l[i] * gl; r[i] = inp.l[i] * gr; }
+        } else if (p <= 0) {
+          const x = p + 1;
+          const gl = Math.cos(x * Math.PI * 0.5), gr = Math.sin(x * Math.PI * 0.5);
+          for (let i = 0; i < n; i++) { l[i] = inp.l[i] + inp.r[i] * gl; r[i] = inp.r[i] * gr; }
+        } else {
+          const gl = Math.cos(p * Math.PI * 0.5), gr = Math.sin(p * Math.PI * 0.5);
+          for (let i = 0; i < n; i++) { l[i] = inp.l[i] * gl; r[i] = inp.r[i] + inp.l[i] * gr; }
+        }
+        out = { channels: 2, l, r };
+      } else if (node.kind === 'destination') {
+        const inp = sum(node);
+        out = { channels: 2, l: inp.l, r: inp.channels === 1 ? inp.l : inp.r };
+      } else {
+        throw new Error(`hearStereo does not handle ${node.kind}`);
+      }
+      cache.set(node, out);
+      return out;
+    };
+    return evalNode(target);
+  }
+  const peakOf = (arr) => { let m = 0; for (let i = 0; i < arr.length; i++) m = Math.max(m, Math.abs(arr[i])); return m; };
+
+  // Hard left (-1) silences the right channel and hard right (+1) silences the left channel across mono, stereo and voice cues.
+  const cases = [
+    ['impact', { tick: 0, name: 'hit', impact: { modes: [[440, 0.12, 1]] } }],
+    ['ambience', { tick: 0, name: 'bed', ambience: { length: 0.25, fade: 0.08, level: 0.4 } }],
+    ['voice', { tick: 0, name: 'tone', voice: { pitch: 440, attack: 0.01, decay: 0.15, level: 0.6, strike: { level: 0 }, tail: { level: 0 } } }],
+  ];
+  for (const [label, base] of cases) {
+    for (const pan of [-1, 1]) {
+      const { Context, record } = fakeAudio();
+      const ctx = new Context(2, Math.round(0.3 * SR), SR);
+      play.renderCues(ctx, rng(7), [{ ...base, pan }], 60, 0.3);
+      const panners = record.nodes.filter((n) => n.kind === 'stereoPanner');
+      assert.equal(panners.length, 1, `${label} pan=${pan} creates one StereoPannerNode`);
+      assert.equal(panners[0].pan.value, pan);
+      const out = hearStereo(record, ctx.destination, 0.3);
+      const [pL, pR] = [peakOf(out.l), peakOf(out.r)];
+      if (pan === -1) {
+        assert.ok(pL > 0.05 && pR < 1e-12, `${label} pan=-1 silences right: L=${pL}, R=${pR}`);
+      } else {
+        assert.ok(pR > 0.05 && pL < 1e-12, `${label} pan=1 silences left: L=${pL}, R=${pR}`);
+      }
+    }
+  }
+
+  // Wet send taps the panned node (matching foley()) and keeps at most two inputs per node.
+  const wet = fakeAudio();
+  const wetCtx = new wet.Context(2, SR, SR);
+  play.renderCues(wetCtx, rng(3), [{ tick: 6, name: 'ping', impact: { modes: [[660, 0.2, 1]] }, wet: 0.35, pan: -0.7 }], 60, 1);
+  const wetPanners = wet.record.nodes.filter((n) => n.kind === 'stereoPanner');
+  assert.equal(wetPanners.length, 1);
+  assert.equal(wetPanners[0].pan.value, -0.7);
+  const wetSrc = wet.record.nodes.find((n) => n.kind === 'bufferSource');
+  assert.deepEqual(wetSrc.to, [wetPanners[0]], 'source feeds stereoPanner');
+  const sendGain = wetPanners[0].to.find((n) => n.kind === 'gain' && n.gain.value === 0.35);
+  assert.ok(sendGain, 'panner feeds wet send gain');
+  const conv = wet.record.nodes.find((n) => n.kind === 'convolver');
+  assert.deepEqual(sendGain.to, [conv], 'wet send feeds session room');
+  const fanIn = new Map();
+  for (const n of wet.record.nodes) for (const t of n.to) fanIn.set(t, (fanIn.get(t) || 0) + 1);
+  assert.ok(Math.max(...fanIn.values()) <= 2);
+
+  // A session without pan renders the exact same graph and sample bytes as on main (and pan: 0 matches it too).
+  const digestRender = (cues) => {
+    const { Context, record } = fakeAudio();
+    const ctx = new Context(2, SR, SR);
+    play.renderCues(ctx, rng(5), cues, 60, 21 / 60);
+    const ids = new Map(record.nodes.map((n, i) => [n, i]));
+    ids.set(ctx.destination, 'dest');
+    const graph = record.nodes.map((n) => ({
+      kind: n.kind,
+      at: n.at ?? null,
+      gain: n.gain ? n.gain.value : null,
+      pan: n.pan ? n.pan.value : null,
+      to: n.to.map((t) => ids.get(t)),
+    }));
+    const h = crypto.createHash('sha256');
+    h.update(JSON.stringify(graph));
+    for (const n of record.nodes) {
+      if (n.buffer) {
+        for (let c = 0; c < n.buffer.numberOfChannels; c++) {
+          const ch = n.buffer.getChannelData(c);
+          h.update(Buffer.from(ch.buffer, ch.byteOffset, ch.byteLength));
+        }
+      }
+    }
+    return { digest: h.digest('hex'), panners: record.nodes.filter((n) => n.kind === 'stereoPanner').length };
+  };
+  const saved = JSON.parse(JSON.stringify(playGame().s.save()));
+  const unpannedCues = play.rerun(FIXTURE, saved).sounds;
+  const baseline = digestRender(unpannedCues);
+  // Pre-pan digest recorded on main (0f50670) so unpanned sessions never drift by a single byte.
+  assert.equal(baseline.panners, 0, 'no StereoPannerNode created when pan is omitted');
+  assert.equal(baseline.digest, 'c492346f469111517635fa4614c909aaf2c215fc4c86c64bf21bd3c2fc1ada8c');
+  const zeroPan = digestRender(unpannedCues.map((c) => ({ ...c, pan: 0 })));
+  assert.equal(zeroPan.panners, 0, 'no StereoPannerNode created when pan is 0');
+  assert.equal(zeroPan.digest, baseline.digest, 'pan: 0 renders bit-identically to omitted pan');
+});
