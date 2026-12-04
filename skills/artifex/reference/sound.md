@@ -17,7 +17,7 @@ Read with [the core skill](../SKILL.md) and the [soundtrack API](../../../docs/a
 ## Synthesis engines (`core/sound.js`, `core/instruments.js`)
 
 - **Pitched & waveguide:** `voice` (partials, detune, FM, bend, vibrato, sweep, `drive <= 1`, `strike`, `tail`), `pluck`, `bowed`, `reed`, `formant` + frame-locked `formantVisemes`, `chip` (band-limited pulse/triangle/LFSR), and `INSTRUMENTS` / `recipe` / `play` (`core/instruments.js`).
-- **Physical contacts & textures:** `modes` + Gaussian-pulse `impact` (`material`, `shape`, `hardness`, `sub`, `drive`), `shaker`, stick-slip `friction`, Minnaert `bubble`, aeroacoustic `wind`, `foley`, `ambience` (`tint`, `grains`), `room`, sample-rate-invariant `reverb`, and envelope `duck` / `ducking`.
+- **Physical contacts & textures:** `modes` + Gaussian-pulse `impact` (`material`, `shape`, `hardness`, `sub`, `drive`), `shaker`, stick-slip `friction`, Minnaert `bubble`, aeroacoustic `wind`, `foley`, `ambience` (`tint`, `grains`), rate-flat `room`, `reverb` (48 kHz wet-calibrated; ~+3 dB at 96 kHz), and envelope `duck` / `ducking`.
 - **Offline buffer DSP:** `virtualBass` (`2f/3f/4f` harmonics) and mono-safe Mid/Side `haasWidth` / `decorrelate` (`0.5 * (L + R)` equals dry mono; leave headroom for per-channel peaks).
 
 ## Score and beat grids

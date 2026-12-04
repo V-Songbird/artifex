@@ -3555,27 +3555,62 @@ test('reverb sits level with room at size 1.8 and holds its low-mids whatever br
     }
     return 10 * Math.log10(e / chs.length);
   };
+  // Heard gain over [loHz, hiHz] in dB: mean DFT magnitude |H(f)| across bins and channels.
+  const dftGainDb = (chs, sr, loHz = 250, hiHz = 550, startIdx = 0) => {
+    let N = 1;
+    while (N < chs[0].length) N <<= 1;
+    const re = new Float64Array(N), im = new Float64Array(N);
+    const k0 = Math.ceil((loHz * N) / sr), k1 = Math.floor((hiHz * N) / sr);
+    const bits = Math.round(Math.log2(N));
+    let magSum = 0, count = 0;
+    for (const x of chs) {
+      re.fill(0); im.fill(0);
+      for (let i = startIdx; i < x.length; i++) re[i] = x[i];
+      for (let i = 0; i < N; i++) {
+        let j = 0, m = i;
+        for (let b = 0; b < bits; b++) { j = (j << 1) | (m & 1); m >>= 1; }
+        if (j > i) { const t = re[i]; re[i] = re[j]; re[j] = t; }
+      }
+      for (let len = 2; len <= N; len <<= 1) {
+        const half = len >> 1, ang = (-2 * Math.PI) / len, wR = Math.cos(ang), wI = Math.sin(ang);
+        for (let i = 0; i < N; i += len) {
+          let uR = 1, uI = 0;
+          for (let j = 0; j < half; j++) {
+            const a = i + j, b = a + half;
+            const tR = uR * re[b] - uI * im[b], tI = uR * im[b] + uI * re[b];
+            re[b] = re[a] - tR; im[b] = im[a] - tI; re[a] += tR; im[a] += tI;
+            const nR = uR * wR - uI * wI; uI = uR * wI + uI * wR; uR = nR;
+          }
+        }
+      }
+      for (let k = k0; k <= k1; k++) { magSum += Math.hypot(re[k], im[k]); count++; }
+    }
+    return 20 * Math.log10(magSum / count);
+  };
   const make = (f, opts, seed = 1, name = 'hall', sr = RATE) => played(f(new Context(2, sr, sr), rng(seed), name, opts), sr);
   const fixed = (v) => v.toFixed(2);
+  const seeds = [[1, 'hall'], [2, 'room'], [7, 'a']];
 
-  // reverb holds its level and its wet against the direct arrival at any rate;
+  // Heard gain over 250-550 Hz across 44.1, 48 and 96 kHz: room() holds flat
+  // across sample rates while reverb() rises ~3 dB from 48 to 96 kHz;
   // room grows louder with size, size 0.45 about 9 dB under size 4.
-  const wetDbAt = (sr) => {
-    let e = 0;
-    for (const x of make(reverb, { dry: true }, 1, 'hall', sr)) for (let i = 1; i < x.length; i++) e += x[i] * x[i];
-    return 10 * Math.log10(e / 2);
-  };
+  const meanGain = (f, opts, sr, startIdx = 0) => seeds.reduce((s, [seed, name]) => s
+    + dftGainDb(make(f, opts, seed, name, sr), sr, 250, 550, startIdx), 0) / seeds.length;
+  const roomRef = meanGain(room, {}, RATE);
+  const revRef = meanGain(reverb, {}, RATE);
   for (const sr of [44100, 96000]) {
-    const drift = bandDb(make(reverb, {}, 1, 'hall', sr), 400, sr) - bandDb(make(reverb, {}), 400);
-    assert.ok(Math.abs(drift) < 0.5, `reverb at ${sr} Hz moves ${fixed(drift)} dB at 400 Hz from 48 kHz`);
-    const wetDrift = wetDbAt(sr) - wetDbAt(RATE);
-    assert.ok(Math.abs(wetDrift) < 1, `reverb wet against the direct arrival at ${sr} Hz moves ${fixed(wetDrift)} dB from 48 kHz`);
+    const roomShift = meanGain(room, {}, sr) - roomRef;
+    assert.ok(Math.abs(roomShift) < 0.8, `room heard gain at ${sr} Hz moves ${fixed(roomShift)} dB from 48 kHz`);
   }
+  const rev44 = meanGain(reverb, {}, 44100) - revRef;
+  assert.ok(Math.abs(rev44 - 10 * Math.log10(44100 / RATE)) < 0.5,
+    `reverb heard gain at 44.1 kHz moves ${fixed(rev44)} dB from 48 kHz`);
+  const rev96 = meanGain(reverb, {}, 96000) - revRef;
+  assert.ok(rev96 > 2.5 && rev96 < 3.3, `reverb heard gain at 96 kHz rises ${fixed(rev96)} dB from 48 kHz`);
   const roomGrow = bandDb(make(room, { size: 4 }), 400) - bandDb(make(room, { size: 0.45 }), 400);
   assert.ok(roomGrow > 8 && roomGrow < 11, `room size 4 plays ${fixed(roomGrow)} dB over size 0.45`);
 
   // 100% wet, averaged over seeds, within 1 dB of room() at the same size, in the low-mids and the mids.
-  const seeds = [[1, 'hall'], [2, 'room'], [7, 'a']];
   for (const hz of [400, 1500]) {
     const gap = seeds.reduce((s, [seed, name]) => s + bandDb(make(reverb, { size: 1.8 }, seed, name), hz)
       - bandDb(make(room, { size: 1.8 }, seed, name), hz), 0) / seeds.length;
@@ -3592,12 +3627,16 @@ test('reverb sits level with room at size 1.8 and holds its low-mids whatever br
   assert.ok(highs[1] - highs[0] > 3, `bright 12000 keeps ${fixed(highs[1] - highs[0])} dB more at 4 kHz than bright 2800`);
   assert.ok(highs[3] - highs[2] > 0.5, `dark 4500 keeps ${fixed(highs[3] - highs[2])} dB more at 4 kHz than dark 350`);
 
-  // With dry: true the wet tail sits 9 to 11.5 dB under the direct arrival, so dry and wet leave headroom.
+  // At 48 kHz with dry: true the wet tail sits 9 to 11.5 dB under the direct arrival,
+  // while its heard gain against the 0 dB direct arrival rises ~3 dB from 48 to 96 kHz.
   const staged = make(reverb, { dry: true });
   let wet = 0;
   for (const x of staged) for (let i = 1; i < x.length; i++) wet += x[i] * x[i];
   const wetDb = 10 * Math.log10(wet / 2);
-  assert.ok(wetDb < -9 && wetDb > -11.5, `wet energy ${fixed(wetDb)} dB against the direct arrival`);
+  assert.ok(wetDb < -9 && wetDb > -11.5, `wet energy at 48 kHz ${fixed(wetDb)} dB against the direct arrival`);
+  const stagedWetShift = meanGain(reverb, { dry: true }, 96000, 1) - meanGain(reverb, { dry: true }, RATE, 1);
+  assert.ok(stagedWetShift > 2.5 && stagedWetShift < 3.3,
+    `reverb dry:true wet heard gain rises ${fixed(stagedWetShift)} dB from 48 to 96 kHz against direct arrival`);
 
   // level scales the whole wet linearly, as a foley send does.
   const halfDb = bandDb(make(reverb, { level: 0.5 }), 400) - bandDb(make(reverb, {}), 400);

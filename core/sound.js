@@ -635,8 +635,9 @@ function ambience(ctx, R, name, at, spec) {
  *
  * Returns the convolver: feed it one send, or sum several into it with
  * `sumInto`, and connect it beside the dry signal. It is wet only. The browser
- * normalizes the impulse's mean power per sample, so a longer `size` plays
- * louder, and its level shifts with the sample rate.
+ * normalizes the impulse's mean power per sample and scales it inversely with
+ * the sample rate, so a longer `size` plays louder while heard wet gain holds
+ * flat across sample rates.
  */
 function room(ctx, R, name, opts = {}) {
   const who = `room ${name}`;
@@ -1732,11 +1733,12 @@ function nextPrime(n) {
  * Hz) direct arrival at sample 0 so Direct-to-Reverberant Ratio falls
  * monotonically with depth.
  *
- * At `level` 1 the 100% wet output sits level with `room()` at size 1.8 at
- * 48 kHz, its energy about 10 dB under the direct arrival at any sample rate;
- * `room()`'s level shifts with the rate, this one's does not. Its energy below 600 Hz is held
- * whatever `bright`, `dark` and `size` are, so a dark or small space loses
- * highs instead of gaining low-mids.
+ * At `level` 1 and 48 kHz the 100% wet output sits level with `room()` at size
+ * 1.8, its wet energy about 10 dB under the direct arrival. Because the impulse
+ * normalises sum-of-squares over samples, heard wet gain rises with the sample
+ * rate (~3 dB from 48 to 96 kHz), whereas `room()` holds flat across rates. Its
+ * energy below 600 Hz is held whatever `bright`, `dark` and `size` are, so a
+ * dark or small space loses highs instead of gaining low-mids.
  */
 function reverb(ctx, R, name, opts = {}) {
   const who = `reverb ${name}`;

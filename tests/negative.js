@@ -10858,6 +10858,20 @@ const MUTATIONS = [
     expect: 'reverb sits level with room at size 1.8 and holds its low-mids whatever bright, dark and size are',
   },
   {
+    why: 'reverb scales FDN gain down by sqrt(sr/48000), breaking its documented ~3 dB heard-gain rise at 96 kHz while leaving 48 kHz unchanged',
+    file: 'core/sound.js',
+    from: '  const fdnScale = fdnEnergy > 0 ? (level * 0.082) / Math.sqrt(fdnEnergy) : 0;',
+    to: '  const fdnScale = fdnEnergy > 0 ? (level * 0.082) / Math.sqrt((fdnEnergy * sr) / 48000) : 0;',
+    expect: 'reverb sits level with room at size 1.8 and holds its low-mids whatever bright, dark and size are',
+  },
+  {
+    why: 'room hardcodes 48000 Hz in its decay low-pass filter, breaking its flat heard wet gain at 96 kHz while leaving 48 kHz unchanged',
+    file: 'core/sound.js',
+    from: '      const a = Math.exp((-2 * Math.PI * bright * (dark / bright) ** u) / rate);',
+    to: '      const a = Math.exp((-2 * Math.PI * bright * (dark / bright) ** u) / 48000);',
+    expect: 'reverb sits level with room at size 1.8 and holds its low-mids whatever bright, dark and size are',
+  },
+  {
     why: 'tube under-corrects closed-curve holonomy to 0.8x, leaving residual twist across the seam',
     file: 'core/solid.js',
     from: '      const phi = -theta * (arc[i] / totalLen), cp = Math.cos(phi), sp = Math.sin(phi);',
