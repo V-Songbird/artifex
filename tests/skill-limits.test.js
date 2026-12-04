@@ -2,8 +2,9 @@
 
 // Every host loads SKILL.md, and each has limits. Antigravity reads only the
 // first 24,000 bytes of the body, so anything past that is never seen; the
-// Agent Skills format caps the frontmatter fields. Long guidance belongs in the
-// reference files the body routes to.
+// Agent Skills format caps the frontmatter fields. Reference files under
+// skills/artifex/ hold concise pure-tool API and CLI contracts only, capped at
+// RUNTIME_TOTAL_BYTES across SKILL.md and reference/*.md combined.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -12,6 +13,7 @@ const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
 const BODY_BYTES = 24000;
+const RUNTIME_TOTAL_BYTES = 60000;
 const DESCRIPTION_CHARS = 1024;
 const COMPATIBILITY_CHARS = 500;
 
@@ -45,6 +47,21 @@ function problems(folder, text) {
   return out;
 }
 
+function runtimeSkillBytes(dir) {
+  let total = fs.statSync(path.join(dir, 'SKILL.md')).size;
+  const refDir = path.join(dir, 'reference');
+  if (fs.existsSync(refDir)) {
+    for (const entry of fs.readdirSync(refDir, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.endsWith('.md')) total += fs.statSync(path.join(refDir, entry.name)).size;
+    }
+  }
+  return total;
+}
+
+function runtimeTotalProblems(bytes) {
+  return bytes < RUNTIME_TOTAL_BYTES ? [] : [`skills/artifex Markdown is ${bytes} bytes, not under ${RUNTIME_TOTAL_BYTES}`];
+}
+
 const folders = fs.readdirSync(path.join(ROOT, 'skills'), { withFileTypes: true })
   .filter((e) => e.isDirectory() && fs.existsSync(path.join(ROOT, 'skills', e.name, 'SKILL.md')))
   .map((e) => e.name);
@@ -59,6 +76,10 @@ for (const folder of folders) {
   });
 }
 
+test('skills/artifex total Markdown stays under the 60 kB pure-tool budget', () => {
+  assert.deepStrictEqual(runtimeTotalProblems(runtimeSkillBytes(path.join(ROOT, 'skills', 'artifex'))), []);
+});
+
 test('each limit is reported when broken', () => {
   const front = (name, extra = '') => `---\nname: ${name}\ndescription: d\n${extra}---\n`;
   assert.deepStrictEqual(problems('a', front('a') + 'x'.repeat(BODY_BYTES - 1)), []);
@@ -68,4 +89,6 @@ test('each limit is reported when broken', () => {
   assert.deepStrictEqual(problems('a', `---\nname: a\ndescription: ${'d'.repeat(1025)}\n---\n`), ['description is 1025 characters, over 1024']);
   assert.deepStrictEqual(problems('a', front('a', `compatibility: ${'c'.repeat(501)}\n`)), ['compatibility is 501 characters, over 500']);
   assert.deepStrictEqual(problems('a', 'no frontmatter here'), ['no frontmatter']);
+  assert.deepStrictEqual(runtimeTotalProblems(RUNTIME_TOTAL_BYTES - 1), []);
+  assert.deepStrictEqual(runtimeTotalProblems(RUNTIME_TOTAL_BYTES), [`skills/artifex Markdown is ${RUNTIME_TOTAL_BYTES} bytes, not under ${RUNTIME_TOTAL_BYTES}`]);
 });

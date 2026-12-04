@@ -11,7 +11,8 @@ A JavaScript library and agent skill for making art from code: one seeded piece 
 
 ## Rules that outrank everything
 
-- Shared helpers, the skill and the style guides assume nothing about what a piece depicts; an algorithm for one example lives with that example ([subject neutrality](docs/knowledge/subject-neutrality.md)).
+- Pure-tool neutrality: shared helpers, `tools/` and `skills/artifex/` assume nothing about subject matter AND prescribe no art direction, composition, palette, lighting, anatomy, story structure or authoring ceremony ([subject neutrality](docs/knowledge/subject-neutrality.md)). Tools and scaffolds validate mathematical, contract and accessibility invariants only, never throwing on aesthetic choices; `skills/artifex/` documents engine APIs and CLI flags only (`< 60 kB` total Markdown, enforced in `tests/skill-limits.test.js`).
+- External piece pages bundle only reached modules (`reach()`), never all `core/` or `examples/`, so delivered output stays lean against standalone HTML.
 - When the public contract changes, `FIELDS`, [the piece API](docs/apis/piece-api.md) and [the runtime skill](skills/artifex/SKILL.md) with its references change together.
 - Public files never link to or depend on `.private/`, `docs/tasks/`, `docs/decisions/`, `docs/knowledge/private/` or `docs/apis/private/`; `tests/skill-links.test.js` refuses it.
 - The open library ships no named style and no showcase site: `builtin.json` stays empty (`tests/styles.test.js` checks it). Styles come as style packs.
