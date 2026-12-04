@@ -220,8 +220,9 @@ A session is a pure function of the seed, the parameters and the input log, so `
 | `targetsAt(piece, state, t)` | Evaluates and validates `piece.play.targets(state, t)` at `t` (default `0`), returning normalized copies, or `[]` when `play.targets` is omitted. |
 | `hitTarget(targets, x, y)` | Returns the last matching target's `name` (painter's order) for design point `(x, y)`, or `null`. |
 | `targetCenter(target)` | Returns a representative interior point `{ x, y }` of a validated rect, circle or polygon target (using an interior scanline midpoint fallback for concave polygons). |
+| `hitPoint(targets, name)` | Returns an unoccluded interior hit point `{ x, y }` for target `name` among `targets` (painter's order), preferring `targetCenter`, or `null` when absent or completely covered by later targets. |
 | `smallTargets(targets, minSize)` | Returns `[{ name, label, w, h }]` for every target whose bounding box width or height is under `minSize` design units (default `MIN_TARGET_PX`, 24). Never throws on small targets. |
-| `autoSession(piece, options)` | Synthesizes a deterministic pointer-press session for a piece declaring `play.targets`, pressing each discovered target in turn (scaling default `leadTicks`, `holdTicks`, and `settleTicks` with `hz`, up to `maxPresses` = 32) and returning `{ session, presses, smallTargets, ticks }`. |
+| `autoSession(piece, options)` | Synthesizes a deterministic pointer-press session for a piece declaring `play.targets`, pressing each reachable target in turn (scaling default `leadTicks`, `holdTicks`, and `settleTicks` with `hz`, up to `maxPresses` = 32) and returning `{ session, presses, unreachable, smallTargets, ticks }`. |
 | `cueNode(ctx, R, cue, at)`, `renderCues(ctx, R, cues, hz, duration)` | One cue's sound started at `at` seconds, and every cue before `duration` rendered dry and through one room into `ctx.destination`, each input taking at most two, so the same cues render the same bytes. |
 | `digest(log)` | The log's digest, `fnv1a32:` and 8 hex digits, as a session's files record it. |
 

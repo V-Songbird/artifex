@@ -760,7 +760,7 @@ var heardCues = 0, liveSource = null, liveRoom = null;
 
 function updateCursor() {
   if (!c.style) return;
-  if (!playSession || !current || !current.play || !current.play.targets) { c.style.cursor = ''; return; }
+  if (!playSession || !current || !current.play || !current.play.targets || !listens('pointer')) { c.style.cursor = ''; return; }
   var hit = hoverPoint ? playMod.hitTarget(lastTargets, hoverPoint.x, hoverPoint.y) : null;
   c.style.cursor = hit ? 'pointer' : 'default';
 }
@@ -769,9 +769,8 @@ function activateTarget(name) {
   if (!playSession || !listens('pointer')) return;
   var list = lastTargets;
   try { list = playSession.targets((playSession.tick + 1) / current.play.hz); } catch (e) { /* fall back to lastTargets */ }
-  var item = list.find(function (t) { return t.name === name; });
-  if (!item) return;
-  var pt = playMod.targetCenter(item);
+  var pt = playMod.hitPoint(list, name);
+  if (!pt) return;
   wakeSound();
   playQueue.push({ kind: 'down', x: pt.x, y: pt.y });
   playQueue.push({ kind: 'up', x: pt.x, y: pt.y });
@@ -781,7 +780,7 @@ function activateTarget(name) {
 function syncTargets(list) {
   var host = document.getElementById('targets');
   if (!host) return;
-  if (!playSession || !current || !current.play || !current.play.targets) {
+  if (!playSession || !current || !current.play || !current.play.targets || !listens('pointer')) {
     host.hidden = true;
     if (host.children.length || host.innerHTML) host.innerHTML = '';
     focusedTarget = null;
@@ -795,6 +794,7 @@ function syncTargets(list) {
   if (same) {
     for (var i = 0; i < list.length; i++) {
       if (host.children[i].textContent !== list[i].label) host.children[i].textContent = list[i].label;
+      if (document.activeElement && document.activeElement === host.children[i]) focusedTarget = list[i].name;
     }
     return;
   }

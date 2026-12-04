@@ -386,9 +386,33 @@ test('play.targets validates shapes, resolves painter-order hits and moving targ
   const a2 = play.autoSession(piece, { seed: 7 });
   assert.deepEqual(a1, a2, 'autoSession is deterministic');
   assert.deepEqual(a1.presses.map((p) => p.name), ['mover', 'top-disc', 'concave', 'tiny', 'second']);
+  assert.deepEqual(a1.unreachable, []);
   assert.deepEqual(a1.smallTargets, [{ name: 'tiny', label: 'Tiny pin', w: 16, h: 18 }]);
   const rerun = play.rerun(piece, a1.session);
   assert.deepEqual(rerun.state.hits.map((h) => h.target), ['mover', 'top-disc', 'concave', 'tiny', 'second']);
+
+  // Fully occluded target is reported as unreachable (not falsely logged as pressed); hitPoint returns null for it.
+  const coveredPiece = {
+    name: 'covered-piece',
+    size: { w: 100, h: 100 },
+    state: () => ({ hits: [] }),
+    play: {
+      hz: 20,
+      targets: () => [
+        { name: 'under', label: 'Hidden under', x: 40, y: 40, w: 20, h: 20 },
+        { name: 'over', label: 'Cover sheet', x: 0, y: 0, w: 100, h: 100 },
+      ],
+      step(st, inputs) { for (const e of inputs) if (e.kind === 'down') st.hits.push(e.target); },
+    },
+    draw() {},
+  };
+  const covTargets = play.targetsAt(coveredPiece, {}, 0);
+  assert.equal(play.hitPoint(covTargets, 'under'), null);
+  assert.deepEqual(play.hitPoint(covTargets, 'over'), { x: 50, y: 50 });
+  const covAuto = play.autoSession(coveredPiece, { seed: 1 });
+  assert.deepEqual(covAuto.presses.map((p) => p.name), ['over']);
+  assert.deepEqual(covAuto.unreachable, [{ name: 'under', label: 'Hidden under', reason: 'occluded' }]);
+  assert.deepEqual(play.rerun(coveredPiece, covAuto.session).state.hits, ['over']);
 
   // autoSession refuses pieces without play.targets or without pointer input.
   assert.throws(() => play.autoSession(FIXTURE), /declares no play\.targets/);

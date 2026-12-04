@@ -10892,6 +10892,34 @@ const MUTATIONS = [
     to: '    ? { scale: view, reducedMotion: s.reducedMotion, focus: null }',
     expect: 'a piece declaring play.targets toggles cursor over targets, passes clock.focus without a page ring, preserves AT button focus across moving targets, and activates at live coordinates',
   },
+  {
+    why: 'activateTarget uses stale drawn lastTargets instead of live (tick + 1) / hz coordinates',
+    file: 'tools/build-page.js',
+    from: '  try { list = playSession.targets((playSession.tick + 1) / current.play.hz); } catch (e) { /* fall back to lastTargets */ }',
+    to: '  try { list = lastTargets; } catch (e) { /* fall back to lastTargets */ }',
+    expect: 'a piece declaring play.targets toggles cursor over targets, passes clock.focus without a page ring, preserves AT button focus across moving targets, and activates at live coordinates',
+  },
+  {
+    why: 'activateTarget presses targetCenter without occlusion check, activating overlapping targets instead',
+    file: 'tools/build-page.js',
+    from: '  var pt = playMod.hitPoint(list, name);',
+    to: '  var pt = playMod.targetCenter(list.find(function (t) { return t.name === name; }));',
+    expect: 'a piece declaring play.targets toggles cursor over targets, passes clock.focus without a page ring, preserves AT button focus across moving targets, and activates at live coordinates',
+  },
+  {
+    why: 'autoSession falls back to targetCenter on fully occluded targets, falsely reporting them as pressed',
+    file: 'core/play.js',
+    from: '      const found = hitPoint(live, item.name);',
+    to: '      const found = hitPoint(live, item.name) || targetCenter(item);',
+    expect: 'play.targets validates shapes, resolves painter-order hits and moving targets, passes input.target to step, reports <24px targets, and synthesizes deterministic autoSession',
+  },
+  {
+    why: 'syncTargets mirrors dead focusable buttons for key-only pieces that do not listen to pointer input',
+    file: 'tools/build-page.js',
+    from: "  if (!playSession || !current || !current.play || !current.play.targets || !listens('pointer')) {\n    host.hidden = true;",
+    to: '  if (!playSession || !current || !current.play || !current.play.targets) {\n    host.hidden = true;',
+    expect: 'the built page includes the visually-hidden #targets container and populates accessible buttons only when play.targets is declared',
+  },
 
 ];
 

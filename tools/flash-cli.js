@@ -491,7 +491,11 @@ async function main(args = process.argv.slice(2), run = countFlashes, cwd = call
     ...(target.box && { box: target.box }),
     ...(target.reframe && { reframe: target.reframe }),
     ...(target.session && { session: target.session.name }),
-    ...(target.session && target.session.auto && { smallTargets: target.session.smallTargets, presses: target.session.presses }),
+    ...(target.session && target.session.auto && {
+      smallTargets: target.session.smallTargets,
+      presses: target.session.presses,
+      ...(target.session.unreachable && target.session.unreachable.length && { unreachable: target.session.unreachable }),
+    }),
     ...(target.markFile && markPng && { mark: target.markFile }),
   };
   if (options.json) {

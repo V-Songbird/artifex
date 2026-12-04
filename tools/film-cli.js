@@ -447,7 +447,9 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   const forced = options.browser.force;
   const gpuCrash = options.crashGpu !== undefined && { atMs: options.crashGpu, crashed: !!crashed };
   const looks = filmLooks(target, report);
-  const autoReport = target.session && target.session.auto ? { presses: target.session.presses, smallTargets: target.session.smallTargets } : null;
+  const autoReport = target.session && target.session.auto
+    ? { presses: target.session.presses, smallTargets: target.session.smallTargets, ...(target.session.unreachable && target.session.unreachable.length && { unreachable: target.session.unreachable }) }
+    : null;
   fs.writeFileSync(reportFile, JSON.stringify({ file: target.file, piece: target.name, browser, ...report, ...(forced && { forced }), ...(gpuCrash && { gpuCrash }), ...(decoded && { decoded }), ...(writtenCaptions && { captions: writtenCaptions }), ...(autoReport && { smallTargets: autoReport.smallTargets, autoSession: autoReport }), looks }, null, 2) + '\n');
   const crashNote = !gpuCrash ? '' : gpuCrash.crashed ? ' GPU process crashed ' + gpuCrash.atMs + ' ms into the export.' : ' The export ended before ' + gpuCrash.atMs + ' ms, so the GPU process was not crashed.';
   const soundNote = !decoded ? '' : decoded.file ? ' Decoded soundtrack: ' + shown(soundFile) + '.' : ' The soundtrack could not be decoded to draw it: ' + decoded.error + '.';

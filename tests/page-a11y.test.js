@@ -101,6 +101,15 @@ test('the built page includes the visually-hidden #targets container and populat
         play: { step() {} },
         draw(g) { g.fillRect(0, 0, 10, 10); },
       },
+      keyOnly: {
+        name: 'key-only', size: { w: 80, h: 60 },
+        play: {
+          inputs: ['key'],
+          step() {},
+          targets: () => [{ name: 'k', label: 'Key action', x: 10, y: 10, w: 30, h: 30 }],
+        },
+        draw(g) { g.fillRect(0, 0, 10, 10); },
+      },
     };
   }
   const { api, elements } = fakePage({ modules: { 'examples/index.js': mixedRegistry }, fields: () => ({ disabled: false, style: {} }) });
@@ -111,5 +120,8 @@ test('the built page includes the visually-hidden #targets container and populat
   assert.equal(host.children[0].textContent, 'Start round');
   api.select('plainPlay');
   assert.equal(host.hidden, true);
+  assert.equal(host.children.length, 0);
+  api.select('keyOnly');
+  assert.equal(host.hidden, true, 'key-only piece omits pointer target buttons');
   assert.equal(host.children.length, 0);
 });

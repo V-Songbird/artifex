@@ -3188,7 +3188,7 @@ function planStrip(p, strip, inPage = false) {
     if (cell.contact && (i === 0 || marks[i - 1].contact !== cell.contact)) cell.column = ((cell.offset - CONTACT_WINDOW[0]) % columns) + 1;
     return cell;
   });
-  const layout = { cells, frames: n, hz, scale, width, height, columns, loupe, seed, ...(contacts && { contacts: contacts.length }), ...(strip.parts && { parts: strip.parts }), ...(strip.figures && { figures: strip.figures, film: filmScale(p) }), ...(strip.samples && { samples: strip.samples }), ...(strip.twoValues && { twoValues: strip.twoValues }), ...(pageShots && { pageShots }), ...(rig && { armature: { rules: ARMATURE_RULES, faults: rigFaults } }), ...(strip.session && strip.session.auto && { smallTargets: strip.session.smallTargets, presses: strip.session.presses }) };
+  const layout = { cells, frames: n, hz, scale, width, height, columns, loupe, seed, ...(contacts && { contacts: contacts.length }), ...(strip.parts && { parts: strip.parts }), ...(strip.figures && { figures: strip.figures, film: filmScale(p) }), ...(strip.samples && { samples: strip.samples }), ...(strip.twoValues && { twoValues: strip.twoValues }), ...(pageShots && { pageShots }), ...(rig && { armature: { rules: ARMATURE_RULES, faults: rigFaults } }), ...(strip.session && strip.session.auto && { smallTargets: strip.session.smallTargets, presses: strip.session.presses, ...(strip.session.unreachable && strip.session.unreachable.length && { unreachable: strip.session.unreachable }) }) };
   if (strip.at && hz) {
     // Distinct --at seconds that fall in one frame draw the same picture twice.
     const byFrame = new Map();
@@ -3273,7 +3273,7 @@ function autoStripSession(piece, strip) {
     throw refuse(e.message);
   }
   return Object.defineProperty(
-    { path: null, file: auto.session, name, auto: true, presses: auto.presses, smallTargets: auto.smallTargets },
+    { path: null, file: auto.session, name, auto: true, presses: auto.presses, unreachable: auto.unreachable, smallTargets: auto.smallTargets },
     'film',
     { value: film },
   );
@@ -4286,6 +4286,7 @@ ${soundDraw}${styleDraw}
   if (refusal) window.__sheet.refusal = refusal;
   if (STRIP && STRIP.smallTargets) window.__sheet.smallTargets = STRIP.smallTargets;
   if (STRIP && STRIP.presses) window.__sheet.presses = STRIP.presses;
+  if (STRIP && STRIP.unreachable) window.__sheet.unreachable = STRIP.unreachable;
 ${sweeping ? '  window.__sheet.sensitivity = sweepSensitivity(SWEEP, grids, SENS_RULES);\n' : ''}${layout && layout.motion ? '  window.__sheet.motion = motion;\n' : ''}  if (beatList) { var beats = beatSummary(beatList, STRIP.frames, STRIP.hz, results, lumas, null); if (beats) window.__sheet.beats = beats; }
   // --cuts: each cut's focus points and jump with what its pair measured; null measures where a cell failed.
   if (STRIP && STRIP.cuts) window.__sheet.cuts = STRIP.cuts.cuts.map(function (c) {

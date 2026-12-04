@@ -204,18 +204,26 @@ function targetCenter(item) {
   return { x: b.x + b.w / 2, y: b.y + b.h / 2 };
 }
 
-/** An unoccluded interior hit point for `item` among `live` targets, preferring `targetCenter(item)`. */
-function hitPointFor(live, item) {
+/**
+ * An unoccluded interior hit point `{ x, y }` for target `name` among `targets`
+ * (painter's order), preferring `targetCenter`, then sampling a 7x7 interior
+ * grid inside its bounding box. Returns `null` when the target is absent or
+ * completely covered by later targets.
+ */
+function hitPoint(targets, name) {
+  if (!Array.isArray(targets) || typeof name !== 'string') return null;
+  const item = targets.find((t) => t.name === name);
+  if (!item) return null;
   const pt = targetCenter(item);
-  if (hitTarget(live, pt.x, pt.y) === item.name) return pt;
+  if (hitTarget(targets, pt.x, pt.y) === item.name) return pt;
   const b = targetBounds(item);
-  for (let iy = 1; iy <= 5; iy++) {
-    for (let ix = 1; ix <= 5; ix++) {
-      const x = b.x + (b.w * ix) / 6, y = b.y + (b.h * iy) / 6;
-      if (hitTarget(live, x, y) === item.name) return { x, y };
+  for (let iy = 1; iy <= 7; iy++) {
+    for (let ix = 1; ix <= 7; ix++) {
+      const x = b.x + (b.w * ix) / 8, y = b.y + (b.h * iy) / 8;
+      if (hitTarget(targets, x, y) === item.name) return { x, y };
     }
   }
-  return pt;
+  return null;
 }
 
 /**
@@ -498,40 +506,51 @@ function autoSession(piece, opt = {}) {
   if (!Number.isFinite(minTargetPx) || minTargetPx <= 0) throw refuse('autoSession: minTargetPx must be a positive finite number');
 
   const s = session(p, opt.seed, opt.params, { reducedMotion: !!opt.reducedMotion });
-  const pressed = new Set(), presses = [], smallByName = new Map();
-  const recordSmall = (list) => {
+  const pressed = new Set(), presses = [], seenTargets = new Map(), smallByName = new Map();
+  const inspect = (list) => {
+    for (const item of list) seenTargets.set(item.name, item.label);
     for (const item of smallTargets(list, minTargetPx)) {
       const prev = smallByName.get(item.name);
       if (!prev || Math.min(item.w, item.h) < Math.min(prev.w, prev.h)) smallByName.set(item.name, item);
     }
   };
-  recordSmall(s.targets(0));
+  inspect(s.targets(0));
   for (let i = 0; i < leadTicks; i++) s.advance([]);
   while (presses.length < maxPresses) {
     const downTick = s.tick + 1;
     const live = s.targets(downTick / hz);
-    recordSmall(live);
-    const chosen = live.find((item) => !pressed.has(item.name));
+    inspect(live);
+    let chosen = null, pt = null;
+    for (const item of live) {
+      if (pressed.has(item.name)) continue;
+      const found = hitPoint(live, item.name);
+      if (found) { chosen = item; pt = found; break; }
+    }
     if (!chosen) break;
-    const pt = hitPointFor(live, chosen);
     s.advance([{ kind: 'down', x: pt.x, y: pt.y }]);
     pressed.add(chosen.name);
     presses.push({ name: chosen.name, label: chosen.label, tick: downTick, x: +pt.x.toFixed(2), y: +pt.y.toFixed(2) });
     for (let i = 1; i < holdTicks; i++) s.advance([]);
     const upTick = s.tick + 1;
     const afterLive = s.targets(upTick / hz);
-    recordSmall(afterLive);
-    const same = afterLive.find((item) => item.name === chosen.name);
-    const upPt = same ? hitPointFor(afterLive, same) : pt;
+    inspect(afterLive);
+    const upPt = hitPoint(afterLive, chosen.name) || pt;
     s.advance([{ kind: 'up', x: upPt.x, y: upPt.y }]);
     for (let i = 0; i < settleTicks; i++) s.advance([]);
   }
-  recordSmall(s.targets(s.tick / hz));
-  return { session: s.save(), presses, smallTargets: [...smallByName.values()], ticks: s.tick };
+  const finalLive = s.targets(s.tick / hz);
+  inspect(finalLive);
+  const unreachable = [];
+  for (const [name, label] of seenTargets) {
+    if (!pressed.has(name) && finalLive.some((item) => item.name === name) && !hitPoint(finalLive, name)) {
+      unreachable.push({ name, label, reason: 'occluded' });
+    }
+  }
+  return { session: s.save(), presses, unreachable, smallTargets: [...smallByName.values()], ticks: s.tick };
 }
 
 module.exports = {
   session, rerun, checkSession, digest, film, cueNode, renderCues,
-  targetsAt, hitTarget, targetCenter, smallTargets, autoSession,
+  targetsAt, hitTarget, targetCenter, hitPoint, smallTargets, autoSession,
   MAX_EVENTS, MAX_TICKS, MIN_TARGET_PX, MAX_TARGETS,
 };

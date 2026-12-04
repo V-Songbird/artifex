@@ -360,6 +360,22 @@ test('a piece declaring play.targets toggles cursor over targets, passes clock.f
           g.fillRect(0, 0, 10 + st.hits.length, 10);
         },
       },
+      occluded: {
+        name: 'occluded', size: { w: 100, h: 100 }, seed: 1,
+        state: () => ({ hits: [] }),
+        play: {
+          hz: 20,
+          targets: () => [
+            { name: 'panel', label: 'Panel', x: 0, y: 0, w: 100, h: 100 },
+            { name: 'buried', label: 'Buried', x: 45, y: 45, w: 10, h: 10 },
+            { name: 'close', label: 'Close', x: 40, y: 40, w: 20, h: 20 },
+          ],
+          step(st, inputs) {
+            for (const e of inputs) if (e.kind === 'down') st.hits.push(e.target);
+          },
+        },
+        draw(g) { g.fillRect(0, 0, 10, 10); },
+      },
     };
   }
   const clock = { now: 0 };
@@ -403,13 +419,13 @@ test('a piece declaring play.targets toggles cursor over targets, passes clock.f
   assert.equal(host.children[0], firstPadBtn, 'button element is reconciled in place across moving targets');
   assert.equal(api.read().play.focus, 'pad');
 
-  // Activating the moved pad button dispatches pointer down+up at the live moved center (x = 36 at tick 11 -> t = 0.55 s).
+  // Activating the moved pad button dispatches pointer down+up at the live moved center (x = 36 at tick 11 -> t = 0.55 s, vs stale drawn 35 at t = 0.5 s).
   firstPadBtn.onclick();
   frame(clock.now = 550);
   const rerun = api.play.rerun(api.examples.targeted, plain(api.saveSession()));
   assert.equal(rerun.state.hits.length, 1);
   assert.equal(rerun.state.hits[0].target, 'pad');
-  assert.ok(rerun.state.hits[0].x > 30, 'activation used live moved coordinates');
+  assert.equal(rerun.state.hits[0].x, 36, 'activation uses live (tick + 1) / hz coordinates, not stale drawn coordinates');
 
   // Blurring clears clock.focus; pointerdown on canvas also clears focus.
   firstPadBtn.onblur();
@@ -419,4 +435,14 @@ test('a piece declaring play.targets toggles cursor over targets, passes clock.f
   assert.equal(api.read().play.focus, 'btn');
   c.onpointerdown(press('down', 75, 50));
   assert.equal(api.read().play.focus, null);
+
+  // Occlusion-aware AT activation: activating 'panel' whose center is covered by 'close' hits 'panel', and activating fully covered 'buried' does not hit 'close'.
+  api.select('occluded');
+  assert.deepEqual(host.children.map((b) => b.dataset.target), ['panel', 'buried', 'close']);
+  host.children[0].onclick();
+  frame(clock.now = 600);
+  host.children[1].onclick();
+  frame(clock.now = 650);
+  const occRerun = api.play.rerun(api.examples.occluded, plain(api.saveSession()));
+  assert.deepEqual(plain(occRerun.state.hits), ['panel']);
 });

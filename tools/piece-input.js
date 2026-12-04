@@ -218,7 +218,7 @@ function autoSessionInput(piece, options, file, refuse, ext = path.extname(file)
   const beside = path.join(path.dirname(output), name);
   return {
     file: auto.session, name, film, text, path: null, beside, output,
-    auto: true, presses: auto.presses, smallTargets: auto.smallTargets,
+    auto: true, presses: auto.presses, unreachable: auto.unreachable, smallTargets: auto.smallTargets,
   };
 }
 
