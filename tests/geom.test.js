@@ -17,7 +17,7 @@ const {
   ring, ribbon, keyOutline, keyFaults, matchOutlines, morphOutline,
   restOnCurve, within, above, clearOf, distribute,
 } = require('../core/geom.js');
-const { fill, outline, crossContours, grow } = require('../core/path.js');
+const { fill, outline, bandEdges, crossContours, grow, preparePath, pathFrames } = require('../core/path.js');
 const { pose, project } = require('../core/armature.js');
 const { rng } = require('../core/rand.js');
 
@@ -2185,5 +2185,210 @@ test('morphOutline refuses rings that wind opposite ways, and matchOutlines keep
     const a = [[0, 0], [50, 0], [50 + eps, 0], [100, 0], [100, 100], [0, 100]];
     const kept = new Set(matchOutlines(a, [[0, 0], [120, 0], [60, 100]]).a.map(key));
     assert.deepEqual(a.filter((p) => !kept.has(key(p))), [], `a vertex ${eps} from its neighbour survives`);
+  }
+});
+
+test('pathFrames samples evenly spaced unit tangent/normal frames along open and closed paths matching preparePath', () => {
+  const ell = [[0, 0], [30, 0], [30, 40]];
+  const prep = preparePath(ell);
+  const bySpacing = pathFrames(ell, 10);
+  assert.strictEqual(bySpacing.length, 8);
+  assert.strictEqual(bySpacing[0].u, 0);
+  assert.strictEqual(bySpacing[0].length, 0);
+  assert.strictEqual(bySpacing[bySpacing.length - 1].u, 1);
+  assert.strictEqual(bySpacing[bySpacing.length - 1].length, prep.total);
+  for (let i = 0; i < bySpacing.length; i++) {
+    const f = bySpacing[i];
+    const s = prep.sampleAt(f.length);
+    assert.ok(near(f.point[0], s.point[0], 1e-12) && near(f.point[1], s.point[1], 1e-12), `frame ${i} point`);
+    assert.ok(near(Math.hypot(f.tangent[0], f.tangent[1]), 1, 1e-12), `frame ${i} unit tangent`);
+    assert.ok(near(Math.hypot(f.normal[0], f.normal[1]), 1, 1e-12), `frame ${i} unit normal`);
+    assert.strictEqual(f.tangent[0] * f.normal[0] + f.tangent[1] * f.normal[1], 0, `frame ${i} orthogonal`);
+    assert.ok(near(f.tangent[0] * f.normal[1] - f.tangent[1] * f.normal[0], 1, 1e-12), `frame ${i} left normal`);
+    if (i > 0) {
+      assert.ok(f.u > bySpacing[i - 1].u, `frame ${i} monotonic u`);
+      assert.ok(near(f.length - bySpacing[i - 1].length, 10, 1e-12), `frame ${i} even step`);
+    }
+  }
+  assert.ok(near(bySpacing[0].tangent[0], 1) && near(bySpacing[0].tangent[1], 0));
+  assert.ok(near(bySpacing[0].normal[0], 0) && near(bySpacing[0].normal[1], 1));
+  assert.ok(near(bySpacing[7].tangent[0], 0) && near(bySpacing[7].tangent[1], 1));
+  assert.ok(near(bySpacing[7].normal[0], -1) && near(bySpacing[7].normal[1], 0));
+
+  const byCount = pathFrames(ell, { count: 5 });
+  assert.deepStrictEqual(byCount.map((f) => f.u), [0, 0.25, 0.5, 0.75, 1]);
+  assert.deepStrictEqual(byCount.map((f) => f.length), [0, 17.5, 35, 52.5, 70]);
+
+  const single = pathFrames(ell, { count: 1 });
+  assert.strictEqual(single.length, 1);
+  assert.strictEqual(single[0].u, 0);
+  assert.strictEqual(single[0].length, 0);
+  assert.deepStrictEqual(single[0].point, [0, 0]);
+
+  const wideSpacing = pathFrames(ell, 500);
+  assert.deepStrictEqual(wideSpacing.map((f) => f.u), [0, 1]);
+
+  // Smooth curve with consecutive duplicate points and detached output arrays.
+  const curve = bezier([[40, 180], [[110, 40], [230, 40], [300, 170]]], 4);
+  const withDup = [curve[0], [...curve[0]], ...curve.slice(1)];
+  const prepCurve = preparePath(withDup);
+  const curveFrames = pathFrames(withDup, { count: 17 });
+  assert.strictEqual(curveFrames.length, 17);
+  assert.strictEqual(curveFrames[16].length, prepCurve.total);
+  const step = prepCurve.total / 16;
+  for (let i = 0; i < curveFrames.length; i++) {
+    const f = curveFrames[i];
+    if (!near(Math.hypot(f.tangent[0], f.tangent[1]), 1, 1e-12) || !near(Math.hypot(f.normal[0], f.normal[1]), 1, 1e-12)) {
+      assert.fail(`curve frame ${i} not unit`);
+    }
+    if (i > 0 && !near(f.length - curveFrames[i - 1].length, step, 1e-10)) {
+      assert.fail(`curve frame ${i} uneven step ${f.length - curveFrames[i - 1].length} vs ${step}`);
+    }
+  }
+  curveFrames[0].point[0] = -9999;
+  assert.strictEqual(withDup[0][0], 40, 'mutating frame point does not change input');
+
+  // Closed loop: evenly spaced without repeating the seam.
+  const loopPrep = preparePath(SQUARE, { close: true });
+  const loopSpacing = pathFrames(SQUARE, { spacing: 4, close: true });
+  assert.strictEqual(loopSpacing.length, 4);
+  assert.deepStrictEqual(loopSpacing.map((f) => f.u), [0, 0.25, 0.5, 0.75]);
+  assert.deepStrictEqual(loopSpacing.map((f) => f.length), [0, 4, 8, 12]);
+  assert.strictEqual(loopPrep.total, 16);
+  const loopCount = pathFrames(SQUARE, { count: 8, close: true });
+  assert.strictEqual(loopCount.length, 8);
+  assert.ok(near(loopCount[7].u, 7 / 8, 1e-12) && near(loopCount[7].length, 14, 1e-12));
+
+  // Two-point line with close: true follows preparePath (not closed).
+  const two = pathFrames([[0, 0], [10, 0]], { count: 3, close: true });
+  assert.deepStrictEqual(two.map((f) => f.u), [0, 0.5, 1]);
+});
+
+test('bandEdges returns forward left and right polylines matching outline boundary on open, tapered and closed curves', () => {
+  const distToBoundary = (p, poly) => {
+    let best = Infinity;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+      const d = Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+      if (d < best) best = d;
+    }
+    return best;
+  };
+
+  // Straight bunched line: width follows arc length u, both edges run forward.
+  const bunched = [[0, 0], [10, 0], [20, 0], [100, 0]];
+  const wLin = (u) => 2 + 8 * u;
+  const straight = bandEdges(bunched, wLin);
+  assert.strictEqual(straight.left.length, 4);
+  assert.strictEqual(straight.right.length, 4);
+  assert.ok(near(straight.left[1][0], 10) && near(straight.left[1][1], 1.4));
+  assert.ok(near(straight.right[1][0], 10) && near(straight.right[1][1], -1.4));
+  assert.deepStrictEqual([...straight.left, ...straight.right.slice().reverse()], outline(bunched, wLin, { cap: 'butt' }));
+
+  // Constant number, per-point array, zero width, and taper-to-zero.
+  const constant = bandEdges(bunched, 6);
+  assert.deepStrictEqual([...constant.left, ...constant.right.slice().reverse()], outline(bunched, () => 6, { cap: 'butt' }));
+  const perPt = bandEdges(bunched, [2, 4, 6, 8]);
+  assert.deepStrictEqual([...perPt.left, ...perPt.right.slice().reverse()], outline(bunched, [2, 4, 6, 8], { cap: 'butt' }));
+  const zero = bandEdges([[0, 0], [10, 0]], 0);
+  assert.deepStrictEqual(zero.left, [[0, 0], [10, 0]]);
+  assert.deepStrictEqual(zero.right, [[0, 0], [10, 0]]);
+  const tapered = bandEdges([[0, 0], [50, 0], [100, 0]], (u) => 20 * (1 - u));
+  assert.deepStrictEqual(tapered.left[2], [100, 0]);
+  assert.deepStrictEqual(tapered.right[2], [100, 0]);
+
+  // Right-angle corner matches outline mitre and cut; tight miterLimit bevels outer corner.
+  const cornerLine = [[0, 0], [40, 0], [40, 40]];
+  const rightAngle = bandEdges(cornerLine, 8);
+  assert.deepStrictEqual([...rightAngle.left, ...rightAngle.right.slice().reverse()], outline(cornerLine, () => 8, { cap: 'butt' }));
+  const bevelled = bandEdges(cornerLine, 8, { miterLimit: 1.2 });
+  assert.deepStrictEqual([...bevelled.left, ...bevelled.right.slice().reverse()], outline(cornerLine, () => 8, { cap: 'butt', miterLimit: 1.2 }));
+  assert.strictEqual(bevelled.right.length, 4, 'outer corner bevels past miterLimit');
+
+  // Tapering Bezier curve: clean non-folding edges matching outline's boundary.
+  const spine = bezier([[40, 180], [[110, 40], [230, 40], [300, 170]]], 4);
+  const wTaper = (u) => 28 * (1 - 0.72 * u);
+  const { left, right } = bandEdges(spine, wTaper);
+  const outButt = outline(spine, wTaper, { cap: 'butt' });
+  assert.strictEqual(left.length, spine.length, 'inner tapered edge does not fold back to centreline');
+  assert.strictEqual(right.length, spine.length, 'outer tapered edge joins cleanly without bevel clutter');
+  for (let i = 0; i < left.length; i++) {
+    const dl = distToBoundary(left[i], outButt);
+    const dr = distToBoundary(right[i], outButt);
+    if (dl > 1e-11 || dr > 1e-11) assert.fail(`tapered vertex ${i} off outline boundary: left=${dl}, right=${dr}`);
+  }
+  const leftFrames = pathFrames(left, { count: 10 });
+  const rightFrames = pathFrames(right, { count: 10 });
+  assert.ok(Math.hypot(leftFrames[0].point[0] - spine[0][0], leftFrames[0].point[1] - spine[0][1]) < 15);
+  assert.ok(Math.hypot(rightFrames[0].point[0] - spine[0][0], rightFrames[0].point[1] - spine[0][1]) < 15);
+  assert.ok(Math.hypot(leftFrames[9].point[0] - spine[spine.length - 1][0], leftFrames[9].point[1] - spine[spine.length - 1][1]) < 5);
+  assert.ok(Math.hypot(rightFrames[9].point[0] - spine[spine.length - 1][0], rightFrames[9].point[1] - spine[spine.length - 1][1]) < 5);
+  // Left edge normal points away from the right edge; right edge -normal points away from the left edge.
+  const midL = leftFrames[5];
+  const midR = rightFrames[5];
+  const lToR = [midR.point[0] - midL.point[0], midR.point[1] - midL.point[1]];
+  assert.ok(midL.normal[0] * lToR[0] + midL.normal[1] * lToR[1] < 0, 'left edge normal points outward');
+  assert.ok((-midR.normal[0]) * (-lToR[0]) + (-midR.normal[1]) * (-lToR[1]) < 0, 'right edge -normal points outward');
+
+  // Closed periodic loop matches closed outline boundary and drops repeated start point.
+  const loop = Array.from({ length: 64 }, (_, i) => {
+    const a = (2 * Math.PI * i) / 64;
+    return [40 * Math.cos(a), 40 * Math.sin(a)];
+  });
+  const wLoop = (u) => 8 + 4 * Math.cos(2 * Math.PI * u);
+  const loopEdges = bandEdges(loop, wLoop, { closed: true });
+  const loopRepeat = bandEdges([...loop, loop[0]], wLoop, { closed: true });
+  const outClosed = outline(loop, wLoop, { closed: true });
+  assert.strictEqual(loopEdges.left.length, 64);
+  assert.strictEqual(loopEdges.right.length, 64);
+  assert.strictEqual(loopRepeat.left.length, 64);
+  for (let i = 0; i < 64; i++) {
+    const dl = distToBoundary(loopEdges.left[i], outClosed);
+    const dr = distToBoundary(loopEdges.right[i], outClosed);
+    if (dl > 1e-11 || dr > 1e-11) assert.fail(`closed vertex ${i} off outline boundary: left=${dl}, right=${dr}`);
+    if (loopEdges.left[i][0] !== loopRepeat.left[i][0] || loopEdges.left[i][1] !== loopRepeat.left[i][1]) {
+      assert.fail(`repeated start point changed closed left vertex ${i}`);
+    }
+  }
+});
+
+test('pathFrames and bandEdges refuse invalid inputs and options by name', async (t) => {
+  const seg = [[0, 0], [10, 0]];
+  const cases = [
+    ['pathFrames non-array pts', () => pathFrames('bad', 5), /^TypeError: pathFrames: expected finite \[x, y\] points$/],
+    ['pathFrames single point', () => pathFrames([[0, 0]], 5), /^RangeError: pathFrames: needs two distinct points$/],
+    ['pathFrames all duplicate points', () => pathFrames([[3, 4], [3, 4]], 5), /^RangeError: pathFrames: needs two distinct points$/],
+    ['pathFrames non-finite point', () => pathFrames([[0, 0], [1, NaN]], 5), /^TypeError: pathFrames: expected finite \[x, y\] points$/],
+    ['pathFrames null spec', () => pathFrames(seg, null), /^TypeError: pathFrames: expected a positive spacing or options object/],
+    ['pathFrames unknown option', () => pathFrames(seg, { spacing: 5, closed: true }), /^Error: pathFrames: unknown option closed; it takes spacing, count, close$/],
+    ['pathFrames non-boolean close', () => pathFrames(seg, { spacing: 5, close: 1 }), /^TypeError: pathFrames: close must be a boolean/],
+    ['pathFrames neither spacing nor count', () => pathFrames(seg, {}), /^RangeError: pathFrames: needs either spacing or count$/],
+    ['pathFrames both spacing and count', () => pathFrames(seg, { spacing: 5, count: 3 }), /^RangeError: pathFrames: pass either spacing or count, not both$/],
+    ['pathFrames non-positive spacing', () => pathFrames(seg, 0), /^RangeError: pathFrames: spacing must be a finite number above 0/],
+    ['pathFrames NaN spacing', () => pathFrames(seg, { spacing: NaN }), /^RangeError: pathFrames: spacing must be a finite number above 0/],
+    ['pathFrames non-integer count', () => pathFrames(seg, { count: 2.5 }), /^RangeError: pathFrames: count must be an integer of at least 1/],
+    ['pathFrames zero count', () => pathFrames(seg, { count: 0 }), /^RangeError: pathFrames: count must be an integer of at least 1/],
+    ['pathFrames length overflow', () => pathFrames([[0, 0], [1.5e308, 1.5e308]], 5), /^RangeError: pathFrames: length overflow$/],
+    ['bandEdges non-array pts', () => bandEdges('bad', 4), /^TypeError: bandEdges: expected finite \[x, y\] points$/],
+    ['bandEdges single point', () => bandEdges([[0, 0]], 4), /^RangeError: bandEdges: needs two distinct points$/],
+    ['bandEdges closed fewer than 3 distinct', () => bandEdges([[0, 0], [5, 0], [0, 0]], 4, { closed: true }), /^RangeError: bandEdges: a closed band needs three distinct points$/],
+    ['bandEdges non-finite point', () => bandEdges([[0, 0], [1, Infinity]], 4), /^TypeError: bandEdges: expected finite \[x, y\] points$/],
+    ['bandEdges null options', () => bandEdges(seg, 4, null), /^TypeError: bandEdges: options must be an object/],
+    ['bandEdges unknown option', () => bandEdges(seg, 4, { cap: 'round' }), /^Error: bandEdges: unknown option cap; it takes miterLimit, closed$/],
+    ['bandEdges non-boolean closed', () => bandEdges(seg, 4, { closed: 1 }), /^TypeError: bandEdges: closed must be a boolean/],
+    ['bandEdges miterLimit below 1', () => bandEdges(seg, 4, { miterLimit: 0.5 }), /^RangeError: bandEdges: miterLimit must be finite and at least 1$/],
+    ['bandEdges negative constant width', () => bandEdges(seg, -2), /^RangeError: bandEdges: width must be finite and not negative/],
+    ['bandEdges bad width type', () => bandEdges(seg, '4'), /^TypeError: bandEdges: width must be a number, a function of u, or an array of widths$/],
+    ['bandEdges wrong width array length', () => bandEdges(seg, [1]), /^RangeError: bandEdges: 1 widths for 2 points$/],
+    ['bandEdges negative width function', () => bandEdges(seg, () => -1), /^RangeError: bandEdges: width must be finite and not negative/],
+    ['bandEdges length overflow', () => bandEdges([[0, 0], [1.5e308, 1.5e308]], 4), /^RangeError: bandEdges: length overflow$/],
+  ];
+  for (const [title, fn, pattern] of cases) {
+    await t.test(title, () => assert.throws(fn, pattern));
   }
 });

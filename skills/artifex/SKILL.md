@@ -58,7 +58,7 @@ Pieces and style packs require literal `'artifex/core/<file>.js'` strings (`arti
 require('artifex/core/rand.js')    // rng(seed) -> R(entity, property, index), noise2, gradient2, fbm, periodic2, turbulence, worley2, blueTile, blue2
 require('artifex/core/num.js')     // clamp, clamp01, lerp, unlerp, remap, smoothstep, turn, pick, chance, centred
 require('artifex/core/colour.js')  // rgb, hex, mix, mixOklch, mixPigment, mixSpectral, oklch, kelvin, kelvinLinear, gradientStops, oklabOfLinear, luma, contrast, readableOn, toLinear, toSRGB, reinhard, toneMap
-require('artifex/core/path.js')    // poly, stroke, fill, outline, broadNib, pointedNib, skeletal, crossContours, clipPolyline, clipSegment, clipPolygon, grow, preparePath, boxOf
+require('artifex/core/path.js')    // poly, stroke, fill, outline, bandEdges, broadNib, pointedNib, skeletal, crossContours, clipPolyline, clipSegment, clipPolygon, grow, preparePath, pathFrames, boxOf
 require('artifex/core/geom.js')    // lengthOf, bbox, centroid, pointInPoly, resample, chaikin, catmullRom, chain, ring, ribbon, bezier, spline, fitBezier, hobby, closestPointOnSegment, segmentIntersection, offsetPolyline, keyOutline, keyFaults, matchOutlines, morphOutline, restOnCurve, within, above, clearOf, distribute
 require('artifex/core/mesh.js')    // triangulate, delaunay, voronoi
 require('artifex/core/spatial.js') // pointIndex, innerCircle, poissonDisk
@@ -91,7 +91,7 @@ require('<library root>/core/render.js') // drawFrame, renderVector, playheads, 
 
 | Problem | Core modules |
 |---|---|
-| Variable-width/nib/patterned strokes, curve fitting & morphing | `path.js` (`outline`, `broadNib`, `pointedNib`, `skeletal`, `preparePath`, `grow`), `geom.js` (`chaikin`, `catmullRom`, `spline`, `bezier`, `hobby`, `fitBezier`, `keyOutline`, `matchOutlines`, `morphOutline`) |
+| Variable-width/nib/patterned strokes, curve fitting & morphing | `path.js` (`outline`, `bandEdges`, `broadNib`, `pointedNib`, `skeletal`, `preparePath`, `pathFrames`, `grow`), `geom.js` (`chaikin`, `catmullRom`, `spline`, `bezier`, `hobby`, `fitBezier`, `keyOutline`, `matchOutlines`, `morphOutline`) |
 | Polygon booleans, offsets, triangulations, Voronoi & scatters | `clip.js` (`union`, `intersection`, `difference`, `xor`, `offset`), `mesh.js` (`triangulate`, `delaunay`, `voronoi`), `spatial.js` (`poissonDisk`, `pointIndex`, `innerCircle`) |
 | Differential fields, contours, streamlines & plotter hatching | `rand.js` (`gradient2`, `periodic2`, `worley2`, `blue2`), `field.js` (`gradient`, `curl`, `warp`, `isolines`, `streamlines`, `evenStreamlines`, `hatchField`, `gabor`) |
 | 3D hidden-line solids, ray BVH, smooth SDFs & software PBR | `solid.js` (`box`, `prism`, `cylinder`, `loft`, `tube`, `clipSolid`, `ellipsoid`, `hullOutline`, `camera`, `outlines`, `bvh`, `sdf*`, `marchSdf`, `sdfOutlines`), `raster3d.js`, `camera.js` (`rig`) |

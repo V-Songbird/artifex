@@ -156,16 +156,17 @@ function clipPolyline(pts, box, close = false) {
  * so `fill` paints the ring and leaves the inside of the loop empty; a band
  * wider than the shape fills its middle too.
  */
-function outline(pts, width, { cap = 'round', miterLimit = 4, closed = false } = {}) {
-  if (cap !== 'round' && cap !== 'butt') throw new RangeError(`outline: cap must be 'round' or 'butt', got ${cap}`);
-  if (!Number.isFinite(miterLimit) || miterLimit < 1) throw new RangeError('outline: miterLimit must be finite and at least 1');
+// Validate and index a band's polyline and half-widths for `outline` and `bandEdges`.
+function bandSetup(who, pts, width, miterLimit, closed) {
+  if (!Number.isFinite(miterLimit) || miterLimit < 1) throw new RangeError(`${who}: miterLimit must be finite and at least 1`);
+  if (!Array.isArray(pts)) throw new TypeError(`${who}: expected finite [x, y] points`);
   const perPoint = Array.isArray(width);
-  if (!perPoint && typeof width !== 'function') throw new TypeError('outline: width must be a function of u or an array of widths');
-  if (perPoint && width.length !== pts.length) throw new RangeError(`outline: ${width.length} widths for ${pts.length} points`);
+  if (!perPoint && typeof width !== 'function') throw new TypeError(`${who}: width must be a function of u or an array of widths`);
+  if (perPoint && width.length !== pts.length) throw new RangeError(`${who}: ${width.length} widths for ${pts.length} points`);
   const src = [];
   const from = [];
   pts.forEach((p, i) => {
-    if (!Array.isArray(p) || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) throw new TypeError('outline: expected finite [x, y] points');
+    if (!Array.isArray(p) || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) throw new TypeError(`${who}: expected finite [x, y] points`);
     const q = src[src.length - 1];
     if (!q || q[0] !== p[0] || q[1] !== p[1]) { src.push(p); from.push(i); }
   });
@@ -173,10 +174,10 @@ function outline(pts, width, { cap = 'round', miterLimit = 4, closed = false } =
     // A loop given with its first point repeated at the end closes on its own.
     const z = src[src.length - 1];
     if (src.length > 1 && z[0] === src[0][0] && z[1] === src[0][1]) { src.pop(); from.pop(); }
-    if (src.length < 3) throw new RangeError('outline: a closed outline needs three distinct points');
+    if (src.length < 3) throw new RangeError(`${who}: a closed ${who === 'outline' ? 'outline' : 'band'} needs three distinct points`);
   }
   const n = src.length;
-  if (n < 2) throw new RangeError('outline: needs two distinct points');
+  if (n < 2) throw new RangeError(`${who}: needs two distinct points`);
 
   // Unit directions and lengths of the segments, and the length run so far; a
   // closed line has one more segment, from the last point back to the first.
@@ -190,12 +191,18 @@ function outline(pts, width, { cap = 'round', miterLimit = 4, closed = false } =
     run.push(run[i - 1] + len);
   }
   const total = run[run.length - 1];
-  if (!Number.isFinite(total)) throw new RangeError('outline: length overflow');
+  if (!Number.isFinite(total)) throw new RangeError(`${who}: length overflow`);
   const half = from.map((k, i) => {
     const w = perPoint ? width[k] : width(run[i] / total);
-    if (!Number.isFinite(w) || w < 0) throw new RangeError(`outline: width must be finite and not negative, got ${w}`);
+    if (!Number.isFinite(w) || w < 0) throw new RangeError(`${who}: width must be finite and not negative, got ${w}`);
     return w / 2;
   });
+  return { src, dir, half, n };
+}
+
+function outline(pts, width, { cap = 'round', miterLimit = 4, closed = false } = {}) {
+  if (cap !== 'round' && cap !== 'butt') throw new RangeError(`outline: cap must be 'round' or 'butt', got ${cap}`);
+  const { src, dir, half, n } = bandSetup('outline', pts, width, miterLimit, closed);
 
   const left = [];
   const right = [];
@@ -258,6 +265,70 @@ function outline(pts, width, { cap = 'round', miterLimit = 4, closed = false } =
     ...right.reverse(),
     ...capAt(src[0], half[0], -sx, -sy),
   ];
+}
+
+/**
+ * The left and right boundary polylines of a variable-width band, as
+ * `{ left, right }`, built on `outline`'s band geometry without fusing the two
+ * sides or adding fill-winding folds back to the centreline.
+ *
+ * `width` is the full width in design units: a non-negative finite number, a
+ * function of arc-length fraction `u` in `[0, 1]`, or an array with one width
+ * per point. Both returned polylines run in the same forward direction as
+ * `pts`: `left` sits on the left-normal side (`[-ty, tx]`) and `right` on the
+ * right-normal side (`[ty, -tx]`), so `pathFrames` can sample either edge
+ * independently with matching `u` direction. `miterLimit` (default 4) bounds
+ * outer mitres before bevelling; `closed: true` joins the loop without a seam
+ * (needing at least three distinct points, dropping a repeated start point).
+ */
+function bandEdges(pts, width, opt = {}) {
+  if (opt === null || typeof opt !== 'object' || Array.isArray(opt)) {
+    throw new TypeError(`bandEdges: options must be an object, got ${String(opt)}`);
+  }
+  for (const key of Object.keys(opt)) {
+    if (key !== 'miterLimit' && key !== 'closed') {
+      throw new Error(`bandEdges: unknown option ${key}; it takes miterLimit, closed`);
+    }
+  }
+  const { miterLimit = 4, closed = false } = opt;
+  if (typeof closed !== 'boolean') {
+    throw new TypeError(`bandEdges: closed must be a boolean, got ${String(closed)}`);
+  }
+  let widthSpec = width;
+  if (typeof width === 'number') {
+    if (!Number.isFinite(width) || width < 0) {
+      throw new RangeError(`bandEdges: width must be finite and not negative, got ${width}`);
+    }
+    widthSpec = () => width;
+  } else if (!Array.isArray(width) && typeof width !== 'function') {
+    throw new TypeError('bandEdges: width must be a number, a function of u, or an array of widths');
+  }
+  const { src, dir, half, n } = bandSetup('bandEdges', pts, widthSpec, miterLimit, closed);
+  const left = [];
+  const right = [];
+  if (closed) {
+    const s = [src[n - 1], ...src, src[0]];
+    const h = [half[n - 1], ...half, half[0]];
+    const d = [dir[n - 1], ...dir];
+    for (let i = 1; i <= n; i++) {
+      left.push(...edgeCorner(s, h, d, i, 1, miterLimit));
+      right.push(...edgeCorner(s, h, d, i, -1, miterLimit));
+    }
+    return { left, right };
+  }
+  for (let i = 0; i < n; i++) {
+    const [x, y] = src[i];
+    const h = half[i];
+    if (i === 0 || i === n - 1) {
+      const [dx, dy] = dir[i === 0 ? 0 : n - 2];
+      left.push([x - dy * h, y + dx * h]);
+      right.push([x + dy * h, y - dx * h]);
+      continue;
+    }
+    left.push(...edgeCorner(src, half, dir, i, 1, miterLimit));
+    right.push(...edgeCorner(src, half, dir, i, -1, miterLimit));
+  }
+  return { left, right };
 }
 
 // The line's distinct points, each a finite [x, y]; throws with fewer than two.
@@ -741,6 +812,38 @@ function corner(src, half, dir, i, side, miterLimit, fold = false) {
   return a1[0] === b0[0] && a1[1] === b0[1] ? [a1] : [a1, b0];
 }
 
+// One join of `bandEdges`'s left (side 1) or right (side -1) boundary polyline
+// at interior vertex i. Matches `corner` on mitres, bevels and cuts, and keeps
+// tapering inside joins on the edge intersection rather than folding back
+// through the centreline `c` for nonzero fill winding.
+function edgeCorner(src, half, dir, i, side, miterLimit) {
+  const [ax, ay, la] = dir[i - 1];
+  const [bx, by, lb] = dir[i];
+  const p = src[i - 1]; const c = src[i]; const q = src[i + 1];
+  const h = half[i];
+  const a0 = [p[0] - side * ay * half[i - 1], p[1] + side * ax * half[i - 1]];
+  const a1 = [c[0] - side * ay * h, c[1] + side * ax * h];
+  const b0 = [c[0] - side * by * h, c[1] + side * bx * h];
+  const b1 = [q[0] - side * by * half[i + 1], q[1] + side * bx * half[i + 1]];
+  const rx = a0[0] - a1[0]; const ry = a0[1] - a1[1];
+  const sx = b1[0] - b0[0]; const sy = b1[1] - b0[1];
+  const wx = b0[0] - a1[0]; const wy = b0[1] - a1[1];
+  const den = rx * sy - ry * sx;
+  const t = (wx * sy - wy * sx) / den;
+  const u = (wx * ry - wy * rx) / den;
+  const cross = [a1[0] + t * rx, a1[1] + t * ry];
+  const finite = Number.isFinite(cross[0]) && Number.isFinite(cross[1]);
+  if (side * (ax * by - ay * bx) > 0) {
+    if (t >= 0 && t <= 1 && u >= 0 && u <= 1
+      && inBand(b0, p, ax, ay, la, half[i - 1], h) && inBand(a1, c, bx, by, lb, h, half[i + 1])) return [cross];
+    if (finite && t <= 1 && u <= 1 && (t >= 0 || u >= 0) && Math.hypot(cross[0] - c[0], cross[1] - c[1]) <= miterLimit * h) return [cross];
+    return a1[0] === b0[0] && a1[1] === b0[1] ? [a1] : [[(a1[0] + b0[0]) / 2, (a1[1] + b0[1]) / 2]];
+  }
+  const reach = 2 / Math.hypot(ay + by, ax + bx);
+  if (reach <= miterLimit && finite && t <= 1 && u <= 1 && Math.hypot(cross[0] - c[0], cross[1] - c[1]) <= miterLimit * h) return [cross];
+  return a1[0] === b0[0] && a1[1] === b0[1] ? [a1] : [a1, b0];
+}
+
 // Whether c lies in the band of the segment from p along the unit direction
 // (dx, dy) for length l, whose half-width runs from h0 to h1.
 function inBand(c, p, dx, dy, l, h0, h1) {
@@ -995,6 +1098,100 @@ function preparePath(pts, opt = {}) {
   return Object.freeze({ total, bounds, closed, count, lengths, sampleAt, grow: growPrepared });
 }
 
+/**
+ * Sample evenly spaced frames `{ point, tangent, normal, u, length }` along a
+ * polyline in one call, built on `preparePath`.
+ *
+ * `spec` is either a positive finite `spacing` in design units or an options
+ * object `{ spacing, count, close = false }` specifying exactly one of
+ * `spacing` or `count`. Every frame carries a fresh `[x, y]` `point`, unit
+ * forward `tangent`, unit left `normal` (`[-tangent[1], tangent[0]]`),
+ * normalized arc-length fraction `u` in `[0, 1]`, and cumulative arc `length`
+ * matching `preparePath(pts, { close })`.
+ *
+ * On an open path (`close: false`), `spacing` divides the total length into
+ * `Math.max(1, Math.round(total / spacing))` equal steps so `u` runs from `0`
+ * to `1` inclusive (single `count: 1` returns `u = 0`). On a closed loop
+ * (`close: true` with more than two points), `u` runs `i / n` for
+ * `0 <= i < n` so the seam vertex is not repeated.
+ */
+function pathFrames(pts, spec) {
+  if (!Array.isArray(pts)) {
+    throw new TypeError('pathFrames: expected finite [x, y] points');
+  }
+  let spacing;
+  let count;
+  let close = false;
+  if (typeof spec === 'number') {
+    spacing = spec;
+  } else if (spec !== null && typeof spec === 'object' && !Array.isArray(spec)) {
+    for (const key of Object.keys(spec)) {
+      if (key !== 'spacing' && key !== 'count' && key !== 'close') {
+        throw new Error(`pathFrames: unknown option ${key}; it takes spacing, count, close`);
+      }
+    }
+    if (spec.close !== undefined && typeof spec.close !== 'boolean') {
+      throw new TypeError(`pathFrames: close must be a boolean, got ${String(spec.close)}`);
+    }
+    spacing = spec.spacing;
+    count = spec.count;
+    close = spec.close === true;
+  } else {
+    throw new TypeError(`pathFrames: expected a positive spacing or options object, got ${String(spec)}`);
+  }
+  if (spacing !== undefined && count !== undefined) {
+    throw new RangeError('pathFrames: pass either spacing or count, not both');
+  }
+  if (spacing === undefined && count === undefined) {
+    throw new RangeError('pathFrames: needs either spacing or count');
+  }
+  if (spacing !== undefined && (typeof spacing !== 'number' || !Number.isFinite(spacing) || spacing <= 0)) {
+    throw new RangeError(`pathFrames: spacing must be a finite number above 0, got ${spacing}`);
+  }
+  if (count !== undefined && (typeof count !== 'number' || !Number.isInteger(count) || count < 1)) {
+    throw new RangeError(`pathFrames: count must be an integer of at least 1, got ${count}`);
+  }
+  if (pts.length < 2) {
+    throw new RangeError('pathFrames: needs two distinct points');
+  }
+  let prep;
+  try {
+    prep = preparePath(pts, { close });
+  } catch (err) {
+    const msg = err.message.replace(/^preparePath:/, 'pathFrames:');
+    throw err instanceof TypeError ? new TypeError(msg) : new RangeError(msg);
+  }
+  if (prep.total === 0) {
+    throw new RangeError('pathFrames: needs two distinct points');
+  }
+  let n;
+  if (count !== undefined) {
+    n = count;
+  } else {
+    const steps = Math.max(1, Math.round(prep.total / spacing));
+    if (!Number.isFinite(steps)) {
+      throw new RangeError('pathFrames: spacing is too small for the path length');
+    }
+    n = prep.closed ? steps : steps + 1;
+  }
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const u = prep.closed ? i / n : (n === 1 ? 0 : i / (n - 1));
+    const at = !prep.closed && n > 1 && i === n - 1 ? prep.total : u * prep.total;
+    const s = prep.sampleAt(at);
+    const tx = Math.cos(s.heading);
+    const ty = Math.sin(s.heading);
+    out[i] = {
+      point: s.point,
+      tangent: [tx, ty],
+      normal: [-ty, tx],
+      u,
+      length: s.length,
+    };
+  }
+  return out;
+}
+
 /** The box of a piece's design size, as [x0, y0, x1, y1]. */
 function boxOf(size, inset = 0) {
   return [inset, inset, size.w - inset, size.h - inset];
@@ -1044,4 +1241,4 @@ function clipPolygon(pts, box) {
   return ring.length < 3 ? [] : [ring];
 }
 
-module.exports = { poly, stroke, fill, outline, broadNib, pointedNib, skeletal, crossContours, clipSegment, clipPolyline, clipPolygon, grow, preparePath, boxOf };
+module.exports = { poly, stroke, fill, outline, bandEdges, broadNib, pointedNib, skeletal, crossContours, clipSegment, clipPolyline, clipPolygon, grow, preparePath, pathFrames, boxOf };
