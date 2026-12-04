@@ -57,7 +57,7 @@ const { playheads, drawFrame } = require('../core/render.js');
 const { VectorSurface } = require('../core/surface-vector.js');
 const { filmScale } = require('../core/film.js');
 const { project } = require('../core/armature.js');
-const { callerDirectory, isPiecePath, loadExternal, shown, outputDirectory, hint, slash } = require('./piece-input.js');
+const { callerDirectory, isPiecePath, loadExternal, shown, outputDirectory, hint, slash, smallTargetsLine } = require('./piece-input.js');
 const { pieceHint, styleCause } = require('./styles.js');
 const { decodePng } = require('./measure-reference.js');
 
@@ -3067,7 +3067,14 @@ function drawSound(g, pic, layout) {
  * frame's joint faults, and the layout every fault of the film.
  */
 function planStrip(p, strip, inPage = false) {
-  if (p.play) throw refuse(`${p.name} is interactive, so its frames come from a session somebody played; save one in the page and add --session <file>`);
+  if (p.play) {
+    if (!p.play.targets) {
+      throw refuse(`${p.name} is interactive, so its frames come from a session somebody played; save one in the page and add --session <file>`);
+    }
+    const auto = autoStripSession(p, strip);
+    p = auto.film;
+    strip = { ...strip, session: auto };
+  }
   if (!p.time && !(strip.at && strip.at.every((s) => s === 0))) {
     throw refuse(`${p.name} is a still; a time strip needs a timeline, and --at 0 shows the still itself`);
   }
@@ -3181,7 +3188,7 @@ function planStrip(p, strip, inPage = false) {
     if (cell.contact && (i === 0 || marks[i - 1].contact !== cell.contact)) cell.column = ((cell.offset - CONTACT_WINDOW[0]) % columns) + 1;
     return cell;
   });
-  const layout = { cells, frames: n, hz, scale, width, height, columns, loupe, seed, ...(contacts && { contacts: contacts.length }), ...(strip.parts && { parts: strip.parts }), ...(strip.figures && { figures: strip.figures, film: filmScale(p) }), ...(strip.samples && { samples: strip.samples }), ...(strip.twoValues && { twoValues: strip.twoValues }), ...(pageShots && { pageShots }), ...(rig && { armature: { rules: ARMATURE_RULES, faults: rigFaults } }) };
+  const layout = { cells, frames: n, hz, scale, width, height, columns, loupe, seed, ...(contacts && { contacts: contacts.length }), ...(strip.parts && { parts: strip.parts }), ...(strip.figures && { figures: strip.figures, film: filmScale(p) }), ...(strip.samples && { samples: strip.samples }), ...(strip.twoValues && { twoValues: strip.twoValues }), ...(pageShots && { pageShots }), ...(rig && { armature: { rules: ARMATURE_RULES, faults: rigFaults } }), ...(strip.session && strip.session.auto && { smallTargets: strip.session.smallTargets, presses: strip.session.presses }) };
   if (strip.at && hz) {
     // Distinct --at seconds that fall in one frame draw the same picture twice.
     const byFrame = new Map();
@@ -3251,7 +3258,38 @@ function readSession(strip, name, external, cwd) {
   return Object.defineProperty({ path: strip.session.path, file, name: base }, 'film', { value: film });
 }
 
+/** Synthesize a deterministic strip session for an interactive piece declaring play.targets. */
+function autoStripSession(piece, strip) {
+  const playMod = require('../core/play.js');
+  let auto;
+  try { auto = playMod.autoSession(piece, { ...(strip.seed != null && { seed: strip.seed }) }); } catch (e) {
+    if (e.name !== 'PieceError') throw e;
+    throw refuse(e.message);
+  }
+  const name = `${piece.name}-auto.session.json`;
+  let film;
+  try { film = playMod.film(piece, auto.session, name); } catch (e) {
+    if (e.name !== 'PieceError') throw e;
+    throw refuse(e.message);
+  }
+  return Object.defineProperty(
+    { path: null, file: auto.session, name, auto: true, presses: auto.presses, smallTargets: auto.smallTargets },
+    'film',
+    { value: film },
+  );
+}
+
+/** Attach an auto-session to `strip` when `names` is one interactive piece declaring play.targets. */
+function resolveAutoStrip(names, external, box, strip) {
+  if (!strip || strip.session || names.length !== 1) return strip;
+  const own = pieceOf(names[0], external);
+  if (!own.play || !own.play.targets) return strip;
+  if (box) throw refuse(`a session plays at the box it was played at; drop ${Array.isArray(box) ? '--reframe' : '--box'}`);
+  return { ...strip, session: autoStripSession(own, strip) };
+}
+
 function sheetPlans(names, count, paramNames = [], external = null, box = null, strip = null, seeds = null) {
+  strip = resolveAutoStrip(names, external, box, strip);
   return names.map((name) => (strip ? planStrip(pieceOf(name, external, box, strip.session), strip).cells
     : planSheet(pieceOf(name, external, box), count, paramNames, seeds)));
 }
@@ -3346,6 +3384,7 @@ async function measureSound(file, timeoutMs = undefined, edge = withEdge) {
 
 function page(names, count, t, paramNames = [], external = null, box = null, strip = null, reference = null, seeds = null, views = null, soundReference = null, lightPage = false, planned = null) {
   if (!Number.isFinite(t)) throw refuse('playhead must be a finite number');
+  strip = resolveAutoStrip(names, external, box, strip);
   // `planned`, the strip's layout already planned, saves building the piece again.
   const layout = strip && (planned || planStrip(pieceOf(names[0], external, box, strip.session), strip));
   // A reference photo, cut by cropReference to the size of a 100% crop and shown
@@ -4245,6 +4284,8 @@ ${soundDraw}${styleDraw}
   window.__sheet = { names: NAMES, count: COUNT, t: STRIP ? null : T, paramNames: PARAMS, cells: results, strip: STRIP,
     flags: flags, failures: function () { return document.querySelectorAll('.bad').length; } };
   if (refusal) window.__sheet.refusal = refusal;
+  if (STRIP && STRIP.smallTargets) window.__sheet.smallTargets = STRIP.smallTargets;
+  if (STRIP && STRIP.presses) window.__sheet.presses = STRIP.presses;
 ${sweeping ? '  window.__sheet.sensitivity = sweepSensitivity(SWEEP, grids, SENS_RULES);\n' : ''}${layout && layout.motion ? '  window.__sheet.motion = motion;\n' : ''}  if (beatList) { var beats = beatSummary(beatList, STRIP.frames, STRIP.hz, results, lumas, null); if (beats) window.__sheet.beats = beats; }
   // --cuts: each cut's focus points and jump with what its pair measured; null measures where a cell failed.
   if (STRIP && STRIP.cuts) window.__sheet.cuts = STRIP.cuts.cuts.map(function (c) {
@@ -4756,7 +4797,7 @@ function sheetStem(names, paramNames, external, box = null, strip = null, seeds 
   const suffix = (strip ? (strip.shots ? 'shots' + (strip.cuts ? '-cuts' : '') : list ? `contacts-${listName}` : strip.at ? 'at' : 'frames') + (strip.loupe ? '-loupe' : '') + (strip.seed != null ? `-seed${strip.seed}` : '') + (strip.sound ? '-sound' : '') + (strip.motion ? '-motion' : '') :paramNames.length ? `param-${keys}${seeds ? `-seeds${seeds.join('-')}` : ''}` : 'seeds')
     + (Array.isArray(box) ? '-reframe' : box ? `-${box.w}x${box.h}` : '')
     // A strip of a saved session takes the session file's name, so two sessions never replace each other.
-    + (strip && strip.session ? '-' + caseSafe(path.basename(strip.session.path).replace(/(\.session)?\.json$/i, ''), path.basename(strip.session.path)) : '');
+    + (strip && strip.session ? (strip.session.path ? '-' + caseSafe(path.basename(strip.session.path).replace(/(\.session)?\.json$/i, ''), path.basename(strip.session.path)) : '-auto') : '');
   // Views keep their own file, so a sheet with them never replaces the plain one;
   // they join with "+", which no encoded key or list name holds, so --grey never
   // names the sheet of a parameter called grey.
@@ -4838,8 +4879,13 @@ async function main(capture = captureSheet) {
   }
   const external = args.names.length === 1 && isPiecePath(args.names[0]) ? loadExternal(args.names[0]) : null;
   const names = external ? external.names : args.names;
-  // A saved session, found from the caller's directory, read and checked before anything is written.
+  // A saved session, found from the caller's directory, read and checked before anything is written;
+  // an interactive piece declaring play.targets synthesizes an automatic session when --session is omitted.
   if (strip && strip.session) strip.session = readSession(strip, names[0], external, callerDirectory());
+  else if (strip && names.length === 1) {
+    const resolved = resolveAutoStrip(names, external, box, strip);
+    if (resolved !== strip) strip.session = resolved.session;
+  }
   // A declared two-value film: --two-values, or else the line in an external piece's beat sheet.
   let valuesFrom = strip && strip.twoValues ? '--two-values' : null;
   if (strip && !valuesFrom && external && external.entry) {
@@ -4889,6 +4935,8 @@ async function main(capture = captureSheet) {
   const viewNames = views ? [views.values && 'value', views.grey && 'greyscale', views.colourVision && 'colour-vision', views.gamut && 'print-gamut'].filter(Boolean) : [];
   say(`${names.length} piece(s) x ${mode}${viewNames.length ? `, with ${viewNames.join(', ')} views` : ''}. Open it and LOOK -- the checks cannot see this half.`);
   if (layout && layout.armature) for (const line of armatureText(layout.armature.faults, layout.frames, layout.hz)) say(line);
+  const smallLine = strip && strip.session && strip.session.auto && smallTargetsLine(strip.session.smallTargets);
+  if (smallLine) say(smallLine);
   if (!drawsInPage(args)) return undefined;
   const cells = layout ? layout.cells.length : sheetPlans(names, count, paramNames, external, box, null, seeds).reduce((sum, plan) => sum + plan.length, 0);
   // A warm Edge from npm run edge -- start, when one runs.

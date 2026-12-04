@@ -413,3 +413,43 @@ test('flashes: main prints human summary, compact --json, and writes --mark PNG'
   assert.equal(calmLines.length, 1);
   assert.match(calmLines[0], /within the 3\/s WCAG 2\.3\.1 limit/);
 });
+
+test('flashes: interactive piece declaring play.targets runs headlessly without --session and reports smallTargets in JSON and summary', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-flashes-auto-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const piecePath = path.join(dir, 'flash-targets.cjs');
+  fs.writeFileSync(piecePath, [
+    'module.exports = {',
+    '  name: "flash-targets", size: { w: 100, h: 80 },',
+    '  state: () => ({ n: 0 }),',
+    '  play: {',
+    '    hz: 20,',
+    '    targets: () => [{ name: "ok", label: "Wide pad", x: 10, y: 10, w: 30, h: 30 }, { name: "tiny", label: "Tiny dot", x: 60, y: 20, w: 10, h: 10 }],',
+    '    step(s, inputs) { for (const e of inputs) if (e.kind === "down" && e.target) s.n++; },',
+    '  },',
+    '  draw() {},',
+    '};',
+  ].join('\n'));
+  const target = flashTarget(parseArgs(['./flash-targets.cjs']), dir);
+  assert.equal(target.session.auto, true);
+  assert.equal(target.session.name, 'flash-targets-auto.session.json');
+  assert.deepEqual(target.session.smallTargets, [{ name: 'tiny', label: 'Tiny dot', w: 10, h: 10 }]);
+  assert.deepEqual(target.session.presses.map((p) => p.name), ['ok', 'tiny']);
+
+  const stubResult = {
+    piece: 'flash-targets', seed: 1, width: 100, height: 80, scale: 1, hz: 20,
+    frames: target.range.totalFrames, totalFrames: target.range.totalFrames,
+    from: 0, to: target.range.to, drawMs: 5, flashMs: 2, totalMs: 7,
+    general: 0, red: 0, worst: null, over: [],
+  };
+  const lines = [];
+  t.mock.method(console, 'log', (line) => lines.push(line));
+  await main(['./flash-targets.cjs', '--json'], async () => ({ browser: 'Edge/1', result: stubResult }), dir);
+  const parsed = JSON.parse(lines[0]);
+  assert.deepEqual(parsed.smallTargets, [{ name: 'tiny', label: 'Tiny dot', w: 10, h: 10 }]);
+  assert.deepEqual(parsed.presses.map((p) => p.name), ['ok', 'tiny']);
+
+  lines.length = 0;
+  await main(['./flash-targets.cjs'], async () => ({ browser: 'Edge/1', result: stubResult }), dir);
+  assert.ok(lines.some((l) => /small targets \(< 24 px\): tiny \(10 x 10, "Tiny dot"\)/.test(l)));
+});

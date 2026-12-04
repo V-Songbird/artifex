@@ -1366,3 +1366,49 @@ test('negative: a refused argument is named, then the usage line', () => {
     [['--shard', '3/2'], 'negative: --shard needs k/n, whole numbers with 1 <= k <= n, got 3/2'],
   ]) assert.throws(() => selectMutations(args, []), refusal(cause), args.join(' '));
 });
+
+test('film and still: a piece declaring play.targets synthesizes auto-sessions without --session, keeps still --at 0 direct, and writes -auto.session.json for replay', async (t) => {
+  const film = require('../tools/film-cli.js'), still = require('../tools/still-cli.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-auto-cli-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const piecePath = path.join(dir, 'targets-game.cjs');
+  fs.writeFileSync(piecePath, [
+    'module.exports = {',
+    '  name: "targets-game", size: { w: 120, h: 80 }, outputs: ["raster", "vector"],',
+    '  state: () => ({ hits: [] }),',
+    '  play: {',
+    '    hz: 20,',
+    '    targets: (_s, t) => [',
+    '      { name: "pad", label: "Main pad", x: 10 + t * 5, y: 10, w: 30, h: 30 },',
+    '      { name: "pin", label: "Tiny pin", x: 80, y: 20, w: 12, h: 12 },',
+    '    ],',
+    '    step(s, inputs) { for (const e of inputs) if (e.kind === "down" && e.target) s.hits.push(e.target); },',
+    '  },',
+    '  draw(g, s) { g.beginPath(); g.rect(10, 10, 20 + s.hits.length * 10, 20); g.fill(); },',
+    '};',
+  ].join('\n'));
+
+  // still --at 0 draws tick 0 directly with no synthesized session or sidecar file.
+  const at0 = still.stillTarget(still.parseArgs([piecePath]), dir);
+  assert.equal(at0.session, undefined);
+  assert.equal(at0.t, 0);
+
+  // still --at > 0 synthesizes an auto-session and writes -auto.session.json beside the output.
+  const at1 = still.stillTarget(still.parseArgs([piecePath, '--at', '0.5', '--out', path.join(dir, 'shot.svg')]), dir);
+  assert.equal(at1.session.auto, true);
+  assert.equal(at1.session.name, 'shot-auto.session.json');
+  assert.deepEqual(at1.session.smallTargets, [{ name: 'pin', label: 'Tiny pin', w: 12, h: 12 }]);
+  const logged = [];
+  t.mock.method(console, 'log', (line) => logged.push(line));
+  await still.main([piecePath, '--at', '0.5', '--out', path.join(dir, 'shot.svg')], still.drawStill, dir);
+  assert.equal(fs.existsSync(path.join(dir, 'shot.svg')), true);
+  assert.equal(fs.existsSync(path.join(dir, 'shot-auto.session.json')), true);
+  assert.ok(logged.some((l) => /small targets \(< 24 px\): pin \(12 x 12, "Tiny pin"\)/.test(l)));
+
+  // filmTarget synthesizes an auto-session without --session and keeps <stem>-auto.session.json beside the MP4.
+  const ft = film.filmTarget(film.parseArgs([piecePath]), dir);
+  assert.equal(ft.session.auto, true);
+  assert.equal(ft.session.name, 'targets-game-auto.session.json');
+  assert.deepEqual(ft.session.presses.map((p) => p.name), ['pad', 'pin']);
+  assert.deepEqual(ft.session.smallTargets, [{ name: 'pin', label: 'Tiny pin', w: 12, h: 12 }]);
+});

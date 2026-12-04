@@ -737,3 +737,21 @@ test('a piece that declares nothing solves exactly as before', () => {
   sameAs(digestOf(full.state), digestOf(solve(p, 1, { b: 0.9 }).state), 'after a look');
   assert.match(grab(() => solve(p, 1, {}, { cache: true })).message, /^solve: options\.cache must be an object/);
 });
+
+test('play.targets is validated and clock.focus is exposed only when play.targets is declared', () => {
+  const { clockAt } = require('../core/piece.js');
+  const plain = validate({ ...minimal(), play: { step() {} } });
+  assert.equal(plain.play.targets, null);
+  assert.equal('focus' in clockAt(plain, 0, { focus: 'a' }), false, 'clock omits focus when play.targets is absent');
+
+  const withTargets = validate({ ...minimal(), play: { step() {}, targets: () => [] } });
+  assert.equal(typeof withTargets.play.targets, 'function');
+  assert.equal(clockAt(withTargets, 0).focus, null);
+  assert.equal(clockAt(withTargets, 0, { focus: 'btn' }).focus, 'btn');
+  assert.equal(clockAt(withTargets, 0, { focus: 42 }).focus, null);
+
+  assert.match(
+    grab(() => validate({ ...minimal(), play: { step() {}, targets: [] } })).message,
+    /^play: play\.targets must be a function \(state, t\) returning named target regions$/,
+  );
+});

@@ -279,18 +279,19 @@ const FIELDS = {
     required: false,
     default: () => null,
     check: checkPlay,
-    doc: 'null, or an interactive piece: { hz, inputs, step, describe }. step(state, '
+    doc: 'null, or an interactive piece: { hz, inputs, step, describe, targets }. step(state, '
        + 'inputs, tick, R) advances one tick and is the only code that may change the '
        + 'state after the build; inputs are { kind: down | move | up, x, y } in design '
-       + 'units or { kind: key, key, down }; R is the addressed source of the seed. hz, '
-       + 'ticks a second, defaults to 60; inputs lists pointer, key or both, both by '
-       + 'default; describe(state) returns one sentence of the state for a screen '
-       + 'reader. draw gets the session time in seconds, tick / hz plus the part of a tick '
-       + 'already passed in the live page, tick / hz in an export, and clock.reducedMotion, '
-       + 'true when the session was played asking for reduced motion. step makes sound by '
-       + 'pushing cues onto state.cues.sounds, { tick, name, wet } with one of voice, pluck, '
-       + 'impact, shaker or ambience; the page plays them live and a session film renders '
-       + 'them. A session is a pure '
+       + 'units (with target: name | null when targets is declared) or { kind: key, key, down }; '
+       + 'R is the addressed source of the seed. hz, ticks a second, defaults to 60; inputs lists '
+       + 'pointer, key or both, both by default; describe(state) returns one sentence of the state '
+       + 'for a screen reader; targets(state, t) returns named target regions in design units with '
+       + 'labels for hit testing, cursor, focus, assistive technology and automatic sessions. '
+       + 'draw gets the session time in seconds, tick / hz plus the part of a tick already passed '
+       + 'in the live page, tick / hz in an export, clock.reducedMotion, and clock.focus (focused '
+       + 'target name or null) when targets is declared. step makes sound by pushing cues onto '
+       + 'state.cues.sounds, { tick, name, wet } with one of voice, pluck, impact, shaker or '
+       + 'ambience; the page plays them live and a session film renders them. A session is a pure '
        + 'function of seed, parameters and the input log it records, so a saved session '
        + 'makes its film and stills again. Takes no time, sound, preview or boxes.',
   },
@@ -303,8 +304,8 @@ const INPUTS = ['pointer', 'key'];
 /** Why a value is not a play declaration, or null when it is one. */
 function checkPlay(v) {
   if (v === null) return null;
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return 'must be null or { hz, inputs, step, describe }';
-  const extra = Object.keys(v).filter((k) => !['hz', 'inputs', 'step', 'describe'].includes(k));
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return 'must be null or { hz, inputs, step, describe, targets }';
+  const extra = Object.keys(v).filter((k) => !['hz', 'inputs', 'step', 'describe', 'targets'].includes(k));
   if (extra.length) return `unknown key(s) in play: ${extra.join(', ')}`;
   if (v.hz !== undefined && !(Number.isInteger(v.hz) && v.hz >= 1 && v.hz <= 240)) {
     return 'play.hz must be a whole number of ticks a second from 1 to 240';
@@ -314,6 +315,7 @@ function checkPlay(v) {
   if (!listed) return `play.inputs must list one or both of ${INPUTS.join(', ')}, each once`;
   if (typeof v.step !== 'function') return 'play.step must be a function (state, inputs, tick, R)';
   if (v.describe != null && typeof v.describe !== 'function') return 'play.describe must be a function (state) returning one sentence';
+  if (v.targets != null && typeof v.targets !== 'function') return 'play.targets must be a function (state, t) returning named target regions';
   return null;
 }
 
@@ -367,7 +369,13 @@ function validate(piece) {
   }
   if (out.play) {
     const p = out.play;
-    out.play = { hz: p.hz === undefined ? 60 : p.hz, inputs: (p.inputs || INPUTS).slice(), step: p.step, describe: p.describe || null };
+    out.play = {
+      hz: p.hz === undefined ? 60 : p.hz,
+      inputs: (p.inputs || INPUTS).slice(),
+      step: p.step,
+      describe: p.describe || null,
+      targets: p.targets || null,
+    };
     // A session is as long as somebody plays it, and one draw serves the live page and every export.
     if (out.time) throw conflict('play', 'play: an interactive piece runs as long as its session, so it takes no time; drop time, or drop play for a film');
     if (out.sound) throw conflict('sound', 'sound: a piece with play has no fixed length for a soundtrack to fill; drop sound, and push sound cues onto state.cues.sounds from play.step instead');
@@ -577,7 +585,9 @@ function clockAt(piece, t, opt = {}) {
   // the session was played asking for reduced motion, so idle motion holds still.
   if (piece.play) {
     const tick = Math.floor(t * piece.play.hz + 1e-9);
-    return { frame: tick, tick, seconds: t, hz: piece.play.hz, reducedMotion: !!opt.reducedMotion };
+    const clock = { frame: tick, tick, seconds: t, hz: piece.play.hz, reducedMotion: !!opt.reducedMotion };
+    if (piece.play.targets) clock.focus = typeof opt.focus === 'string' ? opt.focus : null;
+    return clock;
   }
   const frames = frameCount(piece);
   const frame = frameIndex(piece, t);

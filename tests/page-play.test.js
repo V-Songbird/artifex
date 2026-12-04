@@ -335,3 +335,88 @@ test('a --player page opens in the live player, toggles the studio panel and bac
   assert.equal(api.read().play.inputs, 3);
   assert.doesNotMatch(urls.at(-1), /player=/);
 });
+
+test('a piece declaring play.targets toggles cursor over targets, passes clock.focus without a page ring, preserves AT button focus across moving targets, and activates at live coordinates', () => {
+  const seenFocus = [];
+  function targetedRegistry(module) {
+    module.exports = {
+      targeted: {
+        name: 'targeted', size: { w: 100, h: 80 }, seed: 1,
+        state: () => ({ hits: [] }),
+        play: {
+          hz: 20,
+          targets(st, t) {
+            return [
+              { name: 'pad', label: 'Moving pad', x: 10 + t * 20, y: 10, w: 30, h: 30 },
+              { name: 'btn', label: 'Action button', cx: 75, cy: 50, r: 15 },
+            ];
+          },
+          step(st, inputs, tick) {
+            for (const e of inputs) if (e.kind === 'down') st.hits.push({ tick, target: e.target, x: e.x, y: e.y });
+          },
+        },
+        draw(g, st, t, clock) {
+          globalThis.seenFocus.push(clock.focus);
+          g.fillRect(0, 0, 10 + st.hits.length, 10);
+        },
+      },
+    };
+  }
+  const clock = { now: 0 };
+  const page = fakePage({
+    modules: { 'examples/index.js': targetedRegistry },
+    fields: () => ({ disabled: false, style: {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 80 }), focus() { this.focused = true; } }),
+    now: () => clock.now,
+    globals: { seenFocus },
+  });
+  const { api, frame, elements } = page;
+  const c = elements.get('c'), host = elements.get('targets');
+
+  // Visually-hidden AT buttons mirror declared targets; read().play exposes focus and targets.
+  assert.equal(host.hidden, false);
+  assert.equal(host.children.length, 2);
+  assert.deepEqual(host.children.map((b) => [b.dataset.target, b.textContent]), [['pad', 'Moving pad'], ['btn', 'Action button']]);
+  assert.equal(c.style.cursor, 'default', 'cursor starts default until hovering a target');
+  assert.equal(api.read().play.focus, null);
+  assert.equal(seenFocus.at(-1), null);
+
+  // Hovering over target sets cursor: pointer; moving off or leaving resets to default.
+  c.onpointermove(press('move', 25, 25));
+  assert.equal(c.style.cursor, 'pointer');
+  c.onpointermove(press('move', 2, 2));
+  assert.equal(c.style.cursor, 'default');
+  c.onpointermove(press('move', 75, 50));
+  assert.equal(c.style.cursor, 'pointer');
+  c.onpointerleave();
+  assert.equal(c.style.cursor, 'default');
+
+  // Focusing an AT button propagates clock.focus without rebuilding buttons when the target moves.
+  const firstPadBtn = host.children[0];
+  firstPadBtn.onfocus();
+  assert.equal(api.read().play.focus, 'pad');
+  assert.equal(seenFocus.at(-1), 'pad');
+
+  // Advance 10 ticks (t = 0.5 s) across frames within MAX_CATCHUP: pad moved right by +10, button instance is reconciled in place so focus survives.
+  frame(clock.now = 200);
+  frame(clock.now = 400);
+  frame(clock.now = 500);
+  assert.equal(host.children[0], firstPadBtn, 'button element is reconciled in place across moving targets');
+  assert.equal(api.read().play.focus, 'pad');
+
+  // Activating the moved pad button dispatches pointer down+up at the live moved center (x = 36 at tick 11 -> t = 0.55 s).
+  firstPadBtn.onclick();
+  frame(clock.now = 550);
+  const rerun = api.play.rerun(api.examples.targeted, plain(api.saveSession()));
+  assert.equal(rerun.state.hits.length, 1);
+  assert.equal(rerun.state.hits[0].target, 'pad');
+  assert.ok(rerun.state.hits[0].x > 30, 'activation used live moved coordinates');
+
+  // Blurring clears clock.focus; pointerdown on canvas also clears focus.
+  firstPadBtn.onblur();
+  assert.equal(api.read().play.focus, null);
+  assert.equal(seenFocus.at(-1), null);
+  host.children[1].onfocus();
+  assert.equal(api.read().play.focus, 'btn');
+  c.onpointerdown(press('down', 75, 50));
+  assert.equal(api.read().play.focus, null);
+});

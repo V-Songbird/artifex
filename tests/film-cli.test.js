@@ -845,3 +845,37 @@ test('film: --captions parses vtt|srt|both, validates state.cues.captions fail-f
   assert.equal(savedReport.captions[1].file, srtPath);
   assert.match(lines[0], / Captions: .*clip\.vtt, .*clip\.srt\. Report: /);
 });
+
+test('film: interactive piece declaring play.targets writes -auto.session.json beside the MP4 and records smallTargets in the report and summary', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-auto-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const piecePath = path.join(dir, 'auto-film.cjs');
+  fs.writeFileSync(piecePath, [
+    'module.exports = {',
+    '  name: "auto-film", size: { w: 100, h: 80 },',
+    '  state: () => ({ n: 0 }),',
+    '  play: {',
+    '    hz: 20,',
+    '    targets: () => [{ name: "a", label: "Big button", x: 10, y: 10, w: 30, h: 30 }, { name: "b", label: "Mini dot", cx: 70, cy: 30, r: 8 }],',
+    '    step(s, inputs) { for (const e of inputs) if (e.kind === "down" && e.target) s.n++; },',
+    '  },',
+    '  draw() {},',
+    '};',
+  ].join('\n'));
+  const report = { frames: 30, width: 100, height: 80, seconds: 1.5, bytes: 3, conversion: 'cpu', convertMs: 1, drawMs: 2, totalMs: 3, realtime: 1 };
+  const lines = [];
+  const log = console.log, err = console.error;
+  console.log = (line) => lines.push(line);
+  console.error = () => {};
+  try {
+    await main(['./auto-film.cjs', '--out', 'clip.mp4'], async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('abc') }), dir);
+  } finally {
+    console.log = log;
+    console.error = err;
+  }
+  assert.equal(fs.existsSync(path.join(dir, 'clip-auto.session.json')), true, 'writes auto-session beside MP4');
+  const savedReport = JSON.parse(fs.readFileSync(path.join(dir, 'clip.mp4.json'), 'utf8'));
+  assert.deepEqual(savedReport.smallTargets, [{ name: 'b', label: 'Mini dot', w: 16, h: 16 }]);
+  assert.deepEqual(savedReport.autoSession.presses.map((p) => p.name), ['a', 'b']);
+  assert.ok(lines.some((l) => /small targets \(< 24 px\): b \(16 x 16, "Mini dot"\)/.test(l)));
+});

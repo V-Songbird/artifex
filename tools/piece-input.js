@@ -184,9 +184,49 @@ function sessionInput(options, cwd, refuse, piece, file) {
 
 /** Copies a sessionInput's session beside its output, where replay reads it, unless it is there already. */
 function keepSessionBeside(session) {
-  if (fold(session.beside) === fold(session.path)) return;
+  if (session.path && fold(session.beside) === fold(session.path)) return;
   fs.mkdirSync(path.dirname(session.beside), { recursive: true });
   fs.writeFileSync(session.beside, session.text);
+}
+
+/**
+ * Synthesize an automatic session for an interactive piece that declares
+ * `play.targets(state, t)`, returning the same shape as `sessionInput` plus
+ * `auto: true`, `presses`, and `smallTargets`. `path` is null so
+ * `keepSessionBeside` writes `<stem>-auto.session.json` beside `output`.
+ */
+function autoSessionInput(piece, options, file, refuse, ext = path.extname(file)) {
+  const playMod = require('../core/play.js');
+  let auto;
+  try {
+    auto = playMod.autoSession(piece, { ...(options.seed != null && { seed: options.seed }) });
+  } catch (e) {
+    if (e.name !== 'PieceError') throw e;
+    throw refuse(e.message);
+  }
+  const stem = ext && file.toLowerCase().endsWith(ext.toLowerCase())
+    ? path.basename(file.slice(0, -ext.length))
+    : path.basename(file, path.extname(file));
+  const name = stem + '-auto.session.json';
+  let film;
+  try { film = playMod.film(piece, auto.session, name); } catch (e) {
+    if (e.name !== 'PieceError') throw e;
+    throw refuse(e.message);
+  }
+  const text = JSON.stringify(auto.session);
+  const output = file;
+  const beside = path.join(path.dirname(output), name);
+  return {
+    file: auto.session, name, film, text, path: null, beside, output,
+    auto: true, presses: auto.presses, smallTargets: auto.smallTargets,
+  };
+}
+
+/** One compact informative line naming targets smaller than MIN_TARGET_PX, or null when none. */
+function smallTargetsLine(list) {
+  if (!Array.isArray(list) || !list.length) return null;
+  const minPx = require('../core/play.js').MIN_TARGET_PX;
+  return `small targets (< ${minPx} px): ${list.map((t) => `${t.name} (${t.w} x ${t.h}, "${t.label}")`).join(', ')}`;
 }
 
 // Read direct literal CommonJS imports without treating comments or ordinary
@@ -434,4 +474,4 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
   );
 }
 
-module.exports = { callerDirectory, isPiecePath, outputStem, imports, loadExternal, inLibrary, realPath, slash, quote, quoteWord, hint, shown, outRoot, outputDirectory, resolvePiece, sessionInput, keepSessionBeside };
+module.exports = { callerDirectory, isPiecePath, outputStem, imports, loadExternal, inLibrary, realPath, slash, quote, quoteWord, hint, shown, outRoot, outputDirectory, resolvePiece, sessionInput, autoSessionInput, smallTargetsLine, keepSessionBeside };

@@ -5417,3 +5417,38 @@ test('contact sheet: a --motion strip page catches a local <3% area one-frame pa
   assert.ok(!notes.some((text) => /^frame 100 .* pops locally/.test(text)), 'whole-frame pops are not duplicated as local pop notes');
   assert.equal(JSON.stringify(run().window.__sheet.motion), JSON.stringify(motion), 'two runs agree');
 });
+
+test('contact sheet: interactive piece declaring play.targets runs a headless time strip without --session and reports <24px targets', () => {
+  const { loadExternal } = require('../tools/piece-input.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-targets-strip-'));
+  try {
+    const file = path.join(dir, 'targets-strip.cjs');
+    fs.writeFileSync(file, [
+      'module.exports = {',
+      '  name: "targets-strip", size: { w: 120, h: 80 },',
+      '  state: () => ({ hits: [] }),',
+      '  play: {',
+      '    hz: 20,',
+      '    targets: (_s, t) => [',
+      '      { name: "pad", label: "Pad", x: 10 + t * 10, y: 10, w: 30, h: 30 },',
+      '      { name: "pin", label: "Small pin", x: 80, y: 20, w: 14, h: 14 },',
+      '    ],',
+      '    step(s, inputs) { for (const e of inputs) if (e.kind === "down" && e.target) s.hits.push(e.target); },',
+      '  },',
+      '  draw(g, s) { g.fillStyle = "#222"; g.fillRect(0, 0, 20 + s.hits.length * 10, 20); },',
+      '};',
+    ].join('\n'));
+    const ext = loadExternal(file, dir);
+    const args = parseArgs([file, '--frames', '6']);
+    const [cells] = sheetPlans(ext.names, 6, [], ext, null, args.strip);
+    assert.equal(cells.length, 6);
+    const html = page(ext.names, 6, 1, [], ext, null, args.strip);
+    assert.match(html, /var SESSION = \{"file":\{"artifex"/);
+    assert.match(html, /"smallTargets":\[\{"name":"pin","label":"Small pin","w":14,"h":14\}\]/);
+    assert.match(html, /"presses":\[\{"name":"pad"/);
+    const layout = planStrip(ext.piece, { frames: 6 });
+    assert.equal(layout.cells.length, 6);
+    assert.deepEqual(layout.smallTargets, [{ name: 'pin', label: 'Small pin', w: 14, h: 14 }]);
+    assert.deepEqual(layout.presses.map((p) => p.name), ['pad', 'pin']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

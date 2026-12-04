@@ -32,7 +32,7 @@ const { bundle, html } = require('./build-page.js');
 const { filmNote, captionSidecar } = require('../core/export.js');
 const { validate, atBox, parseReframe, solve } = require('../core/piece.js');
 const { withEdge, waitFor, evaluate, evaluateInPieces, pageErrors, FORCED, timeoutArg } = require('./check-browser.js');
-const { callerDirectory, shown, resolvePiece, outputDirectory, quote, quoteWord, hint, sessionInput, keepSessionBeside } = require('./piece-input.js');
+const { callerDirectory, shown, resolvePiece, outputDirectory, quote, quoteWord, hint, sessionInput, autoSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
 const { SOUND_HELPERS, soundPicture, soundSummary, drawSound, silentSpans, contactList, SOUND_WAVE, SOUND_ROWS } = require('./contact-sheet.js');
 // soundInPage runs in Node too (in tests); contact-sheet keeps soundSquares only in the helpers it serializes.
 const soundSquares = new Function(SOUND_HELPERS + '\nreturn soundSquares;')();
@@ -175,15 +175,22 @@ function captionSidecars(target, want) {
 function filmTarget(options, cwd = callerDirectory()) {
   const { name, external, file } = resolvePiece(options, cwd, refuse, '.mp4');
   const target = { name, external, file, ...(options.seed !== undefined && { seed: options.seed }) };
-  // An interactive piece has no film of its own, only its sessions'.
-  if (!options.session && validate(external ? external.piece : EXAMPLES[name]).play) {
-    throw refuse(`${name} is interactive, so its film comes from a saved session; pass --session <file> as the page's save session wrote it`);
+  const own = validate(external ? external.piece : EXAMPLES[name]);
+  // An interactive piece without play.targets needs a saved session; one with play.targets synthesizes an automatic session.
+  if (!options.session && own.play) {
+    if (!own.play.targets) {
+      throw refuse(`${name} is interactive, so its film comes from a saved session; pass --session <file> as the page's save session wrote it`);
+    }
+    if (options.reframe) throw refuse('give --reframe or --session, not both: a session plays at the box it was played at');
+    if (options.captions) throw refuse('give --captions only for a timed piece, not with --session');
+    const session = autoSessionInput(own, options, file, refuse, '.mp4');
+    return { ...target, file: session.output, session };
   }
   // A saved session is read and checked here, before Edge starts, and names the film after itself.
   if (options.session) {
     if (options.reframe) throw refuse('give --reframe or --session, not both: a session plays at the box it was played at');
     if (options.captions) throw refuse('give --captions only for a timed piece, not with --session');
-    const session = sessionInput(options, cwd, refuse, validate(external ? external.piece : EXAMPLES[name]), file);
+    const session = sessionInput(options, cwd, refuse, own, file);
     return { ...target, file: session.output, session };
   }
   const withCaptions = (t) => (options.captions ? { ...t, captions: captionSidecars(t, options.captions) } : t);
@@ -440,7 +447,8 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   const forced = options.browser.force;
   const gpuCrash = options.crashGpu !== undefined && { atMs: options.crashGpu, crashed: !!crashed };
   const looks = filmLooks(target, report);
-  fs.writeFileSync(reportFile, JSON.stringify({ file: target.file, piece: target.name, browser, ...report, ...(forced && { forced }), ...(gpuCrash && { gpuCrash }), ...(decoded && { decoded }), ...(writtenCaptions && { captions: writtenCaptions }), looks }, null, 2) + '\n');
+  const autoReport = target.session && target.session.auto ? { presses: target.session.presses, smallTargets: target.session.smallTargets } : null;
+  fs.writeFileSync(reportFile, JSON.stringify({ file: target.file, piece: target.name, browser, ...report, ...(forced && { forced }), ...(gpuCrash && { gpuCrash }), ...(decoded && { decoded }), ...(writtenCaptions && { captions: writtenCaptions }), ...(autoReport && { smallTargets: autoReport.smallTargets, autoSession: autoReport }), looks }, null, 2) + '\n');
   const crashNote = !gpuCrash ? '' : gpuCrash.crashed ? ' GPU process crashed ' + gpuCrash.atMs + ' ms into the export.' : ' The export ended before ' + gpuCrash.atMs + ' ms, so the GPU process was not crashed.';
   const soundNote = !decoded ? '' : decoded.file ? ' Decoded soundtrack: ' + shown(soundFile) + '.' : ' The soundtrack could not be decoded to draw it: ' + decoded.error + '.';
   const captionsNote = !writtenCaptions ? '' : ' Captions: ' + writtenCaptions.map((c) => shown(c.file)).join(', ') + '.';
@@ -449,6 +457,8 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   // A forced film says so first, as a forced browser check does.
   const sessionNote = target.session ? ' Played from ' + shown(target.session.beside) + ', which replay reads beside it.' : '';
   console.log('film' + (forced ? ' with ' + FORCED[forced].means : '') + ': ' + shown(target.file) + ': ' + filmNote(report) + drawn + crashNote + soundNote + captionsNote + sessionNote + ' Report: ' + shown(reportFile));
+  const smallLine = autoReport && smallTargetsLine(autoReport.smallTargets);
+  if (smallLine) console.log(smallLine);
   // filmLooks does not track session strips (which npm run seeds draws with --session), so a session's film is shown no looks to draw.
   if (target.session) return console.error(`film: a fresh-eyes review by a subagent without this work's context finds what the plan's author cannot see: ${shown(FILMS_MD)}#fresh-eyes-review`);
   // The film is saved either way; the looks not drawn since the piece changed go to stderr, one per line,

@@ -10857,6 +10857,41 @@ const MUTATIONS = [
     to: '    void c.file;',
     expect: 'film: --captions parses vtt|srt|both, validates state.cues.captions fail-fast, and writes sidecars beside the MP4',
   },
+  {
+    why: 'clockAt omits clock.focus even when play.targets is declared',
+    file: 'core/piece.js',
+    from: "    if (piece.play.targets) clock.focus = typeof opt.focus === 'string' ? opt.focus : null;",
+    to: '    if (false) clock.focus = null;',
+    expect: 'play.targets is validated and clock.focus is exposed only when play.targets is declared',
+  },
+  {
+    why: 'hitTarget matches front-to-back instead of painter order (last match wins)',
+    file: 'core/play.js',
+    from: '  for (let i = targets.length - 1; i >= 0; i--) {',
+    to: '  for (let i = 0; i < targets.length; i++) {',
+    expect: 'play.targets validates shapes, resolves painter-order hits and moving targets, passes input.target to step, reports <24px targets, and synthesizes deterministic autoSession',
+  },
+  {
+    why: 'smallTargets drops the minimum target-size check so <24px targets go unreported',
+    file: 'core/play.js',
+    from: '    if (b.w < minSize || b.h < minSize) {',
+    to: '    if (false) {',
+    expect: 'play.targets validates shapes, resolves painter-order hits and moving targets, passes input.target to step, reports <24px targets, and synthesizes deterministic autoSession',
+  },
+  {
+    why: 'autoSession omits the pointer-down press so declared targets are never activated',
+    file: 'core/play.js',
+    from: "    s.advance([{ kind: 'down', x: pt.x, y: pt.y }]);",
+    to: '    s.advance([]);',
+    expect: 'play.targets validates shapes, resolves painter-order hits and moving targets, passes input.target to step, reports <24px targets, and synthesizes deterministic autoSession',
+  },
+  {
+    why: 'drawPlay drops focusedTarget when passing clock.focus to drawFrame',
+    file: 'tools/build-page.js',
+    from: '    ? { scale: view, reducedMotion: s.reducedMotion, focus: focusedTarget }',
+    to: '    ? { scale: view, reducedMotion: s.reducedMotion, focus: null }',
+    expect: 'a piece declaring play.targets toggles cursor over targets, passes clock.focus without a page ring, preserves AT button focus across moving targets, and activates at live coordinates',
+  },
 
 ];
 

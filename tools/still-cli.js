@@ -22,10 +22,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const EXAMPLES = require('../examples/index.js');
-const { validate, atBox } = require('../core/piece.js');
+const { validate, atBox, solve } = require('../core/piece.js');
 const { renderVector, playheads } = require('../core/render.js');
+const { targetsAt, smallTargets } = require('../core/play.js');
 const { timeoutArg } = require('./check-browser.js');
-const { callerDirectory, shown, quote, hint, resolvePiece, sessionInput, keepSessionBeside } = require('./piece-input.js');
+const { callerDirectory, shown, quote, hint, resolvePiece, sessionInput, autoSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
 
 const USAGE = 'usage: npm run still -- <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--at s] [--scale k] [--box WxH]'
   + ' [--session file.session.json] [--edge PATH] [--timeout-ms N] [--headed]';
@@ -97,8 +98,15 @@ function stillTarget(options, cwd = callerDirectory()) {
     session = sessionInput(options, cwd, refuse, piece, file);
     piece = session.film;
     file = session.output;
+  } else if (piece.play && options.at !== 0) {
+    if (!piece.play.targets) {
+      throw refuse(`${name} is interactive, so --at reads a saved session's time; pass --session <file> as the page's save session wrote it`);
+    }
+    if (options.box) throw refuse('give --box or --session, not both: a session plays at the box it was played at');
+    session = autoSessionInput(piece, options, file, refuse);
+    piece = session.film;
+    file = session.output;
   }
-  if (piece.play && options.at !== 0) throw refuse(`${name} is interactive, so --at reads a saved session's time; pass --session <file> as the page's save session wrote it`);
   // A box the piece does not declare is refused by name, with the boxes it takes.
   if (options.box) {
     try { piece = atBox(piece, options.box); } catch (e) { throw refuse(e.message.replace(/^atBox: /, '')); }
@@ -149,6 +157,13 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   const from = target.external ? ['--piece', quote(here(target.external.entry))] : [];
   console.log(`still: ${shown(target.file)}: ${manifest.piece} seed ${manifest.seed}${options.box ? ` at box ${manifest.size.w}x${manifest.size.h}` : ''}${manifest.scale ? ' at scale ' + manifest.scale : ''}${frame}. Check it with ${hint('replay', quote(here(target.file)), ...from)}`);
   for (const line of monotonyLines(monotony)) console.log(line);
+  let small = target.session && target.session.smallTargets ? target.session.smallTargets : null;
+  if (!small && target.piece.play && target.piece.play.targets) {
+    const solved = solve(target.piece, options.seed ?? target.piece.seed);
+    if (!solved.stages.error) small = smallTargets(targetsAt(target.piece, solved.state, 0));
+  }
+  const smallLine = smallTargetsLine(small);
+  if (smallLine) console.log(smallLine);
 }
 
 if (require.main === module) main().catch((error) => { console.error(error.message); process.exitCode = 1; });

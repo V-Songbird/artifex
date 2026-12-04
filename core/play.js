@@ -20,7 +20,10 @@ const { sumInto, voice, pluck, formant, bowed, reed, impact, shaker, friction, b
 // capped; one hour at 60 ticks a second is the longest session that runs again.
 const MAX_EVENTS = 50000;
 const MAX_TICKS = 216000;
+const MIN_TARGET_PX = 24;
+const MAX_TARGETS = 256;
 const POINTER = ['down', 'move', 'up'];
+const TARGET_KEYS = ['name', 'label', 'x', 'y', 'w', 'h', 'cx', 'cy', 'r', 'points'];
 
 const refuse = (cause) => new PieceError('play: ' + cause);
 
@@ -58,6 +61,179 @@ const inputOf = (row) => (row[1] === 'key' ? { kind: 'key', key: row[2], down: r
 /** Rows with each run of moves folded to its last move: within one tick only where the pointer ended counts. */
 function folded(rows) {
   return rows.filter((row, i) => !(row[1] === 'move' && rows[i + 1] && rows[i + 1][1] === 'move'));
+}
+
+// DECLARED TARGETS. An interactive piece may declare play.targets(state, t)
+// returning named regions in design units with labels: one source for pointer
+// hit-testing, cursor state, keyboard/AT focus mirroring, <24px target-size
+// reporting, and headless automatic sessions.
+
+/** Inline ray-cast point-in-polygon so core/play.js stays lean with no extra imports. */
+function pointInPoly(x, y, pts) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
+    if (((yi > y) !== (yj > y)) && (x < ((xj - xi) * (y - yi)) / (yj - yi) + xi)) inside = !inside;
+  }
+  return inside;
+}
+
+/** Validate and copy the target list returned by `fn(state, t)`. */
+function evalTargets(fn, state, t) {
+  if (!Number.isFinite(t)) throw refuse(`targets: t must be a finite number, got ${t}`);
+  const raw = fn(state, t);
+  if (!Array.isArray(raw)) throw refuse('play.targets(state, t) must return an array of target regions');
+  if (raw.length > MAX_TARGETS) throw refuse(`play.targets returned ${raw.length} targets, more than the ${MAX_TARGETS} allowed`);
+  const seen = new Set(), out = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw refuse(`target ${i} must be an object with name, label and one shape`);
+    }
+    const extra = Object.keys(item).filter((k) => !TARGET_KEYS.includes(k));
+    if (extra.length) throw refuse(`target ${i}: unknown key(s): ${extra.join(', ')}`);
+    if (typeof item.name !== 'string' || !item.name.trim() || item.name.length > 64) {
+      throw refuse(`target ${i}.name must be a non-empty string of at most 64 characters`);
+    }
+    if (seen.has(item.name)) throw refuse(`target ${i}: duplicate target name ${JSON.stringify(item.name)}`);
+    seen.add(item.name);
+    if (typeof item.label !== 'string' || !item.label.trim() || item.label.length > 120) {
+      throw refuse(`target ${i} (${item.name}): label must be a non-empty string of at most 120 characters`);
+    }
+    const hasRect = item.x !== undefined || item.y !== undefined || item.w !== undefined || item.h !== undefined;
+    const hasCircle = item.cx !== undefined || item.cy !== undefined || item.r !== undefined;
+    const hasPoly = item.points !== undefined;
+    const kinds = (hasRect ? 1 : 0) + (hasCircle ? 1 : 0) + (hasPoly ? 1 : 0);
+    if (kinds !== 1) {
+      throw refuse(`target ${i} (${item.name}) must declare exactly one shape: rect { x, y, w, h }, circle { cx, cy, r }, or polygon { points }`);
+    }
+    if (hasRect) {
+      if (!(Number.isFinite(item.x) && Number.isFinite(item.y) && Number.isFinite(item.w) && Number.isFinite(item.h) && item.w > 0 && item.h > 0)) {
+        throw refuse(`target ${i} (${item.name}): rect requires finite x, y and positive w, h`);
+      }
+      out.push({ name: item.name, label: item.label, x: item.x, y: item.y, w: item.w, h: item.h });
+    } else if (hasCircle) {
+      if (!(Number.isFinite(item.cx) && Number.isFinite(item.cy) && Number.isFinite(item.r) && item.r > 0)) {
+        throw refuse(`target ${i} (${item.name}): circle requires finite cx, cy and positive r`);
+      }
+      out.push({ name: item.name, label: item.label, cx: item.cx, cy: item.cy, r: item.r });
+    } else {
+      if (!Array.isArray(item.points) || item.points.length < 3
+        || !item.points.every((pt) => Array.isArray(pt) && pt.length === 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1]))) {
+        throw refuse(`target ${i} (${item.name}): polygon requires points as at least 3 [x, y] finite pairs`);
+      }
+      out.push({ name: item.name, label: item.label, points: item.points.map(([px, py]) => [px, py]) });
+    }
+  }
+  return out;
+}
+
+/** Validated target regions of `piece` at `(state, t)`, or `[]` when `play.targets` is omitted. */
+function targetsAt(piece, state, t = 0) {
+  const p = playable(piece);
+  return p.play.targets ? evalTargets(p.play.targets, state, t) : [];
+}
+
+/** True when design-unit point `(x, y)` lies inside target `item`. */
+function inTarget(item, x, y) {
+  if (item.w !== undefined) return x >= item.x && x <= item.x + item.w && y >= item.y && y <= item.y + item.h;
+  if (item.r !== undefined) return (x - item.cx) * (x - item.cx) + (y - item.cy) * (y - item.cy) <= item.r * item.r;
+  return pointInPoly(x, y, item.points);
+}
+
+/** Topmost (painter's order: last match wins) target name hit by `(x, y)`, or `null`. */
+function hitTarget(targets, x, y) {
+  if (!Array.isArray(targets) || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+  for (let i = targets.length - 1; i >= 0; i--) {
+    if (inTarget(targets[i], x, y)) return targets[i].name;
+  }
+  return null;
+}
+
+/** Axis-aligned bounding box `{ x, y, w, h }` of one validated target in design units. */
+function targetBounds(item) {
+  if (item.w !== undefined) return { x: item.x, y: item.y, w: item.w, h: item.h };
+  if (item.r !== undefined) return { x: item.cx - item.r, y: item.cy - item.r, w: item.r * 2, h: item.r * 2 };
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [px, py] of item.points) {
+    if (px < x0) x0 = px;
+    if (py < y0) y0 = py;
+    if (px > x1) x1 = px;
+    if (py > y1) y1 = py;
+  }
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/** Representative interior point `{ x, y }` of a target for activation and automatic play. */
+function targetCenter(item) {
+  if (!item || typeof item !== 'object') throw refuse('targetCenter: expected a target region');
+  if (item.w !== undefined) return { x: item.x + item.w / 2, y: item.y + item.h / 2 };
+  if (item.r !== undefined) return { x: item.cx, y: item.cy };
+  const pts = item.points;
+  let area2 = 0, cx = 0, cy = 0;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const cross = pts[j][0] * pts[i][1] - pts[i][0] * pts[j][1];
+    area2 += cross;
+    cx += (pts[j][0] + pts[i][0]) * cross;
+    cy += (pts[j][1] + pts[i][1]) * cross;
+  }
+  if (Math.abs(area2) > 1e-9) {
+    cx /= 3 * area2;
+    cy /= 3 * area2;
+    if (pointInPoly(cx, cy, pts)) return { x: cx, y: cy };
+  }
+  // Concave fallback: midpoint of the longest horizontal interior span across candidate scanlines.
+  const ys = [...new Set(pts.map((p) => p[1]))].sort((a, b) => a - b);
+  const probes = [];
+  for (let i = 0; i + 1 < ys.length; i++) probes.push((ys[i] + ys[i + 1]) / 2);
+  let best = null, bestSpan = -1;
+  for (const sy of probes) {
+    const xs = [];
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const x1 = pts[j][0], y1 = pts[j][1], x2 = pts[i][0], y2 = pts[i][1];
+      if ((y1 > sy) !== (y2 > sy)) xs.push(x1 + ((sy - y1) * (x2 - x1)) / (y2 - y1));
+    }
+    xs.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const span = xs[k + 1] - xs[k], mx = (xs[k] + xs[k + 1]) / 2;
+      if (span > bestSpan && pointInPoly(mx, sy, pts)) { bestSpan = span; best = { x: mx, y: sy }; }
+    }
+  }
+  if (best) return best;
+  const b = targetBounds(item);
+  return { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+}
+
+/** An unoccluded interior hit point for `item` among `live` targets, preferring `targetCenter(item)`. */
+function hitPointFor(live, item) {
+  const pt = targetCenter(item);
+  if (hitTarget(live, pt.x, pt.y) === item.name) return pt;
+  const b = targetBounds(item);
+  for (let iy = 1; iy <= 5; iy++) {
+    for (let ix = 1; ix <= 5; ix++) {
+      const x = b.x + (b.w * ix) / 6, y = b.y + (b.h * iy) / 6;
+      if (hitTarget(live, x, y) === item.name) return { x, y };
+    }
+  }
+  return pt;
+}
+
+/**
+ * Report every target whose bounding box width or height is under `minSize`
+ * design-independent pixels (default 24). Informational only: never throws on
+ * small targets.
+ */
+function smallTargets(targets, minSize = MIN_TARGET_PX) {
+  if (!Number.isFinite(minSize) || minSize <= 0) throw refuse('smallTargets: minSize must be a positive finite number');
+  if (!Array.isArray(targets)) return [];
+  const out = [];
+  for (const item of targets) {
+    const b = targetBounds(item);
+    if (b.w < minSize || b.h < minSize) {
+      out.push({ name: item.name, label: item.label, w: +b.w.toFixed(2), h: +b.h.toFixed(2) });
+    }
+  }
+  return out;
 }
 
 // SOUND CUES. step pushes rows onto state.cues.sounds, { tick, name, and one
@@ -145,13 +321,21 @@ function session(piece, seed, params, opt = {}) {
       if (tick > MAX_TICKS) throw refuse(`a session runs at most ${MAX_TICKS} ticks`);
       const rows = folded(inputs.map((input, i) => rowOf(input, i, tick, p)));
       if (s.log.length + rows.length > MAX_EVENTS) throw refuse(`a session's log holds at most ${MAX_EVENTS} inputs`);
-      p.play.step(solved.state, rows.map(inputOf), tick, R);
+      let stepInputs;
+      if (p.play.targets) {
+        const live = rows.some((r) => r[1] !== 'key') ? evalTargets(p.play.targets, solved.state, tick / p.play.hz) : null;
+        stepInputs = rows.map((row) => (row[1] === 'key' ? inputOf(row) : { kind: row[1], x: row[2], y: row[3], target: hitTarget(live, row[2], row[3]) }));
+      } else {
+        stepInputs = rows.map(inputOf);
+      }
+      p.play.step(solved.state, stepInputs, tick, R);
       heard(tick);
       // Logged once the tick is played, so a step that throws leaves the log saveable at the last good tick.
       s.log.push(...rows);
       s.tick = tick;
       return s;
     },
+    targets: (t = s.tick / p.play.hz) => (p.play.targets ? evalTargets(p.play.targets, solved.state, t) : []),
     describe: () => (p.play.describe ? String(p.play.describe(solved.state)) : null),
     // The saved session: the solve's manifest fields, then the tick rate, the ticks played and the log.
     save: () => ({ ...solved.manifest, hz: p.play.hz, ticks: s.tick, log: s.log.map((row) => row.slice()), ...(s.reducedMotion && { reducedMotion: true }) }),
@@ -286,4 +470,68 @@ function film(piece, file, name = null) {
   });
 }
 
-module.exports = { session, rerun, checkSession, digest, film, cueNode, renderCues, MAX_EVENTS, MAX_TICKS };
+/**
+ * Synthesize a deterministic session for an interactive piece that declares
+ * `play.targets(state, t)` by pressing each discovered target in turn (up to
+ * `maxPresses`), re-evaluating live coordinates before each press so moving
+ * targets keep their hit area, and collecting any targets smaller than
+ * `minTargetPx` (default 24 design units).
+ */
+function autoSession(piece, opt = {}) {
+  const p = playable(piece);
+  if (!p.play.targets) {
+    throw refuse(`${p.name} declares no play.targets, so no automatic session can be played; declare play.targets(state, t) or pass --session <file>`);
+  }
+  if (!p.play.inputs.includes('pointer')) {
+    throw refuse(`${p.name} listens only to ${p.play.inputs.join(' and ')}, so autoSession cannot press its targets with pointer inputs`);
+  }
+  const hz = p.play.hz;
+  const leadTicks = opt.leadTicks === undefined ? Math.round(0.25 * hz) : opt.leadTicks;
+  const holdTicks = opt.holdTicks === undefined ? Math.max(1, Math.round(0.05 * hz)) : opt.holdTicks;
+  const settleTicks = opt.settleTicks === undefined ? Math.round(0.6 * hz) : opt.settleTicks;
+  const maxPresses = opt.maxPresses === undefined ? 32 : opt.maxPresses;
+  const minTargetPx = opt.minTargetPx === undefined ? MIN_TARGET_PX : opt.minTargetPx;
+  if (!Number.isInteger(leadTicks) || leadTicks < 0) throw refuse('autoSession: leadTicks must be a whole number 0 or more');
+  if (!Number.isInteger(holdTicks) || holdTicks < 1) throw refuse('autoSession: holdTicks must be a whole number 1 or more');
+  if (!Number.isInteger(settleTicks) || settleTicks < 0) throw refuse('autoSession: settleTicks must be a whole number 0 or more');
+  if (!Number.isInteger(maxPresses) || maxPresses < 1) throw refuse('autoSession: maxPresses must be a whole number 1 or more');
+  if (!Number.isFinite(minTargetPx) || minTargetPx <= 0) throw refuse('autoSession: minTargetPx must be a positive finite number');
+
+  const s = session(p, opt.seed, opt.params, { reducedMotion: !!opt.reducedMotion });
+  const pressed = new Set(), presses = [], smallByName = new Map();
+  const recordSmall = (list) => {
+    for (const item of smallTargets(list, minTargetPx)) {
+      const prev = smallByName.get(item.name);
+      if (!prev || Math.min(item.w, item.h) < Math.min(prev.w, prev.h)) smallByName.set(item.name, item);
+    }
+  };
+  recordSmall(s.targets(0));
+  for (let i = 0; i < leadTicks; i++) s.advance([]);
+  while (presses.length < maxPresses) {
+    const downTick = s.tick + 1;
+    const live = s.targets(downTick / hz);
+    recordSmall(live);
+    const chosen = live.find((item) => !pressed.has(item.name));
+    if (!chosen) break;
+    const pt = hitPointFor(live, chosen);
+    s.advance([{ kind: 'down', x: pt.x, y: pt.y }]);
+    pressed.add(chosen.name);
+    presses.push({ name: chosen.name, label: chosen.label, tick: downTick, x: +pt.x.toFixed(2), y: +pt.y.toFixed(2) });
+    for (let i = 1; i < holdTicks; i++) s.advance([]);
+    const upTick = s.tick + 1;
+    const afterLive = s.targets(upTick / hz);
+    recordSmall(afterLive);
+    const same = afterLive.find((item) => item.name === chosen.name);
+    const upPt = same ? hitPointFor(afterLive, same) : pt;
+    s.advance([{ kind: 'up', x: upPt.x, y: upPt.y }]);
+    for (let i = 0; i < settleTicks; i++) s.advance([]);
+  }
+  recordSmall(s.targets(s.tick / hz));
+  return { session: s.save(), presses, smallTargets: [...smallByName.values()], ticks: s.tick };
+}
+
+module.exports = {
+  session, rerun, checkSession, digest, film, cueNode, renderCues,
+  targetsAt, hitTarget, targetCenter, smallTargets, autoSession,
+  MAX_EVENTS, MAX_TICKS, MIN_TARGET_PX, MAX_TARGETS,
+};

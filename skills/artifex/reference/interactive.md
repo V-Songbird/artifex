@@ -17,6 +17,7 @@ Read with [the core skill](../SKILL.md) and [interactive pieces in the piece API
 
 - **Keyboard parity and focus.** Every pointer action requires a keyboard path (arrow-key cursor movement plus Enter/Space activation), with a visible focus indicator drawn while keyboard navigation is active.
 - **Screen-reader live state.** `play.describe(state)` returns a concise one-sentence summary announced whenever its text changes (available actions, recent state change, key positions and keyboard cursor location).
+- **Declared targets (`play.targets(state, t)`).** Optional; returns up to 256 design-unit regions with unique `name` (1–64), `label` (1–120), and one shape: `{ x, y, w, h }`, `{ cx, cy, r }`, or `{ points: [[x, y], ...] }`. Pointer inputs gain `target: name | null` (painter's order); `clock.focus` receives the focused target name or `null` (page sets pointer cursor over targets and mirrors visually-hidden `<button>` elements without drawing a ring). `smallTargets` reports `< 24` px targets; omitting `--session` on `seeds` strips, `still --at > 0`, `film`, and `flashes` runs `autoSession` headlessly.
 - **Reduced motion.** When `clock.reducedMotion` is `true`, hold autonomous ambient motion still while keeping direct responses to user input; saved sessions record the flag for exact replay.
 
 ## Flashing and frame budget

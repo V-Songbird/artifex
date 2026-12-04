@@ -26,7 +26,7 @@ const { bundle } = require('./build-page.js');
 const { validate, atBox, parseReframe } = require('../core/piece.js');
 const { playheads } = require('../core/render.js');
 const { withEdge, waitFor, evaluateInPieces, pageErrors, timeoutArg } = require('./check-browser.js');
-const { callerDirectory, shown, slash, resolvePiece } = require('./piece-input.js');
+const { callerDirectory, shown, slash, resolvePiece, autoSessionInput, smallTargetsLine } = require('./piece-input.js');
 
 const USAGE = 'usage: npm run flashes -- <piece | ./piece.cjs> [--from s] [--to s] [--seed n] [--scale n] [--shutter n]'
   + ' [--box WxH] [--reframe t:WxH,...] [--session file.session.json] [--mark] [--out file.png] [--json]'
@@ -151,7 +151,15 @@ function flashTarget(options, cwd = callerDirectory()) {
   let file = resolved.file;
   let session = null;
   if (!options.session && piece.play) {
-    throw refuse(`${name} is interactive, so its frames come from a saved session; pass --session <file> as the page's save session wrote it`);
+    if (!piece.play.targets) {
+      throw refuse(`${name} is interactive, so its frames come from a saved session; pass --session <file> as the page's save session wrote it`);
+    }
+    if (options.box || options.reframe) {
+      throw refuse(`give --${options.box ? 'box' : 'reframe'} or --session, not both: a session plays at the box it was played at`);
+    }
+    session = autoSessionInput(piece, options, file, refuse, '-flashes.png');
+    piece = session.film;
+    file = session.output;
   }
   if (options.session) {
     if (options.box || options.reframe) {
@@ -461,6 +469,8 @@ function formatSummary(report, markFile = null) {
     lines.push(`${head} (within the 3/s WCAG 2.3.1 limit).`);
   }
   if (markFile) lines.push(`  mark: ${shown(markFile)}`);
+  const smallLine = smallTargetsLine(report.smallTargets);
+  if (smallLine) lines.push(`  ${smallLine}`);
   return lines;
 }
 
@@ -481,6 +491,7 @@ async function main(args = process.argv.slice(2), run = countFlashes, cwd = call
     ...(target.box && { box: target.box }),
     ...(target.reframe && { reframe: target.reframe }),
     ...(target.session && { session: target.session.name }),
+    ...(target.session && target.session.auto && { smallTargets: target.session.smallTargets, presses: target.session.presses }),
     ...(target.markFile && markPng && { mark: target.markFile }),
   };
   if (options.json) {

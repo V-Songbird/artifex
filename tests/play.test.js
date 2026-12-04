@@ -305,3 +305,92 @@ test('a session makes a film: one frame per tick, each the frame the game drew, 
   // A film of a piece without play, or of another piece's session, is refused.
   assert.throws(() => play.film({ ...FIXTURE, play: null }, saved), /play-piece declares no play/);
 });
+
+test('play.targets validates shapes, resolves painter-order hits and moving targets, passes input.target to step, reports <24px targets, and synthesizes deterministic autoSession', () => {
+  // Moving rect, overlapping circle (wins painter's order), concave L-polygon, and a tiny <24px button that reveals a secondary target.
+  const concaveL = [[20, 90], [60, 90], [60, 102], [32, 102], [32, 130], [20, 130]];
+  const piece = {
+    name: 'targets-piece',
+    size: { w: 200, h: 160 },
+    state: () => ({ hits: [], revealed: false }),
+    play: {
+      hz: 20,
+      targets(st, t) {
+        const list = [
+          { name: 'mover', label: 'Moving pad', x: 10 + t * 20, y: 10, w: 40, h: 30 },
+          { name: 'top-disc', label: 'Top disc', cx: 45 + t * 20, cy: 25, r: 16 },
+          { name: 'concave', label: 'L-shaped zone', points: concaveL },
+          { name: 'tiny', label: 'Tiny pin', x: 150, y: 20, w: 16, h: 18 },
+        ];
+        if (st.revealed) list.push({ name: 'second', label: 'Revealed target', x: 120, y: 100, w: 36, h: 36 });
+        return list;
+      },
+      step(st, inputs, tick) {
+        for (const e of inputs) {
+          if (e.kind === 'down') {
+            st.hits.push({ tick, target: e.target });
+            if (e.target === 'tiny') st.revealed = true;
+          }
+        }
+      },
+    },
+    draw(g, st) { g.fillRect(0, 0, 10 + st.hits.length, 10); },
+  };
+
+  // Validation refusals for malformed target declarations.
+  const badTargets = (fn, pattern) => assert.throws(
+    () => play.targetsAt({ ...piece, play: { ...piece.play, targets: fn } }, {}, 0),
+    (e) => e instanceof PieceError && pattern.test(e.message),
+  );
+  badTargets(() => 'nope', /must return an array/);
+  badTargets(() => [null], /target 0 must be an object/);
+  badTargets(() => [{ name: 'a', label: 'A', x: 0, y: 0, w: 10, h: 10, extra: 1 }], /unknown key\(s\): extra/);
+  badTargets(() => [{ name: '', label: 'A', x: 0, y: 0, w: 10, h: 10 }], /target 0\.name must be a non-empty string/);
+  badTargets(() => [{ name: 'a', label: 'A', x: 0, y: 0, w: 10, h: 10 }, { name: 'a', label: 'B', x: 20, y: 0, w: 10, h: 10 }], /duplicate target name "a"/);
+  badTargets(() => [{ name: 'a', label: '  ', x: 0, y: 0, w: 10, h: 10 }], /label must be a non-empty string/);
+  badTargets(() => [{ name: 'a', label: 'A', x: 0, y: 0, w: 10, h: 10, cx: 5, cy: 5, r: 5 }], /must declare exactly one shape/);
+  badTargets(() => [{ name: 'a', label: 'A', x: 0, y: 0, w: 0, h: 10 }], /rect requires finite x, y and positive w, h/);
+  badTargets(() => [{ name: 'a', label: 'A', cx: 0, cy: 0, r: -1 }], /circle requires finite cx, cy and positive r/);
+  badTargets(() => [{ name: 'a', label: 'A', points: [[0, 0], [10, 0]] }], /polygon requires points as at least 3/);
+  badTargets(() => Array.from({ length: play.MAX_TARGETS + 1 }, (_, i) => ({ name: 't' + i, label: 'T', x: 0, y: 0, w: 10, h: 10 })), /more than the 256 allowed/);
+
+  // Hit testing: painter's order (circle overlaps rect right edge) and concave polygon interior center.
+  const t0 = play.targetsAt(piece, { hits: [], revealed: false }, 0);
+  assert.equal(play.hitTarget(t0, 20, 20), 'mover');
+  assert.equal(play.hitTarget(t0, 45, 25), 'top-disc', 'later target wins painter order');
+  assert.equal(play.hitTarget(t0, 5, 5), null);
+  const concavePt = play.targetCenter(t0[2]);
+  assert.equal(play.hitTarget(t0, concavePt.x, concavePt.y), 'concave', 'concave polygon center lies inside');
+
+  // smallTargets reports < 24px target by name and dimensions without throwing.
+  assert.deepEqual(play.smallTargets(t0), [{ name: 'tiny', label: 'Tiny pin', w: 16, h: 18 }]);
+  assert.deepEqual(play.smallTargets(t0, 12), []);
+
+  // Session passes input.target synchronized with moving target at tick / hz, without altering log rows or key inputs.
+  const s = play.session(piece, 1);
+  // At tick 10 (t = 0.5 s), mover is at x = 20..60, y = 10..40; x = 15 was inside at t=0 but missed at t=0.5.
+  for (let k = 1; k <= 9; k++) s.advance([]);
+  s.advance([{ kind: 'down', x: 15, y: 20 }, { kind: 'key', key: 'Enter', down: true }]);
+  s.advance([{ kind: 'down', x: 25, y: 20 }]);
+  assert.deepEqual(s.state.hits, [{ tick: 10, target: null }, { tick: 11, target: 'mover' }]);
+  assert.deepEqual(s.log, [[10, 'down', 15, 20], [10, 'key', 'Enter', true], [11, 'down', 25, 20]]);
+
+  // Piece without play.targets receives NO target property on pointer inputs.
+  const seen = [];
+  const plain = play.session({ ...FIXTURE, play: { step(_st, inputs) { seen.push(...inputs); } } }, 1);
+  plain.advance([{ kind: 'down', x: 10, y: 10 }]);
+  assert.equal('target' in seen[0], false);
+
+  // autoSession presses every discovered target (including newly revealed 'second'), stays deterministic, and reports smallTargets.
+  const a1 = play.autoSession(piece, { seed: 7 });
+  const a2 = play.autoSession(piece, { seed: 7 });
+  assert.deepEqual(a1, a2, 'autoSession is deterministic');
+  assert.deepEqual(a1.presses.map((p) => p.name), ['mover', 'top-disc', 'concave', 'tiny', 'second']);
+  assert.deepEqual(a1.smallTargets, [{ name: 'tiny', label: 'Tiny pin', w: 16, h: 18 }]);
+  const rerun = play.rerun(piece, a1.session);
+  assert.deepEqual(rerun.state.hits.map((h) => h.target), ['mover', 'top-disc', 'concave', 'tiny', 'second']);
+
+  // autoSession refuses pieces without play.targets or without pointer input.
+  assert.throws(() => play.autoSession(FIXTURE), /declares no play\.targets/);
+  assert.throws(() => play.autoSession({ ...piece, play: { ...piece.play, inputs: ['key'] } }), /listens only to key/);
+});

@@ -83,3 +83,33 @@ test('sliders, the canvas and the build failure carry accessible names and a nex
   api.select('flat');
   assert.equal(elements.get('filmnote').textContent, 'This piece is a still: it declares no timeline, so it has no film. Export PNG, or give the piece a time field to make it a film.');
 });
+
+test('the built page includes the visually-hidden #targets container and populates accessible buttons only when play.targets is declared', () => {
+  assert.match(page, /<div id="targets" class="sr" role="group" aria-label="Interactive targets" hidden><\/div>/);
+  function mixedRegistry(module) {
+    module.exports = {
+      withTargets: {
+        name: 'with-targets', size: { w: 80, h: 60 },
+        play: {
+          step() {},
+          targets: () => [{ name: 'go', label: 'Start round', x: 10, y: 10, w: 30, h: 30 }],
+        },
+        draw(g) { g.fillRect(0, 0, 10, 10); },
+      },
+      plainPlay: {
+        name: 'plain-play', size: { w: 80, h: 60 },
+        play: { step() {} },
+        draw(g) { g.fillRect(0, 0, 10, 10); },
+      },
+    };
+  }
+  const { api, elements } = fakePage({ modules: { 'examples/index.js': mixedRegistry }, fields: () => ({ disabled: false, style: {} }) });
+  const host = elements.get('targets');
+  assert.equal(host.hidden, false);
+  assert.equal(host.children.length, 1);
+  assert.equal(host.children[0].type, 'button');
+  assert.equal(host.children[0].textContent, 'Start round');
+  api.select('plainPlay');
+  assert.equal(host.hidden, true);
+  assert.equal(host.children.length, 0);
+});

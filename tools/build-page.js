@@ -341,7 +341,7 @@ function html(bundle, options = {}) {
       <div class="facts" id="facts"></div>
     </div>
   </aside>
-  <main><canvas id="c" role="img" aria-label="the piece"></canvas></main>
+  <main><canvas id="c" role="img" aria-label="the piece"></canvas><div id="targets" class="sr" role="group" aria-label="Interactive targets" hidden></div></main>
   <button type="button" id="studioOpen" class="studio-open" aria-label="Open studio controls"${options.player ? '' : ' hidden'}>Studio</button>
 </div>
 
@@ -488,6 +488,11 @@ function select(name) {
   if (current.play) c.tabIndex = 0;
   else if (c.removeAttribute) c.removeAttribute('tabindex');
   c.setAttribute('role', current.play ? 'application' : 'img');
+  if (c.style) c.style.cursor = '';
+  focusedTarget = null;
+  lastTargets = [];
+  hoverPoint = null;
+  syncTargets([]);
   var can = current.outputs.indexOf('vector') >= 0;
   document.getElementById('svg').disabled = !can || !!current.play;
   document.getElementById('svgnote').textContent = current.play
@@ -686,6 +691,11 @@ function failBuild(message) {
   // A partial solve is diagnostic state, never a frame or an export recipe.
   solved = null;
   playSession = null;
+  focusedTarget = null;
+  lastTargets = [];
+  hoverPoint = null;
+  syncTargets([]);
+  if (c.style) c.style.cursor = '';
   resetPreview();
   err.textContent = message;
   errNext.textContent = 'Playback and exports are off until the piece builds: try another seed or parameter value, or fix the stage the error names.';
@@ -742,9 +752,79 @@ function resolve() {
 // once, at its session time: the tick plus the part of one already passed.
 var MAX_CATCHUP = 4;
 var playSession = null, playOrigin = 0, playQueue = [], playRaf = 0, tickHook = null, described = null;
+// Declared targets: live list, focused target name (passed as clock.focus), hover coordinates, and re-entry guard.
+var focusedTarget = null, lastTargets = [], hoverPoint = null, syncingTargets = false;
 // The live sound of a session: how many of its cues have been played, its
 // seeded source and its room, made on the first cue that sends to it.
 var heardCues = 0, liveSource = null, liveRoom = null;
+
+function updateCursor() {
+  if (!c.style) return;
+  if (!playSession || !current || !current.play || !current.play.targets) { c.style.cursor = ''; return; }
+  var hit = hoverPoint ? playMod.hitTarget(lastTargets, hoverPoint.x, hoverPoint.y) : null;
+  c.style.cursor = hit ? 'pointer' : 'default';
+}
+
+function activateTarget(name) {
+  if (!playSession || !listens('pointer')) return;
+  var list = lastTargets;
+  try { list = playSession.targets((playSession.tick + 1) / current.play.hz); } catch (e) { /* fall back to lastTargets */ }
+  var item = list.find(function (t) { return t.name === name; });
+  if (!item) return;
+  var pt = playMod.targetCenter(item);
+  wakeSound();
+  playQueue.push({ kind: 'down', x: pt.x, y: pt.y });
+  playQueue.push({ kind: 'up', x: pt.x, y: pt.y });
+}
+
+// Reconcile visually-hidden buttons in place so browser focus survives moving targets.
+function syncTargets(list) {
+  var host = document.getElementById('targets');
+  if (!host) return;
+  if (!playSession || !current || !current.play || !current.play.targets) {
+    host.hidden = true;
+    if (host.children.length || host.innerHTML) host.innerHTML = '';
+    focusedTarget = null;
+    return;
+  }
+  host.hidden = false;
+  if (focusedTarget !== null && !list.some(function (t) { return t.name === focusedTarget; })) focusedTarget = null;
+  var same = host.children.length === list.length && list.every(function (t, i) {
+    return host.children[i].dataset && host.children[i].dataset.target === t.name;
+  });
+  if (same) {
+    for (var i = 0; i < list.length; i++) {
+      if (host.children[i].textContent !== list[i].label) host.children[i].textContent = list[i].label;
+    }
+    return;
+  }
+  var keepFocus = focusedTarget;
+  syncingTargets = true;
+  try {
+    host.innerHTML = '';
+    list.forEach(function (item) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.target = item.name;
+      b.textContent = item.label;
+      b.onfocus = function () {
+        focusedTarget = item.name;
+        if (!syncingTargets && playSession) drawPlay(performance.now());
+      };
+      b.onblur = function () {
+        if (focusedTarget === item.name) {
+          focusedTarget = null;
+          if (!syncingTargets && playSession) drawPlay(performance.now());
+        }
+      };
+      b.onclick = function () { activateTarget(item.name); };
+      host.appendChild(b);
+      if (keepFocus === item.name && b.focus) b.focus();
+    });
+  } finally {
+    syncingTargets = false;
+  }
+}
 
 // Asked once per session, so the saved session says how it was played.
 function reducedMotion() { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
@@ -784,6 +864,9 @@ function startPlay() {
   playQueue = [];
   keysDown = {};
   described = null;
+  focusedTarget = null;
+  lastTargets = [];
+  hoverPoint = null;
   heardCues = playSession.sounds.length;
   liveSource = rand.rng(solved.seed);
   liveRoom = null;
@@ -834,9 +917,22 @@ document.onvisibilitychange = function () { holdTick(performance.now()); };
 function drawPlay(now) {
   var s = playSession, hz = current.play.hz;
   var part = Math.min(1, Math.max(0, ((now - playOrigin) * hz) / 1000 - s.tick));
+  var at = (s.tick + part) / hz;
+  if (current.play.targets) {
+    try { lastTargets = s.targets(at); } catch (e) {
+      err.textContent = 'play.targets threw at tick ' + s.tick + ': ' + String(e.message || e);
+      stop();
+      return false;
+    }
+    syncTargets(lastTargets);
+    updateCursor();
+  }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, c.width, c.height);
-  try { render.drawFrame(ctx, current, solved, (s.tick + part) / hz, { scale: view, reducedMotion: s.reducedMotion }); } catch (e) {
+  var drawOpts = current.play.targets
+    ? { scale: view, reducedMotion: s.reducedMotion, focus: focusedTarget }
+    : { scale: view, reducedMotion: s.reducedMotion };
+  try { render.drawFrame(ctx, current, solved, at, drawOpts); } catch (e) {
     err.textContent = String(e.message);
     if (!player) c.setAttribute('aria-label', currentName + ': no picture, the frame could not be drawn');
     stop();
@@ -866,14 +962,19 @@ function pointerInput(kind) {
     if (!listens('pointer') || e.isPrimary === false) return;
     var r = c.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0)) return;
+    var px = ((e.clientX - r.left) / r.width) * current.size.w;
+    var py = ((e.clientY - r.top) / r.height) * current.size.h;
+    hoverPoint = { x: px, y: py };
     if (kind === 'down') {
+      focusedTarget = null;
       wakeSound();
       if (c.focus) c.focus();
       if (c.setPointerCapture && e.pointerId !== undefined) { try { c.setPointerCapture(e.pointerId); } catch (x) { /* a released pointer cannot be captured */ } }
     }
+    if (current.play.targets) updateCursor();
     var last = playQueue[playQueue.length - 1];
     if (kind === 'move' && last && last.kind === 'move') playQueue.pop();
-    playQueue.push({ kind: kind, x: ((e.clientX - r.left) / r.width) * current.size.w, y: ((e.clientY - r.top) / r.height) * current.size.h });
+    playQueue.push({ kind: kind, x: px, y: py });
     if (e.preventDefault) e.preventDefault();
   };
 }
@@ -892,6 +993,7 @@ function keyInput(down) {
 c.onpointerdown = pointerInput('down');
 c.onpointermove = pointerInput('move');
 c.onpointerup = pointerInput('up');
+c.onpointerleave = function () { hoverPoint = null; updateCursor(); };
 c.onkeydown = keyInput(true);
 c.onkeyup = keyInput(false);
 
@@ -1324,10 +1426,10 @@ window.__artifex = {
       frames: render.playheads(current).length,
       error: err.textContent || null,
       preview: previewInfo,
-      play: playSession ? {
+      play: playSession ? Object.assign({
         tick: playSession.tick, hz: current.play.hz, inputs: playSession.log.length, describe: described,
         cues: playSession.sounds.length, heard: heardCues, sound: listener ? listener.state : null, reducedMotion: playSession.reducedMotion,
-      } : null,
+      }, current.play.targets ? { focus: focusedTarget, targets: lastTargets } : {}) : null,
     };
   },
   // core/play.js, so a check can run a saved session again in this page.
