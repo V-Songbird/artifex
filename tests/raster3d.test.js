@@ -7,6 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { box, prism, cylinder, loft, place, camera } = require('../core/solid.js');
+const { toLinear } = require('../core/colour.js');
 const { fill, toImage, over } = require('../core/maps.js');
 const { createTexture, solidToMesh, sphereMesh, createRenderer } = require('../core/raster3d.js');
 
@@ -199,6 +200,38 @@ test('the mip level in perspective does not change when the texture is moved by 
   assert.equal(differ, 0, `${differ} pixels change when the texture moves by whole repeats`);
 });
 
+test('an odd-size texture keeps every row and column weighted in its mipmaps', () => {
+  for (const [tw, th] of [[3, 1], [5, 1], [1, 3], [1, 5], [3, 3], [5, 3], [7, 5]]) {
+    const data = new Uint8Array(tw * th * 3);
+    // Light the last column, last row and middle texel so both a dropped tail and flat 1/3 weights show up.
+    for (let y = 0; y < th; y++) {
+      for (let x = 0; x < tw; x++) {
+        const o = (y * tw + x) * 3;
+        data[o] = x === tw - 1 ? 255 : 0;
+        data[o + 1] = y === th - 1 ? 255 : 0;
+        data[o + 2] = x === (tw >> 1) && y === (th >> 1) ? 255 : ((x * 37 + y * 53) & 255);
+      }
+    }
+    const want = [0, 0, 0];
+    for (let i = 0; i < tw * th; i++) for (let k = 0; k < 3; k++) want[k] += toLinear(data[i * 3 + k] / 255) / (tw * th);
+    const tex = createTexture({ w: tw, h: th, channels: 3, data });
+    const top = tex.levels[tex.maxLevel];
+    assert.deepEqual([top.w, top.h], [1, 1], `${tw}x${th} top mip level is ${top.w}x${top.h}, not 1x1`);
+    for (let k = 0; k < 3; k++) {
+      assert.ok(Math.abs(top.data[k] - want[k]) < 1e-5, `${tw}x${th} channel ${k}: top mip is ${top.data[k].toFixed(6)}, expected linear mean ${want[k].toFixed(6)}`);
+    }
+  }
+  // A 3x1 texture white only on its last column still reads as linear 1/3 (~156 sRGB) when seen small.
+  const tex = createTexture({ w: 3, h: 1, channels: 1, data: Uint8Array.from([0, 0, 255]) });
+  const cam = camera({ eye: [0, -1e-6, 10], target: [0, 0, 0], lens: Infinity, scale: 4, frame: FRAME });
+  const img = createRenderer(W, H, { shadowSize: 0 }).render(
+    [solidToMesh(box([40, 40, 0.1], [-20, -20, -0.1]), { texture: tex }, { uvMode: 'planar', uvScale: 4 })],
+    cam, { light: { dir: [0, 0, 1], intensity: 1, skyIntensity: 0, groundIntensity: 0 } },
+  );
+  const s = stats(img, 40, 30, 120, 90);
+  assert.ok(Math.abs(s.mean - 156) < 4, `far 3x1 texture reads ${s.mean.toFixed(1)}, expected linear 1/3 (~156)`);
+});
+
 test('a \'cylindrical\' texture runs round a cylinder without a facet spanning the turn', () => {
   const sides = 24, m = solidToMesh(cylinder(1, 2, { sides }), {}, { uvMode: 'cylindrical', uvScale: 2 });
   let widest = 0, capV = Infinity;
@@ -241,6 +274,23 @@ test('a shadow\'s edge is soft: the shadow map is read between texels', () => {
   }
   assert.ok(dark > 100, `only ${dark} ground pixels lie in full shadow`);
   assert.ok(edge > 15, `only ${edge} ground pixels lie between shadow and light`);
+});
+
+test('castShadow: false keeps a wide ground out of the shadow map fit and casts no shadow', () => {
+  const cam = camera({ eye: [0, -9, 8], target: [0, 0, 0], lens: 35, frame: FRAME });
+  const ground = solidToMesh(box([400, 400, 0.2], [-200, -200, -0.2]), {}, { castShadow: false });
+  const post = solidToMesh(box([1, 1, 2], [-0.5, -0.5, 0]));
+  const r = createRenderer(W, H), light = { dir: [1, 0.3, 0.8] };
+  const lit = Uint8Array.from(r.render([ground, post], cam, { light, shadows: false }).data);
+  const shaded = r.render([ground, post], cam, { light }).data;
+  let darker = 0;
+  for (let i = 0; i < lit.length; i += 4) if (shaded[i] < lit[i] - 10) darker++;
+  assert.ok(darker > 100, `only ${darker} pixels are darkened on a 400-unit ground with castShadow: false`);
+  // With casters spanning the scene so the shadow map covers the origin, a non-casting post casts no shadow behind it.
+  const corners = [solidToMesh(box([0.4, 0.4, 0.4], [-3.5, -3.5, 0])), solidToMesh(box([0.4, 0.4, 0.4], [3.5, 3.5, 0]))];
+  const noCast = r.render([ground, solidToMesh(box([1, 1, 2], [-0.5, -0.5, 0]), {}, { castShadow: false }), ...corners], cam, { light }).data;
+  const corner = cam.project([-1.8, -0.6, 0]).map(Math.round);
+  assert.equal(noCast[(corner[1] * W + corner[0]) * 4], lit[(corner[1] * W + corner[0]) * 4], 'a solid with castShadow: false still darkens the ground');
 });
 
 test('a concave face covers itself and not its notch, wherever its ring starts', () => {

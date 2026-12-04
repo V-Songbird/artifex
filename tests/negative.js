@@ -1744,6 +1744,34 @@ const MUTATIONS = [
     to: '        throw new Error();\n',
     expect: 'present puts each new frame on the surface, not the first one again',
   },
+  {
+    why: 'odd-size mipmap levels drop the last row or column, so far textures take the wrong colour',
+    file: 'core/raster3d.js',
+    from: 'const oddW = cw > 1 && (cw & 1), oddH = ch > 1 && (ch & 1);',
+    to: 'const oddW = 0, oddH = 0;',
+    expect: 'an odd-size texture keeps every row and column weighted in its mipmaps',
+  },
+  {
+    why: 'odd-size mipmap taps use flat thirds instead of box-footprint weights, skewing the mean of 5-wide textures',
+    file: 'core/raster3d.js',
+    from: 'const wx0 = oddW ? (nw - x) / cw : 0.5, wx1 = oddW ? nw / cw : 0.5, wx2 = oddW ? (x + 1) / cw : 0;',
+    to: 'const wx0 = oddW ? 1 / 3 : 0.5, wx1 = oddW ? 1 / 3 : 0.5, wx2 = oddW ? 1 / 3 : 0;',
+    expect: 'an odd-size texture keeps every row and column weighted in its mipmaps',
+  },
+  {
+    why: 'the shadow map fits round non-casters too, so a wide ground with castShadow: false hides small shadows',
+    file: 'core/raster3d.js',
+    from: '      if (!mesh.castShadow) continue;\n      for (let i = 0; i < mesh.count * 9; i += 3) {',
+    to: '      for (let i = 0; i < mesh.count * 9; i += 3) {',
+    expect: 'castShadow: false keeps a wide ground out of the shadow map fit and casts no shadow',
+  },
+  {
+    why: 'non-casters still write into the shadow map, so castShadow: false still casts shadows',
+    file: 'core/raster3d.js',
+    from: '      if (!mesh.castShadow) continue;\n      const pos = mesh.positions;',
+    to: '      const pos = mesh.positions;',
+    expect: 'castShadow: false keeps a wide ground out of the shadow map fit and casts no shadow',
+  },
 
   // --- the frame lattice --------------------------------------------------
   {

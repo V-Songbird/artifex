@@ -1688,7 +1688,7 @@ Run `node --test tests/image.test.js` for the pixel readers, `show`, `sharpen` a
 | --- | --- |
 | `createTexture(img, opt)` | A texture from an image `{ w, h, channels, data }` with 1, 3 or 4 channels of sRGB bytes, such as `toImage` and `over` of [the map helpers](maps.md) give, or a solved image. It keeps the image in linear light and each smaller level as the average of the one above. `opt.wrap` is `'repeat'` (default) or `'clamp'`; `opt.filter` is `'trilinear'` (default), `'bilinear'` or `'nearest'`; `opt.mipBias` (default 0) adds to the chosen level. Alpha is not read. |
 | `solidToMesh(solid, material, opt)` | The solid as triangles. A face marked `soft`, such as a cylinder's side, is lit smooth. `opt.uvMode` lays the texture on: `'box'` (default, each face from the axis it faces most), `'planar'` (x and y) or `'cylindrical'` (u once round z through `opt.uvOrigin`, v along z; faces turned up or down take x and y); `opt.uvScale` (default 1) repeats it per world unit, and per turn for a `'cylindrical'` u. `opt.castShadow` and `opt.receiveShadow` default to `true`; `opt.doubleSided` (default `false`) also draws faces turned away from the eye. |
-| `sphereMesh(center, radius, material, opt)` | A smooth sphere of `opt.stacks` (default 16) by `opt.slices` (default 28) facets, its texture laid round it `opt.uvScale` times (`[across, down]`, default `[2, 1]`). |
+| `sphereMesh(center, radius, material, opt)` | A smooth sphere of `opt.stacks` (default 16) by `opt.slices` (default 28) facets, its texture laid round it `opt.uvScale` times (`[across, down]`, default `[2, 1]`). `opt.castShadow` and `opt.receiveShadow` default to `true`. |
 | `createRenderer(w, h, opt)` | A renderer of `w` x `h` pixels, each side from 1 to 16384, with a shadow map `opt.shadowSize` texels square (default 512, 0 for none): `{ w, h, rgba, depth, render, present }`. |
 
 A material is `{ color, texture, specular, shininess, metallic, ambient }`: `color` (default `'#ffffff'`) multiplies the texture; `specular` (default 0) is the highlight's strength and `shininess` (default 32) its tightness; `metallic` (0 to 1, default 0) tints the highlight by the surface colour; `ambient` (default 1) scales the sky's light.
@@ -1701,33 +1701,40 @@ A material is `{ color, texture, specular, shininess, metallic, ambient }`: `col
 | `near` | The depth, in world units, at which triangles reaching towards or behind the eye are cut. Default 0.05. |
 | `background` | A colour that fills the pixels no mesh covers. By default they stay transparent. |
 | `light` | `{ dir, color, intensity, sky, skyIntensity, ground, groundIntensity }`. The sun shines along `-dir` (default `[0.55, -0.45, 0.72]`); the sky lights surfaces facing up (+z) and the ground those facing down. Colours default to `'#ffffff'`, intensities to 1, 0.3 and 0.15. |
-| `shadows` | `false` leaves the shadow map out. Default `true`. |
+| `shadows` | `false` leaves the shadow map out. Default `true`. The shadow map fits round every mesh with `castShadow: true` (the default), so pass `castShadow: false` on wide grounds and backdrops. |
 | `fog` | `{ color, start, end }`: the colour mixes in between those depths. Default none. |
 
 `present(g, x, y, dw, dh)` puts the last frame on a raster surface at `[x, y, dw, dh]` (default `[0, 0, w, h]`) in the surface's current units, smoothed when it lands on more or fewer device pixels than the frame has. It copies the frame on every call, so an animation shows each new frame. A vector surface refuses by name, unless it records `drawImage`, as the paint-order surface of `recordMarks` does: that gets one `drawImage` of the frame's size. Another surface without a canvas, such as the benchmark's null surface, gets nothing.
 
-Make meshes and textures in a build stage. Meshes and textures are plain data, so a structured clone of a solved state, as a build worker returns, draws as the original does. Size the renderer in device pixels, not design units: an export at 2x scales the surface, and a design-size frame drawn there is blurred. Keep one renderer per pixel size in the state, such as a `Map` that `state()` creates:
+Make meshes and textures in a build stage. Meshes and textures are plain data, so a structured clone of a solved state, as a build worker returns, draws as the original does. Size the renderer in device pixels, not design units: an export at 2x scales the surface, and a design-size frame drawn there is blurred. Keep the latest renderer at module scope, outside `state`, replacing it when the pixel size changes so a continuous `detail` param does not pile up old buffers. A renderer holds functions (`render` and `present`), so storing one in `state` makes `state` non-cloneable and causes a pooled film export to fall back to one thread; at module scope, each frame worker keeps its own renderer:
 
 ```js
-draw(g, state, t) {
-  const k = g.getTransform ? g.getTransform().a : 1, pw = Math.round(W * k), ph = Math.round(H * k);
-  const key = pw + 'x' + ph;
-  if (!state.renderers.has(key)) state.renderers.set(key, createRenderer(pw, ph));
-  const r = state.renderers.get(key);
-  const cam = camera({ eye: orbit(t), target: [0, 0, 1], lens: 40, frame: [0, 0, W, H] });
-  r.render(state.meshes, cam, { frame: [0, 0, W, H], light: { dir: [-0.6, -0.3, 0.55] } });
-  r.present(g, 0, 0, W, H);
-}
+// at module scope:
+let cached = null;
+
+module.exports = {
+  // ...
+  draw(g, state, t) {
+    const k = g.getTransform ? g.getTransform().a : 1, pw = Math.round(W * k), ph = Math.round(H * k);
+    const key = pw + 'x' + ph;
+    if (!cached || cached.key !== key) cached = { key, r: createRenderer(pw, ph) };
+    const { r } = cached;
+    const cam = camera({ eye: orbit(t), target: [0, 0, 1], lens: 40, frame: [0, 0, W, H] });
+    r.render(state.meshes, cam, { frame: [0, 0, W, H], light: { dir: [-0.6, -0.3, 0.55] } });
+    r.present(g, 0, 0, W, H);
+  },
+};
 ```
 
 Limits to plan for:
 
 - **Cost.** A 960 x 540 frame of about 1,000 to 1,400 triangles with textures and shadows took about 100 ms in Edge with the prototype this module was built from, and about 80 ms in Node with the module (1,056 triangles, a 1,024-texel shadow map, on a shared machine). Stills and films have time for that; live play does not. For live play, render at half the pixel size. `draw` gets no sign of live play or export, so the piece chooses: declare a param, such as `detail` from 0.5 to 1, multiply `pw` and `ph` by it, keep `frame: [0, 0, W, H]` and `present(g, 0, 0, W, H)`, and set it back to 1 before saving a still or a film. `present` smooths the smaller frame up.
+- **Shadow map fit.** The shadow map fits round every mesh whose `castShadow` is `true`, which is the default for both `solidToMesh` and `sphereMesh`. Pass `castShadow: false` on wide grounds and backdrops so they stay out of the shadow fit; leaving them as casters stretches the shadow map across them and leaves small solids without visible shadows.
 - **Faces.** A face with more than three points is ear cut on its own plane, so a concave face fills only itself. A face that is not flat is cut as if it were.
 - **Grazing surfaces blur.** The mip level follows the faster of the two screen directions (isotropic filtering), so a surface seen almost edge-on fades to its mean colour. A `mipBias` under 0 keeps it sharper and lets it shimmer.
 - **Mipmaps calm detail, not patterns.** Texture detail smaller than a pixel holds still as the camera moves. Large high-contrast patterns that sweep fast across the frame can still flash: check the film's [flash count](#the-exports-flash-count).
 
-Run `node --test tests/raster3d.test.js` for the camera fit of boxes, placed cylinders and lofts, cloned meshes, shared edges, culling, sky and ground light, smooth sides, depth, near-plane cut, perspective texture, mip level, `'cylindrical'` texture, shadow and its soft edge, cracks, `present` and refusals.
+Run `node --test tests/raster3d.test.js` for the camera fit of boxes, placed cylinders and lofts, cloned meshes, shared edges, culling, sky and ground light, smooth sides, depth, near-plane cut, perspective texture, mip level, odd-size mipmaps, `'cylindrical'` texture, shadow fit and its soft edge, cracks, `present` and refusals.
 
 ## Soundtrack
 

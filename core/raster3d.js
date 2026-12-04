@@ -75,12 +75,22 @@ function createTexture(img, opt = {}) {
   const levels = [level(w, h, base)];
   for (let cw = w, ch = h, prev = base; cw > 1 || ch > 1;) {
     const nw = Math.max(1, cw >> 1), nh = Math.max(1, ch >> 1), next = new Float32Array(nw * nh * 3);
+    const oddW = cw > 1 && (cw & 1), oddH = ch > 1 && (ch & 1);
     for (let y = 0; y < nh; y++) {
-      const r0 = Math.min(ch - 1, y * 2) * cw, r1 = Math.min(ch - 1, y * 2 + 1) * cw;
+      const r0 = Math.min(ch - 1, y * 2) * cw, r1 = Math.min(ch - 1, y * 2 + 1) * cw, r2 = oddH ? (y * 2 + 2) * cw : r0;
+      const wy0 = oddH ? (nh - y) / ch : 0.5, wy1 = oddH ? nh / ch : 0.5, wy2 = oddH ? (y + 1) / ch : 0;
       for (let x = 0; x < nw; x++) {
-        const x0 = Math.min(cw - 1, x * 2), x1 = Math.min(cw - 1, x * 2 + 1);
-        const p = (r0 + x0) * 3, q = (r0 + x1) * 3, r = (r1 + x0) * 3, s = (r1 + x1) * 3, o = (y * nw + x) * 3;
-        for (let k = 0; k < 3; k++) next[o + k] = 0.25 * (prev[p + k] + prev[q + k] + prev[r + k] + prev[s + k]);
+        const x0 = Math.min(cw - 1, x * 2), x1 = Math.min(cw - 1, x * 2 + 1), x2 = oddW ? x * 2 + 2 : x0;
+        const wx0 = oddW ? (nw - x) / cw : 0.5, wx1 = oddW ? nw / cw : 0.5, wx2 = oddW ? (x + 1) / cw : 0;
+        const p0 = (r0 + x0) * 3, p1 = (r0 + x1) * 3, p2 = (r0 + x2) * 3;
+        const q0 = (r1 + x0) * 3, q1 = (r1 + x1) * 3, q2 = (r1 + x2) * 3;
+        const s0 = (r2 + x0) * 3, s1 = (r2 + x1) * 3, s2 = (r2 + x2) * 3, o = (y * nw + x) * 3;
+        for (let k = 0; k < 3; k++) {
+          let v = (prev[p0 + k] * wx0 + prev[p1 + k] * wx1 + prev[p2 + k] * wx2) * wy0
+            + (prev[q0 + k] * wx0 + prev[q1 + k] * wx1 + prev[q2 + k] * wx2) * wy1;
+          if (oddH) v += (prev[s0 + k] * wx0 + prev[s1 + k] * wx1 + prev[s2 + k] * wx2) * wy2;
+          next[o + k] = v;
+        }
       }
     }
     levels.push(level(nw, nh, next));
