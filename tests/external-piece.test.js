@@ -8,7 +8,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const { loadExternal, callerDirectory, outputStem, outRoot, outputDirectory, resolvePiece } = require('../tools/piece-input.js');
-const { bundle, html, checkParses, pageFile, pageModules, SHELL_MODULES, MODULES } = require('../tools/build-page.js');
+const { bundle, html, wrap, checkParses, pageFile, pageModules, SHELL_MODULES, MODULES } = require('../tools/build-page.js');
+const { stripComments } = require('../tools/js-comments.js');
 const { page } = require('../tools/contact-sheet.js');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -493,4 +494,169 @@ test('an external piece page bundles only reached core modules with one runtime,
   // Every __req('...') in html() (aside from examples/index.js) is listed in SHELL_MODULES.
   const shellReqs = [...html('').matchAll(/__req\('([^']+)'\)/g)].map((m) => m[1]).filter((m) => m !== 'examples/index.js');
   assert.deepEqual(shellReqs.filter((m) => !SHELL_MODULES.includes(m)), [], 'SHELL_MODULES covers every shell __req');
+});
+
+test('external piece pages omit unused optional shell modules and run cleanly in page and worker bundles', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-optional-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const write = (name, body) => { const p = path.join(dir, name); fs.writeFileSync(p, body); return p; };
+  const rasterFile = write('raster.cjs', "module.exports = { name: 'raster-only', size: { w: 40, h: 30 }, draw(g) { g.fillRect(0, 0, 10, 10); } };");
+  const vectorFile = write('vector.cjs', "module.exports = { name: 'vector-piece', size: { w: 40, h: 30 }, outputs: ['raster', 'vector'], draw(g) { g.fillRect(0, 0, 10, 10); } };");
+  const gpuFile = write('gpu.cjs', "module.exports = { name: 'gpu-piece', size: { w: 40, h: 30 }, preview: { kind: 'webgpu-pixels', wgsl: 'fn main(){}', uniforms: () => [] }, draw(g) { g.fillRect(0, 0, 10, 10); } };");
+  const directVecFile = write('direct-vec.cjs', "const { VectorSurface } = require('artifex/core/surface-vector.js');\nmodule.exports = { name: 'direct-vec', size: { w: 40, h: 30 }, draw(g) { if (VectorSurface) g.fillRect(0, 0, 10, 10); } };");
+
+  const raster = loadExternal(rasterFile);
+  const vector = loadExternal(vectorFile);
+  const gpu = loadExternal(gpuFile);
+  const directVec = loadExternal(directVecFile);
+  const both = loadExternal([vectorFile, gpuFile]);
+
+  const rasterIds = pageModules(raster);
+  assert.equal(rasterIds.includes('core/surface-vector.js'), false, 'raster-only piece omits core/surface-vector.js');
+  assert.equal(rasterIds.includes('core/webgpu-preview.js'), false, 'piece without preview omits core/webgpu-preview.js');
+
+  const vectorIds = pageModules(vector);
+  assert.equal(vectorIds.includes('core/surface-vector.js'), true, 'vector piece bundles core/surface-vector.js');
+  assert.equal(vectorIds.includes('core/webgpu-preview.js'), false, 'vector piece without preview omits core/webgpu-preview.js');
+
+  const gpuIds = pageModules(gpu);
+  assert.equal(gpuIds.includes('core/surface-vector.js'), false, 'gpu piece without vector omits core/surface-vector.js');
+  assert.equal(gpuIds.includes('core/webgpu-preview.js'), true, 'gpu piece bundles core/webgpu-preview.js');
+
+  assert.equal(pageModules(directVec).includes('core/surface-vector.js'), true, 'direct artifex/core/surface-vector.js require keeps the module');
+  assert.equal(pageModules(both).includes('core/surface-vector.js'), true, 'multi-piece list keeps surface-vector when any piece declares vector');
+  assert.equal(pageModules(both).includes('core/webgpu-preview.js'), true, 'multi-piece list keeps webgpu-preview when any piece declares preview');
+
+  // Run the built raster-only page in a minimal DOM sandbox without overriding __mods.
+  const built = html(bundle(raster), { count: 1 });
+  assert.equal(checkParses(built), true);
+  const { fakeCanvas } = require('./fake-media.js');
+  const { nullSurface } = require('../tools/bench.js');
+  const elements = new Map();
+  const el = (tag) => fakeCanvas({
+    tag, children: [], dataset: {}, textContent: '', value: '', width: 40, height: 30,
+    classList: { add() {}, remove() {}, toggle() {} },
+    appendChild(child) { this.children.push(child); },
+    setAttribute(name, value) { (this.attributes ||= {})[name] = String(value); },
+    set innerHTML(v) { this.children = []; this.markup = v; },
+    get innerHTML() { return this.markup || ''; },
+  }, nullSurface);
+  const sandbox = {
+    window: {},
+    document: {
+      body: el('body'),
+      getElementById(id) { if (!elements.has(id)) elements.set(id, el(id === 'c' ? 'canvas' : 'div')); return elements.get(id); },
+      createElement: el,
+      querySelectorAll: () => [],
+    },
+    history: { replaceState() {} },
+    location: { search: '' },
+    performance: { now: () => 1 },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    setTimeout(fn) { fn(); },
+    addEventListener() {},
+  };
+  vm.runInNewContext(built.match(/<script>([\s\S]*)<\/script>/)[1], sandbox);
+  const api = sandbox.window.__artifex;
+  assert.equal(api.read().error, null, 'stripped raster-only page loads with no error');
+  assert.equal(api.vector, null, 'omitted surface-vector exposes null on __artifex.vector');
+  assert.equal(api.gpu, null, 'omitted webgpu-preview exposes null on __artifex.gpu');
+  assert.throws(() => api.setPreview('gpu'), /no GPU preview/);
+  assert.throws(() => api.render.renderVector(api.piece.validate(api.examples['raster-only'])), /has not declared vector output/);
+
+  // Verify worker bundleSource()-style serialization runs cleanly without surface-vector or webgpu-preview.
+  const workerCtx = vm.createContext({});
+  vm.runInContext(bundle(raster), workerCtx);
+  const workerBundle = vm.runInContext(`(function () {
+    return 'var __mods = {}, __cache = {};\\n'
+      + 'var __def = ' + __def.toString() + ';\\n'
+      + 'var __resolve = ' + __resolve.toString() + ';\\n'
+      + 'var __require = ' + __require.toString() + ';\\n'
+      + Object.keys(__mods).map(function (k) {
+        return '__def(' + JSON.stringify(k) + ', ' + __mods[k].toString() + ');';
+      }).join('\\n');
+  })()`, workerCtx);
+  const workerRun = vm.runInNewContext(workerBundle + `\n(function () {
+    var req = __require('');
+    var p = req('core/piece.js'), r = req('core/render.js'), ex = req('core/export.js');
+    var mod = p.validate(req('examples/index.js')['raster-only']);
+    var solved = p.solve(mod, 1);
+    var rects = [];
+    r.drawFrame({ save(){}, restore(){}, scale(){}, fillRect(){ rects.push([].slice.call(arguments)); } }, mod, solved, 0);
+    return { rects: rects, hasExporter: typeof ex.mp4 === 'function' };
+  })()`);
+  assert.equal(workerRun.hasExporter, true);
+  assert.deepEqual(Array.from(workerRun.rects[0]), [0, 0, 10, 10]);
+});
+
+test('external piece pages strip non-licence comments while preserving licence notices and play-piece size targets', () => {
+  const zlib = require('node:zlib');
+  const playFile = path.join(ROOT, 'tools', 'fixtures', 'play-piece.cjs');
+  const external = loadExternal(playFile);
+  const ids = pageModules(external);
+  assert.equal(ids.includes('core/surface-vector.js'), false, 'play-piece omits surface-vector.js');
+  assert.equal(ids.includes('core/webgpu-preview.js'), false, 'play-piece omits webgpu-preview.js');
+  const strippedPage = html(bundle(external, ids), { count: 1 });
+  assert.equal(checkParses(strippedPage), true);
+  // *.LICENSE notice for bundled stroke-font stays verbatim.
+  const fontNotice = fs.readFileSync(path.join(ROOT, 'core', 'stroke-font.LICENSE'), 'utf8').trim();
+  assert.ok(strippedPage.includes(`/* core/stroke-font.js: ${fontNotice}\n*/`), 'stroke-font.LICENSE stays in stripped external bundle');
+  // In-file @license comment in vendored planck.js stays verbatim under wrap({ strip: true }).
+  const strippedPlanck = wrap('core/planck.js', { strip: true });
+  assert.ok(strippedPlanck.includes('@license The MIT license'), 'in-file @license comment is preserved');
+  const planckNotice = fs.readFileSync(path.join(ROOT, 'core', 'planck.LICENSE'), 'utf8').trim();
+  assert.ok(strippedPlanck.includes(`/* core/planck.js: ${planckNotice}\n*/`), 'planck.LICENSE is preserved');
+  // Stripping removes substantial comment bytes from library modules and keeps brotli below 160 kB.
+  const rawRand = Buffer.byteLength(wrap('core/rand.js'));
+  const strippedRand = Buffer.byteLength(wrap('core/rand.js', { strip: true }));
+  assert.ok(strippedRand < rawRand * 0.75, `expected stripped core/rand.js (${strippedRand}) < 75% of raw (${rawRand})`);
+  const rawBytes = Buffer.byteLength(strippedPage);
+  const brBytes = zlib.brotliCompressSync(Buffer.from(strippedPage)).length;
+  assert.ok(rawBytes < 600 * 1024, `play-piece external page raw bytes (${rawBytes}) should stay under 600 kB`);
+  assert.ok(brBytes < 160 * 1024, `play-piece external page brotli bytes (${brBytes}) should stay under 160 kB`);
+  // User piece source comments stay untouched in external.source.
+  assert.ok(strippedPage.includes('Each mark knocks once'), 'user piece comments are not stripped');
+});
+
+test('stripComments preserves ASI, token separation, regexes, templates, strings and licence notices across adversarial JS', () => {
+  const cases = [
+    ['regex after return', '(() => { return /a\\/\\/b/g.source; })()'],
+    ['regex after return with comment', '(() => { return /* c */ /a\\/\\/b/g.source; })()'],
+    ['regex after throw', '(() => { try { throw /err\\/\\/msg/; } catch (e) { return e.source; } })()'],
+    ['regex after case', '(() => { const r = /x/; switch (r.source) { case /x\\/\\/y/.source: return 1; default: return 2; } })()'],
+    ['regex after yield', '(() => { function* g() { yield /y\\/\\/z/i; } return g().next().value.source; })()'],
+    ['regex after typeof', 'typeof /a\\/\\/b/'],
+    ['regex after void', 'void /a\\/\\/b/'],
+    ['regex after delete', '(() => { return delete /a\\/\\/b/.x; })()'],
+    ['regex after in/instanceof', '(() => { return ["source" in /a\\/\\/b/, /a\\/\\/b/ instanceof RegExp]; })()'],
+    ['regex after binary operators', '(() => { return [true && /a\\/\\/b/.test("a//b"), false || /c\\/\\*d/.test("c/*d"), 1 + /e/.source.length]; })()'],
+    ['postfix ++/-- then division vs comment', '(() => { let a = 10, b = 10; return [a++ / 2 // c\n + a, b-- / 2 // c\n + b]; })()'],
+    ['block comment before postfix ++ and division', '(() => { let a = 10; return a /* c */ ++ / 2 // drop\n + a; })()'],
+    ['member and private return then division', '(() => { const o = { return: 10 }; class C { #return = 10; v() { return this.#return / 2 // c\n; } } return o. /* c */ return / 2 + new C().v(); })()'],
+    ['template with comment and division', '(() => { const re = 10; return `pre // not comment ${ /* c */ re / 2 } /* also text */`; })()'],
+    ['multiline template preserves blank lines and indent', '(() => { return `line1\n\n  line2\n    // kept\n`; })()'],
+    ['strings with comments and </script>', '(() => { return ["http://a.b", "/* kept */", "</script>", "</ScRiPt>"]; })()'],
+    ['block comment between identifiers and operators', '(() => { return/*x*/1 + (function(){ const a=10,b=2; return a+/**/+b + (a-/**/-b) + a/**//b + a/**/*b; })(); })()'],
+    ['block comment with newline triggers ASI on return', '(() => { return /*\n*/ 42; })()'],
+    ['block comment with newline triggers ASI on ++b', '(() => { let a = 1, b = 2; a /*\n*/ ++b; return [a, b]; })()'],
+    ['block comment with CR or U+2028 triggers ASI', '(() => { return [(() => { return /*\r*/ 42; })(), (() => { return /*\u2028*/ 42; })()]; })()'],
+    ['line comment after return triggers ASI', '(() => { return//\n42; })()'],
+    ['two divisions on one line before comment', '(() => { const x = 1 / 2 + 3 / 4; // drop\n return x; })()'],
+    ['regex character class with /* and //', '(() => { const r = /[/*]/; // drop\n return r.test("/") && r.test("*"); })()'],
+  ];
+  const norm = (v) => (v === undefined ? 'undefined' : JSON.stringify(v));
+  for (const [name, code] of cases) {
+    for (const trimIndent of [false, true]) {
+      const stripped = stripComments(code, { trimIndent });
+      assert.equal(norm(vm.runInNewContext(stripped)), norm(vm.runInNewContext(code)), `${name} (trimIndent=${trimIndent})`);
+    }
+  }
+  const withLic = '/* drop */\n/*! keep bang */\n/* @license MIT */\n/* Copyright 2026 */\n/* SPDX-License-Identifier: MIT */\n// @preserve line\n// drop line\nconst x = 1;\n';
+  const strippedLic = stripComments(withLic, { trimIndent: true });
+  for (const kept of ['/*! keep bang */', '/* @license MIT */', '/* Copyright 2026 */', '/* SPDX-License-Identifier: MIT */', '// @preserve line']) {
+    assert.ok(strippedLic.includes(kept), `expected licence comment preserved: ${kept}`);
+  }
+  assert.ok(!strippedLic.includes('drop'), 'non-licence comments are removed');
+  assert.equal(stripComments('// @license MIT\n', { trimIndent: true }), '// @license MIT\n', 'trailing line licence keeps its newline');
 });

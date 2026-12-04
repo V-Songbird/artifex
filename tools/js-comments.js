@@ -236,4 +236,50 @@ function blank(src, keywords) {
   return out.join('');
 }
 
-module.exports = { scan, uncomment, blank, lineEnd, quotedEnd, templateEnd, regexEnd, regexAfter, keywordsIn, memberDot, memberName, numberEnd };
+// A comment carrying a licence or copyright notice kept in stripped bundles.
+const LICENSE_COMMENT = /^\/\*!|@(?:license|preserve|copyright)\b|\bSPDX-License-Identifier\b|\bCopyright\b/i;
+
+/**
+ * `src` with non-licence comments removed while preserving ASI, token
+ * boundaries, strings, templates, regular expressions and licence notices.
+ *
+ * A stripped block comment containing a line terminator becomes `\n` so ASI
+ * keeps its meaning; an inline block comment becomes `' '` so adjacent tokens
+ * never merge; a stripped line comment becomes `''`, leaving its line
+ * terminator in place. Code-only runs drop trailing horizontal whitespace,
+ * collapse blank lines and, with `trimIndent`, drop leading indentation.
+ */
+function stripComments(src, { trimIndent = false } = {}) {
+  const parts = [];
+  const push = (code, text) => {
+    if (!text) return;
+    if (code && parts.length && parts[parts.length - 1].code) parts[parts.length - 1].text += text;
+    else parts.push({ code, text });
+  };
+  let at = 0;
+  for (const [kind, a, b] of scan(src)) {
+    push(true, src.slice(at, a));
+    const text = src.slice(a, b);
+    if (kind === 'comment') {
+      if (LICENSE_COMMENT.test(text)) push(false, text);
+      else if (src[a + 1] === '*') push(true, /[\r\n\u2028\u2029]/.test(text) ? '\n' : ' ');
+    } else {
+      push(false, text);
+    }
+    at = b;
+  }
+  push(true, src.slice(at));
+  return parts.map((p, idx) => {
+    if (!p.code) return p.text;
+    let s = p.text.replace(/\r\n/g, '\n').replace(/[ \t]+(?=[\n\r\u2028\u2029])/g, '').replace(/\n{2,}/g, '\n');
+    if (trimIndent) s = s.replace(/\n[ \t]+/g, '\n');
+    if (idx === 0) s = s.replace(/^[ \t\n]+/, '');
+    if (idx === parts.length - 1) {
+      const afterLineLicense = idx > 0 && !parts[idx - 1].code && parts[idx - 1].text.startsWith('//');
+      s = afterLineLicense ? s.replace(/(?<=\n)[ \t\n]+$/, '') : s.replace(/[ \t\n]+$/, '');
+    }
+    return s;
+  }).join('');
+}
+
+module.exports = { scan, uncomment, blank, stripComments, lineEnd, quotedEnd, templateEnd, regexEnd, regexAfter, keywordsIn, memberDot, memberName, numberEnd };

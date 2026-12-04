@@ -14,7 +14,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { loadExternal, shown, outputDirectory } = require('./piece-input.js');
-const { blank } = require('./js-comments.js');
+const { blank, stripComments } = require('./js-comments.js');
 
 const ROOT = path.join(__dirname, '..');
 /**
@@ -58,8 +58,37 @@ const SHELL_MODULES = [
   'core/rand.js',
 ];
 
+// Library callers that load core/surface-vector.js at top level only for SVG
+// exports, so an external page with no vector piece may omit it safely.
+const OPTIONAL_CALLERS = {
+  'core/surface-vector.js': new Set(['core/render.js', 'core/export.js']),
+};
+
+function externalPieces(external) {
+  if (!external) return [];
+  if (Array.isArray(external.pieces)) return external.pieces.map((entry) => entry && entry.piece).filter(Boolean);
+  return external.piece ? [external.piece] : [];
+}
+
+/** Optional shell modules an external piece bundle does not need. */
+function omittedOptional(external) {
+  const omit = new Set();
+  if (!external || !Array.isArray(external.library)) return omit;
+  const pieces = externalPieces(external);
+  if (!pieces.length) return omit;
+  if (!external.library.includes('core/surface-vector.js') && !pieces.some((p) => Array.isArray(p.outputs) && p.outputs.includes('vector'))) {
+    omit.add('core/surface-vector.js');
+  }
+  if (!external.library.includes('core/webgpu-preview.js') && !pieces.some((p) => Boolean(p.preview))) {
+    omit.add('core/webgpu-preview.js');
+  }
+  return omit;
+}
+
 function pageModules(external = null) {
-  return external && Array.isArray(external.library) ? reach([...SHELL_MODULES, ...external.library]) : MODULES;
+  if (!external || !Array.isArray(external.library)) return MODULES;
+  const omit = omittedOptional(external);
+  return reach([...SHELL_MODULES.filter((id) => !omit.has(id)), ...external.library], omit);
 }
 
 /**
@@ -70,12 +99,13 @@ function pageModules(external = null) {
  * a typo, or a module reaching outside the bundled directories. A build that
  * cannot produce a working page must say so instead of exiting 0.
  */
-function checkResolvable(ids) {
+function checkResolvable(ids, omit = null) {
   const have = new Set(ids);
   const bad = [];
   for (const id of ids) {
     if (!MODULES.includes(id)) { bad.push(id + ' is asked for, but it is not a module in core/ or examples/, or a style module an example requires'); continue; }
     for (const [spec, target] of requires(id)) {
+      if (omit && omit.has(target) && OPTIONAL_CALLERS[target]?.has(id)) continue;
       if (!have.has(target)) bad.push(id + ' requires ' + spec + ' -> ' + target + ', which is not bundled');
     }
   }
@@ -116,10 +146,10 @@ function extractRequires(src) {
  * a bundle needs for a caller that requires only those. An id outside the
  * library is left in, so checkResolvable names it rather than this dropping it.
  */
-function reach(ids) {
+function reach(ids, omit = null) {
   const found = new Set();
   const visit = (id) => {
-    if (found.has(id)) return;
+    if (found.has(id) || (omit && omit.has(id))) return;
     found.add(id);
     if (MODULES.includes(id)) for (const [, target] of requires(id)) visit(target);
   };
@@ -127,11 +157,12 @@ function reach(ids) {
   return MODULES.filter((id) => found.has(id)).concat([...found].filter((id) => !MODULES.includes(id)));
 }
 
-function wrap(rel) {
-  const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+function wrap(rel, options = {}) {
+  const raw = fs.readFileSync(path.join(ROOT, rel), 'utf8');
   // A module containing a literal </script would end the tag early and the page
   // would be silently truncated. Refuse rather than ship half a file.
-  if (/<\/script/i.test(src)) throw new Error(`build: ${rel} contains a literal </script`);
+  if (/<\/script/i.test(raw)) throw new Error(`build: ${rel} contains a literal </script`);
+  const src = options.strip ? stripComments(raw, { trimIndent: true }) : raw;
   // A module with a licence beside it carries that notice in every copy it is bundled into.
   const notice = licence(rel);
   return `__def(${JSON.stringify(rel)}, function (module, exports, require) {\n${notice ? `/* ${rel}: ${notice.trim()}\n*/\n` : ''}${src}\n});`;
@@ -164,7 +195,12 @@ function __require(from) {
     var id = __resolve(from, spec);
     if (__cache[id]) return __cache[id].exports;
     var fn = __mods[id];
-    if (!fn) throw new Error('module not bundled: ' + id + ' (from ' + from + ')');
+    if (!fn) {
+      if (id === 'core/surface-vector.js' && (from === 'core/render.js' || from === 'core/export.js')) {
+        return { VectorSurface: function () { throw new Error('module not bundled: ' + id + ' (from ' + from + ')'); } };
+      }
+      throw new Error('module not bundled: ' + id + ' (from ' + from + ')');
+    }
     var m = __cache[id] = { exports: {} };
     fn(m, m.exports, __require(id));
     return m.exports;
@@ -184,7 +220,13 @@ function html(bundle, options = {}) {
   // and a screen reader can spell "SEED" letter by letter. The visible copy is
   // hidden from assistive technology, which reads the untransformed one.
   const caps = (text) => `<span aria-hidden="true">${text}</span><span class="sr">${text}</span>`;
-  return `<!doctype html>
+  const stripShell = options.strip ?? options.count !== undefined;
+  let placeholder = '';
+  if (stripShell) {
+    placeholder = '__ARTIFEX_BUNDLE_SLOT__';
+    while (bundle.includes(placeholder)) placeholder += '_';
+  }
+  const page = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -352,13 +394,13 @@ function html(bundle, options = {}) {
 // clobbered by the first helper of that name. That happened within minutes of
 // the hook existing, and it looked exactly like a library bug.
 (function () {
-${bundle}
+${stripShell ? placeholder : bundle}
 
 var __req = __require('');
 var piece = __req('core/piece.js');
 var render = __req('core/render.js');
-var vector = __req('core/surface-vector.js');
-var gpuPreview = __req('core/webgpu-preview.js');
+var vector = __mods['core/surface-vector.js'] ? __req('core/surface-vector.js') : null;
+var gpuPreview = __mods['core/webgpu-preview.js'] ? __req('core/webgpu-preview.js') : null;
 var film = __req('core/film.js');
 var exporter = __req('core/export.js'), save = exporter.save;
 var playMod = __req('core/play.js');
@@ -433,7 +475,7 @@ function previewFallback(message) {
 
 function setPreview(mode) {
   if (mode !== 'cpu' && mode !== 'gpu') throw new Error('preview renderer must be cpu or gpu');
-  if (mode === 'gpu' && (!current || !current.preview)) throw new Error('this piece has no GPU preview');
+  if (mode === 'gpu' && (!current || !current.preview || !gpuPreview)) throw new Error('this piece has no GPU preview');
   stop();
   resetPreview();
   previewMode = mode;
@@ -1598,6 +1640,11 @@ if (player) {
 </body>
 </html>
 `;
+  if (!stripShell) return page;
+  const open = page.indexOf('<script>');
+  const close = page.lastIndexOf('</script>');
+  const script = stripComments(page.slice(open + 8, close), { trimIndent: true });
+  return page.slice(0, open + 8) + '\n' + script.replace(placeholder, () => bundle) + '\n' + page.slice(close);
 }
 
 /**
@@ -1667,8 +1714,10 @@ function main() {
  * its own requires is refused by name here, before anything is written.
  */
 function bundle(external = null, ids = pageModules(external)) {
-  checkResolvable(ids);
-  return [RUNTIME].concat(ids.map(wrap), external ? [external.source] : []).join(String.fromCharCode(10));
+  const omit = omittedOptional(external);
+  checkResolvable(ids, omit);
+  const strip = Boolean(external && Array.isArray(external.library));
+  return [RUNTIME].concat(ids.map((id) => wrap(id, { strip })), external ? [external.source] : []).join(String.fromCharCode(10));
 }
 
 module.exports = { modules, checkResolvable, reach, pageModules, SHELL_MODULES, checkParses, bundle, html, wrap, pageFile, extractRequires, MODULES };

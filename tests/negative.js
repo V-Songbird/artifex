@@ -10920,6 +10920,41 @@ const MUTATIONS = [
     to: '  if (!playSession || !current || !current.play || !current.play.targets) {\n    host.hidden = true;',
     expect: 'the built page includes the visually-hidden #targets container and populates accessible buttons only when play.targets is declared',
   },
+  {
+    why: 'omittedOptional bundles core/surface-vector.js even when no external piece declares vector output',
+    file: 'tools/build-page.js',
+    from: "    omit.add('core/surface-vector.js');",
+    to: "    /* keep surface-vector */",
+    expect: 'external piece pages omit unused optional shell modules and run cleanly in page and worker bundles',
+  },
+  {
+    why: 'omittedOptional bundles core/webgpu-preview.js even when no external piece declares GPU preview',
+    file: 'tools/build-page.js',
+    from: "    omit.add('core/webgpu-preview.js');",
+    to: "    /* keep webgpu-preview */",
+    expect: 'external piece pages omit unused optional shell modules and run cleanly in page and worker bundles',
+  },
+  {
+    why: 'bundle skips comment stripping for external library modules',
+    file: 'tools/build-page.js',
+    from: '  const strip = Boolean(external && Array.isArray(external.library));',
+    to: '  const strip = false;',
+    expect: 'external piece pages strip non-licence comments while preserving licence notices and play-piece size targets',
+  },
+  {
+    why: 'stripComments turns multiline block comments into spaces and breaks ASI after return or before ++',
+    file: 'tools/js-comments.js',
+    from: "      else if (src[a + 1] === '*') push(true, /[\\r\\n\\u2028\\u2029]/.test(text) ? '\\n' : ' ');",
+    to: "      else if (src[a + 1] === '*') push(true, ' ');",
+    expect: 'stripComments preserves ASI, token separation, regexes, templates, strings and licence notices across adversarial JS',
+  },
+  {
+    why: 'stripComments drops licence header comments instead of preserving them',
+    file: 'tools/js-comments.js',
+    from: '      if (LICENSE_COMMENT.test(text)) push(false, text);',
+    to: '      if (false && LICENSE_COMMENT.test(text)) push(false, text);',
+    expect: 'stripComments preserves ASI, token separation, regexes, templates, strings and licence notices across adversarial JS',
+  },
 
 ];
 
