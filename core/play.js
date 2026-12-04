@@ -22,6 +22,7 @@ const MAX_EVENTS = 50000;
 const MAX_TICKS = 216000;
 const MIN_TARGET_PX = 24;
 const MAX_TARGETS = 256;
+const MAX_LIVE_CUES = 24;
 const POINTER = ['down', 'move', 'up'];
 const TARGET_KEYS = ['name', 'label', 'x', 'y', 'w', 'h', 'cx', 'cy', 'r', 'points'];
 
@@ -252,6 +253,110 @@ function smallTargets(targets, minSize = MIN_TARGET_PX) {
 // a copy of each as it is pushed.
 const CUE_KINDS = Object.freeze({ voice, pluck, formant, bowed, reed, impact, shaker, friction, bubble, wind, chip, ambience });
 const CUE_KEYS = Object.freeze(['tick', 'name', 'wet', 'pan', ...Object.keys(CUE_KINDS)]);
+const CUE_FADE = 0.08;
+const CUE_FALL = Math.log(1000);
+const CUE_MATERIAL_TD = Object.freeze({ rubber: 10 ** 0.46, wood: 10 ** 0.5, glass: 10 ** 2.1, steel: 10 ** 2.65 });
+
+/**
+ * Pure estimate `{ duration, level, hold }` (seconds, linear peak, seconds
+ * held before decay) for one sound cue row across all `CUE_KINDS`, used by
+ * live voice stealing to prune finished cues and drop the oldest quietest cue
+ * first without altering `cueNode` or `renderCues`.
+ */
+function cueEstimate(row) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) throw refuse('cueEstimate: expected a sound cue object');
+  const kind = Object.keys(CUE_KINDS).find((k) => row[k] !== undefined);
+  if (!kind || !row[kind] || typeof row[kind] !== 'object' || Array.isArray(row[kind])) {
+    throw refuse(`cueEstimate: cue must hold one of ${Object.keys(CUE_KINDS).join(', ')}`);
+  }
+  const spec = row[kind];
+  const levelOf = (v, def = 1) => (Number.isFinite(v) && v >= 0 ? v : def);
+  const pos = (v, def) => (Number.isFinite(v) && v > 0 ? v : def);
+  const nonNeg = (v, def) => (Number.isFinite(v) && v >= 0 ? v : def);
+
+  if (kind === 'voice') {
+    const attack = pos(spec.attack, 0.005);
+    const hold = nonNeg(spec.hold, 0);
+    const decay = pos(spec.decay, 1);
+    const damp = nonNeg(spec.damp, 0.5);
+    const level = levelOf(spec.level, 1);
+    const velocity = levelOf(spec.velocity, 1);
+    const distance = nonNeg(spec.distance, 0);
+    const loud = level * velocity * 10 ** (-0.75 * Math.min(1, distance));
+    const partials = Array.isArray(spec.partials) && spec.partials.length ? spec.partials : [[1, 1]];
+    let end = 0, bodyPeak = 0, held = 0;
+    for (const p of partials) {
+      if (!Array.isArray(p)) continue;
+      const ratio = pos(p[0], 1), amt = levelOf(p[1], 0);
+      if (loud * amt > 0) {
+        end = Math.max(end, attack + hold + decay / ratio ** damp + CUE_FADE);
+        bodyPeak += amt * velocity ** (Math.max(0, ratio - 1) / 2);
+        held = Math.max(held, attack + hold);
+      }
+    }
+    const strike = spec.strike && typeof spec.strike === 'object' ? spec.strike : {};
+    const strikeLevel = levelOf(strike.level, 0);
+    if (loud * velocity * strikeLevel > 0) end = Math.max(end, pos(strike.length, 0.03) + CUE_FADE);
+    const tail = spec.tail && typeof spec.tail === 'object' ? spec.tail : {};
+    const tailLevel = levelOf(tail.level, 0);
+    if (loud * tailLevel > 0) {
+      const rise = nonNeg(tail.rise, 0);
+      end = Math.max(end, rise + pos(tail.length, 1.5) + CUE_FADE);
+      if (rise > 0) held = Math.max(held, rise);
+    }
+    const duration = Math.max(CUE_FADE, end);
+    return { duration, level: loud * Math.max(bodyPeak, strikeLevel * velocity, tailLevel), hold: Math.min(duration, held) };
+  }
+  if (kind === 'pluck') {
+    return { duration: pos(spec.decay, 1) + CUE_FADE, level: levelOf(spec.level, 1), hold: 0 };
+  }
+  if (kind === 'formant' || kind === 'bowed' || kind === 'reed') {
+    const defs = kind === 'formant' ? [0.05, 0.45, 0.25] : kind === 'bowed' ? [0.08, 0.5, 0.28] : [0.04, 0.5, 0.18];
+    const attack = pos(spec.attack, defs[0]);
+    const holdLen = nonNeg(spec.hold, defs[1]);
+    const decay = pos(spec.decay, defs[2]);
+    return { duration: attack + holdLen + decay + CUE_FADE, level: levelOf(spec.level, 1) * levelOf(spec.velocity, 1), hold: attack + holdLen };
+  }
+  if (kind === 'impact') {
+    const velocity = levelOf(spec.velocity, 1);
+    let maxDecay = 0.2;
+    if (Array.isArray(spec.modes) && spec.modes.length) {
+      maxDecay = 0;
+      for (const m of spec.modes) if (Array.isArray(m) && Number.isFinite(m[1]) && m[1] > maxDecay) maxDecay = m[1];
+      if (!(maxDecay > 0)) maxDecay = 0.2;
+    } else if (Number.isFinite(spec.pitch) && spec.pitch > 0) {
+      const td = pos(spec.td, CUE_MATERIAL_TD[spec.material || 'wood'] ?? CUE_MATERIAL_TD.wood);
+      const minRatio = Array.isArray(spec.ratios) && spec.ratios.length
+        ? Math.min(...spec.ratios.filter((r) => Number.isFinite(r) && r > 0))
+        : 1;
+      maxDecay = Math.min(30, Math.max(0.001, (CUE_FALL * td) / (spec.pitch * (Number.isFinite(minRatio) && minRatio > 0 ? minRatio : 1))));
+    }
+    if (nonNeg(spec.sub, 0) > 0) maxDecay = Math.max(maxDecay, 0.24);
+    const push = spec.hardness === undefined
+      ? pos(spec.contact, 0.002) * (2 - Math.min(1, velocity))
+      : (spec.hardness > 0.7 ? 0.02 : 0.005);
+    return { duration: push + maxDecay + CUE_FADE, level: levelOf(spec.level, 1) * velocity, hold: 0 };
+  }
+  if (kind === 'bubble') {
+    const level = levelOf(spec.level, 1);
+    if (spec.rate !== undefined) {
+      const duration = pos(spec.length, CUE_FADE);
+      return { duration, level, hold: duration };
+    }
+    const radius = pos(spec.radius, 2.5);
+    const f0 = 3260 / radius;
+    const d0 = Math.PI * f0 * (0.013 + 0.00045 * Math.sqrt(f0));
+    return { duration: CUE_FALL / d0 + CUE_FADE, level, hold: 0 };
+  }
+  if (kind === 'ambience') {
+    const bed = levelOf(spec.level, 0.05);
+    const grain = spec.grains && typeof spec.grains === 'object' ? levelOf(spec.grains.level, 0) : 0;
+    const duration = pos(spec.length, 2);
+    return { duration, level: Math.max(bed, grain), hold: duration };
+  }
+  const duration = pos(spec.length, CUE_FADE);
+  return { duration, level: levelOf(spec.level, 1), hold: duration };
+}
 
 /** Why `row`, pushed while tick `tick` played, is not a sound cue, or null. */
 function cueShape(row, tick) {
@@ -600,7 +705,7 @@ function autoSession(piece, opt = {}) {
 }
 
 module.exports = {
-  session, rerun, checkSession, digest, film, cueNode, renderCues,
+  session, rerun, checkSession, digest, film, cueNode, cueEstimate, renderCues,
   targetsAt, hitTarget, targetCenter, hitPoint, smallTargets, autoSession,
-  CUE_KINDS, MAX_EVENTS, MAX_TICKS, MIN_TARGET_PX, MAX_TARGETS,
+  CUE_KINDS, MAX_EVENTS, MAX_TICKS, MIN_TARGET_PX, MAX_TARGETS, MAX_LIVE_CUES,
 };

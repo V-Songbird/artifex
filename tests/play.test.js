@@ -775,3 +775,40 @@ test('a session film renders at any frame rate with sub-tick timing, applies fin
   assert.throws(() => play.film(FIXTURE, plainSaved, null, { hz: 60 }), (e) => e instanceof PieceError && /unknown option\(s\): hz/.test(e.message));
   assert.throws(() => play.film(FIXTURE, plainSaved, null, 60), (e) => e instanceof PieceError && /options must be an object/.test(e.message));
 });
+
+test('cueEstimate returns deterministic duration, level, and hold across all 12 CUE_KINDS and matches rendered buffer lengths', () => {
+  const { fakeAudio } = require('./fake-media.js');
+  const { rng } = require('../core/rand.js');
+  assert.equal(play.MAX_LIVE_CUES, 24);
+  const cases = [
+    ['voice', { tick: 1, name: 'v', voice: { pitch: 440, attack: 0.01, hold: 0.1, decay: 0.4, level: 0.6, velocity: 0.5, tail: { level: 0.2, rise: 0.05, length: 0.7 } } }, 0.83, 0.3, 0.11],
+    ['pluck', { tick: 1, name: 'p', pluck: { pitch: 220, decay: 1.2, level: 0.5 } }, 1.28, 0.5, 0],
+    ['formant', { tick: 1, name: 'f', formant: { pitch: 200, attack: 0.05, hold: 0.3, decay: 0.2, level: 0.8, velocity: 0.5 } }, 0.63, 0.4, 0.35],
+    ['bowed', { tick: 1, name: 'b', bowed: { pitch: 220, level: 0.7 } }, 0.94, 0.7, 0.58],
+    ['reed', { tick: 1, name: 'r', reed: { pitch: 220, level: 0.6, velocity: 0.5 } }, 0.8, 0.3, 0.54],
+    ['impact-modes', { tick: 1, name: 'im', impact: { modes: [[440, 0.25, 1], [880, 0.1, 0.5]], velocity: 0.8, level: 0.5 } }, 0.3324, 0.4, 0],
+    ['impact-pitch', { tick: 1, name: 'ip', impact: { pitch: 440, material: 'wood', sub: 0.5, hardness: 0.8, level: 0.7 } }, 0.34, 0.7, 0],
+    ['shaker', { tick: 1, name: 'sh', shaker: { length: 0.4, rate: 500, level: 0.25 } }, 0.4, 0.25, 0.4],
+    ['friction', { tick: 1, name: 'fr', friction: { length: 0.35, speed: 0.5, level: 0.4 } }, 0.35, 0.4, 0.35],
+    ['bubble-one', { tick: 1, name: 'bo', bubble: { radius: 2.5, level: 0.5 } }, 0.15, 0.5, 0],
+    ['bubble-stream', { tick: 1, name: 'bs', bubble: { length: 0.6, rate: 20, level: 0.3 } }, 0.6, 0.3, 0.6],
+    ['wind', { tick: 1, name: 'w', wind: { length: 0.5, speed: 0.7, level: 0.45 } }, 0.5, 0.45, 0.5],
+    ['chip', { tick: 1, name: 'ch', chip: { length: 0.15, pitch: 660, level: 0.6 } }, 0.15, 0.6, 0.15],
+    ['ambience', { tick: 1, name: 'am', ambience: { length: 2.5, level: 0.05, grains: { rate: 10, level: 0.12 } } }, 2.5, 0.12, 2.5],
+  ];
+  const { Context } = fakeAudio();
+  const ctx = new Context(2, 48000 * 4, 48000);
+  const R = rng(1);
+  for (const [label, row, minDur, expLevel, expHold] of cases) {
+    const est = play.cueEstimate(row);
+    assert.ok(Number.isFinite(est.duration) && est.duration >= minDur - 0.02, `${label} duration ${est.duration} >= ${minDur}`);
+    assert.ok(Math.abs(est.level - expLevel) < 1e-6, `${label} level ${est.level} === ${expLevel}`);
+    assert.ok(Math.abs(est.hold - expHold) < 1e-6, `${label} hold ${est.hold} === ${expHold}`);
+    const node = play.cueNode(ctx, R, row, 0);
+    if (node.buffer) {
+      assert.ok(est.duration >= node.buffer.duration - 0.005, `${label} estimate ${est.duration} covers rendered buffer ${node.buffer.duration}`);
+    }
+  }
+  assert.throws(() => play.cueEstimate(null), PieceError);
+  assert.throws(() => play.cueEstimate({ tick: 1, name: 'bad' }), PieceError);
+});

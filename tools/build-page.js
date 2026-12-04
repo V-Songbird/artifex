@@ -321,6 +321,7 @@ function html(bundle, options = {}) {
         <span id="tickread" class="facts"></span>
       </div>
       <div class="note" id="describe" role="status" aria-live="polite"></div>
+      <div class="note" id="soundnote" role="status" aria-live="polite"></div>
       <div class="note">Press on the piece, or focus it and use the keys, to play. Restart plays again from the same seed. Its film and stills come from a saved session: npm run film or npm run still with --session.</div>
     </div>
 
@@ -796,9 +797,21 @@ var MAX_CATCHUP = 4;
 var playSession = null, playOrigin = 0, playQueue = [], playRaf = 0, tickHook = null, described = null;
 // Declared targets: live list, focused target name (passed as clock.focus), hover coordinates, and re-entry guard.
 var focusedTarget = null, lastTargets = [], hoverPoint = null, syncingTargets = false;
-// The live sound of a session: how many of its cues have been played, its
-// seeded source and its room, made on the first cue that sends to it.
+// The live sound of a session: all live cues and the shared room route through
+// one -6 dB headroom bus and a 4x-oversampled soft-ceiling WaveShaper limiter
+// pre-scaled by 1/16 across [-16, +16] post-headroom (exact linear gain 0.5 up
+// to 0 dBFS raw cue sum so a single quiet cue stays uncoloured, smooth tanh
+// ceiling toward -2 dBFS above without hard endpoint clamping), with at most
+// MAX_LIVE_CUES sounding at once.
+var LIVE_BUS_HEADROOM = 0.5;
+var LIVE_LIMITER_SCALE = 16;
+var LIVE_LIMITER_KNEE = 0.5;
+var LIVE_LIMITER_CEILING = 0.7943282347242815;
+var LIVE_STEAL_FADE = 0.008;
+var LIVE_PRUNE_PAD = 0.02;
 var heardCues = 0, liveSource = null, liveRoom = null;
+var liveBus = null, liveLimiter = null, liveCurve = null;
+var liveCues = [], fadingCues = [], droppedCues = 0, capNoted = false, liveSeq = 0, liveGeneration = 0;
 
 function updateCursor() {
   if (!c.style) return;
@@ -878,31 +891,162 @@ function wakeSound() {
   if (listener.state === 'suspended') listener.resume();
 }
 
+// Soft-ceiling limiter curve over u in [-1, 1] representing x = 16 * u in
+// [-16, +16] post-headroom ([-32, +32] raw cue sum): exact linear y = x for
+// |x| <= 0.5 (|u| <= 1/32, landing on exact grid index 1024/32768) and smooth
+// tanh compression toward LIVE_LIMITER_CEILING (-2 dBFS) above it.
+function liveLimiterCurve() {
+  if (liveCurve) return liveCurve;
+  var n = 65537, half = (n - 1) / 2, span = LIVE_LIMITER_CEILING - LIVE_LIMITER_KNEE;
+  var curve = new Float32Array(n);
+  for (var i = 0; i < n; i++) {
+    var x = ((i - half) / half) * LIVE_LIMITER_SCALE, a = Math.abs(x);
+    curve[i] = a <= LIVE_LIMITER_KNEE
+      ? x
+      : (x < 0 ? -1 : 1) * (LIVE_LIMITER_KNEE + span * Math.tanh((a - LIVE_LIMITER_KNEE) / span));
+  }
+  return (liveCurve = curve);
+}
+
+// Single shared live bus: headroom + 1/16 pre-scale GainNode -> 4x-oversampled
+// soft-ceiling WaveShaperNode -> destination.
+function ensureLiveBus() {
+  if (liveBus && liveBus._ctx === listener) return liveBus;
+  liveBus = listener.createGain();
+  liveBus.gain.value = LIVE_BUS_HEADROOM / LIVE_LIMITER_SCALE;
+  liveBus._ctx = listener;
+  liveLimiter = listener.createWaveShaper();
+  liveLimiter.curve = liveLimiterCurve();
+  liveLimiter.oversample = '4x';
+  liveBus.connect(liveLimiter);
+  liveLimiter.connect(listener.destination);
+  return liveBus;
+}
+
+function disconnectCue(entry) {
+  if (entry.timer && typeof clearTimeout === 'function') { clearTimeout(entry.timer); entry.timer = 0; }
+  var fi = fadingCues.indexOf(entry);
+  if (fi >= 0) fadingCues.splice(fi, 1);
+  if (entry.disconnected) return;
+  entry.disconnected = true;
+  try { if (entry.node && entry.node.stop) entry.node.stop(); } catch (e) { /* already stopped or non-source */ }
+  try { if (entry.node && entry.node.disconnect) entry.node.disconnect(); } catch (e) { /* ignore */ }
+  try { if (entry.send && entry.send.disconnect) entry.send.disconnect(); } catch (e) { /* ignore */ }
+  try { if (entry.gate && entry.gate.disconnect) entry.gate.disconnect(); } catch (e) { /* ignore */ }
+}
+
+function releaseCue(entry, at) {
+  if (entry.released) return;
+  entry.released = true;
+  if (at !== undefined && entry.gate && entry.gate.gain) {
+    var g = entry.gate.gain;
+    if (g.cancelScheduledValues) g.cancelScheduledValues(at);
+    if (g.setValueAtTime) g.setValueAtTime(g.value, at);
+    if (g.linearRampToValueAtTime) g.linearRampToValueAtTime(0, at + LIVE_STEAL_FADE);
+    fadingCues.push(entry);
+    var gen = liveGeneration;
+    entry.timer = setTimeout(function () {
+      if (gen !== liveGeneration) return;
+      disconnectCue(entry);
+    }, Math.ceil(LIVE_STEAL_FADE * 1000) + 12);
+  } else {
+    disconnectCue(entry);
+  }
+}
+
+function resetLiveSound() {
+  liveGeneration++;
+  for (var i = 0; i < liveCues.length; i++) disconnectCue(liveCues[i]);
+  liveCues = [];
+  while (fadingCues.length) disconnectCue(fadingCues[0]);
+  droppedCues = 0;
+  capNoted = false;
+  if (liveRoom) {
+    try { liveRoom.disconnect(); } catch (e) { /* ignore */ }
+    liveRoom = null;
+  }
+  var sn = document.getElementById('soundnote');
+  if (sn) sn.textContent = '';
+}
+
+function remainingLevel(entry, now) {
+  var held = entry.startAt + (entry.hold || 0);
+  if (now <= held) return entry.level;
+  var tail = Math.max(0.001, entry.duration - (entry.hold || 0));
+  var frac = Math.min(1, (now - held) / tail);
+  return entry.level * Math.pow(1e-3, frac);
+}
+
+function pickVictim(now) {
+  var best = 0, bestLevel = remainingLevel(liveCues[0], now);
+  for (var i = 1; i < liveCues.length; i++) {
+    var lvl = remainingLevel(liveCues[i], now);
+    if (lvl < bestLevel - 1e-12
+      || (Math.abs(lvl - bestLevel) <= 1e-12
+        && (liveCues[i].startAt < liveCues[best].startAt
+          || (liveCues[i].startAt === liveCues[best].startAt && liveCues[i].seq < liveCues[best].seq)))) {
+      best = i;
+      bestLevel = lvl;
+    }
+  }
+  return best;
+}
+
 // Plays each cue the session has pushed since the last tick, on the page's
-// context, through the functions the export renders it with: a preview of the
-// export, a few milliseconds late and unlevelled. Before the first gesture
-// there is no context, and the cues of that time pass unheard.
+// context, through the shared live bus (-6 dB headroom + soft-ceiling limiter)
+// with a cap on sounding cues. Before the first gesture there is no context,
+// and the cues of that time pass unheard.
 function playCues(s) {
   if (!listener || listener.state !== 'running') { heardCues = s.sounds.length; return; }
-  var hz = current.play.hz, now = listener.currentTime + (listener.outputLatency || listener.baseLatency || 0);
+  var hz = current.play.hz, cur = listener.currentTime, now = cur + (listener.outputLatency || listener.baseLatency || 0);
+  for (var p = liveCues.length - 1; p >= 0; p--) {
+    if (liveCues[p].endAt <= cur) {
+      disconnectCue(liveCues[p]);
+      liveCues.splice(p, 1);
+    }
+  }
   for (; heardCues < s.sounds.length; heardCues++) {
     var row = s.sounds[heardCues];
     try {
-      var v = playMod.cueNode(listener, liveSource, row, now + Math.max(0, row.tick - s.tick) / hz);
-      v.connect(listener.destination);
+      var at = now + Math.max(0, row.tick - s.tick) / hz;
+      var est = playMod.cueEstimate(row);
+      var v = playMod.cueNode(listener, liveSource, row, at);
+      var bus = ensureLiveBus();
+      while (liveCues.length >= playMod.MAX_LIVE_CUES) {
+        var idx = pickVictim(now);
+        var victim = liveCues.splice(idx, 1)[0];
+        releaseCue(victim, now);
+        droppedCues++;
+        if (!capNoted) {
+          capNoted = true;
+          var sn = document.getElementById('soundnote');
+          if (sn) sn.textContent = 'Live sound is capped at ' + playMod.MAX_LIVE_CUES + ' sounding cues; older quiet cues are dropped live, while exported films render every cue.';
+        }
+      }
+      var gate = listener.createGain();
+      gate.gain.value = 1;
+      v.connect(gate);
+      gate.connect(bus);
+      var send = null;
       if (row.wet) {
-        if (!liveRoom) (liveRoom = sound.room(listener, liveSource, 'room')).connect(listener.destination);
-        var send = listener.createGain();
+        if (!liveRoom) (liveRoom = sound.room(listener, liveSource, 'room')).connect(bus);
+        send = listener.createGain();
         send.gain.value = row.wet;
-        v.connect(send);
+        gate.connect(send);
         send.connect(liveRoom);
       }
+      liveCues.push({
+        node: v, gate: gate, send: send, startAt: at, endAt: at + est.duration + LIVE_PRUNE_PAD,
+        duration: est.duration, hold: est.hold || 0, level: est.level, seq: ++liveSeq,
+        released: false, disconnected: false, timer: 0,
+      });
     } catch (e) { err.textContent = 'Sound cue ' + heardCues + ' (' + row.name + ') could not play: ' + String(e.message || e); }
   }
 }
 
 function startPlay() {
   cancelAnimationFrame(playRaf);
+  resetLiveSound();
   playQueue = [];
   keysDown = {};
   described = null;
@@ -911,7 +1055,6 @@ function startPlay() {
   hoverPoint = null;
   heardCues = playSession.sounds.length;
   liveSource = rand.rng(solved.seed);
-  liveRoom = null;
   document.getElementById('describe').textContent = '';
   playOrigin = performance.now();
   if (!player) c.setAttribute('aria-label', currentName + ', seed ' + solved.seed + ': an interactive piece; press on it, or focus it and use the keys');
@@ -1135,6 +1278,7 @@ function stop() {
   transportRevision++;
   cancelAnimationFrame(raf);
   silence();
+  resetLiveSound();
   cancelAnimationFrame(playRaf);
   var b = document.getElementById('play');
   b.classList.remove('on');
@@ -1470,7 +1614,8 @@ window.__artifex = {
       preview: previewInfo,
       play: playSession ? Object.assign({
         tick: playSession.tick, hz: current.play.hz, inputs: playSession.log.length, describe: described,
-        cues: playSession.sounds.length, heard: heardCues, sound: listener ? listener.state : null, reducedMotion: playSession.reducedMotion,
+        cues: playSession.sounds.length, heard: heardCues, sounding: liveCues.length, dropped: droppedCues,
+        sound: listener ? listener.state : null, reducedMotion: playSession.reducedMotion,
       }, current.play.targets ? { focus: focusedTarget, targets: lastTargets } : {}) : null,
     };
   },

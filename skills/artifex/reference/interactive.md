@@ -11,7 +11,7 @@ Read with [the core skill](../SKILL.md) and [interactive pieces in the piece API
 ## State, ticks and sound cues
 
 - **Pure `play.step(state, inputs, tick, R)`.** All state mutation occurs inside `play.step`, one tick at a time (`tick / hz` seconds, default `hz: 60`), driven solely by that tick's `inputs` and unique `R(entity, prop, index)` addresses. Keep what `draw` needs between ticks (earlier values or event start ticks) in `state` so `draw` stays pure at any sub-tick instant rather than extrapolating past discrete step transitions.
-- **Sound cues.** Append `{ tick, name, wet?, pan?, <kind>: spec }` onto `state.cues.sounds` inside `play.step` (`<kind>` in `CUE_KINDS`, `wet` in `[0, 1]`, `pan` in `[-1, 1]`; unknown keys throw `PieceError`). Live play schedules cues immediately (`cueNode`) and session MP4 export renders them offline (`renderCues`) via `core/sound.js` / `core/instruments.js` ([sound](sound.md)).
+- **Sound cues.** Append `{ tick, name, wet?, pan?, <kind>: spec }` onto `state.cues.sounds` inside `play.step` (`<kind>` in `CUE_KINDS`, `wet` in `[0, 1]`, `pan` in `[-1, 1]`; unknown keys throw `PieceError`). Live play routes cues and room through a `-6 dB` bus and `-2 dBFS` soft-ceiling limiter (linear to `0 dBFS` raw sum, smooth tanh above) capped at `MAX_LIVE_CUES` (24); session MP4 export renders every cue offline (`renderCues`) via `core/sound.js` / `core/instruments.js` ([sound](sound.md)).
 
 ## Accessibility and reduced motion
 

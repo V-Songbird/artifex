@@ -642,6 +642,7 @@ function fakePage({
     cancelAnimationFrame(id) { frames.delete(id); },
     URL: { createObjectURL: (blob) => { blobs.push(blob); return 'blob:fixture'; }, revokeObjectURL() {} },
     setTimeout(callback) { callback(); },
+    clearTimeout() {},
     addEventListener() {},
     ...globals,
   };

@@ -43,7 +43,7 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 
 test('a piece with play ticks at its rate, hands each tick the inputs that landed in it, and logs them in design units', () => {
   const { api, c, frame, el, png } = openGame();
-  assert.deepEqual(plain(api.read().play), { tick: 0, hz: 60, inputs: 0, describe: '0 inputs so far', cues: 0, heard: 0, sound: null, reducedMotion: false });
+  assert.deepEqual(plain(api.read().play), { tick: 0, hz: 60, inputs: 0, describe: '0 inputs so far', cues: 0, heard: 0, sounding: 0, dropped: 0, sound: null, reducedMotion: false });
   assert.equal(el('playGroup').hidden, false);
   assert.equal(el('describe').textContent, '0 inputs so far');
   // Exports wait for a saved session; restart and save session are on.
@@ -221,7 +221,7 @@ test('the page re-runs its own saved session to the same state, and restart play
   el('saveSession').onclick();
   assert.deepEqual(downloads, ['game-3.session.json']);
   el('restart').onclick();
-  assert.deepEqual(plain(api.read().play), { tick: 0, hz: 60, inputs: 0, describe: '0 inputs so far', cues: 0, heard: 0, sound: null, reducedMotion: false });
+  assert.deepEqual(plain(api.read().play), { tick: 0, hz: 60, inputs: 0, describe: '0 inputs so far', cues: 0, heard: 0, sounding: 0, dropped: 0, sound: null, reducedMotion: false });
   api.onTick(null);
   frame(200);
   assert.deepEqual(ticks, [1, 2, 3, 4, 5, 6]);
@@ -491,24 +491,266 @@ test('the page wires StereoPannerNode and wet send for panned cues and omits pan
   const sources = record.nodes.filter((n) => n.kind === 'bufferSource');
   const panners = record.nodes.filter((n) => n.kind === 'stereoPanner');
   const convs = record.nodes.filter((n) => n.kind === 'convolver');
+  const shapers = record.nodes.filter((n) => n.kind === 'waveShaper');
   assert.equal(sources.length, 4);
   assert.equal(panners.length, 2, 'only non-zero pan cues create a StereoPannerNode');
   assert.deepEqual(panners.map((p) => p.pan.value), [-1, 1]);
   assert.equal(convs.length, 1, 'one live room shared by all wet cues');
-  // Cue 0 (pan: -1, wet: 0.3): source -> panner(-1) -> destination + wet send -> room.
-  assert.deepEqual(sources[0].to, [panners[0]]);
-  assert.ok(panners[0].to.includes(ctx.destination), 'left panner connects dry to destination');
-  const send0 = panners[0].to.find((n) => n.kind === 'gain' && n.gain.value === 0.3);
-  assert.ok(send0 && send0.to.includes(convs[0]), 'left panner feeds wet send to liveRoom');
-  // Cue 1 (pan: 1, wet: 0.25): source -> panner(1) -> destination + wet send -> room.
-  assert.deepEqual(sources[1].to, [panners[1]]);
-  assert.ok(panners[1].to.includes(ctx.destination), 'right panner connects dry to destination');
-  const send1 = panners[1].to.find((n) => n.kind === 'gain' && n.gain.value === 0.25);
-  assert.ok(send1 && send1.to.includes(convs[0]), 'right panner feeds wet send to liveRoom');
-  // Cue 2 (no pan, wet: 0.2) and Cue 3 (pan: 0): source connects directly to destination with no panner.
-  assert.ok(sources[2].to.includes(ctx.destination));
-  assert.ok(sources[2].to.some((n) => n.kind === 'gain' && n.gain.value === 0.2 && n.to.includes(convs[0])));
-  assert.deepEqual(sources[3].to, [ctx.destination]);
+  assert.equal(shapers.length, 1, 'one live bus limiter shared by all cues');
+  const limiter = shapers[0];
+  assert.equal(limiter.to.length === 1 && limiter.to[0] === ctx.destination, true, 'limiter feeds destination');
+  const bus = record.nodes.find((n) => n.kind === 'gain' && n.to.includes(limiter));
+  assert.ok(bus && bus.gain.value === 0.5 / 16, 'live headroom + 1/16 pre-scale gain feeds limiter at 0.03125');
+  assert.equal(convs[0].to.length === 1 && convs[0].to[0] === bus, true, 'live room routes into the shared live bus, not destination');
+  // Every cue routes through its own unity gate into liveBus, with wet sends tapped post-gate.
+  const gateOf = (node) => node.to.find((n) => n.kind === 'gain' && n.gain.value === 1 && n.to.includes(bus));
+  // Cue 0 (pan: -1, wet: 0.3): source -> panner(-1) -> gate -> bus, and gate -> wet send -> room -> bus.
+  assert.equal(sources[0].to.length === 1 && sources[0].to[0] === panners[0], true);
+  const gate0 = gateOf(panners[0]);
+  assert.ok(gate0, 'left panner connects dry through gate to liveBus');
+  const send0 = gate0.to.find((n) => n.kind === 'gain' && n.gain.value === 0.3);
+  assert.ok(send0 && send0.to.includes(convs[0]), 'left cue gate feeds wet send to liveRoom');
+  // Cue 1 (pan: 1, wet: 0.25): source -> panner(1) -> gate -> bus, and gate -> wet send -> room -> bus.
+  assert.equal(sources[1].to.length === 1 && sources[1].to[0] === panners[1], true);
+  const gate1 = gateOf(panners[1]);
+  assert.ok(gate1, 'right panner connects dry through gate to liveBus');
+  const send1 = gate1.to.find((n) => n.kind === 'gain' && n.gain.value === 0.25);
+  assert.ok(send1 && send1.to.includes(convs[0]), 'right cue gate feeds wet send to liveRoom');
+  // Cue 2 (no pan, wet: 0.2) and Cue 3 (pan: 0): source -> gate -> bus with no panner.
+  const gate2 = gateOf(sources[2]);
+  assert.ok(gate2 && gate2.to.some((n) => n.kind === 'gain' && n.gain.value === 0.2 && n.to.includes(convs[0])));
+  const gate3 = gateOf(sources[3]);
+  assert.ok(gate3 && gate3.to.length === 1 && gate3.to[0] === bus);
+  // Nothing connects directly to destination except the shared limiter.
+  const destFeeders = record.nodes.filter((n) => n.to.includes(ctx.destination));
+  assert.equal(destFeeders.length === 1 && destFeeders[0] === limiter, true, 'only limiter connects to destination');
+});
+
+test('live session bus limits bursts without colouring quiet cues, caps sounding cues dropping oldest quietest first with fade, reports once via #soundnote, and resets on restart', () => {
+  const { html, bundle } = require('../tools/build-page.js');
+  const rawHtml = html(bundle());
+  assert.match(rawHtml, /<div class="note" id="soundnote" role="status" aria-live="polite"><\/div>/, '#soundnote is a polite status region');
+
+  const { fakeAudio } = require('./fake-media.js');
+  const { Context, record } = fakeAudio();
+  class Live extends Context {
+    constructor() { super(2, 0, 48000); Object.assign(this, { state: 'suspended', currentTime: 1, baseLatency: 0.01 }); }
+    resume() { this.state = 'running'; }
+  }
+  const timers = new Map();
+  let nextTimer = 0;
+  function burstGame(module) {
+    module.exports = {
+      game: {
+        name: 'game', size: { w: 100, h: 60 }, state: () => ({ cues: { sounds: [] }, n: 0 }),
+        play: {
+          hz: 60,
+          step(s, inputs, tick) {
+            for (const e of inputs) {
+              if (e.kind !== 'down') continue;
+              // Encode batch size in x (1..30) and quiet flag in y (<30 = quiet 0.1, >=30 = loud 0.9)
+              const count = Math.max(1, Math.round(e.x));
+              const level = e.y < 30 ? 0.1 : 0.9;
+              for (let k = 0; k < count; k++) {
+                const idx = s.n++;
+                s.cues.sounds.push({
+                  tick, name: 'c' + idx,
+                  impact: { modes: [[440 + (idx % 8) * 60, 0.5, 1]], level },
+                  wet: 0.2,
+                });
+              }
+            }
+          },
+        },
+        draw(g) { g.fillRect(0, 0, 1, 1); },
+      },
+    };
+  }
+  const clock = { now: 0 };
+  const page = fakePage({
+    modules: { 'examples/index.js': burstGame }, now: () => clock.now,
+    fields: () => ({ disabled: false, getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 60 }), focus() {} }),
+    globals: {
+      AudioContext: Live,
+      setTimeout(cb) { const id = ++nextTimer; timers.set(id, cb); return id; },
+      clearTimeout(id) { timers.delete(id); },
+    },
+  });
+  const { api, frame, elements } = page;
+  const c = elements.get('c'), sn = elements.get('soundnote');
+  const maxCues = api.play.MAX_LIVE_CUES;
+  assert.equal(maxCues, 24);
+
+  // Push 22 loud cues, 1 quiet cue, and 1 loud cue (24 total = exact cap, 0 dropped).
+  c.onpointerdown(press('down', 22, 40));
+  c.onpointerdown(press('down', 1, 10)); // cue index 22: quiet (level 0.1)
+  c.onpointerdown(press('down', 1, 40)); // cue index 23: loud (level 0.9)
+  frame(clock.now = 20);
+  const ctx = record.contexts[0];
+  assert.equal(api.read().play.sounding, 24);
+  assert.equal(api.read().play.dropped, 0);
+  assert.equal(sn.textContent, '');
+
+  // Inspect live bus & pre-scaled limiter curve: exact linear y = 16*u for |u| <= 1/32 (|x| <= 0.5),
+  // smooth tanh above knee with no clamp at |x| = 1, approaching -2 dBFS asymptote at u = +/-1 (|x| = 16).
+  const shapers = record.nodes.filter((n) => n.kind === 'waveShaper');
+  assert.equal(shapers.length, 1);
+  const limiter = shapers[0];
+  assert.equal(limiter.oversample, '4x');
+  assert.equal(limiter.curve.length, 65537);
+  const half = 32768;
+  for (const k of [-1024, -512, -256, 0, 256, 512, 1024]) {
+    const x = (k / half) * 16;
+    assert.ok(Math.abs(limiter.curve[half + k] - x) < 1e-6, `linear identity at x=${x}, got ${limiter.curve[half + k]}`);
+  }
+  const ceiling = 10 ** (-2 / 20);
+  assert.ok(limiter.curve[half + 4096] > limiter.curve[half + 2048], 'curve continues rising smoothly past x = 1.0 without hard clamp');
+  assert.ok(Math.abs(limiter.curve[65536] - ceiling) < 1e-6 && Math.abs(limiter.curve[0] + ceiling) < 1e-6, 'curve approaches -2 dBFS asymptote at endpoints');
+  const bus = record.nodes.find((n) => n.kind === 'gain' && n.to.includes(limiter));
+  assert.equal(bus.gain.value, 0.5 / 16);
+  const destFeeders = record.nodes.filter((n) => n.to.includes(ctx.destination));
+  assert.equal(destFeeders.length === 1 && destFeeders[0] === limiter, true, 'only limiter feeds destination');
+
+  // Now push 1 more loud cue: cue index 22 (the quiet cue, level 0.1) must be stolen first, NOT index 0 (loud 0.9)!
+  const sourcesBefore = record.nodes.filter((n) => n.kind === 'bufferSource');
+  const gateOfSrc = (src) => src.to.find((n) => n.kind === 'gain' && n.gain.value === 1);
+  const quietGate = gateOfSrc(sourcesBefore[22]);
+  const firstLoudGate = gateOfSrc(sourcesBefore[0]);
+  c.onpointerdown(press('down', 1, 40));
+  frame(clock.now = 40);
+  assert.equal(api.read().play.sounding, 24);
+  assert.equal(api.read().play.dropped, 1);
+  assert.ok(sn.textContent.includes('24') && /exported films render every cue/.test(sn.textContent), 'soundnote explains cap and export parity');
+  // Quiet cue gate ramped smoothly to 0 over 8 ms before deferred disconnect.
+  assert.ok(quietGate.gain.events.some(([m]) => m === 'cancelScheduledValues'), 'stolen gate cancels prior automation');
+  assert.ok(quietGate.gain.events.some(([m, v, t]) => m === 'linearRampToValueAtTime' && v === 0 && Math.abs(t - (1.01 + 0.008)) < 1e-6), 'stolen gate ramps linearly to 0 over 8 ms');
+  assert.equal(firstLoudGate.gain.events.length, 0, 'louder cue was not stolen before quiet cue');
+  // Flush deferred disconnect timer: stolen gate and its wet send disconnect.
+  assert.equal(timers.size, 1);
+  for (const cb of [...timers.values()]) cb();
+  timers.clear();
+  assert.deepEqual(quietGate.to, [], 'stolen gate disconnected after fade');
+  assert.deepEqual(sourcesBefore[22].to, [], 'stolen source disconnected after fade');
+
+  // Next drop among equal-level cues steals the oldest (index 0); #soundnote does not re-announce per tick.
+  let noteWrites = 0;
+  let snVal = sn.textContent;
+  Object.defineProperty(sn, 'textContent', {
+    get() { return snVal; },
+    set(v) { noteWrites++; snVal = String(v); },
+    configurable: true,
+  });
+  c.onpointerdown(press('down', 1, 40));
+  frame(clock.now = 60);
+  assert.equal(api.read().play.dropped, 2);
+  assert.equal(noteWrites, 0, '#soundnote is not rewritten on subsequent drops');
+  assert.ok(firstLoudGate.gain.events.some(([m, v]) => m === 'linearRampToValueAtTime' && v === 0), 'oldest equal-level cue stolen next');
+
+  // Advance audio clock past cue duration: natural pruning frees finished cues.
+  ctx.currentTime = 5;
+  frame(clock.now = 80);
+  assert.equal(api.read().play.sounding, 0, 'finished cues pruned naturally');
+
+  // Push cues then restart: pending timers cancelled, active cues & room disconnected, dropped & #soundnote cleared, bus reused.
+  c.onpointerdown(press('down', 26, 40));
+  frame(clock.now = 100);
+  assert.equal(api.read().play.sounding, 24);
+  assert.equal(api.read().play.dropped, 4);
+  const convBeforeRestart = record.nodes.filter((n) => n.kind === 'convolver')[0];
+  assert.ok(timers.size > 0);
+  elements.get('restart').onclick();
+  assert.equal(api.read().play.sounding, 0);
+  assert.equal(api.read().play.dropped, 0);
+  assert.equal(sn.textContent, '');
+  assert.deepEqual(convBeforeRestart.to, [], 'liveRoom disconnected on restart');
+  assert.equal(timers.size, 0, 'pending disconnect timers cancelled on restart');
+  // Next press after restart reuses the same bus and limiter without leaking duplicates.
+  c.onpointerdown(press('down', 1, 40));
+  frame(clock.now = 120);
+  assert.equal(api.read().play.sounding, 1);
+  assert.equal(record.nodes.filter((n) => n.kind === 'waveShaper').length, 1, 'limiter reused across restart');
+});
+
+test('sustained wind and ambience beds keep their held level during voice stealing and are not pruned early by outputLatency', () => {
+  const { fakeAudio } = require('./fake-media.js');
+  const { Context, record } = fakeAudio();
+  class Live extends Context {
+    constructor() { super(2, 0, 48000); Object.assign(this, { state: 'suspended', currentTime: 1, baseLatency: 0.05 }); }
+    resume() { this.state = 'running'; }
+  }
+  function sustainedGame(module) {
+    module.exports = {
+      game: {
+        name: 'game', size: { w: 100, h: 60 }, state: () => ({ cues: { sounds: [] }, n: 0 }),
+        play: {
+          hz: 60,
+          step(s, inputs, tick) {
+            for (const e of inputs) {
+              if (e.kind !== 'down') continue;
+              if (e.x < 10) {
+                s.cues.sounds.push({ tick, name: 'bed-' + s.n++, wind: { length: 10, speed: 0.6, level: 0.8 } });
+              } else if (e.x < 20) {
+                s.cues.sounds.push({ tick, name: 'short-' + s.n++, shaker: { length: 0.5, rate: 400, level: 0.5 } });
+              } else {
+                const count = Math.round(e.x - 20);
+                const lvl = e.y < 30 ? 0.2 : 0.9;
+                for (let k = 0; k < count; k++) {
+                  s.cues.sounds.push({ tick, name: 'imp-' + s.n++, impact: { modes: [[500, 0.4, 1]], level: lvl } });
+                }
+              }
+            }
+          },
+        },
+        draw(g) { g.fillRect(0, 0, 1, 1); },
+      },
+    };
+  }
+  const clock = { now: 0 };
+  const page = fakePage({
+    modules: { 'examples/index.js': sustainedGame }, now: () => clock.now,
+    fields: () => ({ disabled: false, getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 60 }), focus() {} }),
+    globals: { AudioContext: Live },
+  });
+  const { api, frame, elements } = page;
+  const c = elements.get('c');
+
+  // Start a 10 s sustained wind bed at level 0.8 at t = 1.05 s.
+  c.onpointerdown(press('down', 5, 40));
+  frame(clock.now = 20);
+  const ctx = record.contexts[0];
+  const windSrc = record.nodes.filter((n) => n.kind === 'bufferSource')[0];
+  const windGate = windSrc.to.find((n) => n.kind === 'gain' && n.gain.value === 1);
+  assert.equal(api.read().play.sounding, 1);
+
+  // Advance 5 seconds (mid-bed: t = 6 s): fill remaining 23 slots with 22 loud (0.9) and 1 quiet (0.2) impacts, then 1 more loud impact.
+  ctx.currentTime = 6;
+  c.onpointerdown(press('down', 42, 40)); // 22 loud impacts (0.9)
+  c.onpointerdown(press('down', 21, 10)); // 1 quiet impact (0.2) -> index 23
+  frame(clock.now = 40);
+  assert.equal(api.read().play.sounding, 24);
+  assert.equal(api.read().play.dropped, 0);
+  const srcs = record.nodes.filter((n) => n.kind === 'bufferSource');
+  const quietGate = srcs[23].to.find((n) => n.kind === 'gain' && n.gain.value === 1);
+
+  c.onpointerdown(press('down', 21, 40)); // 1 more loud impact -> must steal quietGate (0.2), NOT windGate (still held at 0.8)!
+  frame(clock.now = 60);
+  assert.equal(api.read().play.dropped, 1);
+  assert.equal(windGate.gain.events.length, 0, 'sustained wind bed at mid-length (held at 0.8) is not stolen ahead of quieter transient (0.2)');
+  assert.ok(quietGate.gain.events.some(([m, v]) => m === 'linearRampToValueAtTime' && v === 0), 'quieter transient cue is stolen instead of sustained wind bed');
+
+  // Natural pruning respects outputLatency: a 0.5 s shaker started at currentTime + 0.05 = 20.05 s must NOT be pruned when currentTime is 20.52 s.
+  ctx.currentTime = 20;
+  frame(clock.now = 80);
+  assert.equal(api.read().play.sounding, 0);
+  c.onpointerdown(press('down', 15, 40)); // 0.5 s shaker starting at 20.05 s, ending at 20.55 s (+ 0.02 s pad)
+  frame(clock.now = 100);
+  assert.equal(api.read().play.sounding, 1);
+  ctx.currentTime = 20.52; // currentTime + baseLatency (20.57) > 20.55, but cue is still playing until 20.55!
+  frame(clock.now = 120);
+  assert.equal(api.read().play.sounding, 1, 'cue is not pruned early by outputLatency while still sounding');
+  ctx.currentTime = 20.60;
+  frame(clock.now = 140);
+  assert.equal(api.read().play.sounding, 0, 'cue is pruned once currentTime passes its end');
 });
 
 test('live drawPlay skips declared finish passes and api.session supports custom fps', () => {

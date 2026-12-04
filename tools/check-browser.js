@@ -1469,7 +1469,7 @@ async function playFixtureSteps(report, options, { dir, edge, exportFilm, still,
     const last = await evaluate(client, 'window.__artifex.read().play.tick');
     await waitFor(client, context, 'window.__artifex.read().play.tick >= ' + (last + PLAY_TAIL));
     // The sound cues its marks pushed, and how many the page played live.
-    const heard = await evaluate(client, '(({ cues, heard, sound }) => ({ cues, heard, sound }))(window.__artifex.read().play)');
+    const heard = await evaluate(client, '(({ cues, heard, sounding, dropped, sound }) => ({ cues, heard, sounding, dropped, sound }))(window.__artifex.read().play)');
     const recorded = await evaluateInPieces(client, '(' + stopTicks + ')()');
     const verdict = await evaluate(client, '(' + rerunTicks + ')(' + [name, recorded.session, recorded.frames].map((v) => JSON.stringify(v)).join(', ') + ')');
     pageErrors(client, context);
@@ -1478,8 +1478,8 @@ async function playFixtureSteps(report, options, { dir, edge, exportFilm, still,
   const { session } = played;
   const kinds = [...new Set(session.log.map((row) => row[1]))].sort();
   Object.assign(fixture, { ticks: session.ticks, inputs: session.log.length, kinds, differs: played.differs, sound: played.heard });
-  if (!played.heard.cues || played.heard.heard !== played.heard.cues || played.heard.sound !== 'running') {
-    throw new Error(`browser: the play fixture pushed ${played.heard.cues} sound cues and the page played ${played.heard.heard} of them live, its audio ${played.heard.sound ?? 'never made'}`);
+  if (!played.heard.cues || played.heard.heard !== played.heard.cues || played.heard.sound !== 'running' || played.heard.dropped !== 0) {
+    throw new Error(`browser: the play fixture pushed ${played.heard.cues} sound cues and the page played ${played.heard.heard} of them live (dropped ${played.heard.dropped}), its audio ${played.heard.sound ?? 'never made'}`);
   }
   if (played.frames.length !== session.ticks || played.rerun !== session.ticks) {
     throw new Error(`browser: the play fixture recorded ${played.frames.length} frames over ${session.ticks} ticks and its re-run drew ${played.rerun}`);
