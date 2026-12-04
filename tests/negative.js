@@ -1290,6 +1290,13 @@ const MUTATIONS = [
     expect: 'a balance or vibrance with straight curves and no tints takes a shorter pass that gives the same bytes',
   },
   {
+    why: 'a grade with a curve counts as plain when it has no tints, so the shorter pass drops its curves',
+    file: 'core/finish.js',
+    from: 'plain: rawCurves.every((c) => c.every((v, i) => v === flat[i])) && ',
+    to: 'plain: ',
+    expect: 'a balance or vibrance with straight curves and no tints takes a shorter pass that gives the same bytes',
+  },
+  {
     why: 'the vibrance moves saturated colours most, as a plain saturation does',
     file: 'core/finish.js',
     from: 'want = 1 + vibrance * (1 - s)',

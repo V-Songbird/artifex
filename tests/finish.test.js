@@ -604,6 +604,7 @@ test('a balance or vibrance with straight curves and no tints takes a shorter pa
     assert.equal(count(short, full), 0, `${name}: bytes the shorter pass changed`);
     assert.ok(count(short, src) > 5000, `${name} changes ${count(short, src)} bytes`);
     assert.ok(count(drawn({ grade: { ...grade, shadows: { tint: '#4060a0', amount: 0.5 } } }), short) > 5000, `${name}: a tint is still laid`);
+    assert.ok(count(drawn({ grade: { ...grade, red: { mid: 0.7 } } }), short) > 5000, `${name}: a curve is still drawn`);
   }
   // Where the balance raises a channel already full, the frame keeps the colour, as kelvinLinear does.
   for (const [colour, tempK] of [[[255, 224, 176], 2700], [[176, 224, 255], 9000], [[0, 255, 255], 2700]]) {
