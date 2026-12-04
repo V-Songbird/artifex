@@ -269,17 +269,23 @@ function outline(pts, width, { cap = 'round', miterLimit = 4, closed = false } =
 
 /**
  * The left and right boundary polylines of a variable-width band, as
- * `{ left, right }`, built on `outline`'s band geometry without fusing the two
+ * `{ left, right }`, sharing `outline`'s band geometry without fusing the two
  * sides or adding fill-winding folds back to the centreline.
  *
  * `width` is the full width in design units: a non-negative finite number, a
  * function of arc-length fraction `u` in `[0, 1]`, or an array with one width
  * per point. Both returned polylines run in the same forward direction as
- * `pts`: `left` sits on the left-normal side (`[-ty, tx]`) and `right` on the
- * right-normal side (`[ty, -tx]`), so `pathFrames` can sample either edge
- * independently with matching `u` direction. `miterLimit` (default 4) bounds
- * outer mitres before bevelling; `closed: true` joins the loop without a seam
- * (needing at least three distinct points, dropping a repeated start point).
+ * `pts`: `left` sits on the `+normal` (`[-ty, tx]`) side and `right` on the
+ * `-normal` (`[ty, -tx]`) side (matching `outline` and `offsetPolyline`; with
+ * canvas y growing down, `+normal` points right of travel on screen). Outside
+ * turns match `outline`'s mitres and bevels identically; inside turns match
+ * `outline`'s cuts, keep bounded one-sided taper joins whose trimmed endpoint
+ * is covered by the neighbouring band, and bevel `[a1, b0]` otherwise.
+ * `miterLimit` (default 4, at least 1) bounds outer mitres and one-sided inner
+ * taper joins before bevelling; `closed: true` joins a loop of at least three
+ * distinct points without a seam (dropping a repeated start point). On curls
+ * tighter than the half-width, the inner edge can self-cross or fall inside
+ * the band.
  */
 function bandEdges(pts, width, opt = {}) {
   if (opt === null || typeof opt !== 'object' || Array.isArray(opt)) {
@@ -813,9 +819,12 @@ function corner(src, half, dir, i, side, miterLimit, fold = false) {
 }
 
 // One join of `bandEdges`'s left (side 1) or right (side -1) boundary polyline
-// at interior vertex i. Matches `corner` on mitres, bevels and cuts, and keeps
-// tapering inside joins on the edge intersection rather than folding back
-// through the centreline `c` for nonzero fill winding.
+// at interior vertex i. Outside turns match `corner` identically (mitre within
+// `miterLimit` when t <= 0 && u <= 0, else bevel `[a1, b0]`). Inside turns take
+// `corner`'s exact cut when both trimmed endpoints lie in the neighbouring
+// band, or a bounded one-sided taper crossing within `miterLimit * h` when the
+// single trimmed endpoint lies in the neighbouring band; otherwise they bevel
+// `[a1, b0]` instead of folding through the centreline `c` for nonzero fill.
 function edgeCorner(src, half, dir, i, side, miterLimit) {
   const [ax, ay, la] = dir[i - 1];
   const [bx, by, lb] = dir[i];
@@ -832,15 +841,21 @@ function edgeCorner(src, half, dir, i, side, miterLimit) {
   const t = (wx * sy - wy * sx) / den;
   const u = (wx * ry - wy * rx) / den;
   const cross = [a1[0] + t * rx, a1[1] + t * ry];
-  const finite = Number.isFinite(cross[0]) && Number.isFinite(cross[1]);
   if (side * (ax * by - ay * bx) > 0) {
-    if (t >= 0 && t <= 1 && u >= 0 && u <= 1
-      && inBand(b0, p, ax, ay, la, half[i - 1], h) && inBand(a1, c, bx, by, lb, h, half[i + 1])) return [cross];
-    if (finite && t <= 1 && u <= 1 && (t >= 0 || u >= 0) && Math.hypot(cross[0] - c[0], cross[1] - c[1]) <= miterLimit * h) return [cross];
-    return a1[0] === b0[0] && a1[1] === b0[1] ? [a1] : [[(a1[0] + b0[0]) / 2, (a1[1] + b0[1]) / 2]];
+    const b0InA = inBand(b0, p, ax, ay, la, half[i - 1], h);
+    const a1InB = inBand(a1, c, bx, by, lb, h, half[i + 1]);
+    if (t >= 0 && t <= 1 && u >= 0 && u <= 1 && b0InA && a1InB) return [cross];
+    if (Number.isFinite(cross[0]) && Number.isFinite(cross[1])
+      && Math.hypot(cross[0] - c[0], cross[1] - c[1]) <= miterLimit * h
+      && ((t < 0 && u >= 0 && u <= 1 && b0InA) || (u < 0 && t >= 0 && t <= 1 && a1InB))) {
+      return [cross];
+    }
+    return a1[0] === b0[0] && a1[1] === b0[1] ? [a1] : [a1, b0];
   }
   const reach = 2 / Math.hypot(ay + by, ax + bx);
-  if (reach <= miterLimit && finite && t <= 1 && u <= 1 && Math.hypot(cross[0] - c[0], cross[1] - c[1]) <= miterLimit * h) return [cross];
+  const outerMitre = reach <= miterLimit && t <= 0 && u <= 0
+    && Math.hypot(cross[0] - c[0], cross[1] - c[1]) <= miterLimit * h;
+  if (outerMitre) return [cross];
   return a1[0] === b0[0] && a1[1] === b0[1] ? [a1] : [a1, b0];
 }
 
@@ -1098,16 +1113,20 @@ function preparePath(pts, opt = {}) {
   return Object.freeze({ total, bounds, closed, count, lengths, sampleAt, grow: growPrepared });
 }
 
+const MAX_PATH_FRAMES = 1000000;
+
 /**
  * Sample evenly spaced frames `{ point, tangent, normal, u, length }` along a
  * polyline in one call, built on `preparePath`.
  *
  * `spec` is either a positive finite `spacing` in design units or an options
  * object `{ spacing, count, close = false }` specifying exactly one of
- * `spacing` or `count`. Every frame carries a fresh `[x, y]` `point`, unit
- * forward `tangent`, unit left `normal` (`[-tangent[1], tangent[0]]`),
- * normalized arc-length fraction `u` in `[0, 1]`, and cumulative arc `length`
- * matching `preparePath(pts, { close })`.
+ * `spacing` or `count` (at most 1,000,000 frames). Every frame carries a fresh
+ * `[x, y]` `point`, unit forward `tangent`, unit `normal`
+ * (`[-tangent[1], tangent[0]]`, matching `outline` and `offsetPolyline`, which
+ * points right of travel on a y-down canvas), normalized arc-length fraction
+ * `u` in `[0, 1]`, and cumulative arc `length` matching
+ * `preparePath(pts, { close })`.
  *
  * On an open path (`close: false`), `spacing` divides the total length into
  * `Math.max(1, Math.round(total / spacing))` equal steps so `u` runs from `0`
@@ -1148,8 +1167,8 @@ function pathFrames(pts, spec) {
   if (spacing !== undefined && (typeof spacing !== 'number' || !Number.isFinite(spacing) || spacing <= 0)) {
     throw new RangeError(`pathFrames: spacing must be a finite number above 0, got ${spacing}`);
   }
-  if (count !== undefined && (typeof count !== 'number' || !Number.isInteger(count) || count < 1)) {
-    throw new RangeError(`pathFrames: count must be an integer of at least 1, got ${count}`);
+  if (count !== undefined && (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > MAX_PATH_FRAMES)) {
+    throw new RangeError(`pathFrames: count must be an integer from 1 to ${MAX_PATH_FRAMES}, got ${count}`);
   }
   if (pts.length < 2) {
     throw new RangeError('pathFrames: needs two distinct points');
@@ -1169,16 +1188,15 @@ function pathFrames(pts, spec) {
     n = count;
   } else {
     const steps = Math.max(1, Math.round(prep.total / spacing));
-    if (!Number.isFinite(steps)) {
-      throw new RangeError('pathFrames: spacing is too small for the path length');
-    }
     n = prep.closed ? steps : steps + 1;
+    if (!Number.isFinite(n) || n > MAX_PATH_FRAMES) {
+      throw new RangeError(`pathFrames: spacing produces ${n} frames, over the ${MAX_PATH_FRAMES} limit`);
+    }
   }
   const out = new Array(n);
   for (let i = 0; i < n; i++) {
     const u = prep.closed ? i / n : (n === 1 ? 0 : i / (n - 1));
-    const at = !prep.closed && n > 1 && i === n - 1 ? prep.total : u * prep.total;
-    const s = prep.sampleAt(at);
+    const s = prep.sampleAt(u * prep.total);
     const tx = Math.cos(s.heading);
     const ty = Math.sin(s.heading);
     out[i] = {

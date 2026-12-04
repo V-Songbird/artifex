@@ -2310,18 +2310,27 @@ test('bandEdges returns forward left and right polylines matching outline bounda
   assert.deepStrictEqual([...bevelled.left, ...bevelled.right.slice().reverse()], outline(cornerLine, () => 8, { cap: 'butt', miterLimit: 1.2 }));
   assert.strictEqual(bevelled.right.length, 4, 'outer corner bevels past miterLimit');
 
-  // Tapering Bezier curve: clean non-folding edges matching outline's boundary.
+  // Tapering Bezier curve: clean non-folding edges matching outline's boundary at vertices and segment midpoints.
   const spine = bezier([[40, 180], [[110, 40], [230, 40], [300, 170]]], 4);
   const wTaper = (u) => 28 * (1 - 0.72 * u);
   const { left, right } = bandEdges(spine, wTaper);
   const outButt = outline(spine, wTaper, { cap: 'butt' });
   assert.strictEqual(left.length, spine.length, 'inner tapered edge does not fold back to centreline');
-  assert.strictEqual(right.length, spine.length, 'outer tapered edge joins cleanly without bevel clutter');
-  for (let i = 0; i < left.length; i++) {
-    const dl = distToBoundary(left[i], outButt);
-    const dr = distToBoundary(right[i], outButt);
-    if (dl > 1e-11 || dr > 1e-11) assert.fail(`tapered vertex ${i} off outline boundary: left=${dl}, right=${dr}`);
-  }
+  assert.ok(right.length >= spine.length, 'outer tapered edge follows outline bevels cleanly');
+  const checkEdge = (label, edge, poly, closedRing = false) => {
+    for (let i = 0; i < edge.length; i++) {
+      const dv = distToBoundary(edge[i], poly);
+      if (dv > 1e-11) assert.fail(`${label} vertex ${i} off outline boundary: ${dv}`);
+      if (closedRing || i > 0) {
+        const a = closedRing ? edge[i] : edge[i - 1];
+        const b = closedRing ? edge[(i + 1) % edge.length] : edge[i];
+        const dm = distToBoundary([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], poly);
+        if (dm > 1e-11) assert.fail(`${label} segment ${i} midpoint off outline boundary: ${dm}`);
+      }
+    }
+  };
+  checkEdge('tapered left', left, outButt);
+  checkEdge('tapered right', right, outButt);
   const leftFrames = pathFrames(left, { count: 10 });
   const rightFrames = pathFrames(right, { count: 10 });
   assert.ok(Math.hypot(leftFrames[0].point[0] - spine[0][0], leftFrames[0].point[1] - spine[0][1]) < 15);
@@ -2335,7 +2344,57 @@ test('bandEdges returns forward left and right polylines matching outline bounda
   assert.ok(midL.normal[0] * lToR[0] + midL.normal[1] * lToR[1] < 0, 'left edge normal points outward');
   assert.ok((-midR.normal[0]) * (-lToR[0]) + (-midR.normal[1]) * (-lToR[1]) < 0, 'right edge -normal points outward');
 
-  // Closed periodic loop matches closed outline boundary and drops repeated start point.
+  // Coarse sharp end-taper: inner side must not accept an uncovered backward crossing that slices into the band.
+  const sharpEnd = [[0, 0], [57.267, 0], [60.638, -4.742]];
+  const sharpW = [36.61, 39.09, 7.61];
+  const sharpEdges = bandEdges(sharpEnd, sharpW);
+  const sharpOut = outline(sharpEnd, sharpW, { cap: 'butt' });
+  checkEdge('sharpEnd left', sharpEdges.left, sharpOut);
+  assert.strictEqual(sharpEdges.right.length, 4, 'uncovered inner taper bevels [a1, b0] instead of slicing through the band');
+  assert.ok(near(sharpEdges.right[1][0], 57.267, 1e-9) && near(sharpEdges.right[1][1], -19.545, 1e-9), 'incoming right edge endpoint preserved');
+  assert.ok(distToBoundary([(sharpEdges.right[0][0] + sharpEdges.right[1][0]) / 2, (sharpEdges.right[0][1] + sharpEdges.right[1][1]) / 2], sharpOut) < 1e-11);
+  assert.ok(distToBoundary([(sharpEdges.right[2][0] + sharpEdges.right[3][0]) / 2, (sharpEdges.right[2][1] + sharpEdges.right[3][1]) / 2], sharpOut) < 1e-11);
+
+  // Sharp hairpin and extreme taper: inner fallback bevels real edge endpoints [a1, b0], never inventing a centreline midpoint.
+  const hairpin = [[0, 0], [100, 0], [0, 4]];
+  const hpEdges = bandEdges(hairpin, 10);
+  const hpOut = outline(hairpin, () => 10, { cap: 'butt' });
+  assert.strictEqual(hpEdges.left.length, 4, 'hairpin inner corner bevels [a1, b0]');
+  for (let i = 0; i < hpEdges.left.length; i++) {
+    assert.ok(distToBoundary(hpEdges.left[i], hpOut) < 1e-11, `hairpin left vertex ${i} on outline boundary`);
+  }
+  assert.ok(Math.abs(hpEdges.left[1][1] - 5) < 1e-9, 'hairpin inner corner keeps a1 on incoming edge instead of centreline');
+  checkEdge('hairpin right', hpEdges.right, hpOut);
+
+  const extremeTaper = [[0, 0], [3, 0], [3, 3], [40, 3]];
+  const extremeW = [0, 20, 20, 0];
+  const extEdges = bandEdges(extremeTaper, extremeW);
+  const extOut = outline(extremeTaper, extremeW, { cap: 'butt' });
+  for (let i = 0; i < extEdges.left.length; i++) {
+    assert.ok(distToBoundary(extEdges.left[i], extOut) < 1e-11, `extremeTaper left vertex ${i} on outline boundary`);
+  }
+  for (let i = 0; i < extEdges.right.length; i++) {
+    assert.ok(distToBoundary(extEdges.right[i], extOut) < 1e-11, `extremeTaper right vertex ${i} on outline boundary`);
+  }
+
+  // Near-parallel inner one-sided taper: miterLimit bounds how far cross can slide from the corner vertex.
+  const slideLine = [[0, 0], [20, 0], [100, 2]];
+  const slideW = [24, 20, 0];
+  const slideBevel = bandEdges(slideLine, slideW, { miterLimit: 4 });
+  const slideJoin = bandEdges(slideLine, slideW, { miterLimit: 10 });
+  assert.strictEqual(slideBevel.left.length, 4, 'inner taper past miterLimit bevels near the corner');
+  assert.ok(near(slideBevel.left[1][0], 20, 1e-9), 'bevel stays at corner x=20 instead of shooting to x=100');
+  assert.strictEqual(slideJoin.left.length, 3, 'inner taper within higher miterLimit joins at cross');
+
+  // Outer pinch where reach > miterLimit even though hypot(cross - c) <= miterLimit * h: must bevel like outline.
+  const pinchLine = [[0, 0], [40, 0], [30, 12]];
+  const pinchW = [36, 20, 36];
+  const pinchEdges = bandEdges(pinchLine, pinchW, { miterLimit: 2 });
+  const pinchOut = outline(pinchLine, pinchW, { cap: 'butt', miterLimit: 2 });
+  assert.strictEqual(pinchEdges.right.length, 4, 'outer turn exceeding reach <= miterLimit bevels');
+  assert.deepStrictEqual(pinchEdges.right.slice().reverse(), pinchOut.slice(pinchOut.length - 4));
+
+  // Closed periodic loop matches closed outline boundary at vertices and segment midpoints and drops repeated start point.
   const loop = Array.from({ length: 64 }, (_, i) => {
     const a = (2 * Math.PI * i) / 64;
     return [40 * Math.cos(a), 40 * Math.sin(a)];
@@ -2345,12 +2404,11 @@ test('bandEdges returns forward left and right polylines matching outline bounda
   const loopRepeat = bandEdges([...loop, loop[0]], wLoop, { closed: true });
   const outClosed = outline(loop, wLoop, { closed: true });
   assert.strictEqual(loopEdges.left.length, 64);
-  assert.strictEqual(loopEdges.right.length, 64);
+  assert.ok(loopEdges.right.length >= 64);
   assert.strictEqual(loopRepeat.left.length, 64);
+  checkEdge('closed left', loopEdges.left, outClosed, true);
+  checkEdge('closed right', loopEdges.right, outClosed, true);
   for (let i = 0; i < 64; i++) {
-    const dl = distToBoundary(loopEdges.left[i], outClosed);
-    const dr = distToBoundary(loopEdges.right[i], outClosed);
-    if (dl > 1e-11 || dr > 1e-11) assert.fail(`closed vertex ${i} off outline boundary: left=${dl}, right=${dr}`);
     if (loopEdges.left[i][0] !== loopRepeat.left[i][0] || loopEdges.left[i][1] !== loopRepeat.left[i][1]) {
       assert.fail(`repeated start point changed closed left vertex ${i}`);
     }
@@ -2371,8 +2429,13 @@ test('pathFrames and bandEdges refuse invalid inputs and options by name', async
     ['pathFrames both spacing and count', () => pathFrames(seg, { spacing: 5, count: 3 }), /^RangeError: pathFrames: pass either spacing or count, not both$/],
     ['pathFrames non-positive spacing', () => pathFrames(seg, 0), /^RangeError: pathFrames: spacing must be a finite number above 0/],
     ['pathFrames NaN spacing', () => pathFrames(seg, { spacing: NaN }), /^RangeError: pathFrames: spacing must be a finite number above 0/],
-    ['pathFrames non-integer count', () => pathFrames(seg, { count: 2.5 }), /^RangeError: pathFrames: count must be an integer of at least 1/],
-    ['pathFrames zero count', () => pathFrames(seg, { count: 0 }), /^RangeError: pathFrames: count must be an integer of at least 1/],
+    ['pathFrames non-integer count', () => pathFrames(seg, { count: 2.5 }), /^RangeError: pathFrames: count must be an integer from 1 to 1000000/],
+    ['pathFrames zero count', () => pathFrames(seg, { count: 0 }), /^RangeError: pathFrames: count must be an integer from 1 to 1000000/],
+    ['pathFrames count over cap', () => pathFrames(seg, { count: 1000001 }), /^RangeError: pathFrames: count must be an integer from 1 to 1000000/],
+    ['pathFrames huge count', () => pathFrames(seg, { count: 2 ** 32 }), /^RangeError: pathFrames: count must be an integer from 1 to 1000000/],
+    ['pathFrames tiny spacing overflow', () => pathFrames([[0, 0], [70, 0]], 1e-300), /^RangeError: pathFrames: spacing produces 7e\+301 frames, over the 1000000 limit$/],
+    ['pathFrames infinite steps overflow', () => pathFrames([[0, 0], [70, 0]], Number.MIN_VALUE), /^RangeError: pathFrames: spacing produces Infinity frames, over the 1000000 limit$/],
+    ['pathFrames spacing over cap', () => pathFrames([[0, 0], [1, 0]], 1e-10), /^RangeError: pathFrames: spacing produces 10000000001 frames, over the 1000000 limit$/],
     ['pathFrames length overflow', () => pathFrames([[0, 0], [1.5e308, 1.5e308]], 5), /^RangeError: pathFrames: length overflow$/],
     ['bandEdges non-array pts', () => bandEdges('bad', 4), /^TypeError: bandEdges: expected finite \[x, y\] points$/],
     ['bandEdges single point', () => bandEdges([[0, 0]], 4), /^RangeError: bandEdges: needs two distinct points$/],

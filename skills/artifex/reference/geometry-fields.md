@@ -23,7 +23,7 @@ const { resample } = require('artifex/core/geom.js');
 fill(g, outline(resample(pts, 2), (u) => 6 * 4 * u * (1 - u)));
 ```
 
-`width` is full width in design units as `(u) => w` (`u` in `[0, 1]` by arc length; resample sparse lines first) or a per-point array. `cap` is `'round'` or `'butt'` (`width === 0` tapers with no cap); `closed: true` joins seamlessly (`>= 3` distinct points). Invalid counts or widths throw. Use `ribbon(pts, widthAt)` (`core/geom.js`) only for raw left/right offset sides (half-widths thin at turns, no caps). `broadNib`, `pointedNib` and `skeletal` (`core/path.js`) generate calligraphic and motif-warped stroke polygons. `bandEdges(pts, width, { miterLimit, closed })` splits `outline` into forward `{ left, right }` edges; `pathFrames(pts, spacing | { spacing, count, close })` samples `{ point, tangent, normal, u, length }`.
+`width` is full width in design units as `(u) => w` (`u` in `[0, 1]` by arc length; resample sparse lines first) or a per-point array. `cap` is `'round'` or `'butt'` (`width === 0` tapers with no cap); `closed: true` joins seamlessly (`>= 3` distinct points). Invalid counts or widths throw. Use `ribbon(pts, widthAt)` (`core/geom.js`) only for raw left/right offset sides (half-widths thin at turns, no caps). `broadNib`, `pointedNib` and `skeletal` (`core/path.js`) generate calligraphic and motif-warped stroke polygons. `bandEdges(pts, width, { miterLimit, closed })` returns forward `{ left, right }` band edges; `pathFrames(pts, spacing | { spacing, count, close })` samples `{ point, tangent, normal, u, length }`.
 
 ## Curves, fields, growth, deformation and 3D
 
