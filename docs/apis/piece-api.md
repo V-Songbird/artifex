@@ -64,6 +64,8 @@ related_files:
   - tests/captions.test.js
   - core/raster3d.js
   - tests/raster3d.test.js
+  - core/stroke-font.js
+  - tests/stroke-font.test.js
 ---
 
 # Piece API
@@ -104,7 +106,7 @@ Import validation and solving from `core/piece.js`; import the rendering functio
 
 The vector surface that `renderVector` draws on throws on a raster operation such as `drawImage`, `fillText` or `clearRect`, and the error names the operation. It also throws, naming the property, on a composite mode, filter or shadow that SVG paths cannot carry: `globalCompositeOperation` takes only `'source-over'`, `filter` only `'none'`, and `shadowBlur`, `shadowOffsetX` and `shadowOffsetY` only `0`. `shadowColor` takes any value, because Canvas2D draws no shadow without a blur or an offset. Draw an overlap or a shadow as its own shape in the colour it should have, or declare the piece raster-only.
 
-Draw letters with [`core/stroke-font.js`](../../core/stroke-font.js) instead of `fillText`: `text()` strokes a line in one of its `faces`, and `display()` draws a filled word with an outline and a shadow, all as strokes. Draw an image under `if (g.canvas)`, so the SVG keeps only the marks; see [images](#images). `renderSound` takes `OfflineAudioContext`, `sampleRate` (48000) and `channels` (2) options; Node has no Web Audio, so a caller outside a browser supplies the context. [`core/film.js`](../../core/film.js) exports films; see [output formats](../knowledge/output-formats.md#mp4).
+Draw letters with [`core/stroke-font.js`](../../core/stroke-font.js) instead of `fillText`: `text()` strokes a line in any of its `faces` (`mono`, `sans`, `serif`, `italic`, `bold`, `script`, `gothic`; every face covers Spanish letters `áéíóúüñÁÉÍÓÚÜÑ¿¡` and Latin-1 symbols `+ % = ° — « » €`, and `missing(str, { face })` lists any unsupported characters), and `display()` strokes a word with `weight`, optional `outline` and `shadow` passes across the whole string. For variable-width calligraphic or shaped strokes over glyph polylines returned by `glyph(ch, { face })`, pass each run to [`broadNib`, `pointedNib` or `skeletal`](#hobby-curves-nib-strokes-and-bent-shapes) in `core/path.js`. Draw an image under `if (g.canvas)`, so the SVG keeps only the marks; see [images](#images). `renderSound` takes `OfflineAudioContext`, `sampleRate` (48000) and `channels` (2) options; Node has no Web Audio, so a caller outside a browser supplies the context. [`core/film.js`](../../core/film.js) exports films; see [output formats](../knowledge/output-formats.md#mp4).
 
 Do not require [`core/export.js`](../../core/export.js) from a piece. It saves files for the page, the site and the tools. Its PNG, film and `save` functions need a browser document, and a piece also draws where there is none, such as in Node for `npm run examples` and `npm run bench`.
 
@@ -961,7 +963,7 @@ const leaf = [[0, 0], [0.5, 1], [1, 0], [0.5, -1]];
 fill(g, skeletal(leaf, line, 16));                                  // a leaf shape laid along the same line
 ```
 
-Run `node --test tests/strokes.test.js` for these contracts.
+Any polyline works as `pts`, including glyph runs from [`core/stroke-font.js`](../../core/stroke-font.js) (`glyph(ch, { face })`) when variable-width nib or skeletal lettering is needed alongside constant-width `text()` and layered `display()` ([entry points](#entry-points)). Run `node --test tests/strokes.test.js` for these contracts.
 
 ## Polygon booleans and offsets
 

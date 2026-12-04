@@ -325,6 +325,27 @@ const MUTATIONS = [
     expect: 'the stroke font names each character of a string it has no glyph for',
   },
   {
+    why: 'proportional Hershey faces stop adding Spanish letters and Latin-1 symbols, leaving blank gaps again',
+    file: 'core/stroke-font.js',
+    from: '    extendHershey(face, decoded[face]);',
+    to: '    // extendHershey omitted',
+    expect: 'every face sets Spanish letters and Latin-1 symbols with finite bounds, positive advance and clear diacritics',
+  },
+  {
+    why: 'Hershey lowercase í keeps the dot of i under its acute accent instead of using a dotless stem',
+    file: 'core/stroke-font.js',
+    from: '      body = body.filter((run) => Math.max(...run.map((p) => p[1])) >= xTop - 0.1);',
+    to: '      // dot kept on i',
+    expect: 'every face sets Spanish letters and Latin-1 symbols with finite bounds, positive advance and clear diacritics',
+  },
+  {
+    why: 'Hershey acute accents drop onto the cap line and x-line so diacritics collide with their base letters',
+    file: 'core/stroke-font.js',
+    from: '    const yBot = cap ? -0.68 : xTop - 0.95;',
+    to: '    const yBot = cap ? 0 : xTop;',
+    expect: 'every face sets Spanish letters and Latin-1 symbols with finite bounds, positive advance and clear diacritics',
+  },
+  {
     why: 'a crack rises in 2 ms again, a click: its first 4 ms hold over half of its first 30, where the steps of the owner\'s reference recording rise over 5 to 16 ms',
     file: 'examples/stride.js',
     from: '        { from: 0, rise: 0.005, length: 0.03 + 0.012 * R(\'fall\', \'roll\', i), colour, band: 2.8, level: crack },',

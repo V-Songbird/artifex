@@ -17,7 +17,9 @@
 //
 // FACES. That face is `mono`, the default; nothing below changes it. The other
 // faces are Hershey fonts, proportional and in the same units (3 Hershey units
-// to 1, cap line 0, baseline 7, left bearing at x 0), ASCII 32 to 126 only:
+// to 1, cap line 0, baseline 7, left bearing at x 0): ASCII 32 to 126 from the
+// Hershey records below, extended with Spanish glyphs and common Latin-1
+// symbols (`°`, `—`, `«`, `»`, `€`) built in each face's stroke style:
 // sans from futural.jhf, serif timesr.jhf, italic timesi.jhf, bold
 // timesrb.jhf, script scripts.jhf and gothic gothiceng.jhf.
 // The data is the .jhf files of https://github.com/kamalmostafa/hershey-fonts
@@ -187,13 +189,28 @@ for (const ch of 'áéíóúüñÁÉÍÓÚÜÑ') {
   const body = base === 'i' ? GLYPHS.i.split('|')[0] : GLYPHS[base];
   GLYPHS[ch] = body + '|' + MARKS[mark][base === base.toUpperCase() ? 1 : 0];
 }
+// Common Latin-1 technical and typographic symbols in mono's 0..4 x 0..7 box
+// (added after the metrics and Spanish set so existing keys and metrics stay
+// identical bit for bit).
+Object.assign(GLYPHS, {
+  '+': '0.4,3.5 3.6,3.5|2,1.9 2,5.1',
+  '%': '4,0.4 0,6.6|0.6,0.2 1.2,0.2 1.6,0.6 1.6,1.6 1.2,2 0.6,2 0.2,1.6 0.2,0.6 0.6,0.2|2.8,5 3.4,5 3.8,5.4 3.8,6.4 3.4,6.8 2.8,6.8 2.4,6.4 2.4,5.4 2.8,5',
+  '=': '0.4,2.5 3.6,2.5|0.4,4.5 3.6,4.5',
+  '°': '1.6,0.2 2.4,0.2 2.9,0.7 2.9,1.5 2.4,2 1.6,2 1.1,1.5 1.1,0.7 1.6,0.2',
+  '—': '0,3.4 4,3.4',
+  '«': '1.9,3.2 0.3,4.8 1.9,6.4|3.7,3.2 2.1,4.8 3.7,6.4',
+  '»': '0.3,3.2 1.9,4.8 0.3,6.4|2.1,3.2 3.7,4.8 2.1,6.4',
+  '€': '4,1.3 2.9,0 1.4,0 0.4,1.5 0.4,5.5 1.4,7 2.9,7 4,5.7|0,2.7 3.2,2.7|0,4.3 3.2,4.3',
+});
 
 /**
  * The polylines of one character, in font units. Returns [] for a space and for
  * anything the font does not have -- an unknown character is a gap, never a
  * substituted glyph, because a specimen that quietly draws something else is
  * exactly the class of silent wrongness this project refuses.
- * `opts.face` picks a face; a Hershey face has ASCII only, so `é` is a gap there.
+ * `opts.face` picks a face; every face covers Spanish letters (`áéíóúüñÁÉÍÓÚÜÑ¿¡`)
+ * and common Latin-1 symbols (`+`, `%`, `=`, `°`, `—`, `«`, `»`, `€`), while
+ * unsupported characters remain gaps.
  */
 function glyph(ch, opts) {
   const face = faceOf(opts);
@@ -212,6 +229,215 @@ function faceOf(opts) {
   return opts.face;
 }
 
+// Per-face geometry parameters used to build extended Spanish and Latin-1
+// glyphs in each Hershey face's stroke style, slant, weight and x-height.
+const FACE_STYLE = {
+  sans: { slant: 0, xTop: 7 / 3 },
+  serif: { slant: 0, xTop: 7 / 3 },
+  italic: { slant: 0.26, xTop: 7 / 3 },
+  bold: { slant: 0, xTop: 7 / 3 },
+  script: { slant: 0.26, xTop: 4 },
+  gothic: { slant: 0, xTop: 7 / 3 },
+};
+
+const shiftRuns = (runs, dx, dy) => runs.map((run) => run.map(([x, y]) => [x + dx, y + dy]));
+const shearRuns = (runs, cx, cy, s) => (s === 0 ? runs : runs.map((run) => run.map(([x, y]) => [x + (cy - y) * s, y])));
+const rot180Runs = (runs, cx, cy) => runs.map((run) => run.map(([x, y]) => [2 * cx - x, 2 * cy - y]));
+
+// Face-styled diacritic marks centred around (cx, yMid), kept clear of the
+// base letter below and of the line above's deepest descender.
+function hersheyMark(face, mark, cx, cap) {
+  const { slant, xTop } = FACE_STYLE[face];
+  if (mark === '\u0301') { // acute
+    const yBot = cap ? -0.68 : xTop - 0.95;
+    const yTop = cap ? -1.58 : xTop - 2.15;
+    const hw = cap ? 0.62 : 0.72;
+    const x0 = cx - hw;
+    const x1 = cx + hw;
+    if (face === 'sans') return [[[x0, yBot], [x1, yTop]]];
+    if (face === 'script') {
+      const dx = x1 - x0, dy = yBot - yTop;
+      return [[[x0, yBot], [x0 + 0.35 * dx, yBot - 0.30 * dy], [x0 + 0.72 * dx, yBot - 0.68 * dy], [x1, yTop]]];
+    }
+    if (face === 'serif' || face === 'italic') {
+      return [
+        [[x0, yBot], [x1 - 0.12, yTop]],
+        [[x0, yBot], [x1 + 0.16, yTop + 0.18], [x1 - 0.12, yTop]],
+      ];
+    }
+    if (face === 'bold') {
+      return [
+        [[x0, yBot], [x1 - 0.18, yTop - 0.04]],
+        [[x0, yBot], [x1, yTop + 0.08]],
+        [[x0, yBot], [x1 + 0.18, yTop + 0.22], [x1 - 0.18, yTop - 0.04]],
+      ];
+    }
+    // gothic: faceted blackletter wedge
+    return [
+      [[x0, yBot], [x1 - 0.20, yTop], [x1 + 0.06, yTop - 0.08], [x1 + 0.22, yTop + 0.14], [x0, yBot]],
+      [[x0 + 0.18, yBot - 0.12], [x1, yTop + 0.04]],
+      [[x0 + 0.34, yBot - 0.24], [x1 + 0.10, yTop + 0.10]],
+    ];
+  }
+  if (mark === '\u0308') { // diaeresis
+    const yMid = cap ? -1.08 : xTop - 1.45;
+    const sep = cap ? 1.05 : face === 'bold' || face === 'gothic' ? 1.0 : face === 'script' ? 0.8 : 0.9;
+    const dot = (dx) => {
+      const x = cx + dx;
+      if (face === 'bold') {
+        const r = 0.30;
+        return [
+          [[x - r, yMid - r], [x - r, yMid + r], [x + r, yMid + r], [x + r, yMid - r], [x - r, yMid - r]],
+          [[x, yMid - r], [x, yMid + r]],
+          [[x - r, yMid], [x + r, yMid]],
+        ];
+      }
+      if (face === 'gothic') {
+        const rx = 0.38, ry = 0.30;
+        return [
+          [[x, yMid - ry], [x - rx, yMid], [x, yMid + ry], [x + rx, yMid], [x, yMid - ry]],
+          [[x, yMid - ry * 0.5], [x - rx * 0.5, yMid], [x, yMid + ry * 0.5], [x + rx * 0.5, yMid], [x, yMid - ry * 0.5]],
+        ];
+      }
+      if (face === 'script') {
+        const r = 0.20;
+        return shearRuns([[[x - r, yMid - r], [x - r, yMid + r], [x + r, yMid + r], [x + r, yMid - r], [x - r, yMid - r]]], x, yMid, slant);
+      }
+      const r = face === 'sans' ? 0.28 : 0.30;
+      return [[[x, yMid - r], [x - r, yMid], [x, yMid + r], [x + r, yMid], [x, yMid - r]]];
+    };
+    return [...dot(-sep), ...dot(sep)];
+  }
+  // tilde (\u0303)
+  const yMid = cap ? -1.08 : xTop - 1.40;
+  const hw = cap ? 1.65 : face === 'script' ? 1.25 : face === 'bold' || face === 'gothic' ? 1.55 : 1.45;
+  const ha = cap ? 0.27 : 0.30;
+  const wave = (dyScale, dyOff) => [
+    [-1.0, 0.55], [-0.72, -0.55], [-0.42, -0.95], [-0.14, -0.50],
+    [0.14, 0.50], [0.42, 0.95], [0.72, 0.55], [1.0, -0.55],
+  ].map(([u, v], k, a) => {
+    const taper = k === 0 || k === a.length - 1 ? 0 : 1;
+    return [cx + u * hw, yMid + v * ha * dyScale + dyOff * taper];
+  });
+  if (face === 'sans' || face === 'script') return shearRuns([wave(1, 0)], cx, yMid, slant);
+  if (face === 'serif' || face === 'italic') return shearRuns([wave(1, -0.09), wave(1, 0.11)], cx, yMid, slant);
+  // bold and gothic: three stacked modulated strokes
+  return [wave(1, -0.15), wave(1, 0), wave(1, 0.15)];
+}
+
+// Add the 16 Spanish glyphs and 5 non-ASCII Latin-1 symbols (° — « » €) to one
+// decoded Hershey face map without modifying any ASCII 32..126 record.
+function extendHershey(face, map) {
+  const { slant, xTop } = FACE_STYLE[face];
+  // 1. Accented Spanish letters: base glyph + face-styled diacritic.
+  for (const ch of 'áéíóúüñÁÉÍÓÚÜÑ') {
+    const [base, mark] = ch.normalize('NFD');
+    const cap = base === base.toUpperCase();
+    const src = map.get(base);
+    let body = src.runs;
+    let cx;
+    const markY = cap ? -1.10 : xTop - 1.45;
+    if (base === 'i') {
+      const dot = body.filter((run) => Math.max(...run.map((p) => p[1])) < xTop - 0.1);
+      body = body.filter((run) => Math.max(...run.map((p) => p[1])) >= xTop - 0.1);
+      const dpts = dot.flat();
+      const dcx = (Math.min(...dpts.map((p) => p[0])) + Math.max(...dpts.map((p) => p[0]))) / 2;
+      const dcy = (Math.min(...dpts.map((p) => p[1])) + Math.max(...dpts.map((p) => p[1]))) / 2;
+      cx = dcx + slant * (dcy - markY) - (slant ? 0.22 : 0);
+    } else {
+      const pts = body.flat();
+      const minY = Math.min(...pts.map((p) => p[1]));
+      const band = !cap && face === 'script' ? 0.35 : 0.65;
+      const top = pts.filter((p) => p[1] <= minY + band);
+      const topCx = (Math.min(...top.map((p) => p[0])) + Math.max(...top.map((p) => p[0]))) / 2;
+      const allCx = (Math.min(...pts.map((p) => p[0])) + Math.max(...pts.map((p) => p[0]))) / 2;
+      const baseCx = face === 'gothic' && base === 'A' ? (topCx + allCx) / 2 : topCx;
+      cx = baseCx + slant * (minY - markY);
+    }
+    map.set(ch, { runs: [...body, ...hersheyMark(face, mark, cx, cap)], advance: src.advance });
+  }
+  // 2. Turned Spanish punctuation: 180-degree rotation of ! and ?, hung to
+  // Hershey's descender depth (7/3 below baseline, starting at x-height 7/3).
+  for (const [turned, upright] of [['¡', '!'], ['¿', '?']]) {
+    const src = map.get(upright);
+    const runs = shiftRuns(rot180Runs(src.runs, src.advance / 2, 3.5), 0, 7 / 3);
+    map.set(turned, { runs, advance: src.advance });
+  }
+  // 3. Degree sign (°): ring near cap line matching each face's stroke weight.
+  {
+    const adv = face === 'bold' || face === 'gothic' ? 14 / 3 : 13 / 3;
+    const cx = adv / 2, cy = 1.1;
+    const ring = (n, rx, ry) => Array.from({ length: n + 1 }, (_, k) => {
+      const a = (k / n) * Math.PI * 2;
+      return [cx + Math.cos(a) * rx, cy + Math.sin(a) * ry];
+    });
+    let runs;
+    if (face === 'gothic') {
+      runs = [ring(8, 1.05, 1.05), ring(8, 0.72, 0.72)];
+    } else if (face === 'bold') {
+      runs = [ring(12, 1.05, 1.05), ring(12, 0.72, 0.72)];
+    } else if (face === 'serif' || face === 'italic') {
+      const arc = (a0, a1) => Array.from({ length: 5 }, (_, k) => {
+        const a = a0 + ((a1 - a0) * k) / 4;
+        return [cx + Math.cos(a) * 0.78, cy + Math.sin(a) * 0.98];
+      });
+      runs = shearRuns([ring(12, 1.02, 1.05), arc(-Math.PI / 3, Math.PI / 3), arc((2 * Math.PI) / 3, (4 * Math.PI) / 3)], cx, cy, slant);
+    } else {
+      runs = shearRuns([ring(12, 1.0, 1.05)], cx, cy, slant);
+    }
+    map.set('°', { runs, advance: adv });
+  }
+  // 4. Em dash (—): wider than hyphen at Hershey's midline (y = 4).
+  {
+    const adv = 28 / 3;
+    const runs = face === 'bold' || face === 'gothic'
+      ? [[[1 / 3, 23 / 6], [9, 23 / 6]], [[1 / 3, 25 / 6], [9, 25 / 6]]]
+      : [[[1 / 3, 4], [9, 4]]];
+    map.set('—', { runs, advance: adv });
+  }
+  // 5. Guillemets (« »): double chevrons vertically centred on x-height.
+  {
+    const cy = face === 'script' ? 5.5 : 14 / 3;
+    const hh = face === 'script' ? 4 / 3 : 5 / 3;
+    const cw = face === 'script' ? 1.4 : 1.7;
+    const step = face === 'script' ? 1.9 : 2.2;
+    const adv = face === 'script' ? 17 / 3 : face === 'bold' || face === 'gothic' ? 20 / 3 : 19 / 3;
+    const pad = (adv - (cw + step)) / 2;
+    for (const [ch, dir] of [['«', -1], ['»', 1]]) {
+      const runs = [];
+      for (const offset of [0, step]) {
+        const xTip = dir < 0 ? pad + offset : pad + offset + cw;
+        const xEnd = dir < 0 ? pad + offset + cw : pad + offset;
+        runs.push([[xEnd, cy - hh], [xTip, cy], [xEnd, cy + hh]]);
+        if (face === 'bold' || face === 'gothic') {
+          const d = 0.32 * (dir < 0 ? 1 : -1);
+          runs.push([[xEnd + d, cy - hh], [xTip + d, cy], [xEnd + d, cy + hh]]);
+        } else if (face === 'serif' || face === 'italic') {
+          const d = 0.24 * (dir < 0 ? 1 : -1);
+          runs.push([[xTip + d, cy], [xEnd + d, cy + hh]]);
+        }
+      }
+      map.set(ch, { runs: shearRuns(runs, adv / 2, cy, slant), advance: adv });
+    }
+  }
+  // 6. Euro sign (€): face's own C shifted right with twin crossbars.
+  {
+    const src = map.get('C');
+    const body = shiftRuns(src.runs, 0.5, 0);
+    const adv = src.advance + 0.5;
+    const x1Top = Math.min(adv - 1.3, src.advance * 0.78);
+    const x1Bot = x1Top - 0.35;
+    const bar = (y, x1) => {
+      const x0 = 0.5 + slant * (3.5 - y);
+      const xr = x1 + slant * (3.5 - y);
+      return face === 'bold' || face === 'gothic'
+        ? [[[x0, y - 0.16], [xr, y - 0.16]], [[x0, y + 0.16], [xr, y + 0.16]]]
+        : [[[x0, y], [xr, y]]];
+    };
+    map.set('€', { runs: [...body, ...bar(8 / 3, x1Top), ...bar(13 / 3, x1Bot)], advance: adv });
+  }
+}
+
 // One character of a Hershey face, decoded once per face: its runs in font
 // units and its advance, the record's right bearing less its left. A record is
 // the two bearings, then x,y pairs as letters counted from 'R', " R" lifting
@@ -228,6 +454,7 @@ function hershey(face, ch) {
       });
       return [String.fromCharCode(32 + i), { runs, advance: (rec.charCodeAt(1) - 82 - left) / 3 }];
     }));
+    extendHershey(face, decoded[face]);
   }
   return decoded[face].get(ch);
 }

@@ -26,16 +26,18 @@ function recorder() {
 }
 
 test('the default face draws and measures exactly as before faces existed', () => {
-  // Pinned on main before faces were added: the glyph data, the metrics, and
-  // every glyph drawn and measured at three sizes.
-  const all = Object.keys(font.GLYPHS).join('');
+  // Pinned on main before faces and extra mono symbols were added: the original
+  // glyph data, the metrics, and every original glyph drawn and measured at three sizes.
+  const orig = Object.fromEntries(Object.entries(font.GLYPHS).filter(([k]) => !'+%=°—«»€'.includes(k)));
+  const allOrig = Object.keys(orig).join('');
   const drawn = [];
   const plain = { beginPath() { drawn.push('b'); }, moveTo(x, y) { drawn.push('m' + x + ',' + y); }, lineTo(x, y) { drawn.push('l' + x + ',' + y); }, stroke() { drawn.push('s'); } };
-  const pinned = [JSON.stringify(font.GLYPHS), font.ascent, font.descent, font.leading];
-  for (const size of [7, 10.5, 14]) pinned.push(font.text(plain, all, 3, 5, size), font.width(all, size));
+  const pinned = [JSON.stringify(orig), font.ascent, font.descent, font.leading];
+  for (const size of [7, 10.5, 14]) pinned.push(font.text(plain, allOrig, 3, 5, size), font.width(allOrig, size));
   pinned.push(drawn.join(' '));
   assert.equal(crypto.createHash('sha256').update(pinned.join('|')).digest('hex'), '10c4b2a9bf5b2c5893a689dafdf85d1bded102761fd269f48f2081aa95d74af7');
   // Naming the default face, or passing options that change nothing, takes the same path.
+  const all = Object.keys(font.GLYPHS).join('');
   const a = recorder(), b = recorder();
   font.text(a.g, all, 3, 5, 10.5);
   font.text(b.g, all, 3, 5, 10.5, { face: 'mono', kern: false, wobble: 0 });
@@ -57,12 +59,20 @@ test('every face sets printable ASCII in the shared units and names what it lack
     assert.equal(Math.max(...ys), 7, face);
     assert.equal(font.runCount('H H', { face }), 2 * font.glyph('H', { face }).length);
   }
-  // A Hershey face has all of printable ASCII and nothing else: accents and
-  // turned marks are gaps, named.
+  // Every Hershey face preserves its ASCII 32..126 outlines, metrics and widths
+  // bit for bit from main, covers Spanish and Latin-1 symbols, and still reports
+  // unsupported characters as gaps.
+  const fullAscii = ' ' + ascii;
+  const asciiPin = [];
   for (const face of font.faces.slice(1)) {
+    const m = font.metrics(face);
+    asciiPin.push(face, m.ascent, m.descent, m.leading, font.width(fullAscii, 7, { face }), font.width(fullAscii, 14, { face, kern: true }));
+    for (const ch of fullAscii) asciiPin.push(JSON.stringify(font.glyph(ch, { face })), font.width(ch, 7, { face }));
     assert.deepEqual(font.missing(ascii + ' ', { face }), [], face);
-    assert.deepEqual(font.missing('¿Qué? ñ', { face }), ['¿', 'é', 'ñ'], face);
+    assert.deepEqual(font.missing('¿Qué? ñ', { face }), [], face);
+    assert.deepEqual(font.missing('§ß🙂', { face }), ['§', 'ß', '🙂'], face);
   }
+  assert.equal(crypto.createHash('sha256').update(asciiPin.join('|')).digest('hex'), '69303224ae422828bb3b3fda2c077fd39d0d4fd5fcd57fada1e8bdebf0a4bd61');
   assert.notDeepEqual(font.glyph('a', { face: 'serif' }), font.glyph('a', { face: 'sans' }));
   // The returned runs are copies; changing one changes no later glyph.
   font.glyph('A', { face: 'sans' })[0][0][0] = 99;
@@ -74,7 +84,7 @@ test('width() is where text() ends, in every face, kerned or not, wobbling or no
   const R = rng(3);
   for (const face of font.faces) {
     for (const opts of [{ face }, { face, kern: true }, { face, kern: true, wobble: 0.06, R }]) {
-      for (const str of ['', 'A', 'AVOW TYPE', 'To. Ya, L\'A', 'é🙂x']) {
+      for (const str of ['', 'A', 'AVOW TYPE', 'To. Ya, L\'A', '¡Cigüeña! +%=°—«»€', 'é🙂x']) {
         const { g } = recorder();
         assert.equal(font.text(g, str, 0, 3, 31, opts), font.width(str, 31, opts), `${face} ${JSON.stringify(opts.kern)} ${str}`);
       }
@@ -85,7 +95,7 @@ test('width() is where text() ends, in every face, kerned or not, wobbling or no
   assert.equal(font.text(recorder().g, '', 12, 3, 31), 12);
   assert.equal(font.width('', 31), 0);
   // A character a face lacks keeps the space's room.
-  assert.equal(font.width('xéx', 7, { face: 'sans' }), font.width('x x', 7, { face: 'sans' }));
+  assert.equal(font.width('x§x', 7, { face: 'sans' }), font.width('x x', 7, { face: 'sans' }));
 });
 
 test('kerning closes the pairs it lists and no others, never past half the gap of HH', () => {
@@ -163,12 +173,78 @@ test('the stroke font names each character of a string it has no glyph for', () 
   assert.deepEqual(font.missing('¡ÁÉÍÓÚÜÑ áéíóúüñ!'), []);
   // Each named once, in order of first appearance; whole code points, so an
   // astral character is one name, not two halves.
-  assert.deepEqual(font.missing('café + 5° + 🙂'), ['+', '°', '🙂']);
+  assert.deepEqual(font.missing('café + 5° + 🙂'), ['🙂']);
+  assert.deepEqual(font.missing('café § 5ß § 🙂'), ['§', 'ß', '🙂']);
   // A newline is not a space: text() sets one line and would leave a gap.
   assert.deepEqual(font.missing('A\nB'), ['\n']);
   // ß has no single capital, so it has no glyph rather than a wrong one.
   assert.deepEqual(font.missing('STRAßE'), ['ß']);
-  for (const ch of font.missing('é+°🙂\nß')) assert.deepEqual(font.glyph(ch), [], ch + ' draws as a gap');
+  for (const ch of font.missing('é§🙂\nß')) assert.deepEqual(font.glyph(ch), [], ch + ' draws as a gap');
+});
+
+test('every face sets Spanish letters and Latin-1 symbols with finite bounds, positive advance and clear diacritics', () => {
+  const extended = 'áéíóúüñÁÉÍÓÚÜÑ¿¡+%=°—«»€';
+  const near = (p, a, b) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+  };
+  const apart = (P, Q) => Math.min(...P.flatMap((r) => r.flatMap((p) => Q.flatMap((s) => s.slice(1).map((b, i) => near(p, s[i], b))))));
+
+  for (const face of font.faces) {
+    assert.deepEqual(font.missing(extended, { face }), [], `${face} missing extended glyphs`);
+    const m = font.metrics(face);
+    for (const ch of extended) {
+      const runs = font.glyph(ch, { face });
+      assert.ok(runs.length > 0, `${face} ${ch} has runs`);
+      assert.ok(runs.every((r) => r.length >= 2 && r.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y))), `${face} ${ch} has finite polylines`);
+      const adv = font.width(ch, 7, { face });
+      assert.ok(Number.isFinite(adv) && adv > 0, `${face} ${ch} has positive advance`);
+    }
+    if (face === 'mono') continue;
+    const xTop = face === 'script' ? 4 : 7 / 3;
+    for (const ch of 'áéíóúüñÁÉÍÓÚÜÑ') {
+      const [base] = ch.normalize('NFD');
+      const cap = base === base.toUpperCase();
+      assert.equal(font.width(ch, 7, { face }), font.width(base, 7, { face }), `${face} ${ch} matches ${base} advance`);
+      const runs = font.glyph(ch, { face });
+      const baseRuns = base === 'i'
+        ? font.glyph('i', { face }).filter((r) => Math.max(...r.map((p) => p[1])) >= xTop - 0.1)
+        : font.glyph(base, { face });
+      assert.ok(runs.length > baseRuns.length, `${face} ${ch} adds diacritic runs`);
+      if (base === 'i') {
+        assert.ok(runs.slice(0, baseRuns.length).every((r) => Math.max(...r.map((p) => p[1])) >= xTop - 0.1), `${face} í drops i dot`);
+      }
+      const body = runs.slice(0, baseRuns.length);
+      const mark = runs.slice(baseRuns.length);
+      const gap = Math.min(apart(mark, body), apart(body, mark));
+      const least = cap ? 0.65 : 0.9;
+      assert.ok(gap >= least - 1e-9, `${face} ${ch} mark gap ${gap.toFixed(2)} under ${least}`);
+      const top = Math.min(...mark.flat().map((p) => p[1]));
+      if (cap) {
+        assert.ok(top < 0 && 7 * m.leading + top - (7 + 7 * m.descent) > 0, `${face} ${ch} clears line above`);
+      } else {
+        assert.ok(top >= 0 && Math.max(...mark.flat().map((p) => p[1])) < xTop, `${face} ${ch} mark sits above x-height`);
+      }
+    }
+    for (const [turned, upright] of [['¡', '!'], ['¿', '?']]) {
+      assert.equal(font.width(turned, 7, { face }), font.width(upright, 7, { face }), `${face} ${turned} matches ${upright} advance`);
+      const ys = font.glyph(turned, { face }).flat().map((p) => p[1]);
+      assert.ok(Math.min(...ys) >= 0 && Math.max(...ys) <= 7 + 7 * m.descent + 1e-9, `${face} ${turned} stays within metrics`);
+    }
+    for (const sym of '°—«»€') {
+      const ys = font.glyph(sym, { face }).flat().map((p) => p[1]);
+      assert.ok(Math.min(...ys) >= -0.05 && Math.max(...ys) <= 7.05, `${face} ${sym} stays in cap height`);
+    }
+    const dashSpan = (ch) => {
+      const xs = font.glyph(ch, { face }).flat().map((p) => p[0]);
+      return Math.max(...xs) - Math.min(...xs);
+    };
+    assert.ok(dashSpan('—') > dashSpan('-'), `${face} em dash is wider than hyphen`);
+  }
+  assert.notEqual(JSON.stringify(font.glyph('é', { face: 'serif' })), JSON.stringify(font.glyph('é', { face: 'sans' })));
+  assert.notEqual(JSON.stringify(font.glyph('€', { face: 'gothic' })), JSON.stringify(font.glyph('€', { face: 'sans' })));
+  assert.notEqual(JSON.stringify(font.glyph('¿', { face: 'bold' })), JSON.stringify(font.glyph('¿', { face: 'italic' })));
 });
 
 test('lower case and the Spanish letters draw their own glyphs within the font metrics', () => {
