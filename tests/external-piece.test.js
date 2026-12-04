@@ -8,7 +8,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const { loadExternal, callerDirectory, outputStem, outRoot, outputDirectory, resolvePiece } = require('../tools/piece-input.js');
-const { bundle, html, checkParses, pageFile } = require('../tools/build-page.js');
+const { bundle, html, checkParses, pageFile, pageModules, SHELL_MODULES, MODULES } = require('../tools/build-page.js');
 const { page } = require('../tools/contact-sheet.js');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -471,4 +471,26 @@ test('a confine list spelled in another case lists the same files on a volume th
   assert.equal(loadExternal('./piece.cjs', dir, { confine }).moduleCount, 2, 'a miscased list names the files it lists');
   fs.writeFileSync(path.join(dir, 'piece.cjs'), piece("require('./lib/unlisted.js');"));
   assert.throws(() => loadExternal('./piece.cjs', dir, { confine }), /not a listed file of /, 'an unlisted file stays refused');
+});
+
+test('an external piece page bundles only reached core modules with one runtime, while the library page keeps every example', (t) => {
+  const { project } = fixture(t);
+  const external = loadExternal('./My piece.cjs', project);
+  assert.deepEqual(external.library, ['core/rand.js']);
+  const ids = pageModules(external);
+  assert.ok(ids.every((id) => id.startsWith('core/')), 'no registered example is bundled into an external piece page');
+  for (const unreached of ['core/planck.js', 'core/clipper2.js', 'core/medium.js', 'core/deform.js', 'core/raster3d.js', 'core/solid.js']) {
+    assert.equal(ids.includes(unreached), false, `${unreached} is omitted when unreached`);
+  }
+  const externalPage = html(bundle(external), { count: 1 });
+  const libraryPage = html(bundle());
+  assert.equal((externalPage.match(/function __def\(/g) || []).length, 1, 'RUNTIME is emitted once in an external page');
+  assert.equal((libraryPage.match(/function __def\(/g) || []).length, 1, 'RUNTIME is emitted once in out/index.html');
+  const definedIn = (src) => [...src.matchAll(/^__def\((['"])([^'"]+)\1/gm)].map((m) => m[2]);
+  assert.deepEqual(definedIn(bundle()), MODULES, 'out/index.html keeps every module and example');
+  assert.deepEqual(definedIn(bundle(external)), [...ids, 'external/2.js', 'external/1.js', 'external/0.js', 'examples/index.js']);
+  assert.ok(Buffer.byteLength(externalPage) < Buffer.byteLength(libraryPage) * 0.5, 'external page loses over half its bytes');
+  // Every __req('...') in html() (aside from examples/index.js) is listed in SHELL_MODULES.
+  const shellReqs = [...html('').matchAll(/__req\('([^']+)'\)/g)].map((m) => m[1]).filter((m) => m !== 'examples/index.js');
+  assert.deepEqual(shellReqs.filter((m) => !SHELL_MODULES.includes(m)), [], 'SHELL_MODULES covers every shell __req');
 });

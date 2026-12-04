@@ -4831,8 +4831,8 @@ const MUTATIONS = [
   {
     why: 'the scaffold plays an ambience row as a voice',
     file: 'skills/artifex/film-scaffold.cjs',
-    from: '      const v = c.ambience ? ambience(ctx, R, c.name, at, c.ambience) : c.pluck ?',
-    to: '      const v = c.ambience ? voice(ctx, R, c.name, at, c.ambience) : c.pluck ?',
+    from: '      const raw = c.ambience ? ambience(ctx, R, c.name, at, c.ambience) : c.pluck ?',
+    to: '      const raw = c.ambience ? voice(ctx, R, c.name, at, c.ambience) : c.pluck ?',
     expect: 'the film scaffold plays an ambience row as a bed, out of the room unless its wet is given',
   },
   {
@@ -4864,16 +4864,16 @@ const MUTATIONS = [
     expect: "the film scaffold refuses an ambience past the film's end and fades the film's last 80 ms",
   },
   {
-    why: 'a scaffold row with neither a voice nor an ambience fails on a TypeError about distance',
+    why: 'a scaffold row with no sound spec fails later when rendering',
     file: 'skills/artifex/film-scaffold.cjs',
-    from: '        if (!c.voice && !c.ambience && !c.pluck) throw',
+    from: '        if (!given.length) throw',
     to: '        if (false) throw',
     expect: 'a sound given no spec object, or a scaffold row with no sound, is refused by name',
   },
   {
     why: 'a scaffold row with both a voice and an ambience plays only its ambience',
     file: 'skills/artifex/film-scaffold.cjs',
-    from: '        if (c.voice && c.ambience) throw',
+    from: '        if (given.length > 1) throw',
     to: '        if (false) throw',
     expect: 'a sound given no spec object, or a scaffold row with no sound, is refused by name',
   },
@@ -4992,22 +4992,22 @@ const MUTATIONS = [
   {
     why: 'the scaffold lets a question go unanswered, so the film raises what it never pays off',
     file: 'skills/artifex/film-scaffold.cjs',
-    from: '      if (open.size) throw',
-    to: '      if (false) throw',
+    from: '      if (open.size) advise',
+    to: '      if (false) advise',
     expect: 'the film scaffold answers every question a beat asks except the one left open, and refuses what rises without rising',
   },
   {
     why: 'the scaffold lets a beat answer a question nobody asked',
     file: 'skills/artifex/film-scaffold.cjs',
-    from: '          if (!open.delete(q)) throw',
-    to: '          if (!open.delete(q) && false) throw',
+    from: '          if (!open.delete(q)) advise',
+    to: '          if (!open.delete(q) && false) advise',
     expect: 'the film scaffold answers every question a beat asks except the one left open, and refuses what rises without rising',
   },
   {
     why: 'the scaffold lets the escalation fall back',
     file: 'skills/artifex/film-scaffold.cjs',
-    from: '&& b.rise > rise))',
-    to: '&& b.rise >= -Infinity))',
+    from: 'if (!(b.rise > rise)) advise',
+    to: 'if (!(b.rise >= -Infinity)) advise',
     expect: 'the film scaffold answers every question a beat asks except the one left open, and refuses what rises without rising',
   },
   {
@@ -5055,8 +5055,8 @@ const MUTATIONS = [
   {
     why: 'the scaffold takes a beat in the first frames after a cut, while the eye is still finding the shot',
     file: 'skills/artifex/film-scaffold.cjs',
-    from: '        if (cut) throw',
-    to: '        if (false) throw',
+    from: '        if (cut) advise',
+    to: '        if (false) advise',
     expect: 'the film scaffold refuses a beat or a jolt in the first 6 frames at 24 fps after a cut, scaled by the rate',
   },
   {
@@ -8161,7 +8161,7 @@ const MUTATIONS = [
   {
     why: 'npm run page -- -h reads -h as a piece instead of printing the usage',
     file: 'tools/build-page.js',
-    from: " || args.includes('-h')) return console.log(USAGE);",
+    from: " || argv.includes('-h')) return console.log(USAGE);",
     to: ') return console.log(USAGE);',
     expect: 'every tool prints its usage and exits 0 for --help and -h',
   },
@@ -8347,14 +8347,14 @@ const MUTATIONS = [
   {
     why: 'npm run page -- a.cjs --style dots calls --style an unknown option',
     file: 'tools/build-page.js',
-    from: "  if (late > 0 && !args[0].startsWith('--')) throw refuse(",
+    from: "  if (late > 0 && !args[0].startsWith('-')) throw refuse(",
     to: '  if (false) throw refuse(',
     expect: 'page: a refused argument is named, then the usage line',
   },
   {
     why: 'npm run page -- --bogus --style dots calls --bogus a piece',
     file: 'tools/build-page.js',
-    from: "  if (late > 0 && !args[0].startsWith('--')) throw refuse(",
+    from: "  if (late > 0 && !args[0].startsWith('-')) throw refuse(",
     to: '  if (late > 0) throw refuse(',
     expect: 'page: a refused argument is named, then the usage line',
   },

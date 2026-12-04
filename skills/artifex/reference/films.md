@@ -44,11 +44,11 @@ Strip metrics check mechanical invariants (`error: null`, holds, flashes, audio 
 
 ### Plan the film
 
-`SHOTS`, `ELEMENTS` and `SOUNDS` (`gain` `[seconds, gain]` keyframes on whole frames, `wet`, `lead`, `trail`, `offscreen`) populate `state.cues`.
+`SHOTS`, `ELEMENTS`, `ROOM`/`ROOMS` (`room` or `reverb`) and `SOUNDS` (`voice`, `ambience`, `pluck`, `formant`, `bowed`, `reed`, `impact`, `shaker`, `friction`, `bubble`, `wind`, `chip`, `foley` or `instrument`, with `gain`, `pan`, `wet`, `lead`, `trail`, `offscreen`) populate `state.cues`.
 
 ### Plan intensity with the story
 
-`BEATS` rows store per-shot timing and numerical `intensity` targets in `state.cues.beats`.
+`BEATS` rows store per-shot timing and numerical `intensity` targets in `state.cues.beats` (`LINT` toggles optional post-cut, question, escalation and focus-jump diagnostics in `state.cues.diagnostics`).
 
 ### Continuity
 

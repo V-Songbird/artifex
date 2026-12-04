@@ -55,6 +55,11 @@ test('page: a refused argument is named, then the usage line', async () => {
     [['--style', 'dots', 'b.cjs'], 'page: one piece per page, got "dots" and "b.cjs"'],
     [['a.cjs', '--style', 'dots'], 'page: give a piece or --style, not both; got "a.cjs" and --style dots'],
     [['--bogus', '--style', 'dots'], 'page: unknown option --bogus'],
+    [['--player', '--player'], 'page: give --player only once'],
+    [['--player=1'], 'page: unknown option --player=1'],
+    [['-p'], 'page: unknown option -p'],
+    [['--player', 'a.cjs', 'b.cjs'], 'page: one piece per page, got "a.cjs" and "b.cjs"'],
+    [['--player', '--style'], 'page: --style needs a style name; npm run styles lists them'],
   ];
   const runs = await Promise.all(cases.map(([args]) => run('tools/build-page.js', ...args)));
   cases.forEach(([args, cause], i) => {

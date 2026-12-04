@@ -1,59 +1,23 @@
-// FILM SCAFFOLD -- structure only, no subject and no look.
+// FILM SCAFFOLD -- frame-quantised shot, camera, element and sound cue tables.
 //
-// Copy this file beside your piece, rename it and fill every slot: the shots,
-// the elements and what paints them, the sounds, the ground and the finish. It
-// holds the plumbing every film repeats -- shots cut on whole frames, one cue
-// table that picture and sound both read, a ground drawn once, a room for
-// each place the sounds play in, voices summed two at a time -- and nothing
-// that decides what the film is. The style guide you follow decides that. An
-// empty slot draws and sounds nothing.
-//
-// THE STORY SPINE. Write it first, one line each, only what is seen or heard:
-// the subject and what it wants; under it, what it does to get it and why that
-// should work in its own eyes (the means follows from the want, and an absurd
-// means needs an earlier shot that sets up why the subject trusts it); what
-// stands against it; what in its own body or form works against it, shown at
-// work in its first shot; what it needs, which the turn crosses to from the
-// want; what is lost if it fails; what it does every day; until one day...;
-// because of that... (as many links as the length holds, each read as "because
-// of that", never "and then"); the crisis, two wants the film's rules make
-// exclusive, both in view, the one given up lost; until finally...; and ever
-// since.
-// Then the final image, and what earlier in the film it pays off, and Left
-// open: the one question the film does not answer on purpose, or none. A piece
-// with no protagonist writes the order of its states instead. See Plan the film
-// in the skill's films reference.
-//
-// THE BEAT SHEET. Write it here, in seconds, before the code: whose scene each
-// scene is, the subject whose point of view the film takes there; each shot's
-// beats, each beat's intensity, the thing whose state it changes and how, what
-// the viewer knows, the background action under it, a sound line (what is
-// heard, and what it adds that the picture does not show), and the physical
-// event that carries each transition, and in a film over about a minute, the
-// hold-back before the subject commits and the worsening that leaves it no
-// other choice. Then turn it into the tables below, the things into
-// ELEMENTS and the beats into BEATS. A film held to two values on purpose,
-// such as flat silhouettes or a figure-ground inversion, also declares them
-// here, on a comment line of its own that opens with the words two values
-// and a colon, then the dark and the light OKLCh L (see
-// skills/artifex/reference/films.md#colour-across-the-film); seeds reads it.
-//
-// THE TREATMENT. A brief of one line gets the rest of the film on paper here,
-// a line or two each: the shot list (each shot's seconds, whose scene it is,
-// the beat it carries, angle, height, lens, movement, framing, what is in
-// frame and what is kept out), the staging, the light and time of day, the
-// palette, the marks and their drawing order, and Chosen, not given: one line
-// per choice the brief left open, what was chosen and what else it could have
-// been. See skills/artifex/reference/films.md#the-treatment.
-//
-// THE LOOKS TO LEAVE OUT. Name them here too.
+// Copy beside a piece, rename, and populate the tables needed by the piece.
+// Empty slots draw and sound nothing. `state.cues` exposes `shots`, `elements`,
+// `sounds`, `ducks`, `contacts`, `camera`, `views`, `beats`, `blocking`, optional
+// `focus` and `diagnostics`, and `peak` for `npm run seeds` strips (`--shots`,
+// `--cuts`, `--contacts`, `--plan`, `--sound`, `--two-values`; an optional
+// `// two values: <darkL> <lightL>` comment sets default `--two-values`, see
+// skills/artifex/reference/films.md#colour-across-the-film).
 
 'use strict';
 
 const { rng } = require('artifex/core/rand.js');
 const { span, ease, shots, keys } = require('artifex/core/time.js');
 const { layer } = require('artifex/core/layer.js');
-const { sumInto, voice, ambience, room, pluck, duck } = require('artifex/core/sound.js');
+const {
+  sumInto, voice, ambience, room, reverb, pluck, formant, bowed, reed,
+  modes, impact, shaker, friction, bubble, wind, chip, foley, duck,
+} = require('artifex/core/sound.js');
+const { recipe, play: playInstrument } = require('artifex/core/instruments.js');
 
 const W = 1280;
 const H = 720;
@@ -178,28 +142,17 @@ const HORIZON = null;
 const ELEMENTS = [];
 
 // THE BEATS, in seconds, in playing order:
-// { at, intensity, element, changes, knows, asks, answers, rise }. `intensity`,
-// 0 to 1, is how hard the beat hits; draw and sound may read it. What a time
-// strip and the sound must show at the peak (s.cues.peak) is the intensity check
-// in skills/artifex/reference/films.md#plan-intensity-with-the-story. `element` names
-// the row whose state the beat changes, and `changes` how: a beat that names no
-// row, or no change, is refused, and so is one whose row is not on screen in the
-// shot playing at the beat, since a change the viewer does not see did not
-// happen in the film. `knows` is what the viewer knows against the subject:
-// 'less', 'same' or 'more'. `asks` leaves a question open, and a later beat
-// `answers` it in the same words; a question never answered is refused unless
-// it is LEFT_OPEN, which a beat must ask and none may answer. `rise` is the
-// quantity that grows across the escalation, at this beat: each beat that
-// gives one must give more than the last. `forward: true` lets music come
-// forward on it (see THE SOUNDS). The eye spends the first frames
-// after a cut finding the new shot, so a beat in the first 6 frames at 24 fps
-// (a quarter of a second at any rate) after a cut between SHOTS, or a CAMERA
-// cut of the framing, is refused. The film's first frame is not a cut.
-//   { at: 0.5, intensity: 0.2, element: 'b', changes: 'shown whole', knows: 'same' },
-//   { at: 2, intensity: 0.6, element: 'b', changes: 'one part fails', knows: 'more', asks: 'will the rest hold?', rise: 1 },
-//   { at: 3.5, intensity: 1, element: 'b', changes: 'half of it gives way', answers: 'will the rest hold?', rise: 12 },
+// { at, intensity, element, changes, knows, asks, answers, rise, forward }.
+// `intensity` in [0, 1] sets `s.cues.peak` (see
+// skills/artifex/reference/films.md#plan-intensity-with-the-story). `element`
+// names an on-screen ELEMENTS row and `changes` is a non-empty description.
+// Post-cut settle (< 6 frames at 24 fps), `asks`/`answers`/`LEFT_OPEN` matching,
+// monotonic `rise`, and > W / 3 `FOCUS` eye jumps are opt-in diagnostics
+// controlled by `LINT` (`false` records `s.cues.diagnostics` quietly, `'warn'`
+// also calls `console.warn`, `'error'` or `true` throws).
 const BEATS = [];
 const LEFT_OPEN = null;
+const LINT = false;
 
 // WHERE THE EYE IS on each shot's first and last frame, in design units:
 // { shot, in: [x, y], out: [x, y] }, by the shot's name. Across a cut the eye
@@ -290,107 +243,31 @@ const BLOCKING = [];
 //   { at: 0.5, x: 640, y: 360, dolly: 1 }, { at: 3.5, x: 640, y: 360, dolly: 1.15 },
 const CAMERA = [];
 
-// THE SOUNDS: each at the second its picture shows its cause, which is an
-// element on screen then, the shot that holds it, or for a bed or an ambience
-// the place: an element that lasts as long as the place, so its sound runs
-// under the cuts inside it. `lead` lets a sound come up to that many seconds
-// before its cause is on screen, `trail` up to that many after it has gone,
-// such as the next place's ambience rising under the last shot of this one.
-// A cause that is never shown is declared: `offscreen: { side, distance }`,
-// `side` 'left' or 'right' of the frame and `distance` 0 to 1, which place the
-// voice; it is refused while its cause is on screen, and takes no lead or trail;
-// its `cause` may be omitted. `voice` takes
-// core/sound.js's voice spec: a transient, a body of partials and a tail, how
-// hard it starts (`velocity`), how much it differs from its neighbours
-// (`vary`), how it moves while it sounds (`bend`, `vibrato`, `sweep`) and how
-// far away it is (`distance`, 0 to 1: softer and darker). `wet` is how much of
-// it the room takes; left out, it grows from SEND near to 1 far. The room takes
-// as much of a panned voice as of a centred one, on both sides, and follows a
-// voice that moves along `pan` points. `gain`, a list
-// of [seconds, gain] keys from the film's start, makes a row's level follow
-// the picture: the whole row, dry and room, ramps linearly from key to key and
-// holds the first key's gain before it and the last's after it; 1 leaves the
-// row as its voice or ambience sets it. Key it on the frames whose picture sets
-// the level, rather than building a silent voice per swell. Keys round to whole
-// frames after THE TEMPO, as `at` does; a gain that is not a list of [seconds,
-// gain] pairs, both 0 or more, is refused, and so are keys out of order or on
-// one frame (two refusals, each with its own remedy). A voice's `detune` splits each partial, so each beats about
-// pitch x ratio x cents / 1731 times a second. The level of a held voice holds
-// within half a dB while its length times its loudest partial's beat rate
-// stays under about 0.1, so a loud low bed stays undetuned, as the bed below
-// does (55 Hz over about 4 s allows about 0.8 cents); a shimmer goes on a
-// second voice of upper partials.
-// A `level` is linear amplitude, so a ratio r is 20 log10 r dB. On the --sound
-// strip's 50 ms measure, at one level a held voice reads about 2 dB over a
-// struck voice of one partial and 26 dB over a strike alone, and an ambience
-// about 6 dB over the held voice. With the rows below in one shot, --sound
-// reads the bed about 15 dB under any one of the three event rows alone, and
-// the first ambience, at its gain key of 2, about 22 dB under; where event rows
-// overlap their sum is louder, and the gaps widen to about 18 and 25 dB: inside
-// the skill's 10 to 20 and 20 dB or more either way. Set the bed and ambience
-// from each shot's loudest event. --sound prints each shot's bed and ambience gaps, taking a
-// voice with an attack of 0.5 s or more as the bed and every other voice as
-// events.
-//   { at: 0.5, cause: 'a', voice: { pitch: 330, partials: [[1, 1], [2.7, 0.3]], velocity: 0.8, vary: 0.4, strike: { level: 0.3 }, distance: 0.6 } },
-//   { at: 1, cause: 'a', voice: { pitch: 440, attack: 0.2, hold: 0.8, bend: [[0, -60], [0.25, 0]], vibrato: { depth: 15, delay: 0.3 }, sweep: [[0, 600], [0.5, 4000], [1.5, 900]], level: 0.2 } },
-//   { at: 0, cause: 'first', voice: { pitch: 55, attack: 1.5, hold: 1, decay: 1.5, level: 0.045 } },
-//   { at: 2, cause: 'gate', offscreen: { side: 'left', distance: 0.7 }, voice: { pitch: 180, strike: { level: 0.4 } } },
-// A row with `ambience` in place of `voice` is the sound of the place itself,
-// such as wind, water or a street, for a shot that has one; not every shot does.
-// It is already wide and diffuse, so it stays out of the room unless its `wet`
-// is given, and it must end by the film's end. The film's last 80 ms fade out,
-// so a voice or the room still ringing then fades instead of stopping on a cut,
-// unless the film loops: what a loop rings past its end is laid over its start
-// by the export, so it keeps its level.
-//   { at: 0, cause: 'first', ambience: { length: 4, colour: 700, band: 2.5, level: 0.005, drift: 0.6 }, gain: [[0.5, 1], [1.5, 2], [2.5, 1]] },
-//   { at: 5, cause: 'shore', lead: 1, ambience: { length: 7, colour: 2800, level: 0.004, grains: { rate: [[0, 20], [4, 200], [7, 60]], length: 0.012, level: 0.04 } } },
-// A row with `pluck` in place of `voice` is anything taut that rings when it is
-// let go: core/sound.js's pluck spec, `pitch`, `decay` and `level`. It is mono
-// and centred, takes SEND of the room unless its `wet` is given, and takes no
-// `offscreen`.
-//   { at: 1.5, cause: 'a', pluck: { pitch: 196, decay: 2, level: 0.3 } },
-// Mark music, a melody, pulse or held chord that nothing on screen causes,
-// `role: 'music'`, with its shot or place as its cause, and a short accent the
-// music adds to a beat `role: 'sting'`. The build warns when a music or sting
-// row, as loud as it is on any frame of a caused voice's attack and hold, after
-// both rows' gain keys, is not
-// quieter than that voice's loudest layer then, unless it starts on a beat
-// marked `forward` and the voice starts within a quarter of a second of that
-// beat; and when more than one sting starts within a quarter of a second of
-// one beat.
-//   { at: 0, cause: 'first', role: 'music', voice: { pitch: 110, attack: 1, hold: 2, level: 0.1 } },
-//   { at: 2, cause: 'first', role: 'sting', voice: { pitch: 880, decay: 0.4, level: 0.3 } },
+// THE SOUNDS: each row gives `at` (seconds), `cause` (on-screen element or shot
+// name, or `offscreen: { side, distance }` for a `voice`), optional `lead`,
+// `trail`, `wet`, `pan` (-1..1 or [[dt, pan], ...]), `gain` ([[seconds, gain], ...]),
+// `role` ('music' or 'sting'), and exactly one sound engine key from core/sound.js
+// or core/instruments.js: `voice`, `ambience`, `pluck`, `formant`, `bowed`,
+// `reed`, `impact`, `shaker`, `friction`, `bubble`, `wind`, `chip`, `foley`
+// (list of `{ dt?, name?, pan?, wet?, impact | friction }` cues), or
+// `instrument` (`{ kind, pitch?, length?, velocity?, level?, pan?, ... }` for
+// core/instruments.js).
 const SOUNDS = [];
 
 // THE CONTACTS: every planned touch, at the second the two outlines first meet,
-// by the element that touches and at its design point [x, y] on that frame. The
-// cues carry it as x, y where the camera shows it on that frame, at its cause's
-// depth, and keep the design point as `design`. Give each one a reaction in the
-// thing touched and a sound in SOUNDS. A contact whose cause is not on screen,
-// or with no point, is refused. Draw them before
-// you show the film: npm --prefix "<library root>" run seeds -- "./my-piece.cjs" --contacts cues.contacts --loupe --sound
+// by the element that touches and at its design point [x, y] on that frame.
 //   { at: 1.25, cause: 'a', x: 512, y: 600 },
 const CONTACTS = [];
 
-// THE ROOM the sounds play in, and how much of a sound it takes by default.
+// THE ROOM (or FDN reverb when `kind: 'reverb'` or `reverb: { ... }` is given)
+// and default wet send `SEND`. `ROOMS` maps place element names to room/reverb specs.
 const ROOM = { size: 1.6 };
 const SEND = 0.25;
 
-// THE DUCK: how the rows marked music or sting step back under each caused
-// voice or pluck and return, dry and in the room: core/sound.js's ducking
-// options. A sound dips them by what its peak passes `threshold`, at most
-// `depth` dB, from just before it starts until its attack and hold are over,
-// so a loud hit clears room for itself and a quiet detail moves nothing. A
-// sound that starts with music on a beat marked forward dips nothing. The dips
-// go to s.cues.ducks. null leaves the music level.
+// THE DUCK: core/sound.js ducking options dipping `music` and `sting` rows under
+// caused non-ambience sounds (`null` disables ducking).
 const DUCK = { depth: 6, threshold: 0.05, attack: 0.03, release: 0.35 };
 
-// A ROOM PER PLACE, by the name of the element that lasts as long as the place.
-// A sound plays in its cause's room when its cause is such a place, else in the
-// room of the place on screen at its first frame (the latest to enter, where
-// two overlap), else in ROOM. Each is named 'room <place>', so another place's
-// room never moves its noise.
-//   { hall: { size: 2.4 }, cupboard: { size: 0.3, bright: 4000 } },
 const ROOMS = {};
 
 // WHAT PAINTS EACH ELEMENT, by name: paint(g, state, element, life, clock).
@@ -494,6 +371,15 @@ module.exports = {
       // Every time lands on a whole frame here, once, after THE TEMPO retimes
       // it; draw and sound read only this.
       if (HORIZON != null && !Number.isFinite(HORIZON)) throw new Error(`HORIZON is not a finite design y, got ${shown(HORIZON)}: give the horizon's design y as a number, such as 300, or null to leave it out`);
+      if (LINT !== false && LINT !== 'warn' && LINT !== 'error' && LINT !== true) {
+        throw new Error(`LINT must be false, 'warn', 'error' or true, got ${shown(LINT)}`);
+      }
+      const diagnostics = [];
+      const advise = (msg) => {
+        if (LINT === true || LINT === 'error') throw new Error(msg);
+        diagnostics.push(msg);
+        if (LINT === 'warn') console.warn(`warning: ${msg}`);
+      };
       const film = shots(SHOTS.map(([name, seconds], i) => [name, seconds * SPANS[i].factor]), { hz: HZ, frames: Math.round(retime(DUR) * HZ) });
       const last = film[film.length - 1].end;
       const frame = (seconds) => Math.round(seconds * HZ);
@@ -625,12 +511,51 @@ module.exports = {
       // Whether `name` is on screen on any frame from `from` to `to`.
       const alive = (name, from, to) => elements.some((e) => e.name === name && shows(e, from, to))
         || film.some((shot) => shot.name === name && shot.start <= to && from < shot.end);
+      const SOUND_SPECS = [
+        ['pluck', '{ pitch: 196 }'],
+        ['voice', '{ pitch: 220 }'],
+        ['ambience', '{ length: 3 }'],
+        ['formant', "{ pitch: 220, formants: 'a' }"],
+        ['bowed', '{ pitch: 220 }'],
+        ['reed', '{ pitch: 220 }'],
+        ['impact', '{ pitch: 180 }'],
+        ['shaker', '{ length: 0.5, rate: 80 }'],
+        ['friction', '{ length: 0.4, speed: 0.5 }'],
+        ['bubble', '{ radius: 2.5 }'],
+        ['wind', '{ length: 1, speed: 0.6 }'],
+        ['chip', '{ length: 0.2, pitch: 440 }'],
+        ['instrument', "{ kind: 'marimba', pitch: 220 }"],
+        ['foley', '[{ impact: { pitch: 180 } }]'],
+      ];
+      const SOUND_NAMES = SOUND_SPECS.map(([k]) => k);
+      const article = (k) => (k === 'foley' ? 'foley' : `${/^[aeiou]/.test(k) ? 'an' : 'a'} ${k}`);
       const seen = new Map();
       const sounds = Array.from(SOUNDS, (c, i) => {
         atOf(`sound ${i}`, c);
-        if (c.ambience != null && (typeof c.ambience !== 'object' || Array.isArray(c.ambience))) throw new Error(`sound ${i} has an ambience that is not an object, got ${shown(c.ambience)}: give its keys, such as { length: 3 }`);
-        if (c.voice != null && (typeof c.voice !== 'object' || Array.isArray(c.voice))) throw new Error(`sound ${i} has a voice that is not an object, got ${shown(c.voice)}: give its keys, such as { pitch: 220 }`);
-        if (c.pluck != null && (typeof c.pluck !== 'object' || Array.isArray(c.pluck))) throw new Error(`sound ${i} has a pluck that is not an object, got ${shown(c.pluck)}: give its keys, such as { pitch: 196 }`);
+        for (const [kind, sample] of SOUND_SPECS) {
+          if (c[kind] == null) continue;
+          if (kind === 'foley') {
+            if (!Array.isArray(c.foley) || !c.foley.length) throw new Error(`sound ${i} has a foley that is not a non-empty list of cues, got ${shown(c.foley)}: give cues such as ${sample}`);
+            c.foley.forEach((sub, j) => {
+              if (sub === null || typeof sub !== 'object' || Array.isArray(sub)) throw new Error(`sound ${i}'s foley cue ${j} is not an object, got ${shown(sub)}`);
+              secondsOf(`sound ${i}'s foley cue ${j}`, 'dt', sub.dt, 'give a non-negative offset in seconds, such as 0.1');
+              if (sub.dt != null && sub.dt < 0) throw new Error(`sound ${i}'s foley cue ${j} has a negative dt, got ${shown(sub.dt)}`);
+              if ((sub.impact != null) === (sub.friction != null)) throw new Error(`sound ${i}'s foley cue ${j} must hold impact or friction`);
+            });
+          } else if (typeof c[kind] !== 'object' || Array.isArray(c[kind])) {
+            throw new Error(`sound ${i} has ${article(kind)} that is not an object, got ${shown(c[kind])}: give its keys, such as ${sample}`);
+          }
+        }
+        if (c.instrument != null) {
+          try { recipe(c.instrument.kind, c.instrument); } catch (error) { throw new Error(`sound ${i}'s instrument: ${error.message}`); }
+        }
+        if (c.pan != null) {
+          const validPan = (typeof c.pan === 'number' && Number.isFinite(c.pan) && c.pan >= -1 && c.pan <= 1)
+            || (Array.isArray(c.pan) && c.pan.length > 0 && c.pan.every((p, j) => Array.isArray(p) && p.length === 2
+              && Number.isFinite(p[0]) && p[0] >= 0 && (j === 0 || p[0] >= c.pan[j - 1][0])
+              && Number.isFinite(p[1]) && p[1] >= -1 && p[1] <= 1));
+          if (!validPan) throw new Error(`sound ${i} has a pan that is not in -1..1 or [[seconds, pan], ...], got ${shown(c.pan)}`);
+        }
         if (c.offscreen != null && (typeof c.offscreen !== 'object' || Array.isArray(c.offscreen))) throw new Error(`sound ${i} has an offscreen that is not an object, got ${shown(c.offscreen)}: give its keys, such as { side: 'left', distance: 0.5 }`);
         for (const side of ['lead', 'trail']) secondsOf(`sound ${i}`, side, c[side], `give the seconds it ${side}s by, such as 0.5`);
         secondsOf(`sound ${i}`, 'ambience length', c.ambience?.length, 'give the seconds it lasts, such as 3');
@@ -652,9 +577,9 @@ module.exports = {
             gain.push([to, pair[1]]);
           }
         }
-        if (!c.voice && !c.ambience && !c.pluck) throw new Error(`the sound at ${called(c.at)} s (${causeOf(c.cause)}) has neither a voice nor an ambience`);
-        if (c.voice && c.ambience) throw new Error(`the sound at ${called(c.at)} s (${causeOf(c.cause)}) has both a voice and an ambience: keep one, or split them into two rows`);
-        if (c.pluck && (c.voice || c.ambience)) throw new Error(`the sound at ${called(c.at)} s (${causeOf(c.cause)}) has both a pluck and ${c.voice ? 'a voice' : 'an ambience'}: keep one, or split them into two rows`);
+        const given = SOUND_NAMES.filter((k) => c[k] != null);
+        if (!given.length) throw new Error(`the sound at ${called(c.at)} s (${causeOf(c.cause)}) has no sound spec: give one of ${SOUND_NAMES.join(', ')}`);
+        if (given.length > 1) throw new Error(`the sound at ${called(c.at)} s (${causeOf(c.cause)}) has both ${article(given[0])} and ${article(given[1])}: keep one, or split them into two rows`);
         if (c.role != null && c.role !== 'music' && c.role !== 'sting') throw new Error(`the sound at ${called(c.at)} s takes a role of 'music' or 'sting', or none, got ${called(c.role)}`);
         const f = frame(retime(c.at));
         // THE TEMPO stretches the spans of film time a row covers, as it does
@@ -759,22 +684,23 @@ module.exports = {
         }
         // The latest cut before the beat, so moving it past that one clears them all.
         const cut = cuts.filter((c) => c.frame <= at.frame && at.frame < c.frame + settle).reduce((a, c) => (a && a.frame >= c.frame ? a : c), null);
-        if (cut) throw new Error(`beat ${i} at ${b.at} s falls ${at.frame - cut.frame} frames after the ${cut.name}, before the eye has found the shot: move it ${settle} frames or more after the cut`);
+        if (cut) advise(`beat ${i} at ${b.at} s falls ${at.frame - cut.frame} frames after the ${cut.name}, before the eye has found the shot: move it ${settle} frames or more after the cut`);
         if (b.knows !== undefined && !['less', 'same', 'more'].includes(b.knows)) throw new Error(`beat ${i} at ${b.at} s: the viewer knows 'less', 'same' or 'more'`);
         for (const q of [].concat(b.answers ?? [])) {
-          if (q === LEFT_OPEN) throw new Error(`beat ${i} at ${b.at} s answers the question left open: ${called(q)}`);
-          if (!open.delete(q)) throw new Error(`beat ${i} at ${b.at} s answers a question no earlier beat asks: ${called(q)}`);
+          if (q === LEFT_OPEN) advise(`beat ${i} at ${b.at} s answers the question left open: ${called(q)}`);
+          if (!open.delete(q)) advise(`beat ${i} at ${b.at} s answers a question no earlier beat asks: ${called(q)}`);
         }
         for (const q of [].concat(b.asks ?? [])) open.add(q);
         if (b.rise !== undefined) {
-          if (!(Number.isFinite(b.rise) && b.rise > rise)) throw new Error(`beat ${i} at ${b.at} s does not raise what rises: ${called(b.rise)} after ${rise}`);
+          if (!Number.isFinite(b.rise)) throw new Error(`beat ${i} at ${b.at} s has a rise that is not a finite number, got ${shown(b.rise)}`);
+          if (!(b.rise > rise)) advise(`beat ${i} at ${b.at} s does not raise what rises: ${called(b.rise)} after ${rise}`);
           rise = b.rise;
         }
         return at;
       });
-      if (LEFT_OPEN !== null && !open.has(LEFT_OPEN)) throw new Error(`no beat asks the question left open: ${called(LEFT_OPEN)}`);
+      if (LEFT_OPEN !== null && !open.has(LEFT_OPEN)) advise(`no beat asks the question left open: ${called(LEFT_OPEN)}`);
       open.delete(LEFT_OPEN);
-      if (open.size) throw new Error(`no beat answers: ${[...open].map(called).join('; ')}`);
+      if (open.size) advise(`no beat answers: ${[...open].map(called).join('; ')}`);
       // Music under the caused sounds: each row's loudest layer `s` seconds after
       // it starts, `level(s)`, as the peak of a sine of the same stereo power, its
       // peak and its frames, from its spec with core/sound.js's defaults, before
@@ -819,6 +745,63 @@ module.exports = {
           const { level = 1, decay = 1 } = c.pluck;
           return { peak: level, end: c.frame + decay * HZ, level: (s) => level * fall(s, decay), held: 0, swell: 0 };
         }
+        if (c.instrument) {
+          const kind = c.instrument.kind;
+          const spec = recipe(kind, c.instrument);
+          const key = kind === 'choir' ? 'formant' : ['pluck', 'bowed', 'reed'].includes(kind) ? kind : 'voice';
+          return heard({ ...c, instrument: undefined, [key]: spec });
+        }
+        const sustainedDefs = c.formant ? [c.formant, 0.05, 0.45, 0.25] : c.bowed ? [c.bowed, 0.08, 0.5, 0.28] : c.reed ? [c.reed, 0.04, 0.5, 0.18] : null;
+        if (sustainedDefs) {
+          const [spec, da, dh, dd] = sustainedDefs;
+          const peak = (spec.level ?? 1) * (spec.velocity ?? 1), held = (spec.attack ?? da) + (spec.hold ?? dh), decay = spec.decay ?? dd;
+          return { peak, end: c.frame + (held + decay) * HZ, level: (s) => peak * fall(s - held, decay), held, swell: 0 };
+        }
+        const impactDecay = (spec) => {
+          const list = spec.modes ?? (spec.pitch ? modes(spec.pitch, { ...spec, hardness: spec.hardness ?? 0.6 }) : [[300, 0.25, 1]]);
+          return Math.max(...list.map((m) => m[1]), spec.sub > 0 ? 0.24 : 0);
+        };
+        if (c.impact) {
+          const peak = (c.impact.level ?? 1) * (c.impact.velocity ?? 1), decay = impactDecay(c.impact);
+          return { peak, end: c.frame + decay * HZ, level: (s) => peak * fall(s, decay), held: Math.max(0.02, c.impact.contact ?? 0.002), swell: 0 };
+        }
+        if (c.shaker || c.friction) {
+          const spec = c.shaker || c.friction, peak = spec.level ?? 1, length = spec.length ?? 0.2;
+          return { peak, end: c.frame + length * HZ, level: (s) => (s >= 0 && s < length ? peak : 0), held: length, swell: 0 };
+        }
+        if (c.bubble) {
+          const peak = c.bubble.level ?? 1;
+          if (c.bubble.rate !== undefined) {
+            const length = c.bubble.length ?? 0.5;
+            return { peak, end: c.frame + length * HZ, level: (s) => (s >= 0 && s < length ? peak : 0), held: length, swell: 0 };
+          }
+          const f0 = 3260 / (c.bubble.radius ?? 2.5);
+          const decay = Math.log(1000) / (Math.PI * f0 * (0.013 + 0.00045 * Math.sqrt(f0)));
+          return { peak, end: c.frame + decay * HZ, level: (s) => peak * fall(s, decay), held: 0, swell: 0 };
+        }
+        if (c.wind) {
+          const length = c.wind.length ?? 0.5, peak = c.wind.level ?? 1;
+          const fade = c.wind.fade ?? (Array.isArray(c.wind.speed) ? Math.min(0.02, length * 0.2) : Math.min(0.2, length * 0.25));
+          return { peak, end: c.frame + length * HZ, level: (s) => (s >= 0 && s < length ? peak * (fade > 0 && s < fade ? 0.5 - 0.5 * Math.cos((Math.PI * s) / fade) : 1) : 0), held: length, swell: fade };
+        }
+        if (c.chip) {
+          const length = c.chip.length ?? 0.2, peak = c.chip.level ?? 1, attack = c.chip.attack ?? 0.002, decay = c.chip.decay ?? length;
+          return { peak, end: c.frame + length * HZ, level: (s) => (s >= 0 && s < length ? peak * Math.max(0, 1 - Math.max(0, s - attack) / Math.max(1e-6, decay)) : 0), held: attack, swell: 0 };
+        }
+        if (c.foley) {
+          const sub = c.foley.map((q) => {
+            const dt = q.dt ?? 0;
+            const h = heard({ ...c, foley: undefined, frame: c.frame + dt * HZ, ...(q.impact ? { impact: q.impact } : { friction: q.friction }) });
+            return { dt, h };
+          });
+          return {
+            peak: Math.max(...sub.map(({ h }) => h.peak)),
+            end: Math.max(...sub.map(({ h }) => h.end)),
+            level: (s) => Math.max(0, ...sub.map(({ dt, h }) => (s >= dt ? h.level(s - dt) : 0))),
+            held: Math.max(...sub.map(({ dt, h }) => dt + h.held)),
+            swell: 0,
+          };
+        }
         const { partials = [[1, 1]], attack = 0.005, hold = 0, decay = 1, damp = 0.5, strike = {}, tail = {}, level = 1, velocity = 1, distance = 0 } = c.voice;
         const body = Array.isArray(partials) ? partials : [];
         const swell = tail.level ? tail.rise ?? 0 : 0;
@@ -844,7 +827,7 @@ module.exports = {
         // counts and an ambience rising over a held voice does; a silent one,
         // or a frame its gain keys silence, never.
         const over = sounds.find((c) => {
-          const event = (c.voice || c.pluck) && !c.role && !(forward && Math.abs(c.frame - m.frame) < settle) && played(c);
+          const event = !c.ambience && !c.role && !(forward && Math.abs(c.frame - m.frame) < settle) && played(c);
           if (!(event?.peak > 0 && m.frame < event.end)) return false;
           // Music not started yet is silent on that frame. A swell that starts
           // under music already playing rises out of it, so through its rise it
@@ -865,7 +848,7 @@ module.exports = {
       // them, but for one that starts with music on a beat marked forward,
       // which the music may cover.
       const led = sounds.filter((m) => m.role && beats.some((b) => b.forward && b.frame === m.frame));
-      const ducks = !DUCK ? [] : sounds.filter((c) => (c.voice || c.pluck) && !c.role && !led.some((m) => Math.abs(c.frame - m.frame) < settle)).map((c) => {
+      const ducks = !DUCK ? [] : sounds.filter((c) => !c.ambience && !c.role && !led.some((m) => Math.abs(c.frame - m.frame) < settle)).map((c) => {
         const p = played(c);
         let level = 0;
         for (let f = 0; f <= Math.max(p.held, p.swell) * HZ; f++) level = Math.max(level, p.level(f / HZ));
@@ -948,17 +931,17 @@ module.exports = {
         const out = from && onScreen(viewAt(camera, film[i].start - 1), from.out);
         const land = to && onScreen(viewAt(camera, film[i].start), to.in);
         if (from && to && !to.jolt && Math.hypot(land[0] - out[0], land[1] - out[1]) > W / 3) {
-          throw new Error(`the eye jumps more than a third of the frame from ${from.shot} to ${to.shot}: move the focus, mark ${to.shot} as a jolt for a heavy beat, or give its row carry: 'in' where motion carries the eye across`);
+          advise(`the eye jumps more than a third of the frame from ${from.shot} to ${to.shot}: move the focus, mark ${to.shot} as a jolt for a heavy beat, or give its row carry: 'in' where motion carries the eye across`);
         }
         // The latest cut, between SHOTS or of the framing, before the jolt's own.
         const cut = to?.jolt && cuts.filter((c) => c.frame < film[i].start && film[i].start < c.frame + settle).reduce((a, c) => (a && a.frame >= c.frame ? a : c), null);
         if (cut) {
-          throw new Error(`the jolt to ${to.shot} comes ${film[i].start - cut.frame} frames after the ${cut.name}, before the eye has found that shot: ${cut.shot ? `hold ${cut.shot} ${settle} frames or more` : `start ${to.shot} ${settle} frames or more after it`}`);
+          advise(`the jolt to ${to.shot} comes ${film[i].start - cut.frame} frames after the ${cut.name}, before the eye has found that shot: ${cut.shot ? `hold ${cut.shot} ${settle} frames or more` : `start ${to.shot} ${settle} frames or more after it`}`);
         }
         // A cut inside the jolt's own settle frames, between SHOTS or of the framing, moves the eye while the jolt still lands.
         const late = to?.jolt && cuts.find((c) => film[i].start < c.frame && c.frame < film[i].start + settle);
         if (late) {
-          throw new Error(`the ${late.name} comes ${late.frame - film[i].start} frames after the jolt to ${to.shot}, before the eye has found that shot: ${late.shot ? `hold ${to.shot} ${settle} frames or more` : `move the camera cut ${settle} frames or more after the jolt`}`);
+          advise(`the ${late.name} comes ${late.frame - film[i].start} frames after the jolt to ${to.shot}, before the eye has found that shot: ${late.shot ? `hold ${to.shot} ${settle} frames or more` : `move the camera cut ${settle} frames or more after the jolt`}`);
         }
       }
       // A camera cut inside a shot jumps the eye too: the shot's point between
@@ -977,7 +960,7 @@ module.exports = {
         const before = onScreen(viewAt(camera, c.frame - 1), p);
         const after = onScreen(viewAt(camera, c.frame), p);
         if (Math.hypot(after[0] - before[0], after[1] - before[1]) * 3 > W) {
-          throw new Error(`the eye jumps more than a third of the frame at the ${c.name} in ${shot.name}: move the camera keys or the focus, or give camera key ${c.key} jump: true`);
+          advise(`the eye jumps more than a third of the frame at the ${c.name} in ${shot.name}: move the camera keys or the focus, or give camera key ${c.key} jump: true`);
         }
       }
       // The view on every frame, as draw shows it: the design point at the
@@ -1003,7 +986,7 @@ module.exports = {
       });
       // The FOCUS rows as --cuts reads them, in design units; no key without a row.
       const focus = FOCUS.map((r) => ({ shot: r.shot, ...(point(r.in) && { in: [...r.in] }), ...(point(r.out) && { out: [...r.out] }), ...(r.jolt && { jolt: true }), ...(r.carry && { carry: r.carry }) }));
-      s.cues = { shots: film, elements, sounds, ducks, contacts, camera, views, beats, blocking, ...(focus.length && { focus }), peak: peak ? peak.frame : null };
+      s.cues = { shots: film, elements, sounds, ducks, contacts, camera, views, beats, blocking, ...(focus.length && { focus }), ...(diagnostics.length && { diagnostics }), peak: peak ? peak.frame : null };
     }],
   ],
 
@@ -1033,9 +1016,35 @@ module.exports = {
   sound(ctx, s, timeline) {
     const R = rng(s.seed);
     const dry = ctx.createGain();
-    // ROOM under null, then each place's room.
-    const halls = new Map([[null, room(ctx, R, 'room', ROOM)],
-      ...Object.entries(ROOMS).map(([place, opts]) => [place, room(ctx, R, `room ${place}`, opts)])]);
+    const buildSpace = (name, opts) => {
+      if (opts && (opts.reverb || opts.kind === 'reverb')) {
+        const { kind: _k, reverb: sub, ...rest } = opts;
+        return reverb(ctx, R, name, sub && typeof sub === 'object' ? sub : rest);
+      }
+      return room(ctx, R, name, opts);
+    };
+    const DIRECT_SYNTHS = { formant, bowed, reed, impact, shaker, friction, bubble, wind, chip };
+    const applyGain = (src, keysList) => {
+      if (!keysList) return src;
+      const g = ctx.createGain();
+      g.gain.value = keysList[0][1];
+      keysList.forEach(([k, val], j) => g.gain[j ? 'linearRampToValueAtTime' : 'setValueAtTime'](val, k / timeline.hz));
+      src.connect(g);
+      return g;
+    };
+    const applyPan = (src, pan, at) => {
+      const p = ctx.createStereoPanner();
+      if (Array.isArray(pan)) {
+        p.pan.value = pan[0][1];
+        p.pan.setValueAtTime(pan[0][1], at);
+        for (const [dt, v] of pan) p.pan.linearRampToValueAtTime(v, at + dt);
+      } else p.pan.value = pan;
+      src.connect(p);
+      return p;
+    };
+    // ROOM under null, then each place's room or reverb.
+    const halls = new Map([[null, buildSpace('room', ROOM)],
+      ...Object.entries(ROOMS).map(([place, opts]) => [place, buildSpace(`room ${place}`, opts)])]);
     const out = ctx.createGain();
     if (!timeline.loop) {
       out.gain.setValueAtTime(1, Math.max(0, timeline.duration - 0.08));
@@ -1048,42 +1057,44 @@ module.exports = {
     const musicSends = new Map([...halls.keys()].map((place) => [place, []]));
     for (const c of s.cues.sounds) {
       const at = c.frame / timeline.hz;
-      const v = c.ambience ? ambience(ctx, R, c.name, at, c.ambience) : c.pluck ? pluck(ctx, R, c.name, at, c.pluck) : voice(ctx, R, c.name, at, c.voice);
-      // A row with gain keys follows the picture: one gain over its dry path and
-      // its room send ramps linearly from key to key, holding its first key's
-      // gain before it and its last's after it.
-      const level = c.gain ? ctx.createGain() : v;
-      if (c.gain) {
-        level.gain.value = c.gain[0][1];
-        c.gain.forEach(([k, g], j) => level.gain[j ? 'linearRampToValueAtTime' : 'setValueAtTime'](g, k / timeline.hz));
-        v.connect(level);
+      if (c.foley) {
+        const wetBus = ctx.createGain();
+        const defaultWet = c.wet === undefined ? SEND : c.wet;
+        const mapped = c.foley.map((sub, k) => ({
+          ...sub,
+          name: sub.name || `${c.name} foley ${k}`,
+          at: at + (sub.dt ?? 0),
+          wet: sub.wet ?? defaultWet,
+        }));
+        const renderedFoley = foley(ctx, R, mapped, { room: wetBus, roomConnected: true, duration: timeline.duration });
+        (c.role ? music : voices).push(applyGain(renderedFoley.node, c.gain));
+        (c.role ? musicSends : sends).get(c.room).push(applyGain(wetBus, c.gain));
+        continue;
       }
+      const synthEntry = Object.entries(DIRECT_SYNTHS).find(([k]) => c[k]);
+      const raw = c.ambience ? ambience(ctx, R, c.name, at, c.ambience) : c.pluck ? pluck(ctx, R, c.name, at, c.pluck)
+        : c.voice ? voice(ctx, R, c.name, at, c.voice)
+          : c.instrument ? playInstrument(ctx, R, c.name, at, c.instrument.kind, c.instrument)
+            : synthEntry[1](ctx, R, c.name, at, c[synthEntry[0]]);
+      const hasOwnPan = Boolean(c.voice || (c.instrument && c.instrument.kind !== 'pluck'));
+      const v = c.pan != null && !hasOwnPan ? applyPan(raw, c.pan, at) : raw;
+      const level = applyGain(v, c.gain);
       const send = ctx.createGain();
       const far = c.ambience ? 0 : SEND + (1 - SEND) * (c.voice?.distance || 0);
       send.gain.value = c.wet === undefined ? far : c.wet;
-      if (c.voice) {
-        // The room surrounds a voice wherever it is panned: its send folds the
-        // panned voice to one channel, (L + R) / 2, and undoes the panner's
-        // equal-power law, whose two sides sum to sin((pan + 2) pi / 4) of a
-        // centred voice's, so every voice reaches both sides of the room as a
-        // centred one does. A voice moving along pan points has its send ramp
-        // linearly along the same points: exact at each point, while between
-        // points a wide crossing runs up to about 3 dB hot midway.
+      const panned = c.voice ? (c.voice.pan ?? 0)
+        : (c.pan != null && !hasOwnPan ? c.pan : (c.instrument && c.instrument.kind !== 'pluck' && c.instrument.pan ? c.instrument.pan : null));
+      if (c.voice || panned !== null) {
         Object.assign(send, { channelCount: 1, channelCountMode: 'explicit' });
         const base = send.gain.value;
         const undo = (pan) => base / Math.sin(((pan + 2) * Math.PI) / 4);
-        const { pan = 0 } = c.voice;
+        const pan = panned ?? 0;
         if (Array.isArray(pan)) {
           send.gain.value = undo(pan[0][1]);
           send.gain.setValueAtTime(undo(pan[0][1]), at);
           for (const [t, p] of pan) send.gain.linearRampToValueAtTime(undo(p), at + t);
         } else send.gain.value = undo(pan);
       } else if (c.ambience?.grains?.noise) {
-        // Noise grains are many hits as one texture, so the room takes them as
-        // it takes a voice: folded to one channel, divided by the panner's sum
-        // as a power average over their seeded places, sqrt((1 + 2 / pi) / 2),
-        // so a grain reaches both sides, on average as a centred voice does,
-        // from 0.9 dB over (a centred grain) to 2.1 dB under (a hard-panned one).
         Object.assign(send, { channelCount: 1, channelCountMode: 'explicit' }).gain.value /= Math.sqrt((1 + 2 / Math.PI) / 2);
       }
       level.connect(send);

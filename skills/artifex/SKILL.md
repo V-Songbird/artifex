@@ -43,7 +43,7 @@ Export external pieces via `module.exports` in `.cjs` files (load from custom No
 
 | Goal | Command (`npm --prefix "<library root>" run …`) |
 |---|---|
-| HTML viewer / live player | `page -- "./my-piece.cjs"` (writes `my-piece-page.html`; `?player=1` opens live player) |
+| HTML viewer / live player | `page -- --player "./my-piece.cjs"` (writes `my-piece-page.html` in live player view; omit `--player` for studio view, or use `?player=1`) |
 | PNG still or plotter SVG | `still -- "./my-piece.cjs" --scale 8` or `--out "./my-piece.svg"` (`--seed`, `--at`, `--session`; see [stills, checks and layers](reference/library.md#stills-checks-and-layers)) |
 | Frame-exact MP4 + audio | `film -- "./my-piece.cjs"` (`--seed`, `--reframe`, `--session`, `--out`) |
 | Sweeps, strips & metrics | `seeds -- "./my-piece.cjs" 9 0.5 --png --json` (`--param`, `--frames`, `--at`, `--shots --cuts`, `--contacts`, `--plan`, `--armature`, `--figure`, `--loupe`, `--values`, `--readout`, `--gamut`, `--sound`) |

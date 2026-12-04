@@ -1403,24 +1403,69 @@ async function playFixtureSteps(report, options, { dir, edge, exportFilm, still,
   const browser = { edge: options.edge, timeoutMs: options.timeoutMs, headed: options.headed };
   const fixture = report.playFixture = {};
   const { bundle, html } = require('./build-page.js');
-  const played = await edge(html(bundle(external), { count: 1 }), { ...browser, command: 'browser' }, async (client, context) => {
+  const played = await edge(html(bundle(external), { count: 1, player: true }), { ...browser, command: 'browser' }, async (client, context) => {
     await waitFor(client, context, 'document.readyState === "complete" && !!window.__artifex && !!window.__artifex.read().play');
     context.phase = 'play fixture';
+    const opened = await evaluate(client, `(() => ({
+      player: window.__artifex.read().player,
+      aside: getComputedStyle(document.querySelector('aside')).display,
+      cursor: getComputedStyle(document.getElementById('c')).cursor,
+    }))()`);
+    if (!opened.player || opened.aside !== 'none' || opened.cursor !== 'pointer') {
+      throw new Error('the --player page opened as ' + JSON.stringify(opened));
+    }
     await evaluate(client, '(' + recordTicks + ')()');
     const box = await evaluate(client, '(() => { const r = document.getElementById("c").getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()');
     // A design point of the 160 x 120 fixture as a point on the page.
     const at = (x, y) => ({ x: box.x + (x / 160) * box.w, y: box.y + (y / 120) * box.h });
     const mouse = (type, x, y) => client.send('Input.dispatchMouseEvent', { type, ...at(x, y), button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
-    const key = (type, k, code, vk) => client.send('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+    const clickEl = async (id) => {
+      const r = await evaluate(client, `(() => { const b = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
+      await client.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...r, button: 'left', buttons: 1, clickCount: 1 });
+      await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...r, button: 'left', buttons: 0, clickCount: 1 });
+    };
+    const key = (type, k, code, vk) => client.send('Input.dispatchKeyEvent', {
+      type, key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk,
+      ...(type === 'keyDown' && k === 'Enter' ? { text: '\r', unmodifiedText: '\r' } : {}),
+    });
     const pause = () => delay(60, undefined, { signal: context.signal });
     await mouse('mousePressed', 30, 30); await pause();
     await mouse('mouseReleased', 30, 30); await pause();
     await mouse('mouseMoved', 70, 50); await pause();
     await mouse('mouseMoved', 90, 60); await pause();
+    // Focus canvas explicitly before sending play keys, then exercise studio panel open/close by pointer and keyboard.
+    await evaluate(client, 'document.getElementById("c").focus(), true');
     await key('rawKeyDown', 'ArrowRight', 'ArrowRight', 39); await key('keyUp', 'ArrowRight', 'ArrowRight', 39); await pause();
     await key('rawKeyDown', 'Enter', 'Enter', 13); await key('keyUp', 'Enter', 'Enter', 13); await pause();
     await mouse('mousePressed', 130, 90); await pause();
-    await mouse('mouseReleased', 130, 90);
+    await mouse('mouseReleased', 130, 90); await pause();
+    // Open studio panel by pointer, return to player by keyboard, then open by keyboard and return by pointer; session must survive.
+    const beforeToggle = await evaluate(client, 'window.__artifex.read().play');
+    await clickEl('studioOpen');
+    const studioByPointer = await evaluate(client, `(() => ({
+      player: window.__artifex.read().player,
+      aside: getComputedStyle(document.querySelector('aside')).display,
+      cursor: getComputedStyle(document.getElementById('c')).cursor,
+      play: window.__artifex.read().play,
+    }))()`);
+    if (studioByPointer.player || studioByPointer.aside === 'none' || studioByPointer.cursor !== 'pointer' || studioByPointer.play.inputs !== beforeToggle.inputs || studioByPointer.play.tick < beforeToggle.tick) {
+      throw new Error('opening studio by pointer broke view or session: ' + JSON.stringify(studioByPointer));
+    }
+    await evaluate(client, 'document.getElementById("playerLink").focus(), true');
+    await key('keyDown', 'Enter', 'Enter', 13); await key('keyUp', 'Enter', 'Enter', 13);
+    if (!(await evaluate(client, 'window.__artifex.read().player && getComputedStyle(document.querySelector("aside")).display === "none"'))) {
+      throw new Error('playerLink did not return to the live player by keyboard');
+    }
+    await evaluate(client, 'document.getElementById("studioOpen").focus(), true');
+    await key('keyDown', 'Enter', 'Enter', 13); await key('keyUp', 'Enter', 'Enter', 13);
+    if (await evaluate(client, 'window.__artifex.read().player || getComputedStyle(document.querySelector("aside")).display === "none"')) {
+      throw new Error('studioOpen did not open the studio panel by keyboard');
+    }
+    await clickEl('playerLink');
+    const afterToggle = await evaluate(client, '({ player: window.__artifex.read().player, play: window.__artifex.read().play })');
+    if (!afterToggle.player || afterToggle.play.inputs !== beforeToggle.inputs || afterToggle.play.tick < beforeToggle.tick) {
+      throw new Error('returning to player by pointer broke view or session: ' + JSON.stringify(afterToggle));
+    }
     const last = await evaluate(client, 'window.__artifex.read().play.tick');
     await waitFor(client, context, 'window.__artifex.read().play.tick >= ' + (last + PLAY_TAIL));
     // The sound cues its marks pushed, and how many the page played live.

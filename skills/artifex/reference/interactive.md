@@ -25,9 +25,9 @@ Read with [the core skill](../SKILL.md) and [interactive pieces in the piece API
 - **Photosensitivity safety warning.** Triggering flashes during live play or watching a flashing export can induce seizures; never expose photosensitive viewers to untested interactive flash sweeps — evaluate `flashes` numerically in `<film>.mp4.json` across rapid reversals, stops and repeated inputs. Mitigate excessive counts by bounding per-tick displacement in `play.step`, averaging sub-pixel procedural textures over pixel footprints, fading high-frequency contrast toward local mean luminance during rapid motion, or limiting overlapping reaction areas.
 - **Frame budget.** Interactive pages redraw at display refresh rate; keep `draw` under ~10 ms by caching static backdrops in `layer` and settled elements in `sprite` (`core/layer.js`).
 
-## Session verification
+## Delivery and session verification
 
-Save an input log from the built page (`npm --prefix "<library root>" run page -- "./my-piece.cjs"`), then export and verify deterministically:
+Build the standalone player page to hand over with `npm --prefix "<library root>" run page -- --player "./my-piece.cjs"` (opens full-window in the live player with `cursor: pointer` on the canvas and a discreet `Studio` button that opens seed, parameter and **save session** controls without resetting the live session). Save an input log from the page, then export and verify deterministically:
 
 ```shell
 npm --prefix "<library root>" run film -- "./my-piece.cjs" --session "./run.session.json"

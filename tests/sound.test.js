@@ -721,11 +721,17 @@ test('the film scaffold puts each beat on its frame, finds the peak, and refuses
 });
 
 test('the film scaffold answers every question a beat asks except the one left open, and refuses what rises without rising', (t) => {
-  const beats = (b, open = 'null') => solve(scaffold(t, { ELEMENTS: "[{ name: 'a', enter: 0, exit: DUR }]", BEATS: b, LEFT_OPEN: open })).stages.error;
+  const run = (b, open = 'null', lint = 'true') => solve(scaffold(t, { ELEMENTS: "[{ name: 'a', enter: 0, exit: DUR }]", BEATS: b, LEFT_OPEN: open, LINT: lint }));
+  const beats = (b, open = 'null') => run(b, open).stages.error;
   const q = (at, extra) => `{ at: ${at}, intensity: 0.5, element: 'a', changes: 'x', ${extra} }`;
   assert.equal(beats(`[${q(1, "asks: 'who?'")}, ${q(2, "answers: 'who?'")}]`), null);
   assert.equal(beats(`[${q(1, "asks: ['who?', 'why?']")}, ${q(2, "answers: 'who?'")}]`, "'why?'"), null, 'the question left open stays open');
   assert.equal(beats(`[${q(1, 'rise: 1')}, ${q(2, '')}, ${q(3, 'rise: 4')}]`), null, 'a beat may give no rise');
+  // By default (LINT = false), creative/story rules never block solve and record diagnostics quietly, while NaN rise still throws.
+  const quiet = run(`[${q(1, "asks: 'who?', rise: 3")}, ${q(2, 'rise: 1')}]`, 'null', 'false');
+  assert.equal(quiet.stages.error, null, 'default LINT = false does not block creative choices');
+  assert.equal(quiet.state.cues.diagnostics.length, 2);
+  assert.match(run(`[${q(1, 'rise: NaN')}]`, 'null', 'false').stages.error?.message ?? '', /^beat 0 at 1 s has a rise that is not a finite number, got NaN$/);
   for (const [b, open, message] of [
     [`[${q(1, "asks: 'who?'")}]`, 'null', /^no beats? answers: who\?$/],
     [`[${q(1, "asks: 'who?'")}, ${q(2, "answers: 'why?'")}]`, 'null', /^beat 1 at 2 s answers a question no earlier beat asks: why\?$/],
@@ -734,7 +740,7 @@ test('the film scaffold answers every question a beat asks except the one left o
     [`[${q(1, "asks: 'who?'")}, ${q(2, "answers: 'who?'")}]`, "'who?'", /^beat 1 at 2 s answers the question left open: who\?$/],
     [`[${q(1, 'rise: 3')}, ${q(2, 'rise: 3')}]`, 'null', /^beat 1 at 2 s does not raise what rises: 3 after 3$/],
     [`[${q(1, 'rise: 3')}, ${q(2, 'rise: 1')}]`, 'null', /does not raise what rises: 1 after 3/],
-    [`[${q(1, 'rise: NaN')}]`, 'null', /^beat 0 at 1 s does not raise what rises: NaN after -Infinity$/],
+    [`[${q(1, 'rise: NaN')}]`, 'null', /^beat 0 at 1 s has a rise that is not a finite number, got NaN$/],
   ]) {
     const error = beats(b, open);
     assert.ok(error, `${b} with ${open} left open is refused`);
@@ -817,7 +823,7 @@ test('the film scaffold refuses a beat that names no row of the cue table, or ch
   const sym = `{ name: 'thing', enter: 0, exit: DUR }`;
   const voice = '{ pitch: 220 }';
   await refused('a symbol as the cause of a sound with no voice or ambience', sym,
-    /^the sound at 1 s \(Symbol\(x\)\) has neither a voice nor an ambience$/, { BEATS: '[]', SOUNDS: "[{ at: 1, cause: Symbol('x') }]" });
+    /^the sound at 1 s \(Symbol\(x\)\) has no sound spec: give one of /, { BEATS: '[]', SOUNDS: "[{ at: 1, cause: Symbol('x') }]" });
   await refused('a symbol as the role of a sound', sym,
     /^the sound at 1 s takes a role of 'music' or 'sting', or none, got Symbol\(r\)$/, { BEATS: '[]', SOUNDS: `[{ at: 1, cause: 'thing', voice: ${voice}, role: Symbol('r') }]` });
   await refused('a symbol as the second of a sound with no voice or ambience', sym,
@@ -827,7 +833,7 @@ test('the film scaffold refuses a beat that names no row of the cue table, or ch
   await refused('a symbol as the second of a sound with a bad role', sym,
     /^sound 0 has an at that is not a finite number of seconds, got Symbol\(t\): /, { BEATS: '[]', SOUNDS: `[{ at: Symbol('t'), cause: 'thing', voice: ${voice}, role: 'score' }]` });
   await refused('a symbol as the rise of a beat', sym,
-    /^beat 0 at 1 s does not raise what rises: Symbol\(r\) after -Infinity$/, { BEATS: "[{ at: 1, intensity: 0.5, element: 'thing', changes: 'x', rise: Symbol('r') }]" });
+    /^beat 0 at 1 s has a rise that is not a finite number, got Symbol\(r\)$/, { BEATS: "[{ at: 1, intensity: 0.5, element: 'thing', changes: 'x', rise: Symbol('r') }]" });
   await refused('a symbol as the cause of a sound declared off screen while it is on screen', `{ name: Symbol.iterator, enter: 0, exit: DUR }`,
     /^the sound at 1 s declares its cause off screen, but Symbol\(Symbol\.iterator\) is on screen then$/,
     { BEATS: '[]', SOUNDS: `[{ at: 1, cause: Symbol.iterator, voice: ${voice}, offscreen: { side: 'left', distance: 0.5 } }]` });
@@ -836,13 +842,13 @@ test('the film scaffold refuses a beat that names no row of the cue table, or ch
   await refused('a symbol as the cause of a contact that is not on screen', sym,
     /^the contact at 1 s has no cause on screen: Symbol\(x\)$/, { BEATS: '[]', CONTACTS: "[{ at: 1, cause: Symbol('x'), x: 10, y: 10 }]" });
   await refused('a symbol as the question a beat answers that no beat asks', sym,
-    /^beat 0 at 1 s answers a question no earlier beat asks: Symbol\(q\)$/, { BEATS: "[{ at: 1, intensity: 0.5, element: 'thing', changes: 'x', answers: Symbol('q') }]" });
+    /^beat 0 at 1 s answers a question no earlier beat asks: Symbol\(q\)$/, { LINT: 'true', BEATS: "[{ at: 1, intensity: 0.5, element: 'thing', changes: 'x', answers: Symbol('q') }]" });
   await refused('a symbol as the question a beat answers that is left open', sym,
-    /^beat 1 at 1\.5 s answers the question left open: Symbol\(q\)$/, { BEATS: "[{ at: 1, intensity: 0.5, element: 'thing', changes: 'x', asks: Symbol.for('q') }, { at: 2, intensity: 0.5, element: 'thing', changes: 'x', answers: Symbol.for('q') }]".replace('at: 2', 'at: 1.5'), LEFT_OPEN: "Symbol.for('q')" });
+    /^beat 1 at 1\.5 s answers the question left open: Symbol\(q\)$/, { LINT: 'true', BEATS: "[{ at: 1, intensity: 0.5, element: 'thing', changes: 'x', asks: Symbol.for('q') }, { at: 2, intensity: 0.5, element: 'thing', changes: 'x', answers: Symbol.for('q') }]".replace('at: 2', 'at: 1.5'), LEFT_OPEN: "Symbol.for('q')" });
   await refused('a symbol as the question left open that no beat asks', sym,
-    /^no beat asks the question left open: Symbol\(q\)$/, { BEATS: '[]', LEFT_OPEN: "Symbol('q')" });
+    /^no beat asks the question left open: Symbol\(q\)$/, { LINT: 'true', BEATS: '[]', LEFT_OPEN: "Symbol('q')" });
   await refused('a symbol as a question no beat answers', sym,
-    /^no beat answers: Symbol\(q\)$/, { BEATS: "[{ at: 1, intensity: 0.5, element: 'thing', changes: 'x', asks: Symbol('q') }]" });
+    /^no beat answers: Symbol\(q\)$/, { LINT: 'true', BEATS: "[{ at: 1, intensity: 0.5, element: 'thing', changes: 'x', asks: Symbol('q') }]" });
   await t.test('a symbol as the cause of music and of a sound it is not quieter than', (s) => {
     const warn = s.mock.method(console, 'warn', () => {});
     const e = error({ ELEMENTS: `[{ name: Symbol.iterator, enter: 0, exit: DUR }]`, BEATS: '[]',
@@ -889,8 +895,10 @@ test('the film scaffold refuses a beat that names no row of the cue table, or ch
 });
 
 test('the film scaffold keeps the eye within a third of the frame across a cut unless the later shot is a jolt', (t) => {
-  const focus = (rows) => solve(scaffold(t, { SHOTS: "[['one', 2], ['two', 1], ['three', 1]]", FOCUS: rows })).stages.error;
+  const focus = (rows, lint = 'true') => solve(scaffold(t, { SHOTS: "[['one', 2], ['two', 1], ['three', 1]]", FOCUS: rows, LINT: lint })).stages.error;
   const row = (shot, inX, outX, extra = '') => `{ shot: '${shot}', in: [${inX}, 360], out: [${outX}, 360]${extra} }`;
+  assert.equal(focus(`[${row('one', 300, 600)}, ${row('two', 1100, 900)}]`, 'false'), null, 'default LINT = false allows wide focus jumps without throwing');
+  assert.match(focus("  [{ shot: 'one', in: [300, NaN], out: [0, 0] }]", 'false')?.message ?? '', /needs an in and an out/, 'NaN coordinates still fail under default LINT = false');
   assert.equal(focus(`[${row('one', 300, 600)}, ${row('two', 1026, 900)}]`), null, 'a jump of a third of the width, 426.67, less a little, is taken');
   assert.equal(focus(`[${row('one', 300, 600)}, ${row('three', 1200, 900)}]`), null, 'a cut with a shot that has no row is not checked');
   assert.equal(focus(`[${row('one', 300, 600)}, ${row('two', 1100, 900, ', jolt: true')}]`), null, 'a jolt may jump');
@@ -953,6 +961,7 @@ test('the film scaffold measures the eye\'s jump across a cut on screen, through
     SHOTS: "[['one', 2], ['two', 2]]",
     FOCUS: `[{ shot: 'one', in: [640, 360], out: [${outX}, 360] }, { shot: 'two', in: [${inX}, 360], out: [640, 360] }]`,
     CAMERA: camera,
+    LINT: 'true',
   })).stages.error;
   // The framing pans 460 across the cut at 2 s: design 640 shows at 640 before it and at 180 after.
   const pan = '[{ at: 2, x: 640 }, { at: 2, x: 1100 }]';
@@ -1002,6 +1011,7 @@ test('the film scaffold measures the eye\'s jump at a camera cut inside a shot',
     SHOTS: "[['one', 4]]",
     FOCUS: `[{ shot: 'one', in: [440, 360], out: [840, 360]${extra} }]`,
     CAMERA: `[{ at: 2, x: 640 }, { at: 2, x: ${x}${key} }]`,
+    LINT: 'true',
     ...fill,
   })).stages.error;
   // Near 2 s of 4 the point is near 640: a pan of 460 moves it 460 on screen.
@@ -1034,6 +1044,7 @@ test('the film scaffold measures the eye\'s jump at a camera cut inside a shot',
     SHOTS: "[['one', 4]]",
     FOCUS: "[{ shot: 'one', in: [640, 360], out: [1070, 360] }]",
     CAMERA: '[{ at: 95 / 24, zoom: 1 }, { at: 95 / 24, zoom: 2 }]',
+    LINT: 'true',
   })).stages.error;
   assert.match(last?.message ?? '', /^the eye jumps more than a third of the frame at the camera cut at 3\.958\d* s in one:/, 'the out point on the shot\'s last frame');
   // A zoom from 1 to 2 about the centre moves a point by its distance from the
@@ -1042,6 +1053,7 @@ test('the film scaffold measures the eye\'s jump at a camera cut inside a shot',
     SHOTS: "[['one', 4]]",
     FOCUS: `[{ shot: 'one', in: [${from}, 360], out: [${to}, 360] }]`,
     CAMERA: '[{ at: 2, zoom: 1 }, { at: 2, zoom: 2 }]',
+    LINT: 'true',
   })).stages.error;
   assert.equal(zoom(100, 1180), null, 'the point halfway between in and out sits still under the zoom');
   assert.match(zoom(640, 1520)?.message ?? '', /^the eye jumps more than a third of the frame at the camera cut at 2 s in one:/, 'the point halfway from 640 to 1520 sits 440 from the centre, so the zoom moves it 440');
@@ -1054,6 +1066,7 @@ test('the film scaffold makes one camera cut of several keys on one frame', asyn
     SHOTS: "[['one', 4]]",
     FOCUS: "[{ shot: 'one', in: [440, 360], out: [840, 360] }]",
     CAMERA: camera,
+    LINT: 'true',
   })).stages.error;
   await t.test('a jump on the last of three keys exempts the cut', () => {
     assert.equal(three('[{ at: 2, x: 640 }, { at: 2, x: 700 }, { at: 2, x: 1100, jump: true }]'), null);
@@ -1071,9 +1084,16 @@ test('the film scaffold makes one camera cut of several keys on one frame', asyn
 // there is lost, and a jolt there jumps an eye that has not landed yet.
 test('the film scaffold refuses a beat or a jolt in the first 6 frames at 24 fps after a cut, scaled by the rate', async (t) => {
   const SHOTS = "[['one', 2], ['two', 1], ['three', 1]]";
-  const beat = (at, hz = '24') => solve(scaffold(t, {
-    HZ: hz, SHOTS, ELEMENTS: "[{ name: 'a', enter: 0, exit: DUR }]", BEATS: `[{ at: ${at}, intensity: 1, element: 'a', changes: 'x' }]`,
+  const beat = (at, hz = '24', lint = 'true') => solve(scaffold(t, {
+    HZ: hz, SHOTS, LINT: lint, ELEMENTS: "[{ name: 'a', enter: 0, exit: DUR }]", BEATS: `[{ at: ${at}, intensity: 1, element: 'a', changes: 'x' }]`,
   })).stages.error;
+  await t.test('default LINT = false allows immediate post-cut beats while LINT = warn logs', (s) => {
+    assert.equal(beat(2, '24', 'false'), null);
+    const warn = s.mock.method(console, 'warn', () => {});
+    assert.equal(beat(2, '24', "'warn'"), null);
+    assert.equal(warn.mock.calls.length, 1);
+    assert.match(warn.mock.calls[0].arguments[0], /^warning: beat 0 at 2 s falls 0 frames after the cut to two/);
+  });
   await t.test('beats the eye can see', () => {
     for (const at of [0, 1.9, 2.25, 2.24, 3.5, 4]) assert.equal(beat(at), null, `a beat at ${at} s is taken`);
   });
@@ -1092,7 +1112,7 @@ test('the film scaffold refuses a beat or a jolt in the first 6 frames at 24 fps
   // Two CAMERA keys at one second cut the framing, and the refusal names the
   // latest cut before the beat, so its advice clears every cut it falls after.
   const framing = (fill, at) => solve(scaffold(t, {
-    ELEMENTS: "[{ name: 'a', enter: 0, exit: DUR }]", BEATS: `[{ at: ${at}, intensity: 1, element: 'a', changes: 'x' }]`, ...fill,
+    LINT: 'true', ELEMENTS: "[{ name: 'a', enter: 0, exit: DUR }]", BEATS: `[{ at: ${at}, intensity: 1, element: 'a', changes: 'x' }]`, ...fill,
   })).stages.error;
   const cut = "[{ at: 2, x: 640 }, { at: 2, x: 900 }]";
   await t.test('beats off a camera cut', () => {
@@ -1113,12 +1133,14 @@ test('the film scaffold refuses a beat or a jolt in the first 6 frames at 24 fps
     });
   }
   const jolt = (two) => solve(scaffold(t, {
+    LINT: 'true',
     SHOTS: `[['one', 2], ['two', ${two}], ['three', ${2 - two}]]`,
     FOCUS: "[{ shot: 'one', in: [600, 360], out: [600, 360] }, { shot: 'two', in: [600, 360], out: [100, 360] }, { shot: 'three', in: [1200, 360], out: [1200, 360], jolt: true }]",
   })).stages.error;
   await t.test('a jolt after a shot the eye has found', () => {
     assert.equal(jolt(0.25), null, 'two holds 6 frames');
     assert.equal(solve(scaffold(t, {
+      LINT: 'true',
       SHOTS: "[['one', 0.125], ['two', 3.875]]",
       FOCUS: "[{ shot: 'one', in: [100, 360], out: [100, 360] }, { shot: 'two', in: [1200, 360], out: [1200, 360], jolt: true }]",
     })).stages.error, null, 'the film\'s first frame is not a cut');
@@ -1131,6 +1153,7 @@ test('the film scaffold refuses a beat or a jolt in the first 6 frames at 24 fps
   // A camera cut of the framing is a cut too: a jolt shot that starts within
   // its settle frames jumps an eye still finding the reframed shot.
   const reframed = (at) => solve(scaffold(t, {
+    LINT: 'true',
     SHOTS: "[['one', 2], ['two', 2]]", CAMERA: `[{ at: ${at}, x: 640 }, { at: ${at}, x: 900 }]`,
     FOCUS: "[{ shot: 'one', in: [600, 360], out: [600, 360] }, { shot: 'two', in: [1200, 360], out: [1200, 360], jolt: true }]",
   })).stages.error;
@@ -1150,6 +1173,7 @@ test('the film scaffold refuses a beat or a jolt in the first 6 frames at 24 fps
   });
   // A jolt shot shorter than its settle frames cuts away before the jolt lands.
   const brief = (two) => solve(scaffold(t, {
+    LINT: 'true',
     SHOTS: `[['one', 2], ['two', ${two}], ['three', ${2 - two}]]`,
     FOCUS: "[{ shot: 'one', in: [100, 360], out: [100, 360] }, { shot: 'two', in: [1200, 360], out: [1200, 360], jolt: true }]",
   })).stages.error;
@@ -2463,16 +2487,59 @@ test('a sound given no spec object, or a scaffold row with no sound, is refused 
   assert.throws(() => voice(ctx, rng(1), 'x', 0, { pitch: 440, tail: Symbol('breath') }), /^RangeError: voice x: tail must be an object of its keys, got Symbol\(breath\)$/);
   assert.throws(() => voice(ctx, rng(1), 'x', 0, { pitch: Symbol('a') }), /^RangeError: voice x: pitch must be .*, got Symbol\(a\)$/);
   for (const row of ["{ at: 1, cause: 'first' }", "{ at: 1, cause: 'first', voice: null }"]) {
-    assert.match(solve(scaffold(t, { SOUNDS: `[${row}]` })).stages.error.message, /the sound at 1 s \(first\) has neither a voice nor an ambience/);
+    assert.match(solve(scaffold(t, { SOUNDS: `[${row}]` })).stages.error.message, /the sound at 1 s \(first\) has no sound spec: give one of /);
   }
   // A row with no cause says so, never "undefined".
-  assert.match(solve(scaffold(t, { SOUNDS: '[{ at: 1 }]' })).stages.error.message, /^the sound at 1 s \(no cause\) has neither a voice nor an ambience$/);
-  // A row with both would play only its ambience, so it is refused, on screen and off.
+  assert.match(solve(scaffold(t, { SOUNDS: '[{ at: 1 }]' })).stages.error.message, /^the sound at 1 s \(no cause\) has no sound spec: give one of /);
+  // A row with two sound keys is refused, on screen and off.
   for (const row of ["{ at: 1, cause: 'first', voice: { pitch: 220 }, ambience: { length: 1 } }",
     "{ at: 1, cause: 'first', offscreen: { side: 'left', distance: 0.5 }, voice: { pitch: 220 }, ambience: { length: 1 } }"]) {
     assert.match(solve(scaffold(t, { SOUNDS: `[${row}]` })).stages.error.message,
       /^the sound at 1 s \(first\) has both a voice and an ambience: keep one, or split them into two rows$/);
   }
+});
+
+test('the film scaffold plays all core/sound.js and core/instruments.js synthesisers and reverb with uniform ducking, panning and stem splitting', async (t) => {
+  const { soundStems } = require('../tools/contact-sheet.js');
+  const piece = scaffold(t, {
+    ELEMENTS: "[{ name: 'cave', enter: 0, exit: DUR }]",
+    ROOM: "{ kind: 'reverb', size: 1.6, z: 0.25 }",
+    ROOMS: "{ cave: { reverb: { size: 2.2, z: 0.4, dark: 700 } } }",
+    SOUNDS: '['
+      + "{ at: 0, cause: 'first', role: 'music', instrument: { kind: 'strings', pitch: 110, length: 3.5, level: 0.15 } },"
+      + "{ at: 0.2, cause: 'cave', formant: { pitch: 220, formants: 'o', hold: 0.2, level: 0.4 }, pan: -0.5 },"
+      + "{ at: 0.5, cause: 'cave', bowed: { pitch: 293.66, hold: 0.2, level: 0.4 }, pan: [[0, -0.3], [0.2, 0.3]] },"
+      + "{ at: 0.8, cause: 'cave', reed: { pitch: 329.63, hold: 0.2, level: 0.4 } },"
+      + "{ at: 1.1, cause: 'cave', impact: { pitch: 180, material: 'wood', level: 0.5 } },"
+      + "{ at: 1.4, cause: 'cave', shaker: { length: 0.25, rate: 120, level: 0.3 } },"
+      + "{ at: 1.7, cause: 'cave', friction: { length: 0.25, speed: 0.4, level: 0.3 } },"
+      + "{ at: 2.0, cause: 'cave', bubble: { radius: 3, level: 0.35 } },"
+      + "{ at: 2.3, cause: 'cave', wind: { length: 0.3, speed: [[0, 0.2], [0.15, 1.2], [0.3, 0.2]], level: 0.35 } },"
+      + "{ at: 2.7, cause: 'cave', chip: { length: 0.15, wave: 'pulse', pitch: 523.25, level: 0.3 } },"
+      + "{ at: 3.0, cause: 'cave', instrument: { kind: 'marimba', pitch: 392, length: 0.5, level: 0.4, pan: 0.4 } },"
+      + "{ at: 3.3, cause: 'cave', foley: [{ dt: 0, pan: -0.2, impact: { pitch: 150, level: 0.45 } }, { dt: 0.1, pan: 0.2, friction: { length: 0.2, speed: 0.5, level: 0.25 } }] }"
+      + ']',
+  });
+  const solved = solve(piece);
+  assert.equal(solved.stages.error, null);
+  assert.equal(solved.state.cues.ducks.length, 11, 'every non-ambience caused engine feeds DUCK');
+  const stems = soundStems(solved.state.cues.sounds);
+  assert.ok(stems && stems.events.length === 11, 'soundStems classifies all unlocked scaffold engines');
+  const { Context, record } = fakeAudio();
+  await renderSound(piece, solved, { OfflineAudioContext: Context });
+  for (const [node, k] of arrivals(record)) assert.ok(k <= 2, `a ${node.kind} takes ${k} inputs`);
+  const convolvers = record.nodes.filter((n) => n.kind === 'convolver');
+  assert.equal(convolvers.length, 2, 'ROOM and cave ROOMS both build reverb convolvers');
+  assert.ok(convolvers.every((c) => c.normalize === false), 'reverb convolvers keep normalize = false');
+
+  for (const [bad, message] of [
+    ["[{ at: 1, cause: 'first', impact: 120 }]", /^sound 0 has an impact that is not an object/],
+    ["[{ at: 1, cause: 'first', foley: [] }]", /^sound 0 has a foley that is not a non-empty list/],
+    ["[{ at: 1, cause: 'first', foley: [{}] }]", /^sound 0's foley cue 0 must hold impact or friction$/],
+    ["[{ at: 1, cause: 'first', instrument: { kind: 'kazoo', pitch: 220 } }]", /^sound 0's instrument: recipe: kind must be one of/],
+    ["[{ at: 1, cause: 'first', impact: { pitch: 180 }, bowed: { pitch: 220 } }]", /^the sound at 1 s \(first\) has both a bowed and an impact: keep one/],
+    ["[{ at: 1, cause: 'first', impact: { pitch: 180 }, pan: 2 }]", /^sound 0 has a pan that is not in -1\.\.1/],
+  ]) assert.match(solve(scaffold(t, { SOUNDS: bad })).stages.error?.message ?? 'no refusal', message, bad);
 });
 
 test('voice and ambience refuse a group of keys that is not an object, naming the sound and the key', () => {

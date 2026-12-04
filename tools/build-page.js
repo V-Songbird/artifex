@@ -43,6 +43,25 @@ function modules() {
 
 const MODULES = modules();
 
+// The core modules the page shell itself requires in html(). An external piece's
+// page bundles reach() of these plus the library modules the piece reaches,
+// omitting unreached core modules and all registered examples.
+const SHELL_MODULES = [
+  'core/piece.js',
+  'core/render.js',
+  'core/surface-vector.js',
+  'core/webgpu-preview.js',
+  'core/film.js',
+  'core/export.js',
+  'core/play.js',
+  'core/sound.js',
+  'core/rand.js',
+];
+
+function pageModules(external = null) {
+  return external && Array.isArray(external.library) ? reach([...SHELL_MODULES, ...external.library]) : MODULES;
+}
+
 /**
  * Resolve every require inside every bundled module exactly as the page's own
  * __resolve does, and refuse to write a bundle with a hole in it.
@@ -185,8 +204,8 @@ function html(bundle, options = {}) {
   main { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px; min-width: 0; }
   canvas { max-width: 100%; max-height: calc(100vh - 48px); background: #fff;
            box-shadow: 0 10px 40px rgba(0,0,0,.5); }
-  /* An interactive piece keeps a drag over it, and shows where focus is. */
-  canvas[role=application] { touch-action: none; }
+  /* An interactive piece keeps a drag over it, shows the pointer cursor in both views, and shows where focus is. */
+  canvas[role=application] { touch-action: none; cursor: pointer; }
   canvas[role=application]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   h1 { font-size: 13px; letter-spacing: .18em; margin: 0 0 4px; text-transform: uppercase; }
   .sub { color: var(--dim); margin: 0 0 18px; line-height: 1.5; font-size: 11px; }
@@ -221,9 +240,15 @@ function html(bundle, options = {}) {
   body.player aside { display: none; }
   body.player main { position: fixed; inset: 0; padding: 0; }
   body.player canvas { max-width: none; max-height: none; box-shadow: none; cursor: pointer; }
+  .studio-open { position: fixed; top: 12px; left: 12px; z-index: 2; padding: 4px 9px; font-size: 11px;
+                 background: rgba(28, 30, 37, .76); color: var(--dim); border: 1px solid rgba(255, 255, 255, .16);
+                 border-radius: 3px; opacity: .7; transition: opacity .15s, color .15s; }
+  .studio-open:hover, .studio-open:focus-visible { opacity: 1; color: var(--fg); border-color: var(--accent); }
+  .studio-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  body:not(.player) .studio-open { display: none; }
 </style>
 </head>
-<body>
+<body${options.player ? ' class="player"' : ''}>
 <div class="wrap">
   <aside>
     <h1>${caps('Artifex')}</h1>
@@ -317,6 +342,7 @@ function html(bundle, options = {}) {
     </div>
   </aside>
   <main><canvas id="c" role="img" aria-label="the piece"></canvas></main>
+  <button type="button" id="studioOpen" class="studio-open" aria-label="Open studio controls"${options.player ? '' : ' hidden'}>Studio</button>
 </div>
 
 <script>
@@ -326,7 +352,6 @@ function html(bundle, options = {}) {
 // clobbered by the first helper of that name. That happened within minutes of
 // the hook existing, and it looked exactly like a library bug.
 (function () {
-${RUNTIME}
 ${bundle}
 
 var __req = __require('');
@@ -360,7 +385,10 @@ var base = null, current = null, currentName = null, solved = null, t = 0, playi
 var buildCache = {};
 // The live player shows the piece alone, fitted to the window, and a piece that
 // declares boxes takes the window's box. view is device pixels per design unit.
-var player = /(^|[?&])player=1(&|$)/.test(String(location.search || '')), view = 1;
+var defaultPlayer = ${Boolean(options.player)};
+var searchText = String(location.search || '');
+var player = /(^|[?&])player=1(&|$)/.test(searchText) ? true
+  : /(^|[?&])player=0(&|$)/.test(searchText) ? false : defaultPlayer, view = 1;
 var filmButtons = [document.getElementById('film1'), document.getElementById('film2')];
 var c = document.getElementById('c'), ctx = c.getContext('2d');
 var facts = document.getElementById('facts'), err = document.getElementById('err'), errNext = document.getElementById('errnext');
@@ -561,6 +589,9 @@ function sizeCanvas() {
     view = fit * (window.devicePixelRatio || 1);
     c.style.width = current.size.w * fit + 'px';
     c.style.height = current.size.h * fit + 'px';
+  } else if (c.style) {
+    c.style.width = '';
+    c.style.height = '';
   }
   c.width = Math.round(current.size.w * view);
   c.height = Math.round(current.size.h * view);
@@ -751,6 +782,7 @@ function playCues(s) {
 function startPlay() {
   cancelAnimationFrame(playRaf);
   playQueue = [];
+  keysDown = {};
   described = null;
   heardCues = playSession.sounds.length;
   liveSource = rand.rng(solved.seed);
@@ -827,7 +859,7 @@ function drawPlay(now) {
 // pointer, moves within one tick folded to the last; a key by its
 // KeyboardEvent.key, arrows, Enter, Space, Escape and single characters,
 // without repeats. Tab and shortcuts stay with the page.
-var PLAY_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', ' ', 'Escape'];
+var PLAY_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', ' ', 'Escape'], keysDown = {};
 function listens(kind) { return !!playSession && current.play.inputs.indexOf(kind) >= 0; }
 function pointerInput(kind) {
   return function (e) {
@@ -849,6 +881,9 @@ function keyInput(down) {
   return function (e) {
     if (!listens('key') || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     if (PLAY_KEYS.indexOf(e.key) < 0 && String(e.key).length !== 1) return;
+    if (!down && !keysDown[e.key]) return;
+    if (down) keysDown[e.key] = true;
+    else delete keysDown[e.key];
     e.preventDefault();
     if (down) wakeSound();
     playQueue.push({ kind: 'key', key: e.key, down: down });
@@ -1042,7 +1077,7 @@ function toUrl() {
     q.push('reframe=' + current.reframe.map(function (k) { return k.t + ':' + k.w + 'x' + k.h; }).join(','));
   }
   document.getElementById('playerLink').href = '?' + q.concat('player=1').join('&');
-  if (player) q.push('player=1');
+  if (player !== defaultPlayer) q.push('player=' + (player ? '1' : '0'));
   // Sandboxed documents and data URLs can refuse address-bar updates. The
   // recipe is optional persistence; a refusal must not interrupt the controls.
   try { history.replaceState(null, '', '?' + q.join('&')); }
@@ -1281,6 +1316,7 @@ window.__artifex = {
   // Play the selected piece along a box timeline, [{ t, w, h }, ...]; throws by name otherwise.
   setReframe: function (keys) { setBox(keys); buildBox(); },
   setT: function (v) { stop(); t = v; document.getElementById('t').value = v * 1000; frame(); },
+  setPlayer: function (on) { setPlayer(Boolean(on)); },
   read: function () {
     return {
       name: currentName, seed: solved && solved.seed, t: t,
@@ -1376,31 +1412,84 @@ if (from && EXAMPLES[from.piece]) {
   select(names[0]);
 }
 
-if (player) {
-  document.body.classList.add('player');
-  var toggle = function () { var b = document.getElementById('play'); b.onclick.call(b); };
-  // An interactive piece keeps the pointer and the keys; any other plays or pauses on them.
-  if (!current.play) {
+var togglePlay = function () { var b = document.getElementById('play'); b.onclick.call(b); };
+var studioOpen = document.getElementById('studioOpen');
+var playerLink = document.getElementById('playerLink');
+
+function syncViewRole() {
+  document.body.classList.toggle('player', player);
+  studioOpen.hidden = !player;
+  if (!current) return;
+  if (current.play) {
+    c.tabIndex = 0;
+    c.setAttribute('role', 'application');
+    c.onclick = null;
+    c.onkeydown = keyInput(true);
+    if (!player && solved) {
+      c.setAttribute('aria-label', currentName + ', seed ' + solved.seed + ': an interactive piece; press on it, or focus it and use the keys');
+    }
+  } else if (player) {
     c.tabIndex = 0;
     c.setAttribute('role', 'button');
     c.setAttribute('aria-label', currentName + ': play or pause');
-    c.onclick = toggle;
-    c.onkeydown = function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggle(); } };
+    c.onclick = togglePlay;
+    c.onkeydown = function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); togglePlay(); } };
+  } else {
+    if (c.removeAttribute) c.removeAttribute('tabindex');
+    c.setAttribute('role', 'img');
+    c.onclick = null;
+    c.onkeydown = keyInput(true);
   }
-  // Debounced: a rebuild waits until the window has kept its size for 100 ms,
-  // so a drag rebuilds once rather than on every event, and it then runs at the
-  // start of an animation frame, never in the middle of drawing one.
-  var fitting = 0, settling = 0;
-  window.addEventListener('resize', function () {
-    clearTimeout(settling);
-    settling = setTimeout(function () {
-      if (!fitting) fitting = requestAnimationFrame(function () { fitting = 0; fitPlayer(); });
-    }, 100);
-  });
+}
+
+function setPlayer(next, moveFocus) {
+  player = Boolean(next);
+  syncViewRole();
+  if (player) {
+    fitPlayer();
+    toUrl();
+    if (moveFocus) {
+      var target = current && current.play ? c : studioOpen;
+      if (target && target.focus) target.focus();
+    }
+  } else {
+    sizeCanvas();
+    // Keep any running interactive playSession intact across opening the studio panel.
+    if (playSession) {
+      drawPlay(performance.now());
+      toUrl();
+    } else {
+      frame();
+    }
+    if (moveFocus && playerLink && playerLink.focus) playerLink.focus();
+  }
+}
+
+studioOpen.onclick = function () { setPlayer(false, true); };
+playerLink.onclick = function (e) {
+  if (e && (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || (e.button !== undefined && e.button !== 0))) return;
+  if (e && e.preventDefault) e.preventDefault();
+  setPlayer(true, true);
+};
+
+// Debounced: a rebuild waits until the window has kept its size for 100 ms,
+// so a drag rebuilds once rather than on every event, and it then runs at the
+// start of an animation frame, never in the middle of drawing one.
+var fitting = 0, settling = 0;
+if (window.addEventListener) window.addEventListener('resize', function () {
+  if (!player) return;
+  clearTimeout(settling);
+  settling = setTimeout(function () {
+    if (!fitting && player) fitting = requestAnimationFrame(function () { fitting = 0; if (player) fitPlayer(); });
+  }, 100);
+});
+
+syncViewRole();
+if (player) {
   fitPlayer();
   // A browser starts sound only inside a gesture, so a piece with a soundtrack
   // waits for the first click; a silent one plays at once.
-  if (current.time && !current.sound) toggle();
+  if (current.time && !current.sound) togglePlay();
 }
 })();
 </script>
@@ -1436,7 +1525,7 @@ function checkParses(page) {
   return true;
 }
 
-const USAGE = 'usage: page [path/to/piece.cjs]';
+const USAGE = 'usage: page [--player] [path/to/piece.cjs]';
 
 /** The page's file: out/index.html (the library's out/ from inside it, else the caller's), or <stem>-page.html in the piece's outputDirectory. */
 function pageFile(external, cwd) {
@@ -1444,38 +1533,43 @@ function pageFile(external, cwd) {
 }
 
 function main() {
-  const args = process.argv.slice(2);
-  if (args.includes('--help') || args.includes('-h')) return console.log(USAGE);
+  const argv = process.argv.slice(2);
+  if (argv.includes('--help') || argv.includes('-h')) return console.log(USAGE);
   const refuse = (cause) => new Error('page: ' + cause + '\n' + USAGE);
+  const players = argv.filter((arg) => arg === '--player').length;
+  if (players > 1) throw refuse('give --player only once');
+  const args = argv.filter((arg) => arg !== '--player');
   const style = args[0] === '--style';
   if (style && (!args[1] || args[1].startsWith('--'))) throw refuse('--style needs a style name; npm run styles lists them');
   const late = args.indexOf('--style', 1);
-  if (late > 0 && !args[0].startsWith('--')) throw refuse('give a piece or --style, not both; got "' + args[0] + '" and ' + args.slice(late, late + 2).join(' '));
-  const option = args.find((arg, i) => arg.startsWith('--') && !(style && i === 0));
+  if (late > 0 && !args[0].startsWith('-')) throw refuse('give a piece or --style, not both; got "' + args[0] + '" and ' + args.slice(late, late + 2).join(' '));
+  const option = args.find((arg, i) => arg.startsWith('-') && !(style && i === 0));
   if (option) throw refuse('unknown option ' + option);
   if (args.length > (style ? 2 : 1)) throw refuse('one piece per page, got "' + args.slice(style ? 1 : 0).join('" and "') + '"');
   // Required when used: tools/styles.js requires this module.
   if (style) throw refuse(require('./styles.js').styleCause(args[1]));
   const external = args.length ? loadExternal(args[0]) : null;
-  const page = html(bundle(external), external ? { count: 1 } : {});
+  const ids = pageModules(external);
+  const page = html(bundle(external, ids), { ...(external ? { count: 1 } : {}), ...(players > 0 ? { player: true } : {}) });
   checkParses(page);
   const file = pageFile(external);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, page);
-  console.log(`${shown(file)}  ${(Buffer.byteLength(page) / 1024).toFixed(1)} kB  ${MODULES.length + (external ? external.moduleCount : 0)} modules, no dependencies`);
+  console.log(`${shown(file)}  ${(Buffer.byteLength(page) / 1024).toFixed(1)} kB  ${ids.length + (external ? external.moduleCount : 0)} modules, no dependencies`);
 }
 
 /**
- * The module runtime plus the library modules `ids`, every one by default, for
- * any page that wants them. A list that leaves out a module one of its own
- * requires is refused by name here, before anything is written.
+ * The module runtime plus the library modules `ids`: for an external piece,
+ * what the page shell and the piece reach; for the library page (`external ===
+ * null`), every module in `MODULES`. A list that leaves out a module one of
+ * its own requires is refused by name here, before anything is written.
  */
-function bundle(external = null, ids = MODULES) {
+function bundle(external = null, ids = pageModules(external)) {
   checkResolvable(ids);
   return [RUNTIME].concat(ids.map(wrap), external ? [external.source] : []).join(String.fromCharCode(10));
 }
 
-module.exports = { modules, checkResolvable, reach, checkParses, bundle, html, wrap, pageFile, extractRequires, MODULES };
+module.exports = { modules, checkResolvable, reach, pageModules, SHELL_MODULES, checkParses, bundle, html, wrap, pageFile, extractRequires, MODULES };
 
 // Requirable, so the resolution check can be tested. Without this the only
 // check the delivery tool has would itself be unchecked. It runs after the

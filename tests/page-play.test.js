@@ -248,3 +248,90 @@ test('a saved session\'s film takes its piece\'s place: one frame a tick, and a 
   assert.throws(() => api.session({ ...saved, piece: 'other' }), /session: this page has no piece named "other"/);
   assert.throws(() => api.session({ ...saved, hz: 30 }), /session: the session ticks 30 times a second and game ticks 60/);
 });
+
+test('a --player page opens in the live player, toggles the studio panel and back while keeping a live play session, and shows cursor: pointer in both views', () => {
+  const vm = require('node:vm');
+  const { html, bundle } = require('../tools/build-page.js');
+  const rawHtml = html(bundle(), { player: true });
+  assert.match(rawHtml, /<body class="player">/);
+  assert.match(rawHtml, /canvas\[role=application\]\s*\{[^}]*cursor:\s*pointer;/, 'interactive canvas shows pointer cursor in studio and player views');
+
+  const clock = { now: 0 };
+  const urls = [];
+  const elements = new Map(), frames = new Map();
+  let nextId = 0;
+  const { fakeCanvas } = require('./fake-media.js');
+  const { nullSurface } = require('../tools/bench.js');
+  const makeEl = (tag) => fakeCanvas({
+    tag, children: [], dataset: {}, textContent: '', value: '', width: 80, height: 60, style: {},
+    classList: {
+      set: new Set(tag === 'body' ? ['player'] : []),
+      add(k) { this.set.add(k); },
+      remove(k) { this.set.delete(k); },
+      toggle(k, on) { if (on === undefined ? !this.set.has(k) : on) this.set.add(k); else this.set.delete(k); },
+    },
+    appendChild(ch) { this.children.push(ch); },
+    setAttribute(k, v) { (this.attributes ||= {})[k] = String(v); },
+    removeAttribute(k) { if (this.attributes) delete this.attributes[k]; },
+    focus() { this.focused = true; },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 80, height: 60 }),
+  }, nullSurface);
+  const pngBtn = makeEl('button');
+  pngBtn.dataset.png = '1';
+  const body = makeEl('body');
+  const sandbox = {
+    window: { innerWidth: 320, innerHeight: 240, devicePixelRatio: 1, addEventListener() {} },
+    Blob,
+    document: {
+      body,
+      getElementById(id) { if (!elements.has(id)) elements.set(id, makeEl(id === 'c' ? 'canvas' : 'div')); return elements.get(id); },
+      createElement: makeEl,
+      querySelectorAll: () => [pngBtn],
+    },
+    history: { replaceState(_s, _u, url) { urls.push(url); } },
+    location: { search: '' },
+    performance: { now: () => clock.now },
+    requestAnimationFrame(cb) { frames.set(++nextId, cb); return nextId; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+    URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} },
+    setTimeout(cb) { cb(); },
+  };
+  const script = html(bundle() + `\n__def("examples/index.js", ${registry.toString()});`, { player: true }).match(/<script>([\s\S]*)<\/script>/)[1];
+  vm.runInNewContext(script, sandbox);
+  const api = sandbox.window.__artifex;
+  const stepFrame = (tMs) => { clock.now = tMs; const list = [...frames.values()]; frames.clear(); list.forEach((cb) => cb(tMs)); };
+
+  assert.equal(api.read().player, true, 'opens in live player by default');
+  assert.equal(body.classList.set.has('player'), true);
+  assert.equal(elements.get('studioOpen').hidden, false);
+
+  const c = elements.get('c');
+  c.onpointerdown(press('down', 20, 30));
+  stepFrame(50);
+  c.onkeydown(key('ArrowRight'));
+  stepFrame(100);
+  assert.equal(api.read().play.tick, 6);
+  assert.equal(api.read().play.inputs, 2);
+
+  // Open the studio panel via #studioOpen: session ticks and log survive intact.
+  elements.get('studioOpen').onclick();
+  assert.equal(api.read().player, false);
+  assert.equal(body.classList.set.has('player'), false);
+  assert.equal(elements.get('studioOpen').hidden, true);
+  assert.equal(api.read().play.tick, 6);
+  assert.equal(api.read().play.inputs, 2);
+  assert.match(urls.at(-1), /player=0/);
+
+  // Continue playing in studio view, then return to live player via #playerLink: session still survives.
+  c.onpointerdown(press('down', 40, 20));
+  stepFrame(150);
+  assert.equal(api.read().play.tick, 9);
+  assert.equal(api.read().play.inputs, 3);
+  elements.get('playerLink').onclick({ button: 0, preventDefault() {} });
+  assert.equal(api.read().player, true);
+  assert.equal(body.classList.set.has('player'), true);
+  assert.equal(elements.get('studioOpen').hidden, false);
+  assert.equal(api.read().play.tick, 9);
+  assert.equal(api.read().play.inputs, 3);
+  assert.doesNotMatch(urls.at(-1), /player=/);
+});

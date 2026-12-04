@@ -427,8 +427,11 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
   if (list) return { pieces, names, source, moduleCount: ids.size, modules, library: [...library], registry };
   const [{ entry, piece }] = pieces;
   // One piece reaches every module loaded, so `modules` is the piece's own set, library modules never among them;
-  // not enumerable, so the result's listed fields stay as they were.
-  return Object.defineProperty({ entry, piece, names, source, moduleCount: ids.size, stem: outputStem(entry), directory: path.dirname(entry) }, 'modules', { value: modules });
+  // neither `modules` nor `library` is enumerable, so the result's listed fields stay as they were.
+  return Object.defineProperties(
+    { entry, piece, names, source, moduleCount: ids.size, stem: outputStem(entry), directory: path.dirname(entry) },
+    { modules: { value: modules }, library: { value: [...library] } },
+  );
 }
 
 module.exports = { callerDirectory, isPiecePath, outputStem, imports, loadExternal, inLibrary, realPath, slash, quote, quoteWord, hint, shown, outRoot, outputDirectory, resolvePiece, sessionInput, keepSessionBeside };
