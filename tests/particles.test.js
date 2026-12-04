@@ -1062,6 +1062,19 @@ test('bad input is refused by its option name', async (t) => {
     for (const value of [undefined, Number.NaN, Infinity, '1']) {
       await refuses(`${name}(${JSON.stringify(value)} ${value})`, () => make(good)[name](value), 'TypeError', `${name}'s time must be a finite number of seconds, got ${typeof value === 'string' ? `"${value}"` : value}`);
     }
+    const must = 'a safe integer or a non-empty string';
+    for (const [title, value, got] of [
+      ['NaN', Number.NaN, 'NaN'], ['Infinity', Infinity, 'Infinity'], ['-Infinity', -Infinity, '-Infinity'],
+      ['a fraction', 1.5, '1.5'], ['an unsafe integer', 2 ** 53, String(2 ** 53)], ['an empty string', '', '""'],
+    ]) {
+      await refuses(`${name} key ${title}`, () => make(good)[name](0.5, value), 'RangeError', `${name}'s key must be ${must}, got ${got}`);
+    }
+    for (const [title, value, got] of [
+      ['null', null, 'null'], ['a boolean', true, 'true'], ['an object', {}, '[object Object]'],
+      ['a list', [1], '[1]'], ['a symbol', Symbol('k'), 'Symbol(k)'], ['a BigInt', 5n, '5n'], ['a function', () => 1, 'a function'],
+    ]) {
+      await refuses(`${name} key ${title}`, () => make(good)[name](0.5, value), 'TypeError', `${name}'s key must be ${must}, got ${got}`);
+    }
   }
 
   await t.test('a spec is copied', () => {
@@ -1076,4 +1089,84 @@ test('bad input is refused by its option name', async (t) => {
     mine.speed[0] = 99;
     assert.equal(firstDifference(source.at(0.5), before), null);
   });
+});
+
+test('an instance key gives each runtime event its own seeded particles and ribbons', () => {
+  const source = make(FULL);
+  const plainAt = source.at(1.2);
+  const plainRibbons = source.ribbons(1.2);
+
+  // Two distinct keys yield distinct particle and ribbon sets on one compiled emitter.
+  const keys = [0, 1, 2, -1, 2 ** 32, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER - 1, '0', '1', 'event-a', 'event-b'];
+  const atByKey = new Map(keys.map((k) => [k, source.at(1.2, k)]));
+  const ribByKey = new Map(keys.map((k) => [k, source.ribbons(1.2, k)]));
+  assert.ok(plainAt.length > 20 && plainRibbons.length > 10, 'the case is not empty');
+  assert.notEqual(firstDifference(atByKey.get(0), plainAt), null, 'key 0 differs from omitted key');
+  for (let i = 0; i < keys.length; i++) {
+    for (let j = i + 1; j < keys.length; j++) {
+      const [a, b] = [keys[i], keys[j]];
+      assert.notEqual(firstDifference(atByKey.get(a), atByKey.get(b)), null, `at differs for keys ${JSON.stringify(a)} and ${JSON.stringify(b)}`);
+      assert.notEqual(firstDifference(ribByKey.get(a), ribByKey.get(b)), null, `ribbons differ for keys ${JSON.stringify(a)} and ${JSON.stringify(b)}`);
+    }
+  }
+  // Two runtime events 10 ticks apart at 60 Hz share no particle ids when keyed.
+  const burstSpec = { bursts: burst(24), shape: { type: 'ring', radius: 6 }, life: [0.4, 1], speed: [30, 90], size: [1, 4] };
+  const emitter = make(burstSpec);
+  const ev1 = emitter.at(25 / 60, 1);
+  const ev2 = emitter.at(15 / 60, 2);
+  const ev2Ids = new Set(ev2.map((p) => p.id));
+  assert.equal(ev1.filter((p) => ev2Ids.has(p.id)).length, 0, 'two keyed events share no particle ids');
+
+  // Same key is bit-for-bit identical in reverse order, interleaved, and from a fresh emitter.
+  const fresh = make(FULL);
+  for (const k of [...keys].reverse()) {
+    assert.equal(firstDifference(source.at(1.2, k), atByKey.get(k)), null, `reverse at for key ${JSON.stringify(k)}`);
+    assert.equal(firstDifference(source.ribbons(1.2, k), ribByKey.get(k)), null, `reverse ribbons for key ${JSON.stringify(k)}`);
+    assert.equal(firstDifference(fresh.at(1.2, k), atByKey.get(k)), null, `fresh emitter at for key ${JSON.stringify(k)}`);
+    assert.equal(firstDifference(fresh.ribbons(1.2, k), ribByKey.get(k)), null, `fresh emitter ribbons for key ${JSON.stringify(k)}`);
+  }
+  assert.equal(firstDifference(source.at(1.2, -0), atByKey.get(0)), null, '-0 matches 0');
+
+  // Omitting key (or passing undefined) stays bit-for-bit identical before and after keyed calls.
+  assert.equal(firstDifference(source.at(1.2), plainAt), null, 'unkeyed at unchanged after keyed calls');
+  assert.equal(firstDifference(source.ribbons(1.2), plainRibbons), null, 'unkeyed ribbons unchanged after keyed calls');
+  assert.equal(firstDifference(source.at(1.2, undefined), plainAt), null, 'undefined matches omitted at');
+  assert.equal(firstDifference(source.ribbons(1.2, undefined), plainRibbons), null, 'undefined matches omitted ribbons');
+
+  // Curl-only emitters also diverge by key, keep ribbons on their particle's path, and restore curl shift across throws and reentrant reads.
+  let failOnce = false;
+  let nestOnce = false;
+  const curlSpec = {
+    bursts: burst(), life: 2,
+    curl: {
+      scale: 40,
+      strength: () => {
+        if (failOnce) throw new Error('boom');
+        if (nestOnce) { nestOnce = false; curled.at(0.5); }
+        return 30;
+      },
+    },
+    ribbon: { seconds: 0.5, samples: 4 },
+  };
+  const curled = make(curlSpec);
+  const cPlain = curled.at(1);
+  const c1 = curled.at(1, 1);
+  const c2 = curled.at(1, 2);
+  assert.ok(Math.hypot(c1[0].x - c2[0].x, c1[0].y - c2[0].y) > 0.5, 'curl paths diverge across keys');
+  assert.ok(Math.hypot(c1[0].x - cPlain[0].x, c1[0].y - cPlain[0].y) > 0.5, 'keyed curl diverges from unkeyed');
+  const r1 = curled.ribbons(1, 1)[0];
+  nearAll(r1.points[0], [c1[0].x, c1[0].y], 'keyed curl ribbon head matches keyed particle', 1e-9);
+  nestOnce = true;
+  assert.equal(firstDifference(curled.at(1, 1), c1), null, 'reentrant unkeyed read leaves outer keyed curl intact');
+  failOnce = true;
+  assert.throws(() => curled.at(1, 7), /boom/);
+  failOnce = false;
+  assert.equal(firstDifference(curled.at(1), cPlain), null, 'unkeyed curl restored after keyed throw');
+
+  // Looping emitters honour the instance key across cycles.
+  const looped = make({ loop: true, length: 1, rate: 6, life: 1.5, speed: [10, 40], shape: { type: 'ring', radius: 5 } });
+  const l1 = looped.at(0.25, 'a');
+  const l2 = looped.at(0.25, 'b');
+  assert.notEqual(firstDifference(l1, l2), null, 'looped emitter diverges across keys');
+  assert.equal(firstDifference(looped.at(1.25, 'a'), l1), null, 'looped keyed emitter repeats each cycle');
 });

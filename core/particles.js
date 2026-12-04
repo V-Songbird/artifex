@@ -267,7 +267,7 @@ const TOP_KEYS = [...SUB_KEYS, 'loop', 'position', 'distance'];
  * One emitter read into what the rest of the module uses. `parent` is null for
  * the spec itself, and { name, life, on } for a sub-emitter's.
  */
-function compile(R, spec, path, parent, depth) {
+function compile(R, spec, path, parent, depth, shift) {
   object(path, spec, parent ? SUB_KEYS : TOP_KEYS);
   const at = (key) => (path ? `${path}.${key}` : key);
   const {
@@ -325,7 +325,7 @@ function compile(R, spec, path, parent, depth) {
     const gain = curve(`${where}.strength`, strength, FINITE);
     const field = `${name}/curl`;
     // Differentiated in lattice cells, so the flow is the strength at any scale.
-    const turning = curlOf((i, j) => gradient2(R, i, j, field), 1e-3);
+    const turning = curlOf((i, j) => gradient2(R, shift.on ? i + shift.x : i, shift.on ? j + shift.y : j, field), 1e-3);
     level.curl = (x, y, u) => {
       const [i, j] = [x / scale, y / scale];
       if (!(Math.abs(i) <= FAR_CELLS && Math.abs(j) <= FAR_CELLS)) {
@@ -380,7 +380,7 @@ function compile(R, spec, path, parent, depth) {
     const { on, inherit = 0, emitter } = object(where, sub, ['on', 'inherit', 'emitter']);
     if (on !== 'birth' && on !== 'death') throw mustBe(typeof on === 'string' ? RangeError : TypeError, `${where}.on`, "one of 'birth', 'death'", on);
     number(`${where}.inherit`, inherit, FINITE);
-    return { on, inherit, level: compile(R, emitter, `${where}.emitter`, { name: `${name}/${i}`, life, on }, depth + 1) };
+    return { on, inherit, level: compile(R, emitter, `${where}.emitter`, { name: `${name}/${i}`, life, on }, depth + 1, shift) };
   });
 
   const births = level.streams.reduce((sum, stream) => sum + stream.count, 0);
@@ -417,6 +417,25 @@ function child(id, k) {
   let h = Math.imul(id ^ Math.imul(k + 1, 0x9e3779b1), 0x85ebca6b);
   h ^= h >>> 13;
   return Math.imul(h, 0xc2b2ae35) | 0;
+}
+
+const KEY_MUST = 'a safe integer or a non-empty string';
+
+/** A 32-bit root address for one runtime instance of a compiled emitter. */
+function instanceBase(who, key) {
+  if (typeof key === 'number') {
+    if (!Number.isSafeInteger(key)) throw mustBe(RangeError, `${who}'s key`, KEY_MUST, key);
+    const lo = key | 0;
+    const hi = Math.floor(key / 4294967296) | 0;
+    return child(child(0x517cc1b7, lo), hi);
+  }
+  if (typeof key === 'string') {
+    if (key === '') throw mustBe(RangeError, `${who}'s key`, KEY_MUST, key);
+    let h = 0x811c9dc5;
+    for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
+    return child(h | 0, key.length);
+  }
+  throw mustBe(TypeError, `${who}'s key`, KEY_MUST, key);
 }
 
 /**
@@ -570,7 +589,7 @@ function firstAfter(times, t) {
 
 /**
  * Seeded particles by time: `particles(R, spec)`, with `R` from `rng(seed)`,
- * returns frozen `{ at(seconds), ribbons(seconds) }`.
+ * returns frozen `{ at(seconds, key), ribbons(seconds, key) }`.
  *
  * `at` lists every particle alive then, oldest first, as `{ emitter, id, x, y,
  * vx, vy, age, life, u, size, alpha, colour }`: alive from its birth to just
@@ -578,7 +597,10 @@ function firstAfter(times, t) {
  * one, as `{ emitter, id, age, life, u, alpha, colour, points, outline }`:
  * `points` from the particle back along its path, `outline` to fill with the
  * default nonzero rule. After its particle's death a ribbon's head stays and
- * its tail catches up. Every list is new, and no call changes another's answer.
+ * its tail catches up. Optional `key` (a safe integer or non-empty string)
+ * addresses an independent instance of the compiled emitter without recompiling
+ * the spec; omitting `key` uses the emitter's default instance. Every list is
+ * new, and no call changes another's answer.
  *
  * A spec emits by `rate` (a second), `bursts` (`[{ at, count }]`) and
  * `distance` (design units its `position` travels), for `length` seconds. With
@@ -589,7 +611,8 @@ function firstAfter(times, t) {
  */
 function particles(R, spec) {
   if (typeof R !== 'function') throw mustBe(TypeError, 'R', 'the function rng(seed) returns', R);
-  const top = compile(R, spec, '', null, 0);
+  const shift = { on: false, x: 0, y: 0 };
+  const top = compile(R, spec, '', null, 0, shift);
   if (top.loop && top.total > 0) capped(top.total * (Math.ceil(top.keepTrails / top.length) + 1));
   fill(top);
 
@@ -638,8 +661,9 @@ function particles(R, spec) {
   // cycle earlier is exactly TICKS less. Those born in one tick stay in the
   // order of their cycles and then of the walk from the top emitter, which the
   // sort keeps. None of it depends on the moment, so no two ever change places.
-  function collect(who, seconds, trails, item) {
+  function collect(who, seconds, key, trails, item) {
     if (!Number.isFinite(seconds)) throw mustBe(TypeError, `${who}'s time`, 'a finite number of seconds', seconds);
+    const base = key === undefined ? 0 : instanceBase(who, key);
     const out = [];
     if (top.streams.length === 0 || (trails && !top.trails)) return out;
     const span = top.loop ? top.length : 1;
@@ -651,33 +675,50 @@ function particles(R, spec) {
       const [x, y] = top.position(b);
       return { x, y, vx: 0, vy: 0 };
     });
-    if (top.loop) {
-      const { length } = top;
-      const keep = trails ? top.keepTrails : top.keep;
-      const r = seconds % length;
-      const inside = r > 0 ? r : (r + length) % length;
-      // A moment that all but fills the cycle has reached the next one's births.
-      const now = reached(inside, length) ? inside - length : inside;
-      // An earlier cycle's births are this one's, whole lengths older. The
-      // newest birth of cycle c is at least now + (c - 1) * length old.
-      for (let c = 0; !reached(now + (c - 1) * length, keep); c++) {
-        visit(top, now + c * length, 0, 0, Infinity, source, trails, show(c));
-      }
-    } else visit(top, seconds, 0, 0, Infinity, source, trails, show(0));
+    const prevOn = shift.on;
+    const prevX = shift.x;
+    const prevY = shift.y;
+    if (key !== undefined) {
+      const c = child(base, 0x7f4a7c15);
+      shift.on = true;
+      shift.x = c & 0xffff;
+      shift.y = (c >>> 16) & 0xffff;
+    } else {
+      shift.on = false;
+    }
+    try {
+      if (top.loop) {
+        const { length } = top;
+        const keep = trails ? top.keepTrails : top.keep;
+        const r = seconds % length;
+        const inside = r > 0 ? r : (r + length) % length;
+        // A moment that all but fills the cycle has reached the next one's births.
+        const now = reached(inside, length) ? inside - length : inside;
+        // An earlier cycle's births are this one's, whole lengths older. The
+        // newest birth of cycle c is at least now + (c - 1) * length old.
+        for (let c = 0; !reached(now + (c - 1) * length, keep); c++) {
+          visit(top, now + c * length, 0, base, Infinity, source, trails, show(c));
+        }
+      } else visit(top, seconds, 0, base, Infinity, source, trails, show(0));
+    } finally {
+      shift.on = prevOn;
+      shift.x = prevX;
+      shift.y = prevY;
+    }
     return out.sort((a, b) => a.tick - b.tick || b.cycle - a.cycle).map(({ made }) => made);
   }
 
   const look = (level, u) => ({ alpha: level.alphaAt(u), colour: level.colourAt(u) });
 
   return Object.freeze({
-    at: (seconds) => collect('at', seconds, false, (level, p, age) => {
+    at: (seconds, key) => collect('at', seconds, key, false, (level, p, age) => {
       if (reached(age, p.life)) return null;
       const u = age / p.life;
       const size = p.size * level.sizeAt(u);
       if (!Number.isFinite(size)) throw new RangeError(`particles: the size of ${shown(level.name)} times its sizeOverLife must be finite, got ${size} at ${u}`);
       return { emitter: level.name, id: p.id, ...walk(R, level, p, [age])[0], age, life: p.life, u, size, ...look(level, u) };
     }),
-    ribbons: (seconds) => collect('ribbons', seconds, true, (level, p, age) => {
+    ribbons: (seconds, key) => collect('ribbons', seconds, key, true, (level, p, age) => {
       const { ribbon } = level;
       if (!ribbon || reached(age, p.life + ribbon.seconds)) return null;
       const head = reached(age, p.life) ? p.life : age;
