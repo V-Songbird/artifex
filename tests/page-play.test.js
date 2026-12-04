@@ -3,8 +3,8 @@
 // The page's play mode on a stand-in page: ticks paced by real time with a
 // catch-up cap, a hidden page that holds its tick, pointer and key input
 // normalised and logged by tick, restart, save session, the describe live
-// region, exports held back while playing, and a saved session's film taking
-// the piece's place.
+// region, live-session PNG/SVG/film exports with pause/resume, and a saved
+// session's film taking the piece's place.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -46,9 +46,12 @@ test('a piece with play ticks at its rate, hands each tick the inputs that lande
   assert.deepEqual(plain(api.read().play), { tick: 0, hz: 60, inputs: 0, describe: '0 inputs so far', cues: 0, heard: 0, sounding: 0, dropped: 0, sound: null, reducedMotion: false });
   assert.equal(el('playGroup').hidden, false);
   assert.equal(el('describe').textContent, '0 inputs so far');
-  // Exports wait for a saved session; restart and save session are on.
-  assert.equal(png.disabled, true);
+  // Live exports, restart and save session are on; SVG stays off for raster-only game.
+  assert.equal(png.disabled, false);
   assert.equal(el('svg').disabled, true);
+  assert.equal(el('film1').disabled, false);
+  assert.equal(el('film2').disabled, false);
+  assert.equal(el('video').disabled, false);
   assert.equal(el('saveSession').disabled, false);
   assert.equal(c.attributes.role, 'application');
   frame(50);
@@ -1064,4 +1067,302 @@ test('moving a parameter slider falls back cleanly to a fresh tick-0 session whe
   buildSlider.oninput();
   assert.equal(api.read().error, null);
   assert.equal(api.read().play.tick, 0);
+});
+
+test('live play exports PNG, SVG and MP4 of the session played so far, pauses and resumes play around export, and disables SVG for raster-only pieces', async () => {
+  const { fakeAudio, fakeCodecs } = require('./fake-media.js');
+  const { pngManifest } = require('../core/export.js');
+  const { svgManifest } = require('../core/surface-vector.js');
+  const { readMp4 } = require('../core/film.js');
+
+  function exportableRegistry(module) {
+    module.exports = {
+      vec: {
+        name: 'vec', size: { w: 80, h: 60 }, seed: 3, outputs: ['raster', 'vector'],
+        params: { gain: { value: 1, min: 0, max: 2, meaning: 'gain' } },
+        state: () => ({ hits: [], keys: [], cues: { sounds: [] } }),
+        play: {
+          hz: 60,
+          step(s, inputs, tick) {
+            for (const e of inputs) {
+              if (e.kind === 'down') {
+                s.hits.push({ tick, x: e.x, y: e.y });
+                s.cues.sounds.push({ tick, name: 'hit-' + tick, impact: { modes: [[500, 0.2, 1]] }, wet: 0.2 });
+              } else if (e.kind === 'key') {
+                s.keys.push({ tick, key: e.key, down: e.down });
+              }
+            }
+          },
+          describe: (s) => s.hits.length + ' hits',
+        },
+        draw(g, s, t) {
+          g.fillStyle = '#f4f1ea';
+          g.fillRect(0, 0, 80, 60);
+          g.fillStyle = '#225588';
+          g.fillRect(4, 4, 10 + s.hits.length * 4, 10 + Math.round(t * 10));
+        },
+      },
+      'raster-only': {
+        name: 'raster-only', size: { w: 80, h: 60 }, seed: 4, outputs: ['raster'],
+        state: () => ({ n: 0 }),
+        play: { hz: 60, step(s) { s.n++; } },
+        draw(g, s) { g.fillRect(0, 0, 10 + s.n, 10); },
+      },
+      brittle: {
+        name: 'brittle', size: { w: 80, h: 60 }, seed: 5, outputs: ['raster', 'vector'],
+        state: () => ({ n: 0 }),
+        play: {
+          hz: 60,
+          step(s, _inputs, tick) { if (tick === 3) throw new Error('stop here'); s.n = tick; },
+        },
+        draw(g, s) { g.fillRect(0, 0, 10 + s.n, 10); },
+      },
+    };
+  }
+
+  const clock = { now: 0 };
+  let finishBlob = null;
+  let failBlob = false;
+  const codecs = fakeCodecs();
+  const audio = fakeAudio();
+  const winListeners = {};
+  const win = {
+    addEventListener(type, fn) { (winListeners[type] ||= []).push(fn); },
+  };
+  const page = fakePage({
+    modules: { 'examples/index.js': exportableRegistry },
+    window: win,
+    fields: () => ({
+      disabled: false, hidden: false,
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 80, height: 60 }),
+      focus() {},
+      setAttribute(k, v) { (this.attributes ||= {})[k] = String(v); },
+    }),
+    now: () => clock.now,
+    onBlob: (finish) => {
+      if (finishBlob === 'defer') finishBlob = finish;
+      else finish();
+    },
+    globals: {
+      VideoEncoder: codecs.VideoEncoder, VideoFrame: codecs.VideoFrame,
+      VideoDecoder: codecs.VideoDecoder, EncodedVideoChunk: codecs.EncodedVideoChunk,
+      AudioEncoder: codecs.AudioEncoder, AudioData: codecs.AudioData,
+      OfflineAudioContext: audio.Context,
+    },
+  });
+  const { api, frame, elements, png, downloads, blobs, frames } = page;
+  const el = (id) => elements.get(id);
+  const c = el('c');
+  const origCreate = page.document.createElement;
+  page.document.createElement = (tag) => {
+    const made = origCreate(tag);
+    if (tag === 'canvas') {
+      const origToBlob = made.toBlob;
+      made.toBlob = (cb) => (failBlob ? cb(null) : origToBlob.call(made, cb));
+    }
+    return made;
+  };
+  const emitWin = (type, evt) => (winListeners[type] || []).forEach((fn) => fn(evt));
+
+  // Vector-capable play piece enables PNG, SVG and film buttons right away.
+  assert.equal(png.disabled, false, 'PNG button is enabled during live play');
+  assert.equal(el('svg').disabled, false, 'SVG button is enabled for vector-capable play piece');
+  assert.equal(el('film1').disabled, false, 'MP4 1920 px button is enabled during live play');
+  assert.equal(el('film2').disabled, false, 'MP4 1x draft button is enabled during live play');
+  assert.equal(el('video').disabled, false, 'WebM button is enabled during live play');
+  assert.equal(await api.filmFormat(), 'mp4', 'filmFormat offers mp4 for play piece when H.264 + AAC encode');
+  assert.match(el('svgnote').textContent, /pauses during export/i);
+  assert.match(el('filmnote').textContent, /pauses during export/i);
+
+  // Tick-0 SVG export works before any tick advances and downloads BOTH tick-qualified SVG + companion .session.json.
+  el('svg').onclick();
+  assert.deepEqual(downloads.slice(-2), ['vec-3-t0.svg', 'vec-3-t0.session.json']);
+  const svg0 = await blobs.at(-2).text();
+  const sess0 = JSON.parse(await blobs.at(-1).text());
+  const mSvg0 = svgManifest(svg0);
+  assert.equal(mSvg0.t, 0);
+  assert.deepEqual(mSvg0.session, { hz: 60, ticks: 0, digest: api.play.digest([]), file: 'vec-3-t0.session.json' });
+  assert.equal(sess0.ticks, 0);
+  assert.equal(api.play.digest(sess0.log), mSvg0.session.digest);
+
+  // Advance 6 ticks with two presses (2 sound cues) and hold ArrowRight + pointer down into the export.
+  c.onpointerdown(press('down', 20, 20));
+  c.onpointerup(press('up', 20, 20));
+  frame(clock.now = 50);
+  c.onpointerdown(press('down', 40, 30));
+  c.onkeydown(key('ArrowRight'));
+  frame(clock.now = 100);
+  assert.equal(api.read().play.tick, 6);
+  const paramSlider = el('params').children.find((n) => n.type === 'range');
+  const pieceButton = el('pieces').children[0];
+
+  // Deferred PNG export pauses live RAF, locks session-mutating controls & export buttons,
+  // ignores new presses/moves, lets keyup (even off-canvas on window) and pointerup release cleanly,
+  // downloads BOTH tick-qualified PNG and companion .session.json, and restores controls & resumes without burst.
+  finishBlob = 'defer';
+  png.onclick();
+  assert.equal(frames.size, 0, 'live RAF is paused while PNG export is in flight');
+  assert.equal(png.disabled, true, 'PNG button disabled during active export');
+  assert.equal(el('svg').disabled, true, 'SVG button disabled during active export');
+  assert.equal(el('film1').disabled, true, 'MP4 1920 px disabled during active export');
+  assert.equal(el('film2').disabled, true, 'MP4 1x draft disabled during active export');
+  assert.equal(el('video').disabled, true, 'WebM button disabled during active export');
+  assert.equal(el('restart').disabled, true, 'restart disabled during active export');
+  assert.equal(el('saveSession').disabled, true, 'saveSession disabled during active export');
+  assert.equal(el('seed').disabled, true, 'seed input disabled during active export');
+  assert.equal(el('reroll').disabled, true, 'reroll disabled during active export');
+  assert.equal(pieceButton.disabled, true, 'piece switcher disabled during active export');
+  assert.equal(paramSlider.disabled, true, 'parameter slider disabled during active export');
+  // Synthetic restart click during export does not reset the session.
+  el('restart').onclick();
+  assert.equal(api.read().play.tick, 6, 'restart is ignored while export is in flight');
+
+  clock.now = 5100;
+  // New press and new keydown during export pause are ignored, while releasing the held key/pointer drains cleanly.
+  c.onpointermove(press('move', 60, 40));
+  c.onkeydown(key('ArrowLeft'));
+  emitWin('keyup', { ...key('ArrowRight'), target: el('film2') });
+  c.onpointerup(press('up', 42, 32));
+  frame(clock.now);
+  assert.equal(api.read().play.tick, 6, 'ticks do not advance while paused for export');
+  assert.equal(typeof finishBlob, 'function');
+  const releasePng = finishBlob;
+  finishBlob = null;
+  releasePng();
+  for (let i = 0; i < 10 && downloads.at(-1) !== 'vec-3-t6.session.json'; i++) await new Promise((r) => setImmediate(r));
+  assert.deepEqual(downloads.slice(-2), ['vec-3-t6@1x.png', 'vec-3-t6.session.json']);
+  const mPng6 = pngManifest(new Uint8Array(await blobs.at(-2).arrayBuffer()));
+  const sess6 = JSON.parse(await blobs.at(-1).text());
+  assert.equal(mPng6.t, 1);
+  assert.equal(mPng6.scale, 1);
+  assert.deepEqual(mPng6.session, { hz: 60, ticks: 6, digest: api.play.digest(sess6.log), file: 'vec-3-t6.session.json' });
+  assert.equal(sess6.ticks, 6);
+  // Controls are restored after export finishes.
+  assert.equal(png.disabled, false);
+  assert.equal(el('svg').disabled, false);
+  assert.equal(el('restart').disabled, false);
+  assert.equal(el('seed').disabled, false);
+  assert.equal(el('reroll').disabled, false);
+  assert.equal(pieceButton.disabled, false);
+  assert.equal(paramSlider.disabled, false);
+  assert.equal(frames.size, 1, 'live RAF resumes after PNG export finishes');
+
+  // Advancing right at resume time causes 0 catch-up ticks; 50 ms later advances 3 ticks to 9
+  // and drains the queued ArrowRight keyup and pointerup without logging the ignored move/ArrowLeft.
+  frame(clock.now);
+  assert.equal(api.read().play.tick, 6, 'no catch-up burst on resume');
+  frame(clock.now += 50);
+  assert.equal(api.read().play.tick, 9, 'live play advances cleanly after resume');
+  const logAfterResume = plain(api.saveSession()).log;
+  assert.ok(logAfterResume.some((r) => r[0] === 7 && r[1] === 'key' && r[2] === 'ArrowRight' && r[3] === false), 'held key release during pause drained on tick 7');
+  assert.ok(logAfterResume.some((r) => r[0] === 7 && r[1] === 'up'), 'held pointer release during pause drained on tick 7');
+  assert.ok(!logAfterResume.some((r) => r[1] === 'key' && r[2] === 'ArrowLeft'), 'new keydown during pause was ignored');
+  assert.ok(!logAfterResume.some((r) => r[1] === 'move'), 'pointer move during pause was ignored');
+
+  // SVG export at tick 9 carries t: 1, tick-qualified filename, and matching companion .session.json.
+  el('svg').onclick();
+  assert.deepEqual(downloads.slice(-2), ['vec-3-t9.svg', 'vec-3-t9.session.json']);
+  const mSvg9 = svgManifest(await blobs.at(-2).text());
+  const sess9 = JSON.parse(await blobs.at(-1).text());
+  assert.equal(mSvg9.t, 1);
+  assert.deepEqual(mSvg9.session, { hz: 60, ticks: 9, digest: api.play.digest(sess9.log), file: 'vec-3-t9.session.json' });
+  assert.equal(sess9.ticks, 9);
+  assert.equal(frames.size, 1, 'live RAF stays active after SVG export');
+
+  // MP4 1x draft button (#film2) exports all ticks so far (10 frames) with soundtrack,
+  // tick-qualified MP4 + companion .session.json, pausing & locking controls, then resuming.
+  el('film2').dataset.film = '1';
+  el('film2').onclick();
+  assert.equal(el('film2').disabled, true, 'film button disables while busy');
+  assert.equal(el('restart').disabled, true, 'restart disables during MP4 export');
+  assert.equal(frames.size, 0, 'live RAF is paused during MP4 export');
+  assert.match(el('filmnote').textContent, /10 frames/, 'progress note uses live session frame count (tick + 1)');
+  clock.now += 4000;
+  for (let i = 0; i < 40 && el('film2').disabled; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(el('film2').disabled, false, 'film button re-enables after MP4 export');
+  assert.equal(el('film1').disabled, false);
+  assert.equal(el('restart').disabled, false);
+  assert.deepEqual(downloads.slice(-2), ['vec-3-t9-80x60.mp4', 'vec-3-t9.session.json']);
+  const mp4Bytes = new Uint8Array(await blobs.at(-2).arrayBuffer());
+  const mp4Sess = JSON.parse(await blobs.at(-1).text());
+  const parsed = readMp4(mp4Bytes);
+  assert.deepEqual(parsed.manifest.session, { hz: 60, ticks: 9, digest: api.play.digest(mp4Sess.log), file: 'vec-3-t9.session.json' });
+  assert.equal(mp4Sess.ticks, 9);
+  assert.deepEqual(parsed.manifest.film, { frames: 10, hz: 60, loop: false, scale: 1 });
+  assert.ok(parsed.tracks.some((tr) => tr.kind === 'soun'), 'live MP4 carries soundtrack from live cues');
+  assert.equal(frames.size, 1, 'live RAF resumes after MP4 export');
+  frame(clock.now);
+  assert.equal(api.read().play.tick, 9, 'resumed at the exact same tick without burst');
+
+  // MP4 1920 px button (#film1) also exports live session at filmScale with companion session.
+  el('restart').onclick();
+  assert.equal(api.read().play.tick, 0);
+  el('film1').dataset.film = '';
+  el('film1').onclick();
+  for (let i = 0; i < 40 && el('film1').disabled; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(el('film1').disabled, false);
+  assert.equal(downloads.at(-1), 'vec-3-t0.session.json');
+  assert.match(downloads.at(-2), /^vec-3-t0-\d+x\d+\.mp4$/);
+  const parsedFull = readMp4(new Uint8Array(await blobs.at(-2).arrayBuffer()));
+  assert.equal(parsedFull.manifest.film.frames, 1);
+  assert.ok(parsedFull.manifest.film.scale >= 24, 'full film button scales long edge to 1920 px');
+  assert.deepEqual(parsedFull.manifest.session, { hz: 60, ticks: 0, digest: api.play.digest([]), file: 'vec-3-t0.session.json' });
+  assert.equal(frames.size, 1, 'live RAF resumes after full MP4 export');
+
+  // Failed PNG export reports error, downloads nothing, restores controls, and still resumes live RAF cleanly.
+  const dlBeforeFail = downloads.length;
+  failBlob = true;
+  png.onclick();
+  for (let i = 0; i < 10 && !el('err').textContent; i++) await new Promise((r) => setImmediate(r));
+  failBlob = false;
+  assert.match(el('err').textContent, /could not encode.*PNG/);
+  assert.equal(downloads.length, dlBeforeFail, 'failed export downloads no media or companion file');
+  assert.equal(png.disabled, false, 'controls restore after failed export');
+  assert.equal(frames.size, 1, 'live RAF resumes even after a failed PNG export');
+
+  // Raster-only play piece keeps PNG and film enabled but disables SVG with raster-only note.
+  api.select('raster-only');
+  assert.equal(png.disabled, false);
+  assert.equal(el('svg').disabled, true, 'SVG stays disabled for raster-only play piece');
+  assert.equal(el('film1').disabled, false);
+  assert.equal(el('film2').disabled, false);
+  assert.equal(el('svgnote').textContent, 'SVG is off: this piece draws pixels, not vector paths. Export PNG instead.');
+
+  // A session stopped by a throwing step stays stopped after export (does not resume broken loop).
+  api.select('brittle');
+  frame(clock.now += 60);
+  assert.equal(api.read().play.tick, 2);
+  assert.equal(frames.size, 0, 'throwing step stopped live RAF');
+  el('svg').onclick();
+  assert.deepEqual(downloads.slice(-2), ['brittle-5-t2.svg', 'brittle-5-t2.session.json']);
+  assert.equal(svgManifest(await blobs.at(-2).text()).session.ticks, 2);
+  assert.equal(frames.size, 0, 'exporting a stopped session does not resume it');
+
+  // Without H.264, an interactive piece offers WebM instead of MP4 with its live-session note.
+  const noH264 = fakeCodecs({ supported: () => false });
+  const webmPage = fakePage({
+    modules: { 'examples/index.js': exportableRegistry },
+    fields: () => ({ disabled: false, hidden: false, getBoundingClientRect: () => ({ left: 0, top: 0, width: 80, height: 60 }), focus() {} }),
+    globals: { VideoEncoder: noH264.VideoEncoder, VideoFrame: noH264.VideoFrame },
+  });
+  assert.deepEqual(plain(await webmPage.api.filmOffer()), { format: 'webm', reason: 'h264' });
+  assert.equal(webmPage.elements.get('mp4').hidden, true);
+  assert.equal(webmPage.elements.get('webm').hidden, false);
+  assert.match(webmPage.elements.get('videonote').textContent, /session played so far.*pauses during export/i);
+
+  // With H.264 supported but neither AAC nor Opus supported, an interactive piece also falls back to WebM
+  // rather than offering MP4 that would fail on live sound cues.
+  const noAudio = fakeCodecs({ aac: false, opus: false });
+  const noAudioPage = fakePage({
+    modules: { 'examples/index.js': exportableRegistry },
+    fields: () => ({ disabled: false, hidden: false, getBoundingClientRect: () => ({ left: 0, top: 0, width: 80, height: 60 }), focus() {} }),
+    globals: {
+      VideoEncoder: noAudio.VideoEncoder, VideoFrame: noAudio.VideoFrame,
+      AudioEncoder: noAudio.AudioEncoder, AudioData: noAudio.AudioData,
+    },
+  });
+  assert.deepEqual(plain(await noAudioPage.api.filmOffer()), { format: 'webm', reason: 'soundtrack' });
+  assert.equal(noAudioPage.elements.get('mp4').hidden, true);
+  assert.equal(noAudioPage.elements.get('webm').hidden, false);
+  assert.match(noAudioPage.elements.get('videonote').textContent, /AAC nor Opus.*session sound cues/i);
 });

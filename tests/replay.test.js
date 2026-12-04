@@ -2234,3 +2234,60 @@ test('replay rebuilds custom-fps session films from manifest.session.fps, keeps 
     { scale: 2, shutter: 4, export: true },
   ]);
 });
+
+test('live-button-style session SVGs at tick 0 and tick N replay cleanly beside <name>-<seed>-t<ticks>.session.json and refuse missing or mismatched sessions', async (t) => {
+  const play = require('../core/play.js');
+  const { svg: exportSvg, fileName } = require('../core/export.js');
+  const dir = scratch(t);
+  const modulePath = path.join(dir, 'vec-live.cjs');
+  fs.writeFileSync(modulePath, [
+    'module.exports = {',
+    '  name: "vec-live", size: { w: 60, h: 40 }, seed: 5, outputs: ["raster", "vector"],',
+    '  state: () => ({ n: 0 }),',
+    '  play: { hz: 30, step(s, inputs) { s.n += 1 + inputs.length; } },',
+    '  draw(g, s) { g.fillStyle = "#224466"; g.fillRect(2, 2, 10 + s.n * 2, 12); },',
+    '};',
+  ].join('\n'));
+  const piece = require(modulePath);
+  const s = play.session(piece, 5);
+
+  // Tick-0 export at t = 1 quantizes to t = 0 and replays byte-for-byte beside vec-live-5-t0.session.json.
+  const sess0Name = fileName('session', piece.name, '5-t0');
+  const saved0 = JSON.parse(JSON.stringify(s.save()));
+  fs.writeFileSync(path.join(dir, sess0Name), JSON.stringify(saved0));
+  const f0 = play.film(piece, saved0, sess0Name);
+  const svg0File = path.join(dir, fileName('svg', piece.name, '5-t0'));
+  fs.writeFileSync(svg0File, exportSvg(f0, solve(f0, saved0.seed, saved0.params), 1), 'utf8');
+  const res0 = await replay(svg0File, { piece: modulePath, cwd: dir });
+  assert.equal(res0.match, true, res0.detail);
+  assert.equal(res0.manifest.t, 0);
+  assert.deepEqual(res0.manifest.session, { hz: 30, ticks: 0, digest: play.digest([]), file: sess0Name });
+
+  // Multi-tick export at t = 1 replays byte-for-byte beside vec-live-5-t2.session.json in the SAME folder (no collision with tick 0).
+  s.advance([{ kind: 'down', x: 10, y: 10 }]);
+  s.advance([]);
+  const sess2Name = fileName('session', piece.name, '5-t2');
+  const saved2 = JSON.parse(JSON.stringify(s.save()));
+  fs.writeFileSync(path.join(dir, sess2Name), JSON.stringify(saved2));
+  const f2 = play.film(piece, saved2, sess2Name);
+  const svg2File = path.join(dir, fileName('svg', piece.name, '5-t2'));
+  fs.writeFileSync(svg2File, exportSvg(f2, solve(f2, saved2.seed, saved2.params), 1), 'utf8');
+  const res2 = await replay(svg2File, { piece: modulePath, cwd: dir });
+  assert.equal(res2.match, true, res2.detail);
+  assert.equal(res2.manifest.t, 1);
+  assert.equal(res2.manifest.session.ticks, 2);
+  // Tick-0 SVG in the same folder is still replayable alongside tick-2 SVG.
+  assert.equal((await replay(svg0File, { piece: modulePath, cwd: dir })).match, true);
+
+  // Refuses mismatched tick count (e.g. a later save overwritten onto the companion file).
+  fs.writeFileSync(path.join(dir, sess2Name), JSON.stringify({ ...saved2, ticks: 5 }));
+  await assert.rejects(replay(svg2File, { piece: modulePath, cwd: dir }), /drawn from 2 ticks of its session, and .* holds 5/);
+
+  // Refuses mismatched input log digest.
+  fs.writeFileSync(path.join(dir, sess2Name), JSON.stringify({ ...saved2, log: [] }));
+  await assert.rejects(replay(svg2File, { piece: modulePath, cwd: dir }), /log has digest .* holds another log/);
+
+  // Refuses missing companion session.
+  fs.rmSync(path.join(dir, sess2Name));
+  await assert.rejects(replay(svg2File, { piece: modulePath, cwd: dir }), /no file of that name is beside it/);
+});

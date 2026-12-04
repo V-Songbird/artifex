@@ -322,7 +322,7 @@ function html(bundle, options = {}) {
       </div>
       <div class="note" id="describe" role="status" aria-live="polite"></div>
       <div class="note" id="soundnote" role="status" aria-live="polite"></div>
-      <div class="note">Press on the piece, or focus it and use the keys, to play. Restart plays again from the same seed. Its film and stills come from a saved session: npm run film or npm run still with --session.</div>
+      <div class="note">Press on the piece, or focus it and use the keys, to play. Restart plays again from the same seed. PNG (and SVG when vector is declared) saves the current tick, and film buttons save the session played so far (pausing live play while exporting and resuming afterward), each downloading its matching .session.json companion for npm run replay.</div>
     </div>
 
     <div class="group" id="paramsGroup" hidden>
@@ -501,7 +501,7 @@ var box = document.getElementById('pieces');
 names.forEach(function (n) {
   var b = document.createElement('button');
   b.innerHTML = n + '<span class="kind">' + kindOf(piece.validate(EXAMPLES[n])) + '</span>';
-  b.onclick = function () { select(n); };
+  b.onclick = function () { if (exportPauses) return; select(n); };
   b.dataset.name = n;
   box.appendChild(b);
 });
@@ -538,22 +538,23 @@ function select(name) {
   hoverPoint = null;
   syncTargets([]);
   var can = current.outputs.indexOf('vector') >= 0;
-  document.getElementById('svg').disabled = !can || !!current.play;
-  document.getElementById('svgnote').textContent = current.play
-    ? 'PNG and SVG come from a saved session while the piece is played.'
-    : can
-    ? 'SVG saves this frame as vector paths, sharp at any size.'
+  var canFilm = !!(current.time || current.play);
+  document.getElementById('svg').disabled = !can;
+  document.getElementById('svgnote').textContent = can
+    ? current.play
+      ? 'SVG saves the current tick as vector paths with its matching .session.json companion. Live play pauses during export and resumes afterward.'
+      : 'SVG saves this frame as vector paths, sharp at any size.'
     : 'SVG is off: this piece draws pixels, not vector paths. Export PNG instead.';
-  document.getElementById('video').disabled = !current.time || videoBusy;
+  document.getElementById('video').disabled = !canFilm || videoBusy;
   document.getElementById('videonote').textContent = '';
   document.getElementById('videofigures').textContent = '';
   document.getElementById('filmfigures').textContent = '';
-  Array.prototype.forEach.call(filmButtons, function (b) { b.disabled = !current.time || filmBusy; });
+  Array.prototype.forEach.call(filmButtons, function (b) { b.disabled = !canFilm || filmBusy; });
   document.getElementById('filmnote').textContent = current.time
     ? render.playheads(current).length + ' frames, each encoded at its own time however long it takes to draw'
       + (current.sound ? ', with the soundtrack the piece declares.' : '.')
     : current.play
-    ? 'An interactive piece\\u2019s film is made from a saved session: npm run film -- ' + currentName + ' --session <file>.'
+    ? 'Exports the session played so far at ' + current.play.hz + ' frames a second, with any sound cues pushed so far and its matching .session.json companion. Live play pauses during export and resumes afterward.'
     : film.stillFilmRefusal(current).replace(/^./, function (c) { return c.toUpperCase(); });
   offerFilm();
   Array.prototype.forEach.call(box.children, function (b) { b.classList.toggle('on', b.dataset.name === name); });
@@ -569,14 +570,23 @@ var asked = {}, filmOffer = null;
 
 function offerFilm() {
   var p = current;
+  var probe = p.play ? { size: p.size, time: { duration: 1 / p.play.hz, hz: p.play.hz }, sound: function () {} } : p;
   document.getElementById('mp4').hidden = false;
   document.getElementById('webm').hidden = true;
-  filmOffer = exporter.filmOffer(p, asked).then(function (choice) {
+  filmOffer = exporter.filmOffer(probe, asked).then(function (choice) {
     // An answer about a piece no longer selected says nothing about this one.
     if (p === current) {
       document.getElementById('mp4').hidden = choice.format === 'webm';
       document.getElementById('webm').hidden = choice.format !== 'webm';
-      document.getElementById('videonote').textContent = choice.format === 'webm' ? exporter.webmNote(p, choice.reason) : '';
+      document.getElementById('videonote').textContent = choice.format === 'webm'
+        ? (p.play
+          ? 'Records the session played so far in real time and without sound (with its matching .session.json companion), because '
+            + (choice.reason === 'soundtrack'
+              ? 'this browser encodes neither AAC nor Opus for session sound cues.'
+              : 'this browser cannot encode the MP4 film.')
+            + ' Live play pauses during export and resumes afterward.'
+          : exporter.webmNote(p, choice.reason))
+        : '';
     }
     return choice;
   });
@@ -615,6 +625,7 @@ function buildParams() {
     r.setAttribute('aria-label', k);
     r.setAttribute('aria-describedby', why.id);
     r.oninput = function () {
+      if (exportPauses) return;
       overrides[k] = Number(r.value);
       val.textContent = Number(r.value).toFixed(2);
       resolve(true);
@@ -675,6 +686,7 @@ function buildBox() {
     r.value = current.size[k];
     r.setAttribute('aria-label', 'box ' + axis[1]);
     r.oninput = function () {
+      if (exportPauses) return;
       val.textContent = r.value;
       var box = { w: current.size.w, h: current.size.h };
       box[k] = Number(r.value);
@@ -719,16 +731,22 @@ function fitPlayer() {
 }
 
 function buildControls(ready) {
-  document.getElementById('previewMode').disabled = !ready;
-  document.getElementById('play').disabled = !ready || !current.time;
-  document.getElementById('t').disabled = !ready || !current.time;
-  document.getElementById('svg').disabled = !ready || current.outputs.indexOf('vector') < 0 || !!current.play;
-  document.getElementById('video').disabled = !ready || !current.time || videoBusy;
-  Array.prototype.forEach.call(filmButtons, function (b) { b.disabled = !ready || !current.time || filmBusy; });
-  // A frame of a game being played names no session to make it again, so exports wait for a saved one.
-  Array.prototype.forEach.call(document.querySelectorAll('[data-png]'), function (b) { b.disabled = !ready || !!current.play; });
-  document.getElementById('restart').disabled = !ready || !current.play;
-  document.getElementById('saveSession').disabled = !ready || !current.play;
+  var canFilm = !!(current.time || current.play);
+  var locked = exportPauses > 0;
+  document.getElementById('previewMode').disabled = !ready || locked;
+  document.getElementById('play').disabled = !ready || !current.time || locked;
+  document.getElementById('t').disabled = !ready || !current.time || locked;
+  document.getElementById('svg').disabled = !ready || locked || current.outputs.indexOf('vector') < 0;
+  document.getElementById('video').disabled = !ready || locked || !canFilm || videoBusy;
+  Array.prototype.forEach.call(filmButtons, function (b) { b.disabled = !ready || locked || !canFilm || filmBusy; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-png]'), function (b) { b.disabled = !ready || locked; });
+  document.getElementById('restart').disabled = !ready || !current.play || locked;
+  document.getElementById('saveSession').disabled = !ready || !current.play || locked;
+  document.getElementById('seed').disabled = locked;
+  document.getElementById('reroll').disabled = locked;
+  Array.prototype.forEach.call(box.children, function (b) { b.disabled = locked; });
+  Array.prototype.forEach.call(document.getElementById('params').children, function (n) { if (n.type === 'range') n.disabled = locked; });
+  Array.prototype.forEach.call(document.getElementById('boxes').children, function (n) { if (n.type === 'range') n.disabled = locked; });
 }
 
 function failBuild(message) {
@@ -832,7 +850,7 @@ function resolve(keepSession) {
 // that arrived since the last tick go to the next one. Then the piece is drawn
 // once, at its session time: the tick plus the part of one already passed.
 var MAX_CATCHUP = 4;
-var playSession = null, playOrigin = 0, playQueue = [], playRaf = 0, tickHook = null, described = null;
+var playSession = null, playOrigin = 0, playQueue = [], playRaf = 0, playRunning = false, pointerDown = false, exportPauses = 0, exportResumeSession = null, tickHook = null, described = null;
 // Declared targets: live list, focused target name (passed as clock.focus), hover coordinates, and re-entry guard.
 var focusedTarget = null, lastTargets = [], hoverPoint = null, syncingTargets = false;
 // The live sound of a session: all live cues and the shared room route through
@@ -859,7 +877,7 @@ function updateCursor() {
 }
 
 function activateTarget(name) {
-  if (!playSession || !listens('pointer')) return;
+  if (!playSession || exportPauses || !listens('pointer')) return;
   var list = lastTargets;
   try { list = playSession.targets((playSession.tick + 1) / current.play.hz); } catch (e) { /* fall back to lastTargets */ }
   var pt = playMod.hitPoint(list, name);
@@ -1084,10 +1102,14 @@ function playCues(s) {
 
 function startPlay(keepLive) {
   cancelAnimationFrame(playRaf);
+  playRaf = 0;
+  playRunning = false;
+  exportResumeSession = null;
   if (!keepLive) {
     resetLiveSound();
     playQueue = [];
     keysDown = {};
+    pointerDown = false;
     described = null;
     focusedTarget = null;
     lastTargets = [];
@@ -1107,13 +1129,20 @@ function startPlay(keepLive) {
     'ticks <b>' + current.play.hz + '</b> a second',
   ].join('<br>');
   toUrl();
-  drawPlay(now);
-  playRaf = requestAnimationFrame(playStep);
+  if (drawPlay(now)) {
+    if (exportPauses > 0) {
+      exportResumeSession = playSession;
+    } else {
+      playRunning = true;
+      playRaf = requestAnimationFrame(playStep);
+    }
+  }
 }
 
 function playStep(now) {
+  playRaf = 0;
   var s = playSession;
-  if (!s) return;
+  if (!s || !playRunning) return;
   var hz = current.play.hz;
   // Hidden, the page holds its tick: the time it was hidden never reaches the session.
   if (document.hidden) holdTick(now);
@@ -1123,14 +1152,79 @@ function playStep(now) {
     // A step that throws, or a session at its cap, stops play; the ticks played so far stay saveable.
     try { s.advance(playQueue.splice(0)); } catch (e) {
       err.textContent = 'Play stopped at tick ' + s.tick + ': ' + String(e.message || e) + '. Save session keeps the ticks played so far.';
+      playRunning = false;
       cancelAnimationFrame(playRaf);
+      playRaf = 0;
       return;
     }
     if (tickHook) tickHook(s);
   }
   playCues(s);
   if (!drawPlay(now)) return;
-  playRaf = requestAnimationFrame(playStep);
+  if (playRunning) playRaf = requestAnimationFrame(playStep);
+}
+
+// Pause live RAF stepping and lock session-mutating controls during an active
+// export so ticks do not advance or compete with encoding/audio, then restore
+// controls and resume from the exact same tick afterward unless play was
+// already stopped or the session changed.
+function pausePlayForExport() {
+  if (!playSession) return null;
+  if (exportPauses === 0 && playRunning) {
+    exportResumeSession = playSession;
+    playRunning = false;
+    cancelAnimationFrame(playRaf);
+    playRaf = 0;
+  }
+  exportPauses++;
+  buildControls(!!solved);
+  return true;
+}
+
+function resumePlayAfterExport(token) {
+  if (!token) return;
+  exportPauses = Math.max(0, exportPauses - 1);
+  if (exportPauses === 0) {
+    buildControls(!!solved);
+    var target = exportResumeSession;
+    exportResumeSession = null;
+    if (target && playSession === target && !playRunning) {
+      holdTick(performance.now());
+      playRunning = true;
+      playRaf = requestAnimationFrame(playStep);
+    }
+  }
+}
+
+// Companion .session.json download uses its own object URL slot so it never
+// revokes the media blob URL held by core/export.js save() mid-download.
+var savedCompanion = null;
+function revokeCompanion() {
+  if (savedCompanion) URL.revokeObjectURL(savedCompanion);
+  savedCompanion = null;
+}
+function saveCompanion(file, name) {
+  if (window.addEventListener) window.addEventListener('pagehide', revokeCompanion);
+  revokeCompanion();
+  var a = document.createElement('a');
+  a.href = savedCompanion = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: 'application/json' }));
+  a.download = name;
+  a.click();
+}
+
+// Build the session film and solve for exporting the live session played so far.
+function sessionTarget() {
+  var file = sessionFile();
+  if (!file) return null;
+  var stem = file.seed + '-t' + file.ticks;
+  var sessionName = exporter.fileName('session', currentName, stem);
+  var p = playMod.film(current, file, sessionName);
+  var s = piece.solve(p, file.seed, file.params);
+  if (s.stages.error) {
+    var e = s.stages.error;
+    throw new Error('build stage "' + e.stage + '" (' + (e.at + 1) + ' of ' + e.of + ') threw: ' + e.message);
+  }
+  return { piece: p, solved: s, file: file, stem: stem, sessionName: sessionName };
 }
 
 // Holds the session at its tick as of now: time from here on starts after it.
@@ -1184,34 +1278,46 @@ function drawPlay(now) {
 var PLAY_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', ' ', 'Escape'], keysDown = {};
 function listens(kind) { return !!playSession && current.play.inputs.indexOf(kind) >= 0; }
 function pointerInput(kind) {
+  var isRelease = kind === 'up' || kind === 'cancel';
   return function (e) {
     if (!listens('pointer') || e.isPrimary === false) return;
+    if (kind === 'cancel' && !pointerDown) return;
+    if (exportPauses && (!isRelease || !pointerDown)) return;
     var r = c.getBoundingClientRect();
-    if (!(r.width > 0 && r.height > 0)) return;
-    var px = ((e.clientX - r.left) / r.width) * current.size.w;
-    var py = ((e.clientY - r.top) / r.height) * current.size.h;
+    var px, py;
+    if (r.width > 0 && r.height > 0 && typeof e.clientX === 'number' && typeof e.clientY === 'number') {
+      px = ((e.clientX - r.left) / r.width) * current.size.w;
+      py = ((e.clientY - r.top) / r.height) * current.size.h;
+    } else if (isRelease && hoverPoint) {
+      px = hoverPoint.x;
+      py = hoverPoint.y;
+    } else return;
     hoverPoint = { x: px, y: py };
     if (kind === 'down') {
+      pointerDown = true;
       focusedTarget = null;
       wakeSound();
       if (c.focus) c.focus();
       if (c.setPointerCapture && e.pointerId !== undefined) { try { c.setPointerCapture(e.pointerId); } catch (x) { /* a released pointer cannot be captured */ } }
+    } else if (isRelease) {
+      pointerDown = false;
     }
     if (current.play.targets) updateCursor();
     var last = playQueue[playQueue.length - 1];
     if (kind === 'move' && last && last.kind === 'move') playQueue.pop();
-    playQueue.push({ kind: kind, x: px, y: py });
+    playQueue.push({ kind: isRelease ? 'up' : kind, x: px, y: py });
     if (e.preventDefault) e.preventDefault();
   };
 }
 function keyInput(down) {
   return function (e) {
-    if (!listens('key') || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!listens('key')) return;
+    if (down && (exportPauses || e.repeat || e.ctrlKey || e.metaKey || e.altKey)) return;
     if (PLAY_KEYS.indexOf(e.key) < 0 && String(e.key).length !== 1) return;
     if (!down && !keysDown[e.key]) return;
     if (down) keysDown[e.key] = true;
     else delete keysDown[e.key];
-    e.preventDefault();
+    if (e.preventDefault) e.preventDefault();
     if (down) wakeSound();
     playQueue.push({ kind: 'key', key: e.key, down: down });
   };
@@ -1219,15 +1325,25 @@ function keyInput(down) {
 c.onpointerdown = pointerInput('down');
 c.onpointermove = pointerInput('move');
 c.onpointerup = pointerInput('up');
+c.onpointercancel = pointerInput('cancel');
 c.onpointerleave = function () { hoverPoint = null; updateCursor(); };
 c.onkeydown = keyInput(true);
 c.onkeyup = keyInput(false);
+// Catch releases that land after focus moves off the canvas (for example when
+// clicking an export button while holding a key or dragging) so held inputs
+// drain cleanly on the next tick instead of sticking.
+if (window.addEventListener) {
+  window.addEventListener('keyup', function (e) { if (e.target !== c) keyInput(false)(e); });
+  window.addEventListener('pointerup', function (e) { if (e.target !== c && pointerDown) pointerInput('up')(e); });
+  window.addEventListener('pointercancel', function (e) { if (e.target !== c && pointerDown) pointerInput('cancel')(e); });
+}
 
 // The session as save session writes it, or null for a piece without play.
 function sessionFile() { return playSession ? playSession.save() : null; }
 
-document.getElementById('restart').onclick = function () { if (playSession) resolve(); };
+document.getElementById('restart').onclick = function () { if (playSession && !exportPauses) resolve(); };
 document.getElementById('saveSession').onclick = function () {
+  if (exportPauses) return;
   var file = sessionFile();
   if (file) save(new Blob([JSON.stringify(file)], { type: 'application/json' }), exporter.fileName('session', currentName, file.seed));
 };
@@ -1320,7 +1436,10 @@ function stop() {
   cancelAnimationFrame(raf);
   silence();
   resetLiveSound();
+  playRunning = false;
+  exportResumeSession = null;
   cancelAnimationFrame(playRaf);
+  playRaf = 0;
   var b = document.getElementById('play');
   b.classList.remove('on');
   b.textContent = 'play';
@@ -1477,9 +1596,10 @@ document.getElementById('play').onclick = function () {
   })(performance.now());
 };
 
-document.getElementById('t').oninput = function () { stop(); t = Number(this.value) / 1000; frame(); };
-document.getElementById('seed').onchange = function () { stop(); resolve(); };
+document.getElementById('t').oninput = function () { if (exportPauses) return; stop(); t = Number(this.value) / 1000; frame(); };
+document.getElementById('seed').onchange = function () { if (exportPauses) return; stop(); resolve(); };
 document.getElementById('reroll').onclick = function () {
+  if (exportPauses) return;
   stop();
   document.getElementById('seed').value = Math.floor(Math.random() * 4294967296);
   resolve();
@@ -1487,12 +1607,32 @@ document.getElementById('reroll').onclick = function () {
 
 Array.prototype.forEach.call(document.querySelectorAll('[data-png]'), function (b) {
   b.onclick = function () {
-    if (!solved) return;
+    if (!solved || exportPauses) return;
     var k = Number(b.dataset.png);
-    var filename = exporter.fileName('png', currentName, solved.seed, k);
+    var pauseToken = pausePlayForExport();
+    var p = current, s = solved, at = t, target = null;
+    try {
+      if (playSession) {
+        target = sessionTarget();
+        p = target.piece;
+        s = target.solved;
+        at = 1;
+      }
+    } catch (e) {
+      resumePlayAfterExport(pauseToken);
+      err.textContent = String(e.message || e);
+      return;
+    }
+    var filename = target
+      ? exporter.fileName('png', currentName, target.stem, k)
+      : exporter.fileName('png', currentName, s.seed, k);
     // Drawn at the click, with the recipe as it stands then.
-    exporter.png(current, solved, t, k).then(function (blob) { save(blob, filename); })
-      .catch(function (e) { err.textContent = String(e.message || e); });
+    exporter.png(p, s, at, k).then(function (blob) {
+      save(blob, filename);
+      if (target) saveCompanion(target.file, target.sessionName);
+    })
+      .catch(function (e) { err.textContent = String(e.message || e); })
+      .finally(function () { resumePlayAfterExport(pauseToken); });
   };
 });
 
@@ -1503,8 +1643,26 @@ function recipe() {
 }
 
 document.getElementById('svg').onclick = function () {
-  if (!solved) return;
-  save(new Blob([exporter.svg(current, solved, t)], { type: 'image/svg+xml' }), exporter.fileName('svg', currentName, solved.seed));
+  if (!solved || exportPauses) return;
+  var pauseToken = pausePlayForExport();
+  try {
+    var p = current, s = solved, at = t, target = null;
+    if (playSession) {
+      target = sessionTarget();
+      p = target.piece;
+      s = target.solved;
+      at = 1;
+    }
+    var filename = target
+      ? exporter.fileName('svg', currentName, target.stem)
+      : exporter.fileName('svg', currentName, s.seed);
+    save(new Blob([exporter.svg(p, s, at)], { type: 'image/svg+xml' }), filename);
+    if (target) saveCompanion(target.file, target.sessionName);
+  } catch (e) {
+    err.textContent = String(e.message || e);
+  } finally {
+    resumePlayAfterExport(pauseToken);
+  }
 };
 
 // THE FILMS, from core/export.js: the real-time WebM, offered only where the
@@ -1514,33 +1672,64 @@ document.getElementById('svg').onclick = function () {
 // runs for the length of the film and nothing stops anyone choosing another
 // piece while it does.
 async function exportVideo() {
-  var p = current, s = solved, name = currentName;
+  var p = current, s = solved, name = currentName, live = !!playSession, target = null;
   if (!s) throw new Error(err.textContent || 'the piece has no successful build to export');
-  return exporter.webm(p, s, name);
+  var pauseToken = live ? pausePlayForExport() : null;
+  try {
+    if (live) {
+      target = sessionTarget();
+      p = target.piece;
+      s = target.solved;
+    }
+    var r = await exporter.webm(p, s, name);
+    if (target) {
+      r.name = exporter.fileName('webm', name, target.stem);
+      r.sessionFile = target.file;
+      r.sessionName = target.sessionName;
+    }
+    return r;
+  } finally {
+    resumePlayAfterExport(pauseToken);
+  }
 }
 
 async function exportFilm(opts) {
-  var p = current, s = solved, name = currentName;
+  var p = current, s = solved, name = currentName, live = !!playSession, target = null;
   if (!s) throw new Error(err.textContent || 'the piece has no successful build to export');
-  var callOpts = Object.assign({}, opts);
-  if (callOpts.bundle === undefined && !declared[name] && EXAMPLES[name] === bundledExamples[name]) callOpts.bundle = bundleSource();
-  var r = await exporter.mp4(p, s, name, callOpts);
-  // The exported solve's shot list, so npm run film marks its cuts without building the piece again:
-  // plain copies, so the report always serialises, and null unless every shot lies within the film's frames.
-  var list = s.state && s.state.cues && s.state.cues.shots;
-  r.shots = Array.isArray(list) && list.length && list.every(function (x) {
-    return x && typeof x.name === 'string' && x.name && Number.isInteger(x.start) && Number.isInteger(x.end) && x.start >= 0 && x.end > x.start && x.end <= r.frames;
-  }) ? list.map(function (x) { return { name: x.name, start: x.start, end: x.end }; }) : null;
-  return r;
+  var pauseToken = live ? pausePlayForExport() : null;
+  try {
+    if (live) {
+      target = sessionTarget();
+      p = target.piece;
+      s = target.solved;
+    }
+    var callOpts = Object.assign({}, opts);
+    if (callOpts.bundle === undefined && !live && !declared[name] && EXAMPLES[name] === bundledExamples[name]) callOpts.bundle = bundleSource();
+    var r = await exporter.mp4(p, s, name, callOpts);
+    if (target) {
+      r.name = exporter.fileName('mp4', name, target.stem, r.width + 'x' + r.height);
+      r.sessionFile = target.file;
+      r.sessionName = target.sessionName;
+    }
+    // The exported solve's shot list, so npm run film marks its cuts without building the piece again:
+    // plain copies, so the report always serialises, and null unless every shot lies within the film's frames.
+    var list = s.state && s.state.cues && s.state.cues.shots;
+    r.shots = Array.isArray(list) && list.length && list.every(function (x) {
+      return x && typeof x.name === 'string' && x.name && Number.isInteger(x.start) && Number.isInteger(x.end) && x.start >= 0 && x.end > x.start && x.end <= r.frames;
+    }) ? list.map(function (x) { return { name: x.name, start: x.start, end: x.end }; }) : null;
+    return r;
+  } finally {
+    resumePlayAfterExport(pauseToken);
+  }
 }
 
 filmButtons.forEach(function (button) {
   button.onclick = function () {
-    if (!solved || filmBusy) return;
+    if (!solved || filmBusy || exportPauses) return;
     var request = solved;
     var note = document.getElementById('filmnote');
     var figures = document.getElementById('filmfigures');
-    var total = render.playheads(current).length;
+    var total = playSession ? playSession.tick + 1 : render.playheads(current).length;
     filmBusy = true;
     filmButtons.forEach(function (b) { b.disabled = true; });
     err.textContent = '';
@@ -1559,6 +1748,7 @@ filmButtons.forEach(function (button) {
       },
     }).then(function (r) {
       save(r.blob, r.name);
+      if (r.sessionFile && r.sessionName) saveCompanion(r.sessionFile, r.sessionName);
       if (solved !== request) return;
       // The live note says what was saved; the route and timings stay on screen, outside it, unannounced.
       note.textContent = exporter.filmSaved(r);
@@ -1570,14 +1760,14 @@ filmButtons.forEach(function (button) {
     }).finally(function () {
       filmBusy = false;
       note.setAttribute('aria-busy', 'false');
-      filmButtons.forEach(function (b) { b.disabled = !solved || !current.time; });
+      buildControls(!!solved);
       if (solved !== request && note.textContent === lastNote) note.textContent = '';
     });
   };
 });
 
 document.getElementById('video').onclick = function () {
-  if (!solved || videoBusy) return;
+  if (!solved || videoBusy || exportPauses) return;
   var b = this;
   var request = solved;
   var note = document.getElementById('videonote');
@@ -1586,10 +1776,11 @@ document.getElementById('video').onclick = function () {
   videoBusy = true;
   err.textContent = '';
   figures.textContent = '';
-  var pendingNote = 'encoding ' + render.playheads(current).length + ' frames...';
+  var pendingNote = 'encoding ' + (playSession ? playSession.tick + 1 : render.playheads(current).length) + ' frames...';
   note.textContent = pendingNote;
   exportVideo().then(function (r) {
     save(r.blob, r.name);
+    if (r.sessionFile && r.sessionName) saveCompanion(r.sessionFile, r.sessionName);
     if (solved !== request) return;
     // The live note says what was saved; the timings stay on screen, outside it, unannounced.
     note.textContent = 'Saved the WebM film: ' + r.frames + ' frames, ' + r.seconds.toFixed(2) + ' s, '
@@ -1603,7 +1794,7 @@ document.getElementById('video').onclick = function () {
     err.textContent = String(e.message || e);
   }).finally(function () {
     videoBusy = false;
-    b.disabled = !solved || !current.time;
+    buildControls(!!solved);
     if (solved !== request && note.textContent === pendingNote) note.textContent = '';
   });
 };

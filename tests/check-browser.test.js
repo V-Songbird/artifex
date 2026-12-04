@@ -2756,12 +2756,31 @@ test('checkPlayFixture records parameter-slider session preservation and fails w
     params: { reach: 10 }, hz: 60, ticks: 10,
     log: [[1, 'down', 30, 30], [2, 'up', 30, 30], [3, 'move', 70, 50], [4, 'key', 'Enter', true]],
   };
-  const makePlayed = (override = {}) => ({
+  const makePlayed = (override = {}, liveOverride = {}) => ({
     session: baseSession,
     frames: Array.from({ length: 10 }, (_, i) => i + 1),
     rerun: 10,
     differs: null,
     heard: { cues: 2, heard: 2, sounding: 0, dropped: 0, sound: 'running' },
+    liveExport: {
+      buttons: { pngDisabled: [false, false, false], svgDisabled: true, film1Disabled: false, film2Disabled: false },
+      png: {
+        name: 'play-piece-1-t10@1x.png',
+        b64: Buffer.from('live-png').toString('base64'),
+        sessionName: 'play-piece-1-t10.session.json',
+        sessionText: JSON.stringify(baseSession),
+        resumedCleanly: true,
+      },
+      mp4: {
+        name: 'play-piece-1-t10-160x120.mp4',
+        b64: Buffer.from('live-mp4').toString('base64'),
+        sessionName: 'play-piece-1-t10.session.json',
+        sessionText: JSON.stringify(baseSession),
+        pausedCleanly: true,
+        resumedCleanly: true,
+      },
+      ...liveOverride,
+    },
     paramChange: {
       before: { play: { cues: 2, heard: 2 }, saved: baseSession },
       beforeState: '{"marks":[1],"cursor":{"x":4,"y":2}}',
@@ -2797,6 +2816,45 @@ test('checkPlayFixture records parameter-slider session preservation and fails w
     note: 'Session played again to tick 10 with the new parameters; state may differ where a parameter feeds step.',
     restartCleared: true,
   });
+  assert.equal(okReport.playFixture.liveExport.png.match, true);
+  assert.equal(okReport.playFixture.liveExport.png.ticks, 10);
+  assert.equal(okReport.playFixture.liveExport.png.sessionFile, 'play-piece-1-t10.session.json');
+  assert.equal(okReport.playFixture.liveExport.film.ticks, 10);
+  assert.equal(okReport.playFixture.liveExport.film.sessionFile, 'play-piece-1-t10.session.json');
+  assert.equal(okReport.playFixture.liveExport.film.replay.match, true);
+  assert.equal(okReport.playFixture.liveExport.pausedCleanly, true);
+  assert.equal(okReport.playFixture.liveExport.resumedCleanly, true);
+
+  // Fails if live button export did not pause/resume, enabled SVG on raster-only play-piece, or misnamed its companion session.
+  await assert.rejects(
+    checkPlayFixture({}, { timeoutMs: 60000 }, deps(makePlayed({}, {
+      mp4: {
+        name: 'play-piece-1-t10-160x120.mp4',
+        b64: Buffer.from('live-mp4').toString('base64'),
+        sessionName: 'play-piece-1-t10.session.json',
+        sessionText: JSON.stringify(baseSession),
+        pausedCleanly: false,
+        resumedCleanly: true,
+      },
+    }))),
+    /live button export did not meet contract/,
+  );
+  await assert.rejects(
+    checkPlayFixture({}, { timeoutMs: 60000 }, deps(makePlayed({}, { buttons: { pngDisabled: [false, false, false], svgDisabled: false, film1Disabled: false, film2Disabled: false } }))),
+    /live button export did not meet contract/,
+  );
+  await assert.rejects(
+    checkPlayFixture({}, { timeoutMs: 60000 }, deps(makePlayed({}, {
+      png: {
+        name: 'play-piece-1-t10@1x.png',
+        b64: Buffer.from('live-png').toString('base64'),
+        sessionName: 'play-piece-1.session.json',
+        sessionText: JSON.stringify(baseSession),
+        resumedCleanly: true,
+      },
+    }))),
+    /live export companion names .* do not match/,
+  );
 
   // Fails if slider move reset ticks to 0.
   const badReport = {};

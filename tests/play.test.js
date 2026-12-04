@@ -885,3 +885,28 @@ test('rerun supports params overrides, merges over file.params, preserves reduce
   }
   assert.throws(() => play.rerun(FIXTURE, saved, null, { now: 123 }), (e) => e instanceof PieceError && /now must be a function/.test(e.message));
 });
+
+test('play.film preserves vector outputs and handles tick-0 sessions cleanly for live still/SVG/film export', () => {
+  const { frameT } = require('../core/piece.js');
+  const { renderVector } = require('../core/render.js');
+  const vecPiece = { ...FIXTURE, outputs: ['raster', 'vector'] };
+  const s0 = play.session(vecPiece, 7);
+  const saved0 = JSON.parse(JSON.stringify(s0.save()));
+  const f0 = play.film(vecPiece, saved0, 'play-piece-7.session.json');
+  assert.deepEqual(f0.outputs, ['raster', 'vector'], 'play.film preserves vector output');
+  assert.deepEqual(playheads(f0), [0], 'tick-0 session film has one frame at t = 0');
+  assert.equal(frameT(f0, 1), 0, 't = 1 quantizes to 0 for a 1-frame tick-0 session');
+  const vec0 = renderVector(f0, { seed: f0.seed, t: 1 });
+  assert.equal(vec0.manifest.t, 0);
+  assert.deepEqual(vec0.manifest.session, { hz: 60, ticks: 0, digest: play.digest([]), file: 'play-piece-7.session.json' });
+  s0.advance([{ kind: 'down', x: 30, y: 40 }]);
+  s0.advance([]);
+  const saved2 = JSON.parse(JSON.stringify(s0.save()));
+  const f2 = play.film(vecPiece, saved2, 'play-piece-7.session.json');
+  assert.equal(playheads(f2).length, 3);
+  assert.equal(frameT(f2, 1), 1);
+  const vec2 = renderVector(f2, { seed: f2.seed, t: 1 });
+  assert.equal(vec2.manifest.t, 1);
+  assert.deepEqual(vec2.manifest.session, { hz: 60, ticks: 2, digest: play.digest(saved2.log), file: 'play-piece-7.session.json' });
+  assert.notEqual(vec2.svg, vec0.svg);
+});

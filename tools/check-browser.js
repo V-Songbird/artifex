@@ -1475,6 +1475,96 @@ async function playFixtureSteps(report, options, { dir, edge, exportFilm, still,
     // Moving a parameter slider keeps the live session by replaying its log
     // silently with the new parameters, without resetting ticks or sounding cues again.
     await clickEl('studioOpen');
+    // Live-session exports directly from the page's own PNG and MP4 buttons,
+    // capturing BOTH the media download and its automatic -t<ticks>.session.json
+    // companion (without calling api.saveSession()), verifying SVG stays disabled
+    // on raster-only play-piece and live play pauses & resumes cleanly.
+    const liveExport = await evaluateInPieces(client, `(async () => {
+      const api = window.__artifex;
+      const buttons = {
+        pngDisabled: Array.from(document.querySelectorAll('[data-png]')).map((b) => b.disabled),
+        svgDisabled: document.getElementById('svg').disabled,
+        film1Disabled: document.getElementById('film1').disabled,
+        film2Disabled: document.getElementById('film2').disabled,
+      };
+      const toB64 = async (blob) => {
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        return btoa(bin);
+      };
+      const made = URL.createObjectURL, click = HTMLAnchorElement.prototype.click;
+      const captureDownloads = async (trigger, timeoutMs, onTick) => {
+        const byUrl = new Map(), got = [];
+        let tickAtDone = null;
+        const probe = onTick ? setInterval(() => onTick(api.read().play.tick), 25) : null;
+        try {
+          await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('live button export timed out after ' + got.length + ' download(s)')), timeoutMs);
+            URL.createObjectURL = (b) => {
+              const u = made.call(URL, b);
+              byUrl.set(u, b);
+              return u;
+            };
+            HTMLAnchorElement.prototype.click = function () {
+              got.push({ name: this.download, blob: byUrl.get(this.href) || null });
+              if (got.length >= 2) {
+                clearTimeout(timer);
+                tickAtDone = api.read().play.tick;
+                resolve();
+              }
+            };
+            trigger();
+          });
+        } finally {
+          if (probe) clearInterval(probe);
+          URL.createObjectURL = made;
+          HTMLAnchorElement.prototype.click = click;
+        }
+        return { got, tickAtDone };
+      };
+      const pngCap = await captureDownloads(() => document.querySelector('[data-png="1"]').click(), 10000);
+      // Let live play advance past the PNG's tick before saving MP4, proving the
+      // PNG's companion session file stays replayable after live play moves on.
+      const pngWaitStart = performance.now();
+      while (api.read().play.tick <= pngCap.tickAtDone && performance.now() - pngWaitStart < 2000) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      const pngTickAfterResume = api.read().play.tick;
+      const ticksDuring = [];
+      let tickBefore = null;
+      const mp4Cap = await captureDownloads(() => {
+        tickBefore = api.read().play.tick;
+        document.getElementById('film2').click();
+      }, 60000, (tk) => ticksDuring.push(tk));
+      const waitStart = performance.now();
+      while (api.read().play.tick <= mp4Cap.tickAtDone && performance.now() - waitStart < 2000) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      const tickAfterResume = api.read().play.tick;
+      const pngMedia = pngCap.got.find((d) => d.name.endsWith('.png'));
+      const pngSess = pngCap.got.find((d) => d.name.endsWith('.session.json'));
+      const mp4Media = mp4Cap.got.find((d) => d.name.endsWith('.mp4'));
+      const mp4Sess = mp4Cap.got.find((d) => d.name.endsWith('.session.json'));
+      return {
+        buttons,
+        png: pngMedia && pngSess ? {
+          name: pngMedia.name,
+          b64: await toB64(pngMedia.blob),
+          sessionName: pngSess.name,
+          sessionText: await pngSess.blob.text(),
+          resumedCleanly: pngTickAfterResume > pngCap.tickAtDone,
+        } : null,
+        mp4: mp4Media && mp4Sess ? {
+          name: mp4Media.name,
+          b64: await toB64(mp4Media.blob),
+          sessionName: mp4Sess.name,
+          sessionText: await mp4Sess.blob.text(),
+          pausedCleanly: mp4Cap.tickAtDone === tickBefore && ticksDuring.every((tk) => tk === tickBefore),
+          resumedCleanly: tickAfterResume > mp4Cap.tickAtDone,
+        } : null,
+      };
+    })()`);
     const paramMove = await evaluate(client, `(() => {
       const api = window.__artifex, p = api.examples[${JSON.stringify(name)}];
       const before = { play: api.read().play, saved: api.saveSession() };
@@ -1509,7 +1599,7 @@ async function playFixtureSteps(report, options, { dir, edge, exportFilm, still,
       return { next, newDigest, oldDigest, restarted };
     })()`);
     pageErrors(client, context);
-    return { ...recorded, ...verdict, heard, paramChange: { ...paramMove, ...paramAfter } };
+    return { ...recorded, ...verdict, heard, liveExport, paramChange: { ...paramMove, ...paramAfter } };
   });
   const { session } = played;
   const kinds = [...new Set(session.log.map((row) => row[1]))].sort();
@@ -1557,6 +1647,39 @@ async function playFixtureSteps(report, options, { dir, edge, exportFilm, still,
   const shown = await (replay ?? require('./replay.js').replay)(file, { browser, piece: PLAY_FIXTURE });
   fixture.still = { tick: middle, match: shown.match, file: slash(file), detail: shown.detail };
   if (!shown.match) throw new Error('browser: the play fixture\'s still DIFFERS on replay: ' + shown.detail);
+  const le = played.liveExport;
+  if (!le || !le.buttons || le.buttons.pngDisabled.some(Boolean) || !le.buttons.svgDisabled
+    || le.buttons.film1Disabled || le.buttons.film2Disabled
+    || !le.png || !le.png.name || !le.png.b64 || !le.png.sessionName || !le.png.sessionText
+    || !le.mp4 || !le.mp4.name || !le.mp4.b64 || !le.mp4.sessionName || !le.mp4.sessionText
+    || !le.mp4.pausedCleanly || !le.mp4.resumedCleanly) {
+    throw new Error('browser: the play fixture\'s live button export did not meet contract: ' + JSON.stringify({
+      buttons: le?.buttons, pausedCleanly: le?.mp4?.pausedCleanly, resumedCleanly: le?.mp4?.resumedCleanly,
+      pngSession: le?.png?.sessionName, mp4Session: le?.mp4?.sessionName,
+    }));
+  }
+  const livePngSession = JSON.parse(le.png.sessionText);
+  const liveMp4Session = JSON.parse(le.mp4.sessionText);
+  const wantPngSess = `${name}-${livePngSession.seed}-t${livePngSession.ticks}.session.json`;
+  const wantMp4Sess = `${name}-${liveMp4Session.seed}-t${liveMp4Session.ticks}.session.json`;
+  if (le.png.sessionName !== wantPngSess || le.mp4.sessionName !== wantMp4Sess) {
+    throw new Error(`browser: live export companion names ${JSON.stringify([le.png.sessionName, le.mp4.sessionName])} do not match ${JSON.stringify([wantPngSess, wantMp4Sess])}`);
+  }
+  const livePngFile = path.join(dir, path.basename(le.png.name));
+  await fs.writeFile(path.join(dir, path.basename(le.png.sessionName)), le.png.sessionText);
+  await fs.writeFile(livePngFile, Buffer.from(le.png.b64, 'base64'));
+  const livePngShown = await (replay ?? require('./replay.js').replay)(livePngFile, { browser, piece: PLAY_FIXTURE });
+  if (!livePngShown.match) throw new Error('browser: the play fixture\'s live PNG DIFFERS on replay: ' + livePngShown.detail);
+  const liveMp4File = path.join(dir, path.basename(le.mp4.name));
+  await fs.writeFile(path.join(dir, path.basename(le.mp4.sessionName)), le.mp4.sessionText);
+  const liveFilmHolder = {};
+  await replayFilm(liveFilmHolder, 'the play fixture live film', liveMp4File, Buffer.from(le.mp4.b64, 'base64'), report, options, { replay, piece: PLAY_FIXTURE });
+  fixture.liveExport = {
+    png: { ticks: livePngSession.ticks, sessionFile: le.png.sessionName, match: livePngShown.match, file: slash(livePngFile), detail: livePngShown.detail },
+    film: { ticks: liveMp4Session.ticks, sessionFile: le.mp4.sessionName, replay: liveFilmHolder.replay },
+    pausedCleanly: true,
+    resumedCleanly: true,
+  };
   return fixture;
 }
 
