@@ -391,4 +391,41 @@ function framePoint(m, p) {
   return [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]];
 }
 
-module.exports = { layer, sibling, sprite, held, partFrames, framePoint, BUDGET, MAX_SCALE, MAX_BAKE };
+function finiteTuple(v, n) {
+  if (v.length !== n) return false;
+  for (let i = 0; i < n; i++) if (!Number.isFinite(v[i])) return false;
+  return true;
+}
+
+function showInput(v) {
+  if (Array.isArray(v)) {
+    if (v.length > 6) return `an array of length ${v.length}`;
+    return `[${Array.from(v, (x) => (typeof x === 'string' ? `'${x}'` : x === null ? 'null' : typeof x === 'object' ? 'an object' : String(x))).join(', ')}]`;
+  }
+  if (typeof v === 'string') return `'${v}'`;
+  if (v === null) return 'null';
+  if (typeof v === 'object') return 'an object';
+  return String(v);
+}
+
+/** Where the world point `p`, [x, y], sits in a part's own frame under its transform `m`. */
+function invFramePoint(m, p) {
+  if (!Array.isArray(m)) throw new TypeError(`invFramePoint: m must be an array of six finite numbers, got ${showInput(m)}`);
+  if (!finiteTuple(m, 6)) throw new RangeError(`invFramePoint: m must be six finite numbers, got ${showInput(m)}`);
+  if (!Array.isArray(p)) throw new TypeError(`invFramePoint: p must be an array of two finite numbers, got ${showInput(p)}`);
+  if (!finiteTuple(p, 2)) throw new RangeError(`invFramePoint: p must be two finite numbers, got ${showInput(p)}`);
+  const det = m[0] * m[3] - m[1] * m[2];
+  if (!(Number.isFinite(det) && Math.abs(det) > 0)) {
+    throw new RangeError(`invFramePoint: m must be invertible (non-zero finite determinant), got determinant ${det}`);
+  }
+  const dx = p[0] - m[4];
+  const dy = p[1] - m[5];
+  const x = (m[3] * dx - m[2] * dy) / det;
+  const y = (m[0] * dy - m[1] * dx) / det;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    throw new RangeError(`invFramePoint: inverse point must be finite, got [${x}, ${y}]`);
+  }
+  return [x, y];
+}
+
+module.exports = { layer, sibling, sprite, held, partFrames, framePoint, invFramePoint, BUDGET, MAX_SCALE, MAX_BAKE };

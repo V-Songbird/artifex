@@ -76,7 +76,7 @@ require('artifex/core/image.js')   // sample, tone, toneField, fit, show, sharpe
 require('artifex/core/time.js')    // span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars, shots, shotAt, spring, follow, recoil, looped, palindrome, cadence, speechTrack, expoScale, cubicBezier, timeRemap, matchedCut
 require('artifex/core/instruments.js') // recipe, play, INSTRUMENTS
 require('artifex/core/score.js')   // euclid, tones, shift, lead, barCuts, extendChord, scale, express, phraseGrid
-require('artifex/core/layer.js')   // layer, sibling, sprite, held, BUDGET, MAX_SCALE, MAX_BAKE, partFrames, framePoint
+require('artifex/core/layer.js')   // layer, sibling, sprite, held, BUDGET, MAX_SCALE, MAX_BAKE, partFrames, framePoint, invFramePoint
 require('artifex/core/sim.js')     // simulate, chain, ring, grid, fluid, contactCues
 require('artifex/core/particles.js') // particles
 require('artifex/core/medium.js')  // medium, pigment
@@ -98,7 +98,7 @@ require('<library root>/core/render.js') // drawFrame, renderVector, playheads, 
 | 3D armatures, IK, turned volumes & geodesic mesh skinning | `armature.js` (`pose`, `reach`, `fabrik`, `stance`, `project`, `chainOutline`, `volumeOutline`, `trace`, `recess`), `path.js` (`crossContours`), `deform.js` (`shapeMesh`, `deformer`, `riders`, `squashStretch`) |
 | Rule growth, rigid/cloth physics, 2D fluids & stateless particles | `grow.js` (`stipple`, `colonise`, `lsystem`, `turtle`, `differential`, `grayScott`), `sim.js` (`simulate`, `fluid`, `contactCues`), `particles.js` |
 | Perceptual/spectral colour, height/DOF maps & wet paint sheets | `colour.js` (`mix`, `mixOklch`, `mixPigment`, `mixSpectral`, `gradientStops`, `kelvin`, `toneMap`), `maps.js` (`guidedFilter`, `slopeBlur`, `shade`, `relief`, `coc`, `variableBlur`, `toImage`), `medium.js` |
-| Frame-exact cuts, springs, gaits, lip-sync, captions & caching | `time.js` (`shots`, `spring`, `follow`, `recoil`, `gaitAt`, `looped`, `speechTrack`, `timeRemap`, `matchedCut`), `captions.js`, `layer.js` (`layer`, `sprite`, `partFrames`) |
+| Frame-exact cuts, springs, gaits, lip-sync, captions & caching | `time.js` (`shots`, `spring`, `follow`, `recoil`, `gaitAt`, `looped`, `speechTrack`, `timeRemap`, `matchedCut`), `captions.js`, `layer.js` (`layer`, `sprite`, `partFrames`, `invFramePoint`) |
 | Physical synthesis, waveguides, acoustic instruments & scores | `sound.js` (`sumInto`, `voice`, `ambience`, `room`, `reverb`, `pluck`, `formant`, `bowed`, `reed`, `modes`, `impact`, `shaker`, `friction`, `bubble`, `wind`, `chip`, `foley`, `duck`, `virtualBass`, `haasWidth`, `decorrelate`), `instruments.js`, `score.js` |
 
 ## The contract

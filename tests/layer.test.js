@@ -955,3 +955,102 @@ test('partFrames carries a parent\'s move, turn and squash to every part below i
     [{ name: 'a' }, [1, 0, 0, 1, 0], /^RangeError: partFrames: at must be six finite numbers$/],
   ]) assert.throws(() => partFrames(root, at), message);
 });
+
+test('invFramePoint inverts framePoint across nested partFrames transforms and does not mutate inputs', () => {
+  const { partFrames, framePoint, invFramePoint } = require('../core/layer.js');
+  const close = (got, want, what) => got.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 1e-12, `${what}: ${got} is not ${want}`));
+
+  // Exact hand-worked cases: identity, shear with translation, mirror + rotation.
+  close(invFramePoint([1, 0, 0, 1, 0, 0], [3.5, -2.25]), [3.5, -2.25], 'identity');
+  // m = [2, 1, 3, 4, 10, -5] -> det = 5; framePoint(m, [4, -1]) = [15, -5]
+  close(invFramePoint([2, 1, 3, 4, 10, -5], [15, -5]), [4, -1], 'shear and translation');
+  // Quarter turn + mirror x + scale y: [0, -2, 0.5, 0, 10, 20] -> det = 1
+  close(invFramePoint([0, -2, 0.5, 0, 10, 20], [11.5, 12]), [4, 3], 'mirrored rotation');
+
+  // Deep nested partFrames chain combining translation, rotation, mirror/negative scale and non-uniform scale.
+  const camera = [1.25, -0.15, 0.2, 0.9, -35, 18];
+  const rig = {
+    name: 'root', at: [100, -40], turn: 0.73, scale: [1.5, 0.6],
+    kids: [
+      {
+        name: 'mirrorX', at: [14, -9], turn: -1.12, scale: [-1, 1],
+        kids: [
+          {
+            name: 'squash', at: [-6, 11], turn: 0.45, scale: [2.4, 0.35],
+            kids: [{ name: 'tip', at: [8, -3], turn: -2.3, scale: [-0.8, -1.7] }],
+          },
+        ],
+      },
+      { name: 'mirrorY', at: [-20, 5], turn: Math.PI / 3, scale: [0.5, -2.2] },
+    ],
+  };
+  const frames = partFrames(rig, camera);
+  const samples = [[0, 0], [1, 0], [0, 1], [7.25, -13.5], [-42.1, 19.8]];
+  for (const [name, m] of frames) {
+    const frozenM = Object.freeze(m.slice());
+    for (const p of samples) {
+      const frozenP = Object.freeze(p.slice());
+      const world = framePoint(frozenM, frozenP);
+      const back = invFramePoint(frozenM, Object.freeze(world.slice()));
+      close(back, p, `${name} invFramePoint(framePoint(${p}))`);
+      const local = invFramePoint(frozenM, frozenP);
+      const forward = framePoint(frozenM, local);
+      close(forward, p, `${name} framePoint(invFramePoint(${p}))`);
+      assert.deepEqual(frozenM, m, `${name} matrix was not mutated`);
+      assert.deepEqual(frozenP, p, `${name} point was not mutated`);
+    }
+  }
+});
+
+test('invFramePoint refuses malformed, singular and overflowing inputs with the library message pattern', () => {
+  const { partFrames, invFramePoint } = require('../core/layer.js');
+  const id = [1, 0, 0, 1, 0, 0];
+  const pt = [3, 4];
+
+  for (const badM of [null, undefined, 42, 'm', {}, Object.create(null)]) {
+    assert.throws(() => invFramePoint(badM, pt), (e) => e instanceof TypeError
+      && /^invFramePoint: m must be an array of six finite numbers, got /.test(e.message), String(badM === null ? 'null' : typeof badM));
+  }
+  const sparseM = new Array(6);
+  sparseM[0] = 1; sparseM[3] = 1;
+  for (const badM of [[1, 0, 0, 1], [1, 0, 0, 1, 0, 0, 0], [1, 0, 0, 1, 0, NaN], [1, 0, 0, 1, Infinity, 0], [1, 0, 0, 1, -Infinity, 0], [1, 0, 0, 1, 0, '0'], sparseM]) {
+    assert.throws(() => invFramePoint(badM, pt), (e) => e instanceof RangeError
+      && /^invFramePoint: m must be six finite numbers, got /.test(e.message));
+  }
+
+  for (const badP of [null, undefined, 0, 'p', {}, Object.create(null)]) {
+    assert.throws(() => invFramePoint(id, badP), (e) => e instanceof TypeError
+      && /^invFramePoint: p must be an array of two finite numbers, got /.test(e.message));
+  }
+  const sparseP = new Array(2);
+  sparseP[0] = 1;
+  for (const badP of [[1], [1, 2, 3], [NaN, 0], [0, Infinity], [-Infinity, 0], ['1', 2], sparseP]) {
+    assert.throws(() => invFramePoint(id, badP), (e) => e instanceof RangeError
+      && /^invFramePoint: p must be two finite numbers, got /.test(e.message));
+  }
+
+  const collapsed = partFrames({ name: 'flat', at: [5, 7], turn: 0.7, scale: [2, 0], kids: [{ name: 'child', at: [3, 4], turn: 0.9 }] });
+  for (const singular of [
+    [0, 0, 0, 1, 5, 6],
+    [2, 0, 0, 0, 5, 6],
+    [0, 0, 0, 0, 0, 0],
+    [2, 4, 1, 2, 3, -1],
+    [-3, 6, 1.5, -3, 0, 0],
+    collapsed.get('flat'),
+    collapsed.get('child'),
+    [1e-200, 0, 0, 1e-200, 0, 0],
+    [1e200, 0, 0, 1e200, 0, 0],
+    [1e200, 1e200, 1e200, 1e200, 0, 0],
+  ]) {
+    assert.throws(() => invFramePoint(singular, pt), (e) => e instanceof RangeError
+      && /^invFramePoint: m must be invertible \(non-zero finite determinant\), got determinant /.test(e.message));
+  }
+
+  for (const [m, p] of [
+    [[1e-300, 0, 0, 1, 0, 0], [1e100, 0]],
+    [[1, 0, 0, 1, -1e308, 0], [1e308, 0]],
+  ]) {
+    assert.throws(() => invFramePoint(m, p), (e) => e instanceof RangeError
+      && /^invFramePoint: inverse point must be finite, got /.test(e.message));
+  }
+});

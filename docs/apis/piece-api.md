@@ -1551,7 +1551,7 @@ Run `node --test tests/layer.test.js` for the sprite rules: one bake per solve a
 | `scale` | `1` | A number, or `[sx, sy]`, the part is scaled by at its origin. A squash here deforms every part below it. |
 | `kids` | `[]` | The parts attached to this one. |
 
-A part's transform is its parent's followed by its own move, turn and scale. `at`, the second argument, is the frame the root sits in, six finite numbers, and defaults to no transform. `framePoint(m, [x, y])` returns where a point in a part's own frame lands under its transform `m`: the place of a contact, a held thing or a sound's source. A part without a name, a name used twice, `kids` that is not a list and a value that is not a finite number each throw, naming the part.
+A part's transform is its parent's followed by its own move, turn and scale. `at`, the second argument, is the frame the root sits in, six finite numbers, and defaults to no transform. `framePoint(m, [x, y])` returns where a point in a part's own frame lands under its transform `m`: the place of a contact, a held thing or a sound's source. `invFramePoint(m, p)` is the inverse of `framePoint`: it maps a world point `p`, `[x, y]`, back into the part's own frame under transform `m`, for pose-synced hit testing or local-space queries. It throws a `TypeError` when `m` or `p` is not an array, and a `RangeError` when `m` does not hold six finite numbers, `p` does not hold two finite numbers, `m` is not invertible (zero or non-finite determinant), or the inverse coordinates are not finite. A part without a name, a name used twice, `kids` that is not a list and a value that is not a finite number each throw, naming the part.
 
 ## Images
 
