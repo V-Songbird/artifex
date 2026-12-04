@@ -622,6 +622,22 @@ npm run seeds -- tests/fixtures/two-value-film.cjs --shots --json
 
 In installed Edge at 640 pixels, with the file saved with LF or with CRLF endings, the six cells of the first and last shots read `between` 0.0094 to 0.0101, all from the discs' edges, and the three cells of the bar shot read 0.109 to 0.1096; only those three are flagged. Every cell, flagged or not, reads the same lightness `p5` 0.1913 and `p95` 0.9249. `node --test tests/contact-sheet.test.js` checks the share on generated images, the parsing, the refusals, the beat-sheet line with either line ending, `flags.between` from `stripFlags`, and the page's captions and flags.
 
+### Single-shot inspection (`--inspect`)
+
+`npm run seeds -- <piece | ./piece.cjs> --inspect` runs a compact headless strip in installed Edge, writes its PNG beside its HTML under a dedicated `-inspect` stem (such as `out/rig-probe-inspect.png` or `piece-inspect.png`), and prints `window.__sheet` as JSON on stdout with a structured `inspect` summary attached.
+
+- **Defaults.** `--inspect` enables both `--png` and `--json`. Without an explicit frame selector (`--frames`, `--at`, `--shots`, or `--contacts`), it draws `--at 0` for a still and `--frames 3` (or the film's frame count when fewer than 3) for a timeline or interactive session. For an interactive piece declaring `play.targets`, omitting `--session` runs `autoSession` from `core/play.js`. When the piece or session film declares `sound`, `--inspect` enables `--sound` automatically.
+- **Options and refusals.** `--seed`, `--session`, `--scale`, `--box`, `--reframe`, `--light-page`, `--timeout-ms`, and strip frame selectors apply as on any time strip. `--inspect` requires one piece and refuses a missing piece, duplicate `--inspect`, `--param`, `--seeds`, or positional count and playhead arguments with `seeds: <cause>` followed by the usage line. An interactive piece without `play.targets` still requires `--session`.
+- **JSON readout (`sheet.inspect`).** Before printing JSON on stdout, the tool attaches `sheet.inspect` with six fields:
+  - `coreModules`: sorted `core/*.js` modules reached by the piece through `reach()` in `tools/build-page.js` (`examples/<name>.js` for a registered example, or `external.library` for an external piece).
+  - `bounds`: `{ cells, minCoverage, maxCoverage }`, where each cell entry reports `frame`, `seconds`, `bbox`, `coverage`, `rasterSize`, and `error`. `bbox` and `coverage` measure whole-canvas painted extents (including painted backgrounds), not foreground subject bounds.
+  - `contrast`: `{ cells, minRange, maxRange }`, where each cell entry reports OKLCh lightness `min`, `max`, `range`, `p5`, `p95`, `p95MinusP5`, and `mean` from `cellViews`.
+  - `targets`: `{ count, minPx, minTargetPx, small }` measured with `targetsAt` and `smallTargets` from `core/play.js` when the piece declares `play.targets`, or `null` otherwise.
+  - `audio`: `{ peakDb, rawTruePeakDb, rmsDb, level, error }` from `sheet.sound` when a soundtrack was rendered, or `null` otherwise. `peakDb` and `rmsDb` measure the levelled soundtrack the MP4 plays (after gain and limiting), while `rawTruePeakDb` (`level.measured.dbtp`) and `level` report the piece's own pre-levelling mix.
+  - `png`: array of written PNG file paths.
+
+Run `node --test tests/contact-sheet.test.js tests/cli.test.js` for `--inspect` parsing, refusals, stem naming, and `buildInspect` checks; PNG capture requires installed Edge.
+
 ## Saving a still
 
 `npm run still -- <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--at s] [--scale k] [--box WxH] [--session file.session.json] [--edge PATH] [--timeout-ms N] [--headed]` saves one frame of a piece as the page's PNG or SVG button saves it, with its replay manifest. Use it for a still, which `npm run film` refuses. `--style` is refused, since a style draws nothing (see [style packs](#style-packs)).

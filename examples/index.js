@@ -31,4 +31,8 @@ module.exports = {
   'quince-and-shadow': require('./quince-and-shadow.js'),
   noughts: require('./noughts.js'),
   pulse: require('./pulse.js'),
+  'rig-probe': require('./rig-probe.js'),
+  'optics-probe': require('./optics-probe.js'),
+  'lattice-probe': require('./lattice-probe.js'),
+  'field-probe': require('./field-probe.js'),
 };

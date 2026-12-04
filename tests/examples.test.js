@@ -837,6 +837,59 @@ test('every core module is reached by at least one example, and none by only one
   assert.ok(report.length, report.join(' | '));
 });
 
+test('every piece-importable core module is reached by at least two examples and webgpu-preview has two preview consumers', () => {
+  const root = path.join(__dirname, '..');
+  const required = [
+    'armature.js', 'camera.js', 'captions.js', 'deform.js', 'diagram.js',
+    'grow.js', 'instruments.js', 'maps.js', 'mesh.js', 'particles.js',
+    'play.js', 'raster3d.js', 'score.js', 'solid.js', 'spatial.js',
+  ];
+  const reach = Object.fromEntries(required.map((f) => [f, []]));
+  for (const n of NAMES) {
+    const src = fs.readFileSync(path.join(root, 'examples', `${n}.js`), 'utf8');
+    for (const m of src.matchAll(/require\('\.\.\/core\/([\w-]+\.js)'\)/g)) {
+      if (Object.hasOwn(reach, m[1])) reach[m[1]].push(n);
+    }
+  }
+  const missing = required.filter((f) => reach[f].length < 2);
+  assert.deepEqual(missing, [], `core modules with <2 example consumers: ${missing.map((f) => `${f}(${reach[f].length})`).join(', ')}`);
+
+  const { uniformData } = require('../core/webgpu-preview.js');
+  const previewers = NAMES.filter((n) => validate(EXAMPLES[n]).preview);
+  assert.ok(previewers.length >= 2, `expected >=2 preview examples for core/webgpu-preview.js, got ${previewers.join(', ')}`);
+  for (const n of previewers) {
+    const p = validate(EXAMPLES[n]);
+    const s = solve(p, p.seed);
+    assert.equal(s.stages.error, null, n);
+    const u = uniformData(p, s, 0.5, 64, 40);
+    assert.equal(u.data.byteLength, 96, n);
+  }
+
+  const { captionSidecar } = require('../core/export.js');
+  for (const n of ['rig-probe', 'optics-probe']) {
+    const p = validate(EXAMPLES[n]);
+    const s = solve(p, p.seed);
+    assert.equal(s.stages.error, null, n);
+    assert.ok(Array.isArray(s.state.cues?.captions) && s.state.cues.captions.length >= 2, `${n} must expose >=2 timed cues at state.cues.captions`);
+    const vtt = captionSidecar(s.state.cues.captions, 'vtt');
+    assert.match(vtt.text, /^WEBVTT/, `${n} state.cues.captions must format to VTT`);
+    assert.ok(s.state.cues.captions[1].start > s.state.cues.captions[0].start, `${n} caption cues must advance across the timeline`);
+    if (n === 'optics-probe') {
+      assert.ok(s.state.cues.captions.every((c) => Array.isArray(c.lines) && c.lines.length >= 2), 'optics-probe captions must keep wrapped lines');
+    }
+  }
+
+  const { targetsAt, smallTargets, MIN_TARGET_PX } = require('../core/play.js');
+  for (const n of ['lattice-probe', 'field-probe']) {
+    const p = validate(EXAMPLES[n]);
+    const s = solve(p, p.seed);
+    assert.equal(s.stages.error, null, n);
+    const list = targetsAt(p, s.state, 0);
+    assert.ok(list.length >= 2, `${n} should declare >=2 play targets`);
+    assert.deepEqual(smallTargets(list, MIN_TARGET_PX), [], `${n} targets must be >=${MIN_TARGET_PX}px`);
+  }
+});
+
 // ---------------------------------------------------------------------------
 // What each example was put in the set to prove
 // ---------------------------------------------------------------------------

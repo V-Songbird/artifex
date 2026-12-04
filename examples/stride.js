@@ -32,11 +32,13 @@
 // off, larger, darker, fewer and more detailed near, the nearest cut by the
 // frame's foot. All of it is smaller and slower than the walker.
 //
-// THE FIGURE IS HINGED ON PURPOSE. It is a jointed wooden figure, rigid parts
-// turning at pins, which is what a machine, a puppet or a cut-out is. A
-// person, an animal or a creature is painted as one outline over a hidden
-// mannequin and bends along its length (core/deform.js): take the walk, the
-// planted feet and the overlap from here, not the way the body is drawn.
+// THE LINKAGE IS HINGED ON PURPOSE. This piece demonstrates a rigid hinged
+// capsule-and-pin linkage (as for a mechanism, puppet, or cut-out) decoupled
+// from organic figure defaults: take the gait, planted-foot IK, spring overlap
+// and contact audio from here, not a default silhouette construction. For
+// 3D depth-projected armatures and continuous mesh deformation, see
+// core/armature.js, core/deform.js, examples/rig-probe.js and
+// examples/optics-probe.js.
 //
 // EVERY PLANT KEEPS ONE SIDE OF THE WALKER. A plant rooted above the sole's
 // underside is painted behind the figure and hides under a foot; one rooted
@@ -823,9 +825,12 @@ function knee(hip, ankle) {
 }
 
 /**
- * The figure: a jointed mannequin of rounded parts. With `flat`, one colour,
- * as its shadow; otherwise every limb lit along its sun side, the far limbs
- * darker with a dimmer light and a dark rim on the shade side, joints as pins.
+ * The rigid capsule-and-pin linkage: rounded rigid segments turning at pins,
+ * kept here as a mechanical gait demonstration decoupled from organic figure
+ * defaults (see core/armature.js and core/deform.js for projected armatures
+ * and continuous mesh deformation). With `flat`, one colour, as its shadow;
+ * otherwise every limb lit along its sun side, the far limbs darker with a
+ * dimmer light and a dark rim on the shade side, joints as pins.
  */
 function figure(g, pose, flat) {
   const { hip, shoulder, head, feet, arms } = pose;

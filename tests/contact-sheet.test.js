@@ -14,7 +14,7 @@ const {
   main, sheetPlans, sheetStem, sheetWidth, drawsInPage, refuseSheet, soundPicture, soundSummary, beatSummary, shotList, USAGE,
   contactList, CONTACT_WINDOW, MAX_CONTACTS, recordMarks, paintOrder, layerSwaps, partCover, figureFill, silhouette, PAINT, armatureList, jointFaults, armatureText, ARMATURE_RULES,
   viewPlan, planText, planPage, cutPlan, cutOverlay, strayEdge, massShare, litArea, CUT_RULES, joinCut, JOIN_RULES, declaredValues, levelText, failureText,
-  SENSITIVITY, sweepAxes, sweepSensitivity, sensitivityText,
+  SENSITIVITY, sweepAxes, sweepSensitivity, sensitivityText, applyInspectDefaults, buildInspect,
 } = require('../tools/contact-sheet.js');
 const { styleCause } = require('../tools/styles.js');
 const { playheads, drawFrame } = require('../core/render.js');
@@ -5451,4 +5451,174 @@ test('contact sheet: interactive piece declaring play.targets runs a headless ti
     assert.deepEqual(layout.smallTargets, [{ name: 'pin', label: 'Small pin', w: 14, h: 14 }]);
     assert.deepEqual(layout.presses.map((p) => p.name), ['pad', 'pin']);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('contact sheet: --inspect parses one piece, implies --png and --json, uses -inspect stem, and refuses bad combinations', () => {
+  const parsed = parseArgs(['rig-probe', '--inspect']);
+  assert.equal(parsed.inspect, true);
+  assert.equal(parsed.png, true);
+  assert.equal(parsed.json, true);
+  assert.deepEqual(parsed.names, ['rig-probe']);
+  assert.equal(parsed.strip.inspect, true);
+  assert.equal(drawsInPage(parsed), true);
+
+  assert.match(sheetStem(['rig-probe'], [], null, null, parsed.strip), /rig-probe-inspect$/);
+  const seeded = parseArgs(['rig-probe', '--inspect', '--seed', '7']);
+  assert.match(sheetStem(['rig-probe'], [], null, null, seeded.strip), /rig-probe-inspect-seed7$/);
+  const withAuto = { ...parsed.strip, session: { path: null, auto: true } };
+  assert.match(sheetStem(['lattice-probe'], [], null, null, withAuto), /lattice-probe-inspect$/);
+
+  for (const [bad, pattern] of [
+    [['--inspect'], /name one piece for --inspect/],
+    [['drift', '--inspect', '--inspect'], /use --inspect only once/],
+    [['drift', '--inspect', '--param', 'reach'], /--inspect holds the seed and parameters; drop --param/],
+    [['drift', '--inspect', '--seeds', '1,2'], /--inspect draws at one seed, set with --seed; drop --seeds/],
+    [['drift', '3', '--inspect'], /--inspect inspects one piece with its own strip defaults, not a count or playhead/],
+    [['drift', '3', '0.5', '--inspect'], /--inspect inspects one piece with its own strip defaults, not a count or playhead/],
+  ]) {
+    assert.throws(() => parseArgs(bad), (e) => pattern.test(e.message) && e.message.startsWith('seeds: ') && e.message.endsWith(USAGE), bad.join(' '));
+  }
+});
+
+test('contact sheet: applyInspectDefaults and buildInspect report coreModules, bounds, contrast, targets, audio, and png without 1523 hints', () => {
+  const baseStrip = parseArgs(['specimen', '--inspect']).strip;
+  const stillDefaults = applyInspectDefaults(validate(EXAMPLES.specimen), baseStrip);
+  assert.deepEqual(stillDefaults.at, [0]);
+  assert.equal(stillDefaults.sound, false);
+
+  const rigDefaults = applyInspectDefaults(validate(EXAMPLES['rig-probe']), baseStrip);
+  assert.equal(rigDefaults.frames, 3);
+  assert.equal(rigDefaults.sound, true);
+
+  const driftDefaults = applyInspectDefaults(validate(EXAMPLES.drift), baseStrip);
+  assert.equal(driftDefaults.frames, 3);
+  assert.equal(driftDefaults.sound, false);
+
+  const rigSheet = {
+    cells: [
+      { frame: 0, seconds: 0, seed: 3, bbox: { x: 0, y: 0, width: 480, height: 300 }, coverage: 1, rasterSize: { w: 480, h: 300 }, lightness: { mean: 0.35, min: 0.1, max: 0.9, range: 0.8, p5: 0.12, p95: 0.86 }, error: null },
+      { frame: 11, seconds: 11 / 12, seed: 3, bbox: { x: 0, y: 0, width: 480, height: 300 }, coverage: 0.95, rasterSize: { w: 480, h: 300 }, lightness: { mean: 0.4, min: 0.15, max: 0.85, range: 0.7, p5: 0.18, p95: 0.8 }, error: null },
+    ],
+    sound: { peakDb: -2.0, rmsDb: { min: -28.5, max: -12.1 }, level: { gain: 24.77, measured: { lufs: -32.4, dbtp: -14.8 } }, error: null },
+  };
+  const rigInspect = buildInspect(validate(EXAMPLES['rig-probe']), null, rigSheet, [{ file: path.join(__dirname, '..', 'out', 'rig-probe-inspect.png') }]);
+  assert.deepEqual(Object.keys(rigInspect).sort(), ['audio', 'bounds', 'contrast', 'coreModules', 'png', 'targets']);
+  for (const mod of ['core/armature.js', 'core/camera.js', 'core/captions.js', 'core/deform.js', 'core/instruments.js', 'core/particles.js', 'core/raster3d.js', 'core/score.js', 'core/solid.js']) {
+    assert.ok(rigInspect.coreModules.includes(mod), `expected ${mod} in rig-probe coreModules`);
+  }
+  assert.equal(rigInspect.bounds.minCoverage, 0.95);
+  assert.equal(rigInspect.bounds.maxCoverage, 1);
+  assert.equal(rigInspect.contrast.minRange, 0.7);
+  assert.equal(rigInspect.contrast.maxRange, 0.8);
+  assert.equal(rigInspect.contrast.cells[0].p95MinusP5, 0.74);
+  assert.equal(rigInspect.targets, null);
+  assert.deepEqual(rigInspect.audio, { peakDb: -2.0, rawTruePeakDb: -14.8, rmsDb: { min: -28.5, max: -12.1 }, level: { gain: 24.77, measured: { lufs: -32.4, dbtp: -14.8 } }, error: null });
+  const noMeasured = buildInspect(validate(EXAMPLES['rig-probe']), null, { cells: rigSheet.cells, sound: { peakDb: -2.0, rmsDb: { min: -28.5, max: -12.1 }, level: null, error: null } }, []);
+  assert.equal(noMeasured.audio.rawTruePeakDb, null);
+  assert.deepEqual(rigInspect.png, ['out/rig-probe-inspect.png']);
+
+  const latInspect = buildInspect(validate(EXAMPLES['lattice-probe']), null, { cells: [{ frame: 0, seconds: 0, seed: 2, bbox: null, coverage: 1, rasterSize: { w: 560, h: 340 }, lightness: null, error: null }] }, []);
+  assert.deepEqual(latInspect.targets, { count: 3, minPx: 48, minTargetPx: 24, small: [] });
+  assert.equal(latInspect.audio, null);
+  assert.ok(latInspect.coreModules.includes('core/mesh.js'));
+  assert.ok(latInspect.coreModules.includes('core/spatial.js'));
+  assert.ok(latInspect.coreModules.includes('core/play.js'));
+});
+
+test('contact sheet: main() with --inspect attaches sheet.inspect to stdout JSON and writes the -inspect sheet', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-inspect-main-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'probe.cjs');
+  fs.writeFileSync(file, [
+    "const { rng } = require('artifex/core/rand.js');",
+    "const { poissonDisk } = require('artifex/core/spatial.js');",
+    'module.exports = {',
+    "  name: 'ext-inspect', size: { w: 120, h: 80 }, seed: 2,",
+    '  play: {',
+    '    hz: 20,',
+    '    targets: () => [{ name: "btn", label: "Button", x: 20, y: 20, w: 32, h: 32 }],',
+    '    step() {},',
+    '  },',
+    '  build: [["pts", (s) => { s.pts = poissonDisk(rng(s.seed), "p", [8, 8, 112, 72], 24); }]],',
+    '  draw(g) { g.fillStyle = "#182030"; g.fillRect(0, 0, 120, 80); },',
+    '};',
+  ].join('\n'));
+  const origArgv = process.argv, origLog = console.log, origErr = console.error;
+  const stdout = [], stderr = [];
+  let seenStem = null, seenImages = null;
+  process.argv = ['node', 'tools/contact-sheet.js', file, '--inspect'];
+  console.log = (line) => stdout.push(line);
+  console.error = (line) => stderr.push(line);
+  try {
+    await main(async (_html, stem, opts) => {
+      seenStem = stem;
+      seenImages = opts.images;
+      const pngFile = stem + '.png';
+      return {
+        shots: [{ file: pngFile, width: 1280, height: 600 }],
+        failures: 0,
+        sheet: {
+          names: ['ext-inspect'],
+          cells: [
+            { frame: 0, seconds: 0, seed: 2, bbox: { x: 0, y: 0, width: 120, height: 80 }, coverage: 1, rasterSize: { w: 120, h: 80 }, lightness: { mean: 0.25, min: 0.2, max: 0.8, range: 0.6, p5: 0.2, p95: 0.8 }, error: null },
+          ],
+          smallTargets: [],
+        },
+      };
+    });
+  } finally {
+    process.argv = origArgv;
+    console.log = origLog;
+    console.error = origErr;
+  }
+  assert.equal(seenImages, true);
+  assert.match(seenStem, /probe-inspect$/);
+  assert.equal(stdout.length, 1);
+  const emitted = JSON.parse(stdout[0]);
+  assert.ok(emitted.inspect, 'stdout JSON carries sheet.inspect');
+  assert.ok(emitted.inspect.coreModules.includes('core/rand.js'));
+  assert.ok(emitted.inspect.coreModules.includes('core/spatial.js'));
+  assert.equal(emitted.inspect.bounds.minCoverage, 1);
+  assert.equal(emitted.inspect.contrast.maxRange, 0.6);
+  assert.deepEqual(emitted.inspect.targets, { count: 1, minPx: 32, minTargetPx: 24, small: [] });
+  assert.equal(emitted.inspect.audio, null);
+  assert.equal(emitted.inspect.png.length, 1);
+  assert.match(emitted.inspect.png[0], /probe-inspect\.png$/);
+  assert.ok(stderr.length > 0, 'human summary goes to stderr');
+
+  // Registered sounding timeline through main() with fake capture verifies frames=3, auto sound, and rawTruePeakDb.
+  const timelineOut = [];
+  let timelineCells = 0, timelineStem = null;
+  process.argv = ['node', 'tools/contact-sheet.js', 'rig-probe', '--inspect'];
+  console.log = (line) => timelineOut.push(line);
+  console.error = () => {};
+  try {
+    await main(async (_html, stem, opts) => {
+      timelineStem = stem;
+      timelineCells = opts.cells;
+      return {
+        shots: [{ file: stem + '.png', width: 1954, height: 900 }],
+        failures: 0,
+        sheet: {
+          names: ['rig-probe'],
+          cells: [
+            { frame: 0, seconds: 0, seed: 3, bbox: { x: 0, y: 0, width: 480, height: 300 }, coverage: 1, rasterSize: { w: 480, h: 300 }, lightness: { mean: 0.25, min: 0.1, max: 0.85, range: 0.75, p5: 0.12, p95: 0.8 }, error: null },
+            { frame: 6, seconds: 0.5, seed: 3, bbox: { x: 0, y: 0, width: 480, height: 300 }, coverage: 1, rasterSize: { w: 480, h: 300 }, lightness: { mean: 0.26, min: 0.1, max: 0.85, range: 0.75, p5: 0.12, p95: 0.8 }, error: null },
+            { frame: 11, seconds: 11 / 12, seed: 3, bbox: { x: 0, y: 0, width: 480, height: 300 }, coverage: 1, rasterSize: { w: 480, h: 300 }, lightness: { mean: 0.27, min: 0.1, max: 0.85, range: 0.75, p5: 0.12, p95: 0.8 }, error: null },
+          ],
+          sound: { peakDb: -2.0, rmsDb: { min: -120, max: -12.1 }, level: { gain: 24.77, measured: { lufs: -32.4, dbtp: -14.77 } }, error: null },
+        },
+      };
+    });
+  } finally {
+    process.argv = origArgv;
+    console.log = origLog;
+    console.error = origErr;
+    if (timelineStem && fs.existsSync(timelineStem + '.html')) fs.unlinkSync(timelineStem + '.html');
+  }
+  assert.equal(timelineCells, 3);
+  const rigEmitted = JSON.parse(timelineOut[0]);
+  assert.equal(rigEmitted.inspect.audio.peakDb, -2.0);
+  assert.equal(rigEmitted.inspect.audio.rawTruePeakDb, -14.77);
+  assert.ok(rigEmitted.inspect.coreModules.includes('core/captions.js'));
 });

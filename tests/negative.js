@@ -10095,6 +10095,27 @@ const MUTATIONS = [
     expect: 'contact sheet: recordMarks tracks transformed fillText and strokeText bounds, font/align/baseline scoping, CJK widths, maxWidth and mark.text',
   },
   {
+    why: '--inspect no longer implies --png, so single-shot inspection skips writing the PNG',
+    file: 'tools/contact-sheet.js',
+    from: '    png = true;\n    json = true;\n',
+    to: '    json = true;\n',
+    expect: 'contact sheet: --inspect parses one piece, implies --png and --json, uses -inspect stem, and refuses bad combinations',
+  },
+  {
+    why: 'buildInspect drops coreModules discovery, returning an empty list instead of reached core modules',
+    file: 'tools/contact-sheet.js',
+    from: "  const coreModules = reach(roots).filter((id) => id.startsWith('core/')).sort();",
+    to: '  const coreModules = [];',
+    expect: 'contact sheet: applyInspectDefaults and buildInspect report coreModules, bounds, contrast, targets, audio, and png without 1523 hints',
+  },
+  {
+    why: 'main() skips attaching sheet.inspect before emitting JSON on stdout for --inspect',
+    file: 'tools/contact-sheet.js',
+    from: '    if (args.inspect) sheet.inspect = buildInspect(ownPiece, external, sheet, shots);\n',
+    to: '',
+    expect: 'contact sheet: main() with --inspect attaches sheet.inspect to stdout JSON and writes the -inspect sheet',
+  },
+  {
     why: 'a hand stroke\'s ends move off the line\'s own, so joined strokes split',
     file: 'skills/artifex/styles/kit.js',
     from: '    if (i === 0 || i === n) return [x, y];\n',

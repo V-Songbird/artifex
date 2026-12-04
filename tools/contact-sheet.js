@@ -49,7 +49,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { bundle, checkParses } = require('./build-page.js');
+const { bundle, checkParses, reach } = require('./build-page.js');
 const { captureSheet, writePieces, removeGoneSections, timeoutArg, withEdge, evaluate, evaluateInPieces, waitFor, pageErrors, SHEET_PROGRESS } = require('./check-browser.js');
 const EXAMPLES = require('../examples/index.js');
 const { validate, atBox, parseReframe, solve } = require('../core/piece.js');
@@ -3075,6 +3075,7 @@ function planStrip(p, strip, inPage = false) {
     p = auto.film;
     strip = { ...strip, session: auto };
   }
+  if (strip.inspect) strip = applyInspectDefaults(p, strip);
   if (!p.time && !(strip.at && strip.at.every((s) => s === 0))) {
     throw refuse(`${p.name} is a still; a time strip needs a timeline, and --at 0 shows the still itself`);
   }
@@ -4405,6 +4406,7 @@ function buildsInWorkers(source, jobs, count) {
 
 const USAGE = 'usage: seeds [piece] [count] [playhead] [--param a[,b] [--seed n | --seeds n,n,...]] [--box WxH | --reframe t:WxH,...] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--png] [--json] [--timeout-ms N]'
   + ' | seeds <piece> (--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>) [--seed n | --session file.session.json] [--scale k] [--loupe [x,y] [--reference photo[@x,y] [--reference-scale k]]] [--sound [--sound-reference sound-file]] [--motion] [--box WxH | --reframe t:WxH,...] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--part name=colour[+colour...]]... [--figure name=colour[+colour...]]... [--armature] [--sample x,y]... [--two-values dark,light] [--png] [--json] [--timeout-ms N]'
+  + ' | seeds <piece> --inspect [--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>] [--seed n | --session file.session.json] [--scale k] [--sound] [--box WxH | --reframe t:WxH,...] [--light-page] [--timeout-ms N]'
   + ' | seeds --compare <render.png> <reference.png> [--threshold n] [--json]'
   + ' | seeds <piece> --plan [--seed n] [--json]';
 /** A refused argument: its cause, then the usage line. */
@@ -4568,7 +4570,7 @@ function parseArgs(args) {
   if (args.includes('--plan')) return parsePlan(args);
   const positional = [];
   let paramNames = [];
-  let seenParam = false, png = false, json = false, box = null;
+  let seenParam = false, png = false, json = false, inspect = false, box = null;
   // A time strip: --frames or --at, and the --scale and --loupe it takes.
   let frames = null, times = null, scale = null, loupe = null, shots = false, cuts = false, sound = false, motion = false, timeoutMs = null, reference = null, referenceScale = null, seed = null, contacts = null, seeds = null, soundReference = null, session = null;
   // The views under each cell, of any sheet or strip.
@@ -4591,6 +4593,10 @@ function parseArgs(args) {
     if (arg === '--png' || arg === '--json') {
       if (arg === '--png' ? png : json) throw refuse(`use ${arg} only once`);
       if (arg === '--png') png = true; else json = true;
+    }
+    else if (arg === '--inspect') {
+      if (inspect) throw refuse('use --inspect only once');
+      inspect = true;
     }
     else if (arg === '--shots') shots = true;
     else if (arg === '--cuts') cuts = true;
@@ -4727,11 +4733,19 @@ function parseArgs(args) {
   }
   if (positional.length > 3) throw new Error(`seeds: unexpected argument "${positional[3]}"\n${USAGE}`);
   const [which, n, t] = positional;
+  if (inspect) {
+    if (paramNames.length) throw refuse('--inspect holds the seed and parameters; drop --param');
+    if (seeds) throw refuse('--inspect draws at one seed, set with --seed; drop --seeds');
+    if (!which) throw refuse('name one piece for --inspect');
+    if (n !== undefined) throw refuse('--inspect inspects one piece with its own strip defaults, not a count or playhead');
+    png = true;
+    json = true;
+  }
   if (timeoutMs !== null && !png && !json) throw refuse('--timeout-ms limits the browser that --png or --json starts; add one');
   const browser = { ...(timeoutMs !== null && { timeoutMs }), ...(lightPage && { lightPage }) };
   const views = values || grey || colourVision || gamut ? { values, grey, colourVision, gamut, ...(readout && { readout }) } : null;
-  const strip = frames !== null || times !== null || shots || contacts !== null
-    ? { frames, at: times, scale, loupe, shots, sound, ...(motion && { motion }), ...(cuts && { cuts }), ...(contacts !== null && { contacts }), ...(seed !== null && { seed }), ...(parts.length && { parts }), ...(figures.length && { figures }), ...(armature && { armature }), ...(samples.length && { samples }), ...(twoValues && { twoValues }), ...(session !== null && { session: { path: session } }) } : null;
+  const strip = frames !== null || times !== null || shots || contacts !== null || inspect
+    ? { frames, at: times, scale, loupe, shots, sound, ...(inspect && { inspect: true }), ...(motion && { motion }), ...(cuts && { cuts }), ...(contacts !== null && { contacts }), ...(seed !== null && { seed }), ...(parts.length && { parts }), ...(figures.length && { figures }), ...(armature && { armature }), ...(samples.length && { samples }), ...(twoValues && { twoValues }), ...(session !== null && { session: { path: session } }) } : null;
   if (session !== null && !strip) throw refuse('--session draws a saved session as a time strip; add --frames, --at, --shots or --contacts');
   if (session !== null && seed !== null) throw refuse('give --seed or --session, not both: a session plays at the seed it was played at');
   if (session !== null && box) throw refuse(`a session plays at the box it was played at; drop ${Array.isArray(box) ? '--reframe' : '--box'}`);
@@ -4762,7 +4776,7 @@ function parseArgs(args) {
     if (paramNames.length) throw refuse('a time strip holds the seed and parameters; drop --param');
     if (!which) throw refuse('name one piece for a time strip');
     if (n !== undefined) throw refuse('a time strip takes its frames from --frames, --at, --shots or --contacts, not a count or playhead');
-    return { names: [which], count: frames || (times ? times.length : 0), at: 1, paramNames, png, json, box, strip, reference, ...(soundReference !== null && { soundReference: { file: soundReference } }), ...(views && { views }), ...browser };
+    return { names: [which], count: frames || (times ? times.length : 0), at: 1, paramNames, png, json, box, strip, reference, ...(inspect && { inspect: true }), ...(soundReference !== null && { soundReference: { file: soundReference } }), ...(views && { views }), ...browser };
   }
   if (paramNames.length && !which) throw refuse('name one piece when using --param');
   if (box && !which) throw refuse(`name one piece when using ${Array.isArray(box) ? '--reframe' : '--box'}`);
@@ -4795,10 +4809,10 @@ function sheetStem(names, paramNames, external, box = null, strip = null, seeds 
   const list = strip && strip.contacts;
   const listName = list && caseSafe(list, list);
   const keys = caseSafe(paramNames.map((key) => encodeURIComponent(key).replace(/\*/g, '%2A').replace(/-/g, '%2D')).join('-'), JSON.stringify(paramNames));
-  const suffix = (strip ? (strip.shots ? 'shots' + (strip.cuts ? '-cuts' : '') : list ? `contacts-${listName}` : strip.at ? 'at' : 'frames') + (strip.loupe ? '-loupe' : '') + (strip.seed != null ? `-seed${strip.seed}` : '') + (strip.sound ? '-sound' : '') + (strip.motion ? '-motion' : '') :paramNames.length ? `param-${keys}${seeds ? `-seeds${seeds.join('-')}` : ''}` : 'seeds')
+  const suffix = (strip ? (strip.inspect ? 'inspect' : strip.shots ? 'shots' + (strip.cuts ? '-cuts' : '') : list ? `contacts-${listName}` : strip.at ? 'at' : 'frames') + (strip.loupe ? '-loupe' : '') + (strip.seed != null ? `-seed${strip.seed}` : '') + (!strip.inspect && strip.sound ? '-sound' : '') + (strip.motion ? '-motion' : '') : paramNames.length ? `param-${keys}${seeds ? `-seeds${seeds.join('-')}` : ''}` : 'seeds')
     + (Array.isArray(box) ? '-reframe' : box ? `-${box.w}x${box.h}` : '')
     // A strip of a saved session takes the session file's name, so two sessions never replace each other.
-    + (strip && strip.session ? (strip.session.path ? '-' + caseSafe(path.basename(strip.session.path).replace(/(\.session)?\.json$/i, ''), path.basename(strip.session.path)) : '-auto') : '');
+    + (strip && strip.session && (!strip.inspect || strip.session.path) ? (strip.session.path ? '-' + caseSafe(path.basename(strip.session.path).replace(/(\.session)?\.json$/i, ''), path.basename(strip.session.path)) : '-auto') : '');
   // Views keep their own file, so a sheet with them never replaces the plain one;
   // they join with "+", which no encoded key or list name holds, so --grey never
   // names the sheet of a parameter called grey.
@@ -4855,6 +4869,98 @@ function writePlan(args) {
   if (args.json) console.log(JSON.stringify({ ...plan, views: undefined }));
 }
 
+/** Fill compact single-shot defaults for --inspect on validated piece or session film `p`. */
+function applyInspectDefaults(p, strip) {
+  if (!strip || !strip.inspect) return strip;
+  const explicit = strip.frames !== null || strip.at !== null || strip.shots || strip.contacts != null;
+  const out = { ...strip };
+  if (!explicit) {
+    if (!p.time) out.at = [0];
+    else {
+      const total = playheads(p).length;
+      if (total >= 2) out.frames = Math.min(3, total);
+      else out.at = [0];
+    }
+  }
+  if (p.sound && !out.sound) out.sound = true;
+  return out;
+}
+
+/**
+ * Compact structured readout attached as `sheet.inspect` for `--inspect`:
+ * reached `core/` modules, per-cell bounds & OKLCh lightness contrast,
+ * interactive hit-target sizes (when `play.targets` is declared), audio
+ * loudness summary (when `sheet.sound` is present), and written PNG paths.
+ */
+function buildInspect(piece, external, sheet, shots = []) {
+  const roots = external ? (external.library || []) : [`examples/${piece.name}.js`];
+  const coreModules = reach(roots).filter((id) => id.startsWith('core/')).sort();
+  const cells = Array.isArray(sheet && sheet.cells) ? sheet.cells : [];
+  const boundCells = cells.map((cell) => ({
+    frame: cell.frame ?? null,
+    seconds: cell.seconds ?? null,
+    bbox: cell.bbox ?? null,
+    coverage: cell.coverage ?? null,
+    rasterSize: cell.rasterSize ?? null,
+    error: cell.error ?? null,
+  }));
+  const coverages = boundCells.map((c) => c.coverage).filter(Number.isFinite);
+  const bounds = {
+    cells: boundCells,
+    minCoverage: coverages.length ? Math.min(...coverages) : null,
+    maxCoverage: coverages.length ? Math.max(...coverages) : null,
+  };
+  const contrastCells = cells.map((cell) => {
+    const L = cell.lightness;
+    if (!L) {
+      return { frame: cell.frame ?? null, seconds: cell.seconds ?? null, min: null, max: null, range: null, p5: null, p95: null, p95MinusP5: null, mean: null };
+    }
+    return {
+      frame: cell.frame ?? null,
+      seconds: cell.seconds ?? null,
+      min: L.min,
+      max: L.max,
+      range: L.range,
+      p5: L.p5,
+      p95: L.p95,
+      p95MinusP5: +(L.p95 - L.p5).toFixed(4),
+      mean: L.mean,
+    };
+  });
+  const ranges = contrastCells.map((c) => c.range).filter(Number.isFinite);
+  const contrast = {
+    cells: contrastCells,
+    minRange: ranges.length ? Math.min(...ranges) : null,
+    maxRange: ranges.length ? Math.max(...ranges) : null,
+  };
+  let targets = null;
+  if (piece && piece.play && piece.play.targets) {
+    const { targetsAt, smallTargets, MIN_TARGET_PX } = require('../core/play.js');
+    const seed = cells[0] && cells[0].seed != null ? cells[0].seed : piece.seed;
+    const solved = solve(piece, seed);
+    const list = solved.stages.error ? [] : targetsAt(piece, solved.state, 0);
+    const sizes = list.map((item) => Math.min(item.w, item.h)).filter(Number.isFinite);
+    const small = Array.isArray(sheet && sheet.smallTargets) ? sheet.smallTargets : smallTargets(list, MIN_TARGET_PX);
+    targets = {
+      count: list.length,
+      minPx: sizes.length ? Math.min(...sizes) : null,
+      minTargetPx: MIN_TARGET_PX,
+      small,
+    };
+  }
+  const audio = sheet && sheet.sound
+    ? {
+      peakDb: sheet.sound.peakDb ?? null,
+      rawTruePeakDb: sheet.sound.level?.measured?.dbtp ?? null,
+      rmsDb: sheet.sound.rmsDb ?? null,
+      level: sheet.sound.level ?? null,
+      error: sheet.sound.error ?? null,
+    }
+    : null;
+  const png = (shots || []).map((shot) => shown(shot.file));
+  return { coreModules, bounds, contrast, targets, audio, png };
+}
+
 // A page Edge draws (--png, --json) tags a plain strip's shots itself, so planStrip skips its Node build.
 const drawsInPage = (args) => !!(args.png || args.json);
 
@@ -4887,6 +4993,8 @@ async function main(capture = captureSheet) {
     const resolved = resolveAutoStrip(names, external, box, strip);
     if (resolved !== strip) strip.session = resolved.session;
   }
+  const ownPiece = args.inspect ? pieceOf(names[0], external, strip && strip.session ? null : box) : null;
+  if (strip && strip.inspect) Object.assign(strip, applyInspectDefaults(pieceOf(names[0], external, box, strip.session), strip));
   // A declared two-value film: --two-values, or else the line in an external piece's beat sheet.
   let valuesFrom = strip && strip.twoValues ? '--two-values' : null;
   if (strip && !valuesFrom && external && external.entry) {
@@ -4960,6 +5068,7 @@ async function main(capture = captureSheet) {
     if (localPops.length > 10) say(`motion: and ${localPops.length - 10} more local one-frame pops`);
     for (const axis of sheet.sensitivity || []) say(sensitivityText(axis));
     if (sheet.sound && sheet.sound.level) say(`soundtrack levelled as the film's AAC: ${levelText(sheet.sound.level)}`);
+    if (args.inspect) sheet.inspect = buildInspect(ownPiece, external, sheet, shots);
     if (args.json) console.log(JSON.stringify(sheet));
   });
 }
@@ -4973,5 +5082,5 @@ module.exports = {
   main, sheetPlans, sheetStem, sheetWidth, drawsInPage, refuseSheet, soundPicture, soundSummary, beatSummary, shotList, drawSound, SOUND_WAVE, SOUND_ROWS, USAGE, motionSummary, drawMotion, MOTION,
   SENSITIVITY, sweepAxes, sweepSensitivity, sensitivityText,
   contactList, CONTACT_WINDOW, MAX_CONTACTS, recordMarks, paintOrder, layerSwaps, partCover, figureFill, silhouette, PAINT, armatureList, jointFaults, armatureText, ARMATURE_RULES,
-  viewPlan, planText, planPage, parsePlan, cutPlan, cutOverlay, strayEdge, massShare, litArea, CUT_RULES, joinCut, JOIN_RULES, declaredValues, levelText, failureText, readSession, clonesWhole,
+  viewPlan, planText, planPage, parsePlan, cutPlan, cutOverlay, strayEdge, massShare, litArea, CUT_RULES, joinCut, JOIN_RULES, declaredValues, levelText, failureText, readSession, clonesWhole, applyInspectDefaults, buildInspect,
 };

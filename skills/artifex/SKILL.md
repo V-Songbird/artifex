@@ -46,7 +46,7 @@ Export external pieces via `module.exports` in `.cjs` files (load from custom No
 | HTML viewer / live player | `page -- --player "./my-piece.cjs"` (writes `my-piece-page.html` in live player view; omit `--player` for studio view, or use `?player=1`) |
 | PNG still or plotter SVG | `still -- "./my-piece.cjs" --scale 8` or `--out "./my-piece.svg"` (`--seed`, `--at`, `--session`; see [stills, checks and layers](reference/library.md#stills-checks-and-layers)) |
 | Frame-exact MP4 + audio | `film -- "./my-piece.cjs"` (`--seed`, `--reframe`, `--session`, `--out`) |
-| Sweeps, strips & metrics | `seeds -- "./my-piece.cjs" 9 0.5 --png --json` (`--param`, `--frames`, `--at`, `--shots --cuts`, `--contacts`, `--plan`, `--armature`, `--figure`, `--loupe`, `--values`, `--readout`, `--gamut`, `--sound`) |
+| Sweeps, strips & metrics | `seeds -- "./my-piece.cjs" --inspect` (single-shot PNG + JSON readout) · `seeds -- "./my-piece.cjs" 9 0.5 --png --json` (`--param`, `--frames`, `--at`, `--shots --cuts`, `--contacts`, `--plan`, `--armature`, `--figure`, `--loupe`, `--values`, `--readout`, `--gamut`, `--sound`) |
 | Flash / stitch / replay | `flashes -- "./my-piece.cjs"` (`--mark`) · `stitch -- "./s1.mp4" "./s2.mp4" --out "./full.mp4" --joins` · `replay -- "./out.png" --piece "./my-piece.cjs"` |
 | Image / measure / styles / tests | `image -- "./p.jpg" --source "…" --rights "…"` · `measure -- "./ref.png" --out "./ref.json"` · `styles -- --json` · `check` · `negative` |
 
