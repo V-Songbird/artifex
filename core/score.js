@@ -100,7 +100,7 @@ function lead(from, chord) {
 /**
  * Shots as long as whole bars, so every cut lands on a downbeat: `lengths`
  * are the seconds each shot was meant to last, in order; each is rounded to
- * the nearest whole number of bars, never under one. Returns
+ * the nearest whole number of bars, a half going up, never under one. Returns
  * [{ bars, start, end }], in seconds from `opt.start` (default 0), at
  * `opt.bpm` beats a minute and `opt.beats` beats a bar (default 4).
  */
