@@ -10,7 +10,7 @@ metadata:
 
 # Artifex
 
-Artifex is a subject-neutral engine and verification toolkit: every mark and audio event is computed deterministically from code, declared data, parameters, seed and playhead. Art direction, subject matter, composition, palette and style come solely from the user brief or an explicitly requested [style pack](#named-styles).
+Artifex is a subject-neutral authoring-time compiler, engine and verification toolkit (`npm --prefix "<library root>" run page -- --player "./my-piece.cjs"` compiles `reach()`-reached modules into one 0-dependency vanilla HTML file): every mark and audio event is computed deterministically from code, declared data, parameters, seed and playhead. Art direction, subject matter, composition, palette and style come solely from the user brief or an explicitly requested [style pack](#named-styles).
 
 ## Core invariants
 
@@ -22,7 +22,7 @@ Artifex is a subject-neutral engine and verification toolkit: every mark and aud
 
 ## Start here
 
-Library paths (`core/…`) sit under the **library root** (nearest parent directory above this file holding `core/piece.js`; if absent, install the full plugin from `https://github.com/V-Songbird/artifex`). Invoke scripts from any folder via `npm --prefix "<library root>" run <script>`; relative paths (`./my-piece.cjs`, `--out`, `--compare`, `--reference`, `--session`) resolve from the caller's working directory, never into an installed plugin. Use forward slashes in JS `require('<library root>/...')` strings on Windows.
+**Library root** is the nearest parent above this file holding `core/piece.js` (install from `https://github.com/V-Songbird/artifex` if absent). Run scripts from any folder via `npm --prefix "<library root>" run <script>`; relative paths (`./my-piece.cjs`, `--out`, `--compare`, `--reference`, `--session`) resolve from caller cwd, never into a plugin. Use `/` in `require('<library root>/...')` on Windows.
 
 ```bash
 node -e "
@@ -43,12 +43,12 @@ Export external pieces via `module.exports` in `.cjs` files (load from custom No
 
 | Goal | Command (`npm --prefix "<library root>" run …`) |
 |---|---|
-| HTML viewer / live player | `page -- --player "./my-piece.cjs"` (writes `my-piece-page.html` in live player view; omit `--player` for studio view, or use `?player=1`) |
+| 0-dep HTML live player | `page -- --player "./my-piece.cjs"` (compiles `reach()` into one vanilla HTML file; omit `--player` for studio, or `?player=1`) |
 | PNG still or plotter SVG | `still -- "./my-piece.cjs" --scale 8` or `--out "./my-piece.svg"` (`--seed`, `--at`, `--session`; see [stills, checks and layers](reference/library.md#stills-checks-and-layers)) |
 | Frame-exact MP4 + audio | `film -- "./my-piece.cjs"` (`--seed`, `--reframe`, `--session`, `--out`) |
 | Sweeps, strips & metrics | `seeds -- "./my-piece.cjs" --inspect` (single-shot PNG + JSON readout) · `seeds -- "./my-piece.cjs" 9 0.5 --png --json` (`--param`, `--frames`, `--at`, `--shots --cuts`, `--contacts`, `--plan`, `--armature`, `--figure`, `--loupe`, `--values`, `--readout`, `--gamut`, `--sound`) |
 | Flash / stitch / replay | `flashes -- "./my-piece.cjs"` (`--mark`) · `stitch -- "./s1.mp4" "./s2.mp4" --out "./full.mp4" --joins` · `replay -- "./out.png" --piece "./my-piece.cjs"` |
-| Image / measure / styles / tests | `image -- "./p.jpg" --source "…" --rights "…"` · `measure -- "./ref.png" --out "./ref.json"` · `styles -- --json` · `check` · `negative` |
+| Image / measure / styles / tests | `image -- "./p.jpg" --source "…" --rights "…"` · `measure -- "./ref.jpg" --out "./ref.json"` · `styles -- --json` · `check` · `negative` |
 
 ## What the library gives you
 
@@ -80,7 +80,7 @@ require('artifex/core/layer.js')   // layer, sibling, sprite, held, BUDGET, MAX_
 require('artifex/core/sim.js')     // simulate, chain, ring, grid, fluid, contactCues
 require('artifex/core/particles.js') // particles
 require('artifex/core/medium.js')  // medium, pigment
-require('artifex/core/sound.js')   // sumInto, voice, ambience, room, reverb, pluck, formant, formantVisemes, bowed, reed, modes, impact, shaker, friction, bubble, wind, chip, foley, ducking, duck, hertz, scoreCurves, virtualBass, haasWidth, decorrelate
+require('artifex/core/sound.js')   // sumInto, voice, ambience, room, reverb, pluck, struck, subtractive, formant, formantVisemes, bowed, reed, modes, impact, drum, shaker, friction, bubble, wind, texture, chip, foley, motionCurve, ducking, duck, hertz, scoreCurves, virtualBass, haasWidth, decorrelate
 require('artifex/core/play.js')    // session, rerun, checkSession, digest, film, cueNode, cueEstimate, renderCues, targetsAt, hitTarget, targetCenter, hitPoint, smallTargets, autoSession, CUE_KINDS, MAX_EVENTS, MAX_TICKS, MIN_TARGET_PX, MAX_TARGETS, MAX_LIVE_CUES
 require('artifex/core/stroke-font.js') // text, width, display, metrics, glyph, missing, runCount, faces, KERN, GLYPHS, ascent, descent, leading
 require('artifex/core/captions.js') // LATIN_CPS, CJK_CPS, MIN_DURATION, readingTime, wrapCaption, fitCaption, timeCaptions, toVtt, toSrt
@@ -91,19 +91,19 @@ require('<library root>/core/render.js') // drawFrame, renderVector, playheads, 
 
 | Problem | Core modules |
 |---|---|
-| Variable-width/nib/patterned strokes, curve fitting & morphing | `path.js` (`outline`, `bandEdges`, `broadNib`, `pointedNib`, `skeletal`, `preparePath`, `pathFrames`, `grow`), `geom.js` (`chaikin`, `catmullRom`, `spline`, `bezier`, `hobby`, `fitBezier`, `keyOutline`, `matchOutlines`, `morphOutline`) |
-| Polygon booleans, offsets, triangulations, Voronoi & scatters | `clip.js` (`union`, `intersection`, `difference`, `xor`, `offset`), `mesh.js` (`triangulate`, `delaunay`, `voronoi`), `spatial.js` (`poissonDisk`, `pointIndex`, `innerCircle`) |
-| Differential fields, contours, streamlines & plotter hatching | `rand.js` (`gradient2`, `periodic2`, `worley2`, `blue2`), `field.js` (`gradient`, `curl`, `warp`, `isolines`, `streamlines`, `evenStreamlines`, `hatchField`, `gabor`) |
-| 3D hidden-line solids, ray BVH, smooth SDFs & software PBR | `solid.js` (`box`, `prism`, `cylinder`, `loft`, `tube`, `clipSolid`, `ellipsoid`, `hullOutline`, `camera`, `outlines`, `bvh`, `sdf*`, `marchSdf`, `sdfOutlines`), `raster3d.js`, `camera.js` (`rig`) |
-| 3D armatures, IK, turned volumes & geodesic mesh skinning | `armature.js` (`pose`, `reach`, `fabrik`, `stance`, `project`, `chainOutline`, `volumeOutline`, `trace`, `recess`), `path.js` (`crossContours`), `deform.js` (`shapeMesh`, `deformer`, `riders`, `squashStretch`) |
-| Rule growth, rigid/cloth physics, 2D fluids & stateless particles | `grow.js` (`stipple`, `colonise`, `lsystem`, `turtle`, `differential`, `grayScott`), `sim.js` (`simulate`, `fluid`, `contactCues`), `particles.js` |
-| Perceptual/spectral colour, height/DOF maps & wet paint sheets | `colour.js` (`mix`, `mixOklch`, `mixPigment`, `mixSpectral`, `gradientStops`, `kelvin`, `toneMap`), `maps.js` (`guidedFilter`, `slopeBlur`, `shade`, `relief`, `coc`, `variableBlur`, `toImage`), `medium.js` |
-| Frame-exact cuts, springs, gaits, lip-sync, captions & caching | `time.js` (`shots`, `spring`, `follow`, `recoil`, `gaitAt`, `looped`, `speechTrack`, `timeRemap`, `matchedCut`), `captions.js`, `layer.js` (`layer`, `sprite`, `partFrames`, `invFramePoint`) |
-| Physical synthesis, waveguides, acoustic instruments & scores | `sound.js` (`sumInto`, `voice`, `ambience`, `room`, `reverb`, `pluck`, `formant`, `bowed`, `reed`, `modes`, `impact`, `shaker`, `friction`, `bubble`, `wind`, `chip`, `foley`, `duck`, `virtualBass`, `haasWidth`, `decorrelate`), `instruments.js`, `score.js` |
+| Variable-width/nib strokes, curve fitting & morphing | `path.js` (`outline`, `bandEdges`, `broadNib`, `pointedNib`, `skeletal`, `pathFrames`, `grow`), `geom.js` (`spline`, `bezier`, `hobby`, `fitBezier`, `keyOutline`, `morphOutline`) |
+| Polygon booleans, offsets, meshes, Voronoi & scatters | `clip.js` (`union`, `intersection`, `difference`, `xor`, `offset`), `mesh.js` (`triangulate`, `delaunay`, `voronoi`), `spatial.js` (`poissonDisk`, `pointIndex`, `innerCircle`) |
+| Differential fields, contours, streamlines & hatching | `rand.js` (`gradient2`, `periodic2`, `worley2`, `blue2`), `field.js` (`gradient`, `curl`, `warp`, `isolines`, `evenStreamlines`, `hatchField`, `gabor`) |
+| 3D hidden-line solids, BVH, smooth SDFs & software PBR | `solid.js` (`loft`, `tube`, `clipSolid`, `outlines`, `bvh`, `sdf*`, `marchSdf`, `sdfOutlines`), `raster3d.js`, `camera.js` (`rig`) |
+| 3D armatures, IK, turned volumes & mesh skinning | `armature.js` (`pose`, `fabrik`, `stance`, `project`, `chainOutline`, `volumeOutline`, `recess`), `path.js` (`crossContours`), `deform.js` (`shapeMesh`, `deformer`, `squashStretch`) |
+| Rule growth, rigid/cloth physics, fluids & particles | `grow.js` (`colonise`, `lsystem`, `differential`, `grayScott`), `sim.js` (`simulate`, `fluid`, `contactCues`), `particles.js` |
+| Perceptual/spectral colour, DOF maps & wet paint | `colour.js` (`mix`, `mixOklch`, `mixPigment`, `mixSpectral`, `gradientStops`, `kelvin`, `toneMap`), `maps.js` (`guidedFilter`, `shade`, `coc`, `variableBlur`, `toImage`), `medium.js` |
+| Frame-exact cuts, springs, gaits, lip-sync & caching | `time.js` (`shots`, `spring`, `follow`, `gaitAt`, `speechTrack`, `timeRemap`, `matchedCut`), `captions.js`, `layer.js` (`layer`, `sprite`, `partFrames`, `invFramePoint`) |
+| Web Audio DSP, physical/subtractive synths & scores | Custom `OfflineAudioContext`/`AudioBuffer` DSP, `sound.js` (`sumInto`, `struck`, `subtractive`, `drum`, `texture`, `motionCurve`, `voice`, `formant`, `bowed`, `reed`, `impact`, `friction`, `wind`, `reverb`, `foley`, `virtualBass`, `haasWidth`, `decorrelate`), `instruments.js`, `score.js` |
 
 ## The contract
 
-`core/piece.js` validates `FIELDS` and refuses unknown keys by name (`name`, `size`, `draw` required; `VectorSurface` refuses raster calls by name).
+`core/piece.js` validates `FIELDS` and refuses unknown keys by name (`name`, `size`, `draw` required; `outputs: ['raster']` PNG/MP4 supports native Canvas2D `g.font`/`fillText`/`strokeText` audited by `eye.js`, while `VectorSurface` refuses raster calls and uses `stroke-font.js`).
 
 ```js
 {

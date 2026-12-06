@@ -422,7 +422,7 @@ test('measure: a refused argument is named, then the usage line', async (t) => {
   for (const [args, cause] of [
     [['--bogus'], 'measure: unknown option --bogus'],
     [['a.png', 'b.png'], 'measure: one image at a time, got "a.png" and "b.png"'],
-    [[], 'measure: name the PNG to measure'],
+    [[], 'measure: name the image to measure'],
     [['a.png', '--colors', '0'], 'measure: --colors takes a whole number from 1 to 32, got 0'],
     [['a.png', '--colors', '33'], 'measure: --colors takes a whole number from 1 to 32, got 33'],
     [['a.png', '--colors', '2.5'], 'measure: --colors takes a whole number from 1 to 32, got 2.5'],
@@ -435,37 +435,67 @@ test('measure: a refused argument is named, then the usage line', async (t) => {
     [['a.png', '--out'], 'measure: --out needs a .json file'],
     [['a.png', '--out', 'a.txt'], 'measure: --out must name a .json file, got a.txt'],
     [['a.png', '--colors', '2', '--colors', '3'], 'measure: give --colors only once'],
+    [['a.jpg', '--edge'], 'measure: --edge needs the path to msedge'],
+    [['a.webp', '--timeout-ms'], 'measure: --timeout-ms needs a number of milliseconds'],
+    [['a.webp', '--timeout-ms', '5'], 'measure: --timeout-ms takes an integer from 100 to 3600000 milliseconds (default 60000), got 5'],
   ]) await t.test(args.join(' ') || '(none)', () => assert.throws(() => parseArgs(args), refusal(cause)));
   assert.deepEqual(parseArgs(['a.png', '--colors', '3', '--tolerance', '0', '--min-area', '0.5', '--out', 'm.json']),
     { file: 'a.png', colors: 3, tolerance: 0, minArea: 0.5, out: 'm.json' });
+  assert.deepEqual(parseArgs(['a.jpg', '--edge', 'msedge', '--timeout-ms', '15000', '--headed']),
+    { file: 'a.jpg', colors: 8, tolerance: 1, minArea: 4, out: null, browser: { edge: 'msedge', timeoutMs: 15000, headed: true } });
 });
 
-test('the command prints the report, or writes it with --out and prints one line', (t) => {
+test('the command prints the report for plain PNGs without Edge, delegates JPEG/WebP/profiled PNGs to Edge, or writes --out', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-measure-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'flat.png'), flat);
+  const noEdge = async () => { throw new Error('plain PNG must not start Edge'); };
   const log = t.mock.method(console, 'log', () => {});
 
-  main(['flat.png'], dir);
+  await main(['flat.png'], dir, noEdge);
   assert.equal(log.mock.callCount(), 1);
   const printed = log.mock.calls[0].arguments[0];
   assert.doesNotMatch(printed, /\n/);
   assert.deepEqual(JSON.parse(printed), measure(flat, { name: 'flat.png' }));
 
-  main(['flat.png', '--out', 'sub/flat.json', '--colors', '3'], dir);
+  await main(['flat.png', '--out', 'sub/flat.json', '--colors', '3'], dir, noEdge);
   const target = path.join(dir, 'sub', 'flat.json');
   assert.equal(JSON.parse(fs.readFileSync(target, 'utf8')).colours.length, 3);
   assert.match(log.mock.calls[1].arguments[0], /^measure: .+flat\.json: 40 x 30, 3 colours, 7 outlines$/);
   assert.deepEqual(fs.readdirSync(dir).sort(), ['flat.png', 'sub'], 'nothing else is written');
 
-  assert.throws(() => main(['missing.png'], dir), refusal(`measure: no file at ${path.join(dir, 'missing.png')}; name a PNG file`));
-  main(['--help'], dir);
-  assert.match(log.mock.calls[2].arguments[0], /^usage: npm run measure -- <reference\.png>/);
+  await assert.rejects(main(['missing.png'], dir, noEdge), refusal(`measure: no file at ${path.join(dir, 'missing.png')}; name an image file`));
+  await main(['--help'], dir, noEdge);
+  assert.match(log.mock.calls[2].arguments[0], /^usage: npm run measure -- <reference>/);
+
+  // Non-PNG (.jpg, .webp) and interlaced/ICC PNGs delegate to Edge and return exact reports; decodePng stays synchronous.
+  const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+  const webpBytes = Buffer.from('RIFF\x10\x00\x00\x00WEBPVP8 ', 'latin1');
+  const iccPng = Buffer.concat([SIGNATURE, ihdr(4, 4, 8, 2), chunk('iCCP', Buffer.alloc(8)), chunk('IDAT', zlib.deflateSync(Buffer.alloc(4 * 13))), chunk('IEND', Buffer.alloc(0))]);
+  assert.throws(() => decodePng(jpegBytes, 'ref.jpg'), /measure: ref\.jpg is a JPEG image; this tool reads PNG only/);
+  const calls = [];
+  const standInEdge = async (_page, opts) => {
+    calls.push(opts);
+    return flat.toString('base64');
+  };
+  for (const [fname, raw] of [['ref.jpg', jpegBytes], ['ref.webp', webpBytes], ['icc.png', iccPng]]) {
+    fs.writeFileSync(path.join(dir, fname), raw);
+    await main([fname, '--edge', 'custom-edge', '--timeout-ms', '9000', '--out', `sub/${fname}.json`], dir, standInEdge);
+    const rep = JSON.parse(fs.readFileSync(path.join(dir, 'sub', `${fname}.json`), 'utf8'));
+    assert.equal(rep.file, fname);
+    assert.deepEqual(rep.size, { w: 40, h: 30 });
+    assert.equal(rep.colours.length, measure(flat, { name: fname }).colours.length);
+  }
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].edge, 'custom-edge');
+  assert.equal(calls[0].timeoutMs, 9000);
+  const brokenEdge = async () => { throw new Error('image: bad.jpg is not an image Edge can decode: corrupt'); };
+  await assert.rejects(main(['ref.jpg'], dir, brokenEdge), /^Error: measure: bad\.jpg is not an image Edge can decode: corrupt$/);
 });
 
 test('the command exits 1 with the refusal on stderr', () => {
   const r = spawnSync(process.execPath, [path.join(ROOT, 'tools/measure-reference.js'), 'nofile.png'], { cwd: ROOT, encoding: 'utf8' });
   assert.equal(r.status, 1);
-  assert.match(r.stderr.trim(), refusal(`measure: no file at ${path.join(ROOT, 'nofile.png')}; name a PNG file`).message);
+  assert.match(r.stderr.trim(), refusal(`measure: no file at ${path.join(ROOT, 'nofile.png')}; name an image file`).message);
   assert.equal(r.stdout, '');
 });

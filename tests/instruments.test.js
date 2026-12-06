@@ -13,6 +13,7 @@ test('every instrument plays through the sound module, at any velocity, and give
   assert.deepEqual([...INSTRUMENTS], [
     'celesta', 'vibraphone', 'marimba', 'strings', 'flute', 'brush', 'cajon', 'cymbal',
     'pluck', 'choir', 'bowed', 'reed',
+    'piano', 'epiano', 'brass', 'bass', 'synthBass', 'pad', 'lead', 'kick', 'snare', 'hat',
   ]);
   for (const kind of INSTRUMENTS) {
     for (const velocity of [0.2, 0.8, 1]) {
@@ -23,7 +24,7 @@ test('every instrument plays through the sound module, at any velocity, and give
       else assert.equal(out.kind, 'stereoPanner', `${kind} with non-zero pan returns a stereo panner`);
     }
   }
-  // A pluck's graph is the same with and without pan, so a 0.1.0 recipe replays.
+  // A pluck's graph is the same with and without pan, so a 0.1.0 recipe replays; panned: true opts into StereoPannerNode.
   const pluckGraph = (opt) => {
     const { Context, record } = fakeAudio(), ctx = new Context(2, RATE * 4, RATE);
     play(ctx, rng(1), 'pluck pan', 0.25, 'pluck', opt);
@@ -31,11 +32,23 @@ test('every instrument plays through the sound module, at any velocity, and give
     return JSON.stringify(record.nodes.map((n) => [n.kind, n.at, n.to.length, n.pan && n.pan.value, n.buffer && digest(n.buffer)]));
   };
   assert.equal(pluckGraph({ pitch: 220, pan: 0.7 }), pluckGraph({ pitch: 220 }));
-  // Unpanned physical models return their mono buffer source directly, as pluck always did.
-  for (const kind of ['pluck', 'choir', 'bowed', 'reed']) {
+  {
+    const { Context } = fakeAudio(), ctx = new Context(2, RATE * 4, RATE);
+    const opted = play(ctx, rng(1), 'pluck opted', 0.25, 'pluck', { pitch: 220, pan: -0.5, panned: true });
+    assert.equal(opted.kind, 'stereoPanner', 'panned: true wraps pluck in a StereoPannerNode');
+    assert.equal(opted.pan.value, -0.5);
+  }
+  // Unpanned physical and subtractive models return their buffer source directly, and drums work without pitch.
+  for (const kind of ['pluck', 'choir', 'bowed', 'reed', 'piano', 'epiano', 'brass', 'bass', 'synthBass', 'pad', 'lead']) {
     const { Context } = fakeAudio(), ctx = new Context(2, RATE * 4, RATE);
     const out = play(ctx, rng(1), `${kind} center`, 0.25, kind, { pitch: 220, length: 0.8 });
     assert.equal(out.kind, 'bufferSource', `${kind} at pan 0 returns its bufferSource`);
+  }
+  for (const kind of ['kick', 'snare', 'hat']) {
+    const { Context } = fakeAudio(), ctx = new Context(2, RATE * 2, RATE);
+    const out = play(ctx, rng(1), `${kind} drum`, 0.1, kind, { velocity: 0.85 });
+    assert.equal(out.kind, 'bufferSource', `${kind} plays with its default physical pitch`);
+    assert.ok(out.buffer.length > 0 && out.buffer.getChannelData(0).some((v) => Math.abs(v) > 0.1));
   }
 });
 
@@ -89,10 +102,11 @@ test('bowed and reed notes keep their written period and the reed speaks early, 
 });
 
 test('recipe refuses a name it does not hold and a note it cannot play', () => {
-  assert.throws(() => recipe('tuba', { pitch: 100 }), /recipe: kind must be one of celesta, vibraphone, marimba, strings, flute, brush, cajon, cymbal, pluck, choir, bowed, reed, got "tuba"/);
-  for (const kind of ['flute', 'choir', 'bowed', 'reed']) {
+  assert.throws(() => recipe('tuba', { pitch: 100 }), /recipe: kind must be one of celesta, vibraphone, marimba, strings, flute, brush, cajon, cymbal, pluck, choir, bowed, reed, piano, epiano, brass, bass, synthBass, pad, lead, kick, snare, hat, got "tuba"/);
+  for (const kind of ['flute', 'choir', 'bowed', 'reed', 'piano', 'epiano', 'brass', 'bass', 'synthBass', 'pad', 'lead']) {
     assert.throws(() => recipe(kind), new RegExp(`recipe: ${kind} needs a pitch in hertz over 0, got undefined`));
   }
+  assert.throws(() => recipe('kick', { pitch: -10 }), /recipe: kick needs a pitch in hertz over 0, got -10/);
   assert.throws(() => recipe('cajon', { length: 0 }), /recipe: length must be seconds over 0, got 0/);
   assert.throws(() => recipe('cajon', { velocity: 2 }), /recipe: velocity must be from 0 to 1, got 2/);
   const { Context } = fakeAudio(), ctx = new Context(2, RATE * 2, RATE);

@@ -14,8 +14,9 @@ const { rng } = require('artifex/core/rand.js');
 const { span, ease, shots, keys } = require('artifex/core/time.js');
 const { layer } = require('artifex/core/layer.js');
 const {
-  sumInto, voice, ambience, room, reverb, pluck, formant, bowed, reed,
-  modes, impact, shaker, friction, bubble, wind, chip, foley, duck,
+  sumInto, voice, ambience, room, reverb, pluck, struck, subtractive,
+  formant, bowed, reed, modes, impact, drum, shaker, friction, bubble,
+  wind, texture, chip, foley, duck,
 } = require('artifex/core/sound.js');
 const { recipe, play: playInstrument } = require('artifex/core/instruments.js');
 
@@ -246,13 +247,16 @@ const CAMERA = [];
 // THE SOUNDS: each row gives `at` (seconds), `cause` (on-screen element or shot
 // name, or `offscreen: { side, distance }` for a `voice`), optional `lead`,
 // `trail`, `wet`, `pan` (-1..1 or [[dt, pan], ...]), `gain` ([[seconds, gain], ...]),
-// `role` ('music' or 'sting'), and exactly one sound engine key from core/sound.js
-// or core/instruments.js: `voice`, `ambience`, `pluck`, `formant`, `bowed`,
-// `reed`, `impact`, `shaker`, `friction`, `bubble`, `wind`, `chip`, `foley`
-// (list of `{ dt?, name?, pan?, wet?, impact | friction }` cues), or
+// `role` ('music' or 'sting'), and exactly one sound engine key from core/sound.js,
+// core/instruments.js or CUSTOM_SOUNDS: `voice`, `ambience`, `pluck`, `struck`,
+// `subtractive`, `formant`, `bowed`, `reed`, `impact`, `drum`, `shaker`,
+// `friction`, `bubble`, `wind`, `texture`, `chip`, `foley` (list of
+// `{ dt?, name?, pan?, wet?, impact | friction | drum | texture }` cues),
 // `instrument` (`{ kind, pitch?, length?, velocity?, level?, pan?, ... }` for
-// core/instruments.js).
+// core/instruments.js), or `custom` (`{ name, peak?, length?, hold?, ... }`
+// invoking `CUSTOM_SOUNDS[name](ctx, R, rowName, at, spec)`).
 const SOUNDS = [];
+const CUSTOM_SOUNDS = {};
 
 // THE CONTACTS: every planned touch, at the second the two outlines first meet,
 // by the element that touches and at its design point [x, y] on that frame.
@@ -513,19 +517,24 @@ module.exports = {
         || film.some((shot) => shot.name === name && shot.start <= to && from < shot.end);
       const SOUND_SPECS = [
         ['pluck', '{ pitch: 196 }'],
+        ['struck', '{ pitch: 220 }'],
+        ['subtractive', '{ pitch: 220 }'],
         ['voice', '{ pitch: 220 }'],
         ['ambience', '{ length: 3 }'],
         ['formant', "{ pitch: 220, formants: 'a' }"],
         ['bowed', '{ pitch: 220 }'],
         ['reed', '{ pitch: 220 }'],
         ['impact', '{ pitch: 180 }'],
+        ['drum', "{ kind: 'kick' }"],
         ['shaker', '{ length: 0.5, rate: 80 }'],
         ['friction', '{ length: 0.4, speed: 0.5 }'],
         ['bubble', '{ radius: 2.5 }'],
         ['wind', '{ length: 1, speed: 0.6 }'],
+        ['texture', "{ kind: 'rain', length: 2 }"],
         ['chip', '{ length: 0.2, pitch: 440 }'],
         ['instrument', "{ kind: 'marimba', pitch: 220 }"],
         ['foley', '[{ impact: { pitch: 180 } }]'],
+        ['custom', "{ name: 'node' }"],
       ];
       const SOUND_NAMES = SOUND_SPECS.map(([k]) => k);
       const article = (k) => (k === 'foley' ? 'foley' : `${/^[aeiou]/.test(k) ? 'an' : 'a'} ${k}`);
@@ -540,7 +549,8 @@ module.exports = {
               if (sub === null || typeof sub !== 'object' || Array.isArray(sub)) throw new Error(`sound ${i}'s foley cue ${j} is not an object, got ${shown(sub)}`);
               secondsOf(`sound ${i}'s foley cue ${j}`, 'dt', sub.dt, 'give a non-negative offset in seconds, such as 0.1');
               if (sub.dt != null && sub.dt < 0) throw new Error(`sound ${i}'s foley cue ${j} has a negative dt, got ${shown(sub.dt)}`);
-              if ((sub.impact != null) === (sub.friction != null)) throw new Error(`sound ${i}'s foley cue ${j} must hold impact or friction`);
+              const subKinds = ['impact', 'friction', 'drum', 'texture'].filter((sk) => sub[sk] != null);
+              if (subKinds.length !== 1) throw new Error(`sound ${i}'s foley cue ${j} must hold impact or friction`);
             });
           } else if (typeof c[kind] !== 'object' || Array.isArray(c[kind])) {
             throw new Error(`sound ${i} has ${article(kind)} that is not an object, got ${shown(c[kind])}: give its keys, such as ${sample}`);
@@ -548,6 +558,11 @@ module.exports = {
         }
         if (c.instrument != null) {
           try { recipe(c.instrument.kind, c.instrument); } catch (error) { throw new Error(`sound ${i}'s instrument: ${error.message}`); }
+        }
+        if (c.custom != null) {
+          if (typeof c.custom.name !== 'string' || !c.custom.name.trim() || typeof CUSTOM_SOUNDS[c.custom.name] !== 'function') {
+            throw new Error(`sound ${i}'s custom names no function in CUSTOM_SOUNDS, got ${shown(c.custom.name)}`);
+          }
         }
         if (c.pan != null) {
           const validPan = (typeof c.pan === 'number' && Number.isFinite(c.pan) && c.pan >= -1 && c.pan <= 1)
@@ -748,8 +763,42 @@ module.exports = {
         if (c.instrument) {
           const kind = c.instrument.kind;
           const spec = recipe(kind, c.instrument);
-          const key = kind === 'choir' ? 'formant' : ['pluck', 'bowed', 'reed'].includes(kind) ? kind : 'voice';
+          const key = kind === 'choir' ? 'formant'
+            : ['piano', 'epiano', 'bass'].includes(kind) ? 'struck'
+              : ['brass', 'synthBass', 'pad', 'lead'].includes(kind) ? 'subtractive'
+                : ['kick', 'snare', 'hat'].includes(kind) ? 'drum'
+                  : ['pluck', 'bowed', 'reed'].includes(kind) ? kind : 'voice';
           return heard({ ...c, instrument: undefined, [key]: spec });
+        }
+        if (c.struck) {
+          const peak = (c.struck.level ?? 1) * (c.struck.velocity ?? 0.8);
+          const decay = c.struck.length !== undefined ? c.struck.length + (c.struck.release ?? 0.14) : (c.struck.decay ?? 2.2);
+          const held = c.struck.length ?? (c.struck.attack ?? 0.0018);
+          return { peak, end: c.frame + decay * HZ, level: (s) => peak * (s <= held ? 1 : fall(s - held, Math.max(0.05, decay - held))), held, swell: 0 };
+        }
+        if (c.subtractive) {
+          const peak = (c.subtractive.level ?? 1) * (c.subtractive.velocity ?? 0.8);
+          const attack = c.subtractive.attack ?? 0.01, decay = c.subtractive.decay ?? 0.25, sustain = c.subtractive.sustain ?? 0.65;
+          const hold = c.subtractive.hold ?? 0.35, release = c.subtractive.release ?? 0.22;
+          const held = c.subtractive.length ?? (attack + (sustain > 0 ? decay + hold : 0));
+          return { peak, end: c.frame + (held + release) * HZ, level: (s) => peak * (s <= held ? 1 : fall(s - held, release)), held, swell: 0 };
+        }
+        if (c.drum) {
+          const peak = (c.drum.level ?? 1) * (c.drum.velocity ?? 0.85);
+          const decay = c.drum.decay ?? (c.drum.kind === 'kick' ? 0.38 : c.drum.kind === 'snare' ? 0.22 : 0.065 + 0.38 * (c.drum.open ?? 0));
+          return { peak, end: c.frame + decay * HZ, level: (s) => peak * fall(s, decay), held: 0.03, swell: 0 };
+        }
+        if (c.texture) {
+          const length = c.texture.length ?? 1;
+          const maxInt = Array.isArray(c.texture.intensity) ? Math.max(0, ...c.texture.intensity.map((p) => p[1])) : (c.texture.intensity ?? 0.5);
+          const peak = (c.texture.level ?? 1) * maxInt;
+          const fade = c.texture.fade ?? Math.min(0.25, length * 0.2);
+          return { peak, end: c.frame + length * HZ, level: (s) => (s >= 0 && s < length ? peak * (fade > 0 && s < fade ? 0.5 - 0.5 * Math.cos((Math.PI * s) / fade) : 1) : 0), held: length, swell: fade };
+        }
+        if (c.custom) {
+          const peak = c.custom.peak ?? (c.custom.level ?? 0.5), length = c.custom.length ?? 0.5;
+          const held = c.custom.hold ?? Math.min(0.1, length), swell = c.custom.swell ?? 0;
+          return { peak, end: c.frame + length * HZ, level: (s) => (s >= 0 && s < length ? peak : 0), held, swell };
         }
         const sustainedDefs = c.formant ? [c.formant, 0.05, 0.45, 0.25] : c.bowed ? [c.bowed, 0.08, 0.5, 0.28] : c.reed ? [c.reed, 0.04, 0.5, 0.18] : null;
         if (sustainedDefs) {
@@ -791,7 +840,8 @@ module.exports = {
         if (c.foley) {
           const sub = c.foley.map((q) => {
             const dt = q.dt ?? 0;
-            const h = heard({ ...c, foley: undefined, frame: c.frame + dt * HZ, ...(q.impact ? { impact: q.impact } : { friction: q.friction }) });
+            const sk = ['impact', 'friction', 'drum', 'texture'].find((k) => q[k] != null);
+            const h = heard({ ...c, foley: undefined, frame: c.frame + dt * HZ, [sk]: q[sk] });
             return { dt, h };
           });
           return {
@@ -1023,7 +1073,7 @@ module.exports = {
       }
       return room(ctx, R, name, opts);
     };
-    const DIRECT_SYNTHS = { formant, bowed, reed, impact, shaker, friction, bubble, wind, chip };
+    const DIRECT_SYNTHS = { struck, subtractive, formant, bowed, reed, impact, drum, shaker, friction, bubble, wind, texture, chip };
     const applyGain = (src, keysList) => {
       if (!keysList) return src;
       const g = ctx.createGain();
@@ -1075,15 +1125,16 @@ module.exports = {
       const raw = c.ambience ? ambience(ctx, R, c.name, at, c.ambience) : c.pluck ? pluck(ctx, R, c.name, at, c.pluck)
         : c.voice ? voice(ctx, R, c.name, at, c.voice)
           : c.instrument ? playInstrument(ctx, R, c.name, at, c.instrument.kind, c.instrument)
-            : synthEntry[1](ctx, R, c.name, at, c[synthEntry[0]]);
-      const hasOwnPan = Boolean(c.voice || (c.instrument && c.instrument.kind !== 'pluck'));
+            : c.custom ? CUSTOM_SOUNDS[c.custom.name](ctx, R, c.name, at, c.custom)
+              : synthEntry[1](ctx, R, c.name, at, c[synthEntry[0]]);
+      const hasOwnPan = Boolean(c.voice || (c.instrument && (c.instrument.kind !== 'pluck' || c.instrument.panned === true)));
       const v = c.pan != null && !hasOwnPan ? applyPan(raw, c.pan, at) : raw;
       const level = applyGain(v, c.gain);
       const send = ctx.createGain();
       const far = c.ambience ? 0 : SEND + (1 - SEND) * (c.voice?.distance || 0);
       send.gain.value = c.wet === undefined ? far : c.wet;
       const panned = c.voice ? (c.voice.pan ?? 0)
-        : (c.pan != null && !hasOwnPan ? c.pan : (c.instrument && c.instrument.kind !== 'pluck' && c.instrument.pan ? c.instrument.pan : null));
+        : (c.pan != null && !hasOwnPan ? c.pan : (c.instrument && (c.instrument.kind !== 'pluck' || c.instrument.panned === true) && c.instrument.pan ? c.instrument.pan : null));
       if (c.voice || panned !== null) {
         Object.assign(send, { channelCount: 1, channelCountMode: 'explicit' });
         const base = send.gain.value;

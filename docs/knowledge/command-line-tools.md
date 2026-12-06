@@ -6,7 +6,7 @@ related_files: ["tools/piece-input.js", "tools/run-tests.js", "tools/bench-sim.j
 
 # Command-line tools
 
-These sections detail the commands listed in [developing Artifex](development.md#commands). Run every command from the repository root.
+These sections detail the commands listed in [developing Artifex](development.md#commands). Run every command from the repository root. Artifex acts as an authoring-time compiler: `npm run page -- --player ./piece.cjs` traces `reach()` from the piece entry and compiles only the reached `core/` modules, helpers and declared `.image.js` data into one self-contained vanilla HTML file with zero runtime npm or CDN dependencies.
 
 ## External pieces
 
@@ -828,15 +828,15 @@ Run `node --test tests/cli.test.js` for the tool's refusals, a PNG written as a 
 
 ## Measuring a reference image
 
-`npm run measure -- <reference.png> [--colors N] [--tolerance px] [--min-area px] [--out file.json]` measures a PNG reference: its size in pixels, its dominant colours with the share of pixels each covers, and the outline of each colour region as a short list of points. Use it when a piece must match a reference: build the piece's own shapes from the measured sizes, colours and points instead of judging them by eye. The command writes no picture and no path a piece could paste; [reference measurements](../apis/reference-measurements.md) defines every field of its JSON report.
+`npm run measure -- <reference> [--colors N] [--tolerance px] [--min-area px] [--out file.json] [--edge PATH] [--timeout-ms N] [--headed]` measures a reference image: its size in pixels, its dominant colours with the share of pixels each covers, and the outline of each colour region as a short list of points. Use it when a piece must match a reference: build the piece's own shapes from the measured sizes, colours and points instead of judging them by eye. The command writes no picture and no path a piece could paste; [reference measurements](../apis/reference-measurements.md) defines every field of its JSON report.
 
-- **Formats.** It reads PNG files of every colour type and bit depth, without interlacing. A JPEG, WebP or GIF file is refused by name; save the reference as PNG first. An image over 50,000,000 pixels is refused; scale it down first.
+- **Formats.** Plain sRGB PNG files of every colour type and bit depth (without interlacing or non-sRGB profiles/gamma) decode synchronously in Node without starting a browser. JPEG (`.jpg`), WebP (`.webp`), GIF, interlaced PNGs and PNGs carrying `iCCP`, `gAMA` or `cHRM` without an `sRGB` chunk decode and convert to sRGB in installed Edge (`--edge`, `--timeout-ms` and `--headed` work as for [`npm run image`](#turning-an-image-into-a-module-a-piece-declares)). The programmatic `decodePng` and `measure` exports stay synchronous for plain PNG bytes so callers in `tools/` load without a browser or circular dependency. An image over 50,000,000 pixels is refused; scale it down first.
 - **Options.** `--colors` is the most colours to report, a whole number from 1 to 32, 8 by default. `--tolerance` is how far, in pixels, a simplified outline may stray from the pixel edges, 1 by default; 0 keeps every corner. `--min-area` leaves out outlines that enclose fewer square pixels, 4 by default, and each colour's `dropped` counts them.
 - **Output.** Without `--out`, the command prints the report as one line of JSON on standard output. With `--out file.json`, it writes the report to that file, creating its folder, and prints one line such as `measure: out/ref.json: 40 x 30, 3 colours, 7 outlines`.
 - **Paths.** Relative paths resolve from the folder you ran `npm run measure` in, including with `npm --prefix <library> run measure`.
 - **Holes.** [Holes](#holes) says which outline to fit and how to paint a region with one.
 
-For example, `npm run measure -- C:/refs/poster.png --colors 4 --out out/poster.json` writes the four dominant colours of `poster.png` and their outlines to `out/poster.json`.
+For example, `npm run measure -- C:/refs/poster.jpg --colors 4 --out out/poster.json` writes the four dominant colours of `poster.jpg` and their outlines to `out/poster.json`.
 
 Run `node --test tests/measure-reference.test.js` for decoding every colour type, bit depth and row filter, the file refusals, the colours and shares of flat shapes, anti-aliased edges and a smooth gradient, transparent pixels, outline areas, bounds and holes (a ring filled even-odd as [replica mode](../../skills/artifex/reference/replica.md) paints it reports its hole over transparent pixels), simplification within the tolerance, `--min-area` (regions under it, and a ring whose outer outline encloses less than it with all its holes, are skipped before tracing, and the loops `outlines` reports as `traced` equal the outlines kept), the report's fields, each argument refusal, and what the command prints and writes. `node --test tests/cli.test.js` checks its `--help` and `-h`.
 

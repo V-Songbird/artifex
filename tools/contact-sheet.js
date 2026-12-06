@@ -1363,7 +1363,7 @@ function beatSummary(list, frames, hz, cells, lumas, sound) {
  */
 function soundStems(rows) {
   const object = (o) => o !== null && typeof o === 'object';
-  const kinds = ['voice', 'ambience', 'pluck', 'formant', 'bowed', 'reed', 'impact', 'shaker', 'friction', 'bubble', 'wind', 'chip', 'foley', 'instrument'];
+  const kinds = ['voice', 'ambience', 'pluck', 'struck', 'subtractive', 'formant', 'bowed', 'reed', 'impact', 'drum', 'shaker', 'friction', 'bubble', 'wind', 'texture', 'chip', 'foley', 'instrument', 'custom'];
   if (!Array.isArray(rows) || !rows.length || !rows.every((r) => object(r) && kinds.some((k) => (k === 'foley' ? Array.isArray(r.foley) : object(r[k]))))) return null;
   // A voice or texture that takes this long to swell in is a bed; a caused event starts faster than that.
   const SWELL = 0.5;
@@ -1372,7 +1372,7 @@ function soundStems(rows) {
     if (r.role) continue;
     if (object(r.ambience)) stems.ambience.push(r);
     else {
-      const attack = r.voice?.attack ?? r.formant?.attack ?? r.bowed?.attack ?? r.reed?.attack ?? r.wind?.fade ?? 0;
+      const attack = r.voice?.attack ?? r.struck?.attack ?? r.subtractive?.attack ?? r.formant?.attack ?? r.bowed?.attack ?? r.reed?.attack ?? r.wind?.fade ?? r.texture?.fade ?? r.custom?.swell ?? 0;
       stems[attack >= SWELL ? 'bed' : 'events'].push(r);
     }
   }

@@ -481,23 +481,27 @@ test('contact sheet: --at seconds a frame apart that fall in one frame are named
   assert.match(last.stderr, /fall in frame 239, .* such as 7\.95,7\.983$/m, 'the film\'s last frame is paired with the frame before it');
   assert.deepEqual(planStrip(drift, { at: [7.95, 7.983] }).cells.map((cell) => cell.frame), [238, 239], 'the suggested centres are inside the film');
   const dir = require('node:fs').mkdtempSync(path.join(os.tmpdir(), 'artifex-one-frame-'));
-  const piece = path.join(dir, 'one-frame.cjs');
-  require('node:fs').writeFileSync(piece, "module.exports = { name: 'one-frame', size: { w: 64, h: 36 }, seed: 1, time: { hz: 30, duration: 1 / 30 },"
-    + " draw(g) { g.fillStyle = '#888'; g.fillRect(0, 0, 64, 36); } };\n");
-  const one = spawnSync(process.execPath, [path.join(__dirname, '..', 'tools', 'contact-sheet.js'), piece, '--at', '0,0.01'], { encoding: 'utf8' });
-  assert.equal(one.status, 0, one.stderr);
-  assert.match(one.stderr, /warning: --at 0 and 0\.01 fall in frame 0, .* so their cells are the same picture$/m, 'a film of one frame has no consecutive frames to suggest');
-  // At 1000 fps three decimals would round the centres onto frame edges; the suggestion keeps enough to stay in the film.
-  const khz = path.join(dir, 'khz.cjs');
-  require('node:fs').writeFileSync(khz, "module.exports = { name: 'khz', size: { w: 64, h: 36 }, seed: 1, time: { hz: 1000, duration: 0.004 },"
-    + " draw(g) { g.fillStyle = '#888'; g.fillRect(0, 0, 64, 36); } };\n");
-  const fast = spawnSync(process.execPath, [path.join(__dirname, '..', 'tools', 'contact-sheet.js'), khz, '--at', '0.0031,0.0032'], { encoding: 'utf8' });
-  assert.equal(fast.status, 0, fast.stderr);
-  const suggested = /such as ([\d.]+,[\d.]+)$/m.exec(fast.stderr);
-  assert.equal(suggested && suggested[1], '0.0025,0.0035');
-  const again = spawnSync(process.execPath, [path.join(__dirname, '..', 'tools', 'contact-sheet.js'), khz, '--at', suggested[1]], { encoding: 'utf8' });
-  assert.equal(again.status, 0, again.stderr);
-  assert.doesNotMatch(again.stderr, /warning/, 'the suggested centres fall in two frames inside the film');
+  try {
+    const piece = path.join(dir, 'one-frame.cjs');
+    require('node:fs').writeFileSync(piece, "module.exports = { name: 'one-frame', size: { w: 64, h: 36 }, seed: 1, time: { hz: 30, duration: 1 / 30 },"
+      + " draw(g) { g.fillStyle = '#888'; g.fillRect(0, 0, 64, 36); } };\n");
+    const one = spawnSync(process.execPath, [path.join(__dirname, '..', 'tools', 'contact-sheet.js'), piece, '--at', '0,0.01'], { encoding: 'utf8' });
+    assert.equal(one.status, 0, one.stderr);
+    assert.match(one.stderr, /warning: --at 0 and 0\.01 fall in frame 0, .* so their cells are the same picture$/m, 'a film of one frame has no consecutive frames to suggest');
+    // At 1000 fps three decimals would round the centres onto frame edges; the suggestion keeps enough to stay in the film.
+    const khz = path.join(dir, 'khz.cjs');
+    require('node:fs').writeFileSync(khz, "module.exports = { name: 'khz', size: { w: 64, h: 36 }, seed: 1, time: { hz: 1000, duration: 0.004 },"
+      + " draw(g) { g.fillStyle = '#888'; g.fillRect(0, 0, 64, 36); } };\n");
+    const fast = spawnSync(process.execPath, [path.join(__dirname, '..', 'tools', 'contact-sheet.js'), khz, '--at', '0.0031,0.0032'], { encoding: 'utf8' });
+    assert.equal(fast.status, 0, fast.stderr);
+    const suggested = /such as ([\d.]+,[\d.]+)$/m.exec(fast.stderr);
+    assert.equal(suggested && suggested[1], '0.0025,0.0035');
+    const again = spawnSync(process.execPath, [path.join(__dirname, '..', 'tools', 'contact-sheet.js'), khz, '--at', suggested[1]], { encoding: 'utf8' });
+    assert.equal(again.status, 0, again.stderr);
+    assert.doesNotMatch(again.stderr, /warning/, 'the suggested centres fall in two frames inside the film');
+  } finally {
+    require('node:fs').rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('contact sheet: an --at strip and a --frames strip of one piece keep separate names, whatever the strip adds', () => {
@@ -2513,26 +2517,30 @@ test('contact sheet: beatSummary cuts each RMS column at its beat, so a quiet be
 
 test('contact sheet: a strip of a film that keeps cues.beats adds window.__sheet.beats, with its sound fields under --sound', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-beats-'));
-  const file = path.join(dir, 'beats-film.cjs');
-  fs.writeFileSync(file, "module.exports = { name: 'beats-film', size: { w: 64, h: 36 }, seed: 1, time: { duration: 2, hz: 12 },"
-    + " build: [['plan', (s) => { s.cues = { beats: [{ frame: 0, intensity: 0.2 }, { frame: 8, intensity: 1 }, { frame: 16, intensity: 0.3 }] }; }]],"
-    + " draw(g) { g.fillStyle = '#888'; g.fillRect(0, 0, 64, 36); }, sound() {} };\n");
-  const external = loadExternal(file);
-  // Frames 0, 5, 9, 14, 18 and 23; the first cell has no change, and the
-  // cells at 9 and 18, whose changes cross into or out of the peak, count in it.
-  const { window } = runStrip({ frames: 6 }, {}, 'beats-film', [], 0, external);
-  // Copied out of the page's realm, so deepEqual compares plain values.
-  const sheet = JSON.parse(JSON.stringify(window.__sheet));
-  assert.deepEqual(sheet.beats.map((b) => [b.frame, b.end, b.peak, b.cells]), [[0, 8, false, 1], [8, 16, true, 3], [16, 24, false, 1]]);
-  sheet.beats.forEach((b, i) => {
-    const inside = [[1], [2, 3, 4], [5]][i].map((k) => sheet.cells[k].change);
-    assert.equal(b.change.max, Math.max(...inside), `beat at frame ${b.frame}`);
-  });
-  const heard = runStrip({ frames: 6, sound: true }, { OfflineAudioContext: fakeAudio().Context, Promise, Float32Array, Float64Array, Math }, 'beats-film', [], 0, external);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(heard.window.__sheet.sound.error, null);
-  assert.deepEqual(JSON.parse(JSON.stringify(heard.window.__sheet.beats)).map((b) => [b.events, b.loudestDb, b.rmsDb]), Array(3).fill([0, null, { max: -120, median: -120 }]), 'a silent soundtrack');
-  assert.ok(!('beats' in runStrip({ frames: 3 }).window.__sheet), 'a piece that keeps no beats gets no beats key');
+  try {
+    const file = path.join(dir, 'beats-film.cjs');
+    fs.writeFileSync(file, "module.exports = { name: 'beats-film', size: { w: 64, h: 36 }, seed: 1, time: { duration: 2, hz: 12 },"
+      + " build: [['plan', (s) => { s.cues = { beats: [{ frame: 0, intensity: 0.2 }, { frame: 8, intensity: 1 }, { frame: 16, intensity: 0.3 }] }; }]],"
+      + " draw(g) { g.fillStyle = '#888'; g.fillRect(0, 0, 64, 36); }, sound() {} };\n");
+    const external = loadExternal(file);
+    // Frames 0, 5, 9, 14, 18 and 23; the first cell has no change, and the
+    // cells at 9 and 18, whose changes cross into or out of the peak, count in it.
+    const { window } = runStrip({ frames: 6 }, {}, 'beats-film', [], 0, external);
+    // Copied out of the page's realm, so deepEqual compares plain values.
+    const sheet = JSON.parse(JSON.stringify(window.__sheet));
+    assert.deepEqual(sheet.beats.map((b) => [b.frame, b.end, b.peak, b.cells]), [[0, 8, false, 1], [8, 16, true, 3], [16, 24, false, 1]]);
+    sheet.beats.forEach((b, i) => {
+      const inside = [[1], [2, 3, 4], [5]][i].map((k) => sheet.cells[k].change);
+      assert.equal(b.change.max, Math.max(...inside), `beat at frame ${b.frame}`);
+    });
+    const heard = runStrip({ frames: 6, sound: true }, { OfflineAudioContext: fakeAudio().Context, Promise, Float32Array, Float64Array, Math }, 'beats-film', [], 0, external);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(heard.window.__sheet.sound.error, null);
+    assert.deepEqual(JSON.parse(JSON.stringify(heard.window.__sheet.beats)).map((b) => [b.events, b.loudestDb, b.rmsDb]), Array(3).fill([0, null, { max: -120, median: -120 }]), 'a silent soundtrack');
+    assert.ok(!('beats' in runStrip({ frames: 3 }).window.__sheet), 'a piece that keeps no beats gets no beats key');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('contact sheet: on fixtures/peak-film.cjs a --sound strip gives each beat its level, with the peak 3 dB over the quiet beats and the bed heard without an event', async () => {
@@ -2612,82 +2620,90 @@ test('contact sheet: silentSpans lists each stretch of 0.5 s or more under -60 d
 
 test('contact sheet: a --sound strip shades a plain piece\'s silent opening and the gap between its sounds and lists them in sound.silences', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-silence-'));
-  const file = path.join(dir, 'silence-film.cjs');
-  // One square wave over [1, 1.5), [1.8, 2.2) and [2.8, 3) s, and no cues.sounds.
-  fs.writeFileSync(file, "module.exports = { name: 'silence-film', size: { w: 64, h: 36 }, seed: 1, time: { duration: 3, hz: 12 },"
-    + " draw(g) { g.fillStyle = '#888'; g.fillRect(0, 0, 64, 36); },"
-    + " sound(ctx) { const b = ctx.createBuffer(2, ctx.length, ctx.sampleRate);"
-    + " for (const [from, to] of [[1, 1.5], [1.8, 2.2], [2.8, 3]]) for (let c = 0; c < 2; c++) { const d = b.getChannelData(c);"
-    + " for (let i = Math.round(from * ctx.sampleRate); i < Math.round(to * ctx.sampleRate); i++) d[i] = i % 2 ? -0.5 : 0.5; }"
-    + " const n = ctx.createBufferSource(); n.buffer = b; n.connect(ctx.destination); n.start(0); } };\n");
-  const external = loadExternal(file);
-  const { Context, record } = fakeAudio();
-  class Mixing extends Context {
-    constructor(...args) { super(...args); this.first = record.nodes.length; }
-    async startRendering() {
-      const out = await super.startRendering();
-      for (const n of record.nodes.slice(this.first).filter((x) => x.kind === 'bufferSource' && x.at !== null)) {
-        for (let c = 0; c < out.numberOfChannels; c++) { const o = out.getChannelData(c), d = n.buffer.getChannelData(c); for (let i = 0; i < o.length; i++) o[i] += d[i]; }
+  try {
+    const file = path.join(dir, 'silence-film.cjs');
+    // One square wave over [1, 1.5), [1.8, 2.2) and [2.8, 3) s, and no cues.sounds.
+    fs.writeFileSync(file, "module.exports = { name: 'silence-film', size: { w: 64, h: 36 }, seed: 1, time: { duration: 3, hz: 12 },"
+      + " draw(g) { g.fillStyle = '#888'; g.fillRect(0, 0, 64, 36); },"
+      + " sound(ctx) { const b = ctx.createBuffer(2, ctx.length, ctx.sampleRate);"
+      + " for (const [from, to] of [[1, 1.5], [1.8, 2.2], [2.8, 3]]) for (let c = 0; c < 2; c++) { const d = b.getChannelData(c);"
+      + " for (let i = Math.round(from * ctx.sampleRate); i < Math.round(to * ctx.sampleRate); i++) d[i] = i % 2 ? -0.5 : 0.5; }"
+      + " const n = ctx.createBufferSource(); n.buffer = b; n.connect(ctx.destination); n.start(0); } };\n");
+    const external = loadExternal(file);
+    const { Context, record } = fakeAudio();
+    class Mixing extends Context {
+      constructor(...args) { super(...args); this.first = record.nodes.length; }
+      async startRendering() {
+        const out = await super.startRendering();
+        for (const n of record.nodes.slice(this.first).filter((x) => x.kind === 'bufferSource' && x.at !== null)) {
+          for (let c = 0; c < out.numberOfChannels; c++) { const o = out.getChannelData(c), d = n.buffer.getChannelData(c); for (let i = 0; i < o.length; i++) o[i] += d[i]; }
+        }
+        return out;
       }
-      return out;
     }
+    const { window, elements, draws } = runStrip({ frames: 6, sound: true }, { OfflineAudioContext: Mixing, Promise, Float32Array, Float64Array, Math }, 'silence-film', [], 0, external);
+    for (let i = 0; i < 50 && !window.__sheet; i++) await new Promise((resolve) => setImmediate(resolve));
+    const sheet = JSON.parse(JSON.stringify(window.__sheet));
+    assert.equal(sheet.sound.error, null);
+    assert.deepEqual(sheet.sound.silences, [{ from: 0, to: 1 }, { from: 2.2, to: 2.8 }]);
+    const lines = elements.filter((el) => el.tag === 'p' && /^silent /.test(el.textContent || ''));
+    assert.deepEqual(lines.map((el) => el.className), ['note flag', 'note flag']);
+    assert.match(lines[0].textContent, /^silent 0\.00 to 1\.00 s, from the first frame/);
+    assert.match(lines[1].textContent, /^silent 2\.20 to 2\.80 s, between sounds/);
+    const shaded = draws.filter((d) => d.fill === 'rgba(120,190,255,0.18)');
+    const W = shaded.length && shaded[0].canvas.width;
+    assert.deepEqual(shaded.map((d) => d.args), [[0, 16, Math.round(W / 3), 128], [Math.round((2.2 / 3) * W), 16, Math.round((2.8 / 3) * W) - Math.round((2.2 / 3) * W), 128]],
+      'each stretch is shaded across the waveform panel');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
-  const { window, elements, draws } = runStrip({ frames: 6, sound: true }, { OfflineAudioContext: Mixing, Promise, Float32Array, Float64Array, Math }, 'silence-film', [], 0, external);
-  for (let i = 0; i < 50 && !window.__sheet; i++) await new Promise((resolve) => setImmediate(resolve));
-  const sheet = JSON.parse(JSON.stringify(window.__sheet));
-  assert.equal(sheet.sound.error, null);
-  assert.deepEqual(sheet.sound.silences, [{ from: 0, to: 1 }, { from: 2.2, to: 2.8 }]);
-  const lines = elements.filter((el) => el.tag === 'p' && /^silent /.test(el.textContent || ''));
-  assert.deepEqual(lines.map((el) => el.className), ['note flag', 'note flag']);
-  assert.match(lines[0].textContent, /^silent 0\.00 to 1\.00 s, from the first frame/);
-  assert.match(lines[1].textContent, /^silent 2\.20 to 2\.80 s, between sounds/);
-  const shaded = draws.filter((d) => d.fill === 'rgba(120,190,255,0.18)');
-  const W = shaded.length && shaded[0].canvas.width;
-  assert.deepEqual(shaded.map((d) => d.args), [[0, 16, Math.round(W / 3), 128], [Math.round((2.2 / 3) * W), 16, Math.round((2.8 / 3) * W) - Math.round((2.2 / 3) * W), 128]],
-    'each stretch is shaded across the waveform panel');
 });
 
 test('contact sheet: a --sound strip of a piece that keeps film-scaffold sounds renders events, bed and ambience apart and reports each shot\'s gaps', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-gaps-'));
-  const file = path.join(dir, 'gaps-film.cjs');
-  // Each row plays one constant-amplitude buffer from `from` to `to` seconds, as
-  // the film scaffold's sound() plays exactly the rows in s.cues.sounds.
-  fs.writeFileSync(file, "module.exports = { name: 'gaps-film', size: { w: 64, h: 36 }, seed: 1, time: { duration: 2, hz: 12 },"
-    + " build: [['plan', (s) => { s.cues = { shots: [{ name: 'a', start: 0, end: 12 }, { name: 'b', start: 12, end: 24 }], sounds: ["
-    + " { at: 0.25, voice: { pitch: 220 }, from: 0.25, to: 0.45, amp: 1 }, { at: 0, voice: { attack: 1, hold: 1 }, from: 0, to: 2, amp: 0.2 },"
-    + " { at: 0, ambience: { length: 2 }, from: 0, to: 2, amp: 0.15 }, { at: 0, role: 'music', voice: { hold: 2 }, from: 0, to: 2, amp: 0.9 }] }; }]],"
-    + " draw(g) { g.fillStyle = '#888'; g.fillRect(0, 0, 64, 36); },"
-    + " sound(ctx, s) { for (const r of s.cues.sounds) { const b = ctx.createBuffer(2, ctx.length, ctx.sampleRate);"
-    + " for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = Math.round(r.from * ctx.sampleRate); i < Math.round(r.to * ctx.sampleRate); i++) d[i] = i % 2 ? -r.amp : r.amp; }"
-    + " const n = ctx.createBufferSource(); n.buffer = b; n.connect(ctx.destination); n.start(0); } } };\n");
-  const external = loadExternal(file);
-  const { Context, record } = fakeAudio();
-  // Sums the buffer sources started on this context only: the page renders four in turn.
-  class Mixing extends Context {
-    constructor(...args) { super(...args); this.first = record.nodes.length; }
-    async startRendering() {
-      const out = await super.startRendering();
-      for (const n of record.nodes.slice(this.first).filter((x) => x.kind === 'bufferSource' && x.at !== null)) {
-        for (let c = 0; c < out.numberOfChannels; c++) { const o = out.getChannelData(c), d = n.buffer.getChannelData(c); for (let i = 0; i < o.length; i++) o[i] += d[i]; }
+  try {
+    const file = path.join(dir, 'gaps-film.cjs');
+    // Each row plays one constant-amplitude buffer from `from` to `to` seconds, as
+    // the film scaffold's sound() plays exactly the rows in s.cues.sounds.
+    fs.writeFileSync(file, "module.exports = { name: 'gaps-film', size: { w: 64, h: 36 }, seed: 1, time: { duration: 2, hz: 12 },"
+      + " build: [['plan', (s) => { s.cues = { shots: [{ name: 'a', start: 0, end: 12 }, { name: 'b', start: 12, end: 24 }], sounds: ["
+      + " { at: 0.25, voice: { pitch: 220 }, from: 0.25, to: 0.45, amp: 1 }, { at: 0, voice: { attack: 1, hold: 1 }, from: 0, to: 2, amp: 0.2 },"
+      + " { at: 0, ambience: { length: 2 }, from: 0, to: 2, amp: 0.15 }, { at: 0, role: 'music', voice: { hold: 2 }, from: 0, to: 2, amp: 0.9 }] }; }]],"
+      + " draw(g) { g.fillStyle = '#888'; g.fillRect(0, 0, 64, 36); },"
+      + " sound(ctx, s) { for (const r of s.cues.sounds) { const b = ctx.createBuffer(2, ctx.length, ctx.sampleRate);"
+      + " for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = Math.round(r.from * ctx.sampleRate); i < Math.round(r.to * ctx.sampleRate); i++) d[i] = i % 2 ? -r.amp : r.amp; }"
+      + " const n = ctx.createBufferSource(); n.buffer = b; n.connect(ctx.destination); n.start(0); } } };\n");
+    const external = loadExternal(file);
+    const { Context, record } = fakeAudio();
+    // Sums the buffer sources started on this context only: the page renders four in turn.
+    class Mixing extends Context {
+      constructor(...args) { super(...args); this.first = record.nodes.length; }
+      async startRendering() {
+        const out = await super.startRendering();
+        for (const n of record.nodes.slice(this.first).filter((x) => x.kind === 'bufferSource' && x.at !== null)) {
+          for (let c = 0; c < out.numberOfChannels; c++) { const o = out.getChannelData(c), d = n.buffer.getChannelData(c); for (let i = 0; i < o.length; i++) o[i] += d[i]; }
+        }
+        return out;
       }
-      return out;
     }
+    const { window, elements } = runStrip({ frames: 6, sound: true }, { OfflineAudioContext: Mixing, Promise, Float32Array, Float64Array, Math }, 'gaps-film', [], 0, external);
+    for (let i = 0; i < 50 && !window.__sheet; i++) await new Promise((resolve) => setImmediate(resolve));
+    const sheet = JSON.parse(JSON.stringify(window.__sheet));
+    assert.equal(sheet.sound.error, null);
+    assert.equal(sheet.sound.gapsError, undefined);
+    assert.equal(record.contexts.length, 4, 'the mix, then the events, the bed and the ambience');
+    assert.deepEqual(sheet.sound.gaps, [
+      { shot: 'a', start: 0, end: 12, eventsDb: 0, bedDb: -14, ambienceDb: -16.5, bedGapDb: 14, ambienceGapDb: 16.5, short: ['ambience'] },
+      { shot: 'b', start: 12, end: 24, eventsDb: null, bedDb: -14, ambienceDb: -16.5, bedGapDb: null, ambienceGapDb: null, short: [] },
+    ]);
+    const lines = elements.filter((el) => el.tag === 'p' && /^shot /.test(el.textContent || ''));
+    assert.deepEqual(lines.map((el) => el.className), ['note flag', 'note']);
+    assert.match(lines[0].textContent, /^shot a: events 0\.0 dBFS; bed 14\.0 dB under \(guide 10 to 20\); ambience 16\.5 dB under \(guide 20 or more\); ambience short of the guide/);
+    assert.match(lines[1].textContent, /^shot b: events no event voice;/);
+    assert.ok(sheet.sound.peakDb > -240, 'the soundtrack above is still the whole mix');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
-  const { window, elements } = runStrip({ frames: 6, sound: true }, { OfflineAudioContext: Mixing, Promise, Float32Array, Float64Array, Math }, 'gaps-film', [], 0, external);
-  for (let i = 0; i < 50 && !window.__sheet; i++) await new Promise((resolve) => setImmediate(resolve));
-  const sheet = JSON.parse(JSON.stringify(window.__sheet));
-  assert.equal(sheet.sound.error, null);
-  assert.equal(sheet.sound.gapsError, undefined);
-  assert.equal(record.contexts.length, 4, 'the mix, then the events, the bed and the ambience');
-  assert.deepEqual(sheet.sound.gaps, [
-    { shot: 'a', start: 0, end: 12, eventsDb: 0, bedDb: -14, ambienceDb: -16.5, bedGapDb: 14, ambienceGapDb: 16.5, short: ['ambience'] },
-    { shot: 'b', start: 12, end: 24, eventsDb: null, bedDb: -14, ambienceDb: -16.5, bedGapDb: null, ambienceGapDb: null, short: [] },
-  ]);
-  const lines = elements.filter((el) => el.tag === 'p' && /^shot /.test(el.textContent || ''));
-  assert.deepEqual(lines.map((el) => el.className), ['note flag', 'note']);
-  assert.match(lines[0].textContent, /^shot a: events 0\.0 dBFS; bed 14\.0 dB under \(guide 10 to 20\); ambience 16\.5 dB under \(guide 20 or more\); ambience short of the guide/);
-  assert.match(lines[1].textContent, /^shot b: events no event voice;/);
-  assert.ok(sheet.sound.peakDb > -240, 'the soundtrack above is still the whole mix');
 });
 
 // A tone burst of `hz` at amplitude `a` starting at `at` seconds: a linear 4 ms

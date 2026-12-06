@@ -11459,6 +11459,55 @@ const MUTATIONS = [
     to: '    if (false && !(jointRadii[i][0] + jointRadii[i][1] > 0)) {',
     expect: 'chainOutline refuses invalid chains, radii and options by name',
   },
+  {
+    why: 'struck ignores stiff-string inharmonicity B, leaving upper partials strictly harmonic',
+    file: 'core/sound.js',
+    from: '    const stiffRatio = m * Math.sqrt(1 + inharmonicity * m * m);',
+    to: '    const stiffRatio = m;',
+    expect: 'struck models stiff-string inharmonicity, felt-hammer velocity brightness, two-stage bridge sustain and stereo tremolo',
+  },
+  {
+    why: 'struck drops coupled two-stage bridge aftersound sustain',
+    file: 'core/sound.js',
+    from: '    const bShare = bridge * m ** -0.35;',
+    to: '    const bShare = 0;',
+    expect: 'struck models stiff-string inharmonicity, felt-hammer velocity brightness, two-stage bridge sustain and stereo tremolo',
+  },
+  {
+    why: 'subtractive ignores filter ADSR envAmount, keeping resonant cutoff static across the note',
+    file: 'core/sound.js',
+    from: '        const fc = Math.min(0.45 * sr, Math.max(20, baseCut * 2 ** (envAmount * fEnv)));',
+    to: '        const fc = Math.min(0.45 * sr, Math.max(20, baseCut));',
+    expect: 'subtractive synthesizes polyBLEP unison waves, -1 octave sub and 2/4-pole ZDF resonant filter envelopes deterministically',
+  },
+  {
+    why: 'drum hat ignores continuous open parameter when computing decay',
+    file: 'core/sound.js',
+    from: "  const defDecay = kind === 'kick' ? 0.38 : kind === 'snare' ? 0.22 : 0.065 + 0.38 * open;",
+    to: "  const defDecay = kind === 'kick' ? 0.38 : kind === 'snare' ? 0.22 : 0.065;",
+    expect: 'drum synthesizes multi-layer kick, snare and open/closed hat without raw digital white static',
+  },
+  {
+    why: 'motionCurve omits peak normalisation under max: "peak", returning raw unscaled speeds',
+    file: 'core/sound.js',
+    from: "  if (max === 'peak') {",
+    to: "  if (false && max === 'peak') {",
+    expect: 'texture renders stereo broadband rain, water, air and ember without metallic resonance spikes, and motionCurve couples kinematics cleanly',
+  },
+  {
+    why: 'instruments.play ignores opt.panned === true on pluck',
+    file: 'core/instruments.js',
+    from: "  if (opt.pan && (kind !== 'pluck' || opt.panned === true)) {",
+    to: "  if (opt.pan && kind !== 'pluck') {",
+    expect: 'every instrument plays through the sound module, at any velocity, and gives a stereo output',
+  },
+  {
+    why: 'measure-reference skips Edge decoding for non-PNG and profiled PNG inputs',
+    file: 'tools/measure-reference.js',
+    from: '  if (edgeReason(bytes)) {',
+    to: '  if (false && edgeReason(bytes)) {',
+    expect: 'the command prints the report for plain PNGs without Edge, delegates JPEG/WebP/profiled PNGs to Edge, or writes --out',
+  },
 
 ];
 

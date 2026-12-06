@@ -1242,6 +1242,8 @@ test('tools that reach tools/styles.js: run as the entry, none warns of a circul
       ['flash-cli', style, /no style named "nosuch"/],
       ['still-cli', style, /no style named "nosuch"/],
       ['styles', ['--bogus'], /unknown option --bogus/],
+      ['measure-reference', ['--bogus'], /unknown option --bogus/],
+      ['image', ['--bogus'], /unknown option --bogus/],
     ];
     const runs = await Promise.all(entries.map(([name, args]) => new Promise((resolve) => {
       execFile(process.execPath, ['--trace-warnings', path.join(ROOT, 'tools', name + '.js'), ...args], { cwd: ROOT, env: { ...process.env, ARTIFEX_HOME: dir } },

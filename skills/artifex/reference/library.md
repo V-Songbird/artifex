@@ -1,6 +1,6 @@
 ---
 type: knowledge
-summary: "Technical notes on Artifex core helpers: noise derivatives, colour spaces, chroma draining, toneMap exposure, wraparound angles, stroke-font metrics, stateless particles, still/replay/gamut CLI checks, cached layers/sprites, and internal core modules."
+summary: "Notes on Artifex core helpers: noise derivatives, colour spaces, toneMap, angles, raster vs plotter lettering, stateless particles, still/replay/gamut, and layers/sprites."
 related_files: ["skills/artifex/SKILL.md", "core/colour.js", "core/num.js", "core/stroke-font.js", "core/particles.js", "core/layer.js", "core/piece.js", "tools/still-cli.js", "tests/skill-exports.test.js"]
 ---
 
@@ -28,8 +28,8 @@ const drain = (c, u) => mixOklch(c, greyOf(c), u);
 ## Angles, lettering and particles
 
 - **Angles and spread (`core/num.js`).** Use `turn(from, to)` for headings across `±π` (`turn(from, to, Math.PI)` for undirected lines); `centred(u, v)` averages two uniforms.
-- **Stroke lettering (`core/stroke-font.js`).** Polyline glyphs survive SVG. Every face (`mono`, `sans`, `serif`, `italic`, `bold`, `script`, `gothic`) covers Spanish letters (`áéíóúüñÁÉÍÓÚÜÑ¿¡`) and common symbols (`+ % = ° — « » €`); check unsupported characters with `font.missing(str, { face })`. Step lines by `size * font.metrics(face).leading + lineWidth`, pass `kern: true` at display sizes, and keep `lineWidth >= 0.05 * size` on parallel-stem `bold`/`gothic`.
-- **`particles` vs `simulate`.** `particles(rng(s.seed), SPEC)` (`core/particles.js`) evaluates `at(seconds, key)` and `ribbons(seconds, key)` statelessly in `draw` (optional safe-integer/non-empty-string `key` seeds distinct instances; keep `SPEC` at module scope, never store functions in `state`; [particles and ribbons](../../../docs/apis/piece-api.md#particles-and-ribbons)). Use `simulate` (`core/sim.js`) in `build` for collisions and `contactCues`.
+- **Raster text vs plotter strokes.** `outputs: ['raster']` (PNG stills, MP4 films) supports native Canvas2D `g.font`, `g.fillText` and `g.strokeText` (`eye.js` audits collisions, clipping and contrast); use `core/stroke-font.js` polylines for SVG (`outputs: ['raster', 'vector']`) or explicit plotter strokes. Every face (`mono`, `sans`, `serif`, `italic`, `bold`, `script`, `gothic`) covers `áéíóúüñÁÉÍÓÚÜÑ¿¡` and `+ % = ° — « » €` (`font.missing(str, { face })`); step lines by `size * font.metrics(face).leading + lineWidth`, pass `kern: true` at display sizes, and keep `lineWidth >= 0.05 * size` on `bold`/`gothic`.
+- **`particles` vs `simulate`.** `particles(rng(s.seed), SPEC)` (`core/particles.js`) evaluates `at(seconds, key)` and `ribbons(seconds, key)` statelessly in `draw` (optional integer/string `key` seeds instances; keep `SPEC` at module scope, outside `state`; [particles and ribbons](../../../docs/apis/piece-api.md#particles-and-ribbons)). Use `simulate` (`core/sim.js`) in `build` for collisions and `contactCues`.
 
 ## Stills, checks and layers
 

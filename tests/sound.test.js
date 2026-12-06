@@ -3170,8 +3170,8 @@ test('bowed and reed waveguides sustain pitched oscillation, obey bow-position a
   const winRms = (x, t0, t1) => {
     const i0 = Math.round(t0 * RATE), i1 = Math.round(t1 * RATE);
     let s = 0;
-    for (let i = i0; i < i1; i++) s += x[i] * x[i];
-    return Math.sqrt(s / (i1 - i0));
+    for (let i = i0; i < Math.min(x.length, i1); i++) s += x[i] * x[i];
+    return Math.sqrt(s / Math.max(1, i1 - i0));
   };
 
   // Blind articulation & harmonic-parity classifier (reads raw PCM + f0 only):
@@ -4298,4 +4298,281 @@ test('decorrelate phase-spreads stereo channels deterministically with exact mon
   assert.throws(() => decorrelate(noise, RATE, R1, 'pad', { width: -0.1 }), /decorrelate pad: width must be/);
   assert.throws(() => decorrelate(noise, RATE, R1, 'pad', { bassMono: 15 }), /decorrelate pad: bassMono must be/);
   assert.throws(() => decorrelate(noise, RATE, R1, 'pad', { spread: 0.001 }), /decorrelate pad: spread must be/);
+});
+
+test('struck models stiff-string inharmonicity, felt-hammer velocity brightness, two-stage bridge sustain and stereo tremolo', () => {
+  const { struck } = require('../core/sound.js');
+  const run = (spec, seed = 7, name = 'felt') => {
+    const { Context } = fakeAudio();
+    return struck(new Context(2, RATE * 4, RATE), rng(seed), name, 0, spec).buffer;
+  };
+
+  // 1. Stiff-string partial stretch: f_6 = 6 * f0 * sqrt(1 + B * 36) shifts partial 6 upward when B = 0.006.
+  const f0 = 200;
+  const harmonic = run({ pitch: f0, inharmonicity: 0, strings: 1, hardness: 0.9, thump: 0, body: false, stereo: false, decay: 1.5 }).getChannelData(0);
+  const stiff = run({ pitch: f0, inharmonicity: 0.006, strings: 1, hardness: 0.9, thump: 0, body: false, stereo: false, decay: 1.5 }).getChannelData(0);
+  const expectedStiff6 = 6 * f0 * Math.sqrt(1 + 0.006 * 36);
+  assert.ok(toneAmp(harmonic, 0.04, 0.35, 6 * f0) > 6 * toneAmp(harmonic, 0.04, 0.35, expectedStiff6),
+    'B = 0 places partial 6 at exact 6 * f0');
+  assert.ok(toneAmp(stiff, 0.04, 0.35, expectedStiff6) > 6 * toneAmp(stiff, 0.04, 0.35, 6 * f0),
+    `B = 0.006 stretches partial 6 to ${expectedStiff6.toFixed(1)} Hz`);
+
+  // 2. Velocity & felt hardness coupling: soft felt strike rolls off upper partials strongly vs hard forte strike.
+  const feltSoft = run({ pitch: 261.63, hardness: 0.18, velocity: 0.25, thump: 0, stereo: false }).getChannelData(0);
+  const hardLoud = run({ pitch: 261.63, hardness: 0.82, velocity: 0.98, thump: 0, stereo: false }).getChannelData(0);
+  const hiRatio = (x) => bandPower(x, 0.01, 0.25, 1600, 5200) / Math.max(1e-18, bandPower(x, 0.01, 0.25, 220, 600));
+  assert.ok(10 * Math.log10(hiRatio(hardLoud) / hiRatio(feltSoft)) > 12,
+    'hard forte strike excites > 12 dB more upper-harmonic energy than soft felt');
+
+  // 3. Two-stage bridge sustain: bridge > 0 keeps singing aftersound well past prompt decay.
+  const singleStage = run({ pitch: 220, decay: 0.28, afterDecay: 2.4, bridge: 0, stereo: false }).getChannelData(0);
+  const coupledBridge = run({ pitch: 220, decay: 0.28, afterDecay: 2.4, bridge: 0.32, stereo: false }).getChannelData(0);
+  const winRms = (x, t0, t1) => {
+    const i0 = Math.round(t0 * RATE), i1 = Math.round(t1 * RATE);
+    let s = 0;
+    for (let i = i0; i < Math.min(x.length, i1); i++) s += x[i] * x[i];
+    return Math.sqrt(s / Math.max(1, i1 - i0));
+  };
+  assert.ok(winRms(coupledBridge, 0.55, 0.85) > 0.004, 'coupled bridge aftersound sustains above -48 dBFS at 0.55..0.85 s');
+  assert.ok(20 * Math.log10(winRms(coupledBridge, 0.55, 0.85) / Math.max(1e-6, winRms(singleStage, 0.55, 0.85))) > 18,
+    'coupled bridge sustains > 18 dB louder than single-stage decay in the aftersound tail');
+
+  // 4. Stereo unison + opposite-phase epiano tremolo stay mono-safe on fundamental and fade cleanly to 0.
+  const ep = run({ pitch: 329.63, strings: 1, tine: 0.4, bark: 0.3, tremolo: { depth: 0.6, rate: 5, stereo: true }, length: 0.7, release: 0.12 });
+  const [epL, epR] = [ep.getChannelData(0), ep.getChannelData(1)];
+  assert.equal(ep.numberOfChannels, 2);
+  assert.equal(epL[epL.length - 1], 0);
+  assert.equal(epR[epR.length - 1], 0);
+  let diffPow = 0, sumPow = 0;
+  for (let i = 0; i < Math.round(0.6 * RATE); i++) {
+    diffPow += (epL[i] - epR[i]) ** 2;
+    sumPow += (epL[i] + epR[i]) ** 2;
+  }
+  assert.ok(diffPow > 0.02 * sumPow && sumPow > 0, 'stereo tremolo pans across L/R without cancelling mono sum');
+  assert.equal(hashSamples(epL), hashSamples(run({ pitch: 329.63, strings: 1, tine: 0.4, bark: 0.3, tremolo: { depth: 0.6, rate: 5, stereo: true }, length: 0.7, release: 0.12 }).getChannelData(0)));
+  assert.throws(() => run({ pitch: 220, strings: 4 }), /struck felt: strings must be a whole number from 1 to 3/);
+});
+
+test('subtractive synthesizes polyBLEP unison waves, -1 octave sub and 2/4-pole ZDF resonant filter envelopes deterministically', () => {
+  const { subtractive } = require('../core/sound.js');
+  const run = (spec, seed = 11, name = 'syn') => {
+    const { Context } = fakeAudio();
+    return subtractive(new Context(2, RATE * 3, RATE), rng(seed), name, 0, spec).buffer;
+  };
+
+  // 1. Resonant filter envelope opens early spectrum and closes toward sustain.
+  const swept = run({
+    pitch: 110, wave: 'saw', stereo: false, poles: 4, cutoff: 180, q: 4.5, envAmount: 3.5,
+    filterEnv: { attack: 0.005, decay: 0.18, sustain: 0.05, release: 0.12 },
+    attack: 0.005, decay: 0.3, sustain: 0.9, hold: 0.4, release: 0.12, drive: 0,
+  }).getChannelData(0);
+  const earlyBright = bandPower(swept, 0.01, 0.08, 900, 2600) / Math.max(1e-18, bandPower(swept, 0.01, 0.08, 90, 260));
+  const lateBright = bandPower(swept, 0.35, 0.55, 900, 2600) / Math.max(1e-18, bandPower(swept, 0.35, 0.55, 90, 260));
+  assert.ok(10 * Math.log10(earlyBright / Math.max(1e-18, lateBright)) > 12,
+    'filter ADSR envAmount sweeps upper harmonics down > 12 dB from attack to sustain');
+
+  // 2. -1 octave sub-oscillator adds strong f0/2 fundamental weight, and high Q stays finite.
+  const noSub = run({ pitch: 160, wave: 'pulse', duty: 0.4, pwm: 0.15, sub: 0, cutoff: 1400, q: 9, stereo: false, length: 0.5 }).getChannelData(0);
+  const withSub = run({ pitch: 160, wave: 'pulse', duty: 0.4, pwm: 0.15, sub: 0.7, cutoff: 1400, q: 9, stereo: false, length: 0.5 }).getChannelData(0);
+  assert.ok(noSub.every(Number.isFinite) && withSub.every(Number.isFinite));
+  assert.ok(20 * Math.log10(toneAmp(withSub, 0.05, 0.4, 80) / Math.max(1e-12, toneAmp(noSub, 0.05, 0.4, 80))) > 18,
+    'sub > 0 adds > 18 dB at pitch / 2');
+
+  // 3. Stereo 5-voice unison spreads L/R while preserving strong mono sum, and supports triangle/sine/bandpass/highpass/formant.
+  const padBuf = run({
+    pitch: 220, wave: 'saw', unison: 5, detune: 16, spread: 0.75, stereo: true,
+    cutoff: 1800, q: 1.5, formant: [[1100, 2.5, 5]], length: 0.6,
+  });
+  const [pL, pR] = [padBuf.getChannelData(0), padBuf.getChannelData(1)];
+  let xy = 0, xx = 0, yy = 0, monoE = 0;
+  for (let i = Math.round(0.08 * RATE); i < Math.round(0.55 * RATE); i++) {
+    xy += pL[i] * pR[i]; xx += pL[i] * pL[i]; yy += pR[i] * pR[i];
+    monoE += (0.5 * (pL[i] + pR[i])) ** 2;
+  }
+  const corr = xy / Math.sqrt(xx * yy);
+  assert.ok(corr < 0.92 && monoE > 0.25 * (xx + yy), `unison stereo correlation ${corr.toFixed(3)} stays wide and mono-safe`);
+  for (const [wave, filterType, poles] of [['triangle', 'bandpass', 2], ['sine', 'highpass', 4]]) {
+    const b = run({ pitch: 330, wave, filterType, poles, cutoff: 600, length: 0.25 }).getChannelData(0);
+    assert.ok(b.some((v) => Math.abs(v) > 0.1) && b[b.length - 1] === 0);
+  }
+  // Driven asymmetric pulse waves stay DC-blocked (< 0.001 FS mean) in both mono and stereo.
+  for (const stereo of [false, true]) {
+    const pb = run({ pitch: 110, wave: 'pulse', duty: 0.34, drive: 0.35, unison: stereo ? 3 : 1, stereo, length: 0.6 });
+    for (let c = 0; c < pb.numberOfChannels; c++) {
+      const ch = pb.getChannelData(c);
+      const mean = ch.reduce((s, v) => s + v, 0) / ch.length;
+      assert.ok(Math.abs(mean) < 0.001, `driven pulse channel ${c} (stereo=${stereo}) stays DC-free, got ${mean}`);
+    }
+  }
+  assert.throws(() => run({ pitch: 220, wave: 'square' }), /subtractive syn: wave must be saw, pulse, triangle or sine/);
+  assert.throws(() => run({ pitch: 220, poles: 3 }), /subtractive syn: poles must be 2 or 4/);
+});
+
+test('drum synthesizes multi-layer kick, snare and open/closed hat without raw digital white static', () => {
+  const { drum } = require('../core/sound.js');
+  const hit = (spec, seed = 5, name = 'kit') => {
+    const { Context } = fakeAudio();
+    return drum(new Context(1, RATE * 2, RATE), rng(seed), name, 0, spec).buffer.getChannelData(0);
+  };
+
+  // Kick: pitch sweeps downward from transient attack into sub body, and drive adds audible upper harmonics.
+  const kickClean = hit({ kind: 'kick', pitch: 52, punch: 0.75, click: 0, drive: 0 });
+  const kickDriven = hit({ kind: 'kick', pitch: 52, punch: 0.75, click: 0.35, drive: 0.45 });
+  const zcr = (x, t0, t1) => {
+    const i0 = Math.round(t0 * RATE), i1 = Math.round(t1 * RATE);
+    let c = 0;
+    for (let i = i0 + 1; i < i1; i++) if ((x[i - 1] >= 0) !== (x[i] >= 0)) c++;
+    return c / (2 * (t1 - t0));
+  };
+  assert.ok(zcr(kickClean, 0.001, 0.016) > 2 * zcr(kickClean, 0.06, 0.18), 'kick membrane sweeps downward into f0');
+  assert.ok(bandPower(kickDriven, 0.02, 0.18, 140, 900) > 3 * bandPower(kickClean, 0.02, 0.18, 140, 900),
+    'kick drive and beater click add audible mid-bass harmonics');
+
+  // Snare: wires add crisp mid-high rattle (1.5-7 kHz) while rolling off harsh > 14 kHz static.
+  const snareDry = hit({ kind: 'snare', pitch: 185, wires: 0, snap: 0.2 });
+  const snareWired = hit({ kind: 'snare', pitch: 185, wires: 0.75, snap: 0.6 });
+  assert.ok(bandPower(snareWired, 0.01, 0.16, 1800, 6500) > 8 * bandPower(snareDry, 0.01, 0.16, 1800, 6500),
+    'snare wires populate 1.8-6.5 kHz body');
+  assert.ok(bandPower(snareWired, 0.01, 0.16, 1800, 6500) > 6 * bandPower(snareWired, 0.01, 0.16, 14500, 20000),
+    'snare wires roll off above 14.5 kHz instead of dumping raw white static');
+
+  // Hat: open: 1 rings far longer than open: 0.
+  const energySpan = (x) => {
+    let total = 0;
+    for (const v of x) total += v * v;
+    let acc = 0;
+    for (let i = 0; i < x.length; i++) {
+      acc += x[i] * x[i];
+      if (acc >= 0.9 * total) return i / RATE;
+    }
+    return x.length / RATE;
+  };
+  const closedHat = hit({ kind: 'hat', open: 0 });
+  const openHat = hit({ kind: 'hat', open: 1 });
+  assert.ok(energySpan(openHat) > 3 * energySpan(closedHat),
+    `open hat rings longer than closed hat (${energySpan(openHat).toFixed(3)} s vs ${energySpan(closedHat).toFixed(3)} s)`);
+  assert.equal(openHat[openHat.length - 1], 0);
+  assert.throws(() => hit({ kind: 'cowbell' }), /drum kit: kind must be 'kick', 'snare' or 'hat'/);
+});
+
+test('texture renders stereo broadband rain, water, air and ember without metallic resonance spikes, and motionCurve couples kinematics cleanly', () => {
+  const { texture, motionCurve, friction } = require('../core/sound.js');
+  const { Context } = fakeAudio();
+
+  // 1. motionCurve: stationary -> 0; linear -> exact speed; harmonic -> peak at midpoint; zero-phase smoothing keeps peak centred.
+  const stillCurve = motionCurve(1, 0.1, () => [12, -5]);
+  assert.ok(stillCurve.every(([, v]) => v === 0), 'stationary trajectory yields exact 0 everywhere');
+  assert.equal(stillCurve[0][0], 0);
+  assert.equal(stillCurve[stillCurve.length - 1][0], 1);
+
+  const linearRaw = motionCurve(1, 0.25, (t) => [3 * t, 4 * t], { max: null });
+  assert.ok(linearRaw.every(([, v]) => Math.abs(v - 5) < 1e-9), 'constant 2D velocity [3, 4] measures raw speed 5');
+  const linearNorm = motionCurve(1, 0.25, (t) => [3 * t, 4 * t]);
+  assert.ok(linearNorm.every(([, v]) => Math.abs(v - 1) < 1e-9), "max: 'peak' normalises constant speed to 1");
+
+  const oscCurve = motionCurve(2, 0.02, (t) => Math.cos((Math.PI * t) / 2), { smooth: 0.06 });
+  let peakIdx = 0;
+  for (let i = 1; i < oscCurve.length; i++) if (oscCurve[i][1] > oscCurve[peakIdx][1]) peakIdx = i;
+  assert.ok(Math.abs(oscCurve[peakIdx][0] - 1) <= 0.04, `zero-phase smoothed cosine speed peaks near t=1.0 s, got ${oscCurve[peakIdx][0]}`);
+  assert.equal(oscCurve[peakIdx][1], 1);
+  assert.ok(oscCurve[0][1] < 0.25 && oscCurve[oscCurve.length - 1][1] < 0.25);
+
+  for (const [fn, msg] of [
+    [() => motionCurve(0, 0.1, () => 0), /motionCurve: duration must be/],
+    [() => motionCurve(1, 2, () => 0), /motionCurve: dt must be/],
+    [() => motionCurve(1, 0.1, 'bad'), /motionCurve: sampleFn must be a function/],
+    [() => motionCurve(1, 0.5, (t) => (t === 0 ? [1, 2] : [1])), /changed dimension/],
+    [() => motionCurve(1, 0.5, () => NaN), /must be finite/],
+  ]) assert.throws(fn, msg);
+
+  // 2. Broadband textures: decorrelated stereo, zero narrow metallic spikes, and exact silence where intensity is 0.
+  for (const kind of ['rain', 'water', 'air', 'ember']) {
+    const buf = texture(new Context(2, RATE * 2, RATE), rng(13), kind, 0, { kind, length: 1.4, intensity: 0.7 }).buffer;
+    assert.equal(buf.numberOfChannels, 2);
+    const [L, Rch] = [buf.getChannelData(0), buf.getChannelData(1)];
+    let xy = 0, xx = 0, yy = 0;
+    for (let i = Math.round(0.2 * RATE); i < Math.round(1.2 * RATE); i++) {
+      xy += L[i] * Rch[i]; xx += L[i] * L[i]; yy += Rch[i] * Rch[i];
+    }
+    const corr = Math.abs(xy / Math.sqrt(xx * yy));
+    assert.ok(corr < 0.5, `${kind} stereo correlation ${corr.toFixed(3)} is decorrelated`);
+    assert.equal(L[L.length - 1], 0);
+  }
+
+  // Broadband crest across 24 log-spaced probes in 500..5500 Hz on rain: no narrow shaker-like resonance spike.
+  const rainL = texture(new Context(2, RATE * 2, RATE), rng(19), 'rain', 0, { kind: 'rain', length: 1.5, intensity: 0.75 }).buffer.getChannelData(0);
+  const bins = Array.from({ length: 24 }, (_, k) => {
+    const f = 500 * (5500 / 500) ** (k / 23);
+    return bandPower(rainL, 0.2, 1.3, f * 0.94, f * 1.06, 7);
+  });
+  const sortedBins = [...bins].sort((a, b) => a - b);
+  const medianBin = sortedBins[12];
+  const maxSpikeDb = 10 * Math.log10(Math.max(...bins) / Math.max(1e-20, medianBin));
+  assert.ok(maxSpikeDb < 14, `rain spectrum stays broadband without narrow metallic spikes (max/median = ${maxSpikeDb.toFixed(2)} dB)`);
+
+  // Kinematic coupling: trajectory pausing over [0.6, 1.0] s drives both texture and friction to silence there.
+  const gatedMove = motionCurve(1.4, 0.02, (t) => (t < 0.45 ? t * 100 : t < 1.05 ? 45 : 45 + (t - 1.05) * 100));
+  const coupledRain = texture(new Context(2, RATE * 2, RATE), rng(3), 'coupled', 0, {
+    kind: 'water', length: 1.4, intensity: gatedMove, fade: 0.02,
+  }).buffer.getChannelData(0);
+  const coupledFric = friction(new Context(1, RATE * 2, RATE), rng(3), 'slide', 0, {
+    length: 1.4, speed: gatedMove,
+  }).buffer.getChannelData(0);
+  const segPow = (x, a, b) => {
+    let s = 0;
+    for (let i = Math.round(a * RATE); i < Math.round(b * RATE); i++) s += x[i] * x[i];
+    return s;
+  };
+  assert.ok(segPow(coupledRain, 0.6, 0.95) < 1e-12, 'water texture drops below -120 dBFS silence while trajectory rests');
+  assert.ok(segPow(coupledRain, 0.08, 0.38) > 1e-3 && segPow(coupledFric, 0.08, 0.38) > 1e-3);
+  assert.throws(() => texture(new Context(2, RATE, RATE), rng(1), 'bad', 0, { kind: 'hail', length: 1 }), /texture bad: kind must be/);
+});
+
+test('the film scaffold supports struck, subtractive, drum, texture, new instruments, foley drums/textures and CUSTOM_SOUNDS', async (t) => {
+  const { soundStems } = require('../tools/contact-sheet.js');
+  const piece = scaffold(t, {
+    ELEMENTS: "[{ name: 'stage', enter: 0, exit: DUR }]",
+    CUSTOM_SOUNDS: `{
+      sweep: (ctx, R, name, at, spec) => {
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(spec.hz || 140, at);
+        const filt = ctx.createBiquadFilter();
+        filt.type = 'lowpass';
+        filt.Q.setValueAtTime(5, at);
+        filt.frequency.setValueAtTime(260, at);
+        filt.frequency.exponentialRampToValueAtTime(1800, at + 0.25);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(spec.peak ?? 0.3, at);
+        g.gain.linearRampToValueAtTime(0, at + (spec.length ?? 0.35));
+        osc.connect(filt);
+        filt.connect(g);
+        osc.start(at);
+        osc.stop(at + (spec.length ?? 0.35));
+        return g;
+      }
+    }`,
+    SOUNDS: '['
+      + "{ at: 0, cause: 'first', role: 'music', instrument: { kind: 'pad', pitch: 110, length: 3.2, level: 0.05 } },"
+      + "{ at: 0.2, cause: 'stage', struck: { pitch: 261.63, hardness: 0.35, length: 0.6, level: 0.45 } },"
+      + "{ at: 0.6, cause: 'stage', subtractive: { pitch: 130.81, wave: 'saw', cutoff: 900, q: 3, length: 0.4, level: 0.4 } },"
+      + "{ at: 1.0, cause: 'stage', drum: { kind: 'kick', level: 0.5 }, pan: -0.1 },"
+      + "{ at: 1.3, cause: 'stage', texture: { kind: 'rain', length: 1.2, intensity: 0.4, fade: 0.6, level: 0.2 } },"
+      + "{ at: 1.8, cause: 'stage', instrument: { kind: 'piano', pitch: 392, length: 0.7, level: 0.45, pan: 0.25 } },"
+      + "{ at: 2.2, cause: 'stage', custom: { name: 'sweep', hz: 165, peak: 0.35, length: 0.4 }, pan: -0.3 },"
+      + "{ at: 2.7, cause: 'stage', foley: [{ dt: 0, drum: { kind: 'snare', level: 0.4 } }, { dt: 0.12, texture: { kind: 'water', length: 0.25, intensity: 0.5, level: 0.3 } }] }"
+      + ']',
+  });
+  const solved = solve(piece);
+  assert.equal(solved.stages.error, null);
+  const stems = soundStems(solved.state.cues.sounds);
+  assert.ok(stems && stems.bed.length === 1 && stems.events.length === 6);
+  const { Context, record } = fakeAudio();
+  await renderSound(piece, solved, { OfflineAudioContext: Context });
+  for (const [node, k] of arrivals(record)) assert.ok(k <= 2, `a ${node.kind} takes ${k} inputs`);
+  assert.ok(record.nodes.some((n) => n.kind === 'biquadFilter' && n.Q.events.length > 0), 'CUSTOM_SOUNDS Web Audio graph ran');
+  assert.match(
+    solve(scaffold(t, { SOUNDS: "[{ at: 0.5, cause: 'first', custom: { name: 'missing' } }]" })).stages.error?.message ?? '',
+    /^sound 0's custom names no function in CUSTOM_SOUNDS/,
+  );
 });

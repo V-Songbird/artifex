@@ -1,12 +1,12 @@
 ---
 type: api_spec
-summary: "Defines the JSON report npm run measure prints for a PNG reference: its fields, coordinate system, colour clustering, outline geometry and limits; read before writing code that reads a measurement or changing tools/measure-reference.js."
+summary: "Defines the JSON report npm run measure prints for a reference image: its fields, coordinate system, colour clustering, outline geometry and limits; read before writing code that reads a measurement or changing tools/measure-reference.js."
 related_files: ["tools/measure-reference.js", "tests/measure-reference.test.js", "docs/knowledge/command-line-tools.md"]
 ---
 
 # Reference measurements
 
-`npm run measure -- <reference.png>` reads a PNG and reports what it measured as one JSON object. A piece fits its own shapes to these numbers. The report holds no pixels, picture, SVG or path to paste, so the piece is still solved, not traced. [Replica mode](../../skills/artifex/reference/replica.md) says how a piece uses the report. [Measuring a reference image](../knowledge/command-line-tools.md#measuring-a-reference-image) explains how to run the command.
+`npm run measure -- <reference>` reads a reference image and reports what it measured as one JSON object. A piece fits its own shapes to these numbers. The report holds no pixels, picture, SVG or path to paste, so the piece is still solved, not traced. [Replica mode](../../skills/artifex/reference/replica.md) says how a piece uses the report. [Measuring a reference image](../knowledge/command-line-tools.md#measuring-a-reference-image) explains how to run the command.
 
 ## Report
 
@@ -75,7 +75,7 @@ The result is the same on every run. Colours are the stored sample values: colou
 
 ## Limits
 
-- PNG only, in every colour type and bit depth, without interlacing. A JPEG, WebP or GIF file is refused by name.
+- Plain sRGB PNGs (every colour type and bit depth, without interlacing or non-sRGB profiles) decode synchronously in Node; JPEG, WebP, GIF, interlaced PNGs and profiled PNGs decode to sRGB in installed Edge via `npm run measure` (`decodePng` and `measure` exports stay synchronous PNG-only).
 - At most 50,000,000 pixels.
 - `colors` is a whole number from 1 to 32, 8 by default. `tolerance` defaults to 1 pixel and `minArea` to 4 square pixels.
 

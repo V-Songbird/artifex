@@ -1,10 +1,11 @@
 'use strict';
 
-// Measures a reference PNG: its pixel size, its dominant colours with their
+// Measures a reference image: its pixel size, its dominant colours with their
 // pixel shares, and each colour region's outlines as simplified point lists,
 // printed as JSON. A piece fits its own shapes to the measured points; this tool
 // never writes a picture, an SVG or per-pixel data, so the piece stays solved,
-// not traced. Node built-ins only: the PNG is inflated with node:zlib.
+// not traced. Plain sRGB PNGs inflate in Node with node:zlib; JPEG, WebP, GIF,
+// interlaced PNGs and PNGs carrying colour profiles decode to sRGB in Edge.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -13,7 +14,7 @@ const { bbox } = require('../core/geom.js');
 const { clusters } = require('../core/image.js');
 const { callerDirectory, shown } = require('./piece-input.js');
 
-const USAGE = 'usage: npm run measure -- <reference.png> [--colors N] [--tolerance px] [--min-area px] [--out file.json]';
+const USAGE = 'usage: npm run measure -- <reference> [--colors N] [--tolerance px] [--min-area px] [--out file.json] [--edge PATH] [--timeout-ms N] [--headed]';
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const MAX_PIXELS = 50000000;
 // The bit depths each PNG colour type allows, and its samples per pixel.
@@ -323,9 +324,8 @@ function outlines(label, w, h, c, { tolerance, minArea }) {
   return { outlines: found.sort((p, q) => q.area - p.area), dropped, traced: loops.length };
 }
 
-/** The measurement report of a PNG's bytes. */
-function measure(bytes, { name, colors = 8, tolerance = 1, minArea = 4 }) {
-  const { w, h, rgba } = decodePng(bytes, name);
+/** The measurement report of decoded `{ w, h, rgba }` sRGB pixels. */
+function measurePixels({ w, h, rgba }, { name, colors = 8, tolerance = 1, minArea = 4 }) {
   const { transparent, clusters, label } = palette(rgba, w, h, colors);
   const n = w * h, share = (v) => Math.round(v / n * 1e6) / 1e6;
   return {
@@ -344,9 +344,16 @@ function measure(bytes, { name, colors = 8, tolerance = 1, minArea = 4 }) {
   };
 }
 
+/** The synchronous measurement report of a plain PNG's bytes. */
+function measure(bytes, { name, colors = 8, tolerance = 1, minArea = 4 }) {
+  return measurePixels(decodePng(bytes, name), { name, colors, tolerance, minArea });
+}
+
 function parseArgs(args) {
   const refuse = (cause) => new Error('measure: ' + cause + '\n' + USAGE);
   const out = { file: null, colors: 8, tolerance: 1, minArea: 4, out: null };
+  let browser = null;
+  const ensureBrowser = () => (browser || (browser = {}));
   const seen = new Set();
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -355,14 +362,31 @@ function parseArgs(args) {
       out.file = a;
       continue;
     }
-    if (!['--colors', '--tolerance', '--min-area', '--out'].includes(a)) throw refuse('unknown option ' + a);
+    if (!['--colors', '--tolerance', '--min-area', '--out', '--edge', '--timeout-ms', '--headed'].includes(a)) {
+      throw refuse('unknown option ' + a);
+    }
     if (seen.has(a)) throw refuse(`give ${a} only once`);
     seen.add(a);
+    if (a === '--headed') {
+      ensureBrowser().headed = true;
+      continue;
+    }
     const v = args[i + 1] === undefined || args[i + 1].startsWith('--') ? null : args[++i];
     if (a === '--out') {
       if (v === null) throw refuse('--out needs a .json file');
       if (!/\.json$/i.test(v)) throw refuse('--out must name a .json file, got ' + v);
       out.out = v;
+      continue;
+    }
+    if (a === '--edge') {
+      if (v === null || v.trim() === '') throw refuse('--edge needs the path to msedge');
+      ensureBrowser().edge = v;
+      continue;
+    }
+    if (a === '--timeout-ms') {
+      if (v === null) throw refuse('--timeout-ms needs a number of milliseconds');
+      const { timeoutArg } = require('./check-browser.js');
+      ensureBrowser().timeoutMs = timeoutArg(v, refuse, { max: 3600000 });
       continue;
     }
     const num = v === null || v.trim() === '' ? NaN : Number(v), got = v === null ? 'nothing' : v;
@@ -374,21 +398,36 @@ function parseArgs(args) {
     } else if (a === '--tolerance') out.tolerance = num;
     else out.minArea = num;
   }
-  if (out.file === null) throw refuse('name the PNG to measure');
+  if (out.file === null) throw refuse('name the image to measure');
+  if (browser) out.browser = browser;
   return out;
 }
 
 // Relative paths resolve from the caller's directory (callerDirectory: the directory npm run was started in), not the library root.
-function main(args = process.argv.slice(2), cwd = callerDirectory()) {
+async function main(args = process.argv.slice(2), cwd = callerDirectory(), edge) {
   if (args.includes('--help') || args.includes('-h')) return console.log(USAGE);
   const options = parseArgs(args);
   const file = path.resolve(cwd, options.file);
   let bytes;
   try { bytes = fs.readFileSync(file); } catch (e) {
-    if (e.code === 'ENOENT') throw new Error(`measure: no file at ${file}; name a PNG file\n${USAGE}`);
+    if (e.code === 'ENOENT') throw new Error(`measure: no file at ${file}; name an image file\n${USAGE}`);
     throw e;
   }
-  const report = measure(bytes, { name: options.file, colors: options.colors, tolerance: options.tolerance, minArea: options.minArea });
+  const { edgeReason, decode } = require('./image.js');
+  let decoded;
+  if (edgeReason(bytes)) {
+    const runner = edge || require('./check-browser.js').withEdge;
+    try {
+      decoded = await decode(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), options.file, options.browser || {}, runner);
+    } catch (e) {
+      throw new Error(e.message.replace(/^image: /, 'measure: '));
+    }
+  } else {
+    decoded = decodePng(bytes, options.file);
+  }
+  const report = measurePixels(decoded, {
+    name: options.file, colors: options.colors, tolerance: options.tolerance, minArea: options.minArea,
+  });
   if (!options.out) return console.log(JSON.stringify(report));
   const target = path.resolve(cwd, options.out);
   fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -397,8 +436,8 @@ function main(args = process.argv.slice(2), cwd = callerDirectory()) {
   console.log(`measure: ${shown(target)}: ${report.size.w} x ${report.size.h}, ${report.colours.length} colours, ${count} outlines`);
 }
 
-if (require.main === module) {
-  try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; }
-}
+module.exports = { decodePng, palette, clearSmall, outlines, simplify, measure, measurePixels, parseArgs, main };
 
-module.exports = { decodePng, palette, clearSmall, outlines, simplify, measure, parseArgs, main };
+if (require.main === module) {
+  main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+}

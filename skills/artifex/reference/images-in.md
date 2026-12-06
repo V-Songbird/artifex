@@ -1,14 +1,14 @@
 ---
 type: knowledge
-summary: "Technical reference for user-supplied input images in Artifex: packing images with source and rights, sampling/analysing through core/image.js, straight-alpha handling, SVG guards, and manifest digests."
+summary: "Reference for user-supplied input images in Artifex: packing with source/rights, core/image.js sampling/analysis, straight alpha, SVG guards, and digests."
 related_files: ["skills/artifex/SKILL.md", "core/image.js", "core/piece.js", "docs/apis/piece-api.md", "docs/knowledge/command-line-tools.md"]
 ---
 
 # Images in
 
-Read with [the core skill](../SKILL.md) and [reading an image](../../../docs/apis/piece-api.md#reading-an-image) before declaring `images`.
+Read with [the core skill](../SKILL.md) and [reading an image](../../../docs/apis/piece-api.md#reading-an-image) before declaring `images` (`npm --prefix "<library root>" run page -- --player "./my-piece.cjs"` compiles `reach()` + `.image.js` into one 0-dep HTML file; [replica mode](replica.md)'s no-`images` `<= 12`-point rule targets compact geometric studies only).
 
-1. **Pack the image module with source and rights.** From the caller's project folder, run `npm --prefix "<library root>" run image -- "./photo.jpg" --source "<origin>" --rights "<owner and terms>"` ([turning an image into a module](../../../docs/knowledge/command-line-tools.md#turning-an-image-into-a-module-a-piece-declares)). Both flags are mandatory; the library grants no rights, and image modules stay in the user's project. Declare `images: { photo: require('./photo.image.js') }`.
+1. **Pack with source and rights.** In the caller's folder, run `npm --prefix "<library root>" run image -- "./photo.jpg" --source "<origin>" --rights "<owner and terms>"` ([turning an image into a module](../../../docs/knowledge/command-line-tools.md#turning-an-image-into-a-module-a-piece-declares)); both flags are required, and `.image.js` stays in the user's project. Declare `images: { photo: require('./photo.image.js') }`.
 2. **Sample and analyse via `core/image.js` (`state.images.photo`).** Sample in `build` whenever derived geometry does not depend on the playhead:
    - `tone(img, u, v)` (`[0, 1]`) and `sample(img, u, v)` (`[r, g, b, a]` in `0..255`) over normalised `[0, 1]` coordinates.
    - `fit(img, [x, y, w, h], mode)` (`'cover'` default or `'contain'`) returns placed `[x, y, w, h]`; `show(g, img, ...fit(img, box))` draws pixels; `sharpen(img, amount)` sharpens once in `build` after resizing ([sharpening and resizing](../../../docs/apis/piece-api.md#sharpening-and-resizing)).
