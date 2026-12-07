@@ -550,7 +550,7 @@ module.exports = {
               secondsOf(`sound ${i}'s foley cue ${j}`, 'dt', sub.dt, 'give a non-negative offset in seconds, such as 0.1');
               if (sub.dt != null && sub.dt < 0) throw new Error(`sound ${i}'s foley cue ${j} has a negative dt, got ${shown(sub.dt)}`);
               const subKinds = ['impact', 'friction', 'drum', 'texture'].filter((sk) => sub[sk] != null);
-              if (subKinds.length !== 1) throw new Error(`sound ${i}'s foley cue ${j} must hold impact or friction`);
+              if (subKinds.length !== 1) throw new Error(`sound ${i}'s foley cue ${j} must hold impact or friction (or drum or texture)`);
             });
           } else if (typeof c[kind] !== 'object' || Array.isArray(c[kind])) {
             throw new Error(`sound ${i} has ${article(kind)} that is not an object, got ${shown(c[kind])}: give its keys, such as ${sample}`);

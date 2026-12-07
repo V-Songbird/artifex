@@ -10,11 +10,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const { bbox } = require('../core/geom.js');
-const { clusters } = require('../core/image.js');
+const { bbox, fitBezier } = require('../core/geom.js');
+const { hex, toLinear, toSRGB, oklabOfLinear } = require('../core/colour.js');
+const { clusters, regions: snicRegions, structureField } = require('../core/image.js');
+const { fill, guidedFilter } = require('../core/maps.js');
 const { callerDirectory, shown } = require('./piece-input.js');
 
-const USAGE = 'usage: npm run measure -- <reference> [--colors N] [--tolerance px] [--min-area px] [--out file.json] [--edge PATH] [--timeout-ms N] [--headed]';
+const USAGE = 'usage: npm run measure -- <reference> [--colors N] [--regions N] [--tolerance px] [--min-area px] [--out file.json] [--edge PATH] [--timeout-ms N] [--headed]';
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const MAX_PIXELS = 50000000;
 // The bit depths each PNG colour type allows, and its samples per pixel.
@@ -324,34 +326,167 @@ function outlines(label, w, h, c, { tolerance, minArea }) {
   return { outlines: found.sort((p, q) => q.area - p.area), dropped, traced: loops.length };
 }
 
-/** The measurement report of decoded `{ w, h, rgba }` sRGB pixels. */
-function measurePixels({ w, h, rgba }, { name, colors = 8, tolerance = 1, minArea = 4 }) {
-  const { transparent, clusters, label } = palette(rgba, w, h, colors);
+const BYTE_LIN = Float32Array.from({ length: 256 }, (_, i) => toLinear(i / 255));
+
+/**
+ * Superpixel regions built on guidedFilter + OKLab SNIC (`regions()`) with
+ * closed hole-aware `fitBezier` curves, `[shadow, mid, lit]` colour ramps, and
+ * local `structureField` orientation.
+ */
+function measureRegions({ w, h, rgba }, count, { tolerance = 1, minArea = 4 }) {
   const n = w * h, share = (v) => Math.round(v / n * 1e6) / 1e6;
+  const round4 = (v) => Math.round(v * 1e4) / 1e4;
+  // Edge-preserving guided pre-filter over linear RGB guided by luma.
+  const radius = Math.max(1, Math.min(4, Math.round(Math.max(w, h) / 160)));
+  const guide = fill(w, h, (x, y) => {
+    const o = (y * w + x) * 4;
+    return 0.2126 * BYTE_LIN[rgba[o]] + 0.7152 * BYTE_LIN[rgba[o + 1]] + 0.0722 * BYTE_LIN[rgba[o + 2]];
+  });
+  const chMaps = [0, 1, 2].map((c) => guidedFilter(fill(w, h, (x, y) => BYTE_LIN[rgba[(y * w + x) * 4 + c]]), guide, radius, 0.002).data);
+  const filtered = new Uint8Array(n * 4);
+  for (let p = 0; p < n; p++) {
+    for (let c = 0; c < 3; c++) {
+      const lin = Math.min(1, Math.max(0, chMaps[c][p]));
+      const srgb = lin <= 0.0031308 ? 12.92 * lin : 1.055 * (lin ** (1 / 2.4)) - 0.055;
+      filtered[p * 4 + c] = Math.round(Math.min(1, Math.max(0, srgb)) * 255);
+    }
+    filtered[p * 4 + 3] = rgba[p * 4 + 3];
+  }
+  const gridSize = Math.min(512, Math.max(16, Math.max(w, h)));
+  const imgObj = { w, h, channels: 4, data: filtered };
+  const rawImg = { w, h, channels: 4, data: rgba };
+  const snic = snicRegions(imgObj, count, { size: gridSize });
+  const sf = structureField(rawImg, [0, 0, w, h], { size: gridSize });
+
+  const regLabel = new Int32Array(n).fill(-1);
+  const byReg = Array.from({ length: snic.regions.length }, () => []);
+  for (let y = 0, p = 0; y < h; y++) {
+    for (let x = 0; x < w; x++, p++) {
+      if (rgba[p * 4 + 3] < 128) continue;
+      const k = snic.at((x + 0.5) / w, (y + 0.5) / h);
+      if (k >= 0 && k < byReg.length) {
+        regLabel[p] = k;
+        byReg[k].push(p);
+      }
+    }
+  }
+
+  const bezTol = Math.max(0.25, tolerance);
+  const out = [];
+  for (let k = 0; k < byReg.length; k++) {
+    const pix = byReg[k];
+    if (!pix.length) continue;
+    const { outlines: loops, dropped } = outlines(regLabel, w, h, k, { tolerance, minArea });
+    const fitted = loops.map((o) => {
+      const bez = fitBezier([...o.points, o.points[0]], bezTol).map((seg, idx) => (
+        idx === 0 ? [round4(seg[0]), round4(seg[1])]
+          : seg.map((pt) => [round4(pt[0]), round4(pt[1])])
+      ));
+      return { ...o, curve: bez, bezier: bez };
+    });
+
+    // Sort region pixels by OKLab lightness for [shadow, mid, lit] p15 / p50 / p85 ramp.
+    const samples = pix.map((p) => {
+      const o = p * 4;
+      const L = oklabOfLinear([BYTE_LIN[rgba[o]], BYTE_LIN[rgba[o + 1]], BYTE_LIN[rgba[o + 2]]])[0];
+      return { p, L };
+    }).sort((a, b) => a.L - b.L);
+    const hexAt = (q) => {
+      const idx = Math.min(samples.length - 1, Math.max(0, Math.round(q * (samples.length - 1))));
+      const o = samples[idx].p * 4;
+      return hex([rgba[o] / 255, rgba[o + 1] / 255, rgba[o + 2] / 255]);
+    };
+    const ramp = [hexAt(0.15), hexAt(0.5), hexAt(0.85)];
+
+    // Axial average of structureField orientation across up to 64 evenly strided pixels in the region.
+    const stride = Math.max(1, Math.floor(pix.length / 64));
+    let c2 = 0, s2 = 0, mCnt = 0;
+    for (let i = 0; i < pix.length; i += stride) {
+      const p = pix[i], x = (p % w) + 0.5, y = Math.floor(p / w) + 0.5;
+      const [vx, vy] = sf(x, y);
+      const coh = Math.hypot(vx, vy);
+      if (coh > 1e-6) {
+        const ang = Math.atan2(vy, vx);
+        c2 += coh * Math.cos(2 * ang);
+        s2 += coh * Math.sin(2 * ang);
+      }
+      mCnt++;
+    }
+    const meanCoh = mCnt > 0 ? Math.min(1, Math.hypot(c2, s2) / mCnt) : 0;
+    const meanAng = meanCoh > 1e-4 ? 0.5 * Math.atan2(s2, c2) : 0;
+    const orientation = {
+      vector: meanCoh > 1e-4 ? [round4(meanCoh * Math.cos(meanAng)), round4(meanCoh * Math.sin(meanAng))] : [0, 0],
+      angle: round4(meanAng),
+      coherence: round4(meanCoh),
+    };
+
+    // Compute linear-mean colour, centroid and pixel bbox strictly over opaque region pixels (alpha >= 128).
+    let rLin = 0, gLin = 0, bLin = 0, cxSum = 0, cySum = 0;
+    let xMin = w, yMin = h, xMax = 0, yMax = 0;
+    for (let i = 0; i < pix.length; i++) {
+      const p = pix[i], o = p * 4;
+      const px = p % w, py = (p - px) / w;
+      rLin += BYTE_LIN[rgba[o]];
+      gLin += BYTE_LIN[rgba[o + 1]];
+      bLin += BYTE_LIN[rgba[o + 2]];
+      cxSum += px + 0.5;
+      cySum += py + 0.5;
+      if (px < xMin) xMin = px;
+      if (px + 1 > xMax) xMax = px + 1;
+      if (py < yMin) yMin = py;
+      if (py + 1 > yMax) yMax = py + 1;
+    }
+    const invP = 1 / pix.length;
+    const meanColour = hex([toSRGB(rLin * invP), toSRGB(gLin * invP), toSRGB(bLin * invP)]);
+    out.push({
+      id: k,
+      pixels: pix.length,
+      share: share(pix.length),
+      colour: meanColour,
+      centre: [round4(cxSum * invP), round4(cySum * invP)],
+      bbox: [xMin, yMin, xMax, yMax],
+      ramp,
+      orientation,
+      curves: fitted.filter((o) => !o.hole),
+      holes: fitted.filter((o) => o.hole),
+      outlines: fitted,
+      dropped,
+    });
+  }
+  return out.sort((a, b) => b.pixels - a.pixels);
+}
+
+/** The measurement report of decoded `{ w, h, rgba }` sRGB pixels. */
+function measurePixels({ w, h, rgba }, { name, colors = 8, regions = null, tolerance = 1, minArea = 4 }) {
+  const { transparent, clusters: clList, label } = palette(rgba, w, h, colors);
+  const n = w * h, share = (v) => Math.round(v / n * 1e6) / 1e6;
+  const opts = regions === null ? { colors, tolerance, minArea } : { colors, regions, tolerance, minArea };
   return {
     file: name,
     size: { w, h },
     pixels: n,
     transparent: share(transparent),
-    colours: clusters.map((cl, c) => ({
+    colours: clList.map((cl, c) => ({
       hex: '#' + cl.rgb.map((v) => v.toString(16).padStart(2, '0')).join(''),
       rgb: cl.rgb,
       pixels: cl.pixels,
       share: share(cl.pixels),
       ...(({ traced, ...rest }) => rest)(outlines(label, w, h, c, { tolerance, minArea })),
     })),
-    options: { colors, tolerance, minArea },
+    ...(regions !== null ? { regions: measureRegions({ w, h, rgba }, regions, { tolerance, minArea }) } : {}),
+    options: opts,
   };
 }
 
 /** The synchronous measurement report of a plain PNG's bytes. */
-function measure(bytes, { name, colors = 8, tolerance = 1, minArea = 4 }) {
-  return measurePixels(decodePng(bytes, name), { name, colors, tolerance, minArea });
+function measure(bytes, { name, colors = 8, regions = null, tolerance = 1, minArea = 4 }) {
+  return measurePixels(decodePng(bytes, name), { name, colors, regions, tolerance, minArea });
 }
 
 function parseArgs(args) {
   const refuse = (cause) => new Error('measure: ' + cause + '\n' + USAGE);
   const out = { file: null, colors: 8, tolerance: 1, minArea: 4, out: null };
+  let regions = null;
   let browser = null;
   const ensureBrowser = () => (browser || (browser = {}));
   const seen = new Set();
@@ -362,7 +497,7 @@ function parseArgs(args) {
       out.file = a;
       continue;
     }
-    if (!['--colors', '--tolerance', '--min-area', '--out', '--edge', '--timeout-ms', '--headed'].includes(a)) {
+    if (!['--colors', '--regions', '--tolerance', '--min-area', '--out', '--edge', '--timeout-ms', '--headed'].includes(a)) {
       throw refuse('unknown option ' + a);
     }
     if (seen.has(a)) throw refuse(`give ${a} only once`);
@@ -393,12 +528,16 @@ function parseArgs(args) {
     if (a === '--colors') {
       if (!Number.isInteger(num) || num < 1 || num > 32) throw refuse('--colors takes a whole number from 1 to 32, got ' + got);
       out.colors = num;
+    } else if (a === '--regions') {
+      if (!Number.isInteger(num) || num < 1 || num > 512) throw refuse('--regions takes a whole number from 1 to 512, got ' + got);
+      regions = num;
     } else if (!Number.isFinite(num) || num < 0) {
       throw refuse(a === '--tolerance' ? '--tolerance takes a number of pixels, 0 or more, got ' + got : '--min-area takes a number of square pixels, 0 or more, got ' + got);
     } else if (a === '--tolerance') out.tolerance = num;
     else out.minArea = num;
   }
   if (out.file === null) throw refuse('name the image to measure');
+  if (regions !== null) out.regions = regions;
   if (browser) out.browser = browser;
   return out;
 }
@@ -426,17 +565,18 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), edge)
     decoded = decodePng(bytes, options.file);
   }
   const report = measurePixels(decoded, {
-    name: options.file, colors: options.colors, tolerance: options.tolerance, minArea: options.minArea,
+    name: options.file, colors: options.colors, regions: options.regions ?? null, tolerance: options.tolerance, minArea: options.minArea,
   });
   if (!options.out) return console.log(JSON.stringify(report));
   const target = path.resolve(cwd, options.out);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, JSON.stringify(report) + '\n');
   const count = report.colours.reduce((s, c) => s + c.outlines.length, 0);
-  console.log(`measure: ${shown(target)}: ${report.size.w} x ${report.size.h}, ${report.colours.length} colours, ${count} outlines`);
+  const regText = report.regions ? `, ${report.regions.length} regions` : '';
+  console.log(`measure: ${shown(target)}: ${report.size.w} x ${report.size.h}, ${report.colours.length} colours, ${count} outlines${regText}`);
 }
 
-module.exports = { decodePng, palette, clearSmall, outlines, simplify, measure, measurePixels, parseArgs, main };
+module.exports = { decodePng, palette, clearSmall, outlines, simplify, measure, measurePixels, measureRegions, parseArgs, main };
 
 if (require.main === module) {
   main().catch((error) => { console.error(error.message); process.exitCode = 1; });

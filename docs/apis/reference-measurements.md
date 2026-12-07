@@ -45,7 +45,8 @@ The example shows one of the image's colours: a 10 x 10 square of pixels whose t
 | `colours[].pixels`, `share` | How many pixels took this colour, and that count divided by `pixels`, rounded to 6 decimals. The shares and `transparent` add up to 1, within rounding. |
 | `colours[].outlines` | Every closed outline of this colour's regions, the largest area first. |
 | `colours[].dropped` | How many outlines enclosed less than `minArea` square pixels and were left out. |
-| `options` | The options the report was measured with. |
+| `regions` | Present only when `--regions N` (`1..512`) is passed: edge-guided OKLab superpixel regions (`regions()` in [`core/image.js`](../../core/image.js) after [`guidedFilter`](maps.md) smoothing, with `colour`, `centre` and `bbox` computed over opaque `alpha >= 128` pixels), largest `share` first, each carrying `{ id, share, pixels, bbox, centre, colour, ramp: [shadow, mid, lit], orientation: { vector, angle, coherence }, curves, holes, outlines, dropped }`, where `curves` (`hole: false`) and `holes` (`hole: true`) are outline objects carrying closed cubic-Bezier commands in `.bezier` (and `.curve`, `[start, [c1, c2, end], ...]`) alongside simplified `points`, `area` and `bbox`. |
+| `options` | The options the report was measured with (`regions` included when `--regions` is set). |
 
 Each outline has these fields:
 
@@ -71,13 +72,13 @@ Each outline has these fields:
 3. A bin can give a colour only when it and its neighbouring bins, about 24 levels per channel around it, hold at least 0.1% of the opaque pixels. Rare blends, such as anti-aliased edges, therefore join the colours they blend instead of becoming colours of their own.
 4. The colours are refined by k-means in sRGB until no bin changes colour, at most 32 rounds. Every pixel takes the colour of its bin.
 
-The result is the same on every run. Colours are the stored sample values: colour profiles and gamma chunks are ignored, and a 16-bit sample is read as its high byte.
+The result is the same on every run. In `decodePng` and `measure`, colours are the stored PNG sample values (colour profiles and gamma chunks are ignored, and a 16-bit sample is read as its high byte); `npm run measure` decodes profiled or interlaced PNGs and non-PNG formats to sRGB in installed Edge first (see [limits](#limits)).
 
 ## Limits
 
 - Plain sRGB PNGs (every colour type and bit depth, without interlacing or non-sRGB profiles) decode synchronously in Node; JPEG, WebP, GIF, interlaced PNGs and profiled PNGs decode to sRGB in installed Edge via `npm run measure` (`decodePng` and `measure` exports stay synchronous PNG-only).
 - At most 50,000,000 pixels.
-- `colors` is a whole number from 1 to 32, 8 by default. `tolerance` defaults to 1 pixel and `minArea` to 4 square pixels.
+- `colors` is a whole number from 1 to 32, 8 by default. `tolerance` defaults to 1 pixel and `minArea` to 4 square pixels. Optional `--regions N` (`1` to `512`) adds superpixel `regions` with closed Bezier `curves`, `holes`, 3-stop `[shadow, mid, lit]` hex ramps, and local axial `structureField` `orientation`.
 
 ## Speed and memory
 

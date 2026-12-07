@@ -914,3 +914,38 @@ test('orthographic camera, tube and clipSolid refuse invalid arguments by name',
   assert.throws(() => clipSolid(b, [0, 0, 0, 1]), /clipSolid: plane/);
   assert.throws(() => clipSolid(b, { point: [0, 0, 0], normal: [0, 0, 1] }, { cap: 1 }), /clipSolid: cap/);
 });
+
+test('sdfOutlines with regions extracts depth-ordered closed 2D polygons with torus holes, part tags and light bands', () => {
+  const torus = sdfTorus(1.8, 0.55, [0, 0, 0]);
+  const topCam = camera({ eye: [0, -0.2, 7.5], target: [0, 0, 0], lens: 50, frame: [0, 0, 240, 240] });
+  const holed = sdfOutlines(torus, topCam, { step: 3, suggestive: false, regions: { bands: 1, minArea: 12 } });
+  const regOnly = holed.filter((p) => p.kind === 'region');
+  assert.ok(regOnly.length >= 1, 'torus emits closed 2D region');
+  assert.ok(regOnly.some((r) => Array.isArray(r.holes) && r.holes.length >= 1), 'face-on torus region preserves central hole');
+  assert.ok(holed.some((p) => p.kind === 'silhouette'), 'silhouette strokes still follow regions');
+  const firstSil = holed.findIndex((p) => p.kind !== 'region');
+  assert.ok(holed.slice(firstSil).every((p) => p.kind !== 'region'), 'all regions are prepended ahead of line strokes');
+
+  // Two parts at distinct depths sort back-to-front (farther depth first) and tag part names + bands.
+  const farPart = sdfSphere(1.1, [-0.6, 2.5, 0]);
+  const nearPart = sdfBox([1.6, 1.6, 1.6], [-0.2, -2.2, -0.8], { round: 0.15 });
+  const scene = sdfSmooth([farPart, nearPart], 0.05);
+  const threeQ = camera({ eye: [4.5, -7.5, 3.2], target: [0, 0, 0], lens: 50, frame: [0, 0, 260, 200] });
+  const multi = sdfOutlines(scene, threeQ, {
+    step: 3,
+    suggestive: false,
+    regions: {
+      bands: 3,
+      light: [-0.5, -0.6, 0.62],
+      parts: [{ name: 'rear', field: farPart }, { name: 'front', field: nearPart }],
+    },
+  }).filter((p) => p.kind === 'region');
+  assert.ok(multi.some((r) => r.part === 'rear') && multi.some((r) => r.part === 'front'), 'both named parts emit closed regions');
+  assert.ok(new Set(multi.map((r) => r.band)).size >= 2, 'curved/faceted surfaces split into multiple light-plane bands');
+  for (let i = 1; i < multi.length; i++) {
+    assert.ok(multi[i].depth <= multi[i - 1].depth + 1e-9, `regions sort back-to-front: ${multi[i - 1].depth} before ${multi[i].depth}`);
+  }
+  assert.throws(() => sdfOutlines(torus, topCam, { regions: { bands: 0 } }), /RangeError: sdfOutlines: regions\.bands/);
+  assert.throws(() => sdfOutlines(torus, topCam, { regions: { light: [0, 0, 0] } }), /RangeError: sdfOutlines: regions\.light/);
+  assert.throws(() => sdfOutlines(torus, topCam, { regions: 'yes' }), /TypeError: sdfOutlines: regions/);
+});

@@ -3,7 +3,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { fill, noise, cells, warp, levels, steps, blur, guidedFilter, slopeBlur, combine, shade, relief, distance, summedArea, coc, variableBlur, toImage, over } = require('../core/maps.js');
+const { fill, noise, cells, warp, levels, steps, blur, guidedFilter, slopeBlur, combine, shade, relief, inflateOutline, shadeNormal, distance, summedArea, coc, variableBlur, toImage, over, inpaintMask } = require('../core/maps.js');
 const { rng } = require('../core/rand.js');
 const { toLinear, toSRGB } = require('../core/colour.js');
 
@@ -390,4 +390,50 @@ test('toImage and over with dither 0 give the same bytes as leaving opt out', ()
   }
   const mask = fill(997, 3, (x) => x / 996), laid = over(plain, '#ff0000', mask);
   assert.equal(firstDiff(over(plain, '#ff0000', mask, { dither: 0 }).data, laid.data), -1, 'over with dither 0 matches every byte');
+});
+
+test('inflateOutline and shadeNormal build smooth 2.5D domes with holes and shade both map normals and marchSdf buffers', () => {
+  const outer = [[8, 8], [56, 8], [56, 40], [8, 40]];
+  const hole = [[24, 18], [40, 18], [40, 30], [24, 30]];
+  const inf = inflateOutline({ outer, holes: [hole] }, { w: 64, h: 48, smooth: 1, profile: 'sphere' });
+  assert.equal(inf.height.data[2 * 64 + 2], 0, 'outside outer ring stays zero height');
+  assert.equal(inf.nz.data[2 * 64 + 2], 0, 'outside outer ring has zero normal');
+  assert.equal(inf.height.data[24 * 64 + 32], 0, 'inside hole ring stays zero height');
+  const peakIdx = 13 * 64 + 32;
+  assert.ok(inf.height.data[peakIdx] > 0.7, `ring spine inflates smoothly (${inf.height.data[peakIdx]})`);
+  const nLen = Math.hypot(inf.nx.data[peakIdx], inf.ny.data[peakIdx], inf.nz.data[peakIdx]);
+  near(nLen, 1, 1e-4);
+
+  // Mask input produces directional normals tilted away from the centre.
+  const discMask = fill(41, 41, (x, y) => (Math.hypot(x - 20, y - 20) <= 14 ? 1 : 0));
+  const dome = inflateOutline(discMask, { radius: 14 });
+  assert.ok(dome.nx.data[20 * 41 + 12] < -0.2 && dome.nx.data[20 * 41 + 28] > 0.2, 'normals point outward horizontally');
+  const lit = shadeNormal(dome, { light: [-1, -1, 1], specular: 0.25, rim: 0.15 });
+  assert.ok(lit.data[14 * 41 + 14] > lit.data[26 * 41 + 26] + 0.25, 'upper-left slope facing light is brighter than lower-right');
+  assert.equal(lit.data[0], 0, 'unmasked exterior stays 0');
+
+  // Packed marchSdf-shaped buffer { w, h, normal, hit } shades cleanly too.
+  const packed = {
+    w: 2, h: 1,
+    hit: Uint8Array.of(1, 0),
+    normal: Float32Array.of(0, 0, 1, 0, 0, 1),
+  };
+  const shadedPacked = shadeNormal(packed, { light: [0, 0, 1], ambient: 0.2, wrap: 0 });
+  near(shadedPacked.data[0], 1, 1e-5);
+  assert.equal(shadedPacked.data[1], 0, 'hit=0 pixel stays unshaded');
+
+  // Scalar map inpaintMask reconstructs a smooth plane across an interior hole.
+  const plane = fill(32, 24, (x, y) => 0.1 + 0.015 * x + 0.01 * y);
+  const holed = fill(32, 24, (x, y) => (x >= 10 && x < 22 && y >= 7 && y < 17 ? -5 : plane.data[y * 32 + x]));
+  const holeMask = fill(32, 24, (x, y) => (x >= 10 && x < 22 && y >= 7 && y < 17 ? 1 : 0));
+  const filled = inpaintMask(holed, holeMask, { passes: 32 });
+  let maxMapErr = 0, outsideDiff = 0;
+  for (let p = 0; p < 32 * 24; p++) {
+    if (holeMask.data[p] > 0.5) maxMapErr = Math.max(maxMapErr, Math.abs(filled.data[p] - plane.data[p]));
+    else if (filled.data[p] !== holed.data[p]) outsideDiff++;
+  }
+  assert.equal(outsideDiff, 0);
+  assert.ok(maxMapErr < 0.02, `scalar inpaintMask recovers affine ramp within 0.02 (got ${maxMapErr})`);
+  assert.throws(() => inflateOutline([[0, 0], [1, 1]]), /inflateOutline: rings must be closed polygons of at least 3/);
+  assert.throws(() => shadeNormal(dome, { light: [0, 0, 0] }), /shadeNormal: light must be a non-zero/);
 });

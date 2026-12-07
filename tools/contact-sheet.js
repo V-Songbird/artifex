@@ -60,6 +60,7 @@ const { project } = require('../core/armature.js');
 const { callerDirectory, isPiecePath, loadExternal, shown, outputDirectory, hint, slash, smallTargetsLine } = require('./piece-input.js');
 const { pieceHint, styleCause } = require('./styles.js');
 const { decodePng } = require('./measure-reference.js');
+const { decode: decodeImage } = require('./image.js');
 
 function planSheet(p, count, paramNames = [], seeds = null) {
   if (seeds && paramNames.length !== 1) throw refuse(SEEDS_NEED_ONE_PARAM);
@@ -684,7 +685,144 @@ function cellViews({ data, width, height }, views) {
  * A measure over no pixels is null. `pixels` counts the pixels measured, and
  * `bins` gives the colour bins' geometry to styleGap.
  */
-function styleStats({ data, width, height }) {
+/**
+ * Translation- and mirror-invariant contour-stroke statistics in OKLab over one
+ * RGBA image `{ data, width, height }`: bilateral thin-ridge stroke share,
+ * arc-length-weighted stroke width mean, variance and coefficient of variation,
+ * and mean OKLab chroma of contour pixels. When `overWhite` is true, fully
+ * transparent pixels count as opaque white paper, matching full-frame sheets.
+ */
+function contourStats({ data, width, height }, overWhite = false) {
+  const n = width * height;
+  if (!n || width < 3 || height < 3) {
+    return { share: 0, widthMean: null, widthVariance: null, widthCv: null, chroma: null };
+  }
+  const L = new Float64Array(n), A = new Float64Array(n), B = new Float64Array(n), counted = new Uint8Array(n);
+  const linear = (c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  let totalCounted = 0;
+  for (let i = 0; i < n; i++) {
+    const alpha = data[i * 4 + 3] / 255;
+    if (!alpha && !overWhite) continue;
+    const r = alpha === 0 ? 1 : linear(1 - alpha * (1 - data[i * 4] / 255));
+    const g = alpha === 0 ? 1 : linear(1 - alpha * (1 - data[i * 4 + 1] / 255));
+    const b = alpha === 0 ? 1 : linear(1 - alpha * (1 - data[i * 4 + 2] / 255));
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    L[i] = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
+    A[i] = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+    B[i] = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+    counted[i] = 1;
+    totalCounted++;
+  }
+  if (!totalCounted) return { share: 0, widthMean: null, widthVariance: null, widthCv: null, chroma: null };
+  const stride = width + 1, sn = stride * (height + 1);
+  const satL = new Float64Array(sn), satA = new Float64Array(sn), satB = new Float64Array(sn), satN = new Uint32Array(sn);
+  for (let y = 0; y < height; y++) {
+    let rL = 0, rA = 0, rB = 0, rN = 0;
+    const row = (y + 1) * stride, prev = y * stride, pRow = y * width;
+    for (let x = 0; x < width; x++) {
+      const i = pRow + x;
+      if (counted[i]) { rL += L[i]; rA += A[i]; rB += B[i]; rN++; }
+      satL[row + x + 1] = satL[prev + x + 1] + rL;
+      satA[row + x + 1] = satA[prev + x + 1] + rA;
+      satB[row + x + 1] = satB[prev + x + 1] + rB;
+      satN[row + x + 1] = satN[prev + x + 1] + rN;
+    }
+  }
+  const MAX_SPAN = 12, R = MAX_SPAN, SIM_TOL = 0.06, FLANK_MIN = 0.06;
+  const axes = [[1, 0, 1], [0, 1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2]];
+  let strokePixels = 0, weightSum = 0, wMeanSum = 0, wSqSum = 0, chromaSum = 0;
+  for (let y = 1; y < height - 1; y++) {
+    const y0 = Math.max(0, y - R) * stride, y1 = Math.min(height, y + R + 1) * stride;
+    for (let x = 1; x < width - 1; x++) {
+      const i = y * width + x;
+      if (!counted[i]) continue;
+      const x0 = Math.max(0, x - R), x1 = Math.min(width, x + R + 1);
+      const cnt = satN[y1 + x1] - satN[y0 + x1] - satN[y1 + x0] + satN[y0 + x0];
+      if (!cnt) continue;
+      const mL = (satL[y1 + x1] - satL[y0 + x1] - satL[y1 + x0] + satL[y0 + x0]) / cnt;
+      const mA = (satA[y1 + x1] - satA[y0 + x1] - satA[y1 + x0] + satA[y0 + x0]) / cnt;
+      const mB = (satB[y1 + x1] - satB[y0 + x1] - satB[y1 + x0] + satB[y0 + x0]) / cnt;
+      const li = L[i], ai = A[i], bi = B[i];
+      const dMean = Math.hypot(li - mL, ai - mA, bi - mB);
+      if (dMean < 0.03) continue;
+      let bestW = Infinity, bestAxis = null;
+      for (let a = 0; a < 4; a++) {
+        const dx = axes[a][0], dy = axes[a][1], stepLen = axes[a][2];
+        let neg = 1;
+        while (neg <= MAX_SPAN) {
+          const nx = x - neg * dx, ny = y - neg * dy;
+          if (nx < 0 || nx >= width || ny < 0 || ny >= height) { neg = MAX_SPAN + 1; break; }
+          const q = ny * width + nx;
+          if (!counted[q]) { neg = MAX_SPAN + 1; break; }
+          if (Math.hypot(L[q] - li, A[q] - ai, B[q] - bi) > SIM_TOL) break;
+          neg++;
+        }
+        if (neg > MAX_SPAN) continue;
+        let pos = 1;
+        while (pos <= MAX_SPAN) {
+          const px = x + pos * dx, py = y + pos * dy;
+          if (px < 0 || px >= width || py < 0 || py >= height) { pos = MAX_SPAN + 1; break; }
+          const q = py * width + px;
+          if (!counted[q]) { pos = MAX_SPAN + 1; break; }
+          if (Math.hypot(L[q] - li, A[q] - ai, B[q] - bi) > SIM_TOL) break;
+          pos++;
+        }
+        if (pos > MAX_SPAN) continue;
+        const qn = (y - neg * dy) * width + (x - neg * dx);
+        const qp = (y + pos * dy) * width + (x + pos * dx);
+        if (Math.hypot(L[qn] - mL, A[qn] - mA, B[qn] - mB) >= dMean) continue;
+        if (Math.hypot(L[qp] - mL, A[qp] - mA, B[qp] - mB) >= dMean) continue;
+        const dnL = L[qn] - li, dnA = A[qn] - ai, dnB = B[qn] - bi;
+        const dpL = L[qp] - li, dpA = A[qp] - ai, dpB = B[qp] - bi;
+        const ln = Math.hypot(dnL, dnA, dnB), lp = Math.hypot(dpL, dpA, dpB);
+        if (ln < FLANK_MIN || lp < FLANK_MIN) continue;
+        if (dnL * dpL + dnA * dpA + dnB * dpB < 0.35 * ln * lp) continue;
+        const qnIn = (y - (neg - 1) * dy) * width + (x - (neg - 1) * dx);
+        const qpIn = (y + (pos - 1) * dy) * width + (x + (pos - 1) * dx);
+        const dnIn = Math.hypot(L[qnIn] - li, A[qnIn] - ai, B[qnIn] - bi);
+        const dpIn = Math.hypot(L[qpIn] - li, A[qpIn] - ai, B[qpIn] - bi);
+        const fNeg = ln > dnIn ? Math.max(0, Math.min(1, (SIM_TOL - dnIn) / (ln - dnIn))) : 0.5;
+        const fPos = lp > dpIn ? Math.max(0, Math.min(1, (SIM_TOL - dpIn) / (lp - dpIn))) : 0.5;
+        const spanW = Math.max(stepLen * 0.5, (neg - 1 + fNeg + pos - 1 + fPos) * stepLen);
+        if (spanW > MAX_SPAN || spanW >= bestW) continue;
+        bestW = spanW;
+        bestAxis = axes[a];
+      }
+      if (!Number.isFinite(bestW) || !bestAxis) continue;
+      const tx = -bestAxis[1], ty = bestAxis[0];
+      const t1x = x + tx, t1y = y + ty, t2x = x - tx, t2y = y - ty;
+      const c1 = t1x >= 0 && t1x < width && t1y >= 0 && t1y < height && counted[t1y * width + t1x]
+        && Math.hypot(L[t1y * width + t1x] - li, A[t1y * width + t1x] - ai, B[t1y * width + t1x] - bi) <= 0.08;
+      const c2 = t2x >= 0 && t2x < width && t2y >= 0 && t2y < height && counted[t2y * width + t2x]
+        && Math.hypot(L[t2y * width + t2x] - li, A[t2y * width + t2x] - ai, B[t2y * width + t2x] - bi) <= 0.08;
+      if (!c1 && !c2) continue;
+      strokePixels++;
+      const wgt = 1 / bestW;
+      weightSum += wgt;
+      wMeanSum += wgt * bestW;
+      wSqSum += wgt * bestW * bestW;
+      chromaSum += Math.hypot(ai, bi);
+    }
+  }
+  if (!strokePixels || !(weightSum > 0)) {
+    return { share: 0, widthMean: null, widthVariance: null, widthCv: null, chroma: null };
+  }
+  const widthMean = wMeanSum / weightSum;
+  const widthVariance = Math.max(0, wSqSum / weightSum - widthMean * widthMean);
+  const widthCv = widthMean > 0 ? Math.sqrt(widthVariance) / widthMean : 0;
+  return {
+    share: strokePixels / totalCounted,
+    widthMean,
+    widthVariance,
+    widthCv,
+    chroma: chromaSum / strokePixels,
+  };
+}
+
+function styleStats({ data, width, height }, opt = null) {
+  const overWhite = Boolean(opt && opt.overWhite);
   const n = width * height, Ls = 10, ab = 11, step = 0.06;
   const L = new Float64Array(n), counted = new Uint8Array(n), colour = new Float64Array(Ls * ab * ab), lightness = new Float64Array(20);
   const linear = (c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
@@ -692,8 +830,8 @@ function styleStats({ data, width, height }) {
   let pixels = 0, chroma = 0, bright = 0;
   for (let i = 0; i < n; i++) {
     const alpha = data[i * 4 + 3] / 255;
-    if (!alpha) continue;
-    const r = linear(1 - alpha * (1 - data[i * 4] / 255)), g = linear(1 - alpha * (1 - data[i * 4 + 1] / 255)), b = linear(1 - alpha * (1 - data[i * 4 + 2] / 255));
+    if (!alpha && !overWhite) continue;
+    const r = alpha === 0 ? 1 : linear(1 - alpha * (1 - data[i * 4] / 255)), g = alpha === 0 ? 1 : linear(1 - alpha * (1 - data[i * 4 + 1] / 255)), b = alpha === 0 ? 1 : linear(1 - alpha * (1 - data[i * 4 + 2] / 255));
     const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
     const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
     const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
@@ -720,13 +858,15 @@ function styleStats({ data, width, height }) {
     }
   }
   const share = (h) => Array.from(h, (v) => (pixels ? v / pixels : 0));
-  return {
+  const out = {
     pixels, colour: share(colour), lightness: share(lightness),
     chroma: pixels ? chroma / pixels : null, bright: pixels ? bright / pixels : null,
     gradient: inner ? gradient / inner : null, fine: inner ? fine / inner : null,
     textureLight: lightN ? light / lightN : null, textureDark: darkN ? dark / darkN : null,
     bins: { lightness: Ls, ab, step },
   };
+  if (opt && opt.contour) out.contour = contourStats({ data, width, height }, overWhite);
+  return out;
 }
 
 /**
@@ -756,6 +896,20 @@ function styleGap(reference, piece) {
   gap.lightness = { gap: tv(piece.lightness, reference.lightness), piece: piece.lightness.map(round), reference: reference.lightness.map(round) };
   for (const k of ['chroma', 'gradient', 'fine', 'bright', 'textureLight', 'textureDark']) gap[k] = part(k);
   gap.bins = bins;
+  if (reference.contour && piece.contour) {
+    const partC = (k) => ({
+      piece: round(piece.contour[k]),
+      reference: round(reference.contour[k]),
+      ratio: reference.contour[k] > 0 && piece.contour[k] !== null ? round(piece.contour[k] / reference.contour[k]) : null,
+    });
+    gap.contour = {
+      share: partC('share'),
+      widthMean: partC('widthMean'),
+      widthVariance: partC('widthVariance'),
+      widthCv: partC('widthCv'),
+      chroma: partC('chroma'),
+    };
+  }
   return gap;
 }
 
@@ -764,8 +918,14 @@ function styleText(gap) {
   const num = (v) => (v === null ? 'none' : String(+v.toPrecision(3)));
   const pct = (v) => (v === null ? 'none' : (100 * v).toFixed(1) + '%');
   const vs = (name, k, f) => name + ' ' + f(gap[k].piece) + ' vs photo ' + f(gap[k].reference);
+  const contourLine = gap.contour
+    ? ' · contour width ' + num(gap.contour.widthMean.piece) + ' vs photo ' + num(gap.contour.widthMean.reference)
+      + ', width var ' + num(gap.contour.widthVariance.piece) + ' vs photo ' + num(gap.contour.widthVariance.reference)
+      + ', line chroma ' + num(gap.contour.chroma.piece) + ' vs photo ' + num(gap.contour.chroma.reference)
+    : '';
   return ['colour ' + num(gap.colour), 'lightness ' + num(gap.lightness.gap), vs('chroma', 'chroma', num), vs('gradient', 'gradient', num),
     vs('fine', 'fine', pct), vs('bright', 'bright', pct), vs('light texture', 'textureLight', num), vs('dark texture', 'textureDark', num)].join(' · ')
+    + contourLine
     + (gap.bins.length ? ' · colours most apart, OKLab L a b: ' + gap.bins.map((b) => [b.L, b.a, b.b].map(num).join(' ') + ' ' + pct(b.piece) + ' vs photo ' + pct(b.reference)).join(', ') : '');
 }
 
@@ -2988,6 +3148,460 @@ function silhouette(data, width, height, k, film) {
   };
 }
 
+/**
+ * Pairwise silhouette overlaps on one cell across `masks` (`[{ name, data, width, height }]`),
+ * where pixels with alpha >= 128 belong to that named figure or part. `scale` is
+ * cell pixels per design unit. Serialized into the strip page when 2+ figures or
+ * parts are named.
+ */
+function silhouetteCollisions(masks, scale) {
+  var k = scale > 0 ? scale : 1;
+  var r2 = function (v) { return +v.toFixed(2); };
+  var r4 = function (v) { return +v.toFixed(4); };
+  var counts = masks.map(function (m) {
+    var c = 0, d = m.data;
+    for (var i = 3; i < d.length; i += 4) if (d[i] >= 128) c++;
+    return c;
+  });
+  var out = [];
+  for (var a = 0; a < masks.length; a++) {
+    if (!counts[a]) continue;
+    var da = masks[a].data, w = masks[a].width, h = masks[a].height;
+    for (var b = a + 1; b < masks.length; b++) {
+      if (!counts[b] || masks[b].width !== w || masks[b].height !== h) continue;
+      var db = masks[b].data, overlap = 0, x0 = w, y0 = h, x1 = -1, y1 = -1;
+      for (var y = 0; y < h; y++) {
+        for (var x = 0; x < w; x++) {
+          var idx = (y * w + x) * 4 + 3;
+          if (da[idx] < 128 || db[idx] < 128) continue;
+          overlap++;
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
+        }
+      }
+      if (!overlap) continue;
+      out.push({
+        pair: masks[a].name + '/' + masks[b].name,
+        pixels: overlap,
+        area: r2(overlap / (k * k)),
+        share: r4(overlap / Math.min(counts[a], counts[b])),
+        box: [r2(x0 / k), r2(y0 / k), r2((x1 + 1) / k), r2((y1 + 1) / k)],
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Cross-frame collision summary across drawn strip `cells`, flagging transient
+ * silhouette intrusions where two parts are separate on an adjacent cell in the
+ * same run and overlap on this cell. Serialized into the strip page.
+ */
+function summarizeCollisions(cells) {
+  var events = [], byPair = {}, collidingCells = 0;
+  var hasPair = function (cell, pair) {
+    return !!(cell && Array.isArray(cell.collisions) && cell.collisions.some(function (c) { return c.pair === pair; }));
+  };
+  for (var i = 0; i < cells.length; i++) {
+    var cell = cells[i];
+    if (!cell || cell.error !== null || !Array.isArray(cell.collisions) || !cell.collisions.length) continue;
+    collidingCells++;
+    var prevOk = i > 0 && !opensRun(cells, i) && cells[i - 1] && cells[i - 1].error === null && Array.isArray(cells[i - 1].collisions);
+    var nextOk = i + 1 < cells.length && !opensRun(cells, i + 1) && cells[i + 1] && cells[i + 1].error === null && Array.isArray(cells[i + 1].collisions);
+    for (var j = 0; j < cell.collisions.length; j++) {
+      var col = cell.collisions[j];
+      var transient = (prevOk && !hasPair(cells[i - 1], col.pair)) || (nextOk && !hasPair(cells[i + 1], col.pair));
+      events.push({
+        cell: i,
+        frame: cell.frame != null ? cell.frame : null,
+        seconds: cell.seconds != null ? cell.seconds : null,
+        pair: col.pair,
+        area: col.area,
+        share: col.share,
+        box: col.box,
+        transient: Boolean(transient),
+      });
+      var rec = byPair[col.pair];
+      if (!rec) rec = byPair[col.pair] = { pair: col.pair, frames: 0, transientFrames: 0, maxShare: 0, maxArea: 0 };
+      rec.frames++;
+      if (transient) rec.transientFrames++;
+      if (col.share > rec.maxShare) rec.maxShare = col.share;
+      if (col.area > rec.maxArea) rec.maxArea = col.area;
+    }
+  }
+  return {
+    frames: collidingCells,
+    events: events,
+    pairs: Object.keys(byPair).map(function (k) { return byPair[k]; }),
+  };
+}
+
+const SLIP_RULES = { slide: 0.5, base: 1.5, settleY: 0.75 };
+
+/**
+ * Full-film planted-contact slip faults across all frames of piece `p`, reading:
+ * 1) `state.cues.planted` (or `state.cues.contacts` entries marked `planted: true`
+ *    or carrying `{ from, to, x, y }` / `{ name, frame, x, y }`), and
+ * 2) `state.cues.armature` chains with `planted: 'start' | 'end'` projected to 2D
+ *    design coordinates via `project(ch.segments, ch.view)`.
+ * `opens` lists shot-start frames, never compared across cuts.
+ */
+function plantedSlip(p, state, shots = null, rules = SLIP_RULES) {
+  const n = playheads(p).length;
+  const opens = new Set((shots || []).slice(1).map((s) => s.start));
+  const faults = [];
+  const cues = state && state.cues ? state.cues : null;
+  const r2 = (v) => +v.toFixed(2);
+  const rawList = Array.isArray(cues && cues.planted)
+    ? cues.planted
+    : Array.isArray(cues && cues.contacts)
+      ? cues.contacts.filter((c) => c && (c.planted === true || (Number.isInteger(c.from) && Number.isInteger(c.to))))
+      : [];
+  // Group per-frame planted contact tracks by name, and also check explicit spans or per-frame arrays.
+  const tracks = new Map();
+  const pushTrackItem = (entry, idx, fallbackFrame) => {
+    if (!entry || typeof entry !== 'object') return;
+    const name = typeof entry.name === 'string' && entry.name ? entry.name : `contact-${idx + 1}`;
+    if (Array.isArray(entry.points) && Number.isInteger(entry.from)) {
+      let anchor = null;
+      for (let k = 0; k < entry.points.length; k++) {
+        const frame = entry.from + k;
+        if (frame < 0 || frame >= n) continue;
+        const pt = entry.points[k];
+        if (!Array.isArray(pt) || pt.length < 2 || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue;
+        if (!anchor || opens.has(frame)) { anchor = pt; continue; }
+        const drift = Math.hypot(pt[0] - anchor[0], pt[1] - anchor[1]);
+        if (drift > rules.slide) {
+          faults.push({ frame, name, kind: 'planted', drift: r2(drift), rule: rules.slide, at: [r2(pt[0]), r2(pt[1])], anchor: [r2(anchor[0]), r2(anchor[1])] });
+        }
+      }
+      return;
+    }
+    if (Number.isInteger(entry.from) && Number.isInteger(entry.to) && Number.isFinite(entry.x) && Number.isFinite(entry.y)) {
+      if (!tracks.has(name)) tracks.set(name, []);
+      for (let f = Math.max(0, entry.from); f <= Math.min(n - 1, entry.to); f++) {
+        tracks.get(name).push({ frame: f, x: entry.x, y: entry.y, planted: entry.planted !== false });
+      }
+      return;
+    }
+    const frame = Number.isInteger(entry.frame)
+      ? entry.frame
+      : Number.isInteger(fallbackFrame)
+        ? fallbackFrame
+        : (p.time && Number.isFinite(entry.seconds) ? Math.floor(entry.seconds * p.time.hz + 1e-6) : NaN);
+    if (Number.isInteger(frame) && frame >= 0 && frame < n && Number.isFinite(entry.x) && Number.isFinite(entry.y)) {
+      if (!tracks.has(name)) tracks.set(name, []);
+      tracks.get(name).push({ frame, x: entry.x, y: entry.y, planted: entry.planted !== false });
+    }
+  };
+  rawList.forEach((entry, idx) => {
+    if (Array.isArray(entry)) entry.forEach((sub, j) => pushTrackItem(sub, j, idx));
+    else pushTrackItem(entry, idx, NaN);
+  });
+  for (const [name, list] of tracks) {
+    list.sort((a, b) => a.frame - b.frame);
+    let anchor = null, prevFrame = -2;
+    for (const item of list) {
+      if (!item.planted) { anchor = null; prevFrame = -2; continue; }
+      if (!anchor || item.frame !== prevFrame + 1 || opens.has(item.frame)) {
+        anchor = item;
+        prevFrame = item.frame;
+        continue;
+      }
+      const drift = Math.hypot(item.x - anchor.x, item.y - anchor.y);
+      if (drift > rules.slide) {
+        faults.push({ frame: item.frame, name, kind: 'planted', drift: r2(drift), rule: rules.slide, at: [r2(item.x), r2(item.y)], anchor: [r2(anchor.x), r2(anchor.y)] });
+      }
+      prevFrame = item.frame;
+    }
+  }
+  if (Array.isArray(cues && cues.armature) && cues.armature.length === n) {
+    let prevChains = [];
+    for (let frame = 0; frame < n; frame++) {
+      const entry = cues.armature[frame];
+      if (!Array.isArray(entry)) { prevChains = []; continue; }
+      const current = [];
+      for (const ch of entry) {
+        if (!ch || (ch.planted !== 'start' && ch.planted !== 'end') || !Array.isArray(ch.segments) || !ch.segments.length) continue;
+        let pic;
+        try { pic = project(ch.segments, ch.view || {}).segments; } catch { continue; }
+        const pt = ch.planted === 'start' ? pic[0].a : pic[pic.length - 1].b;
+        const was = frame > 0 && !opens.has(frame)
+          ? prevChains.find((o) => o.name === ch.name && o.planted === ch.planted)
+          : null;
+        const anchorPt = was ? was.anchorPt : pt;
+        current.push({ name: ch.name, planted: ch.planted, pt, anchorPt });
+        if (was) {
+          const drift = Math.hypot(pt[0] - anchorPt[0], pt[1] - anchorPt[1]);
+          if (drift > rules.slide) {
+            faults.push({ frame, name: ch.name, kind: 'projected', end: ch.planted, drift: r2(drift), rule: rules.slide, at: pt.map(r2), anchor: anchorPt.map(r2) });
+          }
+        }
+      }
+      prevChains = current;
+    }
+  }
+  faults.sort((a, b) => a.frame - b.frame || String(a.name).localeCompare(String(b.name)));
+  return faults;
+}
+
+/**
+ * Silhouette support-base slip across consecutive drawn strip `cells` carrying
+ * `figures`: flags frames where a figure's bottom edge holds vertically
+ * (`|dy| <= rules.settleY`) while its base support span slides horizontally by
+ * more than `rules.base` design units. Serialized into `--slip` strip pages.
+ */
+function figureBaseSlip(cells, rules) {
+  var out = [], r2 = function (v) { return +v.toFixed(2); };
+  for (var i = 1; i < cells.length; i++) {
+    var cur = cells[i], prev = cells[i - 1];
+    if (!cur || !prev || cur.error !== null || prev.error !== null || opensRun(cells, i)) continue;
+    if (!Array.isArray(cur.figures) || !Array.isArray(prev.figures)) continue;
+    var df = Math.max(1, (cur.frame != null && prev.frame != null) ? Math.abs(cur.frame - prev.frame) : 1);
+    for (var j = 0; j < cur.figures.length; j++) {
+      var fc = cur.figures[j], fp = prev.figures[j];
+      if (!fc || !fp || !fc.box || !fp.box || !fc.plumb || !fp.plumb) continue;
+      var dy = Math.abs(fc.box[3] - fp.box[3]);
+      if (dy > rules.settleY * df) continue;
+      if (fc.widthStep !== null && fc.widthStep > 0.18) continue;
+      var baseCur = (fc.plumb.from + fc.plumb.to) * 0.5;
+      var basePrev = (fp.plumb.from + fp.plumb.to) * 0.5;
+      var drift = Math.abs(baseCur - basePrev);
+      if (drift > rules.base) {
+        out.push({
+          cell: i,
+          frame: cur.frame != null ? cur.frame : null,
+          seconds: cur.seconds != null ? cur.seconds : null,
+          name: fc.name,
+          kind: 'base',
+          drift: r2(drift),
+          dy: r2(dy),
+          rule: rules.base,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/** Terminal summary lines for planted-contact slip faults. */
+function slipText(slip, frames, hz) {
+  const all = [...(slip && slip.faults ? slip.faults : []), ...(slip && slip.figureFaults ? slip.figureFaults : [])];
+  if (!all.length) return [`slip: no planted-contact slip faults across ${frames} frames`];
+  const byFrame = new Map();
+  for (const f of all) {
+    const key = f.frame ?? -1;
+    byFrame.set(key, [...(byFrame.get(key) || []), f]);
+  }
+  const lines = [`slip: ${byFrame.size} frame${byFrame.size === 1 ? '' : 's'} with planted-contact slip`];
+  for (const [frame, list] of [...byFrame].slice(0, 12)) {
+    const when = frame >= 0 && hz ? `frame ${frame} (${(frame / hz).toFixed(3)} s)` : `frame ${frame}`;
+    lines.push(`${when}: ${list.map((f) => `${f.name} (${f.kind}) slips ${f.drift} design units (rule ${f.rule})`).join('; ')}`);
+  }
+  return lines;
+}
+
+/**
+ * Spacing-chart summary across strip `cells` from per-cell subject centroids
+ * `points` (`[{ x, y } | null]` in design units): frame-to-frame distances,
+ * per-frame speeds, and spacing-jitter reversals within continuous runs.
+ * Serialized into `--onion` strip pages.
+ */
+function onionSummary(cells, points) {
+  var r2 = function (v) { return +v.toFixed(2); };
+  var tracked = [], steps = [];
+  for (var i = 0; i < cells.length; i++) {
+    var cell = cells[i], pt = points[i];
+    var px = pt && (Array.isArray(pt) ? pt[0] : pt.x);
+    var py = pt && (Array.isArray(pt) ? pt[1] : pt.y);
+    if (!cell || cell.error !== null || !pt || !Number.isFinite(px) || !Number.isFinite(py)) {
+      tracked.push(null);
+      continue;
+    }
+    var item = {
+      cell: i,
+      frame: cell.frame != null ? cell.frame : i,
+      seconds: cell.seconds != null ? cell.seconds : 0,
+      shot: cell.shot || null,
+      x: r2(px),
+      y: r2(py),
+    };
+    tracked.push(item);
+    if (i > 0 && !opensRun(cells, i) && tracked[i - 1]) {
+      var prev = tracked[i - 1];
+      var dist = Math.hypot(item.x - prev.x, item.y - prev.y);
+      var df = Math.max(1, Math.abs(item.frame - prev.frame));
+      steps.push({
+        fromCell: i - 1,
+        toCell: i,
+        fromFrame: prev.frame,
+        toFrame: item.frame,
+        shot: item.shot,
+        distance: r2(dist),
+        perFrame: r2(dist / df),
+      });
+    }
+  }
+  var speeds = steps.map(function (s) { return s.perFrame; }).filter(function (v) { return v > 0; }).sort(function (a, b) { return a - b; });
+  var medianStep = speeds.length ? r2((speeds[(speeds.length - 1) >> 1] + speeds[speeds.length >> 1]) * 0.5) : 0;
+  var maxStep = speeds.length ? speeds[speeds.length - 1] : 0;
+  var jitter = [];
+  var threshold = Math.max(1.5, 0.35 * medianStep);
+  for (var s = 1; s < steps.length; s++) {
+    var a = steps[s - 1], b = steps[s];
+    if (a.toCell !== b.fromCell) continue;
+    var jump = b.perFrame - a.perFrame;
+    if (Math.abs(jump) < threshold) continue;
+    var next = s + 1 < steps.length && steps[s + 1].fromCell === b.toCell ? steps[s + 1] : null;
+    if (next && (b.perFrame - a.perFrame) * (b.perFrame - next.perFrame) > 0 && Math.min(Math.abs(b.perFrame - a.perFrame), Math.abs(b.perFrame - next.perFrame)) >= threshold) {
+      var cellAt = tracked[b.fromCell];
+      jitter.push({
+        cell: b.fromCell,
+        frame: b.fromFrame,
+        seconds: cellAt ? cellAt.seconds : 0,
+        speedBefore: a.perFrame,
+        speedAfter: b.perFrame,
+        excursion: r2(Math.abs(jump)),
+      });
+    }
+  }
+  return {
+    points: tracked.filter(Boolean),
+    steps: steps,
+    medianStep: medianStep,
+    maxStep: maxStep,
+    jitter: jitter,
+  };
+}
+
+/**
+ * Draw the `--onion` spacing-chart overlay on 2D context `g`: tinted edge/silhouette
+ * ghosts from cool cyan (early) to warm amber (late), connected centroid arc,
+ * perpendicular spacing ticks with frame numbers, and ringed jitter frames.
+ */
+function drawOnion(g, canvases, onion, scale) {
+  var W = g.canvas.width, H = g.canvas.height, k = scale > 0 ? scale : 1;
+  g.fillStyle = '#101218';
+  g.fillRect(0, 0, W, H);
+  var valid = [];
+  for (var i = 0; i < canvases.length; i++) if (canvases[i]) valid.push({ index: i, canvas: canvases[i] });
+  if (valid.length && typeof document !== 'undefined') {
+    var scratch = document.createElement('canvas');
+    scratch.width = W; scratch.height = H;
+    var sg = scratch.getContext('2d', { willReadFrequently: true });
+    var accum = g.createImageData(W, H);
+    for (var p = 0; p < accum.data.length; p += 4) {
+      accum.data[p] = 16; accum.data[p + 1] = 18; accum.data[p + 2] = 24; accum.data[p + 3] = 255;
+    }
+    for (var v = 0; v < valid.length; v++) {
+      var u = valid.length > 1 ? v / (valid.length - 1) : 0.5;
+      var tr = Math.round(76 * (1 - u) + 247 * u);
+      var tg = Math.round(201 * (1 - u) + 127 * u);
+      var tb = Math.round(240 * (1 - u) + 32 * u);
+      sg.clearRect(0, 0, W, H);
+      sg.fillStyle = '#ffffff';
+      sg.fillRect(0, 0, W, H);
+      sg.drawImage(valid[v].canvas, 0, 0);
+      var src = sg.getImageData(0, 0, W, H).data;
+      for (var y = 1; y < H - 1; y++) {
+        for (var x = 1; x < W - 1; x++) {
+          var o = (y * W + x) * 4;
+          var lum = function (idx) { return 0.2126 * src[idx] + 0.7152 * src[idx + 1] + 0.0722 * src[idx + 2]; };
+          var gx = Math.abs(lum(o + 4) - lum(o - 4)), gy = Math.abs(lum(o + W * 4) - lum(o - W * 4));
+          var edge = Math.min(1, Math.hypot(gx, gy) / 96);
+          if (edge < 0.12) continue;
+          var a = 0.55 * edge;
+          accum.data[o] = Math.min(255, Math.round(accum.data[o] * (1 - a) + tr * a));
+          accum.data[o + 1] = Math.min(255, Math.round(accum.data[o + 1] * (1 - a) + tg * a));
+          accum.data[o + 2] = Math.min(255, Math.round(accum.data[o + 2] * (1 - a) + tb * a));
+        }
+      }
+    }
+    g.putImageData(accum, 0, 0);
+  }
+  var pts = onion.points || [];
+  if (pts.length > 1) {
+    g.strokeStyle = '#e7e4dc';
+    g.lineWidth = 1.5;
+    g.beginPath();
+    for (var q = 0; q < pts.length; q++) {
+      var px = pts[q].x * k, py = pts[q].y * k;
+      if (q === 0 || pts[q].shot !== pts[q - 1].shot) g.moveTo(px, py);
+      else g.lineTo(px, py);
+    }
+    g.stroke();
+  }
+  var jitterCells = {};
+  (onion.jitter || []).forEach(function (j) { jitterCells[j.cell] = true; });
+  g.font = '10px ui-monospace, Consolas, monospace';
+  g.textBaseline = 'bottom';
+  for (var m = 0; m < pts.length; m++) {
+    var cx = pts[m].x * k, cy = pts[m].y * k;
+    var prevPt = m > 0 ? pts[m - 1] : pts[m], nextPt = m + 1 < pts.length ? pts[m + 1] : pts[m];
+    var dx = (nextPt.x - prevPt.x) * k, dy = (nextPt.y - prevPt.y) * k, dl = Math.hypot(dx, dy) || 1;
+    var nx = -dy / dl, ny = dx / dl;
+    var isJit = !!jitterCells[pts[m].cell];
+    g.strokeStyle = isJit ? '#e8705a' : '#f2c14e';
+    g.lineWidth = isJit ? 2 : 1.5;
+    g.beginPath();
+    g.moveTo(cx - nx * 5, cy - ny * 5);
+    g.lineTo(cx + nx * 5, cy + ny * 5);
+    g.stroke();
+    if (isJit) {
+      g.beginPath();
+      g.arc(cx, cy, 7, 0, 2 * Math.PI);
+      g.stroke();
+    }
+    g.fillStyle = isJit ? '#e8705a' : '#e7e4dc';
+    g.fillText(String(pts[m].frame), Math.min(W - 22, Math.max(2, cx + 4)), Math.max(12, cy - 4));
+  }
+}
+
+/**
+ * Measure a film's loop seam between `lastImg` (frame `frames - 1`) and `firstImg`
+ * (frame `0`), normalized against the adjacent step from `prevImg` (frame `frames - 2`)
+ * to `lastImg`. Flags both discontinuous wrap jumps (`pop: true`) and duplicate
+ * endpoint frames (`duplicate: true`). Serialized into `--loop` strip pages.
+ */
+function measureLoopSeam(firstImg, prevImg, lastImg, firstDetail, prevDetail, lastDetail, frames, threshold) {
+  var gap = frameGap(firstImg, lastImg, threshold);
+  var seamChange = gridChange(lastDetail.grid, firstDetail.grid);
+  var adjacentChange = prevDetail ? gridChange(prevDetail.grid, lastDetail.grid) : seamChange;
+  var ratio = adjacentChange > 0.05 ? +(seamChange / adjacentChange).toFixed(2) : null;
+  var pop = seamChange >= 2 && (adjacentChange <= 0.05 || seamChange > 2.5 * adjacentChange);
+  var duplicate = frames >= 3 && seamChange < 0.25 && adjacentChange >= 1;
+  return {
+    firstFrame: 0,
+    lastFrame: frames - 1,
+    mean: gap.mean,
+    off: gap.off,
+    worst: gap.worst,
+    seamChange: +seamChange.toFixed(3),
+    adjacentChange: +adjacentChange.toFixed(3),
+    ratio: ratio,
+    pop: Boolean(pop),
+    duplicate: Boolean(duplicate),
+  };
+}
+
+/** Draw the 50/50 loop-seam comparison canvas (`frame N - 1` under `frame 0`). */
+function drawLoopSeam(g, lastCanvas, firstCanvas, seam) {
+  g.clearRect(0, 0, g.canvas.width, g.canvas.height);
+  g.fillStyle = '#ffffff';
+  g.fillRect(0, 0, g.canvas.width, g.canvas.height);
+  g.drawImage(lastCanvas, 0, 0);
+  g.globalAlpha = 0.5;
+  g.drawImage(firstCanvas, 0, 0);
+  g.globalAlpha = 1;
+  if (seam && seam.worst && (seam.pop || seam.off > 0.05)) {
+    g.strokeStyle = seam.pop ? '#e8705a' : '#e8b25a';
+    g.lineWidth = 2;
+    g.strokeRect(seam.worst.x + 1, seam.worst.y + 1, Math.max(2, seam.worst.width - 2), Math.max(2, seam.worst.height - 2));
+  }
+}
+
 // Serialized into a --sound strip page: draws soundPicture's `pic` on `g`, the
 // waveform over the spectrogram, a frame's line and number at each frame the
 // strip shows, and each shot cut as a brighter line with the next shot's name.
@@ -3083,6 +3697,9 @@ function planStrip(p, strip, inPage = false) {
   let frames, marks = null;
   if (strip.sound && !p.sound) throw refuse(`--sound draws ${p.name}'s soundtrack, and ${p.name} declares no sound`);
   if (strip.motion && !p.time) throw refuse(`--motion measures the change from frame to frame, and ${p.name} is a still`);
+  if (strip.onion && !p.time) throw refuse(`--onion draws a spacing chart across frames, and ${p.name} is a still`);
+  if (strip.loop && !p.time) throw refuse(`--loop measures the seam from a film's last frame back to frame 0, and ${p.name} is a still`);
+  if (strip.slip && !p.time) throw refuse(`--slip checks planted contacts across frames, and ${p.name} is a still`);
   // The state, built once, so each cell knows its shot. --shots, --sound,
   // --contacts and --armature refuse a piece that fails to build, in a stage or in
   // state(); any other strip builds it quietly, a failed build meaning no shot
@@ -3093,9 +3710,9 @@ function planStrip(p, strip, inPage = false) {
   // A shot list shotList refuses fails every cell there, and the tool refuses
   // with the same message once the page is drawn.
   const seed = strip.seed ?? p.seed;
-  const pageShots = inPage && !!p.time && !(strip.shots || strip.sound || strip.motion || strip.contacts || strip.armature);
+  const pageShots = inPage && !!p.time && !(strip.shots || strip.sound || strip.motion || strip.contacts || strip.armature || strip.slip);
   let state = null;
-  if (strip.shots || strip.sound || strip.motion || strip.contacts || strip.armature) state = builtState(p, 'seeds', seed);
+  if (strip.shots || strip.sound || strip.motion || strip.contacts || strip.armature || strip.slip) state = builtState(p, 'seeds', seed);
   else if (p.time && !pageShots) {
     const s = solve(p, seed);
     state = s.stages.error ? null : s.state;
@@ -3104,6 +3721,8 @@ function planStrip(p, strip, inPage = false) {
   // --armature: the chains the piece keeps per frame, and their faults across the whole film.
   const rig = strip.armature ? armatureList(p, state) : null;
   const rigFaults = rig ? jointFaults(rig, (shots || []).slice(1).map((s) => s.start)) : null;
+  const checkSlip = Boolean(strip.slip || (state && state.cues && Array.isArray(state.cues.planted)));
+  const slipFaults = checkSlip && state ? plantedSlip(p, state, shots) : null;
   let contacts = null;
   if (strip.contacts) {
     // Each contact frame gives the frames around it that the film holds; each
@@ -3189,7 +3808,7 @@ function planStrip(p, strip, inPage = false) {
     if (cell.contact && (i === 0 || marks[i - 1].contact !== cell.contact)) cell.column = ((cell.offset - CONTACT_WINDOW[0]) % columns) + 1;
     return cell;
   });
-  const layout = { cells, frames: n, hz, scale, width, height, columns, loupe, seed, ...(contacts && { contacts: contacts.length }), ...(strip.parts && { parts: strip.parts }), ...(strip.figures && { figures: strip.figures, film: filmScale(p) }), ...(strip.samples && { samples: strip.samples }), ...(strip.twoValues && { twoValues: strip.twoValues }), ...(pageShots && { pageShots }), ...(rig && { armature: { rules: ARMATURE_RULES, faults: rigFaults } }), ...(strip.session && strip.session.auto && { smallTargets: strip.session.smallTargets, presses: strip.session.presses, ...(strip.session.unreachable && strip.session.unreachable.length && { unreachable: strip.session.unreachable }) }) };
+  const layout = { cells, frames: n, hz, scale, width, height, columns, loupe, seed, ...(contacts && { contacts: contacts.length }), ...(strip.parts && { parts: strip.parts }), ...(strip.figures && { figures: strip.figures, film: filmScale(p) }), ...(strip.samples && { samples: strip.samples }), ...(strip.twoValues && { twoValues: strip.twoValues }), ...(strip.onion && { onion: true }), ...(strip.loop && { loop: true }), ...(checkSlip && { slip: { rules: SLIP_RULES, faults: slipFaults || [] } }), ...(pageShots && { pageShots }), ...(rig && { armature: { rules: ARMATURE_RULES, faults: rigFaults } }), ...(strip.session && strip.session.auto && { smallTargets: strip.session.smallTargets, presses: strip.session.presses, ...(strip.session.unreachable && strip.session.unreachable.length && { unreachable: strip.session.unreachable }) }) };
   if (strip.at && hz) {
     // Distinct --at seconds that fall in one frame draw the same picture twice.
     const byFrame = new Map();
@@ -3383,7 +4002,28 @@ async function measureSound(file, timeoutMs = undefined, edge = withEdge) {
   return { file: path.basename(file), bytes: bytes.length, seconds: result.seconds, rate: result.rate, channels: result.channels, profile: result.profile };
 }
 
-function page(names, count, t, paramNames = [], external = null, box = null, strip = null, reference = null, seeds = null, views = null, soundReference = null, lightPage = false, planned = null) {
+/**
+ * Full-frame translation-invariant style reference decoded via tools/image.js
+ * (`decodePng` in Node for plain sRGB PNGs, installed Edge for JPEG/WebP/ICC/interlaced PNG)
+ * and measured with `styleStats(..., { contour: true, overWhite: true })`.
+ */
+async function measureStyleReference(file, timeoutMs = undefined, edge = withEdge) {
+  let bytes;
+  try { bytes = new Uint8Array(fs.readFileSync(file)); } catch (e) {
+    throw refuse(`--style-reference cannot read ${file}: ${e.code || e.message}`);
+  }
+  const base = path.basename(file);
+  let decoded;
+  try {
+    decoded = await decodeImage(bytes, base, { ...(timeoutMs !== undefined && { timeoutMs }) }, edge);
+  } catch (e) {
+    throw refuse(`--style-reference cannot decode ${base}: ${String(e.message || e).replace(/^image:\s*/, '')}`);
+  }
+  const stats = styleStats({ data: decoded.rgba, width: decoded.w, height: decoded.h }, { contour: true, overWhite: true });
+  return { file: base, width: decoded.w, height: decoded.h, bytes: bytes.length, stats };
+}
+
+function page(names, count, t, paramNames = [], external = null, box = null, strip = null, reference = null, seeds = null, views = null, soundReference = null, lightPage = false, planned = null, styleReference = null) {
   if (!Number.isFinite(t)) throw refuse('playhead must be a finite number');
   strip = resolveAutoStrip(names, external, box, strip);
   // `planned`, the strip's layout already planned, saves building the piece again.
@@ -3414,10 +4054,18 @@ function page(names, count, t, paramNames = [], external = null, box = null, str
   // A --sound strip adds its soundtrack under the frames, and window.__sheet
   // appears only once it has drawn or failed; without it the page is unchanged.
   const sound = layout && layout.sound;
+  const hasCollisions = Boolean(layout && ((layout.figures && layout.figures.length >= 2) || (!layout.figures && layout.parts && layout.parts.length >= 2)));
+  const hasSlip = Boolean(layout && layout.slip);
+  const hasOnion = Boolean(layout && layout.onion);
+  const hasLoop = Boolean(layout && layout.loop);
   const soundCode = (sound ? `${SOUND_HELPERS}${levelText.toString()}\n${soundPicture.toString()}\n${soundSummary.toString()}\n${soundProfile.toString()}\n${drawSound.toString()}\n${soundStems.toString()}\n${shotGaps.toString()}\n${silentSpans.toString()}\n` : '')
     + (layout && layout.motion ? `${motionSummary.toString()}\n${drawMotion.toString()}\n` : '')
     + (sweeping ? `${sweepSensitivity.toString()}\n` : '')
-    + (reference ? `${styleStats.toString()}\n${styleGap.toString()}\n${styleText.toString()}\n` : '')
+    + (reference || styleReference ? `${contourStats.toString()}\n${styleStats.toString()}\n${styleGap.toString()}\n${styleText.toString()}\n` : '')
+    + (hasCollisions ? `${!(layout && layout.figures) ? figureFill.toString() + '\n' : ''}${silhouetteCollisions.toString()}\n${summarizeCollisions.toString()}\n` : '')
+    + (hasSlip ? `${figureBaseSlip.toString()}\n` : '')
+    + (hasOnion ? `${onionSummary.toString()}\n${drawOnion.toString()}\n` : '')
+    + (hasLoop ? `var FRAME_THRESHOLD = ${FRAME_THRESHOLD}, FRAME_GRID = ${FRAME_GRID};\n${frameGap.toString()}\n${measureLoopSeam.toString()}\n${drawLoopSeam.toString()}\n` : '')
     // A strip reports each cell's lightness with cellViews, with or without views.
     + (views || layout ? `${cellViews.toString()}\n` : '');
   // With a reference photo, each 100% crop's style gap from it: the photo's
@@ -3633,6 +4281,7 @@ ${sweeping ? `  var SWEEP = ${json(sweepAxes(count, paramNames, seeds ? seeds.le
   var PAGE_SHOTS = ${json(!!(layout && layout.pageShots))};
   var RULES = ${json(STRIP_RULES)};
   var REF = ${json(reference && { w: reference.w, h: reference.h })};
+  var STYLE_REF = ${json(styleReference)};
   var VIEWS = ${json(views)};
   // A strip of a saved session draws that session's film in its piece's place.
   var SESSION = ${json(strip && strip.session ? { file: strip.session.file, name: strip.session.name } : null)};
@@ -3870,9 +4519,17 @@ ${sweeping ? '        grids[ri] = frameDetail(image).grid;\n' : ''}        if (S
           // or save a piece leaves unbalanced never reaches the next cell's passes.
           partCanvas.width = c.width; partCanvas.height = c.height;
           try {
-            result.parts = partCover(partCanvas.getContext('2d', { willReadFrequently: true }), function (surface) {
+            var pg = partCanvas.getContext('2d', { willReadFrequently: true });
+            result.parts = partCover(pg, function (surface) {
               render.drawFrame(surface, p, solved, at, { scale: k });
             }, STRIP.parts);
+            if (!STRIP.figures && STRIP.parts.length >= 2) {
+              var partMasks = STRIP.parts.map(function (pt) {
+                var pf = figureFill(pg, function (surface) { render.drawFrame(surface, p, solved, at, { scale: k }); }, pt.styles);
+                return { name: pt.name, data: pf.data, width: pf.width, height: pf.height };
+              });
+              result.collisions = silhouetteCollisions(partMasks, k);
+            }
           } catch (e) { result.partsError = e.message; if (e.refusal) refusal = refusal || e.message; }
         }
         if (figureCanvas) {
@@ -3882,8 +4539,10 @@ ${sweeping ? '        grids[ri] = frameDetail(image).grid;\n' : ''}        if (S
           figureCanvas.width = c.width; figureCanvas.height = c.height;
           try {
             var fc = figureCanvas.getContext('2d', { willReadFrequently: true }), was = after && !opens ? results[ri - 1].figures : null;
+            var figMasks = [];
             result.figures = STRIP.figures.map(function (f, j) {
               var flat = figureFill(fc, function (surface) { render.drawFrame(surface, p, solved, at, { scale: k }); }, f.styles);
+              if (STRIP.figures.length >= 2) figMasks.push({ name: f.name, data: new Uint8ClampedArray(flat.data), width: flat.width, height: flat.height });
               var s = silhouette(flat.data, flat.width, flat.height, k, STRIP.film), prev = was && was[j], step = null;
               if (s && prev && prev.widths) {
                 step = 0;
@@ -3910,6 +4569,15 @@ ${sweeping ? '        grids[ri] = frameDetail(image).grid;\n' : ''}        if (S
               fig.appendChild(fv); fig.appendChild(fcap);
               return Object.assign({ name: f.name, area: 0, box: null, gaps: [], pinholes: 0, widths: null, runs: null, plumb: null }, s, { widthStep: step });
             });
+            if (figMasks.length >= 2) {
+              result.collisions = silhouetteCollisions(figMasks, k);
+              if (result.collisions.length) {
+                var ccap = document.createElement('figcaption');
+                ccap.className = 'flag';
+                ccap.textContent = 'silhouette collision: ' + result.collisions.map(function (col) { return col.pair + ' (' + (100 * col.share).toFixed(1) + '%, ' + col.area + ' sq units)'; }).join(', ');
+                fig.appendChild(ccap);
+              }
+            }
           } catch (e) {
             // Shown under the cell too, so a page or PNG read without the JSON says why the fill is missing.
             result.figuresError = e.message;
@@ -3979,6 +4647,12 @@ ${sweeping ? '        grids[ri] = frameDetail(image).grid;\n' : ''}        if (S
           });
           if (want) result.samples = STRIP.samples.map(function (s, j) { return Object.assign({ x: s.x, y: s.y }, v.samples[j]); });
           if (two) result.between = v.between;
+        }
+        if (STYLE_REF) {
+          result.style = styleGap(STYLE_REF.stats, styleStats(image, { contour: true, overWhite: true }));
+          var srefLine = document.createElement('figcaption');
+          srefLine.textContent = 'style gap from ' + STYLE_REF.file + ': ' + styleText(result.style);
+          fig.appendChild(srefLine);
         }
         stats.textContent = result.markCount + ' marks \u00b7 bbox ' + (result.coverage * 100).toFixed(1)
           + '% \u00b7 build ' + (result.buildMs === null ? 'shared' : result.buildMs.toFixed(1) + ' ms')
@@ -4277,6 +4951,75 @@ ${layout && layout.motion ? `  // --motion: every frame drawn small and compared
       if (localPops.length > 10) note('and ' + (localPops.length - 10) + ' more local one-frame pops.');
     } });
   })();
+` : ''}${hasOnion ? `  var onionData = null;
+  steps.push({ stage: 'onion spacing chart', run: function () {
+    var pts = results.map(function (r) {
+      if (!r || r.error !== null) return null;
+      if (Array.isArray(r.figures) && r.figures.length && r.figures[0].box) {
+        var b = r.figures[0].box;
+        return { x: r.figures[0].plumb ? r.figures[0].plumb.x : (b[0] + b[2]) * 0.5, y: (b[1] + b[3]) * 0.5 };
+      }
+      if (r.light) return { x: r.light.x, y: r.light.y };
+      if (r.bbox) return { x: (r.bbox.x + r.bbox.width * 0.5) / STRIP.scale, y: (r.bbox.y + r.bbox.height * 0.5) / STRIP.scale };
+      return null;
+    });
+    onionData = onionSummary(results, pts);
+    var fig = document.createElement('figure'), oc = document.createElement('canvas'), cap = document.createElement('figcaption');
+    fig.id = 'onion-overlay';
+    fig.style.marginTop = '18px';
+    oc.width = STRIP.width; oc.height = STRIP.height;
+    oc.style.width = 'auto';
+    oc.setAttribute('role', 'img');
+    oc.setAttribute('aria-label', NAMES[0] + ' onion-skin spacing chart across ' + results.length + ' shown frames');
+    drawOnion(oc.getContext('2d'), canvases, onionData, STRIP.scale);
+    cap.textContent = 'Onion-skin spacing chart (' + onionData.points.length + ' frames, cyan early to amber late): median speed '
+      + onionData.medianStep + ' design units/frame, peak ' + onionData.maxStep
+      + (onionData.jitter.length ? '; ' + onionData.jitter.length + ' spacing-jitter spike' + (onionData.jitter.length === 1 ? '' : 's') + ' ringed in red.' : '; smooth spacing, 0 jitter spikes.');
+    if (onionData.jitter.length) cap.className = 'flag';
+    fig.appendChild(oc); fig.appendChild(cap); out.appendChild(fig);
+  } });
+` : ''}${hasLoop ? `  var loopData = null;
+  steps.push({ stage: 'loop seam', run: function () {
+    var fig = document.createElement('figure'), cap = document.createElement('figcaption');
+    fig.id = 'loop-seam';
+    fig.style.marginTop = '18px';
+    out.appendChild(fig);
+    try {
+      var build = stripBuild && stripBuild.build;
+      if (!build || build.error || !build.solved) throw build && build.error ? build.error : new Error('the piece was not built');
+      var heads = render.playheads(stripBuild.p), total = heads.length;
+      var drawAt = function (f) {
+        var lc = document.createElement('canvas');
+        lc.width = STRIP.width; lc.height = STRIP.height;
+        var lg = lc.getContext('2d', { willReadFrequently: true });
+        lg.clearRect(0, 0, lc.width, lc.height);
+        render.drawFrame(lg, stripBuild.p, build.solved, heads[f], { scale: STRIP.scale });
+        var img = lg.getImageData(0, 0, lc.width, lc.height);
+        return { canvas: lc, img: img, detail: frameDetail(img) };
+      };
+      var f0 = drawAt(0);
+      var fLast = total > 1 ? drawAt(total - 1) : f0;
+      var fPrev = total >= 3 ? drawAt(total - 2) : null;
+      loopData = measureLoopSeam(f0.img, fPrev && fPrev.img, fLast.img, f0.detail, fPrev && fPrev.detail, fLast.detail, total, FRAME_THRESHOLD);
+      var sc = document.createElement('canvas');
+      sc.width = STRIP.width; sc.height = STRIP.height;
+      sc.style.width = 'auto';
+      sc.setAttribute('role', 'img');
+      sc.setAttribute('aria-label', NAMES[0] + ' loop seam: frame ' + loopData.lastFrame + ' blended with frame 0');
+      drawLoopSeam(sc.getContext('2d'), fLast.canvas, f0.canvas, loopData);
+      cap.textContent = 'Loop seam (frame ' + loopData.lastFrame + ' -> frame 0): mean channel difference ' + loopData.mean.toFixed(2)
+        + ', ' + (100 * loopData.off).toFixed(1) + '% pixels off, block step ' + loopData.seamChange + ' vs adjacent ' + loopData.adjacentChange
+        + (loopData.ratio !== null ? ' (ratio ' + loopData.ratio + 'x)' : '')
+        + (loopData.pop ? ' — loop pop flagged.' : loopData.duplicate ? ' — duplicate endpoint frame (stutter) flagged.' : ' — seamless.');
+      if (loopData.pop || loopData.duplicate) cap.className = 'flag';
+      fig.appendChild(sc); fig.appendChild(cap);
+    } catch (e) {
+      loopData = { error: e.message };
+      cap.className = 'bad';
+      cap.textContent = 'loop seam \\u2014 ' + e.message;
+      fig.appendChild(cap);
+    }
+  } });
 ` : ''}  steps.push({ stage: ${sound ? "'soundtrack render'" : "'sheet results'"}, run: function () {
 ${soundDraw}${styleDraw}
   // The film scaffold's beat sheet, when the strip's build keeps one.
@@ -4285,10 +5028,11 @@ ${soundDraw}${styleDraw}
   window.__sheet = { names: NAMES, count: COUNT, t: STRIP ? null : T, paramNames: PARAMS, cells: results, strip: STRIP,
     flags: flags, failures: function () { return document.querySelectorAll('.bad').length; } };
   if (refusal) window.__sheet.refusal = refusal;
+  if (STYLE_REF) window.__sheet.styleReference = { file: STYLE_REF.file, width: STYLE_REF.width, height: STYLE_REF.height, bytes: STYLE_REF.bytes };
   if (STRIP && STRIP.smallTargets) window.__sheet.smallTargets = STRIP.smallTargets;
   if (STRIP && STRIP.presses) window.__sheet.presses = STRIP.presses;
   if (STRIP && STRIP.unreachable) window.__sheet.unreachable = STRIP.unreachable;
-${sweeping ? '  window.__sheet.sensitivity = sweepSensitivity(SWEEP, grids, SENS_RULES);\n' : ''}${layout && layout.motion ? '  window.__sheet.motion = motion;\n' : ''}  if (beatList) { var beats = beatSummary(beatList, STRIP.frames, STRIP.hz, results, lumas, null); if (beats) window.__sheet.beats = beats; }
+${hasCollisions ? '  window.__sheet.collisions = summarizeCollisions(results);\n' : ''}${hasSlip ? '  window.__sheet.slip = { rules: STRIP.slip.rules, faults: STRIP.slip.faults, figureFaults: figureBaseSlip(results, STRIP.slip.rules) };\n' : ''}${hasOnion ? '  window.__sheet.onion = onionData;\n' : ''}${hasLoop ? '  window.__sheet.loop = loopData;\n' : ''}${sweeping ? '  window.__sheet.sensitivity = sweepSensitivity(SWEEP, grids, SENS_RULES);\n' : ''}${layout && layout.motion ? '  window.__sheet.motion = motion;\n' : ''}  if (beatList) { var beats = beatSummary(beatList, STRIP.frames, STRIP.hz, results, lumas, null); if (beats) window.__sheet.beats = beats; }
   // --cuts: each cut's focus points and jump with what its pair measured; null measures where a cell failed.
   if (STRIP && STRIP.cuts) window.__sheet.cuts = STRIP.cuts.cuts.map(function (c) {
     var r = results.find(function (x) { return x.mark === 'first' && x.frame === c.frame && x.cut; });
@@ -4404,8 +5148,8 @@ function buildsInWorkers(source, jobs, count) {
   });
 }
 
-const USAGE = 'usage: seeds [piece] [count] [playhead] [--param a[,b] [--seed n | --seeds n,n,...]] [--box WxH | --reframe t:WxH,...] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--png] [--json] [--timeout-ms N]'
-  + ' | seeds <piece> (--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>) [--seed n | --session file.session.json] [--scale k] [--loupe [x,y] [--reference photo[@x,y] [--reference-scale k]]] [--sound [--sound-reference sound-file]] [--motion] [--box WxH | --reframe t:WxH,...] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--part name=colour[+colour...]]... [--figure name=colour[+colour...]]... [--armature] [--sample x,y]... [--two-values dark,light] [--png] [--json] [--timeout-ms N]'
+const USAGE = 'usage: seeds [piece] [count] [playhead] [--param a[,b] [--seed n | --seeds n,n,...]] [--box WxH | --reframe t:WxH,...] [--style-reference photo] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--png] [--json] [--timeout-ms N]'
+  + ' | seeds <piece> (--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>) [--seed n | --session file.session.json] [--scale k] [--loupe [x,y] [--reference photo[@x,y] [--reference-scale k]]] [--style-reference photo] [--sound [--sound-reference sound-file]] [--motion] [--box WxH | --reframe t:WxH,...] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--part name=colour[+colour...]]... [--figure name=colour[+colour...]]... [--armature] [--slip] [--onion] [--loop] [--sample x,y]... [--two-values dark,light] [--png] [--json] [--timeout-ms N]'
   + ' | seeds <piece> --inspect [--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>] [--seed n | --session file.session.json] [--scale k] [--sound] [--box WxH | --reframe t:WxH,...] [--light-page] [--timeout-ms N]'
   + ' | seeds --compare <render.png> <reference.png> [--threshold n] [--json]'
   + ' | seeds <piece> --plan [--seed n] [--json]';
@@ -4572,9 +5316,9 @@ function parseArgs(args) {
   let paramNames = [];
   let seenParam = false, png = false, json = false, inspect = false, box = null;
   // A time strip: --frames or --at, and the --scale and --loupe it takes.
-  let frames = null, times = null, scale = null, loupe = null, shots = false, cuts = false, sound = false, motion = false, timeoutMs = null, reference = null, referenceScale = null, seed = null, contacts = null, seeds = null, soundReference = null, session = null;
+  let frames = null, times = null, scale = null, loupe = null, shots = false, cuts = false, sound = false, motion = false, timeoutMs = null, reference = null, referenceScale = null, styleReference = null, seed = null, contacts = null, seeds = null, soundReference = null, session = null;
   // The views under each cell, of any sheet or strip.
-  let values = false, readout = false, grey = false, colourVision = false, gamut = false, lightPage = false, armature = false;
+  let values = false, readout = false, grey = false, colourVision = false, gamut = false, lightPage = false, armature = false, slip = false, onion = false, loop = false;
   // Each --part, and each --figure: a name and the colours its marks are painted with.
   const parts = [], figures = [];
   const named = (option, text, list, need) => {
@@ -4616,6 +5360,18 @@ function parseArgs(args) {
     else if (arg === '--armature') {
       if (armature) throw refuse('use --armature only once');
       armature = true;
+    }
+    else if (arg === '--slip') {
+      if (slip) throw refuse('use --slip only once');
+      slip = true;
+    }
+    else if (arg === '--onion') {
+      if (onion) throw refuse('use --onion only once');
+      onion = true;
+    }
+    else if (arg === '--loop') {
+      if (loop) throw refuse('use --loop only once');
+      loop = true;
     }
     else if (arg === '--contacts') {
       once(contacts, arg);
@@ -4664,6 +5420,14 @@ function parseArgs(args) {
       const m = /^(.+\.(?:webp|png|jpe?g))(?:@(\d+(?:\.\d+)?),(\d+(?:\.\d+)?))?$/i.exec(args[++i] || '');
       if (!m) throw refuse('--reference needs a photo: a .webp, .png or .jpg file, then optionally @x,y, a point in its pixels, such as photo.webp@512,300');
       reference = { file: m[1], at: m[2] === undefined ? null : { x: Number(m[2]), y: Number(m[3]) } };
+    }
+    else if (arg === '--style-reference') {
+      once(styleReference, arg);
+      const val = args[++i];
+      if (!/^.+\.(?:webp|png|jpe?g)$/i.test(val || '')) {
+        throw refuse('--style-reference needs an image: a .webp, .png or .jpg file, got ' + (val || 'nothing'));
+      }
+      styleReference = val;
     }
     else if (arg === '--sound-reference') {
       once(soundReference, arg);
@@ -4745,11 +5509,14 @@ function parseArgs(args) {
   const browser = { ...(timeoutMs !== null && { timeoutMs }), ...(lightPage && { lightPage }) };
   const views = values || grey || colourVision || gamut ? { values, grey, colourVision, gamut, ...(readout && { readout }) } : null;
   const strip = frames !== null || times !== null || shots || contacts !== null || inspect
-    ? { frames, at: times, scale, loupe, shots, sound, ...(inspect && { inspect: true }), ...(motion && { motion }), ...(cuts && { cuts }), ...(contacts !== null && { contacts }), ...(seed !== null && { seed }), ...(parts.length && { parts }), ...(figures.length && { figures }), ...(armature && { armature }), ...(samples.length && { samples }), ...(twoValues && { twoValues }), ...(session !== null && { session: { path: session } }) } : null;
+    ? { frames, at: times, scale, loupe, shots, sound, ...(inspect && { inspect: true }), ...(motion && { motion }), ...(cuts && { cuts }), ...(contacts !== null && { contacts }), ...(seed !== null && { seed }), ...(parts.length && { parts }), ...(figures.length && { figures }), ...(armature && { armature }), ...(slip && { slip }), ...(onion && { onion }), ...(loop && { loop }), ...(samples.length && { samples }), ...(twoValues && { twoValues }), ...(session !== null && { session: { path: session } }) } : null;
   if (session !== null && !strip) throw refuse('--session draws a saved session as a time strip; add --frames, --at, --shots or --contacts');
   if (session !== null && seed !== null) throw refuse('give --seed or --session, not both: a session plays at the seed it was played at');
   if (session !== null && box) throw refuse(`a session plays at the box it was played at; drop ${Array.isArray(box) ? '--reframe' : '--box'}`);
   if (armature && !strip) throw refuse('--armature reads the frames of a time strip; add --frames, --at, --shots or --contacts');
+  if (slip && !strip) throw refuse('--slip checks planted contacts across a time strip; add --frames, --at, --shots or --contacts');
+  if (onion && !strip) throw refuse('--onion draws a spacing chart across a time strip; add --frames, --at, --shots or --contacts');
+  if (loop && !strip) throw refuse('--loop measures a film\'s loop seam on a time strip; add --frames, --at, --shots or --contacts');
   if (twoValues && !strip) throw refuse('--two-values reads the frames of a time strip; add --frames, --at, --shots or --contacts');
   if (parts.length && !strip) throw refuse('--part reads the frames of a time strip; add --frames, --at, --shots or --contacts');
   if (parts.length && !json) throw refuse('--part reports in the sheet\'s JSON; add --json');
@@ -4768,6 +5535,7 @@ function parseArgs(args) {
     throw refuse(`--seed picks the seed of a time strip, a still or a one-name parameter sweep; ${seeds ? 'a sweep takes --seed or --seeds, not both' : paramNames.length ? 'a sweep of two names holds the piece\'s own seed' : 'a contact sheet already sweeps seeds 1 to its count'}, so ${seeds ? 'drop --seed or --seeds' : paramNames.length ? 'drop --seed or give --param one name' : 'add --frames, --at, --shots or --contacts, or drop --seed'}`);
   }
   if (referenceScale !== null && reference === null) throw refuse('--reference-scale scales the --reference photo; add --reference');
+  if (reference !== null && styleReference !== null) throw refuse('give --reference (100% crop) or --style-reference (full frame), not both');
   if (reference !== null) reference.scale = referenceScale ?? 1;
   if (reference !== null && loupe === null) throw refuse('--reference shows the photo beside the 100% crops; add --loupe' + (strip ? '' : ' and --frames, --at, --shots or --contacts'));
   if (strip) {
@@ -4776,7 +5544,7 @@ function parseArgs(args) {
     if (paramNames.length) throw refuse('a time strip holds the seed and parameters; drop --param');
     if (!which) throw refuse('name one piece for a time strip');
     if (n !== undefined) throw refuse('a time strip takes its frames from --frames, --at, --shots or --contacts, not a count or playhead');
-    return { names: [which], count: frames || (times ? times.length : 0), at: 1, paramNames, png, json, box, strip, reference, ...(inspect && { inspect: true }), ...(soundReference !== null && { soundReference: { file: soundReference } }), ...(views && { views }), ...browser };
+    return { names: [which], count: frames || (times ? times.length : 0), at: 1, paramNames, png, json, box, strip, reference, ...(styleReference !== null && { styleReference }), ...(inspect && { inspect: true }), ...(soundReference !== null && { soundReference: { file: soundReference } }), ...(views && { views }), ...browser };
   }
   if (paramNames.length && !which) throw refuse('name one piece when using --param');
   if (box && !which) throw refuse(`name one piece when using ${Array.isArray(box) ? '--reframe' : '--box'}`);
@@ -4788,7 +5556,7 @@ function parseArgs(args) {
   const at = t === undefined ? 1 : Number(t);
   if (!Number.isFinite(at)) throw refuse(`playhead must be a number, got ${t}`);
   if (at < 0 || at > 1) throw refuse(`playhead must be from 0 (the start) to 1 (the end), got ${t}`);
-  return { names, count, at, paramNames, png, json, box, ...(seeds && { seeds }), ...(views && { views }), ...browser };
+  return { names, count, at, paramNames, png, json, box, ...(styleReference !== null && { styleReference }), ...(seeds && { seeds }), ...(views && { views }), ...browser };
 }
 
 /**
@@ -4821,7 +5589,8 @@ function sheetStem(names, paramNames, external, box = null, strip = null, seeds 
   const figureSuffix = strip && strip.figures ? '+figure' : '';
   // So does the armature view.
   const armatureSuffix = strip && strip.armature ? '+armature' : '';
-  return path.join(out, (names.length === 1 ? `${external ? external.stem : names[0]}-${suffix}` : 'seeds') + viewSuffix + figureSuffix + armatureSuffix);
+  const extraSuffix = (strip && strip.slip ? '+slip' : '') + (strip && strip.onion ? '+onion' : '') + (strip && strip.loop ? '+loop' : '');
+  return path.join(out, (names.length === 1 ? `${external ? external.stem : names[0]}-${suffix}` : 'seeds') + viewSuffix + figureSuffix + armatureSuffix + extraSuffix);
 }
 
 /** CSS pixels a PNG of the sheet is wide: enough for every sweep or strip column, 1280 at least. */
@@ -5003,7 +5772,7 @@ async function main(capture = captureSheet) {
   }
   if (valuesFrom) say(`two values ${strip.twoValues.join(', ')} (OKLCh L), from ${valuesFrom}`);
   // A comparison and a light page keep their own file, so neither replaces the plain strip.
-  const stem = sheetStem(names, paramNames, external, box, strip, seeds, views) + (args.lightPage ? '+light-page' : '') + (args.reference ? '-reference' : '');
+  const stem = sheetStem(names, paramNames, external, box, strip, seeds, views) + (args.lightPage ? '+light-page' : '') + (args.reference ? '-reference' : '') + (args.styleReference ? '-style-reference' : '');
   fs.mkdirSync(path.dirname(stem), { recursive: true });
   // A --png run replaces the images under its name, so they go before anything
   // after the sheet is named can refuse it: a refused run leaves no earlier
@@ -5025,10 +5794,13 @@ async function main(capture = captureSheet) {
   // The photo is found from the caller's directory, as an external piece is.
   const reference = args.reference
     && await cropReference(path.resolve(callerDirectory(), args.reference.file), layout.loupe, args.reference, args.timeoutMs);
+  const styleReference = args.styleReference
+    && await measureStyleReference(path.resolve(callerDirectory(), args.styleReference), args.timeoutMs);
+  if (styleReference) say(`style reference ${styleReference.file}: ${styleReference.width} x ${styleReference.height} px, ${(styleReference.bytes / 1024).toFixed(1)} kB (full-frame OKLab + contour stats)`);
   // A reference sound is found from the caller's directory too, and only its numbers are kept.
   const soundReference = args.soundReference && await measureSound(path.resolve(callerDirectory(), args.soundReference.file), args.timeoutMs);
   if (soundReference) say(`sound reference ${soundReference.file}: ${soundReference.seconds.toFixed(3)} s, ${soundReference.profile.events.length} events`);
-  const html = page(names, count, at, paramNames, external, box, strip, reference, seeds, views, soundReference || null, !!args.lightPage, layout);
+  const html = page(names, count, at, paramNames, external, box, strip, reference, seeds, views, soundReference || null, !!args.lightPage, layout, styleReference || null);
   checkParses(html);
   const file = stem + '.html';
   fs.writeFileSync(file, html);
@@ -5044,6 +5816,7 @@ async function main(capture = captureSheet) {
   const viewNames = views ? [views.values && 'value', views.grey && 'greyscale', views.colourVision && 'colour-vision', views.gamut && 'print-gamut'].filter(Boolean) : [];
   say(`${names.length} piece(s) x ${mode}${viewNames.length ? `, with ${viewNames.join(', ')} views` : ''}. Open it and LOOK -- the checks cannot see this half.`);
   if (layout && layout.armature) for (const line of armatureText(layout.armature.faults, layout.frames, layout.hz)) say(line);
+  if (layout && layout.slip && !drawsInPage(args)) for (const line of slipText(layout.slip, layout.frames, layout.hz)) say(line);
   const smallLine = strip && strip.session && strip.session.auto && smallTargetsLine(strip.session.smallTargets);
   if (smallLine) say(smallLine);
   if (!drawsInPage(args)) return undefined;
@@ -5053,8 +5826,19 @@ async function main(capture = captureSheet) {
     refuseSheet(sheet);
     for (const shot of shots) say(`${shown(shot.file)}  ${shot.width} x ${shot.height} px`);
     // Each crop's style gap from the photo; the sheet's JSON holds it as each cell's `style`.
-    for (const cell of reference ? sheet.cells : []) {
-      if (cell.style) say(`style gap, ${layout.hz ? `frame ${cell.frame} (${cell.seconds.toFixed(3)} s)` : 'the still'}: ${styleText(cell.style)}`);
+    for (const cell of (reference || styleReference) ? sheet.cells : []) {
+      if (cell.style) {
+        const where = layout ? (layout.hz ? `frame ${cell.frame} (${cell.seconds.toFixed(3)} s)` : 'the still') : `${cell.name} seed ${cell.seed}`;
+        say(`style gap, ${where}: ${styleText(cell.style)}`);
+      }
+    }
+    if (sheet.collisions && sheet.collisions.frames > 0) {
+      say(`collisions: ${sheet.collisions.frames} shown frame${sheet.collisions.frames === 1 ? '' : 's'} with inter-part silhouette overlap (${sheet.collisions.pairs.map((p) => `${p.pair} peak ${(100 * p.maxShare).toFixed(1)}%`).join(', ')})`);
+    }
+    if (sheet.slip) for (const line of slipText(sheet.slip, layout.frames, layout.hz)) say(line);
+    if (sheet.onion) say(`onion: ${sheet.onion.points.length} frames tracked, median step ${sheet.onion.medianStep} design units/frame, ${sheet.onion.jitter.length} jitter spike${sheet.onion.jitter.length === 1 ? '' : 's'}`);
+    if (sheet.loop && !sheet.loop.error) {
+      say(`loop: frame ${sheet.loop.lastFrame} -> 0 mean diff ${sheet.loop.mean.toFixed(2)}, ${(100 * sheet.loop.off).toFixed(1)}% off, step ${sheet.loop.seamChange} vs adjacent ${sheet.loop.adjacentChange}${sheet.loop.pop ? ' (loop pop)' : sheet.loop.duplicate ? ' (duplicate endpoint)' : ''}`);
     }
     say(`${cells} cells, ${failures} failed.` + (args.png ? ` Open ${shots.length > 1 ? 'these images' : 'this image'} and look at every cell.` : ''));
     if (failures > 0) for (const line of failureText(sheet)) say(line);
@@ -5078,9 +5862,9 @@ if (require.main === module) {
 }
 
 module.exports = {
-  page, parseArgs, printData, photoCrop, cropReference, measureSound, soundProfile, soundStems, shotGaps, silentSpans, SOUND_HELPERS, cellViews, styleStats, styleGap, styleText, frameGap, frameText, FRAME_THRESHOLD, FRAME_GRID, planSheet, sweepLabels, planStrip, pixelBounds, measureFrame, frameDetail, gridChange, stripFlags, trustedCell, STRIP_RULES,
+  page, parseArgs, printData, photoCrop, cropReference, measureStyleReference, measureSound, soundProfile, soundStems, shotGaps, silentSpans, SOUND_HELPERS, cellViews, contourStats, styleStats, styleGap, styleText, frameGap, frameText, FRAME_THRESHOLD, FRAME_GRID, planSheet, sweepLabels, planStrip, pixelBounds, measureFrame, frameDetail, gridChange, stripFlags, trustedCell, STRIP_RULES,
   main, sheetPlans, sheetStem, sheetWidth, drawsInPage, refuseSheet, soundPicture, soundSummary, beatSummary, shotList, drawSound, SOUND_WAVE, SOUND_ROWS, USAGE, motionSummary, drawMotion, MOTION,
   SENSITIVITY, sweepAxes, sweepSensitivity, sensitivityText,
-  contactList, CONTACT_WINDOW, MAX_CONTACTS, recordMarks, paintOrder, layerSwaps, partCover, figureFill, silhouette, PAINT, armatureList, jointFaults, armatureText, ARMATURE_RULES,
+  contactList, CONTACT_WINDOW, MAX_CONTACTS, recordMarks, paintOrder, layerSwaps, partCover, figureFill, silhouette, silhouetteCollisions, summarizeCollisions, SLIP_RULES, plantedSlip, figureBaseSlip, slipText, onionSummary, drawOnion, measureLoopSeam, drawLoopSeam, PAINT, armatureList, jointFaults, armatureText, ARMATURE_RULES,
   viewPlan, planText, planPage, parsePlan, cutPlan, cutOverlay, strayEdge, massShare, litArea, CUT_RULES, joinCut, JOIN_RULES, declaredValues, levelText, failureText, readSession, clonesWhole, applyInspectDefaults, buildInspect,
 };

@@ -597,11 +597,14 @@ test('external piece pages strip non-licence comments while preserving licence n
   const ids = pageModules(external);
   assert.equal(ids.includes('core/surface-vector.js'), false, 'play-piece omits surface-vector.js');
   assert.equal(ids.includes('core/webgpu-preview.js'), false, 'play-piece omits webgpu-preview.js');
+  assert.equal(ids.includes('core/stroke-font.js'), false, 'play-piece omits stroke-font.js');
+  assert.equal(ids.includes('core/captions.js'), false, 'play-piece omits captions.js');
   const strippedPage = html(bundle(external, ids), { count: 1 });
   assert.equal(checkParses(strippedPage), true);
-  // *.LICENSE notice for bundled stroke-font stays verbatim.
+  // *.LICENSE notice for stroke-font stays verbatim whenever stroke-font.js is wrapped with { strip: true }.
   const fontNotice = fs.readFileSync(path.join(ROOT, 'core', 'stroke-font.LICENSE'), 'utf8').trim();
-  assert.ok(strippedPage.includes(`/* core/stroke-font.js: ${fontNotice}\n*/`), 'stroke-font.LICENSE stays in stripped external bundle');
+  const strippedFont = wrap('core/stroke-font.js', { strip: true });
+  assert.ok(strippedFont.includes(`/* core/stroke-font.js: ${fontNotice}\n*/`), 'stroke-font.LICENSE stays in stripped external bundle');
   // In-file @license comment in vendored planck.js stays verbatim under wrap({ strip: true }).
   const strippedPlanck = wrap('core/planck.js', { strip: true });
   assert.ok(strippedPlanck.includes('@license The MIT license'), 'in-file @license comment is preserved');

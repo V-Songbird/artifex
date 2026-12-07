@@ -219,7 +219,7 @@ function play(ctx, R, name, at, kind, opt = {}) {
   if (!synth) return voice(ctx, R, name, at, spec);
   const src = synth(ctx, R, name, at, spec);
   // A pluck stays centred by default, as in 0.1.0, so recipes saved then play the same; `panned: true` opts in.
-  if (opt.pan && (kind !== 'pluck' || opt.panned === true)) {
+  if (opt.pan !== undefined && opt.pan !== 0 && (kind !== 'pluck' || opt.panned === true)) {
     if (!(typeof opt.pan === 'number' && opt.pan >= -1 && opt.pan <= 1)) throw new RangeError(`play: pan must be from -1 to 1, got ${opt.pan}`);
     const place = ctx.createStereoPanner();
     place.pan.value = opt.pan;

@@ -12,9 +12,9 @@ Read with [the core skill](../SKILL.md) and the [style catalog](../styles/catalo
 
 The open library ships an empty `builtin.json`; named styles come from installed [style packs](../../../docs/apis/style-packs.md) under `~/.artifex/styles/` (or `ARTIFEX_HOME`). List installed packs with `npm --prefix "<library root>" run styles -- --json`: each entry reports its `guide` (`<name>.md`), `module` (`<name>.js`), exported `marks` functions and `trusted` boolean.
 
-- **No style renders by name.** `--style <name>` is refused by CLI tools with the paths of its guide and mark module. Copy a trusted pack's module (and any `lib/` directory) into the user's project and `require` it by relative path from the piece, passing your own geometry (parameterise mark spacing in arc-length design units rather than per vertex).
-- **Sharing one model across styles.** Factor subject geometry, camera and timing into a pure pose module returning state for a given time, and let separate style pieces `require` that module by relative path (`piece-input.js` bundles relative dependencies and marks cached strips stale when shared modules change).
-- **Authoring or packing a style.** When a requested style is not installed, inform the user, list installed styles, and if asked to create or package one, follow the [style-pack skill](../../style-pack/SKILL.md).
+- **No style renders by name.** CLI tools refuse `--style <name>` with its guide and module paths. Copy a trusted pack's module (and `lib/`) into the user's project and `require` it by relative path, passing your own geometry (space marks in arc-length design units, not per vertex).
+- **Sharing one model across styles.** Factor geometry, camera and timing into a pure pose module and `require` it by relative path (`piece-input.js` bundles relative imports and marks cached strips stale on edits).
+- **Authoring or packing a style.** If a requested style is missing, inform the user, list installed styles, and if asked to build/pack one, follow the [style-pack skill](../../style-pack/SKILL.md).
 
 ## Calibrating marks against material or style references
 

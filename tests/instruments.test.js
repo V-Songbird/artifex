@@ -111,4 +111,5 @@ test('recipe refuses a name it does not hold and a note it cannot play', () => {
   assert.throws(() => recipe('cajon', { velocity: 2 }), /recipe: velocity must be from 0 to 1, got 2/);
   const { Context } = fakeAudio(), ctx = new Context(2, RATE * 2, RATE);
   assert.throws(() => play(ctx, rng(1), 'bad pan', 0, 'bowed', { pitch: 220, pan: 2 }), /play: pan must be from -1 to 1, got 2/);
+  assert.throws(() => play(ctx, rng(1), 'nan pan', 0, 'bowed', { pitch: 220, pan: NaN }), /play: pan must be from -1 to 1, got NaN/);
 });

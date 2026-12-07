@@ -24,7 +24,7 @@ Index polylines in `build` via `preparePath(pts)` (`core/path.js`) and query `gr
 
 ## Look at a film
 
-`npm --prefix "<library root>" run seeds` strip modes (`--png` images, `--json` metrics): `--frames <n>`, `--at <s,...>`, `--shots` / `--shots --cuts`, `--contacts <path>`, `--armature <path>`, `--figure <name=#hex>`, `--loupe x,y`, and `--sound`.
+`npm --prefix "<library root>" run seeds` strip modes (`--png` images, `--json` metrics): `--frames <n>`, `--at <s,...>`, `--shots` / `--shots --cuts`, `--contacts <path>`, `--armature`, `--figure <name=#hex>` (`2+` figures/parts record `collisions`), `--slip`, `--onion`, `--loop`, `--style-reference <img>`, `--loupe x,y`, and `--sound`.
 
 ### Fresh-eyes review
 

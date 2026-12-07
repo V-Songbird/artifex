@@ -22,7 +22,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 
 const { bezier, spline, hobby } = require('../core/geom.js');
-const { outline, broadNib, pointedNib, skeletal, grow, preparePath } = require('../core/path.js');
+const { outline, litOutline, broadNib, pointedNib, skeletal, grow, preparePath } = require('../core/path.js');
 const { rng } = require('../core/rand.js');
 const { wobble, handStroke } = require('../skills/artifex/styles/kit.js');
 
@@ -423,4 +423,44 @@ test('preparePath().sampleAt(length) locates segments in O(log V) with exact hea
   assert.throws(() => preparePath([[0, 0], [1e308, 0], [0, 0]]), /^RangeError: preparePath: length overflow$/);
   assert.throws(() => prep.sampleAt(NaN), /^TypeError: preparePath: length must be a number, got NaN$/);
   assert.throws(() => prep.grow('5'), /^TypeError: preparePath: length must be a number, got 5$/);
+});
+
+test('litOutline splits contours across lost light-washed spans with smooth tapers and rotates closed loops away from index 0', () => {
+  // Open wave with two shaded crests and a lost middle trough <= minWidth.
+  const wave = Array.from({ length: 81 }, (_, i) => [i * 3, 40 + 12 * Math.sin((i / 80) * Math.PI * 2)]);
+  const split = litOutline(wave, (u) => 5 * Math.abs(Math.cos(u * Math.PI)), { minWidth: 0.6, taper: 0.2 });
+  assert.strictEqual(split.length, 2, 'one lost trough splits open contour into 2 tapered sub-strokes');
+  assert.ok(split.every((r) => r.length >= 6 && area(r) > 80), 'each visible sub-stroke is a positive-area closed polygon');
+  assert.deepStrictEqual(litOutline(wave, 0.2, { minWidth: 0.5 }), [], 'fully lost contour emits zero rings');
+
+  // Closed circle where index 0 sits right in the middle of the shaded side (+x)
+  // while the -x side faces the light and drops below minWidth: rotation into the
+  // lost span must keep the visible arc as ONE unbroken sub-stroke, never split at index 0.
+  const circle = Array.from({ length: 64 }, (_, i) => {
+    const a = (i / 64) * Math.PI * 2;
+    return [100 + 50 * Math.cos(a), 100 + 50 * Math.sin(a)];
+  });
+  const lightDir = [-1, 0]; // light on the -x side; for CCW circle in y-down, outward normal is [sin, -cos] or frame.normal
+  const closedLit = litOutline(circle, (_u, frame) => {
+    // Outward vector from circle centre: drop stroke where facing -x (cos(a) < -0.3).
+    const ox = (frame.point[0] - 100) / 50;
+    const facingLight = ox * lightDir[0];
+    return facingLight > 0.3 ? 0.1 : 4 * (1 - Math.max(0, facingLight));
+  }, { closed: true, minWidth: 0.4, taper: 0.15 });
+  assert.strictEqual(closedLit.length, 1, 'closed contour crossing index 0 stays 1 unbroken sub-stroke');
+  assert.ok(area(closedLit[0]) > 400);
+  // Point [150, 100] (index 0) is covered, while [50, 100] (lost lit rim) is open.
+  assert.notStrictEqual(winding([150, 100], closedLit), 0, 'index 0 on shaded side is covered seamlessly');
+  assert.strictEqual(winding([50, 100], closedLit), 0, 'lit rim below minWidth is genuinely lost');
+
+  // Closed loop with all widths > minWidth delegates to a single closed ring without artificial break.
+  const whole = litOutline(circle, 4, { closed: true, minWidth: 0.5 });
+  assert.strictEqual(whole.length, 1);
+  assert.ok(Math.abs(area(whole[0]) - area(outline(circle, () => 4, { closed: true }))) < 1e-6);
+
+  assert.throws(() => litOutline([[0, 0]], 3), /litOutline: needs two distinct points/);
+  assert.throws(() => litOutline([[0, 0], [10, 0]], 3, { closed: true }), /litOutline: a closed outline needs three distinct points/);
+  assert.throws(() => litOutline([[0, 0], [10, 0]], 3, { minWidth: -1 }), /RangeError: litOutline: minWidth/);
+  assert.throws(() => litOutline([[0, 0], [10, 0]], 3, { taper: 0.8 }), /RangeError: litOutline: taper/);
+  assert.throws(() => litOutline([[0, 0], [10, 0]], 3, { bogus: 1 }), /unknown option bogus/);
 });

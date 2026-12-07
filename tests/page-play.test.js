@@ -1366,3 +1366,98 @@ test('live play exports PNG, SVG and MP4 of the session played so far, pauses an
   assert.equal(noAudioPage.elements.get('webm').hidden, false);
   assert.match(noAudioPage.elements.get('videonote').textContent, /AAC nor Opus.*session sound cues/i);
 });
+
+test('play.panel emits zero bytes on external pages without it, and renders an accessible Escape-dismissible popover that queues actions', () => {
+  const path = require('node:path');
+  const { html, bundle, pageModules } = require('../tools/build-page.js');
+  const { loadExternal } = require('../tools/piece-input.js');
+
+  // External play piece without play.panel emits zero panel markup, CSS or wiring.
+  const noPanelExt = loadExternal(path.join(__dirname, '..', 'tools', 'fixtures', 'play-piece.cjs'));
+  const noPanelHtml = html(bundle(noPanelExt, pageModules(noPanelExt)), { count: 1, player: true });
+  assert.equal(noPanelHtml.includes('playPanel'), false, 'zero playPanel DOM/JS emitted when play.panel is omitted');
+  assert.equal(noPanelHtml.includes('play-panel'), false, 'zero play-panel CSS emitted when play.panel is omitted');
+
+  // Studio/player page with a piece declaring play.targets + play.panel:
+  const winListeners = {};
+  let focusedEl = null;
+  let popoverShown = 0, popoverHidden = 0;
+  function panelRegistry(module) {
+    module.exports = {
+      inspector: {
+        name: 'inspector', size: { w: 80, h: 60 }, seed: 2,
+        state: () => ({ count: 0 }),
+        play: {
+          targets: () => [
+            { name: 'node-a', label: 'Node A', x: 10, y: 10, w: 28, h: 28 },
+            { name: 'node-b', label: 'Node B', x: 45, y: 10, w: 28, h: 28 },
+          ],
+          panel: (s, target) => ({
+            title: target === 'node-a' ? 'Node A Inspector' : 'Node B Inspector',
+            rows: [['Count', String(s.count)]],
+            actions: [{ id: 'inc', label: 'Increment' }],
+          }),
+          step(s, inputs) {
+            for (const e of inputs) if (e.kind === 'action' && e.action === 'inc') s.count++;
+          },
+        },
+        draw(g, s) { g.fillRect(0, 0, 10 + s.count, 10); },
+      },
+    };
+  }
+  const clock = { now: 0 };
+  const page = fakePage({
+    modules: { 'examples/index.js': panelRegistry },
+    window: {
+      innerWidth: 800, innerHeight: 600,
+      addEventListener(type, fn) { (winListeners[type] ||= []).push(fn); },
+    },
+    fields: () => ({
+      disabled: false, hidden: true, style: {},
+      getBoundingClientRect: () => ({ left: 20, top: 30, right: 180, bottom: 150, width: 160, height: 120 }),
+      focus() { focusedEl = this; },
+      showPopover() { popoverShown++; },
+      hidePopover() { popoverHidden++; },
+    }),
+    now: () => clock.now,
+  });
+  const targetsHost = page.document.getElementById('targets');
+  const panelEl = page.document.getElementById('playPanel');
+  assert.equal(targetsHost.children.length, 2);
+  const btnA = targetsHost.children[0], btnB = targetsHost.children[1];
+  assert.equal(btnA.attributes['aria-controls'], 'playPanel');
+  assert.equal(btnA.attributes['aria-expanded'], 'false');
+
+  // Keyboard/AT button activation opens popover anchored to node-a, moves focus inside, and updates aria-expanded.
+  btnA.onclick();
+  assert.equal(panelEl.hidden, false);
+  assert.equal(popoverShown, 1);
+  assert.equal(btnA.attributes['aria-expanded'], 'true');
+  assert.equal(btnB.attributes['aria-expanded'], 'false');
+  assert.match(String(panelEl.style.left), /^\d+px$/);
+  assert.deepEqual(plain(page.api.read().play.panel), {
+    target: 'node-a',
+    card: { title: 'Node A Inspector', rows: [['Count', '0']], actions: [{ name: 'inc', label: 'Increment' }] },
+  });
+
+  // Clicking the action button queues { kind: 'action', target: 'node-a', action: 'inc' } for the next tick,
+  // and in-place DOM reconciliation preserves the exact action <button> node across live row value updates!
+  const actionsWrap = panelEl.children.find((ch) => ch.className === 'play-panel-actions');
+  const actBtn = actionsWrap.children[0];
+  actBtn.focus();
+  assert.equal(focusedEl, actBtn);
+  actBtn.onclick();
+  page.frame(clock.now += 20);
+  assert.deepEqual(plain(page.api.saveSession().log).filter((r) => r[1] === 'action'), [[1, 'action', 'node-a', 'inc']]);
+  assert.equal(plain(page.api.read().play.panel).card.rows[0][1], '1', 'open panel refreshes row value on redraw');
+  assert.equal(panelEl.children.find((ch) => ch.className === 'play-panel-actions').children[0], actBtn, 'action button node is reconciled in place without detaching focus');
+  assert.equal(focusedEl, actBtn, 'keyboard focus inside panel survives live row updates');
+
+  // Escape closes popover and restores focus to the triggering target button.
+  panelEl.onkeydown({ key: 'Escape', preventDefault() {} });
+  assert.equal(panelEl.hidden, true);
+  assert.equal(popoverHidden, 1);
+  assert.equal(btnA.attributes['aria-expanded'], 'false');
+  assert.equal(page.api.read().play.panel, null);
+  assert.equal(focusedEl, btnA, 'Escape restores focus to triggering target button');
+});

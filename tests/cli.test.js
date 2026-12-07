@@ -1368,6 +1368,21 @@ test('image: a PNG becomes a module a piece declares, shrunk by area average, wi
     refusal('image: clear.png has transparent pixels, which --channels 3 would drop; use --channels 4, or flatten the image first'));
   await main(['clear.png', '--source', 's', '--rights', 'r'], dir, noEdge);
   assert.equal(require(path.join(dir, 'clear.image.js')).channels, 4, 'transparency keeps 4 channels');
+  // Transparent margin trims and deflates by default, while --raw --no-trim stores uncompressed full-frame bytes.
+  const padded = new Uint8Array(6 * 6 * 4);
+  padded[(2 * 6 + 2) * 4] = 200; padded[(2 * 6 + 2) * 4 + 3] = 255;
+  fs.writeFileSync(path.join(dir, 'pad.png'), plainPng(6, 6, 4, Array.from(padded)));
+  await main(['pad.png', '--source', 's', '--rights', 'r', '--out', 'pad-trim.image.js'], dir, noEdge);
+  await main(['pad.png', '--source', 's', '--rights', 'r', '--raw', '--no-trim', '--out', 'pad-raw.image.js'], dir, noEdge);
+  const padTrim = require(path.join(dir, 'pad-trim.image.js'));
+  const padRaw = require(path.join(dir, 'pad-raw.image.js'));
+  assert.deepEqual(padTrim.trim, [2, 2, 1, 1]);
+  assert.equal(padRaw.trim, undefined);
+  assert.equal(padRaw.encoding, undefined);
+  assert.deepEqual(
+    Array.from(solve(validate({ name: 'pt', size: { w: 6, h: 6 }, draw() {}, images: { a: padTrim } })).state.images.a.data),
+    Array.from(solve(validate({ name: 'pr', size: { w: 6, h: 6 }, draw() {}, images: { a: padRaw } })).state.images.a.data),
+  );
   await assert.rejects(main(['none.png', '--source', 's', '--rights', 'r'], dir, noEdge), refusal('image: no file at none.png'));
   await assert.rejects(main(['grid.png', '--source', 'x'.repeat(201), '--rights', 'r'], dir, noEdge),
     refusal('image: --source must name where the image came from, such as the user\'s own photo or a URL, in at most 200 characters'));

@@ -1259,4 +1259,177 @@ function clipPolygon(pts, box) {
   return ring.length < 3 ? [] : [ring];
 }
 
-module.exports = { poly, stroke, fill, outline, bandEdges, broadNib, pointedNib, skeletal, crossContours, clipSegment, clipPolyline, clipPolygon, grow, preparePath, pathFrames, boxOf };
+/**
+ * Variable-width lost-and-found contour outlines (`[ring, ...]` for `fill`),
+ * splitting a path into smoothly tapered open sub-strokes wherever the full
+ * width drops to or below `minWidth` (default `0.25`, e.g. sunlit edges where
+ * `normal · light` is high). `width` may be a number, an array per point, or
+ * `(u, info) => w` receiving `{ index, point, tangent, normal, length, total }`.
+ */
+function litOutline(pts, width, opt = {}) {
+  if (opt === null || typeof opt !== 'object' || Array.isArray(opt)) {
+    throw new TypeError(`litOutline: options must be an object, got ${String(opt)}`);
+  }
+  for (const key of Object.keys(opt)) {
+    if (key !== 'minWidth' && key !== 'taper' && key !== 'cap' && key !== 'miterLimit' && key !== 'closed') {
+      throw new Error(`litOutline: unknown option ${key}; it takes minWidth, taper, cap, miterLimit, closed`);
+    }
+  }
+  const { minWidth = 0.25, taper = 0.15, cap = 'round', miterLimit = 4, closed = false } = opt;
+  if (cap !== 'round' && cap !== 'butt') throw new RangeError(`litOutline: cap must be 'round' or 'butt', got ${cap}`);
+  if (!Number.isFinite(minWidth) || minWidth < 0) throw new RangeError(`litOutline: minWidth must be finite and not negative, got ${minWidth}`);
+  if (!Number.isFinite(taper) || taper < 0 || taper > 0.5) throw new RangeError(`litOutline: taper must be in [0, 0.5], got ${taper}`);
+  if (typeof closed !== 'boolean') throw new TypeError(`litOutline: closed must be a boolean, got ${String(closed)}`);
+  if (!Number.isFinite(miterLimit) || miterLimit < 1) throw new RangeError('litOutline: miterLimit must be finite and at least 1');
+  if (!Array.isArray(pts)) throw new TypeError('litOutline: expected finite [x, y] points');
+
+  let widthFn = width;
+  const perPoint = Array.isArray(width);
+  if (typeof width === 'number') {
+    if (!Number.isFinite(width) || width < 0) throw new RangeError(`litOutline: width must be finite and not negative, got ${width}`);
+    widthFn = () => width;
+  } else if (!perPoint && typeof width !== 'function') {
+    throw new TypeError('litOutline: width must be a number, a function, or an array of widths');
+  }
+  if (perPoint && width.length !== pts.length) throw new RangeError(`litOutline: ${width.length} widths for ${pts.length} points`);
+
+  const src = [], from = [];
+  pts.forEach((p, i) => {
+    if (!Array.isArray(p) || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) throw new TypeError('litOutline: expected finite [x, y] points');
+    const q = src[src.length - 1];
+    if (!q || q[0] !== p[0] || q[1] !== p[1]) { src.push([p[0], p[1]]); from.push(i); }
+  });
+  if (closed) {
+    const z = src[src.length - 1];
+    if (src.length > 1 && z[0] === src[0][0] && z[1] === src[0][1]) { src.pop(); from.pop(); }
+    if (src.length < 3) throw new RangeError('litOutline: a closed outline needs three distinct points');
+  }
+  const n = src.length;
+  if (n < 2) throw new RangeError('litOutline: needs two distinct points');
+
+  const segDir = [], run = [0];
+  for (let i = 1; i < (closed ? n + 1 : n); i++) {
+    const dx = src[i % n][0] - src[i - 1][0], dy = src[i % n][1] - src[i - 1][1];
+    const len = Math.hypot(dx, dy);
+    segDir.push([dx / len, dy / len, len]);
+    run.push(run[i - 1] + len);
+  }
+  const total = run[run.length - 1];
+  if (!Number.isFinite(total) || total <= 0) throw new RangeError('litOutline: needs two distinct points');
+
+  const wArr = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    let tx, ty;
+    if (closed) {
+      const d0 = segDir[(i + n - 1) % n], d1 = segDir[i];
+      tx = d0[0] + d1[0]; ty = d0[1] + d1[1];
+    } else if (i === 0) {
+      [tx, ty] = segDir[0];
+    } else if (i === n - 1) {
+      [tx, ty] = segDir[n - 2];
+    } else {
+      tx = segDir[i - 1][0] + segDir[i][0]; ty = segDir[i - 1][1] + segDir[i][1];
+    }
+    let tl = Math.hypot(tx, ty);
+    if (tl <= 1e-12) { [tx, ty] = segDir[Math.min(i, segDir.length - 1)]; tl = 1; }
+    tx /= tl; ty /= tl;
+    const nrm = [-ty, tx];
+    const u = run[i] / total;
+    const w = perPoint ? width[from[i]] : widthFn(u, {
+      index: from[i],
+      point: src[i],
+      tangent: [tx, ty],
+      normal: nrm,
+      length: run[i],
+      total,
+    });
+    if (!Number.isFinite(w) || w < 0) throw new RangeError(`litOutline: width must be finite and not negative, got ${w}`);
+    wArr[i] = w;
+  }
+
+  let anyLost = false, anyFound = false;
+  for (let i = 0; i < n; i++) {
+    if (wArr[i] <= minWidth) anyLost = true;
+    else anyFound = true;
+  }
+  if (!anyFound) return [];
+  if (!anyLost) {
+    return [outline(src, Array.from(wArr), { cap, miterLimit, closed })];
+  }
+
+  // Rotate closed loops to start at a lost vertex so a visible stroke never splits across index 0.
+  let seqPts = src, seqW = Array.from(wArr);
+  if (closed) {
+    let start = 0;
+    while (start < n && wArr[start] > minWidth) start++;
+    seqPts = [];
+    seqW = [];
+    for (let k = 0; k <= n; k++) {
+      const idx = (start + k) % n;
+      seqPts.push(src[idx]);
+      seqW.push(wArr[idx]);
+    }
+  }
+
+  const runs = [];
+  let curPts = null, curW = null, lostStart = false;
+  for (let i = 0; i < seqPts.length - 1; i++) {
+    const pA = seqPts[i], pB = seqPts[i + 1];
+    const wA = seqW[i], wB = seqW[i + 1];
+    const visA = wA > minWidth, visB = wB > minWidth;
+    if (visA && visB) {
+      if (!curPts) { curPts = [pA]; curW = [wA]; lostStart = false; }
+      curPts.push(pB); curW.push(wB);
+    } else if (!visA && visB) {
+      const t = (minWidth - wA) / (wB - wA);
+      const cut = [pA[0] + (pB[0] - pA[0]) * t, pA[1] + (pB[1] - pA[1]) * t];
+      curPts = [cut, pB];
+      curW = [0, wB];
+      lostStart = true;
+    } else if (visA && !visB) {
+      if (!curPts) { curPts = [pA]; curW = [wA]; lostStart = false; }
+      const t = (wA - minWidth) / (wA - wB);
+      const cut = [pA[0] + (pB[0] - pA[0]) * t, pA[1] + (pB[1] - pA[1]) * t];
+      curPts.push(cut); curW.push(0);
+      runs.push({ pts: curPts, w: curW, lostStart, lostEnd: true });
+      curPts = null; curW = null;
+    }
+  }
+  if (curPts) runs.push({ pts: curPts, w: curW, lostStart, lostEnd: false });
+
+  const rings = [];
+  for (const r of runs) {
+    const cleanPts = [], cleanW = [];
+    for (let i = 0; i < r.pts.length; i++) {
+      const prev = cleanPts[cleanPts.length - 1];
+      if (!prev || Math.hypot(r.pts[i][0] - prev[0], r.pts[i][1] - prev[1]) > 1e-9) {
+        cleanPts.push(r.pts[i]);
+        cleanW.push(r.w[i]);
+      } else if (i === r.pts.length - 1) {
+        cleanW[cleanW.length - 1] = r.w[i];
+      }
+    }
+    if (cleanPts.length < 2) continue;
+    const cum = [0];
+    for (let i = 1; i < cleanPts.length; i++) {
+      cum.push(cum[i - 1] + Math.hypot(cleanPts[i][0] - cleanPts[i - 1][0], cleanPts[i][1] - cleanPts[i - 1][1]));
+    }
+    const rLen = cum[cum.length - 1];
+    if (!(rLen > 1e-6)) continue;
+    const taperLen = taper * rLen;
+    const shapedW = cleanW.map((v, i) => {
+      let k = 1;
+      if (taperLen > 0) {
+        if (r.lostStart && cum[i] < taperLen) k = Math.min(k, Math.sin((Math.PI * 0.5 * cum[i]) / taperLen));
+        if (r.lostEnd && rLen - cum[i] < taperLen) k = Math.min(k, Math.sin((Math.PI * 0.5 * (rLen - cum[i])) / taperLen));
+      }
+      if ((r.lostStart && i === 0) || (r.lostEnd && i === cleanPts.length - 1)) return 0;
+      return v * k;
+    });
+    if (shapedW.every((v) => v <= 0)) continue;
+    rings.push(outline(cleanPts, shapedW, { cap, miterLimit, closed: false }));
+  }
+  return rings;
+}
+
+module.exports = { poly, stroke, fill, outline, litOutline, bandEdges, broadNib, pointedNib, skeletal, crossContours, clipSegment, clipPolyline, clipPolygon, grow, preparePath, pathFrames, boxOf };

@@ -46,9 +46,9 @@ Export external pieces via `module.exports` in `.cjs` files (load from custom No
 | 0-dep HTML live player | `page -- --player "./my-piece.cjs"` (compiles `reach()` into one vanilla HTML file; omit `--player` for studio, or `?player=1`) |
 | PNG still or plotter SVG | `still -- "./my-piece.cjs" --scale 8` or `--out "./my-piece.svg"` (`--seed`, `--at`, `--session`; see [stills, checks and layers](reference/library.md#stills-checks-and-layers)) |
 | Frame-exact MP4 + audio | `film -- "./my-piece.cjs"` (`--seed`, `--reframe`, `--session`, `--out`) |
-| Sweeps, strips & metrics | `seeds -- "./my-piece.cjs" --inspect` (single-shot PNG + JSON readout) · `seeds -- "./my-piece.cjs" 9 0.5 --png --json` (`--param`, `--frames`, `--at`, `--shots --cuts`, `--contacts`, `--plan`, `--armature`, `--figure`, `--loupe`, `--values`, `--readout`, `--gamut`, `--sound`) |
+| Sweeps, strips & metrics | `seeds -- "./my-piece.cjs" --inspect` (1-shot PNG + JSON) · `seeds -- "./my-piece.cjs" 9 0.5 --png --json` (`--param`, `--frames`, `--at`, `--shots --cuts`, `--contacts`, `--plan`, `--armature`, `--figure`, `--slip`, `--onion`, `--loop`, `--style-reference`, `--loupe`, `--values`, `--readout`, `--gamut`, `--sound`) |
 | Flash / stitch / replay | `flashes -- "./my-piece.cjs"` (`--mark`) · `stitch -- "./s1.mp4" "./s2.mp4" --out "./full.mp4" --joins` · `replay -- "./out.png" --piece "./my-piece.cjs"` |
-| Image / measure / styles / tests | `image -- "./p.jpg" --source "…" --rights "…"` · `measure -- "./ref.jpg" --out "./ref.json"` · `styles -- --json` · `check` · `negative` |
+| Image / measure / styles / tests | `image -- "./p.jpg" --source "…" --rights "…"` · `measure -- "./ref.jpg" --regions 24 --out "./ref.json"` · `styles -- --json` · `check` · `negative` |
 
 ## What the library gives you
 
@@ -58,7 +58,7 @@ Pieces and style packs require literal `'artifex/core/<file>.js'` strings (`arti
 require('artifex/core/rand.js')    // rng(seed) -> R(entity, property, index), noise2, gradient2, fbm, periodic2, turbulence, worley2, blueTile, blue2
 require('artifex/core/num.js')     // clamp, clamp01, lerp, unlerp, remap, smoothstep, turn, pick, chance, centred
 require('artifex/core/colour.js')  // rgb, hex, mix, mixOklch, mixPigment, mixSpectral, oklch, kelvin, kelvinLinear, gradientStops, oklabOfLinear, luma, contrast, readableOn, toLinear, toSRGB, reinhard, toneMap
-require('artifex/core/path.js')    // poly, stroke, fill, outline, bandEdges, broadNib, pointedNib, skeletal, crossContours, clipPolyline, clipSegment, clipPolygon, grow, preparePath, pathFrames, boxOf
+require('artifex/core/path.js')    // poly, stroke, fill, outline, litOutline, bandEdges, broadNib, pointedNib, skeletal, crossContours, clipPolyline, clipSegment, clipPolygon, grow, preparePath, pathFrames, boxOf
 require('artifex/core/geom.js')    // lengthOf, bbox, centroid, pointInPoly, resample, chaikin, catmullRom, chain, ring, ribbon, bezier, spline, fitBezier, hobby, closestPointOnSegment, segmentIntersection, offsetPolyline, keyOutline, keyFaults, matchOutlines, morphOutline, restOnCurve, within, above, clearOf, distribute
 require('artifex/core/mesh.js')    // triangulate, delaunay, voronoi
 require('artifex/core/spatial.js') // pointIndex, innerCircle, poissonDisk
@@ -67,12 +67,12 @@ require('artifex/core/armature.js') // pose, reach, project, fabrik, stance, vol
 require('artifex/core/field.js')   // sampleGrid, gradient, curl, warp, threshold, isolines, streamline, streamlines, evenStreamlines, hatchField, gabor
 require('artifex/core/grow.js')    // stipple, colonise, lsystem, turtle, differential, grayScott
 require('artifex/core/diagram.js') // radar, timeline, layered, sankey
-require('artifex/core/deform.js')  // shapeMesh, deformer, riders, squashStretch
+require('artifex/core/deform.js')  // shapeMesh, deformer, riders, squashStretch, drawMesh
 require('artifex/core/solid.js')   // box, prism, cylinder, loft, tube, place, clipSolid, camera, outlines, ellipsoid, hullOutline, bvh, sdfSphere, sdfBox, sdfCapsule, sdfTorus, sdfPlace, sdfSmooth, marchSdf, sdfOutlines
 require('artifex/core/raster3d.js') // createTexture, solidToMesh, sphereMesh, createRenderer
 require('artifex/core/camera.js')  // rig
-require('artifex/core/maps.js')    // fill, noise, cells, warp, levels, steps, blur, guidedFilter, slopeBlur, combine, shade, relief, distance, summedArea, coc, variableBlur, toImage, over
-require('artifex/core/image.js')   // sample, tone, toneField, fit, show, sharpen, palette, values, structureField, regions, inkRegions, check, solved, describe, digest, clusters, MAX_PIXELS
+require('artifex/core/maps.js')    // fill, noise, cells, warp, levels, steps, blur, guidedFilter, slopeBlur, combine, shade, relief, inflateOutline, shadeNormal, distance, summedArea, coc, variableBlur, toImage, over, inpaintMask
+require('artifex/core/image.js')   // sample, tone, toneField, fit, show, drawMesh, sharpen, inpaintMask, palette, values, structureField, regions, inkRegions, check, inflateRaw, solved, describe, digest, clusters, MAX_PIXELS
 require('artifex/core/time.js')    // span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars, shots, shotAt, spring, follow, recoil, looped, palindrome, cadence, speechTrack, expoScale, cubicBezier, timeRemap, matchedCut
 require('artifex/core/instruments.js') // recipe, play, INSTRUMENTS
 require('artifex/core/score.js')   // euclid, tones, shift, lead, barCuts, extendChord, scale, express, phraseGrid
@@ -81,7 +81,7 @@ require('artifex/core/sim.js')     // simulate, chain, ring, grid, fluid, contac
 require('artifex/core/particles.js') // particles
 require('artifex/core/medium.js')  // medium, pigment
 require('artifex/core/sound.js')   // sumInto, voice, ambience, room, reverb, pluck, struck, subtractive, formant, formantVisemes, bowed, reed, modes, impact, drum, shaker, friction, bubble, wind, texture, chip, foley, motionCurve, ducking, duck, hertz, scoreCurves, virtualBass, haasWidth, decorrelate
-require('artifex/core/play.js')    // session, rerun, checkSession, digest, film, cueNode, cueEstimate, renderCues, targetsAt, hitTarget, targetCenter, hitPoint, smallTargets, autoSession, CUE_KINDS, MAX_EVENTS, MAX_TICKS, MIN_TARGET_PX, MAX_TARGETS, MAX_LIVE_CUES
+require('artifex/core/play.js')    // session, rerun, checkSession, digest, film, cueNode, cueEstimate, renderCues, targetsAt, targetBounds, hitTarget, targetCenter, hitPoint, smallTargets, panelAt, pointerParallax, autoSession, CUE_KINDS, MAX_EVENTS, MAX_TICKS, MIN_TARGET_PX, MAX_TARGETS, MAX_LIVE_CUES
 require('artifex/core/stroke-font.js') // text, width, display, metrics, glyph, missing, runCount, faces, KERN, GLYPHS, ascent, descent, leading
 require('artifex/core/captions.js') // LATIN_CPS, CJK_CPS, MIN_DURATION, readingTime, wrapCaption, fitCaption, timeCaptions, toVtt, toSrt
 require('<library root>/core/render.js') // drawFrame, renderVector, playheads, renderSound, exportShutter (with piece.js's validate and solve)
@@ -91,19 +91,19 @@ require('<library root>/core/render.js') // drawFrame, renderVector, playheads, 
 
 | Problem | Core modules |
 |---|---|
-| Variable-width/nib strokes, curve fitting & morphing | `path.js` (`outline`, `bandEdges`, `broadNib`, `pointedNib`, `skeletal`, `pathFrames`, `grow`), `geom.js` (`spline`, `bezier`, `hobby`, `fitBezier`, `keyOutline`, `morphOutline`) |
+| Variable-width/nib strokes, curve fitting & morphing | `path.js` (`outline`, `litOutline`, `bandEdges`, `broadNib`, `pointedNib`, `skeletal`, `pathFrames`, `grow`), `geom.js` (`spline`, `bezier`, `hobby`, `fitBezier`, `keyOutline`, `morphOutline`) |
 | Polygon booleans, offsets, meshes, Voronoi & scatters | `clip.js` (`union`, `intersection`, `difference`, `xor`, `offset`), `mesh.js` (`triangulate`, `delaunay`, `voronoi`), `spatial.js` (`poissonDisk`, `pointIndex`, `innerCircle`) |
 | Differential fields, contours, streamlines & hatching | `rand.js` (`gradient2`, `periodic2`, `worley2`, `blue2`), `field.js` (`gradient`, `curl`, `warp`, `isolines`, `evenStreamlines`, `hatchField`, `gabor`) |
 | 3D hidden-line solids, BVH, smooth SDFs & software PBR | `solid.js` (`loft`, `tube`, `clipSolid`, `outlines`, `bvh`, `sdf*`, `marchSdf`, `sdfOutlines`), `raster3d.js`, `camera.js` (`rig`) |
-| 3D armatures, IK, turned volumes & mesh skinning | `armature.js` (`pose`, `fabrik`, `stance`, `project`, `chainOutline`, `volumeOutline`, `recess`), `path.js` (`crossContours`), `deform.js` (`shapeMesh`, `deformer`, `squashStretch`) |
+| 3D armatures, IK, turned volumes & mesh skinning | `armature.js` (`pose`, `fabrik`, `stance`, `project`, `chainOutline`, `volumeOutline`, `recess`), `path.js` (`crossContours`), `deform.js` (`shapeMesh`, `deformer`, `drawMesh`, `squashStretch`) |
 | Rule growth, rigid/cloth physics, fluids & particles | `grow.js` (`colonise`, `lsystem`, `differential`, `grayScott`), `sim.js` (`simulate`, `fluid`, `contactCues`), `particles.js` |
-| Perceptual/spectral colour, DOF maps & wet paint | `colour.js` (`mix`, `mixOklch`, `mixPigment`, `mixSpectral`, `gradientStops`, `kelvin`, `toneMap`), `maps.js` (`guidedFilter`, `shade`, `coc`, `variableBlur`, `toImage`), `medium.js` |
+| Perceptual/spectral colour, DOF/relief maps & paint | `colour.js` (`mix`, `mixOklch`, `mixPigment`, `mixSpectral`, `gradientStops`, `kelvin`, `toneMap`), `maps.js` (`guidedFilter`, `shade`, `inflateOutline`, `shadeNormal`, `inpaintMask`, `coc`, `variableBlur`, `toImage`), `medium.js` |
 | Frame-exact cuts, springs, gaits, lip-sync & caching | `time.js` (`shots`, `spring`, `follow`, `gaitAt`, `speechTrack`, `timeRemap`, `matchedCut`), `captions.js`, `layer.js` (`layer`, `sprite`, `partFrames`, `invFramePoint`) |
 | Web Audio DSP, physical/subtractive synths & scores | Custom `OfflineAudioContext`/`AudioBuffer` DSP, `sound.js` (`sumInto`, `struck`, `subtractive`, `drum`, `texture`, `motionCurve`, `voice`, `formant`, `bowed`, `reed`, `impact`, `friction`, `wind`, `reverb`, `foley`, `virtualBass`, `haasWidth`, `decorrelate`), `instruments.js`, `score.js` |
 
 ## The contract
 
-`core/piece.js` validates `FIELDS` and refuses unknown keys by name (`name`, `size`, `draw` required; `outputs: ['raster']` PNG/MP4 supports native Canvas2D `g.font`/`fillText`/`strokeText` audited by `eye.js`, while `VectorSurface` refuses raster calls and uses `stroke-font.js`).
+`core/piece.js` validates `FIELDS` and refuses unknown keys by name (`name`, `size`, `draw` required; `outputs: ['raster']` PNG/MP4 supports native Canvas2D `g.font`/`fillText`/`strokeText`, while `VectorSurface` refuses raster calls and uses `stroke-font.js`).
 
 ```js
 {

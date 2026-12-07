@@ -268,8 +268,10 @@ const FIELDS = {
     default: () => null,
     check: image.check,
     doc: 'null, or named images the piece draws over, from or after: '
-       + '{ name: { w, h, channels, pixels, source, rights } }. `pixels` is base64 '
-       + 'of w x h x channels bytes, row by row, 8 bits per channel (1 grey, 3 RGB, '
+       + '{ name: { w, h, channels, pixels, encoding?, trim?, source, rights } }. `pixels` is base64 '
+       + 'of w x h x channels bytes (or tw x th x channels when RGBA `trim: [x, y, tw, th]` is set, '
+       + 'including `[0, 0, 0, 0]` for empty RGBA, or raw RFC 1951 deflate bytes when `encoding` is '
+       + '\'deflate\' instead of default \'raw\'), row by row, 8 bits per channel (1 grey, 3 RGB, '
        + '4 RGBA, sRGB), as npm run image writes it; `source` and `rights` name where '
        + 'it came from and whose it is. solve hands every build a fresh copy as '
        + 'state.images.<name>.data, and the manifest records each image\'s size, '
@@ -281,14 +283,17 @@ const FIELDS = {
     required: false,
     default: () => null,
     check: checkPlay,
-    doc: 'null, or an interactive piece: { hz, inputs, step, describe, targets }. step(state, '
+    doc: 'null, or an interactive piece: { hz, inputs, step, describe, targets, panel }. step(state, '
        + 'inputs, tick, R) advances one tick and is the only code that may change the '
        + 'state after the build; inputs are { kind: down | move | up, x, y } in design '
-       + 'units (with target: name | null when targets is declared) or { kind: key, key, down }; '
+       + 'units (with target: name | null when targets is declared), { kind: key, key, down }, '
+       + 'or { kind: action, target, action } when panel is declared; '
        + 'R is the addressed source of the seed. hz, ticks a second, defaults to 60; inputs lists '
        + 'pointer, key or both, both by default; describe(state) returns one sentence of the state '
        + 'for a screen reader; targets(state, t) returns named target regions in design units with '
-       + 'labels for hit testing, cursor, focus, assistive technology and automatic sessions. '
+       + 'labels for hit testing, cursor, focus, assistive technology and automatic sessions; '
+       + 'panel(state, target) optionally returns { title, body?, rows?, actions? } or null for an '
+       + 'Escape-dismissible accessible popover anchored to that target. '
        + 'draw gets the session time in seconds, tick / hz plus the part of a tick already passed '
        + 'in the live page and in a session film (including at a custom frame rate or shutter), clock.reducedMotion, and clock.focus (focused '
        + 'target name or null) when targets is declared. step makes sound by pushing cues onto '
@@ -309,8 +314,8 @@ const INPUTS = ['pointer', 'key'];
 /** Why a value is not a play declaration, or null when it is one. */
 function checkPlay(v) {
   if (v === null) return null;
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return 'must be null or { hz, inputs, step, describe, targets }';
-  const extra = Object.keys(v).filter((k) => !['hz', 'inputs', 'step', 'describe', 'targets'].includes(k));
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return 'must be null or { hz, inputs, step, describe, targets, panel }';
+  const extra = Object.keys(v).filter((k) => !['hz', 'inputs', 'step', 'describe', 'targets', 'panel'].includes(k));
   if (extra.length) return `unknown key(s) in play: ${extra.join(', ')}`;
   if (v.hz !== undefined && !(Number.isInteger(v.hz) && v.hz >= 1 && v.hz <= 240)) {
     return 'play.hz must be a whole number of ticks a second from 1 to 240';
@@ -321,6 +326,9 @@ function checkPlay(v) {
   if (typeof v.step !== 'function') return 'play.step must be a function (state, inputs, tick, R)';
   if (v.describe != null && typeof v.describe !== 'function') return 'play.describe must be a function (state) returning one sentence';
   if (v.targets != null && typeof v.targets !== 'function') return 'play.targets must be a function (state, t) returning named target regions';
+  if (v.panel != null && typeof v.panel !== 'function') return 'play.panel must be a function (state, target) returning a panel card or null';
+  if (v.panel != null && v.targets == null) return 'play.panel requires play.targets(state, t) so each card anchors to a named target';
+  if (v.panel != null && v.inputs !== undefined && !v.inputs.includes('pointer')) return "play.panel requires 'pointer' in play.inputs";
   return null;
 }
 
@@ -380,6 +388,7 @@ function validate(piece) {
       step: p.step,
       describe: p.describe || null,
       targets: p.targets || null,
+      panel: p.panel || null,
     };
     // A session is as long as somebody plays it, and one draw serves the live page and every export.
     if (out.time) throw conflict('play', 'play: an interactive piece runs as long as its session, so it takes no time; drop time, or drop play for a film');

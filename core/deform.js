@@ -11,6 +11,7 @@ const { earcut } = require('./earcut.js');
 const { delaunay } = require('./mesh.js');
 const { pointInPoly, resample } = require('./geom.js');
 const { orient2d } = require('./robust-predicates.js');
+const { drawMesh } = require('./image.js');
 
 // Exact orientation of c against a -> b; mesh coordinates stay far below overflow.
 const orient = (a, b, c) => orient2d(a[0], a[1], b[0], b[1], c[0], c[1]);
@@ -528,4 +529,4 @@ function squashStretch(points, opt = {}) {
   });
 }
 
-module.exports = { shapeMesh, deformer, riders, squashStretch };
+module.exports = { shapeMesh, deformer, riders, squashStretch, drawMesh };

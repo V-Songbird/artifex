@@ -62,6 +62,8 @@ const SHELL_MODULES = [
 // exports, so an external page with no vector piece may omit it safely.
 const OPTIONAL_CALLERS = {
   'core/surface-vector.js': new Set(['core/render.js', 'core/export.js']),
+  'core/stroke-font.js': new Set(['core/captions.js']),
+  'core/captions.js': new Set(['core/export.js']),
 };
 
 function externalPieces(external) {
@@ -81,6 +83,12 @@ function omittedOptional(external) {
   }
   if (!external.library.includes('core/webgpu-preview.js') && !pieces.some((p) => Boolean(p.preview))) {
     omit.add('core/webgpu-preview.js');
+  }
+  if (!external.library.includes('core/stroke-font.js') && !external.library.includes('core/captions.js')) {
+    omit.add('core/stroke-font.js');
+  }
+  if (!external.library.includes('core/captions.js') && pieces.every((p) => Boolean(p.play))) {
+    omit.add('core/captions.js');
   }
   return omit;
 }
@@ -196,10 +204,17 @@ function __require(from) {
     if (__cache[id]) return __cache[id].exports;
     var fn = __mods[id];
     if (!fn) {
+      var unbundled = function () { throw new Error('module not bundled: ' + id + ' (from ' + from + ')'); };
       if (id === 'core/surface-vector.js' && (from === 'core/render.js' || from === 'core/export.js')) {
-        return { VectorSurface: function () { throw new Error('module not bundled: ' + id + ' (from ' + from + ')'); } };
+        return { VectorSurface: unbundled };
       }
-      throw new Error('module not bundled: ' + id + ' (from ' + from + ')');
+      if (id === 'core/stroke-font.js' && from === 'core/captions.js') {
+        return { metrics: unbundled, width: unbundled };
+      }
+      if (id === 'core/captions.js' && from === 'core/export.js') {
+        return { toVtt: unbundled, toSrt: unbundled };
+      }
+      unbundled();
     }
     var m = __cache[id] = { exports: {} };
     fn(m, m.exports, __require(id));
@@ -207,6 +222,8 @@ function __require(from) {
   };
 }
 `;
+
+const externalPanelByBundle = new Map();
 
 function html(bundle, options = {}) {
   // Counted, never written out: the word "Five" shipped in the delivered page
@@ -221,6 +238,248 @@ function html(bundle, options = {}) {
   // hidden from assistive technology, which reads the untransformed one.
   const caps = (text) => `<span aria-hidden="true">${text}</span><span class="sr">${text}</span>`;
   const stripShell = options.strip ?? options.count !== undefined;
+  const withPanel = options.panel !== undefined
+    ? Boolean(options.panel)
+    : (options.count === undefined || externalPanelByBundle.get(bundle) === true);
+  const panelCss = withPanel ? `
+  .play-panel { position: fixed; margin: 0; inset: auto; z-index: 4; max-width: min(300px, calc(100vw - 16px)); min-width: 196px;
+                background: rgba(28, 30, 37, .96); color: var(--fg); border: 1px solid var(--line); border-radius: 5px;
+                padding: 10px 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, .55); font-size: 12px; line-height: 1.45; }
+  .play-panel[hidden] { display: none; }
+  .play-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+  .play-panel-title { font-weight: bold; font-size: 12px; color: var(--fg); margin: 0; }
+  .play-panel-close { padding: 2px 6px; min-width: 24px; min-height: 24px; font-size: 12px; line-height: 1.1; }
+  .play-panel-body { color: var(--dim); margin: 4px 0 6px; font-size: 11px; }
+  .play-panel-rows { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 6px 0; font-size: 11px; }
+  .play-panel-rows dt { color: var(--dim); }
+  .play-panel-rows dd { margin: 0; text-align: right; color: var(--fg); }
+  .play-panel-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }` : '';
+  const panelMarkup = withPanel
+    ? '<div id="playPanel" class="play-panel" popover="manual" role="dialog" aria-labelledby="playPanelTitle" hidden></div>'
+    : '';
+  const panelDefs = withPanel ? `
+var openPanelTarget = null, openPanelCard = null, openPanelSource = null, openPanelStruct = '';
+function closePanel(restoreFocus) {
+  var el = document.getElementById('playPanel');
+  var src = openPanelSource, prevTarget = openPanelTarget;
+  openPanelTarget = null;
+  openPanelCard = null;
+  openPanelSource = null;
+  openPanelStruct = '';
+  if (el) {
+    if (!el.hidden && typeof el.hidePopover === 'function') { try { el.hidePopover(); } catch (x) { /* already closed */ } }
+    el.hidden = true;
+    el.innerHTML = '';
+  }
+  syncPanelExpanded();
+  if (restoreFocus) {
+    if (src === 'target' && prevTarget) {
+      var host = document.getElementById('targets');
+      if (host && host.children) {
+        for (var i = 0; i < host.children.length; i++) {
+          if (host.children[i].dataset && host.children[i].dataset.target === prevTarget && host.children[i].focus) {
+            host.children[i].focus();
+            return;
+          }
+        }
+      }
+    }
+    if (c && c.focus) c.focus();
+  }
+}
+function syncPanelExpanded() {
+  var host = document.getElementById('targets');
+  if (!host || !host.children) return;
+  var hasPanel = !!(current && current.play && current.play.panel);
+  for (var i = 0; i < host.children.length; i++) {
+    var btn = host.children[i];
+    if (!hasPanel) continue;
+    btn.setAttribute('aria-controls', 'playPanel');
+    btn.setAttribute('aria-expanded', openPanelTarget && btn.dataset && btn.dataset.target === openPanelTarget ? 'true' : 'false');
+  }
+}
+function positionPanel(el, targetName) {
+  if (!el || !el.style || !c.getBoundingClientRect || !current || !current.size) return;
+  var item = null;
+  for (var i = 0; i < lastTargets.length; i++) {
+    if (lastTargets[i].name === targetName) { item = lastTargets[i]; break; }
+  }
+  if (!item) return;
+  var rect = c.getBoundingClientRect();
+  if (!(rect.width > 0 && rect.height > 0)) return;
+  var tb = playMod.targetBounds(item);
+  var sx = rect.width / current.size.w, sy = rect.height / current.size.h;
+  var anchorLeft = rect.left + tb.x * sx;
+  var anchorRight = rect.left + (tb.x + tb.w) * sx;
+  var anchorTop = rect.top + tb.y * sy;
+  var anchorBottom = rect.top + (tb.y + tb.h) * sy;
+  var vw = typeof window.innerWidth === 'number' && window.innerWidth > 0 ? window.innerWidth : rect.right + 16;
+  var vh = typeof window.innerHeight === 'number' && window.innerHeight > 0 ? window.innerHeight : rect.bottom + 16;
+  var pr = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+  var pw = pr && pr.width > 0 ? pr.width : 240;
+  var ph = pr && pr.height > 0 ? pr.height : 120;
+  var gap = 8;
+  var x = anchorRight + gap + pw <= vw - 8 ? anchorRight + gap
+    : anchorLeft - gap - pw >= 8 ? anchorLeft - gap - pw
+      : Math.max(8, Math.min(vw - pw - 8, (anchorLeft + anchorRight - pw) * 0.5));
+  var y = Math.max(8, Math.min(vh - ph - 8, anchorTop));
+  if (y + ph > vh - 8 && anchorBottom - ph >= 8) y = anchorBottom - ph;
+  el.style.left = Math.round(x) + 'px';
+  el.style.top = Math.round(y) + 'px';
+}
+function renderPanel(targetName, sourceKind, moveFocus) {
+  if (!playSession || !current || !current.play || !current.play.panel) { closePanel(false); return; }
+  var card;
+  try { card = playSession.panel(targetName); } catch (e) {
+    err.textContent = 'play.panel threw at tick ' + playSession.tick + ': ' + String(e.message || e);
+    closePanel(false);
+    stop();
+    return;
+  }
+  if (!card) { closePanel(false); return; }
+  var el = document.getElementById('playPanel');
+  if (!el) return;
+  var wasOpen = openPanelTarget === targetName && !el.hidden;
+  openPanelTarget = targetName;
+  openPanelCard = card;
+  if (sourceKind) openPanelSource = sourceKind;
+  var rows = card.rows || [], acts = card.actions || [];
+  var nextStruct = JSON.stringify([targetName, Boolean(card.body), rows.length, acts.map(function (a) { return a.name; })]);
+  if (wasOpen && nextStruct === openPanelStruct && el.children && el.children.length) {
+    var titleNode = el.children[0] && el.children[0].children && el.children[0].children[0];
+    if (titleNode && titleNode.textContent !== card.title) titleNode.textContent = card.title;
+    var cIdx = 1;
+    if (card.body) {
+      var bodyNode = el.children[cIdx++];
+      if (bodyNode && bodyNode.textContent !== card.body) bodyNode.textContent = card.body;
+    }
+    if (rows.length) {
+      var dlNode = el.children[cIdx++];
+      if (dlNode && dlNode.children) {
+        for (var r = 0; r < rows.length; r++) {
+          var dtNode = dlNode.children[r * 2], ddNode = dlNode.children[r * 2 + 1];
+          if (dtNode && dtNode.textContent !== rows[r][0]) dtNode.textContent = rows[r][0];
+          if (ddNode && ddNode.textContent !== rows[r][1]) ddNode.textContent = rows[r][1];
+        }
+      }
+    }
+    if (acts.length) {
+      var actNode = el.children[cIdx];
+      if (actNode && actNode.children) {
+        for (var a = 0; a < acts.length; a++) {
+          if (actNode.children[a] && actNode.children[a].textContent !== acts[a].label) {
+            actNode.children[a].textContent = acts[a].label;
+          }
+        }
+      }
+    }
+  } else {
+    openPanelStruct = nextStruct;
+    el.innerHTML = '';
+    var head = document.createElement('div');
+    head.className = 'play-panel-head';
+    var title = document.createElement('div');
+    title.id = 'playPanelTitle';
+    title.className = 'play-panel-title';
+    title.textContent = card.title;
+    var closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'play-panel-close';
+    closeBtn.setAttribute('aria-label', 'Close panel');
+    closeBtn.textContent = '\\u00d7';
+    closeBtn.onclick = function () { closePanel(true); };
+    head.appendChild(title);
+    head.appendChild(closeBtn);
+    el.appendChild(head);
+    if (card.body) {
+      var body = document.createElement('div');
+      body.className = 'play-panel-body';
+      body.textContent = card.body;
+      el.appendChild(body);
+    }
+    if (rows.length) {
+      var dl = document.createElement('dl');
+      dl.className = 'play-panel-rows';
+      rows.forEach(function (pair) {
+        var dt = document.createElement('dt');
+        dt.textContent = pair[0];
+        var dd = document.createElement('dd');
+        dd.textContent = pair[1];
+        dl.appendChild(dt);
+        dl.appendChild(dd);
+      });
+      el.appendChild(dl);
+    }
+    if (acts.length) {
+      var actRow = document.createElement('div');
+      actRow.className = 'play-panel-actions';
+      acts.forEach(function (act) {
+        var ab = document.createElement('button');
+        ab.type = 'button';
+        ab.dataset.action = act.name;
+        ab.textContent = act.label;
+        ab.onclick = function () {
+          if (!playSession || exportPauses || !listens('pointer')) return;
+          wakeSound();
+          playQueue.push({ kind: 'action', target: targetName, action: act.name });
+        };
+        actRow.appendChild(ab);
+      });
+      el.appendChild(actRow);
+    }
+    el.onkeydown = function (ke) {
+      if (ke && ke.key === 'Escape' && openPanelTarget !== null) {
+        if (ke.preventDefault) ke.preventDefault();
+        closePanel(true);
+      }
+    };
+  }
+  el.hidden = false;
+  if (!wasOpen && typeof el.showPopover === 'function') {
+    try { el.showPopover(); } catch (x) { /* fallback to hidden=false */ }
+  }
+  syncPanelExpanded();
+  positionPanel(el, targetName);
+  if (moveFocus) {
+    var firstBtn = el.children && el.children[0] && el.children[0].children && el.children[0].children[1];
+    if (firstBtn && firstBtn.focus) firstBtn.focus();
+  }
+}` : '';
+  const panelOnActivate = withPanel ? '\n  if (current.play.panel) renderPanel(name, ' + "'target'" + ', true);' : '';
+  const panelOnSyncOff = withPanel ? '\n    if (openPanelTarget !== null) closePanel(false);' : '';
+  const panelOnSyncPrune = withPanel
+    ? '\n  if (openPanelTarget !== null && !list.some(function (t) { return t.name === openPanelTarget; })) closePanel(false);'
+    : '';
+  const panelOnSyncSame = withPanel ? '\n    syncPanelExpanded();' : '';
+  const panelOnSyncEnd = withPanel ? '\n  syncPanelExpanded();' : '';
+  const panelOnStart = withPanel ? '\n    closePanel(false);' : '';
+  const panelOnDraw = withPanel ? '\n    if (current.play.panel && openPanelTarget !== null) renderPanel(openPanelTarget, null, false);' : '';
+  const panelOnPointerDown = withPanel ? `
+      if (current.play.panel && current.play.targets) {
+        var hitName = playMod.hitTarget(lastTargets, px, py);
+        if (hitName) renderPanel(hitName, 'pointer', false);
+        else if (openPanelTarget !== null) closePanel(false);
+      }` : '';
+  const panelOnKeyInput = withPanel ? `
+    if (down && e.key === 'Escape' && openPanelTarget !== null) {
+      if (e.preventDefault) e.preventDefault();
+      closePanel(true);
+      return;
+    }` : '';
+  const panelOnWinKey = withPanel ? `
+  if (document.querySelector) {
+    var asideHost = document.querySelector('aside');
+    if (asideHost) asideHost.onpointerdown = function () { if (openPanelTarget !== null) closePanel(false); };
+  }
+  window.addEventListener('keydown', function (e) {
+    if (e && e.key === 'Escape' && openPanelTarget !== null) {
+      if (e.preventDefault) e.preventDefault();
+      closePanel(true);
+    }
+  });` : '';
+  const panelOnRead = withPanel
+    ? ', current.play.panel ? { panel: openPanelCard ? { target: openPanelTarget, card: openPanelCard } : null } : {}'
+    : '';
   let placeholder = '';
   if (stripShell) {
     placeholder = '__ARTIFEX_BUNDLE_SLOT__';
@@ -287,7 +546,7 @@ function html(bundle, options = {}) {
                  border-radius: 3px; opacity: .7; transition: opacity .15s, color .15s; }
   .studio-open:hover, .studio-open:focus-visible { opacity: 1; color: var(--fg); border-color: var(--accent); }
   .studio-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  body:not(.player) .studio-open { display: none; }
+  body:not(.player) .studio-open { display: none; }${panelCss}
 </style>
 </head>
 <body${options.player ? ' class="player"' : ''}>
@@ -385,7 +644,7 @@ function html(bundle, options = {}) {
       <div class="facts" id="facts"></div>
     </div>
   </aside>
-  <main><canvas id="c" role="img" aria-label="the piece"></canvas><div id="targets" class="sr" role="group" aria-label="Interactive targets" hidden></div></main>
+  <main><canvas id="c" role="img" aria-label="the piece"></canvas><div id="targets" class="sr" role="group" aria-label="Interactive targets" hidden></div>${panelMarkup}</main>
   <button type="button" id="studioOpen" class="studio-open" aria-label="Open studio controls"${options.player ? '' : ' hidden'}>Studio</button>
 </div>
 
@@ -852,7 +1111,7 @@ function resolve(keepSession) {
 var MAX_CATCHUP = 4;
 var playSession = null, playOrigin = 0, playQueue = [], playRaf = 0, playRunning = false, pointerDown = false, exportPauses = 0, exportResumeSession = null, tickHook = null, described = null;
 // Declared targets: live list, focused target name (passed as clock.focus), hover coordinates, and re-entry guard.
-var focusedTarget = null, lastTargets = [], hoverPoint = null, syncingTargets = false;
+var focusedTarget = null, lastTargets = [], hoverPoint = null, syncingTargets = false;${panelDefs}
 // The live sound of a session: all live cues and the shared room route through
 // one -6 dB headroom bus and a 4x-oversampled soft-ceiling WaveShaper limiter
 // pre-scaled by 1/16 across [-16, +16] post-headroom (exact linear gain 0.5 up
@@ -884,7 +1143,7 @@ function activateTarget(name) {
   if (!pt) return;
   wakeSound();
   playQueue.push({ kind: 'down', x: pt.x, y: pt.y });
-  playQueue.push({ kind: 'up', x: pt.x, y: pt.y });
+  playQueue.push({ kind: 'up', x: pt.x, y: pt.y });${panelOnActivate}
 }
 
 // Reconcile visually-hidden buttons in place so browser focus survives moving targets.
@@ -894,11 +1153,11 @@ function syncTargets(list) {
   if (!playSession || !current || !current.play || !current.play.targets || !listens('pointer')) {
     host.hidden = true;
     if (host.children.length || host.innerHTML) host.innerHTML = '';
-    focusedTarget = null;
+    focusedTarget = null;${panelOnSyncOff}
     return;
   }
   host.hidden = false;
-  if (focusedTarget !== null && !list.some(function (t) { return t.name === focusedTarget; })) focusedTarget = null;
+  if (focusedTarget !== null && !list.some(function (t) { return t.name === focusedTarget; })) focusedTarget = null;${panelOnSyncPrune}
   var same = host.children.length === list.length && list.every(function (t, i) {
     return host.children[i].dataset && host.children[i].dataset.target === t.name;
   });
@@ -906,7 +1165,7 @@ function syncTargets(list) {
     for (var i = 0; i < list.length; i++) {
       if (host.children[i].textContent !== list[i].label) host.children[i].textContent = list[i].label;
       if (document.activeElement && document.activeElement === host.children[i]) focusedTarget = list[i].name;
-    }
+    }${panelOnSyncSame}
     return;
   }
   var keepFocus = focusedTarget;
@@ -934,7 +1193,7 @@ function syncTargets(list) {
     });
   } finally {
     syncingTargets = false;
-  }
+  }${panelOnSyncEnd}
 }
 
 // Asked once per session, so the saved session says how it was played.
@@ -1113,7 +1372,7 @@ function startPlay(keepLive) {
     described = null;
     focusedTarget = null;
     lastTargets = [];
-    hoverPoint = null;
+    hoverPoint = null;${panelOnStart}
     document.getElementById('describe').textContent = '';
   }
   heardCues = playSession.sounds.length;
@@ -1245,7 +1504,7 @@ function drawPlay(now) {
       return false;
     }
     syncTargets(lastTargets);
-    updateCursor();
+    updateCursor();${panelOnDraw}
   }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, c.width, c.height);
@@ -1298,7 +1557,7 @@ function pointerInput(kind) {
       focusedTarget = null;
       wakeSound();
       if (c.focus) c.focus();
-      if (c.setPointerCapture && e.pointerId !== undefined) { try { c.setPointerCapture(e.pointerId); } catch (x) { /* a released pointer cannot be captured */ } }
+      if (c.setPointerCapture && e.pointerId !== undefined) { try { c.setPointerCapture(e.pointerId); } catch (x) { /* a released pointer cannot be captured */ } }${panelOnPointerDown}
     } else if (isRelease) {
       pointerDown = false;
     }
@@ -1310,7 +1569,7 @@ function pointerInput(kind) {
   };
 }
 function keyInput(down) {
-  return function (e) {
+  return function (e) {${panelOnKeyInput}
     if (!listens('key')) return;
     if (down && (exportPauses || e.repeat || e.ctrlKey || e.metaKey || e.altKey)) return;
     if (PLAY_KEYS.indexOf(e.key) < 0 && String(e.key).length !== 1) return;
@@ -1332,7 +1591,7 @@ c.onkeyup = keyInput(false);
 // Catch releases that land after focus moves off the canvas (for example when
 // clicking an export button while holding a key or dragging) so held inputs
 // drain cleanly on the next tick instead of sticking.
-if (window.addEventListener) {
+if (window.addEventListener) {${panelOnWinKey}
   window.addEventListener('keyup', function (e) { if (e.target !== c) keyInput(false)(e); });
   window.addEventListener('pointerup', function (e) { if (e.target !== c && pointerDown) pointerInput('up')(e); });
   window.addEventListener('pointercancel', function (e) { if (e.target !== c && pointerDown) pointerInput('cancel')(e); });
@@ -1848,7 +2107,7 @@ window.__artifex = {
         tick: playSession.tick, hz: current.play.hz, inputs: playSession.log.length, describe: described,
         cues: playSession.sounds.length, heard: heardCues, sounding: liveCues.length, dropped: droppedCues,
         sound: listener ? listener.state : null, reducedMotion: playSession.reducedMotion,
-      }, current.play.targets ? { focus: focusedTarget, targets: lastTargets } : {}) : null,
+      }, current.play.targets ? { focus: focusedTarget, targets: lastTargets } : {}${panelOnRead}) : null,
     };
   },
   // core/play.js, so a check can run a saved session again in this page.
@@ -2097,7 +2356,12 @@ function bundle(external = null, ids = pageModules(external)) {
   const omit = omittedOptional(external);
   checkResolvable(ids, omit);
   const strip = Boolean(external && Array.isArray(external.library));
-  return [RUNTIME].concat(ids.map((id) => wrap(id, { strip })), external ? [external.source] : []).join(String.fromCharCode(10));
+  const out = [RUNTIME].concat(ids.map((id) => wrap(id, { strip })), external ? [external.source] : []).join(String.fromCharCode(10));
+  if (external) {
+    if (externalPanelByBundle.size >= 16) externalPanelByBundle.delete(externalPanelByBundle.keys().next().value);
+    externalPanelByBundle.set(out, externalPieces(external).some((p) => Boolean(p && p.play && p.play.panel)));
+  }
+  return out;
 }
 
 module.exports = { modules, checkResolvable, reach, pageModules, SHELL_MODULES, checkParses, bundle, html, wrap, pageFile, extractRequires, MODULES };

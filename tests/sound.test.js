@@ -2535,7 +2535,7 @@ test('the film scaffold plays all core/sound.js and core/instruments.js synthesi
   for (const [bad, message] of [
     ["[{ at: 1, cause: 'first', impact: 120 }]", /^sound 0 has an impact that is not an object/],
     ["[{ at: 1, cause: 'first', foley: [] }]", /^sound 0 has a foley that is not a non-empty list/],
-    ["[{ at: 1, cause: 'first', foley: [{}] }]", /^sound 0's foley cue 0 must hold impact or friction$/],
+    ["[{ at: 1, cause: 'first', foley: [{}] }]", /^sound 0's foley cue 0 must hold impact or friction \(or drum or texture\)$/],
     ["[{ at: 1, cause: 'first', instrument: { kind: 'kazoo', pitch: 220 } }]", /^sound 0's instrument: recipe: kind must be one of/],
     ["[{ at: 1, cause: 'first', impact: { pitch: 180 }, bowed: { pitch: 220 } }]", /^the sound at 1 s \(first\) has both a bowed and an impact: keep one/],
     ["[{ at: 1, cause: 'first', impact: { pitch: 180 }, pan: 2 }]", /^sound 0 has a pan that is not in -1\.\.1/],

@@ -7,7 +7,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { solved, describe, sample, tone, toneField, fit, show, sharpen, inkRegions } = require('../core/image.js');
+const { check, inflateRaw, solved, describe, sample, tone, toneField, fit, show, drawMesh, sharpen, inpaintMask, inkRegions } = require('../core/image.js');
+const { shapeMesh, deformer, drawMesh: deformDrawMesh } = require('../core/deform.js');
 const { fill, distance } = require('../core/maps.js');
 const { VectorSurface } = require('../core/surface-vector.js');
 
@@ -476,4 +477,244 @@ test('inkRegions takes time in step with the cells', () => {
   }
   const ratio = best[1] / best[0];
   assert.ok(ratio < 8, `four times the cells took ${ratio.toFixed(2)} times as long`);
+});
+
+test('inflateRaw decodes stored, fixed-Huffman and dynamic-Huffman RFC 1951 streams synchronously and refuses corrupt inputs', () => {
+  const zlib = require('node:zlib');
+  const payloads = [
+    new Uint8Array(0),
+    Uint8Array.from({ length: 37 }, (_, i) => (i * 73) & 255),
+    Uint8Array.from({ length: 4096 }, (_, i) => ((i & 15) * 17) ^ ((i >> 6) & 3)),
+    Uint8Array.from({ length: 12000 }, (_, i) => (Math.imul(i, 2654435761) >>> 24) & (i % 7 === 0 ? 255 : 31)),
+  ];
+  for (const [idx, src] of payloads.entries()) {
+    for (const level of [0, 1, 9]) {
+      const raw = zlib.deflateRawSync(src, { level });
+      const got = inflateRaw(raw, src.length);
+      assert.equal(got.length, src.length, `payload ${idx} level ${level} length`);
+      let diff = -1;
+      for (let i = 0; i < src.length; i++) if (got[i] !== src[i]) { diff = i; break; }
+      assert.equal(diff, -1, `payload ${idx} level ${level} first differing byte`);
+    }
+  }
+  const sampleRaw = zlib.deflateRawSync(Buffer.from('artifex synchronous inflate check'));
+  assert.throws(() => inflateRaw('not bytes'), /TypeError: inflateRaw: expected a Uint8Array/);
+  assert.throws(() => inflateRaw(sampleRaw, 5), /RangeError: inflateRaw: output exceeds expected 5 bytes/);
+  assert.throws(() => inflateRaw(sampleRaw, 999), /RangeError: inflateRaw: decoded \d+ bytes, expected 999 bytes/);
+  assert.throws(() => inflateRaw(sampleRaw.subarray(0, 2)), /RangeError: inflateRaw:/);
+  // Stored block with broken NLEN complement.
+  assert.throws(() => inflateRaw(Uint8Array.of(0x01, 0x02, 0x00, 0x00, 0x00, 1, 2)), /stored block length complement mismatch/);
+});
+
+test('tools/image.js trims transparent RGBA margins and deflates losslessly while keeping solved bytes and digest bit-identical', () => {
+  const vm = require('node:vm');
+  const { imageModule } = require('../tools/image.js');
+  const w = 32, h = 24, rgba = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4;
+      if (x >= 8 && x < 20 && y >= 6 && y < 16) {
+        rgba[o] = 40 + x * 5;
+        rgba[o + 1] = 80 + y * 4;
+        rgba[o + 2] = 180;
+        rgba[o + 3] = (x === 8 || y === 6) ? 128 : 255;
+      } else {
+        // Hidden RGB noise at alpha === 0 must zero out cleanly without changing visible pixels.
+        rgba[o] = (x * 97) & 255;
+        rgba[o + 1] = (y * 53) & 255;
+        rgba[o + 2] = 211;
+        rgba[o + 3] = 0;
+      }
+    }
+  }
+  const loadMod = (opts) => {
+    const { text } = imageModule({ w, h, rgba }, { width: null, channels: null, source: 'test', rights: 'test', ...opts }, 'cutout.png');
+    const ctx = vm.createContext({ module: { exports: {} } });
+    vm.runInContext(text, ctx);
+    return { mod: ctx.module.exports, bytes: Buffer.byteLength(text) };
+  };
+  const compact = loadMod({});
+  const rawUntrimmed = loadMod({ raw: true, noTrim: true });
+  assert.deepEqual([...compact.mod.trim], [8, 6, 12, 10]);
+  assert.equal(compact.mod.encoding, 'deflate');
+  assert.ok(compact.bytes < rawUntrimmed.bytes * 0.45, `trimmed+deflated (${compact.bytes} B) < 45% of raw (${rawUntrimmed.bytes} B)`);
+  assert.equal(rawUntrimmed.mod.trim, undefined);
+  assert.equal(rawUntrimmed.mod.encoding, undefined);
+
+  const sCompact = solved({ cutout: compact.mod }).cutout;
+  const sRaw = solved({ cutout: rawUntrimmed.mod }).cutout;
+  assert.deepEqual([sCompact.w, sCompact.h, sCompact.channels], [w, h, 4]);
+  let firstDiff = -1;
+  for (let i = 0; i < sCompact.data.length; i++) {
+    // Compare all visible pixels, and alpha === 0 where compact zeroed RGB on transparent margins.
+    const p = i >> 2;
+    if (sRaw.data[p * 4 + 3] === 0) {
+      if (sCompact.data[i] !== 0) { firstDiff = i; break; }
+    } else if (sCompact.data[i] !== sRaw.data[i]) {
+      firstDiff = i;
+      break;
+    }
+  }
+  assert.equal(firstDiff, -1, 'every visible byte matches and transparent margins expand to 0');
+  // Once hidden alpha=0 RGB is zeroed on raw too, digests match identically.
+  const cleanRgba = rgba.slice();
+  for (let p = 0; p < w * h; p++) if (cleanRgba[p * 4 + 3] === 0) cleanRgba[p * 4] = cleanRgba[p * 4 + 1] = cleanRgba[p * 4 + 2] = 0;
+  const rawClean = loadMod.call(null, { raw: true, noTrim: true });
+  const cleanCtx = vm.createContext({ module: { exports: {} } });
+  vm.runInContext(imageModule({ w, h, rgba: cleanRgba }, { width: null, channels: null, source: 'test', rights: 'test', raw: true, noTrim: true }, 'cutout.png').text, cleanCtx);
+  assert.equal(describe({ cutout: compact.mod }).cutout.digest, describe({ cutout: cleanCtx.module.exports }).cutout.digest);
+  assert.ok(rawClean.mod.w === w);
+
+  assert.match(String(check({ cutout: { ...compact.mod, encoding: 'brotli' } })), /encoding must be 'raw' or 'deflate'/);
+  assert.match(String(check({ cutout: { ...compact.mod, trim: [20, 6, 16, 10] } })), /must lie inside 32 x 24/);
+});
+
+test('drawMesh warps solved images and sprite canvases across ARAP triangles without interior seams and guards straight alpha', () => {
+  assert.equal(drawMesh, deformDrawMesh, 'core/deform.js re-exports drawMesh');
+  const W = 48, H = 48;
+  const makeTarget = (tw, th) => {
+    const buf = new Uint8ClampedArray(tw * th * 4);
+    const makeCtx = (cw, ch, targetBuf) => ({
+      createImageData: (iw, ih) => ({ width: iw, height: ih, data: new Uint8ClampedArray(iw * ih * 4) }),
+      putImageData(imgData, dx, dy) {
+        for (let y = 0; y < imgData.height; y++) {
+          for (let x = 0; x < imgData.width; x++) {
+            const si = (y * imgData.width + x) * 4;
+            const tx = dx + x, ty = dy + y;
+            if (tx < 0 || ty < 0 || tx >= cw || ty >= ch) continue;
+            const di = (ty * cw + tx) * 4;
+            targetBuf.set(imgData.data.subarray(si, si + 4), di);
+          }
+        }
+      },
+      getImageData: (sx, sy, sw, sh) => ({ width: sw, height: sh, data: targetBuf.slice() }),
+    });
+    const doc = {
+      createElement: () => {
+        const c = { width: 0, height: 0, get pixels() { return this._b; }, getContext() { this._b ||= new Uint8ClampedArray(this.width * this.height * 4); return makeCtx(this.width, this.height, this._b); } };
+        return c;
+      },
+    };
+    const g = {
+      canvas: { width: tw, height: th, ownerDocument: doc },
+      globalAlpha: 1, imageSmoothingEnabled: false, imageSmoothingQuality: 'low', _stack: [],
+      getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
+      setTransform() {},
+      save() { this._stack.push([this.imageSmoothingEnabled, this.imageSmoothingQuality]); },
+      restore() { [this.imageSmoothingEnabled, this.imageSmoothingQuality] = this._stack.pop(); },
+      drawImage(patch, dx, dy) {
+        const pb = patch.pixels;
+        for (let y = 0; y < patch.height; y++) {
+          for (let x = 0; x < patch.width; x++) {
+            const tx = Math.round(dx) + x, ty = Math.round(dy) + y;
+            if (tx < 0 || ty < 0 || tx >= tw || ty >= th) continue;
+            const si = (y * patch.width + x) * 4, di = (ty * tw + tx) * 4;
+            const sa = (pb[si + 3] / 255) * this.globalAlpha;
+            if (sa <= 0) continue;
+            for (let c = 0; c < 3; c++) buf[di + c] = Math.round(pb[si + c] * sa + buf[di + c] * (1 - sa));
+            buf[di + 3] = Math.round(255 * (sa + (buf[di + 3] / 255) * (1 - sa)));
+          }
+        }
+      },
+    };
+    return { g, buf };
+  };
+
+  // Opaque teal interior [8..40, 8..40] with hidden magenta RGB [255, 0, 255] at alpha-0 border pixels (< 8 or >= 40),
+  // while mesh ring [[6, 6], [42, 6], [42, 42], [6, 42]] straddles the alpha-0 border so bilinear sampling crosses it.
+  const srcData = new Uint8Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const o = (y * W + x) * 4;
+      if (x >= 8 && x < W - 8 && y >= 8 && y < H - 8) {
+        srcData[o] = 20;
+        srcData[o + 1] = Math.round(90 + (y / H) * 120);
+        srcData[o + 2] = 140;
+        srcData[o + 3] = 255;
+      } else {
+        srcData[o] = 255; srcData[o + 1] = 0; srcData[o + 2] = 255; srcData[o + 3] = 0;
+      }
+    }
+  }
+  const img = { w: W, h: H, channels: 4, data: srcData };
+  const ring = [[6, 6], [42, 6], [42, 42], [6, 42]];
+  const mesh = shapeMesh(ring, 9);
+  const bend = deformer(mesh);
+  const bent = bend([[0, [8, 8]], [1, [44, 10]], [6, [40, 44]]], { rounds: 12 });
+
+  const { g, buf } = makeTarget(60, 60);
+  drawMesh(g, img, mesh, bent, { box: [0, 0, W, H] });
+  // Check interior region well inside bent polygon: zero unlit seam gaps and zero magenta straight-alpha leak (red stays <= 24).
+  let seamHoles = 0, magentaLeak = 0;
+  for (let y = 18; y <= 32; y++) {
+    for (let x = 18; x <= 32; x++) {
+      const o = (y * 60 + x) * 4;
+      if (buf[o + 3] !== 255) seamHoles++;
+    }
+  }
+  for (let p = 0; p < 60 * 60; p++) {
+    if (buf[p * 4 + 3] > 0 && buf[p * 4] > 28) magentaLeak++;
+  }
+  assert.equal(seamHoles, 0, 'shared interior triangle edges leave zero seam holes');
+  assert.equal(magentaLeak, 0, 'alpha-0 texels never bleed hidden magenta RGB');
+
+  // Canvas / sprite stand-in source works identically.
+  const spriteCanvas = {
+    width: W, height: H,
+    getContext: () => ({ getImageData: () => ({ width: W, height: H, data: new Uint8ClampedArray(srcData) }) }),
+  };
+  const second = makeTarget(60, 60);
+  drawMesh(second.g, spriteCanvas, mesh, bent);
+  let canvasDiff = -1;
+  for (let i = 0; i < buf.length; i++) if (second.buf[i] !== buf[i]) { canvasDiff = i; break; }
+  assert.equal(canvasDiff, -1, 'canvas/sprite source warps identically to solved image');
+
+  // VectorSurface refusal and recordMarks integration.
+  assert.throws(() => drawMesh(new VectorSurface({ w: 60, h: 60 }), img, mesh, bent), /drawMesh: a vector surface has no pixels/);
+  const { recordMarks } = require('../tools/contact-sheet.js');
+  const marks = recordMarks({ w: 60, h: 60 }, (rg) => drawMesh(rg, img, mesh, mesh.points));
+  assert.equal(marks.length, 1);
+  assert.equal(marks[0].op, 'drawImage');
+  assert.deepEqual(marks[0].box, [6, 6, 42, 42]);
+  assert.throws(() => drawMesh(g, img, mesh, bent.slice(1)), /TypeError: drawMesh: points must have one finite/);
+  assert.throws(() => drawMesh(g, img, { points: mesh.points, triangles: [[0, 1, 999]] }, bent), /TypeError: drawMesh: each triangle must be three valid indices/);
+});
+
+test('inpaintMask fills occluded pixels smoothly across multi-scale holes while keeping unmasked pixels bit-identical', () => {
+  const w = 40, h = 32;
+  const data = new Uint8Array(w * h * 3);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 3;
+      data[o] = Math.round(30 + (x / (w - 1)) * 180);
+      data[o + 1] = Math.round(50 + (y / (h - 1)) * 150);
+      data[o + 2] = 120;
+    }
+  }
+  const hole = (x, y) => x >= 12 && x < 28 && y >= 9 && y < 23;
+  const damaged = data.slice();
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (hole(x, y)) { const o = (y * w + x) * 3; damaged[o] = 0; damaged[o + 1] = 255; damaged[o + 2] = 0; }
+    }
+  }
+  const healed = inpaintMask({ w, h, channels: 3, data: damaged }, hole, { passes: 28 });
+  let unmaskedChanged = 0, maxErr = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 3;
+      if (!hole(x, y)) {
+        if (healed.data[o] !== damaged[o] || healed.data[o + 1] !== damaged[o + 1] || healed.data[o + 2] !== damaged[o + 2]) unmaskedChanged++;
+      } else {
+        for (let c = 0; c < 3; c++) maxErr = Math.max(maxErr, Math.abs(healed.data[o + c] - data[o + c]));
+      }
+    }
+  }
+  assert.equal(unmaskedChanged, 0, 'unmasked pixels stay bit-identical');
+  assert.ok(maxErr <= 6, `inpainted 16x14 hole converges to smooth harmonic ramp (maxErr=${maxErr})`);
+  const byteMask = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (hole(x, y)) byteMask[y * w + x] = 1;
+  assert.deepEqual(inpaintMask({ w, h, channels: 3, data: damaged }, { w, h, data: byteMask }, { passes: 28 }).data, healed.data);
+  assert.throws(() => inpaintMask({ w, h, channels: 3, data: damaged }, new Uint8Array(5)), /RangeError: inpaintMask: mask length must be/);
+  assert.throws(() => inpaintMask({ w, h, channels: 3, data: damaged }, hole, { passes: 0 }), /RangeError: inpaintMask: passes/);
 });

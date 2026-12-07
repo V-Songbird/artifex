@@ -411,7 +411,7 @@ test('images are opt-in, and every malformed declaration is refused by name', ()
   assert.equal(refused({ 'my-photo': img }), 'images: "my-photo" must be a name of letters and digits that starts with a lowercase letter, such as photo or ground2');
   assert.ok(validate({ ...minimal(), images: { groundTwo2: img } }), 'camelCase with digits is a name');
   assert.equal(refused({ photo: null }), 'images: images.photo must be { w, h, channels, pixels, source, rights }');
-  assert.equal(refused({ photo: { ...img, url: 'x' } }), 'images: images.photo: unknown key(s): url; known: w, h, channels, pixels, source, rights');
+  assert.equal(refused({ photo: { ...img, url: 'x' } }), 'images: images.photo: unknown key(s): url; known: w, h, channels, pixels, source, rights, encoding, trim');
   assert.equal(refused({ photo: { ...img, w: 2.5 } }), 'images: images.photo.w must be a positive whole number of pixels');
   assert.equal(refused({ photo: { ...img, h: 0 } }), 'images: images.photo.h must be a positive whole number of pixels');
   assert.equal(refused({ photo: { ...img, w: 4097, h: 4096 } }), 'images: images.photo is 4097 x 4096 = 16781312 pixels, over the 16777216 one image may hold');

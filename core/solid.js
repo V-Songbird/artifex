@@ -1608,6 +1608,7 @@ function sdfOutlines(field, cam, opt = {}) {
     lipschitz = 1,
     suggestive = true,
     hatch = false,
+    regions = false,
   } = opt;
   if (!(step > 0 && Number.isFinite(step))) throw new RangeError(`sdfOutlines: step must be a spacing over 0, got ${step}`);
   if (!(Number.isFinite(near) && near > 0 && Number.isFinite(far) && far > near)) {
@@ -1621,6 +1622,9 @@ function sdfOutlines(field, cam, opt = {}) {
   }
   if (hatch !== false && hatch !== true && !(hatch && typeof hatch === 'object')) {
     throw new TypeError('sdfOutlines: hatch must be false, true or an options object');
+  }
+  if (regions !== false && regions !== true && !(regions && typeof regions === 'object' && !Array.isArray(regions))) {
+    throw new TypeError('sdfOutlines: regions must be false, true or an options object');
   }
   const root = asSdf('sdfOutlines', field, lipschitz);
   const [fx0, fy0, fw, fh] = cd.frame;
@@ -1741,6 +1745,198 @@ function sdfOutlines(field, cam, opt = {}) {
   }
 
   const out = [];
+
+  // --- 0. Closed depth-ordered 2D part / light-plane regions ---
+  if (regions) {
+    const rOpt = regions === true ? {} : regions;
+    const {
+      light: rLight = [-0.4, -0.6, 0.7],
+      bands = 3,
+      parts = null,
+      minArea = step * step * 0.5,
+    } = rOpt;
+    if (!(Number.isInteger(bands) && bands >= 1 && bands <= 16)) {
+      throw new RangeError(`sdfOutlines: regions.bands must be a whole number from 1 to 16, got ${bands}`);
+    }
+    if (!(Number.isFinite(minArea) && minArea >= 0)) {
+      throw new RangeError(`sdfOutlines: regions.minArea must be 0 or more, got ${minArea}`);
+    }
+    if (rLight !== null) {
+      point3('sdfOutlines', 'regions.light', rLight);
+      if (Math.hypot(...rLight) === 0) throw new RangeError('sdfOutlines: regions.light must not be [0, 0, 0]');
+    }
+    const rLightU = rLight ? unit(rLight) : null;
+    let partList = null;
+    if (parts !== null) {
+      if (!Array.isArray(parts) || parts.length === 0) {
+        throw new TypeError('sdfOutlines: regions.parts must be a non-empty list of SDFs or { name, sdf } entries');
+      }
+      partList = parts.map((entry, idx) => {
+        if (typeof entry === 'function') return { name: idx, sdf: entry };
+        const fn = entry && typeof entry === 'object'
+          ? (typeof entry.sdf === 'function' ? entry.sdf : typeof entry.field === 'function' ? entry.field : null)
+          : null;
+        if (fn) {
+          return { name: entry.name !== undefined ? entry.name : idx, sdf: fn };
+        }
+        throw new TypeError(`sdfOutlines: regions.parts[${idx}] must be an SDF function or { name, sdf }`);
+      });
+    }
+
+    const totalQ = w * h;
+    const partId = new Int32Array(totalQ).fill(-1);
+    const bandId = new Int32Array(totalQ).fill(-1);
+    const cellTone = new Float64Array(totalQ);
+    for (let q = 0; q < totalQ; q++) {
+      if (!hit[q]) continue;
+      const nVec = [normal[q * 3], normal[q * 3 + 1], normal[q * 3 + 2]];
+      const tVal = rLightU ? Math.min(1, Math.max(0, dot(nVec, rLightU) * 0.5 + 0.5)) : 0.5;
+      cellTone[q] = tVal;
+      bandId[q] = bands === 1 ? 0 : Math.min(bands - 1, Math.floor(tVal * bands));
+      if (partList) {
+        const p3 = posAt(q);
+        let bestK = 0, bestD = Infinity;
+        for (let k = 0; k < partList.length; k++) {
+          const dk = partList[k].sdf(p3[0], p3[1], p3[2]);
+          if (dk < bestD) { bestD = dk; bestK = k; }
+        }
+        partId[q] = bestK;
+      } else {
+        partId[q] = 0;
+      }
+    }
+
+    // Marching-squares binary contour tracer on padded (cw x ch) masks.
+    const MS_SEG = [
+      [], [[3, 2]], [[2, 1]], [[3, 1]], [[0, 1]], [[3, 0], [2, 1]], [[0, 2]], [[3, 0]],
+      [[0, 3]], [[0, 2]], [[0, 1], [3, 2]], [[0, 1]], [[3, 1]], [[2, 1]], [[3, 2]], [],
+    ];
+    const MS_EX = [0.5, 1, 0.5, 0], MS_EY = [0, 0.5, 1, 0.5];
+    const MS_SX = [0, 1, 0, -1], MS_SY = [-1, 0, 1, 0];
+    const MS_OTHER = new Int8Array(64).fill(-1);
+    for (let mc = 1; mc < 15; mc++) for (const [a, b] of MS_SEG[mc]) { MS_OTHER[mc * 4 + a] = b; MS_OTHER[mc * 4 + b] = a; }
+
+    const compSeen = new Uint8Array(totalQ);
+    const bfs = new Int32Array(totalQ);
+    const extracted = [];
+    const scaleX = fw / cols, scaleY = fh / rows;
+
+    for (let q0 = 0; q0 < totalQ; q0++) {
+      if (!hit[q0] || compSeen[q0]) continue;
+      compSeen[q0] = 1;
+      let head = 0, tail = 0;
+      bfs[tail++] = q0;
+      let iMin = w, iMax = -1, jMin = h, jMax = -1;
+      let dSum = 0, tSum = 0, nxSum = 0, nySum = 0, nzSum = 0;
+      const pTarget = partId[q0], bTarget = bandId[q0];
+
+      while (head < tail) {
+        const q = bfs[head++];
+        const i = q % w, j = (q - i) / w;
+        if (i < iMin) iMin = i;
+        if (i > iMax) iMax = i;
+        if (j < jMin) jMin = j;
+        if (j > jMax) jMax = j;
+        dSum += depth[q];
+        tSum += cellTone[q];
+        nxSum += normal[q * 3]; nySum += normal[q * 3 + 1]; nzSum += normal[q * 3 + 2];
+        const tryNb = (nq) => {
+          if (compSeen[nq] || !hit[nq] || partId[nq] !== pTarget || bandId[nq] !== bTarget) return;
+          if (isAirGap(q, nq)) return;
+          compSeen[nq] = 1;
+          bfs[tail++] = nq;
+        };
+        if (i > 0) tryNb(q - 1);
+        if (i < w - 1) tryNb(q + 1);
+        if (j > 0) tryNb(q - w);
+        if (j < h - 1) tryNb(q + w);
+      }
+
+      const mCols = iMax - iMin + 3, mRows = jMax - jMin + 3;
+      const mask = new Uint8Array(mCols * mRows);
+      for (let k = 0; k < tail; k++) {
+        const q = bfs[k], i = q % w, j = (q - i) / w;
+        mask[(j - jMin + 1) * mCols + (i - iMin + 1)] = 1;
+      }
+      const cw = mCols - 1, ch = mRows - 1, used = new Uint8Array(cw * ch);
+      const kindAt = (ci, cj) => {
+        const p = cj * mCols + ci;
+        return (mask[p] << 3) | (mask[p + 1] << 2) | (mask[p + mCols + 1] << 1) | mask[p + mCols];
+      };
+      const loops = [];
+      for (let cj0 = 0; cj0 < ch; cj0++) {
+        for (let ci0 = 0; ci0 < cw; ci0++) {
+          const mc = kindAt(ci0, cj0);
+          if (mc === 0 || mc === 15) continue;
+          for (const [ea, eb] of MS_SEG[mc]) {
+            const k0 = cj0 * cw + ci0;
+            if (used[k0] & (1 << ea)) continue;
+            used[k0] |= (1 << ea) | (1 << eb);
+            const mapPt = (ci, cj, e) => {
+              const gx = ci + MS_EX[e] + iMin - 1, gy = cj + MS_EY[e] + jMin - 1;
+              return [fx0 + gx * scaleX, fy0 + gy * scaleY];
+            };
+            const pts = [mapPt(ci0, cj0, ea)];
+            for (let ci = ci0, cj = cj0, e = eb; !(ci + MS_SX[e] === ci0 && cj + MS_SY[e] === cj0 && (e ^ 2) === ea);) {
+              pts.push(mapPt(ci, cj, e));
+              ci += MS_SX[e]; cj += MS_SY[e];
+              const into = e ^ 2;
+              e = MS_OTHER[kindAt(ci, cj) * 4 + into];
+              used[cj * cw + ci] |= (1 << into) | (1 << e);
+            }
+            loops.push({ pts, ci0, cj0, ea, eb });
+          }
+        }
+      }
+
+      const outers = [], holes = [];
+      for (const lp of loops) {
+        const raw = lp.pts;
+        let signed = 0;
+        for (let k = 0; k < raw.length; k++) {
+          const [ax, ay] = raw[k], [bx, by] = raw[(k + 1) % raw.length];
+          signed += ax * by - bx * ay;
+        }
+        const area = Math.abs(signed) * 0.5;
+        if (area < minArea) continue;
+        // Probe half a grid cell inward to distinguish outer boundary from interior hole.
+        const a0 = [lp.ci0 + MS_EX[lp.ea], lp.cj0 + MS_EY[lp.ea]];
+        const b0 = [lp.ci0 + MS_EX[lp.eb], lp.cj0 + MS_EY[lp.eb]];
+        const dl = Math.hypot(b0[0] - a0[0], b0[1] - a0[1]) || 1;
+        const gSigned = raw.reduce((s, _, k) => {
+          const pA = raw[k], pB = raw[(k + 1) % raw.length];
+          return s + ((pA[0] - fx0) / scaleX) * ((pB[1] - fy0) / scaleY) - ((pB[0] - fx0) / scaleX) * ((pA[1] - fy0) / scaleY);
+        }, 0);
+        const side = gSigned > 0 ? 0.5 / dl : -0.5 / dl;
+        const px = Math.round((a0[0] + b0[0]) * 0.5 - (b0[1] - a0[1]) * side);
+        const py = Math.round((a0[1] + b0[1]) * 0.5 + (b0[0] - a0[0]) * side);
+        const insideMask = px >= 0 && px < mCols && py >= 0 && py < mRows && mask[py * mCols + px] === 1;
+        if (insideMask) outers.push({ pts: raw, area });
+        else holes.push({ pts: raw, area });
+      }
+      if (!outers.length) continue;
+      outers.sort((a, b) => b.area - a.area);
+      const nl = Math.hypot(nxSum, nySum, nzSum) || 1;
+      const meanDepth = dSum / tail, meanTone = tSum / tail;
+      const partVal = partList ? partList[pTarget].name : 0;
+      for (let oi = 0; oi < outers.length; oi++) {
+        extracted.push({
+          kind: 'region',
+          points: outers[oi].pts,
+          holes: oi === 0 ? holes.map((h0) => h0.pts) : [],
+          depth: meanDepth,
+          normal: [nxSum / nl, nySum / nl, nzSum / nl],
+          tone: meanTone,
+          band: bTarget,
+          part: partVal,
+          hidden: false,
+        });
+      }
+    }
+    // Painter's order: farthest depth first, nearest depth last.
+    extracted.sort((a, b) => b.depth - a.depth);
+    out.push(...extracted);
+  }
   const emitChained = (kind, segs, depthMap, minLen = 0) => {
     const depthAt = new Map();
     for (const seg of segs) for (const p of seg) depthAt.set(`${p[0]},${p[1]}`, depthMap.get(seg));

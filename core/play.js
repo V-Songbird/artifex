@@ -25,10 +25,11 @@ const MAX_TARGETS = 256;
 const MAX_LIVE_CUES = 24;
 const POINTER = ['down', 'move', 'up'];
 const TARGET_KEYS = ['name', 'label', 'x', 'y', 'w', 'h', 'cx', 'cy', 'r', 'points'];
+const PANEL_KEYS = ['title', 'body', 'rows', 'actions'];
 
 const refuse = (cause) => new PieceError('play: ' + cause);
 
-/** Why `row`, a log row, is malformed, or null: [tick, down | move | up, x, y] or [tick, 'key', key, down]. */
+/** Why `row`, a log row, is malformed, or null: [tick, down | move | up, x, y], [tick, 'key', key, down] or [tick, 'action', target, action]. */
 function rowShape(row) {
   const kind = row[1];
   if (POINTER.includes(kind)) {
@@ -38,6 +39,11 @@ function rowShape(row) {
     return row.length === 4 && typeof row[2] === 'string' && row[2].length >= 1 && row[2].length <= 32 && typeof row[3] === 'boolean'
       ? null : "a key row is [tick, 'key', key, down]";
   }
+  if (kind === 'action') {
+    return row.length === 4 && typeof row[2] === 'string' && row[2].trim().length >= 1 && row[2].length <= 64
+      && typeof row[3] === 'string' && row[3].trim().length >= 1 && row[3].length <= 64
+      ? null : "an action row is [tick, 'action', target, action]";
+  }
   return null;
 }
 
@@ -45,8 +51,15 @@ function rowShape(row) {
 function rowOf(e, i, tick, p) {
   if (!e || typeof e !== 'object') throw refuse(`input ${i} must be an object`);
   const pointer = POINTER.includes(e.kind);
-  if (!pointer && e.kind !== 'key') {
-    throw refuse(`input ${i} has kind ${JSON.stringify(e.kind)}; an input is down, move or up with x and y, or key with key and down`);
+  if (!pointer && e.kind !== 'key' && e.kind !== 'action') {
+    throw refuse(`input ${i} has kind ${JSON.stringify(e.kind)}; an input is down, move or up with x and y, or key with key and down, or action with target and action`);
+  }
+  if (e.kind === 'action') {
+    if (!p.play.panel) throw refuse(`input ${i} is a panel action and ${p.name} declares no play.panel`);
+    if (!p.play.inputs.includes('pointer')) throw refuse(`input ${i} is a pointer input and ${p.name} listens only to ${p.play.inputs.join(' and ')}`);
+    const row = [tick, 'action', e.target, e.action];
+    if (rowShape(row)) throw refuse(`input ${i}, an action, needs non-empty target and action names of at most 64 characters`);
+    return row;
   }
   const need = pointer ? 'pointer' : 'key';
   if (!p.play.inputs.includes(need)) throw refuse(`input ${i} is a ${need} input and ${p.name} listens only to ${p.play.inputs.join(' and ')}`);
@@ -57,7 +70,11 @@ function rowOf(e, i, tick, p) {
 }
 
 /** A row as the input step is handed: a fresh object, so step cannot change the log. */
-const inputOf = (row) => (row[1] === 'key' ? { kind: 'key', key: row[2], down: row[3] } : { kind: row[1], x: row[2], y: row[3] });
+const inputOf = (row) => {
+  if (row[1] === 'key') return { kind: 'key', key: row[2], down: row[3] };
+  if (row[1] === 'action') return { kind: 'action', target: row[2], action: row[3] };
+  return { kind: row[1], x: row[2], y: row[3] };
+};
 
 /** Rows with each run of moves folded to its last move: within one tick only where the pointer ended counts. */
 function folded(rows) {
@@ -225,6 +242,159 @@ function hitPoint(targets, name) {
     }
   }
   return null;
+}
+
+/** Validate and copy the detail card returned by `play.panel(state, target)`. */
+function evalPanel(fn, state, targetName) {
+  if (typeof targetName !== 'string' || !targetName.trim() || targetName.length > 64) {
+    throw refuse('panel: target must be a non-empty target name of at most 64 characters');
+  }
+  const raw = fn(state, targetName);
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw refuse('play.panel(state, target) must return { title, body?, rows?, actions? } or null');
+  }
+  const extra = Object.keys(raw).filter((k) => !PANEL_KEYS.includes(k));
+  if (extra.length) throw refuse(`play.panel: unknown key(s): ${extra.join(', ')}`);
+  if (typeof raw.title !== 'string' || !raw.title.trim() || raw.title.length > 120) {
+    throw refuse('play.panel: title must be a non-empty string of at most 120 characters');
+  }
+  const out = { title: raw.title };
+  if (raw.body !== undefined && raw.body !== null) {
+    if (typeof raw.body !== 'string' || raw.body.length > 600) {
+      throw refuse('play.panel: body must be a string of at most 600 characters');
+    }
+    if (raw.body) out.body = raw.body;
+  }
+  if (raw.rows !== undefined && raw.rows !== null) {
+    if (!Array.isArray(raw.rows) || raw.rows.length > 16) {
+      throw refuse('play.panel: rows must be a list of at most 16 [label, value] pairs');
+    }
+    out.rows = raw.rows.map((pair, idx) => {
+      if (!Array.isArray(pair) || pair.length !== 2) throw refuse(`play.panel: rows[${idx}] must be [label, value]`);
+      const [lbl, val] = pair;
+      if (typeof lbl !== 'string' || !lbl.trim() || lbl.length > 80) {
+        throw refuse(`play.panel: rows[${idx}] label must be a non-empty string of at most 80 characters`);
+      }
+      const valText = typeof val === 'number' && Number.isFinite(val) ? String(val) : val;
+      if (typeof valText !== 'string' || valText.length > 160) {
+        throw refuse(`play.panel: rows[${idx}] value must be a finite number or string of at most 160 characters`);
+      }
+      return [lbl, valText];
+    });
+  } else {
+    out.rows = [];
+  }
+  if (raw.actions !== undefined && raw.actions !== null) {
+    if (!Array.isArray(raw.actions) || raw.actions.length > 8) {
+      throw refuse('play.panel: actions must be a list of at most 8 { name, label } buttons');
+    }
+    const seen = new Set();
+    out.actions = raw.actions.map((act, idx) => {
+      if (!act || typeof act !== 'object' || Array.isArray(act)) {
+        throw refuse(`play.panel: actions[${idx}] must be { name, label }`);
+      }
+      const actExtra = Object.keys(act).filter((k) => k !== 'name' && k !== 'id' && k !== 'label');
+      if (actExtra.length) throw refuse(`play.panel: actions[${idx}] unknown key(s): ${actExtra.join(', ')}`);
+      if (act.name !== undefined && act.id !== undefined && act.name !== act.id) {
+        throw refuse(`play.panel: actions[${idx}] cannot give differing name and id`);
+      }
+      const actName = act.name !== undefined ? act.name : act.id;
+      if (typeof actName !== 'string' || !actName.trim() || actName.length > 64) {
+        throw refuse(`play.panel: actions[${idx}].name must be a non-empty string of at most 64 characters`);
+      }
+      if (seen.has(actName)) throw refuse(`play.panel: duplicate action name ${JSON.stringify(actName)}`);
+      seen.add(actName);
+      if (typeof act.label !== 'string' || !act.label.trim() || act.label.length > 80) {
+        throw refuse(`play.panel: actions[${idx}].label must be a non-empty string of at most 80 characters`);
+      }
+      return { name: actName, label: act.label };
+    });
+  } else {
+    out.actions = [];
+  }
+  return out;
+}
+
+/** Validated detail card of `piece` for `targetName` at `state`, or `null`. */
+function panelAt(piece, state, targetName) {
+  const p = playable(piece);
+  return p.play.panel ? evalPanel(p.play.panel, state, targetName) : null;
+}
+
+/**
+ * Reduced-motion-aware 2.5D pointer camera/layer parallax offset `{ x, y, normX, normY, at(depth) }`.
+ * Returns zero offset whenever `opt.reducedMotion` is true or `pointer` is null/undefined.
+ */
+function pointerParallax(pointer, size, opt = {}) {
+  const sw = Array.isArray(size) ? size[0] : size && size.w;
+  const sh = Array.isArray(size) ? size[1] : size && size.h;
+  if (!(Number.isFinite(sw) && sw > 0 && Number.isFinite(sh) && sh > 0)) {
+    throw refuse('pointerParallax: size must be { w, h } or [w, h] with positive finite dimensions');
+  }
+  size = { w: sw, h: sh };
+  if (opt === null || typeof opt !== 'object' || Array.isArray(opt)) {
+    throw refuse('pointerParallax: opt must be an options object');
+  }
+  const maxOffset = opt.maxOffset !== undefined ? opt.maxOffset : opt.maxShift !== undefined ? opt.maxShift : 16;
+  const { reducedMotion = false, deadzone = 0, curve = 1, clamp = true } = opt;
+  let maxX, maxY;
+  if (Array.isArray(maxOffset)) {
+    if (maxOffset.length !== 2 || !maxOffset.every((v) => Number.isFinite(v) && v >= 0)) {
+      throw refuse('pointerParallax: maxOffset must be a non-negative number or [maxX, maxY]');
+    }
+    [maxX, maxY] = maxOffset;
+  } else if (Number.isFinite(maxOffset) && maxOffset >= 0) {
+    maxX = maxOffset; maxY = maxOffset;
+  } else {
+    throw refuse('pointerParallax: maxOffset must be a non-negative number or [maxX, maxY]');
+  }
+  if (typeof reducedMotion !== 'boolean') throw refuse('pointerParallax: reducedMotion must be true or false');
+  if (!(Number.isFinite(deadzone) && deadzone >= 0 && deadzone < 1)) {
+    throw refuse('pointerParallax: deadzone must be in [0, 1)');
+  }
+  if (!(Number.isFinite(curve) && curve > 0)) {
+    throw refuse('pointerParallax: curve must be a positive finite number');
+  }
+  if (typeof clamp !== 'boolean') throw refuse('pointerParallax: clamp must be true or false');
+
+  const zero = { x: 0, y: 0, normX: 0, normY: 0, at: () => [0, 0] };
+  if (reducedMotion || pointer === null || pointer === undefined) return zero;
+  let px, py;
+  if (Array.isArray(pointer)) {
+    if (pointer.length < 2 || !Number.isFinite(pointer[0]) || !Number.isFinite(pointer[1])) {
+      throw refuse('pointerParallax: pointer must be { x, y }, [x, y] or null');
+    }
+    [px, py] = pointer;
+  } else if (typeof pointer === 'object' && Number.isFinite(pointer.x) && Number.isFinite(pointer.y)) {
+    px = pointer.x; py = pointer.y;
+  } else {
+    throw refuse('pointerParallax: pointer must be { x, y }, [x, y] or null');
+  }
+
+  let nx = (px - size.w * 0.5) / (size.w * 0.5);
+  let ny = (py - size.h * 0.5) / (size.h * 0.5);
+  if (clamp) {
+    nx = Math.min(1, Math.max(-1, nx));
+    ny = Math.min(1, Math.max(-1, ny));
+  }
+  const shapeAxis = (v) => {
+    const a = Math.abs(v);
+    if (a <= deadzone) return 0;
+    const u = (a - deadzone) / (1 - deadzone);
+    const bounded = clamp ? Math.min(1, u) : u;
+    return Math.sign(v) * (curve === 1 ? bounded : Math.pow(bounded, curve));
+  };
+  nx = shapeAxis(nx);
+  ny = shapeAxis(ny);
+  const x = nx * maxX, y = ny * maxY;
+  return {
+    x, y, normX: nx, normY: ny,
+    at(depth = 1) {
+      if (!Number.isFinite(depth)) throw refuse('pointerParallax.at: depth must be a finite number');
+      return [x * depth, y * depth];
+    },
+  };
 }
 
 /**
@@ -452,8 +622,10 @@ function session(piece, seed, params, opt = {}) {
       if (s.log.length + rows.length > MAX_EVENTS) throw refuse(`a session's log holds at most ${MAX_EVENTS} inputs`);
       let stepInputs;
       if (p.play.targets) {
-        const live = rows.some((r) => r[1] !== 'key') ? evalTargets(p.play.targets, solved.state, tick / p.play.hz) : null;
-        stepInputs = rows.map((row) => (row[1] === 'key' ? inputOf(row) : { kind: row[1], x: row[2], y: row[3], target: hitTarget(live, row[2], row[3]) }));
+        const live = rows.some((r) => POINTER.includes(r[1])) ? evalTargets(p.play.targets, solved.state, tick / p.play.hz) : null;
+        stepInputs = rows.map((row) => (POINTER.includes(row[1])
+          ? { kind: row[1], x: row[2], y: row[3], target: hitTarget(live, row[2], row[3]) }
+          : inputOf(row)));
       } else {
         stepInputs = rows.map(inputOf);
       }
@@ -465,6 +637,7 @@ function session(piece, seed, params, opt = {}) {
       return s;
     },
     targets: (t = s.tick / p.play.hz) => (p.play.targets ? evalTargets(p.play.targets, solved.state, t) : []),
+    panel: (target) => (p.play.panel ? evalPanel(p.play.panel, solved.state, target) : null),
     describe: () => (p.play.describe ? String(p.play.describe(solved.state)) : null),
     // The saved session: the solve's manifest fields, then the tick rate, the ticks played and the log.
     save: () => ({ ...solved.manifest, hz: p.play.hz, ticks: s.tick, log: s.log.map((row) => row.slice()), ...(s.reducedMotion && { reducedMotion: true }) }),
@@ -514,9 +687,10 @@ function checkSession(p, file) {
     if (row[0] < 1) throw no(`log row ${i} is at tick ${row[0]}; ticks start at 1`);
     if (row[0] > file.ticks) throw no(`log row ${i} is at tick ${row[0]}, after the session's ${file.ticks} ticks`);
     if (i && row[0] < log[i - 1][0]) throw no(`log row ${i} is at tick ${row[0]}, before row ${i - 1}'s tick ${log[i - 1][0]}; rows are in tick order`);
-    if (!POINTER.includes(row[1]) && row[1] !== 'key') throw no(`log row ${i} has kind ${JSON.stringify(row[1])}; a row is down, move, up or key`);
+    if (!POINTER.includes(row[1]) && row[1] !== 'key' && row[1] !== 'action') throw no(`log row ${i} has kind ${JSON.stringify(row[1])}; a row is down, move, up, key or action`);
     const bad = rowShape(row);
     if (bad) throw no(`log row ${i}: ${bad}`);
+    if (row[1] === 'action' && !p.play.panel) throw no(`log row ${i} is a panel action and ${p.name} declares no play.panel`);
     const need = row[1] === 'key' ? 'key' : 'pointer';
     if (!p.play.inputs.includes(need)) throw no(`log row ${i} is a ${need} input and ${p.name} listens only to ${p.play.inputs.join(' and ')}`);
   }
@@ -735,6 +909,6 @@ function autoSession(piece, opt = {}) {
 
 module.exports = {
   session, rerun, checkSession, digest, film, cueNode, cueEstimate, renderCues,
-  targetsAt, hitTarget, targetCenter, hitPoint, smallTargets, autoSession,
+  targetsAt, targetBounds, hitTarget, targetCenter, hitPoint, smallTargets, panelAt, pointerParallax, autoSession,
   CUE_KINDS, MAX_EVENTS, MAX_TICKS, MIN_TARGET_PX, MAX_TARGETS, MAX_LIVE_CUES,
 };

@@ -25,9 +25,11 @@
 
 const { sibling } = require('./layer.js');
 const { hex, toLinear, toSRGB, oklabOfLinear } = require('./colour.js');
-const { distance } = require('./maps.js');
+const { distance, inpaintMask } = require('./maps.js');
 
 const KEYS = ['w', 'h', 'channels', 'pixels', 'source', 'rights'];
+const OPTIONAL = ['encoding', 'trim'];
+const KNOWN = [...KEYS, ...OPTIONAL];
 // A name `state.images.<name>` can be written with a dot.
 const NAME = /^[a-z][a-zA-Z0-9]*$/;
 // The most pixels one image may hold: 2^24, 64 MB as RGBA on a canvas, the
@@ -49,24 +51,209 @@ function check(v) {
     if (!NAME.test(name)) return `${JSON.stringify(name)} must be a name of letters and digits that starts with a lowercase letter, such as photo or ground2`;
     const at = `images.${name}`;
     if (!img || typeof img !== 'object' || Array.isArray(img)) return `${at} must be { ${KEYS.join(', ')} }`;
-    const extra = Object.keys(img).filter((k) => !KEYS.includes(k));
-    if (extra.length) return `${at}: unknown key(s): ${extra.join(', ')}; known: ${KEYS.join(', ')}`;
+    const extra = Object.keys(img).filter((k) => !KNOWN.includes(k));
+    if (extra.length) return `${at}: unknown key(s): ${extra.join(', ')}; known: ${KNOWN.join(', ')}`;
     for (const k of ['w', 'h']) {
       if (!(Number.isInteger(img[k]) && img[k] > 0)) return `${at}.${k} must be a positive whole number of pixels`;
     }
     if (img.w * img.h > MAX_PIXELS) return `${at} is ${img.w} x ${img.h} = ${img.w * img.h} pixels, over the ${MAX_PIXELS} one image may hold`;
     if (![1, 3, 4].includes(img.channels)) return `${at}.channels must be 1 (grey), 3 (RGB) or 4 (RGBA)`;
-    const n = img.w * img.h * img.channels;
+    let tx = 0, ty = 0, tw = img.w, th = img.h;
+    if (img.trim !== undefined) {
+      if (img.channels !== 4) return `${at}.trim applies only to 4-channel RGBA images, got channels ${img.channels}`;
+      if (!Array.isArray(img.trim) || img.trim.length !== 4 || !img.trim.every((q) => Number.isInteger(q) && q >= 0)) {
+        return `${at}.trim must be [x, y, w, h] of non-negative whole numbers`;
+      }
+      [tx, ty, tw, th] = img.trim;
+      const emptyTrim = tx === 0 && ty === 0 && tw === 0 && th === 0;
+      if (!emptyTrim && !(tw > 0 && th > 0 && tx + tw <= img.w && ty + th <= img.h)) {
+        return `${at}.trim [${tx}, ${ty}, ${tw}, ${th}] must lie inside ${img.w} x ${img.h}`;
+      }
+    }
+    if (img.encoding !== undefined && img.encoding !== 'raw' && img.encoding !== 'deflate') {
+      return `${at}.encoding must be 'raw' or 'deflate', got ${JSON.stringify(img.encoding)}`;
+    }
+    const n = tw * th * img.channels;
     if (typeof img.pixels !== 'string' || img.pixels.length % 4 || !BASE64.test(img.pixels)) {
       return `${at}.pixels is not base64 text; npm run image writes it`;
     }
     // The bytes the text holds, from its length and padding, so a wrong size is refused without decoding it.
     const holds = img.pixels.length / 4 * 3 - (img.pixels.endsWith('==') ? 2 : img.pixels.endsWith('=') ? 1 : 0);
-    if (holds !== n) return `${at}.pixels must be base64 text of ${img.w} x ${img.h} x ${img.channels} = ${n} bytes; it holds ${holds}`;
+    if (img.encoding === undefined || img.encoding === 'raw') {
+      if (holds !== n) return `${at}.pixels must be base64 text of ${tw} x ${th} x ${img.channels} = ${n} bytes; it holds ${holds}`;
+    } else if (holds > n + 65536) {
+      return `${at}.pixels holds ${holds} compressed bytes, over the ${n + 65536} allowed for ${n} raw bytes`;
+    }
     if (!named(img.source)) return `${at}.source must name where the image came from, such as the user's own photo or a URL, in at most ${TEXT} characters`;
     if (!named(img.rights)) return `${at}.rights must say whose the image is and on what terms, as the user gave them, in at most ${TEXT} characters; the library grants none`;
+    if (img.encoding === 'deflate') {
+      try { entry(img); } catch (err) { return `${at}.pixels is not valid deflate data: ${err.message}`; }
+    }
   }
   return null;
+}
+
+// Pure-JS synchronous RFC 1951 raw DEFLATE decoder for Node and browser solves.
+const CL_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+const LEN_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+const LEN_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+const DIST_BASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+const DIST_EXTRA = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+let FIXED_LIT = null, FIXED_DIST = null;
+
+function buildHuff(lengths) {
+  let maxBits = 0;
+  const blCount = new Int32Array(16);
+  for (let i = 0; i < lengths.length; i++) {
+    const l = lengths[i];
+    if (l > 0) { blCount[l]++; if (l > maxBits) maxBits = l; }
+  }
+  if (maxBits === 0) return { table: new Int32Array(1).fill(-1), maxBits: 0, mask: 0 };
+  let left = 1;
+  for (let b = 1; b <= maxBits; b++) {
+    left = (left << 1) - blCount[b];
+    if (left < 0) throw new Error('oversubscribed Huffman tree');
+  }
+  const nextCode = new Int32Array(16);
+  let code = 0;
+  for (let b = 1; b <= maxBits; b++) {
+    code = (code + blCount[b - 1]) << 1;
+    nextCode[b] = code;
+  }
+  const size = 1 << maxBits, table = new Int32Array(size).fill(-1);
+  for (let sym = 0; sym < lengths.length; sym++) {
+    const len = lengths[sym];
+    if (!len) continue;
+    const c = nextCode[len]++;
+    let rev = 0;
+    for (let b = 0; b < len; b++) rev = (rev << 1) | ((c >>> b) & 1);
+    const val = (sym << 5) | len, step = 1 << len;
+    for (let idx = rev; idx < size; idx += step) table[idx] = val;
+  }
+  return { table, maxBits, mask: size - 1 };
+}
+
+function inflateRaw(src, expectedLen) {
+  if (!(src instanceof Uint8Array)) throw new TypeError('inflateRaw: expected a Uint8Array');
+  const hasExpected = expectedLen !== undefined;
+  if (hasExpected && (!Number.isInteger(expectedLen) || expectedLen < 0)) {
+    throw new RangeError(`inflateRaw: expectedLen must be a non-negative integer, got ${expectedLen}`);
+  }
+  const fail = (msg) => new RangeError(`inflateRaw: ${msg}`);
+  let out = new Uint8Array(hasExpected ? expectedLen : Math.min(MAX_PIXELS * 4, Math.max(64, src.length * 3)));
+  const ensure = (need) => {
+    if (hasExpected) {
+      if (need > expectedLen) throw fail(`output exceeds expected ${expectedLen} bytes`);
+      return;
+    }
+    if (need > MAX_PIXELS * 4) throw fail(`output exceeds ${MAX_PIXELS * 4} bytes without expectedLen`);
+    if (need <= out.length) return;
+    let nextLen = Math.max(64, out.length * 2);
+    while (nextLen < need) nextLen *= 2;
+    nextLen = Math.min(MAX_PIXELS * 4, nextLen);
+    const next = new Uint8Array(nextLen);
+    next.set(out.subarray(0, outPos));
+    out = next;
+  };
+  let pos = 0, bitBuf = 0, bitCount = 0, outPos = 0, final = 0;
+  const pull = (need) => {
+    while (bitCount < need && pos < src.length) {
+      bitBuf |= src[pos++] << bitCount;
+      bitCount += 8;
+    }
+  };
+  const bits = (k) => {
+    if (k === 0) return 0;
+    pull(k);
+    if (bitCount < k) throw fail('truncated deflate stream');
+    const v = bitBuf & ((1 << k) - 1);
+    bitBuf >>>= k;
+    bitCount -= k;
+    return v;
+  };
+  const decodeSym = (tree) => {
+    if (tree.maxBits === 0) throw fail('empty Huffman tree');
+    pull(tree.maxBits);
+    const e = tree.table[bitBuf & tree.mask];
+    const len = e & 31;
+    if (e < 0 || len > bitCount) throw fail('invalid Huffman code');
+    bitBuf >>>= len;
+    bitCount -= len;
+    return e >>> 5;
+  };
+  while (!final) {
+    final = bits(1);
+    const btype = bits(2);
+    if (btype === 0) {
+      bitBuf = 0; bitCount = 0;
+      if (pos + 4 > src.length) throw fail('truncated stored block');
+      const len = src[pos] | (src[pos + 1] << 8), nlen = src[pos + 2] | (src[pos + 3] << 8);
+      pos += 4;
+      if (((len ^ 0xffff) & 0xffff) !== nlen) throw fail('stored block length complement mismatch');
+      if (pos + len > src.length) throw fail('truncated stored block payload');
+      ensure(outPos + len);
+      out.set(src.subarray(pos, pos + len), outPos);
+      pos += len; outPos += len;
+    } else if (btype === 1 || btype === 2) {
+      let litTree, distTree;
+      if (btype === 1) {
+        if (!FIXED_LIT) {
+          const ll = new Uint8Array(288), dl = new Uint8Array(32).fill(5);
+          ll.fill(8, 0, 144); ll.fill(9, 144, 256); ll.fill(7, 256, 280); ll.fill(8, 280, 288);
+          FIXED_LIT = buildHuff(ll); FIXED_DIST = buildHuff(dl);
+        }
+        litTree = FIXED_LIT; distTree = FIXED_DIST;
+      } else {
+        const hlit = bits(5) + 257, hdist = bits(5) + 1, hclen = bits(4) + 4;
+        const clLens = new Uint8Array(19);
+        for (let i = 0; i < hclen; i++) clLens[CL_ORDER[i]] = bits(3);
+        let clTree;
+        try { clTree = buildHuff(clLens); } catch (err) { throw fail(err.message); }
+        const total = hlit + hdist, lens = new Uint8Array(total);
+        for (let i = 0; i < total;) {
+          const s = decodeSym(clTree);
+          if (s < 16) { lens[i++] = s; }
+          else {
+            let rep = 0, val = 0;
+            if (s === 16) { if (i === 0) throw fail('invalid repeat at start of Huffman lengths'); rep = 3 + bits(2); val = lens[i - 1]; }
+            else if (s === 17) rep = 3 + bits(3);
+            else rep = 11 + bits(7);
+            if (i + rep > total) throw fail('Huffman length repeat overflows table');
+            lens.fill(val, i, i + rep);
+            i += rep;
+          }
+        }
+        if (lens[256] === 0) throw fail('dynamic block missing end-of-block symbol');
+        try {
+          litTree = buildHuff(lens.subarray(0, hlit));
+          distTree = buildHuff(lens.subarray(hlit));
+        } catch (err) {
+          throw fail(err.message);
+        }
+      }
+      for (;;) {
+        const sym = decodeSym(litTree);
+        if (sym === 256) break;
+        if (sym < 256) {
+          ensure(outPos + 1);
+          out[outPos++] = sym;
+        } else {
+          if (sym > 285) throw fail('invalid deflate length symbol');
+          const li = sym - 257, len = LEN_BASE[li] + bits(LEN_EXTRA[li]);
+          const dsym = decodeSym(distTree);
+          if (dsym > 29) throw fail('invalid deflate distance symbol');
+          const dist = DIST_BASE[dsym] + bits(DIST_EXTRA[dsym]);
+          if (dist > outPos) throw fail('invalid deflate distance');
+          ensure(outPos + len);
+          for (let k = 0; k < len; k++) { out[outPos] = out[outPos - dist]; outPos++; }
+        }
+      }
+    } else {
+      throw fail('invalid deflate block type 3');
+    }
+  }
+  if (hasExpected && outPos !== expectedLen) throw fail(`decoded ${outPos} bytes, expected ${expectedLen} bytes`);
+  return hasExpected ? out : out.subarray(0, outPos);
 }
 
 // Per declaration: its base64 text, the bytes it decodes to and their digest,
@@ -74,12 +261,24 @@ function check(v) {
 const decoded = new WeakMap();
 
 function entry(img) {
+  const trimKey = img.trim ? img.trim.join(',') : '';
   let e = decoded.get(img);
-  if (!e || e.pixels !== img.pixels) {
+  if (!e || e.pixels !== img.pixels || e.encoding !== img.encoding || e.trimKey !== trimKey) {
     const text = atob(img.pixels);
-    const data = new Uint8Array(text.length);
-    for (let i = 0; i < text.length; i++) data[i] = text.charCodeAt(i);
-    decoded.set(img, e = { pixels: img.pixels, data, digest: null });
+    const raw = new Uint8Array(text.length);
+    for (let i = 0; i < text.length; i++) raw[i] = text.charCodeAt(i);
+    const [tx, ty, tw, th] = img.trim || [0, 0, img.w, img.h];
+    const payloadLen = tw * th * img.channels;
+    const payload = img.encoding === 'deflate' ? inflateRaw(raw, payloadLen) : raw;
+    let data = payload;
+    if (img.trim) {
+      data = new Uint8Array(img.w * img.h * 4);
+      const rowBytes = tw * 4;
+      for (let r = 0; r < th; r++) {
+        data.set(payload.subarray(r * rowBytes, (r + 1) * rowBytes), ((ty + r) * img.w + tx) * 4);
+      }
+    }
+    decoded.set(img, e = { pixels: img.pixels, encoding: img.encoding, trimKey, data, digest: null });
   }
   return e;
 }
@@ -808,4 +1007,267 @@ function floodInk(s, label, w, h, gap, expandToSpine, pyramid) {
   return count;
 }
 
-module.exports = { check, digest, solved, describe, sample, tone, toneField, fit, show, sharpen, clusters, palette, values, structureField, regions, inkRegions, MAX_PIXELS };
+/**
+ * Seam-free per-triangle 2.5D raster warping of `source` (a solved image,
+ * `{ w, h, channels, data }`, or a 2D `OffscreenCanvas`/`HTMLCanvasElement`
+ * such as a `medium.js` sprite) from `restMesh` (`{ points, triangles }`) to
+ * deformed `points`. Shared interior edges follow an exact top-left ownership
+ * rule over continuous UV interpolation (zero interior seams), while exterior
+ * boundary edges apply analytical half-pixel anti-aliased coverage and
+ * straight-alpha-weighted bilinear sampling.
+ */
+function drawMesh(g, source, restMesh, points, opt = {}) {
+  if (opt !== undefined && (!opt || typeof opt !== 'object' || Array.isArray(opt))) {
+    throw new TypeError('drawMesh: opt must be an options object');
+  }
+  if (!restMesh || !Array.isArray(restMesh.points) || restMesh.points.length < 3 || !Array.isArray(restMesh.triangles) || restMesh.triangles.length === 0) {
+    throw new TypeError('drawMesh: restMesh must be { points, triangles } with at least 3 points and 1 triangle');
+  }
+  const rest = restMesh.points, V = rest.length;
+  for (let i = 0; i < V; i++) {
+    const p = rest[i];
+    if (!Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) {
+      throw new TypeError('drawMesh: restMesh.points must be finite [x, y] pairs');
+    }
+  }
+  if (!Array.isArray(points) || points.length !== V) {
+    throw new TypeError('drawMesh: points must have one finite [x, y] per restMesh point');
+  }
+  for (let i = 0; i < V; i++) {
+    const p = points[i];
+    if (!Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) {
+      throw new TypeError('drawMesh: points must be finite [x, y] pairs');
+    }
+  }
+  for (const tri of restMesh.triangles) {
+    if (!Array.isArray(tri) || tri.length !== 3 || !tri.every((k) => Number.isInteger(k) && k >= 0 && k < V)) {
+      throw new TypeError('drawMesh: each triangle must be three valid indices into restMesh.points');
+    }
+  }
+  const isImg = Boolean(source && source.data instanceof Uint8Array && Number.isInteger(source.w) && source.w > 0 && Number.isInteger(source.h) && source.h > 0 && [1, 3, 4].includes(source.channels) && source.data.length === source.w * source.h * source.channels);
+  const isCanvas = Boolean(!isImg && source && Number.isInteger(source.width) && source.width > 0 && Number.isInteger(source.height) && source.height > 0 && typeof source.getContext === 'function');
+  if (!isImg && !isCanvas) {
+    throw new TypeError('drawMesh: source must be a solved image, { w, h, channels, data }, or a 2D canvas/OffscreenCanvas');
+  }
+  const sw = isImg ? source.w : source.width, sh = isImg ? source.h : source.height;
+  const { box = [0, 0, sw, sh], uvs = null, smoothing = true, filter, alpha = 1 } = opt;
+  if (!(Array.isArray(box) && box.length === 4 && box.every(Number.isFinite) && box[2] > 0 && box[3] > 0)) {
+    throw new RangeError('drawMesh: box must be [x, y, w, h] with positive width and height');
+  }
+  if (uvs !== null) {
+    if (!Array.isArray(uvs) || uvs.length !== V || !uvs.every((u) => Array.isArray(u) && u.length === 2 && Number.isFinite(u[0]) && Number.isFinite(u[1]))) {
+      throw new TypeError('drawMesh: uvs must be one finite [u, v] pair per restMesh point');
+    }
+  }
+  if (typeof smoothing !== 'boolean') throw new TypeError('drawMesh: smoothing must be true or false');
+  if (filter !== undefined && filter !== 'bilinear' && filter !== 'nearest') {
+    throw new RangeError(`drawMesh: filter must be 'bilinear' or 'nearest', got ${JSON.stringify(filter)}`);
+  }
+  if (!(Number.isFinite(alpha) && alpha >= 0 && alpha <= 1)) {
+    throw new RangeError(`drawMesh: alpha must be in [0, 1], got ${alpha}`);
+  }
+  const useSmooth = filter !== undefined ? filter === 'bilinear' : smoothing;
+
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [a, b, c] of restMesh.triangles) {
+    for (const k of [a, b, c]) {
+      const px = points[k][0], py = points[k][1];
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
+    }
+  }
+
+  const canvas = g && g.canvas;
+  if (!canvas || typeof g.drawImage !== 'function') {
+    if (!g || g.kind !== 'vector') return;
+    try {
+      if (maxX > minX && maxY > minY) g.drawImage({ width: sw, height: sh }, minX, minY, maxX - minX, maxY - minY);
+      else g.drawImage({ width: sw, height: sh }, 0, 0, 0, 0);
+      return;
+    } catch {
+      throw new Error('drawMesh: a vector surface has no pixels, so it cannot warp an image. Call drawMesh under if (g.canvas) so the SVG keeps the marks alone, or declare outputs: ["raster"]');
+    }
+  }
+  if (!(maxX > minX && maxY > minY) || alpha === 0) return;
+
+  let sn = 4, sdata;
+  if (isImg) {
+    sn = source.channels;
+    sdata = source.data;
+  } else {
+    const sctx = source.getContext('2d');
+    if (!sctx || typeof sctx.getImageData !== 'function') {
+      throw new Error('drawMesh: source canvas 2d context does not support getImageData');
+    }
+    sdata = sctx.getImageData(0, 0, sw, sh).data;
+  }
+
+  const su = new Float64Array(V), sv = new Float64Array(V);
+  const [bx, by, bw, bh] = box;
+  for (let i = 0; i < V; i++) {
+    su[i] = (uvs ? uvs[i][0] : (rest[i][0] - bx) / bw) * sw;
+    sv[i] = (uvs ? uvs[i][1] : (rest[i][1] - by) / bh) * sh;
+  }
+
+  const hasMatrix = typeof g.getTransform === 'function' && typeof g.setTransform === 'function';
+  const M = hasMatrix ? g.getTransform() : { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+  const dx = new Float64Array(V), dy = new Float64Array(V);
+  let dMinX = Infinity, dMinY = Infinity, dMaxX = -Infinity, dMaxY = -Infinity;
+  for (let i = 0; i < V; i++) {
+    const px = points[i][0], py = points[i][1];
+    const tx = M.a * px + M.c * py + M.e, ty = M.b * px + M.d * py + M.f;
+    dx[i] = tx; dy[i] = ty;
+    if (tx < dMinX) dMinX = tx;
+    if (tx > dMaxX) dMaxX = tx;
+    if (ty < dMinY) dMinY = ty;
+    if (ty > dMaxY) dMaxY = ty;
+  }
+
+  const x0 = hasMatrix ? Math.max(0, Math.floor(dMinX - 1)) : Math.floor(dMinX - 1);
+  const y0 = hasMatrix ? Math.max(0, Math.floor(dMinY - 1)) : Math.floor(dMinY - 1);
+  const x1 = hasMatrix ? Math.min(canvas.width, Math.ceil(dMaxX + 1)) : Math.ceil(dMaxX + 1);
+  const y1 = hasMatrix ? Math.min(canvas.height, Math.ceil(dMaxY + 1)) : Math.ceil(dMaxY + 1);
+  const pw = x1 - x0, ph = y1 - y0;
+  if (pw <= 0 || ph <= 0) return;
+
+  const edgeCounts = new Map();
+  const edgeKey = (i, j) => (i < j ? i * V + j : j * V + i);
+  for (const [a, b, c] of restMesh.triangles) {
+    for (const [i, j] of [[a, b], [b, c], [c, a]]) {
+      const k = edgeKey(i, j);
+      edgeCounts.set(k, (edgeCounts.get(k) || 0) + 1);
+    }
+  }
+  const topLeft = (xA, yA, xB, yB) => {
+    const ey = yB - yA, ex = xB - xA;
+    return ey < 0 || (ey === 0 && ex > 0);
+  };
+
+  const patch = sibling(canvas, pw, ph);
+  if (!patch) throw new Error('drawMesh: this surface\'s canvas has no document and there is no OffscreenCanvas');
+  const attrs = typeof g.getContextAttributes === 'function' ? g.getContextAttributes() : {};
+  const pg = patch.getContext('2d', { willReadFrequently: attrs.willReadFrequently });
+  const imgData = pg.createImageData(pw, ph);
+  const dst = imgData.data;
+
+  const sampleTex = (u, v) => {
+    const sx = Math.min(sw - 1, Math.max(0, u - 0.5));
+    const sy = Math.min(sh - 1, Math.max(0, v - 0.5));
+    if (!useSmooth) {
+      const ix = Math.round(sx), iy = Math.round(sy), o = (iy * sw + ix) * sn;
+      if (sn === 1) { const g0 = sdata[o]; return [g0, g0, g0, 255]; }
+      return [sdata[o], sdata[o + 1], sdata[o + 2], sn === 4 ? sdata[o + 3] : 255];
+    }
+    const ix0 = Math.floor(sx), iy0 = Math.floor(sy);
+    const ix1 = Math.min(sw - 1, ix0 + 1), iy1 = Math.min(sh - 1, iy0 + 1);
+    const fx = sx - ix0, fy = sy - iy0;
+    const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+    const o00 = (iy0 * sw + ix0) * sn, o10 = (iy0 * sw + ix1) * sn, o01 = (iy1 * sw + ix0) * sn, o11 = (iy1 * sw + ix1) * sn;
+    if (sn === 1) {
+      const gVal = sdata[o00] * w00 + sdata[o10] * w10 + sdata[o01] * w01 + sdata[o11] * w11;
+      return [gVal, gVal, gVal, 255];
+    }
+    if (sn === 3) {
+      return [
+        sdata[o00] * w00 + sdata[o10] * w10 + sdata[o01] * w01 + sdata[o11] * w11,
+        sdata[o00 + 1] * w00 + sdata[o10 + 1] * w10 + sdata[o01 + 1] * w01 + sdata[o11 + 1] * w11,
+        sdata[o00 + 2] * w00 + sdata[o10 + 2] * w10 + sdata[o01 + 2] * w01 + sdata[o11 + 2] * w11,
+        255,
+      ];
+    }
+    // Straight-alpha weighted bilinear interpolation so transparent pixels never bleed dark halos.
+    const a00 = sdata[o00 + 3] * w00, a10 = sdata[o10 + 3] * w10, a01 = sdata[o01 + 3] * w01, a11 = sdata[o11 + 3] * w11;
+    const aSum = a00 + a10 + a01 + a11;
+    if (aSum <= 0) return [0, 0, 0, 0];
+    return [
+      (sdata[o00] * a00 + sdata[o10] * a10 + sdata[o01] * a01 + sdata[o11] * a11) / aSum,
+      (sdata[o00 + 1] * a00 + sdata[o10 + 1] * a10 + sdata[o01 + 1] * a01 + sdata[o11 + 1] * a11) / aSum,
+      (sdata[o00 + 2] * a00 + sdata[o10 + 2] * a10 + sdata[o01 + 2] * a01 + sdata[o11 + 2] * a11) / aSum,
+      aSum,
+    ];
+  };
+
+  for (const tri of restMesh.triangles) {
+    let [ia, ib, ic] = tri;
+    let ax = dx[ia] - x0, ay = dy[ia] - y0, bx1 = dx[ib] - x0, by1 = dy[ib] - y0, cx = dx[ic] - x0, cy = dy[ic] - y0;
+    let det = (bx1 - ax) * (cy - ay) - (cx - ax) * (by1 - ay);
+    if (Math.abs(det) < 1e-9) continue;
+    if (det < 0) {
+      [ib, ic] = [ic, ib];
+      [bx1, by1, cx, cy] = [cx, cy, bx1, by1];
+      det = -det;
+    }
+    const invDet = 1 / det;
+    const ext0 = edgeCounts.get(edgeKey(ib, ic)) === 1;
+    const ext1 = edgeCounts.get(edgeKey(ic, ia)) === 1;
+    const ext2 = edgeCounts.get(edgeKey(ia, ib)) === 1;
+    const len0 = ext0 ? Math.hypot(cx - bx1, cy - by1) : 1;
+    const len1 = ext1 ? Math.hypot(ax - cx, ay - cy) : 1;
+    const len2 = ext2 ? Math.hypot(bx1 - ax, by1 - ay) : 1;
+    const tl0 = topLeft(bx1, by1, cx, cy), tl1 = topLeft(cx, cy, ax, ay), tl2 = topLeft(ax, ay, bx1, by1);
+    const pad = ext0 || ext1 || ext2 ? 1 : 0;
+    const tx0 = Math.max(0, Math.floor(Math.min(ax, bx1, cx) - pad));
+    const ty0 = Math.max(0, Math.floor(Math.min(ay, by1, cy) - pad));
+    const tx1 = Math.min(pw - 1, Math.ceil(Math.max(ax, bx1, cx) + pad));
+    const ty1 = Math.min(ph - 1, Math.ceil(Math.max(ay, by1, cy) + pad));
+    const uA = su[ia], vA = sv[ia], uB = su[ib], vB = sv[ib], uC = su[ic], vC = sv[ic];
+    const dw0x = by1 - cy, dw0y = cx - bx1;
+    const dw1x = cy - ay, dw1y = ax - cx;
+
+    for (let py = ty0; py <= ty1; py++) {
+      const sy = py + 0.5;
+      let w0 = dw0x * (tx0 + 0.5 - cx) + dw0y * (sy - cy);
+      let w1 = dw1x * (tx0 + 0.5 - cx) + dw1y * (sy - cy);
+      for (let px = tx0; px <= tx1; px++, w0 += dw0x, w1 += dw1x) {
+        const w2 = det - w0 - w1;
+        let cov = 1;
+        if (ext0) { const d = w0 / len0 + 0.5; if (d <= 0) continue; if (d < cov) cov = d; }
+        else if (!(w0 > 0 || (w0 === 0 && tl0))) continue;
+        if (ext1) { const d = w1 / len1 + 0.5; if (d <= 0) continue; if (d < cov) cov = d; }
+        else if (!(w1 > 0 || (w1 === 0 && tl1))) continue;
+        if (ext2) { const d = w2 / len2 + 0.5; if (d <= 0) continue; if (d < cov) cov = d; }
+        else if (!(w2 > 0 || (w2 === 0 && tl2))) continue;
+
+        const b0 = w0 * invDet, b1 = w1 * invDet, b2 = 1 - b0 - b1;
+        const [r, gCol, b, a] = sampleTex(b0 * uA + b1 * uB + b2 * uC, b0 * vA + b1 * vB + b2 * vC);
+        const srcA = (a * cov) / 255;
+        if (srcA <= 0) continue;
+        const o = (py * pw + px) * 4;
+        const dstA = dst[o + 3] / 255;
+        if (dstA <= 0 || srcA >= 1) {
+          dst[o] = Math.round(r);
+          dst[o + 1] = Math.round(gCol);
+          dst[o + 2] = Math.round(b);
+          dst[o + 3] = Math.round(srcA * 255);
+        } else {
+          const outA = srcA + dstA * (1 - srcA);
+          dst[o] = Math.round((r * srcA + dst[o] * dstA * (1 - srcA)) / outA);
+          dst[o + 1] = Math.round((gCol * srcA + dst[o + 1] * dstA * (1 - srcA)) / outA);
+          dst[o + 2] = Math.round((b * srcA + dst[o + 2] * dstA * (1 - srcA)) / outA);
+          dst[o + 3] = Math.round(outA * 255);
+        }
+      }
+    }
+  }
+
+  pg.putImageData(imgData, 0, 0);
+  g.save();
+  try {
+    if (alpha < 1) g.globalAlpha = (typeof g.globalAlpha === 'number' ? g.globalAlpha : 1) * alpha;
+    if (hasMatrix) {
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.imageSmoothingEnabled = false;
+      g.drawImage(patch, x0, y0);
+    } else {
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(patch, x0, y0, pw, ph);
+    }
+  } finally {
+    g.restore();
+  }
+}
+
+module.exports = { check, digest, inflateRaw, solved, describe, sample, tone, toneField, fit, show, drawMesh, sharpen, inpaintMask, clusters, palette, values, structureField, regions, inkRegions, MAX_PIXELS };

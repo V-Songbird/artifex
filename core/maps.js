@@ -680,4 +680,396 @@ function over(img, colour, mask, opt) {
   return { w: img.w, h: img.h, channels: 3, data };
 }
 
-module.exports = { fill, noise, cells, warp, levels, steps, blur, guidedFilter, slopeBlur, combine, shade, relief, distance, summedArea, coc, variableBlur, toImage, over };
+/**
+ * Multi-scale pull-push + isotropic 9-point harmonic diffusion inpainting over
+ * masked cells (`mask >= threshold`, or `alpha === 0` when `mask` is null on a
+ * 4-channel RGBA image). Accepts either `{ w, h, channels, data: Uint8Array }`
+ * or a scalar map `{ w, h, data: Float32Array }`, leaving every unmasked cell
+ * bit-identical.
+ */
+function inpaintMask(img, mask, opt = {}) {
+  if (opt !== undefined && (!opt || typeof opt !== 'object' || Array.isArray(opt))) {
+    throw new TypeError('inpaintMask: opt must be an options object');
+  }
+  const { threshold = 0.5, passes = 24 } = opt;
+  if (!(Number.isFinite(threshold) && threshold > 0 && threshold <= 1)) {
+    throw new RangeError(`inpaintMask: threshold must be in (0, 1], got ${threshold}`);
+  }
+  if (!(Number.isInteger(passes) && passes >= 1 && passes <= 200)) {
+    throw new RangeError(`inpaintMask: passes must be a whole number from 1 to 200, got ${passes}`);
+  }
+  const isMap = Boolean(img && img.data instanceof Float32Array && Number.isInteger(img.w) && img.w >= 1 && Number.isInteger(img.h) && img.h >= 1 && img.data.length === img.w * img.h);
+  const isImg = Boolean(!isMap && img && img.data instanceof Uint8Array && Number.isInteger(img.w) && img.w >= 1 && Number.isInteger(img.h) && img.h >= 1 && [1, 3, 4].includes(img.channels) && img.data.length === img.w * img.h * img.channels);
+  if (!isMap && !isImg) {
+    throw new TypeError('inpaintMask: takes a solved image { w, h, channels, data } or a map { w, h, data }');
+  }
+  const { w, h } = img;
+  sized(w, h, 'inpaintMask');
+  const n = w * h, hole0 = new Uint8Array(n);
+  if (mask == null) {
+    if (!(isImg && img.channels === 4)) {
+      throw new TypeError('inpaintMask: mask is required unless img is a 4-channel RGBA image');
+    }
+    for (let p = 0; p < n; p++) if (img.data[p * 4 + 3] === 0) hole0[p] = 1;
+  } else if (typeof mask === 'function') {
+    for (let y = 0, p = 0; y < h; y++) {
+      for (let x = 0; x < w; x++, p++) {
+        const raw = mask(x, y);
+        const mv = typeof raw === 'boolean' ? (raw ? 1 : 0) : amount(raw, 'inpaintMask', `mask(${x}, ${y})`);
+        if (mv >= threshold) hole0[p] = 1;
+      }
+    }
+  } else if (mask instanceof Uint8Array || mask instanceof Uint8ClampedArray || mask instanceof Float32Array || mask instanceof Float64Array) {
+    if (mask.length !== n) throw new RangeError(`inpaintMask: mask length must be ${n}, got ${mask.length}`);
+    for (let p = 0; p < n; p++) {
+      const mv = amount(mask[p], 'inpaintMask', 'mask');
+      if (mv >= threshold) hole0[p] = 1;
+    }
+  } else if (mask && typeof mask === 'object' && (mask.data instanceof Uint8Array || mask.data instanceof Uint8ClampedArray || mask.data instanceof Float32Array || mask.data instanceof Float64Array)) {
+    sized(mask.w, mask.h, 'inpaintMask');
+    if (mask.data.length !== mask.w * mask.h) throw new RangeError(`inpaintMask: mask data length must be ${mask.w * mask.h}, got ${mask.data.length}`);
+    if (mask.w !== w || mask.h !== h) throw new RangeError(`inpaintMask: mask size ${mask.w} x ${mask.h} must match image ${w} x ${h}`);
+    for (let p = 0; p < n; p++) {
+      const mv = amount(mask.data[p], 'inpaintMask', 'mask');
+      if (mv >= threshold) hole0[p] = 1;
+    }
+  } else {
+    mapOf(mask, 'inpaintMask');
+  }
+
+  let holeCount = 0;
+  for (let p = 0; p < n; p++) holeCount += hole0[p];
+  if (holeCount === 0) {
+    return isMap ? { w, h, data: img.data.slice() } : { w, h, channels: img.channels, data: img.data.slice() };
+  }
+
+  const planes = isMap ? 1 : (img.channels === 1 ? 1 : 3);
+  const vals0 = Array.from({ length: planes }, () => new Float32Array(n));
+  const wt0 = new Float32Array(n);
+  const holeL0 = new Uint8Array(n);
+  let knownAny = false;
+  for (let p = 0; p < n; p++) {
+    if (hole0[p]) { holeL0[p] = 1; continue; }
+    if (isMap) {
+      const v = amount(img.data[p], 'inpaintMask', 'cell');
+      vals0[0][p] = v; wt0[p] = 1; knownAny = true;
+    } else if (img.channels === 1) {
+      vals0[0][p] = img.data[p] / 255; wt0[p] = 1; knownAny = true;
+    } else {
+      const o = p * img.channels;
+      const a = img.channels === 4 ? img.data[o + 3] / 255 : 1;
+      if (a <= 0) { holeL0[p] = 1; continue; }
+      vals0[0][p] = LINEAR[img.data[o]];
+      vals0[1][p] = LINEAR[img.data[o + 1]];
+      vals0[2][p] = LINEAR[img.data[o + 2]];
+      wt0[p] = a;
+      knownAny = true;
+    }
+  }
+  if (!knownAny) {
+    return isMap ? { w, h, data: img.data.slice() } : { w, h, channels: img.channels, data: img.data.slice() };
+  }
+
+  const levels = [{ w, h, hole: holeL0, vals: vals0, wt: wt0 }];
+  while (levels[levels.length - 1].w > 1 || levels[levels.length - 1].h > 1) {
+    const prev = levels[levels.length - 1];
+    const cw = (prev.w + 1) >> 1, ch = (prev.h + 1) >> 1, cn = cw * ch;
+    const chole = new Uint8Array(cn), cwt = new Float32Array(cn);
+    const cvals = Array.from({ length: planes }, () => new Float32Array(cn));
+    for (let cy = 0, cp = 0; cy < ch; cy++) {
+      for (let cx = 0; cx < cw; cx++, cp++) {
+        let sw = 0;
+        for (let dy = 0; dy < 2; dy++) {
+          const fy = cy * 2 + dy;
+          if (fy >= prev.h) continue;
+          for (let dx = 0; dx < 2; dx++) {
+            const fx = cx * 2 + dx;
+            if (fx >= prev.w) continue;
+            const fp = fy * prev.w + fx, fw = prev.wt[fp];
+            if (fw <= 0) continue;
+            sw += fw;
+            for (let c = 0; c < planes; c++) cvals[c][cp] += prev.vals[c][fp] * fw;
+          }
+        }
+        if (sw > 0) {
+          for (let c = 0; c < planes; c++) cvals[c][cp] /= sw;
+          cwt[cp] = 1;
+        } else {
+          chole[cp] = 1;
+        }
+      }
+    }
+    levels.push({ w: cw, h: ch, hole: chole, vals: cvals, wt: cwt });
+  }
+
+  for (let lv = levels.length - 1; lv >= 0; lv--) {
+    const cur = levels[lv], lw = cur.w, lh = cur.h, ln = lw * lh;
+    if (lv < levels.length - 1) {
+      const coarse = levels[lv + 1], cw = coarse.w, ch = coarse.h;
+      for (let y = 0, p = 0; y < lh; y++) {
+        const gy = Math.min(ch - 1, Math.max(0, (y + 0.5) * 0.5 - 0.5));
+        const y0 = Math.floor(gy), y1 = Math.min(ch - 1, y0 + 1), fy = gy - y0;
+        for (let x = 0; x < lw; x++, p++) {
+          if (!cur.hole[p]) continue;
+          const gx = Math.min(cw - 1, Math.max(0, (x + 0.5) * 0.5 - 0.5));
+          const x0 = Math.floor(gx), x1 = Math.min(cw - 1, x0 + 1), fx = gx - x0;
+          const a = y0 * cw + x0, b = y0 * cw + x1, c0 = y1 * cw + x0, d = y1 * cw + x1;
+          for (let c = 0; c < planes; c++) {
+            const cv = coarse.vals[c];
+            const top = cv[a] + (cv[b] - cv[a]) * fx;
+            const bot = cv[c0] + (cv[d] - cv[c0]) * fx;
+            cur.vals[c][p] = top + (bot - top) * fy;
+          }
+        }
+      }
+    }
+    let hc = 0;
+    for (let p = 0; p < ln; p++) hc += cur.hole[p];
+    if (hc === 0) continue;
+    const holes = new Int32Array(hc);
+    for (let p = 0, k = 0; p < ln; p++) if (cur.hole[p]) holes[k++] = p;
+    for (let sweep = 0; sweep < passes; sweep++) {
+      const rev = (sweep & 1) === 1;
+      for (let idx = 0; idx < hc; idx++) {
+        const p = holes[rev ? hc - 1 - idx : idx];
+        const x = p % lw, y = (p - x) / lw;
+        let sw = 0, s0 = 0, s1 = 0, s2 = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= lh) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = x + dx;
+            if (nx < 0 || nx >= lw) continue;
+            const np = ny * lw + nx;
+            const nw = dx === 0 || dy === 0 ? 1 : 0.5;
+            sw += nw;
+            s0 += cur.vals[0][np] * nw;
+            if (planes > 1) { s1 += cur.vals[1][np] * nw; s2 += cur.vals[2][np] * nw; }
+          }
+        }
+        if (sw > 0) {
+          cur.vals[0][p] = s0 / sw;
+          if (planes > 1) { cur.vals[1][p] = s1 / sw; cur.vals[2][p] = s2 / sw; }
+        }
+      }
+    }
+  }
+
+  const out = img.data.slice();
+  for (let p = 0; p < n; p++) {
+    if (!hole0[p]) continue;
+    if (isMap) {
+      out[p] = vals0[0][p];
+    } else if (img.channels === 1) {
+      out[p] = Math.round(Math.min(1, Math.max(0, vals0[0][p])) * 255);
+    } else {
+      const o = p * img.channels;
+      out[o] = byte(vals0[0][p]);
+      out[o + 1] = byte(vals0[1][p]);
+      out[o + 2] = byte(vals0[2][p]);
+      if (img.channels === 4) out[o + 3] = 255;
+    }
+  }
+  return isMap ? { w, h, data: out } : { w, h, channels: img.channels, data: out };
+}
+
+/**
+ * Inflate a 2D silhouette (either a scalar mask `{ w, h, data }` with inside > 0.5
+ * or closed polygon ring(s) `[[[x, y], ...], ...]` with `{ w, h, box }`) into a
+ * smooth 2.5D height + unit normal field `{ w, h, height, nx, ny, nz, mask }`.
+ */
+function inflateOutline(input, opt = {}) {
+  if (opt === null || typeof opt !== 'object' || Array.isArray(opt)) {
+    throw new TypeError('inflateOutline: opt must be an options object');
+  }
+  let maskMap;
+  if (input && input.data instanceof Float32Array && Number.isInteger(input.w) && Number.isInteger(input.h) && input.data.length === input.w * input.h) {
+    sized(input.w, input.h, 'inflateOutline');
+    maskMap = fill(input.w, input.h, (x, y) => (input.data[y * input.w + x] > 0.5 ? 1 : 0));
+  } else if (
+    (Array.isArray(input) && input.length > 0)
+    || (input && typeof input === 'object' && (Array.isArray(input.outer) || Array.isArray(input.points)))
+  ) {
+    const polyInput = Array.isArray(input)
+      ? input
+      : [input.outer || input.points, ...(Array.isArray(input.holes) ? input.holes : [])];
+    const rings = Array.isArray(polyInput[0]) && Array.isArray(polyInput[0][0]) ? polyInput : [polyInput];
+    for (const r of rings) {
+      if (!Array.isArray(r) || r.length < 3 || !r.every((p) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))) {
+        throw new TypeError('inflateOutline: rings must be closed polygons of at least 3 finite [x, y] points');
+      }
+    }
+    const { w = 128, h = 128 } = opt;
+    const box = opt.box ?? opt.bounds ?? [0, 0, w, h];
+    sized(w, h, 'inflateOutline');
+    if (!(Array.isArray(box) && box.length === 4 && box.every(Number.isFinite) && box[2] > 0 && box[3] > 0)) {
+      throw new RangeError('inflateOutline: box must be [x, y, w, h] with positive width and height');
+    }
+    const [bx, by, bw, bh] = box;
+    const data = new Float32Array(w * h);
+    for (let j = 0; j < h; j++) {
+      const py = by + ((j + 0.5) / h) * bh;
+      const xs = [];
+      for (const r of rings) {
+        for (let k = 0, m = r.length - 1; k < r.length; m = k++) {
+          const [x0, y0] = r[m], [x1, y1] = r[k];
+          if ((y0 > py) !== (y1 > py)) xs.push(x0 + ((py - y0) * (x1 - x0)) / (y1 - y0));
+        }
+      }
+      if (!xs.length) continue;
+      xs.sort((a, b) => a - b);
+      for (let s = 0; s + 1 < xs.length; s += 2) {
+        const c0 = Math.max(0, Math.ceil(((xs[s] - bx) / bw) * w - 0.5));
+        const c1 = Math.min(w - 1, Math.floor(((xs[s + 1] - bx) / bw) * w - 0.5));
+        for (let i = c0; i <= c1; i++) data[j * w + i] = 1;
+      }
+    }
+    maskMap = { w, h, data };
+  } else {
+    throw new TypeError('inflateOutline: input must be a mask { w, h, data } or closed polygon ring(s)');
+  }
+
+  const { w, h } = maskMap, n = w * h;
+  const { radius = null, height: heightScale = 1, smooth = 1.5, profile = 'sphere' } = opt;
+  if (radius !== null && !(Number.isFinite(radius) && radius > 0)) {
+    throw new RangeError(`inflateOutline: radius must be a number over 0, got ${radius}`);
+  }
+  if (!(Number.isFinite(heightScale) && heightScale > 0)) {
+    throw new RangeError(`inflateOutline: height must be a number over 0, got ${heightScale}`);
+  }
+  if (!(Number.isFinite(smooth) && smooth >= 0)) {
+    throw new RangeError(`inflateOutline: smooth must be 0 or more, got ${smooth}`);
+  }
+  if (profile !== 'sphere' && profile !== 'pillow' && profile !== 'ridge') {
+    throw new RangeError(`inflateOutline: profile must be 'sphere', 'pillow' or 'ridge', got ${JSON.stringify(profile)}`);
+  }
+
+  const outside = fill(w, h, (x, y) => (maskMap.data[y * w + x] > 0.5 ? 0 : 1));
+  const dist = distance(outside).data;
+  let maxD = 0;
+  for (let p = 0; p < n; p++) if (Number.isFinite(dist[p]) && dist[p] > maxD) maxD = dist[p];
+  const refR = radius ?? Math.max(1, maxD);
+  const hRaw = new Float32Array(n);
+  if (maxD > 0 && maxD < Infinity) {
+    for (let p = 0; p < n; p++) {
+      if (maskMap.data[p] <= 0.5) continue;
+      const u = Math.min(1, Math.max(0, dist[p] / refR));
+      if (profile === 'sphere') hRaw[p] = Math.sqrt(Math.max(0, 1 - (1 - u) * (1 - u)));
+      else if (profile === 'pillow') hRaw[p] = 1 - (1 - u) ** 3;
+      else hRaw[p] = u;
+    }
+  } else if (maxD === Infinity) {
+    hRaw.fill(1);
+  }
+  const heightMap = smooth > 0 ? blur({ w, h, data: hRaw }, smooth) : { w, h, data: hRaw };
+  for (let p = 0; p < n; p++) if (maskMap.data[p] <= 0.5) heightMap.data[p] = 0;
+
+  const nxData = new Float32Array(n), nyData = new Float32Array(n), nzData = new Float32Array(n);
+  const scaleZ = heightScale * refR;
+  const hd = heightMap.data;
+  for (let y = 0, p = 0; y < h; y++) {
+    const ym = Math.max(0, y - 1), yp = Math.min(h - 1, y + 1), dySpan = Math.max(1, yp - ym);
+    for (let x = 0; x < w; x++, p++) {
+      if (maskMap.data[p] <= 0.5) continue;
+      const xm = Math.max(0, x - 1), xp = Math.min(w - 1, x + 1), dxSpan = Math.max(1, xp - xm);
+      const dzdx = ((hd[y * w + xp] - hd[y * w + xm]) * scaleZ) / dxSpan;
+      const dzdy = ((hd[yp * w + x] - hd[ym * w + x]) * scaleZ) / dySpan;
+      // Map y grows down (matching shade()): outward normal is (-dz/dx, -dz/dy, 1).
+      const vx = -dzdx, vy = -dzdy, vz = 1;
+      const len = Math.hypot(vx, vy, vz) || 1;
+      nxData[p] = vx / len; nyData[p] = vy / len; nzData[p] = vz / len;
+    }
+  }
+  return {
+    w, h,
+    height: heightMap,
+    nx: { w, h, data: nxData },
+    ny: { w, h, data: nyData },
+    nz: { w, h, data: nzData },
+    mask: maskMap,
+  };
+}
+
+/**
+ * Evaluate directional + wrap + rim + Blinn-Phong specular shading in `[0, 1]`
+ * from a 3D surface normal buffer: accepts `{ nx, ny, nz }` maps (from
+ * `inflateOutline`) or `{ w, h, normal, hit? }` (from `marchSdf` in `core/solid.js`).
+ */
+function shadeNormal(normals, opt = {}) {
+  if (!normals || typeof normals !== 'object') {
+    throw new TypeError('shadeNormal: takes { nx, ny, nz } maps or { w, h, normal, hit? } from marchSdf');
+  }
+  if (opt === null || typeof opt !== 'object' || Array.isArray(opt)) {
+    throw new TypeError('shadeNormal: opt must be an options object');
+  }
+  const {
+    light = [-0.5, -0.5, 0.7],
+    view = [0, 0, 1],
+    ambient = 0.15,
+    wrap = 0.2,
+    spec: rawSpec = 0,
+    specular,
+    shininess = 24,
+    rim = 0,
+  } = opt;
+  const spec = specular !== undefined ? specular : rawSpec;
+  if (!Array.isArray(light) || light.length !== 3 || !light.every(Number.isFinite) || Math.hypot(...light) === 0) {
+    throw new RangeError('shadeNormal: light must be a non-zero finite [x, y, z] vector');
+  }
+  if (!Array.isArray(view) || view.length !== 3 || !view.every(Number.isFinite) || Math.hypot(...view) === 0) {
+    throw new RangeError('shadeNormal: view must be a non-zero finite [x, y, z] vector');
+  }
+  if (!(Number.isFinite(ambient) && ambient >= 0 && ambient <= 1)) throw new RangeError(`shadeNormal: ambient must be in [0, 1], got ${ambient}`);
+  if (!(Number.isFinite(wrap) && wrap >= 0 && wrap <= 1)) throw new RangeError(`shadeNormal: wrap must be in [0, 1], got ${wrap}`);
+  if (!(Number.isFinite(spec) && spec >= 0)) throw new RangeError(`shadeNormal: spec must be 0 or more, got ${spec}`);
+  if (!(Number.isFinite(shininess) && shininess > 0)) throw new RangeError(`shadeNormal: shininess must be over 0, got ${shininess}`);
+  if (!(Number.isFinite(rim) && rim >= 0)) throw new RangeError(`shadeNormal: rim must be 0 or more, got ${rim}`);
+
+  let w, h, packed = null, nx, ny, nz, hit = null;
+  if (normals.normal instanceof Float32Array && Number.isInteger(normals.w) && Number.isInteger(normals.h) && normals.normal.length === normals.w * normals.h * 3) {
+    w = normals.w; h = normals.h;
+    sized(w, h, 'shadeNormal');
+    packed = normals.normal;
+    if (normals.hit instanceof Uint8Array && normals.hit.length === w * h) hit = normals.hit;
+  } else if (normals.nx && normals.ny && normals.nz) {
+    mapOf(normals.nx, 'shadeNormal');
+    alike(normals.nx, normals.ny, 'shadeNormal');
+    alike(normals.nx, normals.nz, 'shadeNormal');
+    w = normals.nx.w; h = normals.nx.h;
+    nx = normals.nx.data; ny = normals.ny.data; nz = normals.nz.data;
+    if (normals.mask && normals.mask.data instanceof Float32Array && normals.mask.data.length === w * h) hit = normals.mask.data;
+  } else {
+    throw new TypeError('shadeNormal: takes { nx, ny, nz } maps or { w, h, normal, hit? } from marchSdf');
+  }
+
+  const ll = Math.hypot(...light), lx = light[0] / ll, ly = light[1] / ll, lz = light[2] / ll;
+  const vl = Math.hypot(...view), vx = view[0] / vl, vy = view[1] / vl, vz = view[2] / vl;
+  let hx = lx + vx, hy = ly + vy, hz = lz + vz;
+  const hl = Math.hypot(hx, hy, hz) || 1;
+  hx /= hl; hy /= hl; hz /= hl;
+
+  const n = w * h, out = new Float32Array(n);
+  for (let p = 0; p < n; p++) {
+    if (hit && hit[p] <= 0) continue;
+    const x = packed ? packed[p * 3] : nx[p];
+    const y = packed ? packed[p * 3 + 1] : ny[p];
+    const z = packed ? packed[p * 3 + 2] : nz[p];
+    if (x === 0 && y === 0 && z === 0) continue;
+    const nl = x * lx + y * ly + z * lz;
+    const diff = Math.max(0, (nl + wrap) / (1 + wrap));
+    let val = ambient + (1 - ambient) * diff;
+    if (spec > 0 && nl > 0) {
+      const nh = Math.max(0, x * hx + y * hy + z * hz);
+      val += spec * (nh ** shininess);
+    }
+    if (rim > 0) {
+      const nv = Math.max(0, x * vx + y * vy + z * vz);
+      val += rim * ((1 - nv) ** 2);
+    }
+    out[p] = Math.min(1, Math.max(0, val));
+  }
+  return { w, h, data: out };
+}
+
+module.exports = { fill, noise, cells, warp, levels, steps, blur, guidedFilter, slopeBlur, combine, shade, relief, inflateOutline, shadeNormal, distance, summedArea, coc, variableBlur, toImage, over, inpaintMask };

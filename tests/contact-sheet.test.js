@@ -15,6 +15,8 @@ const {
   contactList, CONTACT_WINDOW, MAX_CONTACTS, recordMarks, paintOrder, layerSwaps, partCover, figureFill, silhouette, PAINT, armatureList, jointFaults, armatureText, ARMATURE_RULES,
   viewPlan, planText, planPage, cutPlan, cutOverlay, strayEdge, massShare, litArea, CUT_RULES, joinCut, JOIN_RULES, declaredValues, levelText, failureText,
   SENSITIVITY, sweepAxes, sweepSensitivity, sensitivityText, applyInspectDefaults, buildInspect,
+  contourStats, measureStyleReference, silhouetteCollisions, summarizeCollisions,
+  SLIP_RULES, plantedSlip, figureBaseSlip, slipText, onionSummary, measureLoopSeam,
 } = require('../tools/contact-sheet.js');
 const { styleCause } = require('../tools/styles.js');
 const { playheads, drawFrame } = require('../core/render.js');
@@ -5637,4 +5639,175 @@ test('contact sheet: main() with --inspect attaches sheet.inspect to stdout JSON
   assert.equal(rigEmitted.inspect.audio.peakDb, -2.0);
   assert.equal(rigEmitted.inspect.audio.rawTruePeakDb, -14.77);
   assert.ok(rigEmitted.inspect.coreModules.includes('core/captions.js'));
+});
+
+test('contact sheet: --style-reference and contourStats are translation/mirror invariant and distinguish variable-width and coloured contours', async (t) => {
+  const W = 96, H = 72;
+  const paintLines = (ox, mirror, varWidth, rgb) => {
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < W * H; i++) {
+      data[i * 4] = 248; data[i * 4 + 1] = 246; data[i * 4 + 2] = 240; data[i * 4 + 3] = 255;
+    }
+    for (let y = 14; y < 58; y++) {
+      const half = varWidth ? 0.8 + 2.8 * ((y - 14) / 44) : 1.5;
+      const cxRaw = 28 + ox + 8 * Math.sin((y - 14) * 0.14);
+      const cx = mirror ? W - 1 - cxRaw : cxRaw;
+      for (let x = 4; x < W - 4; x++) {
+        if (Math.abs(x - cx) <= half) {
+          const o = (y * W + x) * 4;
+          data[o] = rgb[0]; data[o + 1] = rgb[1]; data[o + 2] = rgb[2];
+        }
+      }
+    }
+    return { width: W, height: H, data };
+  };
+
+  const base = paintLines(0, false, false, [30, 30, 34]);
+  const shifted = paintLines(22, false, false, [30, 30, 34]);
+  const mirrored = paintLines(0, true, false, [30, 30, 34]);
+  const tapered = paintLines(0, false, true, [30, 30, 34]);
+  const coloured = paintLines(0, false, false, [195, 38, 46]);
+
+  const sBase = styleStats(base, { contour: true, overWhite: true });
+  const sShift = styleStats(shifted, { contour: true, overWhite: true });
+  const sMirror = styleStats(mirrored, { contour: true, overWhite: true });
+  const sTaper = styleStats(tapered, { contour: true, overWhite: true });
+  const sCol = styleStats(coloured, { contour: true, overWhite: true });
+
+  assert.equal(styleGap(sBase, sShift).colour, 0, 'translation leaves full-frame style colour gap at 0');
+  assert.equal(styleGap(sBase, sShift).contour.widthMean.ratio, 1, 'translation preserves contour widthMean');
+  assert.equal(styleGap(sBase, sMirror).contour.widthMean.ratio, 1, 'mirroring preserves contour widthMean');
+  assert.ok(sTaper.contour.widthVariance > sBase.contour.widthVariance * 3,
+    `tapered contour variance (${sTaper.contour.widthVariance}) >> uniform (${sBase.contour.widthVariance})`);
+  assert.ok(sCol.contour.chroma > sBase.contour.chroma + 0.08,
+    `coloured contour chroma (${sCol.contour.chroma}) > neutral ink (${sBase.contour.chroma})`);
+  assert.match(styleText(styleGap(sBase, sTaper)), /contour width/);
+  assert.equal(contourStats({ width: 2, height: 2, data: new Uint8ClampedArray(16) }).share, 0);
+
+  // measureStyleReference reuses decode() (.png in Node, .jpg/.webp via Edge callback) and parseArgs validates --style-reference.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-styleref-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const chunk = (type, d) => {
+    const out = Buffer.alloc(12 + d.length);
+    out.writeUInt32BE(d.length, 0); out.write(type, 4, 'latin1'); d.copy(out, 8);
+    out.writeUInt32BE(zlib.crc32(out.subarray(4, 8 + d.length)), 8 + d.length);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(W, 0); head.writeUInt32BE(H, 4); head[8] = 8; head[9] = 6;
+  const rows = Buffer.concat(Array.from({ length: H }, (_, y) => Buffer.concat([Buffer.of(0), Buffer.from(base.data.subarray(y * W * 4, (y + 1) * W * 4))])));
+  const pngBytes = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+  const pngFile = path.join(dir, 'ref.png');
+  fs.writeFileSync(pngFile, pngBytes);
+  const measured = await measureStyleReference(pngFile, 5000, async () => { throw new Error('plain PNG must not launch Edge'); });
+  assert.equal(measured.width, W);
+  assert.equal(measured.height, H);
+  assert.ok(measured.stats.contour.share > 0);
+
+  assert.equal(parseArgs(['drift', '4', '--style-reference', 'ref.webp']).styleReference, 'ref.webp');
+  assert.throws(() => parseArgs(['readout', '--at', '1', '--loupe', '--reference', 'a.png', '--style-reference', 'b.png']),
+    /give --reference \(100% crop\) or --style-reference \(full frame\), not both/);
+  assert.throws(() => parseArgs(['drift', '--style-reference', 'bad.gif']), /--style-reference needs an image: a \.webp, \.png or \.jpg/);
+});
+
+test('contact sheet: inter-part silhouette collisions, --slip, --onion spacing jitter and --loop seam pop/duplicate work across strips', () => {
+  // 1. Inter-part silhouette collisions: disjoint -> overlap -> disjoint flags transient intrusion.
+  const boxMask = (w, h, x0, y0, x1, y1) => {
+    const d = new Uint8ClampedArray(w * h * 4);
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) d[(y * w + x) * 4 + 3] = 255;
+    return d;
+  };
+  const mLeft = { name: 'hull', width: 40, height: 30, data: boxMask(40, 30, 4, 6, 20, 22) };
+  const mClear = { name: 'arm', width: 40, height: 30, data: boxMask(40, 30, 24, 6, 34, 22) };
+  const mHit = { name: 'arm', width: 40, height: 30, data: boxMask(40, 30, 14, 10, 28, 22) };
+  assert.deepEqual(silhouetteCollisions([mLeft, mClear], 1), []);
+  const hit = silhouetteCollisions([mLeft, mHit], 1);
+  assert.equal(hit.length, 1);
+  assert.equal(hit[0].pair, 'hull/arm');
+  assert.equal(hit[0].pixels, 6 * 12);
+  const summary = summarizeCollisions([
+    { frame: 0, error: null, collisions: [] },
+    { frame: 1, error: null, collisions: hit },
+    { frame: 2, error: null, collisions: [] },
+  ]);
+  assert.equal(summary.frames, 1);
+  assert.equal(summary.pairs[0].transientFrames, 1);
+  assert.equal(summary.events[0].transient, true);
+
+  // 2. Planted contact slip (Node cues + figure support-base slip).
+  const slipPiece = validate({
+    name: 'slip-probe', size: { w: 200, h: 120 }, time: { duration: 0.5, hz: 10 },
+    build: [['cues', (s) => {
+      s.cues = {
+        planted: [
+          [{ name: 'footL', x: 50, y: 100, planted: true }],
+          [{ name: 'footL', x: 50.2, y: 100, planted: true }],
+          [{ name: 'footL', x: 54.0, y: 100, planted: true }], // slides 4.0 > 0.5
+          [{ name: 'footL', x: 70.0, y: 80, planted: false }], // lifted swing: not flagged
+          [{ name: 'footL', x: 80.0, y: 100, planted: true }], // fresh touchdown: not flagged
+        ],
+      };
+    }]],
+    draw(g) { g.fillRect(0, 0, 200, 120); },
+  });
+  const slipFaults = plantedSlip(slipPiece, solve(slipPiece).state, [], SLIP_RULES);
+  assert.ok(slipFaults.some((f) => f.frame === 2 && f.name === 'footL' && f.kind === 'planted'));
+  assert.equal(slipFaults.some((f) => f.frame === 3 || f.frame === 4), false, 'lifted swing and fresh touchdown do not trigger slip');
+  assert.ok(slipText({ faults: slipFaults }, 5, 10).some((l) => /footL/.test(l)));
+
+  const baseFaults = figureBaseSlip([
+    { frame: 0, error: null, figures: [{ name: 'walker', area: 400, box: [20, 40, 40, 100], widthStep: 0.02, plumb: { x: 30, from: 22, to: 38, over: true } }] },
+    { frame: 1, error: null, figures: [{ name: 'walker', area: 400, box: [26, 40, 46, 100], widthStep: 0.02, plumb: { x: 36, from: 28, to: 44, over: true } }] },
+  ], SLIP_RULES);
+  assert.equal(baseFaults.length, 1);
+  assert.equal(baseFaults[0].name, 'walker');
+
+  // 3. Onion-skin spacing summary catches jitter spikes across continuous runs.
+  const onion = onionSummary(
+    [0, 1, 2, 3, 4].map((f) => ({ frame: f, seconds: f * 0.1, error: null })),
+    [[10, 50], [20, 50], [30, 50], [75, 50], [85, 50]],
+  );
+  assert.equal(onion.points.length, 5);
+  assert.ok(onion.jitter.some((j) => j.frame === 2 || j.frame === 3), `jitter spike detected: ${JSON.stringify(onion.jitter)}`);
+
+  // 4. Loop seam distinguishes smooth loop, seam pop and duplicate endpoint.
+  const makeFrame = (cx) => {
+    const w = 48, h = 32, d = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const o = (y * w + x) * 4;
+        const on = Math.hypot(x - cx, y - 16) <= 7;
+        d[o] = on ? 25 : 240; d[o + 1] = on ? 30 : 240; d[o + 2] = on ? 40 : 240; d[o + 3] = 255;
+      }
+    }
+    const img = { width: w, height: h, data: d };
+    return { img, detail: frameDetail(img) };
+  };
+  const smoothFrames = [14, 22, 30, 22].map(makeFrame);
+  const smoothLoop = measureLoopSeam(
+    smoothFrames[0].img, smoothFrames[2].img, smoothFrames[3].img,
+    smoothFrames[0].detail, smoothFrames[2].detail, smoothFrames[3].detail, 4,
+  );
+  assert.equal(smoothLoop.pop, false);
+  assert.equal(smoothLoop.duplicate, false);
+
+  const f0Pop = makeFrame(10), fPrevPop = makeFrame(36), fLastPop = makeFrame(38);
+  const popLoop = measureLoopSeam(f0Pop.img, fPrevPop.img, fLastPop.img, f0Pop.detail, fPrevPop.detail, fLastPop.detail, 4);
+  assert.equal(popLoop.pop, true, 'large jump from frame N-1 to frame 0 flags pop');
+
+  const f0Dup = makeFrame(14), fPrevDup = makeFrame(26), fLastDup = makeFrame(14);
+  const dupLoop = measureLoopSeam(f0Dup.img, fPrevDup.img, fLastDup.img, f0Dup.detail, fPrevDup.detail, fLastDup.detail, 4);
+  assert.equal(dupLoop.duplicate, true, 'identical frame N-1 and frame 0 on a moving loop flags duplicate endpoint');
+
+  // CLI parsing & stem suffixes for --slip, --onion and --loop.
+  const parsed = parseArgs(['readout', '--frames', '4', '--slip', '--onion', '--loop']);
+  assert.equal(parsed.strip.slip, true);
+  assert.equal(parsed.strip.onion, true);
+  assert.equal(parsed.strip.loop, true);
+  assert.match(sheetStem(['readout'], [], null, null, parsed.strip), /readout-frames\+slip\+onion\+loop$/);
+  for (const flag of ['--slip', '--onion', '--loop']) {
+    assert.throws(() => parseArgs(['drift', flag]), new RegExp(`${flag} .*time strip`));
+    assert.throws(() => parseArgs(['readout', '--frames', '3', flag, flag]), new RegExp(`use ${flag} only once`));
+  }
+  assert.throws(() => planStrip(validate(EXAMPLES.specimen), { at: [0], loop: true }), /--loop measures the seam from a film's last frame back to frame 0/);
 });

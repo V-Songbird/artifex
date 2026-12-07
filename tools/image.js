@@ -19,17 +19,18 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { check, digest, MAX_PIXELS } = require('../core/image.js');
 const { decodePng } = require('./measure-reference.js');
 const { withEdge, waitFor, evaluateInPieces, pageErrors, timeoutArg } = require('./check-browser.js');
 const { callerDirectory, shown } = require('./piece-input.js');
 
-const USAGE = 'usage: npm run image -- <image> --source <text> --rights <text> [--out file.image.js] [--width N] [--channels 1|3|4] [--edge PATH] [--timeout-ms N] [--headed]';
+const USAGE = 'usage: npm run image -- <image> --source <text> --rights <text> [--out file.image.js] [--width N] [--channels 1|3|4] [--raw] [--no-trim] [--edge PATH] [--timeout-ms N] [--headed]';
 /** A refused argument: its cause, then the usage line. */
 const refuse = (cause) => new Error('image: ' + cause + '\n' + USAGE);
 
 function parseArgs(args) {
-  const out = { image: null, out: null, source: null, rights: null, width: null, channels: null, browser: {} };
+  const out = { image: null, out: null, source: null, rights: null, width: null, channels: null, raw: false, noTrim: false, browser: {} };
   const value = (i) => {
     if (args[i + 1] === undefined || args[i + 1].startsWith('--')) throw refuse(args[i] + ' needs a value');
     return args[i + 1];
@@ -48,6 +49,8 @@ function parseArgs(args) {
       if (!['1', '3', '4'].includes(text)) throw refuse('--channels takes 1 (grey), 3 (RGB) or 4 (RGBA), got ' + text);
       out.channels = Number(text);
     }
+    else if (a === '--raw') out.raw = true;
+    else if (a === '--no-trim') out.noTrim = true;
     else if (a === '--edge') out.browser.edge = value(i++);
     else if (a === '--timeout-ms') out.browser.timeoutMs = timeoutArg(value(i++), refuse, { max: 3600000 });
     else if (a === '--headed') out.browser.headed = true;
@@ -195,29 +198,81 @@ function imageModule(decoded, options, name) {
   const channels = options.channels ?? (clear ? 4 : 3);
   if (clear && channels !== 4) throw refuse(name + ' has transparent pixels, which --channels ' + channels + ' would drop; use --channels 4, or flatten the image first');
   const bytes = pack(pixels, channels);
-  const declared = { w, h, channels, pixels: Buffer.from(bytes).toString('base64'), source: options.source, rights: options.rights };
+  let trim = null;
+  let payload = bytes;
+  if (channels === 4 && !options.noTrim) {
+    let minX = w, minY = h, maxX = -1, maxY = -1;
+    for (let y = 0, o = 0; y < h; y++) {
+      for (let x = 0; x < w; x++, o += 4) {
+        if (bytes[o + 3] === 0) {
+          bytes[o] = 0; bytes[o + 1] = 0; bytes[o + 2] = 0;
+        } else {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < 0) {
+      trim = [0, 0, 0, 0];
+      payload = new Uint8Array(0);
+    } else if (minX > 0 || minY > 0 || maxX < w - 1 || maxY < h - 1) {
+      const tw = maxX - minX + 1, th = maxY - minY + 1;
+      trim = [minX, minY, tw, th];
+      payload = new Uint8Array(tw * th * 4);
+      const rowBytes = tw * 4;
+      for (let r = 0; r < th; r++) {
+        const srcOff = ((minY + r) * w + minX) * 4;
+        payload.set(bytes.subarray(srcOff, srcOff + rowBytes), r * rowBytes);
+      }
+    }
+  }
+  let encoding = null;
+  let stored = Buffer.from(payload);
+  if (!options.raw && payload.length > 0) {
+    const compressed = zlib.deflateRawSync(payload, { level: 9 });
+    if (compressed.length < payload.length) {
+      encoding = 'deflate';
+      stored = compressed;
+    }
+  }
+  const declared = {
+    w, h, channels,
+    ...(trim ? { trim } : {}),
+    ...(encoding ? { encoding } : {}),
+    pixels: stored.toString('base64'),
+    source: options.source,
+    rights: options.rights,
+  };
   const why = check({ image: declared });
   if (why) throw refuse(why.replace(/^images\.image\.(source|rights) /, '--$1 '));
   const kind = { 1: 'grey', 3: 'RGB', 4: 'RGBA' }[channels];
+  const fullDigest = digest(bytes);
+  const bodyLines = [
+    `  w: ${w},`,
+    `  h: ${h},`,
+    `  channels: ${channels},`,
+    ...(trim ? [`  trim: [${trim.join(', ')}],`] : []),
+    ...(encoding ? [`  encoding: 'deflate',`] : []),
+    `  source: ${literal(options.source)},`,
+    `  rights: ${literal(options.rights)},`,
+    `  pixels: '${declared.pixels}',`,
+  ];
   const text = [
     `// ${name.replace(BREAKS, escape)}, decoded for an Artifex piece's images by npm run image.`,
     `// Source: ${literal(options.source)}`,
     `// Rights: ${literal(options.rights)}`,
-    `// ${w} x ${h} pixels, ${kind}${w === sw ? '' : `, area-averaged from ${sw} x ${sh}`}, ${digest(bytes)}.`,
+    `// ${w} x ${h} pixels, ${kind}${w === sw ? '' : `, area-averaged from ${sw} x ${sh}`}, ${fullDigest}.`,
     '',
     '\'use strict\';',
     '',
     'module.exports = {',
-    `  w: ${w},`,
-    `  h: ${h},`,
-    `  channels: ${channels},`,
-    `  source: ${literal(options.source)},`,
-    `  rights: ${literal(options.rights)},`,
-    `  pixels: '${declared.pixels}',`,
+    ...bodyLines,
     '};',
     '',
   ].join('\n');
-  return { text, w, h, channels, digest: digest(bytes) };
+  return { text, w, h, channels, trim, encoding, digest: fullDigest };
 }
 
 async function main(args = process.argv.slice(2), cwd = callerDirectory(), edge = withEdge) {

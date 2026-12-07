@@ -910,3 +910,88 @@ test('play.film preserves vector outputs and handles tick-0 sessions cleanly for
   assert.deepEqual(vec2.manifest.session, { hz: 60, ticks: 2, digest: play.digest(saved2.log), file: 'play-piece-7.session.json' });
   assert.notEqual(vec2.svg, vec0.svg);
 });
+
+test('play.panel validates cards, logs deterministic [tick, action, target, action] rows, and pointerParallax respects reducedMotion', () => {
+  assert.throws(() => validate({
+    name: 'orphan-panel', size: { w: 100, h: 80 },
+    play: { step() {}, panel: () => ({ title: 'T' }) },
+    draw() {},
+  }), (e) => e instanceof PieceError && /play\.panel requires play\.targets/.test(e.message));
+  assert.throws(() => validate({
+    name: 'key-only-panel', size: { w: 100, h: 80 },
+    play: { inputs: ['key'], step() {}, targets: () => [], panel: () => ({ title: 'T' }) },
+    draw() {},
+  }), (e) => e instanceof PieceError && /play\.panel requires 'pointer' in play\.inputs/.test(e.message));
+  assert.throws(() => validate({
+    name: 'bad-panel-fn', size: { w: 100, h: 80 },
+    play: { step() {}, targets: () => [], panel: 'not-a-fn' },
+    draw() {},
+  }), (e) => e instanceof PieceError && /play\.panel must be a function/.test(e.message));
+
+  const panelPiece = validate({
+    name: 'panel-game',
+    size: { w: 200, h: 120 },
+    state: () => ({ level: 1, log: [] }),
+    play: {
+      hz: 30,
+      targets: () => [{ name: 'valve', label: 'Main valve', cx: 60, cy: 50, r: 20 }],
+      panel(st, target) {
+        if (target === 'closed') return null;
+        return {
+          title: `Valve L${st.level}`,
+          body: 'Pressure regulator',
+          rows: [['Level', st.level], ['Mode', 'auto']],
+          actions: [{ id: 'boost', label: 'Boost +1' }, { name: 'reset', label: 'Reset' }],
+        };
+      },
+      step(st, inputs, tick) {
+        for (const e of inputs) {
+          if (e.kind === 'action') {
+            st.log.push(`${tick}:${e.target}:${e.action}`);
+            if (e.action === 'boost') st.level += 1;
+            if (e.action === 'reset') st.level = 1;
+          }
+        }
+      },
+    },
+    draw(g, st) { g.fillRect(0, 0, st.level * 10, 10); },
+  });
+
+  const s = play.session(panelPiece, 4);
+  assert.deepEqual(play.targetBounds({ cx: 60, cy: 50, r: 20 }), { x: 40, y: 30, w: 40, h: 40 });
+  assert.equal(s.panel('closed'), null);
+  assert.deepEqual(s.panel('valve'), {
+    title: 'Valve L1',
+    body: 'Pressure regulator',
+    rows: [['Level', '1'], ['Mode', 'auto']],
+    actions: [{ name: 'boost', label: 'Boost +1' }, { name: 'reset', label: 'Reset' }],
+  });
+  s.advance([{ kind: 'action', target: 'valve', action: 'boost' }]);
+  s.advance([{ kind: 'action', target: 'valve', action: 'boost' }]);
+  assert.equal(s.state.level, 3);
+  assert.equal(s.panel('valve').title, 'Valve L3');
+
+  const saved = JSON.parse(JSON.stringify(s.save()));
+  assert.deepEqual(saved.log, [
+    [1, 'action', 'valve', 'boost'],
+    [2, 'action', 'valve', 'boost'],
+  ]);
+  assert.doesNotThrow(() => play.checkSession(panelPiece, saved));
+  const replayed = play.rerun(panelPiece, saved);
+  assert.equal(replayed.state.level, 3);
+  assert.deepEqual(replayed.state.log, ['1:valve:boost', '2:valve:boost']);
+  assert.throws(() => play.checkSession(panelPiece, { ...saved, log: [[1, 'action', '', 'boost']] }), PieceError);
+
+  // pointerParallax: centre, corners, depth scaling, deadzone, and reducedMotion: true zeroing.
+  const mid = play.pointerParallax([100, 60], { w: 200, h: 120 }, { maxShift: [20, 12] });
+  assert.deepEqual([mid.x, mid.y, mid.normX, mid.normY], [0, 0, 0, 0]);
+  const corner = play.pointerParallax({ x: 200, y: 0 }, [200, 120], { maxShift: [20, 12] });
+  assert.deepEqual([corner.x, corner.y, corner.normX, corner.normY], [20, -12, 1, -1]);
+  assert.deepEqual(corner.at(0.5), [10, -6]);
+  const quiet = play.pointerParallax({ x: 200, y: 0 }, { w: 200, h: 120 }, { maxOffset: 24, reducedMotion: true });
+  assert.deepEqual([quiet.x, quiet.y, ...quiet.at(1)], [0, 0, 0, 0], 'reducedMotion holds 2.5D parallax still');
+  const dz = play.pointerParallax([105, 62], { w: 200, h: 120 }, { maxOffset: 20, deadzone: 0.2 });
+  assert.deepEqual([dz.x, dz.y], [0, 0], 'small jitter inside deadzone stays zero');
+  const curved = play.pointerParallax([150, 60], { w: 200, h: 120 }, { curve: 2 });
+  assert.equal(curved.x, 4, 'default maxShift=16 with curve=2 maps normX=0.5 to 0.25 * 16 = 4');
+});

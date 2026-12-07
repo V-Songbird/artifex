@@ -13,9 +13,10 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const { spawnSync } = require('node:child_process');
 
-const { decodePng, palette, clearSmall, outlines, simplify, measure, parseArgs, main } = require('../tools/measure-reference.js');
+const { decodePng, palette, clearSmall, outlines, simplify, measureRegions, measure, parseArgs, main } = require('../tools/measure-reference.js');
 const { isolines } = require('../core/field.js');
-const { bbox, spline } = require('../core/geom.js');
+const { bbox, bezier, spline } = require('../core/geom.js');
+const { oklch } = require('../core/colour.js');
 
 const ROOT = path.join(__dirname, '..');
 const USAGE_LINE = '\\nusage: [^\\n]+$';
@@ -498,4 +499,69 @@ test('the command exits 1 with the refusal on stderr', () => {
   assert.equal(r.status, 1);
   assert.match(r.stderr.trim(), refusal(`measure: no file at ${path.join(ROOT, 'nofile.png')}; name an image file`).message);
   assert.equal(r.stdout, '');
+});
+
+test('measure --regions N segments OKLab superpixels with guidedFilter, closed fitBezier curves, holes, 3-stop ramps and axial orientation', async (t) => {
+  const w = 64, h = 48, samples = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4;
+      const d = Math.hypot(x - 32, y - 24);
+      if (d <= 7) {
+        // Transparent inner cutout creates a hole in the surrounding blue annulus.
+        samples[o + 3] = 0;
+      } else if (d <= 18) {
+        // Shaded blue annulus so shadow < mid < lit in OKLab L.
+        const shade = Math.round(70 + ((18 - d) / 11) * 140);
+        samples[o] = Math.round(shade * 0.25);
+        samples[o + 1] = Math.round(shade * 0.55);
+        samples[o + 2] = shade;
+        samples[o + 3] = 255;
+      } else {
+        // Warm horizontally striped ground so local structureField aligns with x-axis.
+        const stripe = (y % 4 < 2) ? 235 : 185;
+        samples[o] = stripe;
+        samples[o + 1] = Math.round(stripe * 0.86);
+        samples[o + 2] = Math.round(stripe * 0.68);
+        samples[o + 3] = 255;
+      }
+    }
+  }
+  const bytes = png({ w, h, type: 6, depth: 8, samples });
+  const rep = measure(bytes, { name: 'ring.png', colors: 4, regions: 3, tolerance: 1.2, minArea: 8 });
+  assert.equal(rep.options.regions, 3);
+  assert.ok(Array.isArray(rep.regions) && rep.regions.length >= 2);
+  for (let i = 1; i < rep.regions.length; i++) {
+    assert.ok(rep.regions[i].share <= rep.regions[i - 1].share, 'regions sort by share descending');
+  }
+  for (const r of rep.regions) {
+    assert.equal(r.ramp.length, 3);
+    const Ls = r.ramp.map((c) => oklch(c)[0]);
+    assert.ok(Ls[0] <= Ls[1] + 1e-6 && Ls[1] <= Ls[2] + 1e-6, `ramp [shadow, mid, lit] rises in OKLab L: ${r.ramp}`);
+    assert.ok(r.curves.length >= 1, 'each kept region has at least one outer Bezier curve');
+    for (const c of r.curves) {
+      const sampled = bezier(c.bezier, 1.5, true);
+      assert.ok(sampled.length >= 4);
+      assert.equal(c.hole, false);
+    }
+    assert.equal(typeof r.orientation.coherence, 'number');
+  }
+  assert.ok(rep.regions.some((r) => r.holes.length >= 1 && r.holes[0].hole === true), 'annular superpixel reports hole: true Bezier curve');
+  const ground = rep.regions[0];
+  assert.ok(ground.orientation.coherence > 0.25 && Math.abs(Math.cos(ground.orientation.angle)) > 0.98, `horizontal stripes give horizontal axial orientation: ${JSON.stringify(ground.orientation)}`);
+  assert.equal(typeof measureRegions, 'function');
+
+  // CLI parsing, summary line and refusals for --regions.
+  assert.equal(parseArgs(['a.png', '--regions', '16']).regions, 16);
+  for (const bad of [['a.png', '--regions'], ['a.png', '--regions', '0'], ['a.png', '--regions', '513'], ['a.png', '--regions', '2.5']]) {
+    assert.throws(() => parseArgs(bad), /measure: --regions takes a whole number from 1 to 512/, bad.join(' '));
+  }
+  assert.throws(() => parseArgs(['a.png', '--regions', '4', '--regions', '8']), /measure: give --regions only once/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-measure-reg-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'ring.png'), bytes);
+  const lines = [];
+  t.mock.method(console, 'log', (l) => lines.push(l));
+  await main(['ring.png', '--regions', '3', '--out', 'ring.json'], dir);
+  assert.match(lines[0], /, \d+ regions$/);
 });
