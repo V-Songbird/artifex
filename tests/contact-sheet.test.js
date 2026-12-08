@@ -3321,6 +3321,202 @@ test('contact sheet: recordMarks tracks transformed fillText and strokeText boun
   assert.deepEqual(roundBox(afterReset[0].box), [0, 2, 24, 12]);
 });
 
+test('contact sheet: Path2D polyfill and recordMarks support SVG paths, CanvasPath methods, addPath matrices, clip, evenodd, active-path isolation and module/build caching', (t) => {
+  const roundBox = (box) => box.map((v) => Math.round(v * 1e6) / 1e6 + 0);
+  const roundStarts = (starts) => starts.map((pt) => pt.map((v) => Math.round(v * 1e6) / 1e6 + 0));
+
+  // 1. Constructors, deep clone isolation, CanvasPath methods and refusals.
+  const base = new Path2D();
+  base.moveTo(0, 0);
+  base.lineTo(10, 0);
+  base.quadraticCurveTo(15, 5, 10, 10);
+  base.bezierCurveTo(6, 14, 4, 14, 0, 10);
+  base.arcTo(-4, 5, 0, 0, 3);
+  base.closePath();
+  const cloned = new Path2D(base);
+  base.lineTo(500, 500);
+  cloned.rect(20, 0, 10, 5);
+  cloned.roundRect(20, 10, 10, 8, [2, { x: 3, y: 2 }]);
+  assert.throws(() => base.arc(0, 0, -1, 0, 1), RangeError);
+  assert.throws(() => base.ellipse(0, 0, 2, -1, 0, 0, 1), RangeError);
+  assert.throws(() => base.arcTo(0, 0, 1, 1, -2), RangeError);
+  assert.throws(() => base.roundRect(0, 0, 10, 10, -1), RangeError);
+  assert.throws(() => base.roundRect(0, 0, 10, 10, []), RangeError);
+
+  const cloneMarks = recordMarks({ w: 200, h: 200 }, (g) => {
+    g.fillStyle = '#246';
+    g.fill(cloned);
+  });
+  assert.equal(cloneMarks.length, 1);
+  assert.deepEqual(roundBox(cloneMarks[0].box), [-4, 0, 30, 18], 'mutating original Path2D after clone does not affect clone');
+  assert.deepEqual(roundStarts(cloneMarks[0].starts), [[0, 0]]);
+
+  // 2. Rotated + scaled CTM at fill/stroke time, evenodd fillRule, and active default-path isolation.
+  const unit = new Path2D();
+  unit.moveTo(0, 0);
+  unit.lineTo(10, 0);
+  unit.lineTo(10, 5);
+  unit.closePath();
+
+  const isolated = recordMarks({ w: 300, h: 300 }, (g) => {
+    g.beginPath();
+    g.moveTo(1, 2);
+    g.lineTo(9, 2);
+
+    g.save();
+    g.translate(100, 50);
+    g.rotate(Math.PI / 2);
+    g.scale(2, 3);
+    g.fillStyle = 'crimson';
+    g.fill(unit, 'evenodd');
+    g.strokeStyle = 'navy';
+    g.lineWidth = 2;
+    g.stroke(unit);
+    g.restore();
+
+    // Active default path on g must still hold moveTo(1,2)->lineTo(9,2) and accept more segments.
+    g.lineTo(9, 12);
+    g.fillStyle = 'olive';
+    g.fill();
+    g.fill('evenodd');
+    g.fill(new Path2D());
+  });
+  assert.equal(isolated.length, 4, 'empty Path2D records no mark and active default path survives Path2D fill/stroke');
+  // Under translate(100,50) * rotate(90deg) * scale(2,3): (u,v) -> (100 - 3*v, 50 + 2*u).
+  // (0,0)->(100,50), (10,0)->(100,70), (10,5)->(85,70) => box [85, 50, 100, 70].
+  assert.deepEqual(roundBox(isolated[0].box), [85, 50, 100, 70]);
+  assert.equal(isolated[0].fillRule, 'evenodd');
+  assert.deepEqual(roundStarts(isolated[0].starts), [[100, 50]]);
+  // Stroke width scales by sqrt(|det|) = sqrt(6) * 2.
+  const hw = Math.sqrt(6);
+  assert.deepEqual(roundBox(isolated[1].box), roundBox([85 - hw, 50 - hw, 100 + hw, 70 + hw]));
+  assert.equal(Object.hasOwn(isolated[1], 'fillRule'), false);
+  assert.deepEqual(roundBox(isolated[2].box), [1, 2, 9, 12], 'active default path was neither cleared nor mutated');
+  assert.deepEqual(roundStarts(isolated[2].starts), [[1, 2]]);
+  assert.equal(Object.hasOwn(isolated[2], 'fillRule'), false);
+  assert.equal(isolated[3].fillRule, 'evenodd');
+
+  // 3. SVG path parser: M/m, L/l, H/h, V/v, C/c, S/s, Q/q, T/t, A/a, Z/z, scientific notation & glued signs/flags.
+  const svgQuarter = new Path2D('M 60 50 A 10 10 0 0 1 50 60');
+  const svgCompressed = new Path2D('m1e1-2e1l10.5-5.5.5.5h4v15c2 0 4 2 4 4s2 4 4 4q2-2 4 0t4 0a5 5 0 010 10z l 5 5');
+  const svgRotatedLargeArc = new Path2D('M 40 50 A 20 10 30 1 0 60 50');
+  const svgScaledRadii = new Path2D('M 0 0 A 2 2 0 0 1 20 0');
+  const svgMarks = recordMarks({ w: 200, h: 200 }, (g) => {
+    g.fillStyle = '#333';
+    g.fill(svgQuarter);
+    g.fill(svgCompressed);
+    g.fill(svgRotatedLargeArc);
+    g.fill(svgScaledRadii);
+  });
+  assert.deepEqual(roundBox(svgMarks[0].box), [50, 50, 60, 60], 'SVG A sweep=1 quarter arc matches exact swept quadrant');
+  assert.deepEqual(roundStarts(svgMarks[0].starts), [[60, 50]]);
+  // Compressed path starts at (10, -20), steps to (20.5,-25.5) and (21,-25), sweeps right semicircle at x=41+5=46 to y=8, closes, then l 5 5.
+  assert.deepEqual(roundStarts(svgMarks[1].starts), [[10, -20]]);
+  assert.deepEqual(roundBox(svgMarks[1].box), [10, -25.5, 46, 8]);
+  assert.ok(svgMarks[2].box[2] - svgMarks[2].box[0] > 30 && svgMarks[2].box[3] - svgMarks[2].box[1] > 15, 'rotated large SVG arc spans full rotated ellipse');
+  assert.deepEqual(roundBox(svgMarks[3].box), [0, -10, 20, 0], 'under-sized SVG arc radii scale up per F.6.6.3 to a radius-10 semicircle');
+
+  // 4. addPath with DOMMatrix2DInit ({a..f} and {m11..m42}), self-addPath, and CTM composition.
+  const leaf = new Path2D();
+  leaf.arc(0, 0, 5, 0, Math.PI / 2);
+  const branch = new Path2D();
+  branch.addPath(leaf, { a: 2, d: 4, e: 10, f: 20 });
+  leaf.lineTo(999, 999);
+  const tree = new Path2D();
+  tree.addPath(branch, { m11: 1, m22: 1, m41: 5, m42: -10 });
+  tree.addPath(leaf, { a: NaN }); // non-finite matrix is a spec no-op
+  const selfDup = new Path2D('M 0 0 L 4 0');
+  selfDup.addPath(selfDup, { e: 10, f: 6 });
+
+  assert.throws(() => tree.addPath('not-a-path'), TypeError);
+  assert.throws(() => tree.addPath(leaf, 'not-an-object'), TypeError);
+  assert.throws(() => tree.addPath(leaf, { a: 1, m11: 2 }), TypeError);
+
+  const matrixMarks = recordMarks({ w: 200, h: 200 }, (g) => {
+    g.save();
+    g.translate(3, 7);
+    g.scale(2, 2);
+    g.lineWidth = 1;
+    g.strokeStyle = '#123';
+    g.stroke(tree);
+    g.restore();
+    g.fill(selfDup);
+  });
+  // leaf quadrant [0..5, 0..5] -> branch [10..20, 20..40] -> tree [15..25, 10..30] -> CTM*2+(3,7) [33..53, 27..67], stroke width 2 (half=1) => [32, 26, 54, 68].
+  assert.equal(matrixMarks[0].width, 2, 'stroke width scales by context CTM, not addPath matrix');
+  assert.deepEqual(roundBox(matrixMarks[0].box), [32, 26, 54, 68]);
+  assert.deepEqual(roundBox(matrixMarks[1].box), [0, 0, 14, 6]);
+  assert.deepEqual(roundStarts(matrixMarks[1].starts), [[0, 0], [10, 6]]);
+
+  // 5. clip(path?, fillRule?) locks CTM at clip time, preserves active path, intersects nested clips, and scopes via save/restore/reset.
+  const windowClip = new Path2D();
+  windowClip.rect(0, 0, 20, 10);
+  const clippedMarks = recordMarks({ w: 200, h: 200 }, (g) => {
+    assert.throws(() => g.fill('bad-rule'), TypeError);
+    assert.throws(() => g.clip(windowClip, 'bad-rule'), TypeError);
+    assert.throws(() => g.stroke('not-a-path'), TypeError);
+
+    g.beginPath();
+    g.moveTo(5, 5);
+    g.lineTo(15, 15);
+
+    g.save();
+    g.translate(10, 20);
+    g.scale(2, 3);
+    g.clip(windowClip, 'evenodd'); // surface clip [10, 20, 50, 50]
+    g.setTransform(1, 0, 0, 1, 0, 0); // changing CTM after clip keeps clip locked in surface space
+    g.fillStyle = 'teal';
+    g.fillRect(0, 0, 100, 100); // clipped to [10, 20, 50, 50]
+    g.fillRect(60, 60, 20, 20); // completely outside clip -> skipped
+    g.restore();
+
+    // Active default path [5, 5, 15, 15] survived clip(windowClip) and restore() lifted the clip.
+    g.fillStyle = 'gold';
+    g.fill();
+  });
+  assert.equal(clippedMarks.length, 2);
+  assert.deepEqual(roundBox(clippedMarks[0].box), [10, 20, 50, 50]);
+  assert.deepEqual(roundBox(clippedMarks[1].box), [5, 5, 15, 15]);
+
+  // 6. External piece constructing Path2D at module scope AND caching Path2D in build().
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-path2d-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const pieceFile = path.join(dir, 'cached-path2d.cjs');
+  fs.writeFileSync(pieceFile, [
+    "const MODULE_BADGE = new Path2D('M 2 4 L 12 4 L 12 14 Z');",
+    'module.exports = {',
+    "  name: 'cached-path2d', size: { w: 100, h: 80 }, seed: 1, time: { duration: 0.2, hz: 10 },",
+    '  build: [["cache", (s) => {',
+    '    const hull = new Path2D();',
+    '    hull.moveTo(20, 10); hull.lineTo(60, 10); hull.lineTo(50, 30); hull.closePath();',
+    '    s.hull = hull;',
+    '  }]],',
+    '  draw(g, s, t) {',
+    '    g.fillStyle = "#345"; g.fill(MODULE_BADGE);',
+    '    g.save(); g.translate(t * 10, 0); g.fillStyle = "#963"; g.fill(s.hull, "evenodd"); g.restore();',
+    '  },',
+    '};',
+  ].join('\n'));
+  const saved = globalThis.Path2D;
+  delete globalThis.Path2D;
+  let ext;
+  try {
+    ext = loadExternal(pieceFile);
+  } finally {
+    if (typeof globalThis.Path2D !== 'function' && saved) globalThis.Path2D = saved;
+  }
+  const p = validate(ext.piece), solved = solve(p, p.seed);
+  assert.equal(solved.stages.error, null);
+  const heads = playheads(p);
+  const f0 = recordMarks(p.size, (g) => drawFrame(g, p, solved, heads[0]));
+  const f1 = recordMarks(p.size, (g) => drawFrame(g, p, solved, heads[1]));
+  assert.deepEqual(f0.map((m) => [m.op, roundBox(m.box), m.fillRule || null]), [
+    ['fill', [2, 4, 12, 14], null],
+    ['fill', [20, 10, 60, 30], 'evenodd'],
+  ]);
+  assert.deepEqual(roundBox(f1[1].box), [30, 10, 70, 30], 'cached build() Path2D transforms cleanly per frame');
+});
+
 test('contact sheet: paintOrder counts each thing\'s marks behind and in front of another where they meet, and layerSwaps names the frames that mix or swap them', () => {
   const box = (x, y) => [x, y, x + 10, y + 10];
   const marks = [

@@ -12,6 +12,248 @@ const ROOT = path.resolve(__dirname, '..');
 const CORE = fs.readdirSync(path.join(ROOT, 'core')).filter((f) => f.endsWith('.js'));
 const SCRIPTS = require('../package.json').scripts;
 const json = (value) => JSON.stringify(value).replace(/</g, '\\u003c');
+const PATH2D_OPS = Symbol.for('artifex.path2d.ops');
+
+function isPath2D(value) {
+  return Boolean(value) && typeof value === 'object' && Array.isArray(value[PATH2D_OPS]);
+}
+
+function clonePathOps(ops) {
+  return ops.map((op) => (op[0] === 'addPath' ? ['addPath', op[1] && op[1].slice(), clonePathOps(op[2])] : op.slice()));
+}
+
+function parseMatrix2DInit(m) {
+  if (m === undefined) return null;
+  if (m === null || typeof m !== 'object') throw new TypeError('Path2D.addPath: transform must be an object');
+  const axis = (k2, k4, fallback) => {
+    const has2 = m[k2] !== undefined, has4 = m[k4] !== undefined;
+    const v2 = has2 ? Number(m[k2]) : fallback, v4 = has4 ? Number(m[k4]) : fallback;
+    if (has2 && has4 && !Object.is(v2, v4) && !(v2 === 0 && v4 === 0)) {
+      throw new TypeError(`Path2D.addPath: conflicting ${k2} and ${k4} in transform`);
+    }
+    return has2 ? v2 : v4;
+  };
+  const out = [axis('a', 'm11', 1), axis('b', 'm12', 0), axis('c', 'm21', 0), axis('d', 'm22', 1), axis('e', 'm41', 0), axis('f', 'm42', 0)];
+  if (!out.every(Number.isFinite)) return 'skip';
+  return out[0] === 1 && out[1] === 0 && out[2] === 0 && out[3] === 1 && out[4] === 0 && out[5] === 0 ? null : out;
+}
+
+function svgArcToOps(ops, x1, y1, rxIn, ryIn, rotDeg, largeArcFlag, sweepFlag, x2, y2) {
+  if (x1 === x2 && y1 === y2) return;
+  let rx = Math.abs(rxIn), ry = Math.abs(ryIn);
+  if (rx === 0 || ry === 0) { ops.push(['lineTo', x2, y2]); return; }
+  const phi = (rotDeg % 360) * (Math.PI / 180), c = Math.cos(phi), s = Math.sin(phi);
+  const dx = (x1 - x2) / 2, dy = (y1 - y2) / 2;
+  const x1p = c * dx + s * dy, y1p = -s * dx + c * dy;
+  if (x1p === 0 && y1p === 0) return;
+  const lambda = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
+  if (lambda > 1) { const scale = Math.sqrt(lambda); rx *= scale; ry *= scale; }
+  const rx2 = rx * rx, ry2 = ry * ry, denom = rx2 * y1p * y1p + ry2 * x1p * x1p;
+  const sign = Boolean(largeArcFlag) === Boolean(sweepFlag) ? -1 : 1;
+  const coef = denom > 0 ? sign * Math.sqrt(Math.max(0, (rx2 * ry2 - denom) / denom)) : 0;
+  const cxp = (coef * rx * y1p) / ry, cyp = (-coef * ry * x1p) / rx;
+  const cx = c * cxp - s * cyp + (x1 + x2) / 2, cy = s * cxp + c * cyp + (y1 + y2) / 2;
+  const ux = (x1p - cxp) / rx, uy = (y1p - cyp) / ry;
+  const vx = (-x1p - cxp) / rx, vy = (-y1p - cyp) / ry;
+  const theta1 = Math.atan2(uy, ux);
+  let dTheta = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+  if (!sweepFlag && dTheta > 0) dTheta -= Math.PI * 2;
+  else if (sweepFlag && dTheta < 0) dTheta += Math.PI * 2;
+  ops.push(['ellipse', cx, cy, rx, ry, phi, theta1, theta1 + dTheta, !sweepFlag]);
+}
+
+function parseSvgPath(d) {
+  const str = String(d), len = str.length, ops = [];
+  const numRe = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
+  let i = 0, curX = 0, curY = 0, startX = 0, startY = 0, hasSub = false;
+  let prevKind = '', lastCX = 0, lastCY = 0, lastQX = 0, lastQY = 0;
+  const isWs = (cc) => cc === 32 || cc === 9 || cc === 10 || cc === 12 || cc === 13;
+  const skipWs = () => { while (i < len && isWs(str.charCodeAt(i))) i++; };
+  const skipCommaWs = () => { skipWs(); if (i < len && str.charCodeAt(i) === 44) { i++; skipWs(); } };
+  const readNum = (allowComma) => {
+    const save = i;
+    if (allowComma) skipCommaWs(); else skipWs();
+    numRe.lastIndex = i;
+    const m = numRe.exec(str);
+    if (!m) { i = save; return null; }
+    const v = Number(m[0]);
+    if (!Number.isFinite(v)) { i = save; return null; }
+    i = numRe.lastIndex;
+    return v;
+  };
+  const readFlag = () => {
+    const save = i;
+    skipCommaWs();
+    const cc = str.charCodeAt(i);
+    if (cc !== 48 && cc !== 49) { i = save; return null; }
+    i++;
+    return cc - 48;
+  };
+  while (true) {
+    skipWs();
+    if (i >= len) break;
+    const cmd = str[i];
+    if ((!hasSub && cmd !== 'M' && cmd !== 'm') || !'MmLlHhVvCcSsQqTtAaZz'.includes(cmd)) break;
+    i++;
+    if (cmd === 'Z' || cmd === 'z') {
+      ops.push(['closePath']);
+      curX = startX; curY = startY; prevKind = 'Z';
+      continue;
+    }
+    const rel = cmd >= 'a', up = cmd.toUpperCase();
+    let tuple = 0;
+    while (true) {
+      const before = i, allowComma = tuple > 0;
+      if (up === 'M') {
+        const x = readNum(allowComma), y = x === null ? null : readNum(true);
+        if (y === null) { i = before; break; }
+        const nx = rel ? curX + x : x, ny = rel ? curY + y : y;
+        if (tuple === 0) { ops.push(['moveTo', nx, ny]); startX = nx; startY = ny; hasSub = true; }
+        else ops.push(['lineTo', nx, ny]);
+        curX = nx; curY = ny; prevKind = 'M';
+      } else if (up === 'L') {
+        const x = readNum(allowComma), y = x === null ? null : readNum(true);
+        if (y === null) { i = before; break; }
+        curX = rel ? curX + x : x; curY = rel ? curY + y : y;
+        ops.push(['lineTo', curX, curY]); prevKind = 'L';
+      } else if (up === 'H') {
+        const x = readNum(allowComma);
+        if (x === null) { i = before; break; }
+        curX = rel ? curX + x : x;
+        ops.push(['lineTo', curX, curY]); prevKind = 'H';
+      } else if (up === 'V') {
+        const y = readNum(allowComma);
+        if (y === null) { i = before; break; }
+        curY = rel ? curY + y : y;
+        ops.push(['lineTo', curX, curY]); prevKind = 'V';
+      } else if (up === 'C') {
+        const x1 = readNum(allowComma), y1 = x1 === null ? null : readNum(true);
+        const x2 = y1 === null ? null : readNum(true), y2 = x2 === null ? null : readNum(true);
+        const x = y2 === null ? null : readNum(true), y = x === null ? null : readNum(true);
+        if (y === null) { i = before; break; }
+        const ox = rel ? curX : 0, oy = rel ? curY : 0;
+        lastCX = ox + x2; lastCY = oy + y2; curX = ox + x; curY = oy + y;
+        ops.push(['bezierCurveTo', ox + x1, oy + y1, lastCX, lastCY, curX, curY]); prevKind = 'C';
+      } else if (up === 'S') {
+        const x2 = readNum(allowComma), y2 = x2 === null ? null : readNum(true);
+        const x = y2 === null ? null : readNum(true), y = x === null ? null : readNum(true);
+        if (y === null) { i = before; break; }
+        const ox = rel ? curX : 0, oy = rel ? curY : 0;
+        const x1 = prevKind === 'C' ? 2 * curX - lastCX : curX, y1 = prevKind === 'C' ? 2 * curY - lastCY : curY;
+        lastCX = ox + x2; lastCY = oy + y2; curX = ox + x; curY = oy + y;
+        ops.push(['bezierCurveTo', x1, y1, lastCX, lastCY, curX, curY]); prevKind = 'C';
+      } else if (up === 'Q') {
+        const x1 = readNum(allowComma), y1 = x1 === null ? null : readNum(true);
+        const x = y1 === null ? null : readNum(true), y = x === null ? null : readNum(true);
+        if (y === null) { i = before; break; }
+        const ox = rel ? curX : 0, oy = rel ? curY : 0;
+        lastQX = ox + x1; lastQY = oy + y1; curX = ox + x; curY = oy + y;
+        ops.push(['quadraticCurveTo', lastQX, lastQY, curX, curY]); prevKind = 'Q';
+      } else if (up === 'T') {
+        const x = readNum(allowComma), y = x === null ? null : readNum(true);
+        if (y === null) { i = before; break; }
+        const ox = rel ? curX : 0, oy = rel ? curY : 0;
+        lastQX = prevKind === 'Q' ? 2 * curX - lastQX : curX;
+        lastQY = prevKind === 'Q' ? 2 * curY - lastQY : curY;
+        curX = ox + x; curY = oy + y;
+        ops.push(['quadraticCurveTo', lastQX, lastQY, curX, curY]); prevKind = 'Q';
+      } else if (up === 'A') {
+        const rx = readNum(allowComma), ry = rx === null ? null : readNum(true);
+        const rot = ry === null ? null : readNum(true);
+        const large = rot === null ? null : readFlag(), sweep = large === null ? null : readFlag();
+        const x = sweep === null ? null : readNum(true), y = x === null ? null : readNum(true);
+        if (y === null) { i = before; break; }
+        const nx = rel ? curX + x : x, ny = rel ? curY + y : y;
+        svgArcToOps(ops, curX, curY, rx, ry, rot, large, sweep, nx, ny);
+        curX = nx; curY = ny; prevKind = 'A';
+      }
+      tuple++;
+    }
+    if (tuple === 0) break;
+  }
+  return ops;
+}
+
+class NodePath2D {
+  constructor(arg) {
+    if (arg === undefined) this[PATH2D_OPS] = [];
+    else if (isPath2D(arg)) this[PATH2D_OPS] = clonePathOps(arg[PATH2D_OPS]);
+    else this[PATH2D_OPS] = parseSvgPath(arg);
+  }
+  moveTo(x, y) {
+    const nx = Number(x), ny = Number(y);
+    if (Number.isFinite(nx) && Number.isFinite(ny)) this[PATH2D_OPS].push(['moveTo', nx, ny]);
+  }
+  lineTo(x, y) {
+    const nx = Number(x), ny = Number(y);
+    if (Number.isFinite(nx) && Number.isFinite(ny)) this[PATH2D_OPS].push(['lineTo', nx, ny]);
+  }
+  quadraticCurveTo(cpx, cpy, x, y) {
+    const a = Number(cpx), b = Number(cpy), c = Number(x), d = Number(y);
+    if ([a, b, c, d].every(Number.isFinite)) this[PATH2D_OPS].push(['quadraticCurveTo', a, b, c, d]);
+  }
+  bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y) {
+    const a = Number(cp1x), b = Number(cp1y), c = Number(cp2x), d = Number(cp2y), e = Number(x), f = Number(y);
+    if ([a, b, c, d, e, f].every(Number.isFinite)) this[PATH2D_OPS].push(['bezierCurveTo', a, b, c, d, e, f]);
+  }
+  arcTo(x1, y1, x2, y2, radius) {
+    const a = Number(x1), b = Number(y1), c = Number(x2), d = Number(y2), r = Number(radius);
+    if (![a, b, c, d, r].every(Number.isFinite)) return;
+    if (r < 0) throw new RangeError('arcTo: radius must be non-negative');
+    this[PATH2D_OPS].push(['arcTo', a, b, c, d, r]);
+  }
+  arc(x, y, radius, startAngle, endAngle, counterclockwise = false) {
+    const cx = Number(x), cy = Number(y), r = Number(radius), a0 = Number(startAngle), a1 = Number(endAngle);
+    if (![cx, cy, r, a0, a1].every(Number.isFinite)) return;
+    if (r < 0) throw new RangeError('arc: radius must be non-negative');
+    this[PATH2D_OPS].push(['arc', cx, cy, r, a0, a1, Boolean(counterclockwise)]);
+  }
+  ellipse(x, y, radiusX, radiusY, rotation, startAngle, endAngle, counterclockwise = false) {
+    const cx = Number(x), cy = Number(y), rx = Number(radiusX), ry = Number(radiusY), rot = Number(rotation), a0 = Number(startAngle), a1 = Number(endAngle);
+    if (![cx, cy, rx, ry, rot, a0, a1].every(Number.isFinite)) return;
+    if (rx < 0 || ry < 0) throw new RangeError('ellipse: radii must be non-negative');
+    this[PATH2D_OPS].push(['ellipse', cx, cy, rx, ry, rot, a0, a1, Boolean(counterclockwise)]);
+  }
+  rect(x, y, w, h) {
+    const nx = Number(x), ny = Number(y), nw = Number(w), nh = Number(h);
+    if ([nx, ny, nw, nh].every(Number.isFinite)) this[PATH2D_OPS].push(['rect', nx, ny, nw, nh]);
+  }
+  roundRect(x, y, w, h, radii = 0) {
+    const nx = Number(x), ny = Number(y), nw = Number(w), nh = Number(h);
+    if (![nx, ny, nw, nh].every(Number.isFinite)) return;
+    const list = Array.isArray(radii) ? radii : [radii];
+    if (list.length < 1 || list.length > 4) throw new RangeError('roundRect: radii list must have 1 to 4 entries');
+    for (const entry of list) {
+      if (typeof entry === 'object' && entry !== null) {
+        const rx = Number(entry.x ?? 0), ry = Number(entry.y ?? 0);
+        if (!Number.isFinite(rx) || !Number.isFinite(ry)) return;
+        if (rx < 0 || ry < 0) throw new RangeError('roundRect: corner radius must be non-negative');
+      } else {
+        const rv = Number(entry);
+        if (!Number.isFinite(rv)) return;
+        if (rv < 0) throw new RangeError('roundRect: corner radius must be non-negative');
+      }
+    }
+    this[PATH2D_OPS].push(['roundRect', nx, ny, nw, nh]);
+  }
+  closePath() {
+    this[PATH2D_OPS].push(['closePath']);
+  }
+  addPath(path, transform) {
+    if (!isPath2D(path)) throw new TypeError('Path2D.addPath: expected a Path2D');
+    const matrix = parseMatrix2DInit(transform);
+    if (matrix === 'skip') return;
+    const cloned = clonePathOps(path[PATH2D_OPS]);
+    if (cloned.length) this[PATH2D_OPS].push(['addPath', matrix, cloned]);
+  }
+}
+
+function installPath2D() {
+  if (typeof globalThis.Path2D !== 'function') globalThis.Path2D = NodePath2D;
+  return globalThis.Path2D;
+}
+
+installPath2D();
 
 function callerDirectory(cwd = process.cwd(), env = process.env) {
   // npm run changes cwd to the package selected by --prefix. INIT_CWD belongs
@@ -135,6 +377,7 @@ function outputDirectory(external, cwd = callerDirectory()) {
  * names a strip, so a file at another seed never replaces the piece's own.
  */
 function resolvePiece(options, cwd, refuse, extension) {
+  installPath2D();
   const EXAMPLES = require('../examples/index.js');
   let external = null, name = options.piece;
   if (options.style) throw refuse(require('./styles.js').styleCause(options.style));
@@ -338,6 +581,7 @@ function imports(source, file) {
 // under confine too: the caller vouches for the file and what it requires.
 // Node runs the pieces from the same module table and sources the page gets.
 function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } = {}) {
+  installPath2D();
   const list = Array.isArray(input);
   if (list && !input.length) throw new Error('piece: loadExternal needs at least one piece');
   const ids = new Map(), modules = [], requires = new Map(), libraries = new Map(), library = new Set(), table = new Map();
@@ -477,4 +721,4 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
   );
 }
 
-module.exports = { callerDirectory, isPiecePath, outputStem, imports, loadExternal, inLibrary, realPath, slash, quote, quoteWord, hint, shown, outRoot, outputDirectory, resolvePiece, sessionInput, autoSessionInput, smallTargetsLine, keepSessionBeside };
+module.exports = { callerDirectory, isPiecePath, outputStem, imports, loadExternal, inLibrary, realPath, slash, quote, quoteWord, hint, shown, outRoot, outputDirectory, resolvePiece, sessionInput, autoSessionInput, smallTargetsLine, keepSessionBeside, PATH2D_OPS, isPath2D, installPath2D };

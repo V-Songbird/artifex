@@ -10165,6 +10165,13 @@ const MUTATIONS = [
     expect: 'contact sheet: recordMarks tracks transformed fillText and strokeText bounds, font/align/baseline scoping, CJK widths, maxWidth and mark.text',
   },
   {
+    why: 'recordMarks fill(path2d) replays onto the active default path instead of isolating it in whole()',
+    file: 'tools/contact-sheet.js',
+    from: "      if (path) whole('fill', g.fillStyle, 0, () => replayOps(path[PATH2D_OPS]), extra);",
+    to: "      if (path) { replayOps(path[PATH2D_OPS]); mark('fill', g.fillStyle, 0, extra); }",
+    expect: 'contact sheet: Path2D polyfill and recordMarks support SVG paths, CanvasPath methods, addPath matrices, clip, evenodd, active-path isolation and module/build caching',
+  },
+  {
     why: '--inspect no longer implies --png, so single-shot inspection skips writing the PNG',
     file: 'tools/contact-sheet.js',
     from: '    png = true;\n    json = true;\n',

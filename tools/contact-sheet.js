@@ -57,7 +57,7 @@ const { playheads, drawFrame } = require('../core/render.js');
 const { VectorSurface } = require('../core/surface-vector.js');
 const { filmScale } = require('../core/film.js');
 const { project } = require('../core/armature.js');
-const { callerDirectory, isPiecePath, loadExternal, shown, outputDirectory, hint, slash, smallTargetsLine } = require('./piece-input.js');
+const { callerDirectory, isPiecePath, loadExternal, shown, outputDirectory, hint, slash, smallTargetsLine, PATH2D_OPS, isPath2D, installPath2D } = require('./piece-input.js');
 const { pieceHint, styleCause } = require('./styles.js');
 const { decodePng } = require('./measure-reference.js');
 const { decode: decodeImage } = require('./image.js');
@@ -2663,10 +2663,11 @@ function joinCut(before, after) {
  * Nothing is drawn; the surface only follows the transforms.
  */
 function recordMarks(size, draw) {
+  installPath2D();
   const g = new VectorSurface(size), marks = [];
   let box = null, starts = [];
-  // The raster and text state VectorSurface refuses, scoped by save and restore as a canvas scopes it.
-  const rasterInit = () => ({ globalCompositeOperation: 'source-over', filter: 'none', shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0, font: '10px sans-serif', textAlign: 'start', textBaseline: 'alphabetic' });
+  // The raster, text and clip state VectorSurface refuses, scoped by save and restore as a canvas scopes it.
+  const rasterInit = () => ({ globalCompositeOperation: 'source-over', filter: 'none', shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0, font: '10px sans-serif', textAlign: 'start', textBaseline: 'alphabetic', clip: null });
   let raster = rasterInit();
   const stack = [];
   const blank = (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) });
@@ -2708,14 +2709,29 @@ function recordMarks(size, draw) {
   };
   const scaleOf = () => { const m = g.getTransform(); return Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)); };
   const mark = (op, style, width, extra) => {
-    if (box) marks.push({ index: marks.length, op, style, width, box: [box[0] - width / 2, box[1] - width / 2, box[2] + width / 2, box[3] + width / 2], starts: starts.slice(), composite: raster.globalCompositeOperation, ...(extra || {}) });
+    if (!box) return;
+    let b = [box[0] - width / 2, box[1] - width / 2, box[2] + width / 2, box[3] + width / 2];
+    if (raster.clip) {
+      b = [Math.max(b[0], raster.clip[0]), Math.max(b[1], raster.clip[1]), Math.min(b[2], raster.clip[2]), Math.min(b[3], raster.clip[3])];
+      if (b[0] > b[2] || b[1] > b[3]) return;
+    }
+    marks.push({ index: marks.length, op, style, width, box: b, starts: starts.slice(), composite: raster.globalCompositeOperation, ...(extra || {}) });
   };
-  // A rectangle or raster call keeps the path being built, as a canvas does.
+  // A rectangle, Path2D or raster call keeps the path being built, as a canvas does.
   const whole = (op, style, width, extent, extra) => {
     const kept = [box, starts];
     box = null; starts = [];
     extent(); mark(op, style, width, extra);
     [box, starts] = kept;
+  };
+  const checkFillRule = (method, rule) => {
+    if (rule === undefined || rule === 'nonzero' || rule === 'evenodd') return rule ?? 'nonzero';
+    throw new TypeError(`${method}: invalid fill rule "${rule}"`);
+  };
+  const pathAndRule = (method, a, b) => {
+    if (isPath2D(a)) return [a, checkFillRule(method, b)];
+    if (a === undefined || typeof a === 'string') return [null, checkFillRule(method, a)];
+    throw new TypeError(`${method}: expected a Path2D or fill rule`);
   };
   const textMark = (op, style, width, text, x, y, maxWidth) => {
     const str = String(text), px = fontPx(raster.font);
@@ -2730,6 +2746,16 @@ function recordMarks(size, draw) {
     const y0 = y - (BASELINE[raster.textBaseline] ?? 0.8) * px;
     whole(op, style, width, () => corners(x0, y0, w, px), { text: str });
   };
+  const replayOps = (ops) => {
+    for (const op of ops) {
+      if (op[0] === 'addPath') {
+        if (op[1]) { g.save(); g.transform(...op[1]); replayOps(op[2]); g.restore(); }
+        else replayOps(op[2]);
+      } else {
+        hooks[op[0]](...op.slice(1));
+      }
+    }
+  };
   const hooks = {
     beginPath() { box = null; starts = []; },
     moveTo(x, y) { starts.push(point(x, y)); },
@@ -2741,8 +2767,32 @@ function recordMarks(size, draw) {
     arc(cx, cy, r, a0, a1, ccw) { curve(cx, cy, r, r, 0, a0, a1, ccw); },
     ellipse: curve,
     closePath() {},
-    fill() { mark('fill', g.fillStyle, 0); },
-    stroke() { mark('stroke', g.strokeStyle, g.lineWidth * scaleOf()); },
+    fill(...a) {
+      const [path, rule] = pathAndRule('fill', a[0], a[1]);
+      const extra = rule === 'evenodd' ? { fillRule: 'evenodd' } : undefined;
+      if (path) whole('fill', g.fillStyle, 0, () => replayOps(path[PATH2D_OPS]), extra);
+      else mark('fill', g.fillStyle, 0, extra);
+    },
+    stroke(...a) {
+      if (a[0] !== undefined && !isPath2D(a[0])) throw new TypeError('stroke: expected a Path2D');
+      const w = g.lineWidth * scaleOf();
+      if (a[0]) whole('stroke', g.strokeStyle, w, () => replayOps(a[0][PATH2D_OPS]));
+      else mark('stroke', g.strokeStyle, w);
+    },
+    clip(...a) {
+      const [path] = pathAndRule('clip', a[0], a[1]);
+      let cbox = box && box.slice();
+      if (path) {
+        const kept = [box, starts];
+        box = null; starts = [];
+        replayOps(path[PATH2D_OPS]);
+        cbox = box;
+        [box, starts] = kept;
+      }
+      raster.clip = !cbox ? [0, 0, -1, -1] : raster.clip
+        ? [Math.max(raster.clip[0], cbox[0]), Math.max(raster.clip[1], cbox[1]), Math.min(raster.clip[2], cbox[2]), Math.min(raster.clip[3], cbox[3])]
+        : cbox;
+    },
     fillRect(x, y, w, h) { whole('fillRect', g.fillStyle, 0, () => corners(x, y, w, h)); },
     strokeRect(x, y, w, h) { whole('strokeRect', g.strokeStyle, g.lineWidth * scaleOf(), () => corners(x, y, w, h)); },
     fillText(text, x, y, maxWidth) { textMark('fillText', g.fillStyle, 0, text, x, y, maxWidth); },
