@@ -15,19 +15,20 @@ concurrency:
 
 jobs:
   mutations:
-    name: Mutations (${{ matrix.shard }}/20)
+    name: Mutations (${{ matrix.shard }}/30)
     # Started by hand only: a full run takes hours of runner time across its shards.
     if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     # Each shard runs the suite once as its control (18 to 34 minutes on the
-    # first full run, 2026-11-17), then a twentieth of the mutations one after
-    # another (49 to 108 s each there). Six shards of 90 minutes judged 456 of 1249.
+    # first full run, 2026-11-17), then a thirtieth of the mutations one after
+    # another (49 to 108 s each there). Twenty shards judged 1160 of 1657 on
+    # 2026-12-09: six hit this cap and four more ended within seven minutes of it.
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
         # The shard count also appears in the job name and the run step.
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,7 +41,7 @@ jobs:
           package-manager-cache: false
       - name: Run mutation checks
         # Through npm, which sets npm_execpath for tests that run npm themselves.
-        run: npm run negative -- --shard ${{ matrix.shard }}/20
+        run: npm run negative -- --shard ${{ matrix.shard }}/30
         env:
           # One suite run takes about six minutes on a hosted runner, over the 300 s default.
           ARTIFEX_NEGATIVE_TIMEOUT_MS: 900000
