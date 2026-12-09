@@ -1,6 +1,6 @@
 {
   "name": "artifex",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Art from code: one seeded piece draws a page, a PNG, an SVG and a film with sound, and each file carries the recipe that redraws it.",
   "license": "FSL-1.1-ALv2",
   "author": {

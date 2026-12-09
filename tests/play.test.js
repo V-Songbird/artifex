@@ -755,6 +755,7 @@ test('a session film renders at any frame rate with sub-tick timing, applies fin
     assert.equal(marks(fSame, sSame, hDef[i]), frames[i], 'explicit fps === hz frame ' + i + ' matches live tick');
   }
   // Exact pre-change baseline digest recorded on main (cbf55d4) so default fps === hz without finish never drifts.
+  // The manifest's version is held at that commit's, so a version bump alone leaves the digest.
   const baseSession = play.session(FIXTURE, 5);
   baseSession.advance([]);
   baseSession.advance([{ kind: 'down', x: 30, y: 40 }]);
@@ -762,7 +763,7 @@ test('a session film renders at any frame rate with sub-tick timing, applies fin
   const baseFilm = play.film(FIXTURE, baseSession.save(), 'g.session.json');
   const baseSolved = solve(baseFilm);
   const baseOut = playheads(baseFilm).map((t) => JSON.parse(marks(baseFilm, baseSolved, t)));
-  const baseDigest = crypto.createHash('sha256').update(JSON.stringify({ manifest: baseSolved.manifest, out: baseOut })).digest('hex');
+  const baseDigest = crypto.createHash('sha256').update(JSON.stringify({ manifest: { ...baseSolved.manifest, artifex: '0.2.0' }, out: baseOut })).digest('hex');
   assert.equal(baseDigest, 'd6caa1d80c3b10beb90e7d3191b03a14f203941fc7441288e9cba56b5c223e78');
 
   // Invalid fps, subTick or options are refused with PieceError.
