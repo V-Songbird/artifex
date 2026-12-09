@@ -60,8 +60,8 @@ function createTexture(img, opt = {}) {
   const who = 'createTexture';
   const { w, h, channels, data } = img || {};
   if (!(Number.isInteger(w) && w > 0 && Number.isInteger(h) && h > 0 && w * h <= 2 ** 24 && [1, 3, 4].includes(channels)
-    && data && typeof data.length === 'number' && data.length === w * h * channels)) {
-    throw new TypeError(`${who}: takes an image { w, h, channels: 1, 3 or 4, data } of at most 2^24 pixels, such as toImage gives`);
+    && (data instanceof Uint8Array || data instanceof Uint8ClampedArray) && data.length === w * h * channels)) {
+    throw new TypeError(`${who}: takes an image { w, h, channels: 1, 3 or 4, data: a Uint8Array or Uint8ClampedArray } of at most 2^24 pixels, such as toImage gives`);
   }
   const { wrap = 'repeat', filter = 'trilinear', mipBias = 0 } = opt;
   if (wrap !== 'repeat' && wrap !== 'clamp') throw new RangeError(`${who}: wrap must be 'repeat' or 'clamp', got ${JSON.stringify(wrap)}`);
@@ -482,8 +482,10 @@ function createRenderer(w, h, opt = {}) {
             let lg = ag * (c.sun[1] * diff + c.sky[1] * skyW + c.gnd[1] * gndW);
             let lb = ab * (c.sun[2] * diff + c.sky[2] * skyW + c.gnd[2] * gndW);
             if (c.specular > 0 && diff > 0) {
-              const vx = c.eye[0] - wx, vy = c.eye[1] - wy, vz = c.eye[2] - wz, vl = Math.hypot(vx, vy, vz);
-              const hx = c.lx + vx / vl, hy = c.ly + vy / vl, hz = c.lz + vz / vl, hl = Math.hypot(hx, hy, hz);
+              // An orthographic camera sees every point from one direction.
+              let vx = -c.fwd[0], vy = -c.fwd[1], vz = -c.fwd[2];
+              if (!c.ortho) { vx = c.eye[0] - wx; vy = c.eye[1] - wy; vz = c.eye[2] - wz; const vl = Math.hypot(vx, vy, vz); vx /= vl; vy /= vl; vz /= vl; }
+              const hx = c.lx + vx, hy = c.ly + vy, hz = c.lz + vz, hl = Math.hypot(hx, hy, hz);
               const ndoth = hl > 1e-8 ? (nx * hx + ny * hy + nz * hz) / hl : 0;
               if (ndoth > 0) {
                 // A highlight on a surface seen small widens and dims with its mip level, so it does not sparkle.
@@ -515,7 +517,7 @@ function createRenderer(w, h, opt = {}) {
    * sky, skyIntensity, ground, groundIntensity }, a sun shining along -dir and
    * a sky above (+z) and ground below lighting every surface, all white by
    * default; `shadows` (default true); `fog` { color, start, end }, mixing to
-   * `color` between those depths.
+   * `color` between those depths (default none, as `false` is).
    */
   function render(meshes, cam, ropt = {}) {
     const rw = 'render';
@@ -527,13 +529,13 @@ function createRenderer(w, h, opt = {}) {
     const { dir = [0.55, -0.45, 0.72], color = '#ffffff', intensity = 1, sky = '#ffffff', skyIntensity = 0.3, ground = '#ffffff', groundIntensity = 0.15 } = light;
     const ld = unit3(point3(rw, 'light.dir', dir));
     const c = {
-      ortho: cd.ortho, near, eye: cd.eye, lx: ld[0], ly: ld[1], lz: ld[2],
+      ortho: cd.ortho, near, eye: cd.eye, fwd: cd.fwd, lx: ld[0], ly: ld[1], lz: ld[2],
       sun: linearColour(rw, 'light.color', color), sunPower: finite(rw, 'light.intensity', intensity, 0),
       sky: linearColour(rw, 'light.sky', sky), skyPower: finite(rw, 'light.skyIntensity', skyIntensity, 0),
       gnd: linearColour(rw, 'light.ground', ground), gndPower: finite(rw, 'light.groundIntensity', groundIntensity, 0),
       fog: null, sm: null,
     };
-    if (fog !== null) {
+    if (fog !== null && fog !== false) {
       if (!(fog && finite(rw, 'fog.start', fog.start, 0) < finite(rw, 'fog.end', fog.end))) throw new RangeError(`${rw}: fog must be { color, start, end } with start under end`);
       c.fog = { color: linearColour(rw, 'fog.color', fog.color), start: fog.start, end: fog.end };
     }

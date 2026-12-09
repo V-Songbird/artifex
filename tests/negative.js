@@ -1710,6 +1710,13 @@ const MUTATIONS = [
     expect: 'the sky lights faces turned up, and sky and ground share a face turned sideways',
   },
   {
+    why: 'an orthographic highlight is aimed at the eye point, so it fades across a flat face',
+    file: 'core/raster3d.js',
+    from: 'if (!c.ortho) { vx = c.eye[0] - wx;',
+    to: '{ vx = c.eye[0] - wx;',
+    expect: 'an orthographic camera sees a highlight from one direction across a flat face',
+  },
+  {
     why: 'a soft face keeps its flat normal, so a curved side is lit facet by facet',
     file: 'core/raster3d.js',
     from: 'vn = (pi) => (f.soft ? smooth.get(`${pi}:${f.soft}`) : fn)',

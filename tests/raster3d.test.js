@@ -109,6 +109,14 @@ test('the sky lights faces turned up, and sky and ground share a face turned sid
   assert.deepEqual(rgbAt([0, -0.5, 0.5]), [188, 0, 188], 'the front face is not lit half by the sky, half by the ground');
 });
 
+test('an orthographic camera sees a highlight from one direction across a flat face', () => {
+  const cam = camera({ eye: [0, -1e-6, 50], target: [0, 0, 0], lens: Infinity, scale: 1, frame: [0, 0, 40, 40] });
+  const slab = solidToMesh(prism([[-15, -15], [15, -15], [15, 15], [-15, 15]], 1), { color: '#000000', specular: 0.5 });
+  const img = createRenderer(40, 40, { shadowSize: 0 }).render([slab], cam, { light: { dir: [0, 0, 1], skyIntensity: 0, groundIntensity: 0 } });
+  assert.ok(redAt(img, 20, 20) > 150, `the highlight under the eye reads ${redAt(img, 20, 20)}`);
+  assert.equal(redAt(img, 6, 6), redAt(img, 20, 20), 'the highlight at a corner differs from the one under the eye');
+});
+
 test('a curved side marked soft is lit smooth, not facet by facet', () => {
   const cam = camera({ eye: [0, -6, 1], target: [0, 0, 1], frame: FRAME });
   const img = createRenderer(W, H, { shadowSize: 0 }).render([solidToMesh(cylinder(1, 2, { sides: 12 }))], cam, { light: { dir: [-1, -1, 0], skyIntensity: 0, groundIntensity: 0 } });
@@ -350,6 +358,7 @@ test('refusals name the function and what was given', async (t) => {
   await t.test('renderer size', () => assert.throws(() => createRenderer(20000, 10), /^RangeError: createRenderer: w and h must be whole numbers of pixels from 1 to 16384, got 20000 x 10$/));
   await t.test('shadow size', () => assert.throws(() => createRenderer(8, 8, { shadowSize: 1.5 }), /^RangeError: createRenderer: shadowSize/));
   await t.test('texture image', () => assert.throws(() => createTexture({ w: 2, h: 2, channels: 2, data: new Uint8Array(8) }), /^TypeError: createTexture: takes an image/));
+  await t.test('texture data', () => assert.throws(() => createTexture({ w: 1, h: 1, channels: 1, data: new Float32Array(1) }), /^TypeError: createTexture: takes an image .* data: a Uint8Array or Uint8ClampedArray/));
   await t.test('texture filter', () => assert.throws(() => createTexture({ w: 1, h: 1, channels: 1, data: new Uint8Array(1) }, { filter: 'cubic' }), /^RangeError: createTexture: filter must be .*, got "cubic"$/));
   await t.test('material colour', () => assert.throws(() => solidToMesh(box([1, 1, 1]), { color: 'red' }), /^TypeError: solidToMesh: material.color must be a colour such as '#ffffff', got "red"$/));
   await t.test('material texture', () => assert.throws(() => solidToMesh(box([1, 1, 1]), { texture: {} }), /^TypeError: solidToMesh: material.texture must come from createTexture$/));
@@ -357,4 +366,5 @@ test('refusals name the function and what was given', async (t) => {
   await t.test('meshes', () => assert.throws(() => createRenderer(8, 6).render([box([1, 1, 1])], cam), /^TypeError: render: meshes must be a list of meshes from solidToMesh or sphereMesh$/));
   await t.test('camera', () => assert.throws(() => createRenderer(8, 6).render([], { eye: [0, 0, 0] }), /^TypeError: render: takes a camera made by camera\(\) of core\/solid\.js$/));
   await t.test('fog', () => assert.throws(() => createRenderer(8, 6).render([], cam, { fog: { color: '#ffffff', start: 5, end: 2 } }), /^RangeError: render: fog must be/));
+  await t.test('fog: false', () => assert.doesNotThrow(() => createRenderer(8, 6).render([], cam, { fog: false })));
 });

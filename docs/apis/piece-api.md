@@ -1698,12 +1698,12 @@ Run `node --test tests/image.test.js` for the pixel readers, `show`, `sharpen` a
 
 | Function | Returns |
 | --- | --- |
-| `createTexture(img, opt)` | A texture from an image `{ w, h, channels, data }` with 1, 3 or 4 channels of sRGB bytes, such as `toImage` and `over` of [the map helpers](maps.md) give, or a solved image. It keeps the image in linear light and each smaller level as the average of the one above. `opt.wrap` is `'repeat'` (default) or `'clamp'`; `opt.filter` is `'trilinear'` (default), `'bilinear'` or `'nearest'`; `opt.mipBias` (default 0) adds to the chosen level. Alpha is not read. |
+| `createTexture(img, opt)` | A texture from an image `{ w, h, channels, data }` with 1, 3 or 4 channels of sRGB bytes in a `Uint8Array` or `Uint8ClampedArray`, such as `toImage` and `over` of [the map helpers](maps.md) give, or a solved image. It keeps the image in linear light and each smaller level as the average of the one above. `opt.wrap` is `'repeat'` (default) or `'clamp'`; `opt.filter` is `'trilinear'` (default), `'bilinear'` or `'nearest'`; `opt.mipBias` (default 0) adds to the chosen level. Alpha is not read. |
 | `solidToMesh(solid, material, opt)` | The solid as triangles. A face marked `soft`, such as a cylinder's side, is lit smooth. `opt.uvMode` lays the texture on: `'box'` (default, each face from the axis it faces most), `'planar'` (x and y) or `'cylindrical'` (u once round z through `opt.uvOrigin`, v along z; faces turned up or down take x and y); `opt.uvScale` (default 1) repeats it per world unit, and per turn for a `'cylindrical'` u. `opt.castShadow` and `opt.receiveShadow` default to `true`; `opt.doubleSided` (default `false`) also draws faces turned away from the eye. |
 | `sphereMesh(center, radius, material, opt)` | A smooth sphere of `opt.stacks` (default 16) by `opt.slices` (default 28) facets, its texture laid round it `opt.uvScale` times (`[across, down]`, default `[2, 1]`). `opt.castShadow` and `opt.receiveShadow` default to `true`. |
 | `createRenderer(w, h, opt)` | A renderer of `w` x `h` pixels, each side from 1 to 16384, with a shadow map `opt.shadowSize` texels square (default 512, 0 for none): `{ w, h, rgba, depth, render, present }`. |
 
-A material is `{ color, texture, specular, shininess, metallic, ambient }`: `color` (default `'#ffffff'`) multiplies the texture; `specular` (default 0) is the highlight's strength and `shininess` (default 32) its tightness; `metallic` (0 to 1, default 0) tints the highlight by the surface colour; `ambient` (default 1) scales the sky's light.
+A material is `{ color, texture, specular, shininess, metallic, ambient }`: `color` (default `'#ffffff'`) multiplies the texture; `specular` (default 0) is the highlight's strength and `shininess` (default 32) its tightness; `metallic` (0 to 1, default 0) tints the highlight by the surface colour; `ambient` (default 1) scales the sky's and the ground's light.
 
 `render(meshes, cam, opt)` clears the renderer's buffers, draws `meshes` seen by a [`camera`](solids.md), perspective or orthographic, and returns the frame as an image `{ w, h, channels: 4, data }`. The same buffer comes back on every call, so copy it to keep a frame. Its options:
 
@@ -1714,7 +1714,7 @@ A material is `{ color, texture, specular, shininess, metallic, ambient }`: `col
 | `background` | A colour that fills the pixels no mesh covers. By default they stay transparent. |
 | `light` | `{ dir, color, intensity, sky, skyIntensity, ground, groundIntensity }`. The sun shines along `-dir` (default `[0.55, -0.45, 0.72]`); the sky lights surfaces facing up (+z) and the ground those facing down. Colours default to `'#ffffff'`, intensities to 1, 0.3 and 0.15. |
 | `shadows` | `false` leaves the shadow map out. Default `true`. The shadow map fits round every mesh with `castShadow: true` (the default), so pass `castShadow: false` on wide grounds and backdrops. |
-| `fog` | `{ color, start, end }`: the colour mixes in between those depths. Default none. |
+| `fog` | `{ color, start, end }`: the colour mixes in between those depths. Default none; `false` is none too. |
 
 `present(g, x, y, dw, dh)` puts the last frame on a raster surface at `[x, y, dw, dh]` (default `[0, 0, w, h]`) in the surface's current units, smoothed when it lands on more or fewer device pixels than the frame has. It copies the frame on every call, so an animation shows each new frame. A vector surface refuses by name, unless it records `drawImage`, as the paint-order surface of `recordMarks` does: that gets one `drawImage` of the frame's size. Another surface without a canvas, such as the benchmark's null surface, gets nothing.
 
