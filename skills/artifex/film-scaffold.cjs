@@ -561,10 +561,10 @@ module.exports = {
               if (sub === null || typeof sub !== 'object' || Array.isArray(sub)) throw new Error(`${subWhat} is not an object, got ${shown(sub)}`);
               secondsOf(subWhat, 'dt', sub.dt, 'give a non-negative offset in seconds, such as 0.1');
               if (sub.dt != null && sub.dt < 0) throw new Error(`${subWhat} has a negative dt, got ${shown(sub.dt)}`);
-              const subKinds = ['impact', 'friction', 'drum', 'texture', 'bubble'].filter((sk) => sub[sk] != null);
+              const subKinds = ['impact', 'friction', 'drum', 'texture', 'bubble'].filter((sk) => sub[sk] !== undefined);
               if (subKinds.length !== 1) throw new Error(`${subWhat} must hold impact or friction (or drum, texture or bubble)`);
               const sk = subKinds[0];
-              if (typeof sub[sk] !== 'object' || Array.isArray(sub[sk])) throw new Error(`${subWhat} has ${article(sk)} that is not an object, got ${shown(sub[sk])}`);
+              if (sub[sk] === null || typeof sub[sk] !== 'object' || Array.isArray(sub[sk])) throw new Error(`${subWhat} has ${article(sk)} that is not an object, got ${shown(sub[sk])}`);
               if (sub.name !== undefined && (typeof sub.name !== 'string' || !sub.name.trim())) {
                 throw new Error(`${subWhat} has a name that is not a non-blank string, got ${shown(sub.name)}: name it with text, or leave name out`);
               }

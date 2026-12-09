@@ -11655,6 +11655,13 @@ const MUTATIONS = [
     to: '          wet: sub.wet ?? c.wet ?? SEND,',
     expect: 'the film scaffold couples foley wet sends to sub-cue distance and keeps SEND for non-distance foley',
   },
+  {
+    why: 'spatial ramps to post-step values across flat holds instead of stepping at duplicate keyframe timestamps',
+    file: 'core/sound.js',
+    from: '  const evalAt = evalWith(lerpPts), evalIn = evalWith(lerpPtsIn);',
+    to: '  const evalAt = evalWith(lerpPts), evalIn = evalAt;',
+    expect: 'spatial preserves off-grid and step distance knots, deduplicates 1e-9 float drift, bounds foley stack use and refuses extra null sub-engines',
+  },
 
 ];
 

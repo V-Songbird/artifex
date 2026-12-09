@@ -4827,3 +4827,121 @@ test('the film scaffold refuses invalid foley spatial distance, mass, pan, wet a
     });
   }
 });
+
+test('spatial preserves off-grid and step distance knots, deduplicates 1e-9 float drift, bounds foley stack use and refuses extra null sub-engines', async (t) => {
+  const { spatial, foley } = require('../core/sound.js');
+  const paramAt = (p, time) => {
+    let v = p.value, t0 = 0;
+    for (const [kind, x, when] of p.events) {
+      if (when > time) {
+        if (kind === 'linearRampToValueAtTime') return v + ((x - v) * (time - t0)) / (when - t0);
+        if (kind === 'exponentialRampToValueAtTime') return v * (x / v) ** ((time - t0) / (when - t0));
+        return v;
+      }
+      [v, t0] = [x, when];
+    }
+    return v;
+  };
+
+  // 1. Functional pan or non-distance sample(t) preserves exact off-grid and post-duration distance knots.
+  await t.test('off-grid and post-duration distance knots under functional pan or sample', () => {
+    const specA = { distance: [[0, 0], [0.12, 20], [1, 20]], pan: (s) => s - 0.5, duration: 1, dt: 0.05 };
+    assert.equal(spatial.at(specA, 0.12, RATE).distance, 20);
+    const { Context, record } = fakeAudio();
+    const ctx = new Context(2, RATE * 3, RATE);
+    spatial(ctx, ctx.createOscillator(), specA);
+    const dryA = record.nodes.find((n) => n.kind === 'gain');
+    assert.ok(Math.abs(paramAt(dryA.gain, 0.12) - spatial.at(specA, 0.12, RATE).gain) < 1e-9);
+
+    const specB = { distance: [[0, 0], [2, 10]], pan: () => 0, duration: 1, dt: 0.05 };
+    assert.equal(spatial.at(specB, 2, RATE).distance, 10);
+
+    const specC = { distance: [[0, 0], [0.12, 20], [2, 10]], sample: (s) => ({ pan: s - 0.5 }), duration: 1, dt: 0.05 };
+    assert.equal(spatial.at(specC, 0.12, RATE).distance, 20);
+    assert.equal(spatial.at(specC, 2, RATE).distance, 10);
+  });
+
+  // 2. IEEE-754 float drift (6 * 0.05 = 0.30000000000000004 vs knot 0.3) never emits duplicate or <= 1e-9 s ramps, even at large at + cap 120000.
+  await t.test('1e-9 float-drift deduplication and 120000-step cap', () => {
+    const { Context, record } = fakeAudio();
+    const ctx = new Context(2, RATE * 15, RATE);
+    spatial(ctx, ctx.createOscillator(), { at: 10, distance: [[0, 0], [1, 20]], pan: [[0, -1], [0.3, 1]], dt: 0.05 });
+    const lp = record.nodes.find((n) => n.kind === 'biquadFilter' && n.type === 'lowpass');
+    const whens = lp.frequency.events.map((e) => e[2]);
+    for (let i = 1; i < whens.length; i++) {
+      assert.ok(whens[i] - whens[i - 1] > 1e-9, `strictly increasing > 1e-9 s gap at [${i - 1}, ${i}]: ${whens[i - 1]} -> ${whens[i]}`);
+    }
+    assert.ok(whens.includes(10.3), 'preserves exact 10 + 0.3 knot');
+
+    // Extreme 120000-step cap with tiny dt = 1e-4 s keeps exact final knot without duplicating it.
+    const faCap = fakeAudio();
+    const ctxCap = new faCap.Context(1, RATE, RATE);
+    const outCap = spatial(ctxCap, ctxCap.createOscillator(), { distance: [[0, 0], [30, 15]], dt: 1e-4 });
+    assert.ok(outCap.gain.events.length <= 120002 && outCap.gain.events.at(-1)[2] === 30);
+    assert.ok(Math.abs(outCap.gain.events.at(-1)[1] - spatial.at({ distance: [[0, 0], [30, 15]] }, 30, RATE).gain) < 1e-12);
+  });
+
+  // 3. Step-discontinuity curves [[0, 0], [2, 0], [2, 20], [4, 20]] hold pre-step gain/lowpass/wet until t=2 and step cleanly to match spatial.at.
+  await t.test('step-discontinuity point curves match spatial.at before and after the cut', () => {
+    const { Context, record } = fakeAudio();
+    const ctx = new Context(2, RATE * 5, RATE);
+    const sends = [];
+    const spec = { distance: [[0, 0], [2, 0], [2, 20], [4, 20]], pan: [[0, -0.8], [2, -0.8], [2, 0.8], [4, 0.8]], sends };
+    spatial(ctx, ctx.createOscillator(), spec);
+    const lp = record.nodes.find((n) => n.kind === 'biquadFilter' && n.type === 'lowpass');
+    const panner = record.nodes.find((n) => n.kind === 'stereoPanner');
+    const dryGain = record.nodes.find((n) => n.kind === 'gain' && n !== sends[0]);
+    for (const probeT of [0, 1, 1.999, 2, 2.5, 4]) {
+      const want = spatial.at(spec, probeT, RATE);
+      assert.ok(Math.abs(paramAt(dryGain.gain, probeT) - want.gain) < 1e-9, `step gain at t=${probeT}: ${paramAt(dryGain.gain, probeT)} vs ${want.gain}`);
+      assert.ok(Math.abs(paramAt(lp.frequency, probeT) - want.lowpassHz) < 1e-6, `step lowpassHz at t=${probeT}`);
+      assert.ok(Math.abs(paramAt(panner.pan, probeT) - want.pan) < 1e-9, `step pan at t=${probeT}`);
+      assert.ok(Math.abs(paramAt(sends[0].gain, probeT) - want.wet) < 1e-9, `step wet at t=${probeT}`);
+    }
+  });
+
+  // 4. foley() handles > 125000 subdivided distance steps without overflowing the call stack.
+  await t.test('foley avoids call-stack overflow on long multi-segment distance curves', () => {
+    const { Context } = fakeAudio();
+    const ctx = new Context(2, RATE, RATE);
+    const res = foley(ctx, rng(1), [{ name: 'long', at: 0, distance: [[0, 0], [4000, 20], [8000, 0]], impact: { pitch: 180 } }]);
+    assert.equal(res.duck.length, 1);
+    assert.ok(Math.abs(res.duck[0].level - 1) < 1e-9);
+  });
+
+  // 5. Film scaffold respects explicit c.wet: 0 / sub.wet: 0 with sub.distance, and refuses extra null sub-engine keys in solve().
+  await t.test('film scaffold explicit zero wet override and extra null sub-engine refusal in solve', async () => {
+    const piece = scaffold(t, {
+      SOUNDS: "[{ at: 1, cause: 'first', wet: 0, foley: [{ dt: 0, distance: 10, impact: { pitch: 180 } }, { dt: 0.2, distance: 10, wet: 0, impact: { pitch: 220 } }] }]",
+    });
+    const solved = solve(piece);
+    assert.equal(solved.stages.error, null);
+    const { Context, record } = fakeAudio();
+    await renderSound(piece, solved, { OfflineAudioContext: Context });
+    const convolver = record.nodes.find((n) => n.kind === 'convolver');
+    const reaches = (start, target, block = null) => {
+      const seen = new Set(), stack = [...(start.to || [])];
+      while (stack.length) {
+        const cur = stack.pop();
+        if (cur === block) continue;
+        if (cur === target) return true;
+        if (cur && cur.to && !seen.has(cur)) { seen.add(cur); stack.push(...cur.to); }
+      }
+      return false;
+    };
+    const reachesDry = (n) => reaches(n, record.contexts[0].destination, convolver);
+    const sendGains = record.nodes.filter((n) => n.kind === 'gain' && reaches(n, convolver) && !reachesDry(n)
+      && record.nodes.some((src) => src.to.includes(n) && reachesDry(src)));
+    assert.equal(sendGains.length, 2);
+    assert.equal(sendGains[0].gain.value, 0, 'explicit c.wet: 0 overrides sub.distance room send');
+    assert.equal(sendGains[1].gain.value, 0, 'explicit sub.wet: 0 overrides sub.distance room send');
+
+    const errExtraNull = solve(scaffold(t, { SOUNDS: "[{ at: 1, cause: 'first', foley: [{ impact: { pitch: 180 }, drum: null }] }]" })).stages.error;
+    assert.ok(errExtraNull, 'extra drum: null on foley sub-cue must fail in solve(), not late in sound()');
+    assert.match(errExtraNull.message, /^sound 0's foley cue 0 must hold impact or friction \(or drum, texture or bubble\)$/);
+
+    const errSingleNull = solve(scaffold(t, { SOUNDS: "[{ at: 1, cause: 'first', foley: [{ impact: null }] }]" })).stages.error;
+    assert.ok(errSingleNull);
+    assert.match(errSingleNull.message, /^sound 0's foley cue 0 has an impact that is not an object, got null$/);
+  });
+});

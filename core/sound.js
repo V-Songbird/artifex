@@ -717,6 +717,14 @@ const lerpPts = (pts, t) => {
   const [[t0, v0], [t1, v1]] = [pts[j - 1], pts[j]];
   return v0 + ((v1 - v0) * (t - t0)) / max(1e-9, t1 - t0);
 };
+const lerpPtsIn = (pts, t) => {
+  const j = pts.findIndex(([s]) => s >= t);
+  if (j === 0) return pts[0][1];
+  if (j < 0) return pts[pts.length - 1][1];
+  if (pts[j][0] === t) return pts[j][1];
+  const [[t0, v0], [t1, v1]] = [pts[j - 1], pts[j]];
+  return v0 + ((v1 - v0) * (t - t0)) / max(1e-9, t1 - t0);
+};
 const driveDc = (a, drive, sr) => {
   if (drive > 0) { const p = peakAbs(a); if (p > 0) { for (let i = 0; i < a.length; i++) a[i] /= p; saturate4x(a, drive); } }
   return dcBlock(a, sr);
@@ -1545,18 +1553,29 @@ function spatialPlan(who, spec, sr = 48000) {
   let distPts = null, panPts = null, lvlPts = null, wetPts = null;
   if (hasFn) {
     posMax(who, 'duration', duration, 600); posMax(who, 'dt', dt, duration);
-    const st = max(1, ceil(duration / dt - 1e-9)), ts = [];
-    for (let k = 0; k < st; k++) ts.push(min(duration, k * dt));
-    ts.push(duration);
-    distPts = [];
+    const hasDistFn = sample !== undefined || typeof distance === 'function';
+    const tsExactSet = new Set([0, duration]);
+    if (rawDistPts) for (const [t] of rawDistPts) if (t <= duration) tsExactSet.add(t);
+    const tsExact = [...tsExactSet].sort((a, b) => a - b);
+    const stepFn = max(dt, 1e-5, duration / 120000), st = max(1, ceil(duration / stepFn - 1e-9)), ts = [...tsExact];
+    for (let k = 1; k < st; k++) {
+      const t = min(duration, k * stepFn);
+      if (t < duration - 1e-9 && !tsExact.some((e) => abs(e - t) <= 1e-9)) ts.push(t);
+    }
+    ts.sort((a, b) => a - b);
+    let sampleGaveDist = false;
+    if (hasDistFn) distPts = [];
     for (const t of ts) {
       const s = sample ? sample(t) : null;
       if (sample && (s === null || (typeof s !== 'number' && typeof s !== 'object'))) {
         throw new TypeError(`${who}: sample(${t}) must return a distance number or { distance, pan?, level?, wet? }`);
       }
-      const d = typeof s === 'number' ? s : (s && s.distance !== undefined ? s.distance : (typeof distance === 'function' ? distance(t) : (rawDistPts ? lerpPts(rawDistPts, t) : distance)));
-      need(who, `distance at ${t}`, d, (v) => v >= 0, '0 or more');
-      distPts.push([t, d]);
+      if (hasDistFn) {
+        if (typeof s === 'number' || (s && s.distance !== undefined)) sampleGaveDist = true;
+        const d = typeof s === 'number' ? s : (s && s.distance !== undefined ? s.distance : (typeof distance === 'function' ? distance(t) : (rawDistPts ? lerpPts(rawDistPts, t) : distance)));
+        need(who, `distance at ${t}`, d, (v) => v >= 0, '0 or more');
+        distPts.push([t, d]);
+      }
       const p = s && typeof s === 'object' && s.pan !== undefined ? s.pan : (typeof pan === 'function' ? pan(t) : undefined);
       if (p !== undefined) {
         need(who, `pan at ${t}`, p, (v) => v >= -1 && v <= 1, 'from -1 to 1');
@@ -1571,6 +1590,8 @@ function spatialPlan(who, spec, sr = 48000) {
         (wetPts ||= []).push([t, s.wet]);
       }
     }
+    if (sample && !sampleGaveDist && typeof distance !== 'function') distPts = rawDistPts;
+    else if (sample && rawDistPts) for (const [t, d] of rawDistPts) if (t > duration) distPts.push([t, d]);
   } else {
     posMax(who, 'dt', dt, 600);
   }
@@ -1586,31 +1607,49 @@ function spatialPlan(who, spec, sr = 48000) {
   }
   const massGain = min(4, (mass / refMass) ** massScale);
   const highpassHz = mass < refMass ? min(1400, max(20, 85 * (refMass / mass) ** 0.33)) : 0;
-  const evalAt = (t) => {
-    const d = distPts ? lerpPts(distPts, t) : distance, ratio = d / refDistance;
-    const lv = lvlPts ? lerpPts(lvlPts, t) : level;
+  const evalWith = (lerp) => (t) => {
+    const d = distPts ? lerp(distPts, t) : distance, ratio = d / refDistance;
+    const lv = lvlPts ? lerp(lvlPts, t) : level;
     const gain = lv * massGain * (1 + ratio) ** (-rolloff);
     const lowpassHz = min(maxAir, max(260, airHz / (1 + 0.65 * ratio)));
-    const p = panPts ? lerpPts(panPts, t) : (typeof pan === 'number' ? pan : 0);
-    const w = wetPts ? lerpPts(wetPts, t) : (wet !== undefined ? wet : min(0.75, 0.08 + 0.45 * (1 - 1 / (1 + ratio))));
+    const p = panPts ? lerp(panPts, t) : (typeof pan === 'number' ? pan : 0);
+    const w = wetPts ? lerp(wetPts, t) : (wet !== undefined ? wet : min(0.75, 0.08 + 0.45 * (1 - 1 / (1 + ratio))));
     return { distance: d, gain, lowpassHz, highpassHz, pan: p, wet: w };
   };
-  const grid = new Set([0]);
-  for (const pts of [rawDistPts, distPts, panPts, lvlPts, wetPts]) if (pts) for (const [t] of pts) grid.add(t);
+  const evalAt = evalWith(lerpPts), evalIn = evalWith(lerpPtsIn);
+  const exactSet = new Set([0]), stepTimes = new Set();
+  for (const pts of [distPts, panPts, lvlPts, wetPts]) {
+    if (!pts) continue;
+    for (let i = 0; i < pts.length; i++) {
+      exactSet.add(pts[i][0]);
+      if (i > 0 && pts[i][0] === pts[i - 1][0] && pts[i][1] !== pts[i - 1][1]) stepTimes.add(pts[i][0]);
+    }
+  }
+  const exact = [...exactSet].sort((a, b) => a - b);
+  const nearExact = (t) => {
+    let lo = 0, hi = exact.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1, diff = exact[mid] - t;
+      if (abs(diff) <= 1e-9) return true;
+      if (diff < 0) lo = mid + 1; else hi = mid - 1;
+    }
+    return false;
+  };
+  const subGrid = [];
   if (distPts) {
     for (let i = 1; i < distPts.length; i++) {
       const [t0, d0] = distPts[i - 1], [t1, d1] = distPts[i], seg = t1 - t0;
       if (d0 !== d1 && seg > dt + 1e-9) {
-        const step = max(dt, seg / 120000), st = ceil(seg / step - 1e-9);
+        const step = max(dt, 1e-5, seg / 120000), st = ceil(seg / step - 1e-9);
         for (let k = 1; k < st; k++) {
           const t = t0 + k * step;
-          if (t < t1 - 1e-9) grid.add(t);
+          if (t < t1 - 1e-9 && !nearExact(t)) subGrid.push(t);
         }
       }
     }
   }
-  const times = [...grid].sort((a, b) => a - b);
-  return { at, massGain, highpassHz, times, hasDistCurve: Boolean(distPts), hasPan: Boolean(panPts) || pan !== 0, evalAt };
+  const times = subGrid.length ? [...exact, ...subGrid].sort((a, b) => a - b) : exact;
+  return { at, massGain, highpassHz, times, stepTimes, hasDistCurve: Boolean(distPts), hasPan: Boolean(panPts) || pan !== 0, evalAt, evalIn };
 }
 
 /**
@@ -1639,24 +1678,38 @@ function spatial(ctx, source, spec = {}) {
     lp.type = 'lowpass'; lp.Q.value = butterworthQ; lp.frequency.value = s0.lowpassHz;
     lp.frequency.setValueAtTime(s0.lowpassHz, plan.at + plan.times[0]);
     for (let k = 1; k < plan.times.length; k++) {
-      lp.frequency.exponentialRampToValueAtTime(max(20, plan.evalAt(plan.times[k]).lowpassHz), plan.at + plan.times[k]);
+      const t = plan.times[k], when = plan.at + t;
+      lp.frequency.exponentialRampToValueAtTime(max(20, plan.evalIn(t).lowpassHz), when);
+      if (plan.stepTimes.has(t)) lp.frequency.setValueAtTime(max(20, plan.evalAt(t).lowpassHz), when);
     }
     head.connect(lp); head = lp;
   }
   const g = ctx.createGain();
   g.gain.value = s0.gain; g.gain.setValueAtTime(s0.gain, plan.at + plan.times[0]);
-  for (let k = 1; k < plan.times.length; k++) g.gain.linearRampToValueAtTime(plan.evalAt(plan.times[k]).gain, plan.at + plan.times[k]);
+  for (let k = 1; k < plan.times.length; k++) {
+    const t = plan.times[k], when = plan.at + t;
+    g.gain.linearRampToValueAtTime(plan.evalIn(t).gain, when);
+    if (plan.stepTimes.has(t)) g.gain.setValueAtTime(plan.evalAt(t).gain, when);
+  }
   head.connect(g); head = g;
   if (plan.hasPan) {
     const p = ctx.createStereoPanner();
     p.pan.value = s0.pan; p.pan.setValueAtTime(s0.pan, plan.at + plan.times[0]);
-    for (let k = 1; k < plan.times.length; k++) p.pan.linearRampToValueAtTime(plan.evalAt(plan.times[k]).pan, plan.at + plan.times[k]);
+    for (let k = 1; k < plan.times.length; k++) {
+      const t = plan.times[k], when = plan.at + t;
+      p.pan.linearRampToValueAtTime(plan.evalIn(t).pan, when);
+      if (plan.stepTimes.has(t)) p.pan.setValueAtTime(plan.evalAt(t).pan, when);
+    }
     head.connect(p); head = p;
   }
   if (space || sends) {
     const ws = ctx.createGain();
     ws.gain.value = s0.wet; ws.gain.setValueAtTime(s0.wet, plan.at + plan.times[0]);
-    for (let k = 1; k < plan.times.length; k++) ws.gain.linearRampToValueAtTime(plan.evalAt(plan.times[k]).wet, plan.at + plan.times[k]);
+    for (let k = 1; k < plan.times.length; k++) {
+      const t = plan.times[k], when = plan.at + t;
+      ws.gain.linearRampToValueAtTime(plan.evalIn(t).wet, when);
+      if (plan.stepTimes.has(t)) ws.gain.setValueAtTime(plan.evalAt(t).wet, when);
+    }
     head.connect(ws);
     if (sends) sends.push(ws);
     else ws.connect(space);
@@ -1723,7 +1776,7 @@ function foley(ctx, R, cues, opts = {}) {
     }
     const cs = c[k];
     const dLen = k === 'impact' ? max(0.06, cs.contact ?? 0.1) : k === 'drum' ? max(0.06, cs.decay ?? 0.16) : k === 'bubble' && cs.rate === undefined ? max(0.04, 0.1 * (cs.radius ?? 2.5) / 2.5) : cs.length;
-    const spGain = spPlan ? max(...spPlan.times.map((t) => spPlan.evalAt(t).gain)) : 1;
+    const spGain = spPlan ? spPlan.times.reduce((m, t) => max(m, spPlan.evalIn(t).gain, spPlan.evalAt(t).gain), 0) : 1;
     duckList.push(Object.freeze({ at: c.at, length: dLen, level: (cs.level ?? 1) * (k === 'impact' || k === 'drum' ? (cs.velocity ?? 1) : 1) * spGain }));
   });
   const out = into || ctx.createGain(), parts = [];
