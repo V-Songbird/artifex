@@ -4801,18 +4801,11 @@ const MUTATIONS = [
     expect: 'reed speaks within its attack and on its fundamental at every pitch, setting and seed',
   },
   {
-    why: 'the v0.2.0 sound exception lets another voice differ alongside panned bowed and reed',
+    why: 'compare drops what differ reports, so a voice that changed passes as the release',
     file: 'tests/released.test.js',
-    from: "const V020_VOICES = new Set(['a bowed string panned', 'a reed panned']);",
-    to: "const V020_VOICES = new Set(['a bowed string panned', 'a reed panned', 'a choir panned']);",
-    expect: 'the v0.2.0 sound exception allows only panned bowed and reed samples to differ, and fails on any other voice',
-  },
-  {
-    why: 'the v0.2.0 sound exception leaves out the rest of the panned bowed and reed cases instead of comparing their panner and graph',
-    file: 'tests/released.test.js',
-    from: "const why = differ(was.value, now.value, '$', new Map(), (at) => v020VoiceSamples(name, at));",
-    to: 'const why = V020_VOICES.has(name) ? null : differ(was.value, now.value);',
-    expect: 'the v0.2.0 sound exception allows only panned bowed and reed samples to differ, and fails on any other voice',
+    from: '      if (why) failures.push(`${name}: ${why}`);\n',
+    to: '',
+    expect: 'compare fails on any voice whose samples, recipe or panner differ',
   },
   {
     why: 'sumInto lets three voices into one input, which Edge adds in an order that changes between renders',
