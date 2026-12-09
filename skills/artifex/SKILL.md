@@ -5,7 +5,7 @@ argument-hint: "<piece goal — optional seed, size, output format or style pack
 license: FSL-1.1-ALv2
 compatibility: Requires Node 22+ and the full Artifex plugin or repository clone. PNG strips/sheets (--png), npm run film, PNG output from npm run still, npm run browser, flash checks and PNG/MP4 replay require installed Microsoft Edge (or Chrome/Chromium). Zero npm dependencies; no network access required.
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # Artifex

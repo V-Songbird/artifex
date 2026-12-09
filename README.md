@@ -70,8 +70,8 @@ The engine (`core/` and `skills/artifex/styles/kit.js`) is published on npm as `
 ```html
 <canvas id="art" width="400" height="300"></canvas>
 <script type="module">
-  import { validate, solve } from 'https://esm.sh/artifex-engine@0.2.0/core/piece.js';
-  import { drawFrame } from 'https://esm.sh/artifex-engine@0.2.0/core/render.js';
+  import { validate, solve } from 'https://esm.sh/artifex-engine@0.3.0/core/piece.js';
+  import { drawFrame } from 'https://esm.sh/artifex-engine@0.3.0/core/render.js';
 
   const piece = validate({
     name: 'first',
