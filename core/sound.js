@@ -1541,6 +1541,7 @@ function spatialPlan(who, spec, sr = 48000) {
   need(who, 'airHz', airHz, (v) => v >= 200 && v <= maxAir, `a frequency in hertz from 200 to ${maxAir}`);
   const hasFn = sample !== undefined || typeof distance === 'function' || typeof pan === 'function';
   if (sample !== undefined && typeof sample !== 'function') throw new TypeError(`${who}: sample must be a function, got ${String(sample)}`);
+  const rawDistPts = Array.isArray(distance) ? (points(who, 'distance', distance, (v) => v >= 0, '0 or more'), distance) : null;
   let distPts = null, panPts = null, lvlPts = null, wetPts = null;
   if (hasFn) {
     posMax(who, 'duration', duration, 600); posMax(who, 'dt', dt, duration);
@@ -1553,7 +1554,7 @@ function spatialPlan(who, spec, sr = 48000) {
       if (sample && (s === null || (typeof s !== 'number' && typeof s !== 'object'))) {
         throw new TypeError(`${who}: sample(${t}) must return a distance number or { distance, pan?, level?, wet? }`);
       }
-      const d = typeof s === 'number' ? s : (s && s.distance !== undefined ? s.distance : (typeof distance === 'function' ? distance(t) : distance));
+      const d = typeof s === 'number' ? s : (s && s.distance !== undefined ? s.distance : (typeof distance === 'function' ? distance(t) : (rawDistPts ? lerpPts(rawDistPts, t) : distance)));
       need(who, `distance at ${t}`, d, (v) => v >= 0, '0 or more');
       distPts.push([t, d]);
       const p = s && typeof s === 'object' && s.pan !== undefined ? s.pan : (typeof pan === 'function' ? pan(t) : undefined);
@@ -1570,8 +1571,10 @@ function spatialPlan(who, spec, sr = 48000) {
         (wetPts ||= []).push([t, s.wet]);
       }
     }
+  } else {
+    posMax(who, 'dt', dt, 600);
   }
-  if (!distPts && Array.isArray(distance)) { points(who, 'distance', distance, (v) => v >= 0, '0 or more'); distPts = distance; }
+  if (!distPts && rawDistPts) distPts = rawDistPts;
   else if (!distPts) need(who, 'distance', distance, (v) => v >= 0, '0 or more');
   if (!panPts && Array.isArray(pan)) { points(who, 'pan', pan, (v) => v >= -1 && v <= 1, 'from -1 to 1'); panPts = pan; }
   else if (!panPts && typeof pan !== 'function') span(who, 'pan', pan, -1, 1);
@@ -1593,7 +1596,19 @@ function spatialPlan(who, spec, sr = 48000) {
     return { distance: d, gain, lowpassHz, highpassHz, pan: p, wet: w };
   };
   const grid = new Set([0]);
-  for (const pts of [distPts, panPts, lvlPts, wetPts]) if (pts) for (const [t] of pts) grid.add(t);
+  for (const pts of [rawDistPts, distPts, panPts, lvlPts, wetPts]) if (pts) for (const [t] of pts) grid.add(t);
+  if (distPts) {
+    for (let i = 1; i < distPts.length; i++) {
+      const [t0, d0] = distPts[i - 1], [t1, d1] = distPts[i], seg = t1 - t0;
+      if (d0 !== d1 && seg > dt + 1e-9) {
+        const step = max(dt, seg / 120000), st = ceil(seg / step - 1e-9);
+        for (let k = 1; k < st; k++) {
+          const t = t0 + k * step;
+          if (t < t1 - 1e-9) grid.add(t);
+        }
+      }
+    }
+  }
   const times = [...grid].sort((a, b) => a - b);
   return { at, massGain, highpassHz, times, hasDistCurve: Boolean(distPts), hasPan: Boolean(panPts) || pan !== 0, evalAt };
 }
@@ -1610,17 +1625,18 @@ function spatial(ctx, source, spec = {}) {
   const { room: space = null, sends = null } = spec;
   if (space !== null && (typeof space !== 'object' || typeof space.connect !== 'function')) throw new TypeError(`${who}: room must be an AudioNode or null`);
   if (sends !== null && !Array.isArray(sends)) throw new TypeError(`${who}: sends must be an Array or null`);
+  const butterworthQ = 20 * log10(Math.SQRT1_2);
   let head = source;
   if (plan.highpassHz > 0) {
     const hp = ctx.createBiquadFilter();
-    hp.type = 'highpass'; hp.Q.value = Math.SQRT1_2; hp.frequency.value = plan.highpassHz;
+    hp.type = 'highpass'; hp.Q.value = butterworthQ; hp.frequency.value = plan.highpassHz;
     hp.frequency.setValueAtTime(plan.highpassHz, plan.at);
     head.connect(hp); head = hp;
   }
   const s0 = plan.evalAt(plan.times[0]);
   if (plan.hasDistCurve || s0.distance > 0) {
     const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass'; lp.Q.value = Math.SQRT1_2; lp.frequency.value = s0.lowpassHz;
+    lp.type = 'lowpass'; lp.Q.value = butterworthQ; lp.frequency.value = s0.lowpassHz;
     lp.frequency.setValueAtTime(s0.lowpassHz, plan.at + plan.times[0]);
     for (let k = 1; k < plan.times.length; k++) {
       lp.frequency.exponentialRampToValueAtTime(max(20, plan.evalAt(plan.times[k]).lowpassHz), plan.at + plan.times[k]);

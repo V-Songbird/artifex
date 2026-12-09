@@ -4650,3 +4650,180 @@ test('spatial and foley scale gain, air lowpass, small-emitter low-cut and room 
   assert.throws(() => spatial(ctx, rollSrc, { distance: -1 }), /spatial: distance must be 0 or more/);
   assert.throws(() => spatial(ctx, rollSrc, { mass: 0 }), /spatial: mass must be a positive emitter mass/);
 });
+
+test('spatial sets Butterworth BiquadFilter Q in dB and subdivides distance point curves to match spatial.at', () => {
+  const { spatial } = require('../core/sound.js');
+  const butterworthDb = 20 * Math.log10(Math.SQRT1_2);
+  const paramAt = (p, t) => {
+    let v = p.value, t0 = 0;
+    for (const [kind, x, when] of p.events) {
+      if (when > t) {
+        if (kind === 'linearRampToValueAtTime') return v + ((x - v) * (t - t0)) / (when - t0);
+        if (kind === 'exponentialRampToValueAtTime') return v * (x / v) ** ((t - t0) / (when - t0));
+        return v;
+      }
+      [v, t0] = [x, when];
+    }
+    return v;
+  };
+
+  // 1. Both highpass (mass < refMass) and lowpass (distance > 0) set Web Audio Q in dB (-3.0103 dB), flat to corner.
+  {
+    const { Context, record } = fakeAudio();
+    const ctx = new Context(1, RATE * 2, RATE);
+    const osc = ctx.createOscillator();
+    osc.frequency.value = 2400;
+    osc.start(0);
+    osc.stop(1.5);
+    const out = spatial(ctx, osc, { distance: 10, refDistance: 1, airHz: 18000, mass: 0.1, refMass: 4 });
+    const hp = record.nodes.find((n) => n.kind === 'biquadFilter' && n.type === 'highpass');
+    const lp = record.nodes.find((n) => n.kind === 'biquadFilter' && n.type === 'lowpass');
+    assert.ok(hp && Math.abs(hp.Q.value - butterworthDb) <= 1e-6, `hp.Q.value ${hp?.Q.value} !== ${butterworthDb}`);
+    assert.ok(lp && Math.abs(lp.Q.value - butterworthDb) <= 1e-6, `lp.Q.value ${lp?.Q.value} !== ${butterworthDb}`);
+    // At distance 10, lowpassHz = 18000 / (1 + 6.5) = 2400 Hz; Butterworth passes -3.01 dB of 2400 Hz (after dry gain).
+    const snap = spatial.at({ distance: 10, refDistance: 1, airHz: 18000, mass: 0.1, refMass: 4 }, 0, RATE);
+    const y = hear(record, out, 1.2);
+    const hpFactor = 1 / Math.sqrt(1 + (snap.highpassHz / 2400) ** 4);
+    const gotDb = 20 * Math.log10(tone(y, 2400, 0.2, 1.0) / (snap.gain * hpFactor));
+    assert.ok(Math.abs(gotDb - butterworthDb) < 0.25, `2400 Hz corner attenuation ${gotDb.toFixed(2)} dB, expected ~${butterworthDb.toFixed(2)} dB`);
+  }
+
+  // 2. Sparse [[t, dist], ...] point curves match spatial.at(spec, t) across midpoints for gain, lowpassHz and wet.
+  {
+    const { Context, record } = fakeAudio();
+    const ctx = new Context(2, RATE * 11, RATE);
+    const src = ctx.createOscillator();
+    const sends = [];
+    const spec = { distance: [[0, 0], [10, 20]], refDistance: 1, rolloff: 1, sends };
+    const dryOut = spatial(ctx, src, spec);
+    const lp = record.nodes.find((n) => n.kind === 'biquadFilter' && n.type === 'lowpass');
+    assert.equal(dryOut.kind, 'gain');
+    assert.equal(sends.length, 1);
+
+    const mid5 = spatial.at(spec, 5, RATE);
+    assert.ok(Math.abs(paramAt(dryOut.gain, 5) - mid5.gain) < 1e-9, `gain at t=5: ${paramAt(dryOut.gain, 5)} vs ${mid5.gain}`);
+    assert.ok(Math.abs(paramAt(lp.frequency, 5) - mid5.lowpassHz) < 1e-6, `lowpassHz at t=5: ${paramAt(lp.frequency, 5)} vs ${mid5.lowpassHz}`);
+    assert.ok(Math.abs(paramAt(sends[0].gain, 5) - mid5.wet) < 1e-9, `wet at t=5: ${paramAt(sends[0].gain, 5)} vs ${mid5.wet}`);
+
+    for (const probeT of [0.525, 2.525, 5.025, 8.775]) {
+      const want = spatial.at(spec, probeT, RATE);
+      assert.ok(Math.abs(20 * Math.log10(paramAt(dryOut.gain, probeT) / want.gain)) < 0.05, `off-grid gain at t=${probeT} within 0.05 dB`);
+      assert.ok(Math.abs(paramAt(lp.frequency, probeT) - want.lowpassHz) / want.lowpassHz < 0.005, `off-grid lowpassHz at t=${probeT} within 0.5%`);
+      assert.ok(Math.abs(paramAt(sends[0].gain, probeT) - want.wet) < 0.005, `off-grid wet at t=${probeT} within 0.005`);
+    }
+  }
+
+  // 3. Flat segments and pre/post-span regions avoid redundant subdivisions while preserving exact keyframe times and level/pan/wet curves.
+  {
+    const { Context, record } = fakeAudio();
+    const ctx = new Context(2, RATE * 12, RATE);
+    const src = ctx.createOscillator();
+    const sends = [];
+    const spec = {
+      at: 1,
+      distance: [[2, 4], [5, 4], [9, 16]],
+      level: [[0, 0.5], [3.33, 1], [10, 0.2]],
+      pan: [[0, -0.8], [6.17, 0.4], [10, 0]],
+      wet: [[0, 0.1], [7.41, 0.65]],
+      dt: 0.1,
+      sends,
+    };
+    spatial(ctx, src, spec);
+    const lp = record.nodes.find((n) => n.kind === 'biquadFilter' && n.type === 'lowpass');
+    const panner = record.nodes.find((n) => n.kind === 'stereoPanner');
+    const dryGain = record.nodes.find((n) => n.kind === 'gain' && n !== sends[0]);
+    const scheduledTimes = lp.frequency.events.map(([, , when]) => Number((when - 1).toFixed(6)));
+    // Pre-span [0, 2] and flat [2, 5] carry only exact keyframe knots (0, 2, 3.33, 5), never 0.1 s subdivisions.
+    const beforeFive = scheduledTimes.filter((t) => t <= 5);
+    assert.deepEqual(beforeFive, [0, 2, 3.33, 5]);
+    // Exact interior knots on [5, 10] are preserved alongside dt subdivisions on [5, 9], and nothing subdivides (9, 10].
+    for (const exactKnot of [6.17, 7.41, 9, 10]) assert.ok(scheduledTimes.includes(exactKnot), `keeps exact knot ${exactKnot}`);
+    assert.deepEqual(scheduledTimes.filter((t) => t > 9), [10]);
+    for (const t of [1.5, 3.33, 6.17, 7.41, 9.5]) {
+      const want = spatial.at(spec, t, RATE);
+      assert.ok(Math.abs(paramAt(dryGain.gain, 1 + t) - want.gain) < 1e-3, `combined gain at t=${t}`);
+      assert.ok(Math.abs(paramAt(panner.pan, 1 + t) - want.pan) < 1e-9, `combined pan at t=${t}`);
+      assert.ok(Math.abs(paramAt(sends[0].gain, 1 + t) - want.wet) < 1e-9, `combined wet at t=${t}`);
+    }
+    // Function pan + point-curve distance works cleanly, and non-positive dt is refused.
+    assert.doesNotThrow(() => spatial(ctx, src, { distance: [[0, 0], [2, 8]], pan: (t) => t - 1, duration: 2 }));
+    assert.throws(() => spatial(ctx, src, { distance: [[0, 0], [2, 8]], dt: 0 }), /spatial: dt must be seconds above 0/);
+  }
+});
+
+test('the film scaffold couples foley wet sends to sub-cue distance and keeps SEND for non-distance foley', async (t) => {
+  const { spatial } = require('../core/sound.js');
+  const piece = scaffold(t, {
+    SOUNDS: '['
+      + "{ at: 1, cause: 'first', foley: ["
+      + "  { dt: 0, distance: 4, impact: { pitch: 180 } },"
+      + "  { dt: 0.2, impact: { pitch: 220 } },"
+      + "  { dt: 0.4, distance: 4, wet: 0.12, impact: { pitch: 260 } },"
+      + "  { dt: 0.6, distance: [[0, 0], [1, 9]], friction: { length: 1, speed: 0.5 } }"
+      + "] },"
+      + "{ at: 2.5, cause: 'first', wet: 0.15, foley: ["
+      + "  { dt: 0, distance: 4, impact: { pitch: 200 } },"
+      + "  { dt: 0.1, distance: 4, wet: 0.05, impact: { pitch: 240 } }"
+      + "] }"
+      + ']',
+  });
+  const solved = solve(piece);
+  assert.equal(solved.stages.error, null);
+  const { Context, record } = fakeAudio();
+  await renderSound(piece, solved, { OfflineAudioContext: Context });
+  for (const [node, k] of arrivals(record)) assert.ok(k <= 2, `a ${node.kind} takes ${k} inputs`);
+
+  // Walk the foley graph: each sub-cue's dry head reaches destination dry, while its wet send branches solely through the room convolver.
+  const convolver = record.nodes.find((n) => n.kind === 'convolver');
+  const reaches = (start, target, block = null) => {
+    const seen = new Set();
+    const stack = [...(start.to || [])];
+    while (stack.length) {
+      const cur = stack.pop();
+      if (cur === block) continue;
+      if (cur === target) return true;
+      if (cur && cur.to && !seen.has(cur)) { seen.add(cur); stack.push(...cur.to); }
+    }
+    return false;
+  };
+  const reachesDry = (n) => reaches(n, record.contexts[0].destination, convolver);
+  const sendGains = record.nodes.filter((n) => n.kind === 'gain' && reaches(n, convolver) && !reachesDry(n)
+    && record.nodes.some((src) => src.to.includes(n) && reachesDry(src)));
+  assert.equal(sendGains.length, 6);
+  const wantFar4 = spatial.at({ distance: 4 }, 0, RATE).wet;
+  const wantFar9 = spatial.at({ distance: 9 }, 0, RATE).wet;
+  assert.ok(Math.abs(sendGains[0].gain.value - wantFar4) < 1e-9, `distance: 4 foley gets distance-coupled wet ${wantFar4}, got ${sendGains[0].gain.value}`);
+  assert.equal(sendGains[1].gain.value, 0.25, 'non-spatial foley sub-cue keeps SEND (0.25)');
+  assert.equal(sendGains[2].gain.value, 0.12, 'explicit sub.wet overrides distance-coupled wet');
+  assert.ok(Math.abs(sendGains[3].gain.value - 0.08) < 1e-9, 'distance-curve foley wet starts at near 0.08');
+  assert.ok(Math.abs(sendGains[3].gain.events.at(-1)[1] - wantFar9) < 1e-9, `distance-curve foley wet ramps to ${wantFar9}`);
+  assert.equal(sendGains[4].gain.value, 0.15, 'row c.wet overrides distance-coupled wet when sub.wet is omitted');
+  assert.equal(sendGains[5].gain.value, 0.05, 'sub.wet overrides row c.wet');
+});
+
+test('the film scaffold refuses invalid foley spatial distance, mass, pan, wet and cue shapes during solve', async (t) => {
+  const cases = [
+    ['empty distance list', "[{ at: 1, cause: 'first', foley: [{ distance: [], impact: { pitch: 180 } }] }]", /^sound 0's foley cue 0 has a distance that is not 0 or more/],
+    ['negative scalar distance', "[{ at: 1, cause: 'first', foley: [{ distance: -0.5, impact: { pitch: 180 } }] }]", /^sound 0's foley cue 0 has a distance that is not 0 or more.*got -0\.5/],
+    ['NaN scalar distance', "[{ at: 1, cause: 'first', foley: [{ distance: NaN, impact: { pitch: 180 } }] }]", /^sound 0's foley cue 0 has a distance that is not 0 or more.*got NaN/],
+    ['negative point distance', "[{ at: 1, cause: 'first', foley: [{ distance: [[0, 1], [1, -2]], impact: { pitch: 180 } }] }]", /^sound 0's foley cue 0 has a distance that is not 0 or more/],
+    ['out-of-order distance times', "[{ at: 1, cause: 'first', foley: [{ distance: [[1, 1], [0.5, 2]], impact: { pitch: 180 } }] }]", /^sound 0's foley cue 0 has a distance that is not 0 or more/],
+    ['sparse hole in distance list', "[{ at: 1, cause: 'first', foley: [{ distance: [, [0, 1]], impact: { pitch: 180 } }] }]", /^sound 0's foley cue 0 has a distance that is not 0 or more/],
+    ['zero mass', "[{ at: 1, cause: 'first', foley: [{ mass: 0, impact: { pitch: 180 } }] }]", /^sound 0's foley cue 0 has a mass that is not a positive finite number, got 0/],
+    ['negative mass', "[{ at: 1, cause: 'first', foley: [{ mass: -2, impact: { pitch: 180 } }] }]", /^sound 0's foley cue 0 has a mass that is not a positive finite number, got -2/],
+    ['non-finite mass', "[{ at: 1, cause: 'first', foley: [{ mass: Infinity, impact: { pitch: 180 } }] }]", /^sound 0's foley cue 0 has a mass that is not a positive finite number, got Infinity/],
+    ['invalid sub pan', "[{ at: 1, cause: 'first', foley: [{ pan: 1.5, impact: { pitch: 180 } }] }]", /^sound 0's foley cue 0 has a pan that is not in -1\.\.1/],
+    ['invalid sub wet', "[{ at: 1, cause: 'first', foley: [{ wet: 1.2, impact: { pitch: 180 } }] }]", /^sound 0's foley cue 0 has a wet that is not from 0 to 1, got 1\.2/],
+    ['blank sub name', "[{ at: 1, cause: 'first', foley: [{ name: '  ', impact: { pitch: 180 } }] }]", /^sound 0's foley cue 0 has a name that is not a non-blank string/],
+    ['non-object sub engine spec', "[{ at: 1, cause: 'first', foley: [{ impact: 180 }] }]", /^sound 0's foley cue 0 has an impact that is not an object, got 180/],
+    ['sparse hole in foley list', "[{ at: 1, cause: 'first', foley: [,] }]", /^sound 0's foley cue 0 is not an object, got undefined/],
+    ['invalid row wet', "[{ at: 1, cause: 'first', wet: -0.1, impact: { pitch: 180 } }]", /^sound 0 has a wet that is not from 0 to 1, got -0\.1/],
+  ];
+  for (const [label, bad, pattern] of cases) {
+    await t.test(label, () => {
+      const err = solve(scaffold(t, { SOUNDS: bad })).stages.error;
+      assert.ok(err, `expected solve() refusal for ${bad}`);
+      assert.match(err.message, pattern);
+    });
+  }
+});

@@ -11634,6 +11634,27 @@ const MUTATIONS = [
     to: '    const gain = lv * massGain;',
     expect: 'spatial and foley scale gain, air lowpass, small-emitter low-cut and room sends by camera distance and emitter mass',
   },
+  {
+    why: 'spatial passes linear 0.7071 instead of -3.0103 dB to Web Audio highpass/lowpass BiquadFilterNode Q',
+    file: 'core/sound.js',
+    from: '  const butterworthQ = 20 * log10(Math.SQRT1_2);',
+    to: '  const butterworthQ = Math.SQRT1_2;',
+    expect: 'spatial sets Butterworth BiquadFilter Q in dB and subdivides distance point curves to match spatial.at',
+  },
+  {
+    why: 'spatialPlan skips dt subdivision on [[t, dist], ...] distance intervals, leaving linear midpoint gain 15 dB above spatial.at',
+    file: 'core/sound.js',
+    from: '      if (d0 !== d1 && seg > dt + 1e-9) {',
+    to: '      if (false && d0 !== d1 && seg > dt + 1e-9) {',
+    expect: 'spatial sets Butterworth BiquadFilter Q in dB and subdivides distance point curves to match spatial.at',
+  },
+  {
+    why: 'the film scaffold overwrites distance-coupled foley wet sends with fixed SEND when sub.wet and c.wet are omitted',
+    file: 'skills/artifex/film-scaffold.cjs',
+    from: '          wet: sub.wet ?? c.wet ?? (sub.distance != null ? undefined : SEND),',
+    to: '          wet: sub.wet ?? c.wet ?? SEND,',
+    expect: 'the film scaffold couples foley wet sends to sub-cue distance and keeps SEND for non-distance foley',
+  },
 
 ];
 

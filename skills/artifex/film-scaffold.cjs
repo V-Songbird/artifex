@@ -538,6 +538,16 @@ module.exports = {
       ];
       const SOUND_NAMES = SOUND_SPECS.map(([k]) => k);
       const article = (k) => (k === 'foley' ? 'foley' : `${/^[aeiou]/.test(k) ? 'an' : 'a'} ${k}`);
+      const validPoints = (list, ok) => {
+        if (!Array.isArray(list) || !list.length) return false;
+        for (let k = 0; k < list.length; k++) {
+          if (!(k in list)) return false;
+          const p = list[k];
+          if (!Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || p[0] < 0
+            || (k > 0 && p[0] < list[k - 1][0]) || !Number.isFinite(p[1]) || !ok(p[1])) return false;
+        }
+        return true;
+      };
       const seen = new Map();
       const sounds = Array.from(SOUNDS, (c, i) => {
         atOf(`sound ${i}`, c);
@@ -545,13 +555,32 @@ module.exports = {
           if (c[kind] == null) continue;
           if (kind === 'foley') {
             if (!Array.isArray(c.foley) || !c.foley.length) throw new Error(`sound ${i} has a foley that is not a non-empty list of cues, got ${shown(c.foley)}: give cues such as ${sample}`);
-            c.foley.forEach((sub, j) => {
-              if (sub === null || typeof sub !== 'object' || Array.isArray(sub)) throw new Error(`sound ${i}'s foley cue ${j} is not an object, got ${shown(sub)}`);
-              secondsOf(`sound ${i}'s foley cue ${j}`, 'dt', sub.dt, 'give a non-negative offset in seconds, such as 0.1');
-              if (sub.dt != null && sub.dt < 0) throw new Error(`sound ${i}'s foley cue ${j} has a negative dt, got ${shown(sub.dt)}`);
+            for (let j = 0; j < c.foley.length; j++) {
+              const sub = j in c.foley ? c.foley[j] : undefined;
+              const subWhat = `sound ${i}'s foley cue ${j}`;
+              if (sub === null || typeof sub !== 'object' || Array.isArray(sub)) throw new Error(`${subWhat} is not an object, got ${shown(sub)}`);
+              secondsOf(subWhat, 'dt', sub.dt, 'give a non-negative offset in seconds, such as 0.1');
+              if (sub.dt != null && sub.dt < 0) throw new Error(`${subWhat} has a negative dt, got ${shown(sub.dt)}`);
               const subKinds = ['impact', 'friction', 'drum', 'texture', 'bubble'].filter((sk) => sub[sk] != null);
-              if (subKinds.length !== 1) throw new Error(`sound ${i}'s foley cue ${j} must hold impact or friction (or drum, texture or bubble)`);
-            });
+              if (subKinds.length !== 1) throw new Error(`${subWhat} must hold impact or friction (or drum, texture or bubble)`);
+              const sk = subKinds[0];
+              if (typeof sub[sk] !== 'object' || Array.isArray(sub[sk])) throw new Error(`${subWhat} has ${article(sk)} that is not an object, got ${shown(sub[sk])}`);
+              if (sub.name !== undefined && (typeof sub.name !== 'string' || !sub.name.trim())) {
+                throw new Error(`${subWhat} has a name that is not a non-blank string, got ${shown(sub.name)}: name it with text, or leave name out`);
+              }
+              if (sub.distance !== undefined && !((Number.isFinite(sub.distance) && sub.distance >= 0) || validPoints(sub.distance, (v) => v >= 0))) {
+                throw new Error(`${subWhat} has a distance that is not 0 or more or [[seconds, distance], ...], got ${shown(sub.distance)}: give a distance of 0 or more, or [seconds, distance] points such as [[0, 0.5], [1, 3]]`);
+              }
+              if (sub.mass !== undefined && !(Number.isFinite(sub.mass) && sub.mass > 0)) {
+                throw new Error(`${subWhat} has a mass that is not a positive finite number, got ${shown(sub.mass)}: give an emitter mass above 0, such as 0.2 or 4`);
+              }
+              if (sub.pan !== undefined && !((Number.isFinite(sub.pan) && sub.pan >= -1 && sub.pan <= 1) || validPoints(sub.pan, (v) => v >= -1 && v <= 1))) {
+                throw new Error(`${subWhat} has a pan that is not in -1..1 or [[seconds, pan], ...], got ${shown(sub.pan)}`);
+              }
+              if (sub.wet !== undefined && !(Number.isFinite(sub.wet) && sub.wet >= 0 && sub.wet <= 1)) {
+                throw new Error(`${subWhat} has a wet that is not from 0 to 1, got ${shown(sub.wet)}: give a wet send from 0 to 1, such as 0.25`);
+              }
+            }
           } else if (typeof c[kind] !== 'object' || Array.isArray(c[kind])) {
             throw new Error(`sound ${i} has ${article(kind)} that is not an object, got ${shown(c[kind])}: give its keys, such as ${sample}`);
           }
@@ -565,11 +594,11 @@ module.exports = {
           }
         }
         if (c.pan != null) {
-          const validPan = (typeof c.pan === 'number' && Number.isFinite(c.pan) && c.pan >= -1 && c.pan <= 1)
-            || (Array.isArray(c.pan) && c.pan.length > 0 && c.pan.every((p, j) => Array.isArray(p) && p.length === 2
-              && Number.isFinite(p[0]) && p[0] >= 0 && (j === 0 || p[0] >= c.pan[j - 1][0])
-              && Number.isFinite(p[1]) && p[1] >= -1 && p[1] <= 1));
+          const validPan = (Number.isFinite(c.pan) && c.pan >= -1 && c.pan <= 1) || validPoints(c.pan, (v) => v >= -1 && v <= 1);
           if (!validPan) throw new Error(`sound ${i} has a pan that is not in -1..1 or [[seconds, pan], ...], got ${shown(c.pan)}`);
+        }
+        if (c.wet !== undefined && !(Number.isFinite(c.wet) && c.wet >= 0 && c.wet <= 1)) {
+          throw new Error(`sound ${i} has a wet that is not from 0 to 1, got ${shown(c.wet)}: give a wet send from 0 to 1, such as 0.25`);
         }
         if (c.offscreen != null && (typeof c.offscreen !== 'object' || Array.isArray(c.offscreen))) throw new Error(`sound ${i} has an offscreen that is not an object, got ${shown(c.offscreen)}: give its keys, such as { side: 'left', distance: 0.5 }`);
         for (const side of ['lead', 'trail']) secondsOf(`sound ${i}`, side, c[side], `give the seconds it ${side}s by, such as 0.5`);
@@ -842,7 +871,7 @@ module.exports = {
             const dt = q.dt ?? 0;
             const sk = ['impact', 'friction', 'drum', 'texture', 'bubble'].find((k) => q[k] != null);
             const h = heard({ ...c, foley: undefined, frame: c.frame + dt * HZ, [sk]: q[sk] });
-            const dMin = Array.isArray(q.distance) ? Math.min(...q.distance.map((p) => p[1])) : (q.distance ?? 0);
+            const dMin = Array.isArray(q.distance) ? q.distance.reduce((m, p) => Math.min(m, p[1]), Infinity) : (q.distance ?? 0);
             const mGain = q.mass != null ? Math.min(4, q.mass ** 0.38) : 1;
             const scale = mGain / (1 + Math.max(0, dMin));
             return { dt, h: scale === 1 ? h : { ...h, peak: h.peak * scale, level: (s) => h.level(s) * scale } };
@@ -1112,12 +1141,11 @@ module.exports = {
       const at = c.frame / timeline.hz;
       if (c.foley) {
         const wetBus = ctx.createGain();
-        const defaultWet = c.wet === undefined ? SEND : c.wet;
         const mapped = c.foley.map((sub, k) => ({
           ...sub,
           name: sub.name || `${c.name} foley ${k}`,
           at: at + (sub.dt ?? 0),
-          wet: sub.wet ?? defaultWet,
+          wet: sub.wet ?? c.wet ?? (sub.distance != null ? undefined : SEND),
         }));
         const renderedFoley = foley(ctx, R, mapped, { room: wetBus, roomConnected: true, duration: timeline.duration });
         (c.role ? music : voices).push(applyGain(renderedFoley.node, c.gain));
