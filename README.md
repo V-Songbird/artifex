@@ -179,6 +179,7 @@ This runs lint and the Node test suite. See [contributing](docs/CONTRIBUTING.md)
 
 ## Support
 
+- Learn what Artifex produces: [Artifex](docs/knowledge/artifex.md).
 - Learn the contract: [piece API](docs/apis/piece-api.md).
 - Change the project: [contributing](docs/CONTRIBUTING.md).
 - Report a reproducible bug or ask a usage question: use [GitHub issues](https://github.com/V-Songbird/artifex/issues).
