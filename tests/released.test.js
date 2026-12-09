@@ -12,8 +12,8 @@
 // a new RELEASE). Never edit a case to the new output to make it pass.
 //
 // The release is the last published version, so RELEASE moves only with a
-// version bump, to the commit that bump's tag names: v0.2.0 is 6795a90 and
-// 0.1.0 was e24cff7. What the test covers and what it needs from a continuous
+// version bump, to the commit that bump's tag names: v0.3.0 is f087fef, v0.2.0
+// was 6795a90 and 0.1.0 was e24cff7. What the test covers and what it needs from a continuous
 // integration checkout is in docs/knowledge/verification.md.
 
 const test = require('node:test');
@@ -25,8 +25,8 @@ const { execFileSync } = require('node:child_process');
 const { fakeAudio, fakeCanvas } = require('./fake-media.js');
 const { nullSurface } = require('../tools/bench.js');
 
-const RELEASE = '6795a90ba6c57ff1d3980dc543a4bf12f9f42349';
-const RELEASE_NAME = 'v0.2.0';
+const RELEASE = 'f087fefd176cd2eb3d90b73db7f8b8626cdf9672';
+const RELEASE_NAME = 'v0.3.0';
 
 const ROOT = path.join(__dirname, '..');
 // The mutation suite copies the tree without its history; every other checkout has it.
@@ -87,7 +87,7 @@ const kind = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : ArrayBuf
  * array by its first differing index, an audio buffer by its channels, and an object by its keys in
  * order; functions are not compared, and an object seen twice must be the same one on both sides.
  */
-function differ(a, b, at = '$', seen = new Map(), allow = null) {
+function differ(a, b, at = '$', seen = new Map()) {
   if (Object.is(a, b)) return null;
   if (kind(a) !== kind(b)) return `${at}: released ${kind(a)} ${show(a)}, working ${kind(b)} ${show(b)}`;
   if (typeof a === 'function') return null;
@@ -96,14 +96,13 @@ function differ(a, b, at = '$', seen = new Map(), allow = null) {
   seen.set(a, b);
   if (ArrayBuffer.isView(a)) {
     if (a.length !== b.length) return `${at}: released ${a.length} entries, working ${b.length}`;
-    if (allow && allow(at)) return null;
     for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return `${at}[${i}]: released ${a[i]}, working ${b[i]}`;
     return null;
   }
   if (typeof a.getChannelData === 'function') {
     for (const key of ['numberOfChannels', 'length', 'sampleRate']) if (a[key] !== b[key]) return `${at}.${key}: released ${a[key]}, working ${b[key]}`;
     for (let c = 0; c < a.numberOfChannels; c++) {
-      const why = differ(a.getChannelData(c), b.getChannelData(c), `${at}.channel${c}`, seen, allow);
+      const why = differ(a.getChannelData(c), b.getChannelData(c), `${at}.channel${c}`, seen);
       if (why) return why;
     }
     return null;
@@ -111,7 +110,7 @@ function differ(a, b, at = '$', seen = new Map(), allow = null) {
   if (Array.isArray(a)) {
     if (a.length !== b.length) return `${at}: released ${a.length} entries, working ${b.length}`;
     for (let i = 0; i < a.length; i++) {
-      const why = differ(a[i], b[i], `${at}[${i}]`, seen, allow);
+      const why = differ(a[i], b[i], `${at}[${i}]`, seen);
       if (why) return why;
     }
     return null;
@@ -119,24 +118,11 @@ function differ(a, b, at = '$', seen = new Map(), allow = null) {
   const [ka, kb] = [Object.keys(a), Object.keys(b)];
   if (ka.join() !== kb.join()) return `${at}: released keys ${show(ka.join(','))}, working keys ${show(kb.join(','))}`;
   for (const key of ka) {
-    const why = differ(a[key], b[key], `${at}.${key}`, seen, allow);
+    const why = differ(a[key], b[key], `${at}.${key}`, seen);
     if (why) return why;
   }
   return null;
 }
-
-// Temporary exception while RELEASE is v0.2.0 (6795a90); remove it when the
-// next version bump sets a new RELEASE. bowed and reed in core/sound.js
-// changed sound on purpose after v0.2.0 so bowed slips once per written period
-// with its bowed string loss independent of decay, and reed speaks within its
-// attack on its fundamental. Only the rendered mono sample values
-// ($.nodes[0].buffer.channel0) of 'a bowed string panned' and 'a reed panned'
-// may differ from v0.2.0; their buffer length, sample rate, start time,
-// connections and stereo panner, 'every recipe', and every other voice and
-// case stay compared bit for bit.
-const V020 = '6795a90ba6c57ff1d3980dc543a4bf12f9f42349';
-const V020_VOICES = new Set(['a bowed string panned', 'a reed panned']);
-const v020VoiceSamples = (name, at) => RELEASE === V020 && V020_VOICES.has(name) && at === '$.nodes[0].buffer.channel0';
 
 const outcome = (run, load) => {
   try { return { value: run(load) }; } catch (error) { return { threw: `${error.constructor.name}: ${String(error.message).slice(0, 120)}` }; }
@@ -152,7 +138,7 @@ function compare(cases, sets = SETS) {
     if (was.threw) failures.push(`${name}: the release refuses this input (${was.threw}), so the case proves nothing`);
     else if (now.threw) failures.push(`${name}: the working files throw ${now.threw}; the release returned a value`);
     else {
-      const why = differ(was.value, now.value, '$', new Map(), (at) => v020VoiceSamples(name, at));
+      const why = differ(was.value, now.value);
       if (why) failures.push(`${name}: ${why}`);
     }
   }
@@ -397,13 +383,9 @@ const INSTRUMENT_CASES = [
 
 test('instruments play and recipe give what the release gave, a pluck staying centred', opts, () => {
   compare(INSTRUMENT_CASES);
-  for (const name of V020_VOICES) {
-    const [, run] = INSTRUMENT_CASES.find(([n]) => n === name);
-    assert.match(differ(run(SETS.released), run(SETS.working)) || '', /^\$\.nodes\[0\]\.buffer\.channel0\[/);
-  }
 });
 
-test('the v0.2.0 sound exception allows only panned bowed and reed samples to differ, and fails on any other voice', () => {
+test('compare fails on any voice whose samples, recipe or panner differ', () => {
   const soundMod = SETS.working('sound.js');
   const instMod = SETS.working('instruments.js');
   const withSound = (overSound = {}, overInst = {}) => {
@@ -429,7 +411,7 @@ test('the v0.2.0 sound exception allows only panned bowed and reed samples to di
     src.buffer.getChannelData(0)[1] += 0.25;
     return src;
   };
-  compare(INSTRUMENT_CASES, { released: SETS.working, working: withSound({ bowed: nudge(soundMod.bowed), reed: nudge(soundMod.reed) }) });
+  assert.throws(() => compare(INSTRUMENT_CASES, { released: SETS.working, working: withSound({ bowed: nudge(soundMod.bowed), reed: nudge(soundMod.reed) }) }), /2 of 9 cases differ[\s\S]*a bowed string panned: \$\.nodes\[0\]\.buffer\.channel0\[1\][\s\S]*a reed panned: \$\.nodes\[0\]\.buffer\.channel0\[1\]/);
   assert.throws(() => compare(INSTRUMENT_CASES, { released: SETS.working, working: withSound({ formant: nudge(soundMod.formant) }) }), /1 of 9 cases differ[\s\S]*a choir panned: \$\.nodes\[0\]\.buffer\.channel0\[1\]/);
   assert.throws(() => compare(INSTRUMENT_CASES, { released: SETS.working, working: withSound({ pluck: nudge(soundMod.pluck) }) }), /3 of 9 cases differ[\s\S]*a pluck panned right: \$\.out\.buffer\.channel0\[1\]/);
   assert.throws(() => compare(INSTRUMENT_CASES, { released: SETS.working, working: withSound({ voice: (ctx, R, name, at, spec) => soundMod.voice(ctx, R, name, at, { ...spec, level: 0.9 }) }) }), /2 of 9 cases differ[\s\S]*a celesta panned:/);
