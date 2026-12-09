@@ -5534,10 +5534,12 @@ test('contact sheet: sweepSensitivity tells a dead, a saturated and a live param
 
 test('contact sheet: only a --param sheet page carries the sensitivity code and the cell lines', () => {
   const sweep = page(['drift'], 3, 1, ['strokes', 'reach']), seeded = page(['drift'], 3, 1, ['strokes'], null, null, null, null, [4, 5]);
-  assert.match(sweep, /function sweepSensitivity\(/);
-  assert.match(sweep, /var SWEEP = \[\{"key":"strokes","lines":\[\[0,1,2\],\[3,4,5\],\[6,7,8\]\]\},\{"key":"reach","lines":\[\[0,3,6\],\[1,4,7\],\[2,5,8\]\]\}\];/);
-  assert.match(sweep, /var SENS_RULES = \{"dead":0\.5,"flat":0\.1\};/);
-  assert.match(seeded, /var SWEEP = \[\{"key":"strokes","lines":\[\[0,1,2\],\[3,4,5\]\]\}\];/, 'the seeds are the rows');
+  // Compared as the one statement, never matched against the page: a failed match prints the whole page, megabytes of it.
+  const said = (html, name) => (html.match(new RegExp(`var ${name} = (.*?);`)) || [])[1];
+  assert.ok(sweep.includes('function sweepSensitivity('), 'the sweep page carries sweepSensitivity');
+  assert.equal(said(sweep, 'SWEEP'), '[{"key":"strokes","lines":[[0,1,2],[3,4,5],[6,7,8]]},{"key":"reach","lines":[[0,3,6],[1,4,7],[2,5,8]]}]');
+  assert.equal(said(sweep, 'SENS_RULES'), '{"dead":0.5,"flat":0.1}');
+  assert.equal(said(seeded, 'SWEEP'), '[{"key":"strokes","lines":[[0,1,2],[3,4,5]]}]', 'the seeds are the rows');
   for (const plain of [page(['drift'], 3, 1), page(['readout'], 3, 1, [], null, null, { frames: 3 })]) {
     assert.doesNotMatch(plain, /sweepSensitivity|var SWEEP|SENS_RULES/);
   }

@@ -27,7 +27,7 @@ Or, from a terminal with the GitHub CLI signed in:
 gh workflow run check.yml --ref <branch>
 ```
 
-A manual run starts the twenty `Mutations (<k>/20)` jobs and `Check (ubuntu-latest)` side by side. The run passes only when every shard passes. Starting it again on the same branch cancels the earlier run, and so does a push to `main` while it runs on `main`, because the workflow cancels an older run for the same ref.
+A manual run starts the thirty `Mutations (<k>/30)` jobs and `Check (ubuntu-latest)` side by side. The run passes only when every shard passes. Starting it again on the same branch cancels the earlier run, and so does a push to `main` while it runs on `main`, because the workflow cancels an older run for the same ref.
 
 A manual run is expensive. Its cost grows with the number of registered mutations. Each mutation in `tests/negative.js` has one `expect:` line, so this command counts them:
 
@@ -39,9 +39,9 @@ In PowerShell, use `(Select-String -Path tests/negative.js -Pattern '^    expect
 
 ## Shards
 
-Each `Mutations (<k>/20)` job has a 180-minute cap. A shard holds every twentieth mutation in registry order, so its size is the registry's count divided by twenty, rounded up. Each shard first runs the whole suite as its control, then runs each test file that its mutations need alone, once, a few minutes more. Each mutation then runs only the file that holds its expected test.
+Each `Mutations (<k>/30)` job has a 180-minute cap. A shard holds every thirtieth mutation in registry order, so its size is the registry's count divided by thirty, rounded up. Each shard first runs the whole suite as its control, then runs each test file that its mutations need alone, once, a few minutes more. Each mutation then runs only the file that holds its expected test.
 
-To size shards, take the rates the first full run measured: up to 34 minutes of control, then up to 108 seconds per mutation on the slowest runner. At those rates a 180-minute shard fits about 80 mutations, or about 1,600 across twenty shards. Six shards of 90 minutes judged 456 of 1,249 mutations on that run before every shard hit its cap. The time per mutation grows with the slowest test files that hold expected tests, such as `tests/replay.test.js` and `tests/examples.test.js`. Add shards, in the matrix, the job name and the run step, when the longest shard job nears its cap. Each mutation-suite subprocess also keeps the finite runner deadline described in [the mutation suite](verification.md#the-mutation-suite). The workflow sets `ARTIFEX_NEGATIVE_TIMEOUT_MS` to 900000 for that job: the first manual run, on 2026-11-16, stopped in every shard because one whole-suite run takes about six minutes on a hosted runner, over the 300-second default.
+To size shards, take the rates the first full run measured: up to 34 minutes of control, then up to 108 seconds per mutation on the slowest runner. At those rates a 180-minute shard fits about 80 mutations, or about 2,400 across thirty shards. Six shards of 90 minutes judged 456 of 1,249 mutations on that run before every shard hit its cap, and twenty shards of 180 minutes judged 1,160 of 1,657 on 2026-12-09: six shards of 83 mutations hit the cap. The time per mutation grows with the slowest test files that hold expected tests, such as `tests/replay.test.js` and `tests/examples.test.js`. Add shards, in the matrix, the job name and the run step, when the longest shard job nears its cap. Each mutation-suite subprocess also keeps the finite runner deadline described in [the mutation suite](verification.md#the-mutation-suite). The workflow sets `ARTIFEX_NEGATIVE_TIMEOUT_MS` to 900000 for that job: the first manual run, on 2026-11-16, stopped in every shard because one whole-suite run takes about six minutes on a hosted runner, over the 300-second default.
 
 ## Checking a workflow change
 
