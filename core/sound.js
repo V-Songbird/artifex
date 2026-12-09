@@ -1211,23 +1211,55 @@ function friction(ctx, R, name, at, spec) {
 function bubble(ctx, R, name, at, spec) {
   const who = `bubble ${name}`, sr = ctx.sampleRate;
   group(who, 'spec', spec);
-  const { radius = spec.rate === undefined ? 2.5 : [0.8, 5], rise = 0.15, length, rate, level = 1 } = spec;
+  const isStream = spec.rate !== undefined;
+  const { radius = isStream ? [2.2, 11] : 2.5, rise = 0.15, depth = isStream ? 0.45 : 0.25, length, rate, stereo = false, level = 1 } = spec;
   need(who, 'at', at, (v) => v >= 0, 'a time in seconds, 0 or later');
-  span(who, 'rise', rise, 0, 1); need(who, 'level', level, (v) => v >= 0, 'a linear level, 0 or more');
-  const addOne = (dst, start, rMm, amp) => {
-    const f0 = min(0.45 * sr, 3260 / rMm), d0 = PI * f0 * (0.013 + 0.00045 * sqrt(f0));
-    const ringN = ceil((FALL / d0) * sr), fadeN = ceil(GRAIN_FADE * sr), end = min(dst.length - start, ringN + fadeN), atkN = max(1, round(0.0008 * sr));
+  span(who, 'rise', rise, 0, 1); span(who, 'depth', depth, 0, 1);
+  const pop = spec.pop === undefined ? (rise > 0 ? 0.28 * (1 - 0.75 * depth) : 0) : spec.pop;
+  span(who, 'pop', pop, 0, 1); boolReq(who, 'stereo', stereo);
+  need(who, 'level', level, (v) => v >= 0, 'a linear level, 0 or more');
+  const addOne = (dstL, dstR, start, rMm, amp, tag, panAng = PI / 4) => {
+    if (start >= dstL.length - 2) return;
+    const f0 = min(0.45 * sr, 3260 / rMm), dBase = PI * f0 * (0.013 + 0.00045 * sqrt(f0));
+    const d0 = dBase * (1 + 1.85 * pop * (1 - depth));
+    const ringN = ceil((FALL / d0) * sr), fadeN = ceil(GRAIN_FADE * sr), end = min(dstL.length - start, ringN + fadeN);
+    const atkN = max(1, round(min(0.002, 0.32 / f0 + 0.0005) * sr));
+    const fcWater = min(0.44 * sr, max(340, f0 * (5.4 - 3.1 * depth) + 1350 * (1 - depth))), aLp = exp((-TAU * fcWater) / sr);
+    const cavFlt = svfBox(min(0.4 * sr, max(110, f0 * 0.62)), 0.75, sr);
+    const cavGain = 0.24 * (0.3 + 0.7 * depth) * min(1, rMm / 2), cavTau = min(1.8 / d0, max(0.0025, 2.3 / f0));
+    const uPop = pop > 0 ? R(name, 'bub rim', tag) : 0;
+    const popFltA = pop > 0 ? svfBox(min(0.42 * sr, 2200 + 3600 * uPop + min(2500, f0 * 0.8)), 0.75, sr) : null;
+    const popFltB = pop > 0 ? svfBox(min(0.44 * sr, 5500 + 4300 * R(name, 'bub rim', tag + 1)), 0.95, sr) : null;
+    const popAt = round(min(ringN * 0.22, 0.0045 * sr)), popLen = max(5, round((0.0016 + 0.002 * uPop) * sr)), popStop = min(ringN, popAt + popLen * 4);
+    const pnk = pinkGen(), gL = dstR ? amp * cos(panAng) : amp, gR = dstR ? amp * sin(panAng) : 0;
+    let lp = 0;
     for (let i = 0, ph = 0; i < end; i++) {
-      const t = i / sr;
-      dst[start + i] += amp * (i < atkN ? i / atkN : 1) * exp(-d0 * t) * (i <= ringN ? 1 : 1 - (i - ringN) / fadeN) * sin(ph);
-      ph += (TAU * min(0.45 * sr, f0 * (1 + rise * d0 * t))) / sr;
+      const t = i / sr, u = d0 * t;
+      const chirp = rise === 0 ? 1 : 1 + rise * (1 - exp(-0.95 * ((dBase * t) ** 1.15)));
+      const env = (i < atkN ? 0.5 - 0.5 * cos((PI * i) / atkN) : 1) * exp(-u) * (i <= ringN ? 1 : 1 - (i - ringN) / fadeN);
+      let raw = (1 - 0.4 * pop * (1 - depth)) * env * (sin(ph) + 0.075 * (0.35 + 0.65 * depth) * sin(2 * ph));
+      if (t < cavTau * 3.2) {
+        const wn = pnk(2 * R(name, 'bub cav', tag * 97 + i) - 1);
+        raw += cavGain * exp(-t / cavTau) * (i < atkN ? i / atkN : 1) * cavFlt.lpBp(wn, 0.4, 0.9);
+      }
+      lp = (1 - aLp) * raw + aLp * lp;
+      let s = lp;
+      if (popFltA && i >= popAt && i < popStop) {
+        const kp = (i - popAt) / popLen, pEnv = kp < 1 ? 0.5 - 0.5 * cos(PI * kp) : exp(-2.4 * (kp - 1));
+        const wn = 2 * R(name, 'bub pop', tag * 53 + i - popAt) - 1;
+        s += pop * pEnv * (1.02 * popFltA.bp(wn) + 0.82 * popFltB.bp(wn));
+      }
+      dstL[start + i] += gL * s; if (dstR) dstR[start + i] += gR * s;
+      ph += (TAU * min(0.45 * sr, f0 * chirp)) / sr;
     }
   };
-  if (rate === undefined) {
+  if (!isStream) {
     if (length !== undefined) throw new RangeError(`${who}: rate is required when length is given`);
     need(who, 'radius', radius, (v) => v >= 0.2 && v <= 25 && 3260 / v < 0.48 * sr, 'millimetres from 0.2 to 25 under Nyquist');
-    const f0 = 3260 / radius, d0 = PI * f0 * (0.013 + 0.00045 * sqrt(f0)), y = new F64(ceil((FALL / d0 + FADE) * sr));
-    addOne(y, 0, radius, 1); return rendered(ctx, y, at, level);
+    const f0 = 3260 / radius, d0 = PI * f0 * (0.013 + 0.00045 * sqrt(f0)) * (1 + 1.85 * pop * (1 - depth));
+    const n = ceil((FALL / d0 + FADE) * sr), yL = new F64(n), yR = stereo ? new F64(n) : null;
+    addOne(yL, yR, 0, radius, 1, 0, PI / 4);
+    return stereo ? renderedChannels(ctx, yL, yR, at, level) : rendered(ctx, yL, at, level);
   }
   span(who, 'length', length, FADE, 600, 'seconds');
   const curve = Array.isArray(rate);
@@ -1240,13 +1272,20 @@ function bubble(ctx, R, name, at, spec) {
     need(who, 'radius max', radius[1], (v) => v >= radius[0] && v <= 25, 'millimetres from radius min to 25');
     [rMin, rMax] = radius;
   } else { span(who, 'radius', radius, 0.2, 25, 'millimetres'); rMin = rMax = radius; }
-  const n = ceil(length * sr), y = new F64(n), counted = curve ? density(rate, length) : null, count = round(curve ? counted.total : rate * length);
+  const n = ceil(length * sr), yL = new F64(n), yR = stereo ? new F64(n) : null;
+  const counted = curve ? density(rate, length) : null, count = round(curve ? counted.total : rate * length);
   for (let e = 0; e < count; e++) {
     const u0 = R(name, 'bubble', 3 * e), u1 = R(name, 'bubble', 3 * e + 1), u2 = R(name, 'bubble', 3 * e + 2);
-    const rMm = rMin === rMax ? rMin : rMin * (rMax / rMin) ** (u1 ** 1.6);
-    addOne(y, min(n - 2, floor((curve ? counted.at(u0) : u0 * length) * sr)), rMm, (rMm / rMax) ** 1.1 * (0.35 + 0.65 * u2));
+    const rMm = rMin === rMax ? rMin : rMin * (rMax / rMin) ** (u1 ** 1.12);
+    const s0 = min(n - 2, floor((curve ? counted.at(u0) : u0 * length) * sr));
+    const a0 = (rMm / rMax) ** 0.95 * (0.35 + 0.65 * u2), ang = (PI / 2) * (0.18 + 0.64 * R(name, 'bub pan', e));
+    addOne(yL, yR, s0, rMm, a0, 2 * e, ang);
+    if (rMm > rMin * 1.15 && R(name, 'bub wake', 2 * e) < 0.34) {
+      const s1 = s0 + round((0.014 + 0.032 * R(name, 'bub wake', 2 * e + 1)) * sr);
+      if (s1 < n - 8) addOne(yL, yR, s1, max(rMin, rMm * (0.48 + 0.32 * u2)), a0 * 0.48, 2 * e + 1, ang);
+    }
   }
-  return rendered(ctx, y, at, level);
+  return stereo ? renderedChannels(ctx, yL, yR, at, level) : rendered(ctx, yL, at, level);
 }
 
 function nextPrime(n) {
@@ -1485,37 +1524,195 @@ function chip(ctx, R, name, at, spec) {
   return renderedChannels(ctx, y, null, at, level, min(max(2, floor(n / 6)), ceil(GRAIN_FADE * sr)) / sr);
 }
 
+function spatialPlan(who, spec, sr = 48000) {
+  group(who, 'spec', spec);
+  const {
+    at = 0, distance = 0, refDistance = 1, rolloff = 1,
+    mass = 1, refMass = 1, massScale = 0.38, airHz = 18000,
+    pan = 0, level = 1, wet, sample, duration, dt = 0.05,
+  } = spec;
+  need(who, 'at', at, (v) => v >= 0, 'a time in seconds, 0 or later');
+  need(who, 'refDistance', refDistance, (v) => v > 0, 'a positive reference distance');
+  span(who, 'rolloff', rolloff, 0, 4);
+  need(who, 'mass', mass, (v) => v > 0, 'a positive emitter mass or scale');
+  need(who, 'refMass', refMass, (v) => v > 0, 'a positive reference mass or scale');
+  span(who, 'massScale', massScale, 0, 1);
+  const maxAir = min(22000, 0.45 * sr);
+  need(who, 'airHz', airHz, (v) => v >= 200 && v <= maxAir, `a frequency in hertz from 200 to ${maxAir}`);
+  const hasFn = sample !== undefined || typeof distance === 'function' || typeof pan === 'function';
+  if (sample !== undefined && typeof sample !== 'function') throw new TypeError(`${who}: sample must be a function, got ${String(sample)}`);
+  let distPts = null, panPts = null, lvlPts = null, wetPts = null;
+  if (hasFn) {
+    posMax(who, 'duration', duration, 600); posMax(who, 'dt', dt, duration);
+    const st = max(1, ceil(duration / dt - 1e-9)), ts = [];
+    for (let k = 0; k < st; k++) ts.push(min(duration, k * dt));
+    ts.push(duration);
+    distPts = [];
+    for (const t of ts) {
+      const s = sample ? sample(t) : null;
+      if (sample && (s === null || (typeof s !== 'number' && typeof s !== 'object'))) {
+        throw new TypeError(`${who}: sample(${t}) must return a distance number or { distance, pan?, level?, wet? }`);
+      }
+      const d = typeof s === 'number' ? s : (s && s.distance !== undefined ? s.distance : (typeof distance === 'function' ? distance(t) : distance));
+      need(who, `distance at ${t}`, d, (v) => v >= 0, '0 or more');
+      distPts.push([t, d]);
+      const p = s && typeof s === 'object' && s.pan !== undefined ? s.pan : (typeof pan === 'function' ? pan(t) : undefined);
+      if (p !== undefined) {
+        need(who, `pan at ${t}`, p, (v) => v >= -1 && v <= 1, 'from -1 to 1');
+        (panPts ||= []).push([t, p]);
+      }
+      if (s && typeof s === 'object' && s.level !== undefined) {
+        need(who, `level at ${t}`, s.level, (v) => v >= 0, 'a linear level, 0 or more');
+        (lvlPts ||= []).push([t, s.level]);
+      }
+      if (s && typeof s === 'object' && s.wet !== undefined) {
+        span(who, `wet at ${t}`, s.wet, 0, 1);
+        (wetPts ||= []).push([t, s.wet]);
+      }
+    }
+  }
+  if (!distPts && Array.isArray(distance)) { points(who, 'distance', distance, (v) => v >= 0, '0 or more'); distPts = distance; }
+  else if (!distPts) need(who, 'distance', distance, (v) => v >= 0, '0 or more');
+  if (!panPts && Array.isArray(pan)) { points(who, 'pan', pan, (v) => v >= -1 && v <= 1, 'from -1 to 1'); panPts = pan; }
+  else if (!panPts && typeof pan !== 'function') span(who, 'pan', pan, -1, 1);
+  if (!lvlPts && Array.isArray(level)) { points(who, 'level', level, (v) => v >= 0, 'a linear level, 0 or more'); lvlPts = level; }
+  else if (!lvlPts) need(who, 'level', level, (v) => v >= 0, 'a linear level, 0 or more');
+  if (!wetPts && wet !== undefined) {
+    if (Array.isArray(wet)) { points(who, 'wet', wet, (v) => v >= 0 && v <= 1, 'from 0 to 1'); wetPts = wet; }
+    else span(who, 'wet', wet, 0, 1);
+  }
+  const massGain = min(4, (mass / refMass) ** massScale);
+  const highpassHz = mass < refMass ? min(1400, max(20, 85 * (refMass / mass) ** 0.33)) : 0;
+  const evalAt = (t) => {
+    const d = distPts ? lerpPts(distPts, t) : distance, ratio = d / refDistance;
+    const lv = lvlPts ? lerpPts(lvlPts, t) : level;
+    const gain = lv * massGain * (1 + ratio) ** (-rolloff);
+    const lowpassHz = min(maxAir, max(260, airHz / (1 + 0.65 * ratio)));
+    const p = panPts ? lerpPts(panPts, t) : (typeof pan === 'number' ? pan : 0);
+    const w = wetPts ? lerpPts(wetPts, t) : (wet !== undefined ? wet : min(0.75, 0.08 + 0.45 * (1 - 1 / (1 + ratio))));
+    return { distance: d, gain, lowpassHz, highpassHz, pan: p, wet: w };
+  };
+  const grid = new Set([0]);
+  for (const pts of [distPts, panPts, lvlPts, wetPts]) if (pts) for (const [t] of pts) grid.add(t);
+  const times = [...grid].sort((a, b) => a - b);
+  return { at, massGain, highpassHz, times, hasDistCurve: Boolean(distPts), hasPan: Boolean(panPts) || pan !== 0, evalAt };
+}
+
+/**
+ * Couple any Web Audio source node to camera distance, emitter mass/scale, air
+ * high-frequency absorption, stereo pan and optional distance-dependent room send.
+ */
+function spatial(ctx, source, spec = {}) {
+  const who = 'spatial';
+  if (!ctx || typeof ctx.createGain !== 'function') throw new TypeError(`${who}: ctx must be an AudioContext`);
+  if (!source || typeof source.connect !== 'function') throw new TypeError(`${who}: source must be an AudioNode`);
+  const plan = spatialPlan(who, spec, ctx.sampleRate);
+  const { room: space = null, sends = null } = spec;
+  if (space !== null && (typeof space !== 'object' || typeof space.connect !== 'function')) throw new TypeError(`${who}: room must be an AudioNode or null`);
+  if (sends !== null && !Array.isArray(sends)) throw new TypeError(`${who}: sends must be an Array or null`);
+  let head = source;
+  if (plan.highpassHz > 0) {
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass'; hp.Q.value = Math.SQRT1_2; hp.frequency.value = plan.highpassHz;
+    hp.frequency.setValueAtTime(plan.highpassHz, plan.at);
+    head.connect(hp); head = hp;
+  }
+  const s0 = plan.evalAt(plan.times[0]);
+  if (plan.hasDistCurve || s0.distance > 0) {
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.Q.value = Math.SQRT1_2; lp.frequency.value = s0.lowpassHz;
+    lp.frequency.setValueAtTime(s0.lowpassHz, plan.at + plan.times[0]);
+    for (let k = 1; k < plan.times.length; k++) {
+      lp.frequency.exponentialRampToValueAtTime(max(20, plan.evalAt(plan.times[k]).lowpassHz), plan.at + plan.times[k]);
+    }
+    head.connect(lp); head = lp;
+  }
+  const g = ctx.createGain();
+  g.gain.value = s0.gain; g.gain.setValueAtTime(s0.gain, plan.at + plan.times[0]);
+  for (let k = 1; k < plan.times.length; k++) g.gain.linearRampToValueAtTime(plan.evalAt(plan.times[k]).gain, plan.at + plan.times[k]);
+  head.connect(g); head = g;
+  if (plan.hasPan) {
+    const p = ctx.createStereoPanner();
+    p.pan.value = s0.pan; p.pan.setValueAtTime(s0.pan, plan.at + plan.times[0]);
+    for (let k = 1; k < plan.times.length; k++) p.pan.linearRampToValueAtTime(plan.evalAt(plan.times[k]).pan, plan.at + plan.times[k]);
+    head.connect(p); head = p;
+  }
+  if (space || sends) {
+    const ws = ctx.createGain();
+    ws.gain.value = s0.wet; ws.gain.setValueAtTime(s0.wet, plan.at + plan.times[0]);
+    for (let k = 1; k < plan.times.length; k++) ws.gain.linearRampToValueAtTime(plan.evalAt(plan.times[k]).wet, plan.at + plan.times[k]);
+    head.connect(ws);
+    if (sends) sends.push(ws);
+    else ws.connect(space);
+  }
+  return head;
+}
+spatial.at = (spec = {}, t = 0, sr = 48000) => {
+  need('spatial.at', 't', t, (v) => v >= 0, 'seconds, 0 or more');
+  validateSr('spatial.at', sr);
+  return spatialPlan('spatial.at', spec, sr).evalAt(t);
+};
+
+const FOLEY_KINDS = ['impact', 'friction', 'drum', 'texture', 'bubble'];
+
 function foley(ctx, R, cues, opts = {}) {
   const who = 'foley';
-  if (!Array.isArray(cues)) throw new RangeError(`${who}: cues must be a list of impact, friction, drum or texture cues`);
+  if (!Array.isArray(cues)) throw new RangeError(`${who}: cues must be a list of impact, friction, drum, texture or bubble cues`);
   group(who, 'opts', opts);
-  const { room: space = null, into = null, duration = Infinity, roomConnected = false } = opts;
+  const { room: space = null, sends: extSends = null, into = null, duration = Infinity, roomConnected = false, refDistance = 1, refMass = 1, rolloff = 1, airHz = 18000 } = opts;
+  if (extSends !== null && !Array.isArray(extSends)) throw new TypeError(`${who}: sends must be an Array or null`);
   if (duration !== Infinity) need(who, 'duration', duration, (v) => v > 0, 'seconds above 0');
-  const dry = [], sends = [], duckList = [];
+  need(who, 'refDistance', refDistance, (v) => v > 0, 'a positive reference distance');
+  need(who, 'refMass', refMass, (v) => v > 0, 'a positive reference mass or scale');
+  span(who, 'rolloff', rolloff, 0, 4);
+  const dry = [], sends = extSends || [], wantWet = Boolean(space || extSends), duckList = [];
   cues.forEach((c, i) => {
     const label = `${who}: cue ${i}`;
     group(label, 'cue', c);
     if (typeof c.name !== 'string' || !c.name.length) throw new RangeError(`${label}: name must be a non-empty string`);
     need(label, 'at', c.at, (v) => v >= 0, 'a time in seconds, 0 or later');
-    const kinds = ['impact', 'friction', 'drum', 'texture'].filter((k) => c[k] !== undefined);
-    if (kinds.length !== 1) throw new RangeError(`${label} must hold impact or friction (or drum or texture)`);
-    const k = kinds[0], wet = c.wet ?? 0, pan = c.pan ?? 0;
-    span(label, 'wet', wet, 0, 1);
+    const kinds = FOLEY_KINDS.filter((k) => c[k] !== undefined);
+    if (kinds.length !== 1) throw new RangeError(`${label} must hold impact or friction (or drum, texture or bubble)`);
+    const k = kinds[0], hasSpatial = c.distance !== undefined || c.mass !== undefined;
+    const wet = c.wet ?? (hasSpatial ? undefined : 0), pan = c.pan ?? 0;
+    if (wet !== undefined) span(label, 'wet', wet, 0, 1);
     if (Array.isArray(pan)) points(label, 'pan', pan, (v) => v >= -1 && v <= 1, 'from -1 to 1');
     else span(label, 'pan', pan, -1, 1);
+    let spPlan = null;
+    if (hasSpatial) {
+      spPlan = spatialPlan(label, {
+        at: c.at, distance: c.distance ?? 0, refDistance, rolloff,
+        mass: c.mass ?? refMass, refMass, airHz, pan, ...(wet !== undefined ? { wet } : {}),
+      }, ctx.sampleRate);
+    }
     if (c.at >= duration) return;
-    const src = k === 'impact' ? impact(ctx, R, c.name, c.at, c.impact) : k === 'friction' ? friction(ctx, R, c.name, c.at, c.friction) : k === 'drum' ? drum(ctx, R, c.name, c.at, c.drum) : texture(ctx, R, c.name, c.at, c.texture);
-    const p = ctx.createStereoPanner();
-    if (Array.isArray(pan)) { p.pan.value = pan[0][1]; p.pan.setValueAtTime(pan[0][1], c.at); for (const [dt, pv] of pan) p.pan.linearRampToValueAtTime(pv, c.at + dt); }
-    else p.pan.value = pan;
-    src.connect(p); dry.push(p);
-    if (space && wet > 0) { const s = ctx.createGain(); s.gain.value = wet; p.connect(s); sends.push(s); }
-    const cs = c[k], dLen = k === 'impact' ? max(0.06, cs.contact ?? 0.1) : k === 'drum' ? max(0.06, cs.decay ?? 0.16) : cs.length;
-    duckList.push(Object.freeze({ at: c.at, length: dLen, level: (cs.level ?? 1) * (k === 'impact' || k === 'drum' ? (cs.velocity ?? 1) : 1) }));
+    const src = k === 'impact' ? impact(ctx, R, c.name, c.at, c.impact)
+      : k === 'friction' ? friction(ctx, R, c.name, c.at, c.friction)
+        : k === 'drum' ? drum(ctx, R, c.name, c.at, c.drum)
+          : k === 'texture' ? texture(ctx, R, c.name, c.at, c.texture)
+            : bubble(ctx, R, c.name, c.at, c.bubble);
+    if (hasSpatial) {
+      const node = spatial(ctx, src, {
+        at: c.at, distance: c.distance ?? 0, refDistance, rolloff,
+        mass: c.mass ?? refMass, refMass, airHz, pan,
+        ...(wantWet ? { sends, ...(wet !== undefined ? { wet } : {}) } : {}),
+      });
+      dry.push(node);
+    } else {
+      const p = ctx.createStereoPanner();
+      if (Array.isArray(pan)) { p.pan.value = pan[0][1]; p.pan.setValueAtTime(pan[0][1], c.at); for (const [dt, pv] of pan) p.pan.linearRampToValueAtTime(pv, c.at + dt); }
+      else p.pan.value = pan;
+      src.connect(p); dry.push(p);
+      if (wantWet && wet > 0) { const s = ctx.createGain(); s.gain.value = wet; p.connect(s); sends.push(s); }
+    }
+    const cs = c[k];
+    const dLen = k === 'impact' ? max(0.06, cs.contact ?? 0.1) : k === 'drum' ? max(0.06, cs.decay ?? 0.16) : k === 'bubble' && cs.rate === undefined ? max(0.04, 0.1 * (cs.radius ?? 2.5) / 2.5) : cs.length;
+    const spGain = spPlan ? max(...spPlan.times.map((t) => spPlan.evalAt(t).gain)) : 1;
+    duckList.push(Object.freeze({ at: c.at, length: dLen, level: (cs.level ?? 1) * (k === 'impact' || k === 'drum' ? (cs.velocity ?? 1) : 1) * spGain }));
   });
   const out = into || ctx.createGain(), parts = [];
   if (dry.length) { const ds = ctx.createGain(); sumInto(ctx, dry, ds); parts.push(ds); }
-  if (space && sends.length) { sumInto(ctx, sends, space); if (!roomConnected) parts.push(space); }
+  if (space && !extSends && sends.length) { sumInto(ctx, sends, space); if (!roomConnected) parts.push(space); }
   if (parts.length) sumInto(ctx, parts, out);
   return Object.freeze({ node: out, duck: Object.freeze(duckList) });
 }
@@ -2129,6 +2326,6 @@ function texture(ctx, R, name, at, spec) {
 
 module.exports = {
   sumInto, voice, ambience, room, reverb, pluck, struck, subtractive, formant, formantVisemes, bowed, reed,
-  hertz, ducking, duck, modes, impact, drum, shaker, friction, bubble, wind, texture, chip, foley, motionCurve, scoreCurves,
+  hertz, ducking, duck, modes, impact, drum, shaker, friction, bubble, wind, texture, chip, spatial, foley, motionCurve, scoreCurves,
   virtualBass, haasWidth, decorrelate,
 };

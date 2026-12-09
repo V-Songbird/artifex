@@ -2535,7 +2535,7 @@ test('the film scaffold plays all core/sound.js and core/instruments.js synthesi
   for (const [bad, message] of [
     ["[{ at: 1, cause: 'first', impact: 120 }]", /^sound 0 has an impact that is not an object/],
     ["[{ at: 1, cause: 'first', foley: [] }]", /^sound 0 has a foley that is not a non-empty list/],
-    ["[{ at: 1, cause: 'first', foley: [{}] }]", /^sound 0's foley cue 0 must hold impact or friction \(or drum or texture\)$/],
+    ["[{ at: 1, cause: 'first', foley: [{}] }]", /^sound 0's foley cue 0 must hold impact or friction \(or drum, texture or bubble\)$/],
     ["[{ at: 1, cause: 'first', instrument: { kind: 'kazoo', pitch: 220 } }]", /^sound 0's instrument: recipe: kind must be one of/],
     ["[{ at: 1, cause: 'first', impact: { pitch: 180 }, bowed: { pitch: 220 } }]", /^the sound at 1 s \(first\) has both a bowed and an impact: keep one/],
     ["[{ at: 1, cause: 'first', impact: { pitch: 180 }, pan: 2 }]", /^sound 0 has a pan that is not in -1\.\.1/],
@@ -4575,4 +4575,78 @@ test('the film scaffold supports struck, subtractive, drum, texture, new instrum
     solve(scaffold(t, { SOUNDS: "[{ at: 0.5, cause: 'first', custom: { name: 'missing' } }]" })).stages.error?.message ?? '',
     /^sound 0's custom names no function in CUSTOM_SOUNDS/,
   );
+});
+
+test('bubble bounds upward chirp without runaway laser sweeps and separates submerged cavity churn from surface meniscus pops', () => {
+  const { Context } = fakeAudio();
+  const makeMono = (spec, seed = 5) => bubble(new Context(1, RATE * 3, RATE), rng(seed), 'liq', 0, spec).buffer.getChannelData(0);
+
+  // Bounded chirp: even at high rise (0.5), instantaneous pitch stays near f0 * (1 + rise), never sweeping 3x-5x.
+  const bHigh = makeMono({ radius: 3, rise: 0.5, depth: 0.4, pop: 0 });
+  const f0 = 3260 / 3;
+  const fStart = fundamental(bHigh, Math.round(0.001 * RATE), 256, f0 * 1.05);
+  const fTail = fundamental(bHigh, Math.round(0.032 * RATE), 256, f0 * 1.45);
+  assert.ok(fTail > 1.15 * fStart && fTail < 1.65 * f0,
+    `bounded upward chirp stays physical: ${fStart.toFixed(1)} -> ${fTail.toFixed(1)} Hz (f0=${f0.toFixed(1)} Hz)`);
+
+  // Submerged deep churn vs surface popping meniscus burst: surface pops carry significantly higher >= 2.2 kHz energy.
+  const deep = makeMono({ length: 1.6, rate: 24, radius: [3, 11], depth: 0.85, pop: 0.02 }, 11);
+  const surf = makeMono({ length: 1.6, rate: 24, radius: [1.8, 7], depth: 0.05, pop: 0.85 }, 11);
+  const hiShare = (x) => bandPower(x, 0.1, 1.45, 2200, 7500, 60) / Math.max(1e-12, bandPower(x, 0.1, 1.45, 160, 1200, 30));
+  assert.ok(hiShare(surf) > 6 * hiShare(deep),
+    `surface meniscus pops carry >= 6x higher 2.2-7.5 kHz share than deep submerged bubbles (${hiShare(surf).toFixed(3)} vs ${hiShare(deep).toFixed(3)})`);
+  assert.ok(bandPower(deep, 0.1, 1.45, 180, 900, 25) > 4 * bandPower(deep, 0.1, 1.45, 2400, 7000, 60),
+    'deep submerged stream concentrates energy in warm 180-900 Hz water-cavity register');
+
+  // Stereo stream mode decorrelates left and right bubble placements cleanly.
+  const stBuf = bubble(new Context(2, RATE * 2, RATE), rng(9), 'stream', 0, { length: 1.2, rate: 30, stereo: true }).buffer;
+  assert.equal(stBuf.numberOfChannels, 2);
+  let diffSq = 0;
+  const [l, r] = [stBuf.getChannelData(0), stBuf.getChannelData(1)];
+  for (let i = 0; i < l.length; i++) diffSq += (l[i] - r[i]) ** 2;
+  assert.ok(diffSq > 1e-2, 'stereo bubble stream distributes bubbles across left and right');
+  assert.throws(() => makeMono({ radius: 3, depth: 1.4 }), /bubble liq: depth must be from 0 to 1/);
+  assert.throws(() => makeMono({ radius: 3, pop: -0.1 }), /bubble liq: pop must be from 0 to 1/);
+});
+
+test('spatial and foley scale gain, air lowpass, small-emitter low-cut and room sends by camera distance and emitter mass', () => {
+  const { spatial, foley } = require('../core/sound.js');
+  // Pure physical evaluation: small caster (0.08 kg at 5 m) vs heavy trunk (32 kg at 0.8 m).
+  const casterFar = spatial.at({ distance: 5, refDistance: 1, mass: 0.08, refMass: 4 }, 0);
+  const casterNear = spatial.at({ distance: 0.6, refDistance: 1, mass: 0.08, refMass: 4 }, 0);
+  const trunkNear = spatial.at({ distance: 0.8, refDistance: 1, mass: 32, refMass: 4 }, 0);
+  assert.ok(20 * Math.log10(trunkNear.gain / casterFar.gain) > 22,
+    `heavy close trunk sits > 22 dB above distant small caster (${(20 * Math.log10(trunkNear.gain / casterFar.gain)).toFixed(1)} dB)`);
+  assert.ok(20 * Math.log10(casterNear.gain / casterFar.gain) > 10,
+    `approaching small caster swells > 10 dB (${(20 * Math.log10(casterNear.gain / casterFar.gain)).toFixed(1)} dB)`);
+  assert.ok(casterFar.highpassHz > 250 && trunkNear.highpassHz === 0,
+    `small emitter engages low-cut highpass (${casterFar.highpassHz.toFixed(0)} Hz) while heavy emitter keeps full low end`);
+  assert.ok(casterFar.lowpassHz < 0.45 * casterNear.lowpassHz && casterFar.wet > casterNear.wet,
+    `distant emitter darkens through air (${casterFar.lowpassHz.toFixed(0)} vs ${casterNear.lowpassHz.toFixed(0)} Hz) and raises wet send`);
+
+  // Sampled trajectory over Web Audio graph obeys <= 2 inputs per node.
+  const { Context, record } = fakeAudio();
+  const ctx = new Context(2, RATE * 4, RATE);
+  const R = rng(17);
+  const hall = reverb(ctx, R, 'deck', { size: 1.8, z: 0.35 });
+  const sends = [];
+  const rollSrc = friction(ctx, R, 'casters', 0, { length: 3, speed: 0.7, rough: 0.5, modes: [[520, 0.02, 1], [1400, 0.01, 0.5]] });
+  const rollOut = spatial(ctx, rollSrc, {
+    duration: 3, dt: 0.25, mass: 0.1, refMass: 4, sends,
+    sample: (t) => ({ distance: 0.6 + 4.4 * Math.abs(t - 1.5) / 1.5, pan: -0.6 + 0.4 * t }),
+  });
+  const foleyOut = foley(ctx, R, [
+    { name: 'step', at: 0.3, distance: 3.5, mass: 0.4, pan: -0.2, impact: { pitch: 240, material: 'wood', velocity: 0.6 } },
+    { name: 'drop', at: 1.1, distance: 0.5, mass: 28, pan: 0.1, impact: { pitch: 130, material: 'wood', sub: 0.3, velocity: 0.9 } },
+    { name: 'drip', at: 1.8, distance: 1.4, mass: 0.05, bubble: { radius: 4, rise: 0.18 } },
+  ], { sends, refMass: 4 });
+  sumInto(ctx, sends, hall);
+  sumInto(ctx, [rollOut, foleyOut.node, hall], ctx.destination);
+  for (const [node, k] of arrivals(record)) assert.ok(k <= 2, `a ${node.kind} takes ${k} inputs`);
+  assert.ok(foleyOut.duck[1].level > 8 * foleyOut.duck[0].level,
+    `heavy close impact ducks score >> light distant step (${foleyOut.duck[1].level.toFixed(3)} vs ${foleyOut.duck[0].level.toFixed(3)})`);
+  assert.ok(record.nodes.some((n) => n.kind === 'biquadFilter' && n.type === 'highpass'), 'small-mass highpass scheduled');
+  assert.ok(record.nodes.some((n) => n.kind === 'biquadFilter' && n.type === 'lowpass' && n.frequency.events.length > 4), 'distance air-absorption lowpass ramped');
+  assert.throws(() => spatial(ctx, rollSrc, { distance: -1 }), /spatial: distance must be 0 or more/);
+  assert.throws(() => spatial(ctx, rollSrc, { mass: 0 }), /spatial: mass must be a positive emitter mass/);
 });

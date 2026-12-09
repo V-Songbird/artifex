@@ -251,7 +251,7 @@ const CAMERA = [];
 // core/instruments.js or CUSTOM_SOUNDS: `voice`, `ambience`, `pluck`, `struck`,
 // `subtractive`, `formant`, `bowed`, `reed`, `impact`, `drum`, `shaker`,
 // `friction`, `bubble`, `wind`, `texture`, `chip`, `foley` (list of
-// `{ dt?, name?, pan?, wet?, impact | friction | drum | texture }` cues),
+// `{ dt?, name?, pan?, wet?, distance?, mass?, impact | friction | drum | texture | bubble }` cues),
 // `instrument` (`{ kind, pitch?, length?, velocity?, level?, pan?, ... }` for
 // core/instruments.js), or `custom` (`{ name, peak?, length?, hold?, ... }`
 // invoking `CUSTOM_SOUNDS[name](ctx, R, rowName, at, spec)`).
@@ -549,8 +549,8 @@ module.exports = {
               if (sub === null || typeof sub !== 'object' || Array.isArray(sub)) throw new Error(`sound ${i}'s foley cue ${j} is not an object, got ${shown(sub)}`);
               secondsOf(`sound ${i}'s foley cue ${j}`, 'dt', sub.dt, 'give a non-negative offset in seconds, such as 0.1');
               if (sub.dt != null && sub.dt < 0) throw new Error(`sound ${i}'s foley cue ${j} has a negative dt, got ${shown(sub.dt)}`);
-              const subKinds = ['impact', 'friction', 'drum', 'texture'].filter((sk) => sub[sk] != null);
-              if (subKinds.length !== 1) throw new Error(`sound ${i}'s foley cue ${j} must hold impact or friction (or drum or texture)`);
+              const subKinds = ['impact', 'friction', 'drum', 'texture', 'bubble'].filter((sk) => sub[sk] != null);
+              if (subKinds.length !== 1) throw new Error(`sound ${i}'s foley cue ${j} must hold impact or friction (or drum, texture or bubble)`);
             });
           } else if (typeof c[kind] !== 'object' || Array.isArray(c[kind])) {
             throw new Error(`sound ${i} has ${article(kind)} that is not an object, got ${shown(c[kind])}: give its keys, such as ${sample}`);
@@ -840,9 +840,12 @@ module.exports = {
         if (c.foley) {
           const sub = c.foley.map((q) => {
             const dt = q.dt ?? 0;
-            const sk = ['impact', 'friction', 'drum', 'texture'].find((k) => q[k] != null);
+            const sk = ['impact', 'friction', 'drum', 'texture', 'bubble'].find((k) => q[k] != null);
             const h = heard({ ...c, foley: undefined, frame: c.frame + dt * HZ, [sk]: q[sk] });
-            return { dt, h };
+            const dMin = Array.isArray(q.distance) ? Math.min(...q.distance.map((p) => p[1])) : (q.distance ?? 0);
+            const mGain = q.mass != null ? Math.min(4, q.mass ** 0.38) : 1;
+            const scale = mGain / (1 + Math.max(0, dMin));
+            return { dt, h: scale === 1 ? h : { ...h, peak: h.peak * scale, level: (s) => h.level(s) * scale } };
           });
           return {
             peak: Math.max(...sub.map(({ h }) => h.peak)),

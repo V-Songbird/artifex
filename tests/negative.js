@@ -11620,6 +11620,20 @@ const MUTATIONS = [
     to: '  var pop = false;\n  var duplicate = false;',
     expect: 'contact sheet: inter-part silhouette collisions, --slip, --onion spacing jitter and --loop seam pop/duplicate work across strips',
   },
+  {
+    why: 'bubble reverts to unbounded linear d0*t chirp that sweeps rise by 6.9x into synthetic laser blips',
+    file: 'core/sound.js',
+    from: '      const chirp = rise === 0 ? 1 : 1 + rise * (1 - exp(-0.95 * ((dBase * t) ** 1.15)));',
+    to: '      const chirp = 1 + rise * dBase * t;',
+    expect: 'bubble bounds upward chirp without runaway laser sweeps and separates submerged cavity churn from surface meniscus pops',
+  },
+  {
+    why: 'spatial ignores camera distance attenuation, leaving distant continuous rolling or micro-foley at foreground loudness',
+    file: 'core/sound.js',
+    from: '    const gain = lv * massGain * (1 + ratio) ** (-rolloff);',
+    to: '    const gain = lv * massGain;',
+    expect: 'spatial and foley scale gain, air lowpass, small-emitter low-cut and room sends by camera distance and emitter mass',
+  },
 
 ];
 
