@@ -61,7 +61,8 @@
     "examples": "node tools/render-examples.js",
     "bench": "node tools/bench.js",
     "bench:sim": "node tools/bench-sim.js",
-    "gallery": "node tools/gallery.js"
+    "gallery": "node tools/gallery.js",
+    "ax": "node tools/ax.js"
   },
   "engines": {
     "node": ">=22"

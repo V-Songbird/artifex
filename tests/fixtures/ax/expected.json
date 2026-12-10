@@ -1,0 +1,1 @@
+{"toolCalls":18,"callsToFirstOutput":8,"refusals":[],"reads":{"files":{"skills/artifex/SKILL.md":15061,"skills/artifex/reference/vector.md":2831,"core/field.js":9454,"/work/a1/flow-obstacles.svg":70},"core":9454,"docs":0,"total":27416},"imageReads":2,"tokens":{"input":28,"cacheCreation":89657,"cacheRead":1031149,"output":9652},"wallMs":106709,"model":"claude-opus-5-5"}
