@@ -6,7 +6,7 @@ related_files: ["skills/artifex/SKILL.md", "core/render.js", "core/surface-vecto
 
 # Vector and plotter output
 
-Read with [the core skill](../SKILL.md) when declaring `outputs: ['raster', 'vector']`. Render programmatically via `renderVector(piece)` (`core/render.js`) or from the CLI via `npm --prefix "<library root>" run still -- "./my-piece.cjs" --out "./my-piece.svg"`.
+Read with [the core skill](../SKILL.md) when declaring `outputs: ['raster', 'vector']`. Render programmatically via `renderVector(piece)` (`core/render.js`) or from the CLI via `node "<library root>/tools/still-cli.js" "./my-piece.cjs" --out "./my-piece.svg"`.
 
 - **Join connected segments (`chain`).** Plotters lift the pen between subpaths; `chain(segs)` in `core/geom.js` merges exact shared numeric endpoints (`Map` keys treat `-0` and `0` as equal; avoid string-rounded coordinate keys).
 - **Compile scalar tone to strokes (`hatchField`).** Pen plotters ignore CSS/SVG gradients and translucent alpha. `hatchField(region, toneField, angleField, { spacing, rect })` in `core/field.js` compiles scalar light (`0` dark to `1` bare paper) and local stroke orientation into solid-colour polylines ([fields and paths](../../../docs/apis/fields.md#hatching-a-tone)):

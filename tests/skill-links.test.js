@@ -558,14 +558,17 @@ const MENTIONS = {
  */
 const NPM_RUN = /\bnpm(?:\.cmd)?\s+((?:--?[\w-]+(?:[=\s]+(?:"[^"]*"|'[^']*'|[^\s"'-]\S*))?\s+)*?)(?:run-script|run)\s+([\w:-]+)/g;
 
-/** Each bare npm run (no `--prefix`) in `text`, fenced or not, as `line: script`. Mentions are spared outside fences. */
+/**
+ * Each npm run in `text`, `--prefix` or not, fenced or not, as `line: script`: PowerShell's npm shim drops
+ * the `--` before a script's arguments, so npm takes a flag such as `--json` for its own. Mentions are spared outside fences.
+ */
 function bareNpmRuns(text) {
   const outside = new Set(prose(text, false).map((p) => p.n));
   const out = [];
   text.split(/\r?\n/).forEach((line, i) => {
     for (const m of line.matchAll(NPM_RUN)) {
       const script = m[2];
-      if (/(?:^|\s)--prefix\b/.test(m[1]) || CLONE_ONLY.has(script)) continue;
+      if (CLONE_ONLY.has(script)) continue;
       const tail = line.slice(m.index + m[0].length);
       const inlineCode = line.slice(0, m.index).split('`').length % 2 === 0;
       // Inside backticks a mention is the bare name alone; in prose the next word must not look like an argument.
@@ -577,13 +580,17 @@ function bareNpmRuns(text) {
   return out;
 }
 
-test('commands in the skills use npm --prefix "<library root>" run, never a bare npm run', () => {
-  const problems = markdown('skills').flatMap((rel) => bareNpmRuns(fs.readFileSync(path.join(ROOT, rel), 'utf8')).map((p) => `${rel}:${p}`));
-  assert.strictEqual(problems.length, 0, `bare npm run in the skills; use npm --prefix "<library root>" run <script>, or name the tool without npm run:\n${problems.join('\n')}`);
+test('commands in the skills run node "<library root>/tools/<file>.js", never npm run, and name a tool that exists', () => {
+  const problems = markdown('skills').flatMap((rel) => {
+    const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    const missing = [...text.matchAll(/node "<library root>\/(tools\/[\w-]+\.js)"/g)].map((m) => m[1]).filter((file) => !fs.existsSync(path.join(ROOT, file)));
+    return [...bareNpmRuns(text), ...missing.map((file) => `no ${file}`)].map((p) => `${rel}:${p}`);
+  });
+  assert.strictEqual(problems.length, 0, `npm run in the skills; use node "<library root>/tools/<file>.js" <args>, or name the tool without npm run:\n${problems.join('\n')}`);
 });
 
-test('the bare npm run guard reads fenced code, inline code and prose, every spelling, and spares mentions', () => {
-  assert.deepStrictEqual(bareNpmRuns('```bash\nnpm run seeds -- "./a.cjs"\nnpm --prefix "<library root>" run film\n```\nnpm run still'), ['2: seeds']);
+test('the npm run guard reads fenced code, inline code and prose, every spelling, and spares mentions', () => {
+  assert.deepStrictEqual(bareNpmRuns('```bash\nnpm run seeds -- "./a.cjs"\nnode "<library root>/tools/film-cli.js"\n```\nnpm run still'), ['2: seeds']);
   assert.deepStrictEqual(bareNpmRuns('```bash\nnpm run film\n```'), ['2: film']);
   for (const cmd of [
     'npm run styles -- check x',
@@ -601,7 +608,7 @@ test('the bare npm run guard reads fenced code, inline code and prose, every spe
     'npm.cmd --prefix "<library root>" run-script styles',
     'npm --silent --prefix "<library root>" run styles',
     'npm --prefix="<library root>" --silent run styles',
-  ]) assert.deepStrictEqual(bareNpmRuns(`Run \`${cmd}\` now.`), [], cmd);
+  ]) assert.deepStrictEqual(bareNpmRuns(`Run \`${cmd}\` now.`), ['1: styles'], cmd);
   // Names that exist on every object are not scripts a list allows.
   for (const name of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) assert.deepStrictEqual(bareNpmRuns(`See \`npm run ${name}\`.`), [`1: ${name}`], name);
   // A mention names the tool; the same name with an argument or a flag is a command.

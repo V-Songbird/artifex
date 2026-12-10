@@ -314,14 +314,18 @@ function quoteWord(text) {
 const quote = (file) => quoteWord(slash(file));
 
 /**
- * A command a tool prints for a next step, as `npm --prefix "<library root>" run <tool> -- <args>`:
- * it runs as printed from any folder. `args` are words already shell-ready, a path through
+ * A command a tool prints for a next step, as `node "<library root>/tools/<file>.js" <args>` for
+ * the package.json script `tool`: it runs as printed from any folder and in any shell, where
+ * PowerShell's npm shim drops the `--` that `npm run <tool> -- <args>` needs and npm then takes
+ * a flag such as `--json` for its own. `args` are words already shell-ready, a path through
  * `quote` and a placeholder such as `"<s,s,...>"` quoted so a shell reads no redirection;
  * an empty one is left out. When `quote` could not make a path paste-safe, one trailing comment
  * says so, which both shells ignore.
  */
-const hint = (tool, ...args) => ['npm', '--prefix', quote(ROOT), 'run', tool, '--', ...args].filter(Boolean).join(' ')
-  + (args.some((arg) => arg.includes(BY_HAND)) || quote(ROOT) === BY_HAND ? BY_HAND_NOTE : '');
+const hint = (tool, ...args) => {
+  const file = quote(path.join(ROOT, SCRIPTS[tool].replace(/^node /, '')));
+  return ['node', file, ...args].filter(Boolean).join(' ') + (args.some((arg) => arg.includes(BY_HAND)) || file === BY_HAND ? BY_HAND_NOTE : '');
+};
 
 /**
  * `target` as a command prints it, with forward slashes: relative to `base`

@@ -269,8 +269,8 @@ test('film: the save names each look npm run seeds has not drawn since the piece
     sound: { codec: 'mp4a' }, shots: [{ name: 'a', start: 0, end: 24 }] };
   const out = [], errors = [];
   const { log, error } = console;
-  // The hint names the library root as npm --prefix does, so it runs as printed from the caller's folder.
-  const seeds = `npm --prefix "${ROOT.split(path.sep).join('/')}" run seeds`;
+  // The hint names the tool's file in the library, so it runs as printed from the caller's folder in any shell.
+  const seeds = `node "${path.join(ROOT, 'tools', 'contact-sheet.js').split(path.sep).join('/')}"`;
   console.log = (line) => out.push(line);
   console.error = (line) => errors.push(line);
   const film = async (rep, flags = [], name = 'looks-film') => {
@@ -287,16 +287,16 @@ test('film: the save names each look npm run seeds has not drawn since the piece
     assert.ok(fs.existsSync(path.join(dir, 'looks-film.mp4')), 'the film is saved whatever the looks');
     assert.equal(out.length, 1, 'stdout keeps its one summary line');
     assert.deepEqual(errors.slice(0, -1), [
-      `film: look not drawn: seeds; ${seeds} -- "./looks-film.cjs" --png`,
-      `film: look not drawn: shots; ${seeds} -- "./looks-film.cjs" --shots --png`,
-      `film: look not drawn: sound; ${seeds} -- "./looks-film.cjs" --frames 9 --sound --png`,
+      `film: look not drawn: seeds; ${seeds} "./looks-film.cjs" --png`,
+      `film: look not drawn: shots; ${seeds} "./looks-film.cjs" --shots --png`,
+      `film: look not drawn: sound; ${seeds} "./looks-film.cjs" --frames 9 --sound --png`,
     ]);
     assert.match(errors.at(-1), /fresh-eyes review .*films\.md#fresh-eyes-review$/);
     // Each command repeats the film's seed and box timeline; the contact sheet, which sweeps seeds, only the box timeline.
     await film(report, ['--seed', '7', '--reframe', '0:320x180, 1:180x180']);
     assert.deepEqual(errors.filter((line) => / (seeds|shots);/.test(line)), [
-      `film: look not drawn: seeds; ${seeds} -- "./looks-film.cjs" --reframe 0:320x180,1:180x180 --png`,
-      `film: look not drawn: shots; ${seeds} -- "./looks-film.cjs" --shots --seed 7 --reframe 0:320x180,1:180x180 --png`,
+      `film: look not drawn: seeds; ${seeds} "./looks-film.cjs" --reframe 0:320x180,1:180x180 --png`,
+      `film: look not drawn: shots; ${seeds} "./looks-film.cjs" --shots --seed 7 --reframe 0:320x180,1:180x180 --png`,
     ]);
     // The same piece keeping a contact list at seed 7 only asks for its strip, by the list's name, in a film at that seed.
     fs.writeFileSync(path.join(dir, 'looks-kept.cjs'), fs.readFileSync(piece, 'utf8').replace("name: 'looks-film',", "name: 'looks-kept',"
@@ -305,12 +305,12 @@ test('film: the save names each look npm run seeds has not drawn since the piece
     assert.deepEqual([looks.contacts, looks.missing], [undefined, ['seeds', 'frames', 'at', 'shots', 'loupe', 'sound']]);
     looks = await film(report, ['--seed', '7'], 'looks-kept');
     assert.deepEqual([looks.contacts, looks.missing], [['cues.contacts'], ['seeds', 'frames', 'at', 'shots', 'contacts', 'loupe', 'sound']]);
-    assert.ok(errors.includes(`film: look not drawn: contacts; ${seeds} -- "./looks-kept.cjs" --contacts "cues.contacts" --seed 7 --png`), errors.join('\n'));
+    assert.ok(errors.includes(`film: look not drawn: contacts; ${seeds} "./looks-kept.cjs" --contacts "cues.contacts" --seed 7 --png`), errors.join('\n'));
     // A contact list named with a $ is single-quoted, so the pasted command reads it literally.
     fs.writeFileSync(path.join(dir, 'looks-dollar.cjs'), fs.readFileSync(piece, 'utf8').replace("name: 'looks-film',", "name: 'looks-dollar',"
       + " build: [['plan', (s) => { s.cues$ = { contacts: [{ seconds: 1 }] }; }]],"));
     await film(report, [], 'looks-dollar');
-    assert.ok(errors.includes(`film: look not drawn: contacts; ${seeds} -- "./looks-dollar.cjs" --contacts 'cues$.contacts' --png`), errors.join('\n'));
+    assert.ok(errors.includes(`film: look not drawn: contacts; ${seeds} "./looks-dollar.cjs" --contacts 'cues$.contacts' --png`), errors.join('\n'));
     // A piece keeping its contact list only at its own size names none in a film along a box timeline,
     // since npm run seeds --reframe would refuse the list.
     fs.writeFileSync(path.join(dir, 'looks-boxed.cjs'), fs.readFileSync(piece, 'utf8').replace("name: 'looks-film',", "name: 'looks-boxed',"
@@ -321,7 +321,7 @@ test('film: the save names each look npm run seeds has not drawn since the piece
     for (const name of ['looks-film-shots.html', 'looks-film-frames-sound.html']) fs.writeFileSync(path.join(dir, name), 'x');
     looks = await film(report);
     assert.deepEqual([looks.fresh, looks.stale, looks.missing], [['frames', 'at', 'shots', 'loupe', 'sound'], [], ['seeds']]);
-    assert.deepEqual(errors.slice(0, -1), [`film: look not drawn: seeds; ${seeds} -- "./looks-film.cjs" --png`]);
+    assert.deepEqual(errors.slice(0, -1), [`film: look not drawn: seeds; ${seeds} "./looks-film.cjs" --png`]);
     // Only strips at the film's seed and box timeline count: none drawn so far is for a film at seed 7,
     // a strip at seed 7 is, and a contact sheet along the box timeline counts for a film along it at any seed.
     looks = await film(report, ['--seed', '7']);
@@ -335,26 +335,26 @@ test('film: the save names each look npm run seeds has not drawn since the piece
     assert.deepEqual([looks.fresh, looks.stale, looks.missing], [[], ['frames', 'at', 'shots', 'loupe', 'sound'], ['seeds']]);
     looks = await film({ ...report, sound: null, shots: null });
     assert.deepEqual([looks.fresh, looks.stale, looks.missing], [[], ['frames', 'at', 'loupe'], ['seeds']]);
-    assert.equal(errors.find((line) => / loupe;/.test(line)).replace(/^film: look older than .*looks-film\.cjs: /, ''), `loupe; ${seeds} -- "./looks-film.cjs" --at "<s,s,...>" --loupe --png`);
+    assert.equal(errors.find((line) => / loupe;/.test(line)).replace(/^film: look older than .*looks-film\.cjs: /, ''), `loupe; ${seeds} "./looks-film.cjs" --at "<s,s,...>" --loupe --png`);
     // A state keeping several contact lists offers them as one quoted placeholder, and the at look's placeholder is quoted too;
     // a path typed with the caller's separators prints with forward slashes. A piece with no strip drawn is missing every look.
     fs.writeFileSync(path.join(dir, 'looks-many.cjs'), fs.readFileSync(piece, 'utf8').replace("name: 'looks-film',", "name: 'looks-many',"
       + " build: [['plan', (s) => { s.cues = { contacts: [{ seconds: 1 }], more: [{ seconds: 0.5 }] }; }]],"));
     errors.length = 0;
     await main(['.' + path.sep + 'looks-many.cjs'], async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('a') }), dir);
-    assert.ok(errors.includes(`film: look not drawn: contacts; ${seeds} -- "./looks-many.cjs" --contacts "<cues.contacts or cues.more>" --png`), errors.join('\n'));
-    assert.ok(errors.includes(`film: look not drawn: at; ${seeds} -- "./looks-many.cjs" --at "<each cut, beat and contact, in s>" --png`), errors.join('\n'));
-    assert.ok(errors.includes(`film: look not drawn: loupe; ${seeds} -- "./looks-many.cjs" --at "<s,s,...>" --loupe --png`), errors.join('\n'));
+    assert.ok(errors.includes(`film: look not drawn: contacts; ${seeds} "./looks-many.cjs" --contacts "<cues.contacts or cues.more>" --png`), errors.join('\n'));
+    assert.ok(errors.includes(`film: look not drawn: at; ${seeds} "./looks-many.cjs" --at "<each cut, beat and contact, in s>" --png`), errors.join('\n'));
+    assert.ok(errors.includes(`film: look not drawn: loupe; ${seeds} "./looks-many.cjs" --at "<s,s,...>" --loupe --png`), errors.join('\n'));
     // A placeholder naming a list with a $ is single-quoted too, or a pasted command would expand the $.
     fs.writeFileSync(path.join(dir, 'looks-many-dollar.cjs'), fs.readFileSync(piece, 'utf8').replace("name: 'looks-film',", "name: 'looks-many-dollar',"
       + " build: [['plan', (s) => { s.cues$ = { contacts: [{ seconds: 1 }], more: [{ seconds: 0.5 }] }; }]],"));
     errors.length = 0;
     await main(['.' + path.sep + 'looks-many-dollar.cjs'], async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('a') }), dir);
-    assert.ok(errors.includes(`film: look not drawn: contacts; ${seeds} -- "./looks-many-dollar.cjs" --contacts '<cues$.contacts or cues$.more>' --png`), errors.join('\n'));
+    assert.ok(errors.includes(`film: look not drawn: contacts; ${seeds} "./looks-many-dollar.cjs" --contacts '<cues$.contacts or cues$.more>' --png`), errors.join('\n'));
     // A piece path holding a space stays one quoted argument, so the hint pastes whole.
     fs.copyFileSync(piece, path.join(dir, 'looks spaced.cjs'));
     await film(report, [], 'looks spaced');
-    assert.ok(errors.includes(`film: look not drawn: seeds; ${seeds} -- "./looks spaced.cjs" --png`), errors.join('\n'));
+    assert.ok(errors.includes(`film: look not drawn: seeds; ${seeds} "./looks spaced.cjs" --png`), errors.join('\n'));
   } finally { Object.assign(console, { log, error }); }
 });
 

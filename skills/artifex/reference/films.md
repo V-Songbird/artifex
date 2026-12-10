@@ -8,11 +8,11 @@ related_files: ["skills/artifex/SKILL.md", "skills/artifex/film-scaffold.cjs", "
 
 Read with [the core skill](../SKILL.md) and [saving a film](../../../docs/knowledge/command-line-tools.md#saving-a-film).
 
-`npm --prefix "<library root>" run film -- "./my-piece.cjs"` exports `<piece>.mp4` and `<piece>.mp4.json` via Edge; join multi-scene MP4s with `npm --prefix "<library root>" run stitch -- "./s1.mp4" "./s2.mp4" --out "./film.mp4" --joins` and verify via `replay`.
+`node "<library root>/tools/film-cli.js" "./my-piece.cjs"` exports `<piece>.mp4` and `<piece>.mp4.json` via Edge; join multi-scene MP4s with `node "<library root>/tools/stitch.js" "./s1.mp4" "./s2.mp4" --out "./film.mp4" --joins` and verify via `replay`.
 
 ## Camera and framing
 
-`rig(spec)` (`core/camera.js`) computes multi-plane parallax transforms, chained moves/shakes, roll and visible world `bounds` ([camera rig](../../../docs/apis/piece-api.md#camera-rig)). Under `reframe`, paint outside `clock.box` explicitly. Inspect camera bounds with `npm --prefix "<library root>" run seeds -- "./my-piece.cjs" --plan --json`.
+`rig(spec)` (`core/camera.js`) computes multi-plane parallax transforms, chained moves/shakes, roll and visible world `bounds` ([camera rig](../../../docs/apis/piece-api.md#camera-rig)). Under `reframe`, paint outside `clock.box` explicitly. Inspect camera bounds with `node "<library root>/tools/contact-sheet.js" "./my-piece.cjs" --plan --json`.
 
 ## Pace
 
@@ -24,7 +24,7 @@ Index polylines in `build` via `preparePath(pts)` (`core/path.js`) and query `gr
 
 ## Look at a film
 
-`npm --prefix "<library root>" run seeds` strip modes (`--png` images, `--json` metrics): `--frames <n>`, `--at <s,...>`, `--shots` / `--shots --cuts`, `--contacts <path>`, `--armature`, `--figure <name=#hex>` (`2+` figures/parts record `collisions`), `--slip`, `--onion`, `--loop`, `--style-reference <img>`, `--loupe x,y`, and `--sound`.
+`node "<library root>/tools/contact-sheet.js"` strip modes (`--png` images, `--json` metrics): `--frames <n>`, `--at <s,...>`, `--shots` / `--shots --cuts`, `--contacts <path>`, `--armature`, `--figure <name=#hex>` (`2+` figures/parts record `collisions`), `--slip`, `--onion`, `--loop`, `--style-reference <img>`, `--loupe x,y`, and `--sound`.
 
 ### Fresh-eyes review
 

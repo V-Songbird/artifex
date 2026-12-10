@@ -3,7 +3,7 @@
 // Copy beside a piece, rename, and populate the tables needed by the piece.
 // Empty slots draw and sound nothing. `state.cues` exposes `shots`, `elements`,
 // `sounds`, `ducks`, `contacts`, `camera`, `views`, `beats`, `blocking`, optional
-// `focus` and `diagnostics`, and `peak` for `npm run seeds` strips (`--shots`,
+// `focus` and `diagnostics`, and `peak` for `contact-sheet.js` strips (`--shots`,
 // `--cuts`, `--contacts`, `--plan`, `--sound`, `--two-values`; an optional
 // `// two values: <darkL> <lightL>` comment sets default `--two-values`, see
 // skills/artifex/reference/films.md#colour-across-the-film).
@@ -167,7 +167,7 @@ const LINT = false;
 // after the cut before it, between SHOTS or a CAMERA cut, is refused too: the
 // eye is still finding that shot. So is a cut, between SHOTS or a CAMERA cut,
 // in the jolt's own first quarter of a second: a jolt shot holds that long.
-// The rows go to s.cues.focus, for npm run seeds -- <piece> --cuts; a film
+// The rows go to s.cues.focus, for contact-sheet.js <piece> --cuts; a film
 // with no row keeps no focus key. A cut with a shot that has no row is not checked. `carry: 'in'` or
 // `carry: 'out'` leaves only the cut into or out of that shot unchecked, for a
 // motion carried across it, and drops the point that cut would use. A carry
@@ -192,7 +192,7 @@ const FOCUS = [];
 // where each shot shows its subjects. A shot with no row is not checked. A row
 // that names no shot, a second row for one shot, a mark that is not [x, y], a
 // line that is not two different names of its marks, and a cross other than
-// true are refused. npm run seeds -- <piece> --plan draws the marks and lines
+// true are refused. contact-sheet.js <piece> --plan draws the marks and lines
 // and names a shot on the wrong side; the build does not check the side.
 // Where the subject travels towards a goal, give the goal a mark too and note
 // on each row whether it shows: in view, far, hidden or behind the subject. At
@@ -238,7 +238,7 @@ const BLOCKING = [];
 // level-view design units, which the build checks. A camera angle swept as a look
 // can instead be a `params` entry read in draw.
 // Draw the track over the place before you show the
-// film: npm --prefix "<library root>" run seeds -- "./my-piece.cjs" --plan
+// film: node "<library root>/tools/contact-sheet.js" "./my-piece.cjs" --plan
 // See Camera and framing in the skill's films reference.
 //   { at: 1, x: 640, y: 360, zoom: 1 }, { at: 2.5, x: 820, y: 330, zoom: 1.6 },
 //   { at: 0.5, x: 640, y: 360, dolly: 1 }, { at: 3.5, x: 640, y: 360, dolly: 1.15 },
@@ -1049,7 +1049,7 @@ module.exports = {
       // frame's centre, the zoom and the dolly, with cut: true on each frame the framing
       // cuts on (two CAMERA keys on one frame; a cut between SHOTS that leaves the
       // camera path alone is no cut of the framing, and cues.shots holds it) and key: true on each camera key's frame, where --plan splits
-      // one move from the next, for the plan that npm run seeds -- <piece> --plan draws.
+      // one move from the next, for the plan that contact-sheet.js <piece> --plan draws.
       const cutAt = new Set(cuts.filter((c) => !c.shot).map((c) => c.frame)), keyAt = new Set(camera.map((k) => k.frame));
       const views = Array.from({ length: last }, (_, f) => ({ ...viewAt(camera, f), ...(cutAt.has(f) && { cut: true }), ...(keyAt.has(f) && { key: true }) }));
       // Each shot's subject marks and line of attention, which --plan draws and checks for a view on the wrong side.
