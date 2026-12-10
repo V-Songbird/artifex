@@ -102,6 +102,18 @@ test('a refusal the piece contract makes carries its code, path, expected and go
   assert.equal(failure(Object.assign(new Error('gone'), { code: 'ENOENT' })).code, 'ENOENT', 'a system error keeps its own code');
 });
 
+test('an external piece the contract refuses keeps its diagnostic through loadExternal', async (t) => {
+  const dir = scratch(t);
+  fs.writeFileSync(path.join(dir, 'bad.cjs'), "module.exports = { name: 'bad', size: { w: 10, h: 10 }, draw() {}, bogusKey: 1 };\n");
+  const r = await run('tools/still-cli.js', ['./bad.cjs', '--out', 'bad.svg', '--json'], dir);
+  assert.equal(r.status, 1);
+  const { error } = only(r.stdout);
+  assert.deepEqual([error.code, error.path, error.got], ['unknown-key', '', ['bogusKey']]);
+  assert.ok(error.expected.includes('draw'));
+  assert.match(error.message, /^piece: invalid module .*bad\.cjs: unknown key\(s\): bogusKey/);
+  assert.ok(r.stderr.startsWith(error.message), 'the prose names the same refusal');
+});
+
 test('a refusal that is not an unknown option is code refused, with its cause as the message', async () => {
   const r = await run('tools/still-cli.js', ['specimen', '--seed', '1.5', '--json']);
   assert.equal(r.status, 1);

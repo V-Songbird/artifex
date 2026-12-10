@@ -723,7 +723,8 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
     const id = visit(entry);
     let piece;
     try { piece = validate(run(id)); }
-    catch (error) { throw new Error('piece: invalid module ' + entry + ': ' + error.message); }
+    // A PieceError's diagnostic stays on the refusal, so a --json record can carry its code, path, expected and got.
+    catch (error) { throw Object.assign(new Error('piece: invalid module ' + entry + ': ' + error.message), error.diagnostic && { diagnostic: error.diagnostic }); }
     // One registry name per piece: a second module under the same name would replace the first.
     // Pieces compare by module id, so one file listed under two spellings is one piece.
     const named = byName.get(piece.name);
