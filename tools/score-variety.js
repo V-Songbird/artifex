@@ -137,6 +137,7 @@ function fromPiece(name, seeds, bpm) {
 }
 
 function main(argv) {
+  if (argv.includes('--help')) return console.log('usage: node tools/score-variety.js (<score.json> ... | --piece <piece> [--seeds 9] [--bpm n])');
   const flag = (f) => { const i = argv.indexOf(f); return i < 0 ? undefined : argv.splice(i, 2)[1]; };
   const piece = flag('--piece');
   const seeds = Number(flag('--seeds') ?? 9);

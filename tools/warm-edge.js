@@ -176,6 +176,7 @@ async function stop(profile) {
 
 async function main(args = process.argv.slice(2)) {
   const verbs = { start, stop: () => stop(), status: async () => { const s = warmState(); return s ? 'edge: running, process ' + s.pid : 'edge: not running'; } };
+  if (args.includes('--help')) return console.log(USAGE);
   if (args.length !== 1 || !Object.hasOwn(verbs, args[0])) throw new Error('edge: ' + (args.length ? 'unknown command ' + args.join(' ') : 'name a command') + '\n' + USAGE);
   console.log(await verbs[args[0]]());
 }
