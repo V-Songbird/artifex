@@ -2412,6 +2412,13 @@ const MUTATIONS = [
     to: 'sample(key, axis ? x : y)',
     expect: 'contact sheet: a grid covers the Cartesian product with the first parameter in columns',
   },
+  {
+    why: 'a drawn sheet with failed cells exits 0, so a caller gating on the exit code reads success',
+    file: 'tools/contact-sheet.js',
+    from: '    if (failures > 0) process.exitCode = 1;',
+    to: '',
+    expect: 'contact sheet: main() sets exit code 1 when a drawn sheet has failed cells, keeping its JSON on stdout',
+  },
 
 
   // --- the memo: an optimisation must not become a change ------------------

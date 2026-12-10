@@ -5904,6 +5904,7 @@ async function main(capture = captureSheet) {
     if (sheet.sound && sheet.sound.level) say(`soundtrack levelled as the film's AAC: ${levelText(sheet.sound.level)}`);
     if (args.inspect) sheet.inspect = buildInspect(ownPiece, external, sheet, shots);
     if (args.json) console.log(JSON.stringify(sheet));
+    if (failures > 0) process.exitCode = 1;
   });
 }
 
