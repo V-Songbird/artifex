@@ -91,6 +91,10 @@ test('particles are the same in any frame order and from a fresh source', () => 
   assert.equal(slow.size, 23);
   assert.equal(new Set(slow.values()).size, 23, 'each draws its own');
   assert.equal(lost(slow, draws({ ...ring, rate: 17 })), 0, 'a higher rate');
+  // These particles never move, so a draw keyed by id holds even if ids
+  // swapped births; the first birth must also stay the same particle.
+  const firstBorn = (rate) => [...draws({ ...ring, bursts: undefined, rate })][0];
+  assert.deepEqual(firstBorn(17), firstBorn(10), 'a higher rate keeps the first birth');
   assert.equal(lost(slow, draws({ ...ring, rate: 10, bursts: [...ring.bursts, { at: 1, count: 5 }] })), 0, 'another burst');
   assert.equal(lost(slow, draws({ ...ring, rate: 10, subs: [{ on: 'birth', emitter: { bursts: burst(2), life: 9 } }] })), 0, 'a sub');
   const first = { on: 'birth', emitter: { bursts: burst(2), life: [5, 9] } };
