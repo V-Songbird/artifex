@@ -212,7 +212,7 @@ test('an unknown style name lists every built-in and installed style and the ins
 test('trust records the hash of style.json and check refuses a pack changed since', async (t) => {
   const { dir, env } = tempHome(t);
   const pack = makePack(dir);
-  await assert.rejects(styles.check('pointillism', env, quiet), /pointillism is not trusted\. Read its files in .+, then run: npm --prefix "[^"]+" run styles -- trust pointillism$/);
+  await assert.rejects(styles.check('pointillism', env, quiet), /pointillism is not trusted\. Read its files in .+, then run: node "[^"]+\/tools\/styles\.js" trust pointillism$/);
   const shown = [];
   styles.trust('pointillism', env, (line) => shown.push(line));
   const record = JSON.parse(fs.readFileSync(path.join(dir, 'trust.json'), 'utf8'));
@@ -232,7 +232,7 @@ test('trust records the hash of style.json and check refuses a pack changed sinc
   // A new version, even with the same files, must be trusted again.
   pack.manifest.version = '1.0.1';
   pack.write('style.json', JSON.stringify(pack.manifest));
-  await assert.rejects(styles.check('pointillism', env, quiet), /pointillism changed since it was trusted as version 1\.0\.0\. Read its files in .+, then run: npm --prefix "[^"]+" run styles -- trust pointillism$/);
+  await assert.rejects(styles.check('pointillism', env, quiet), /pointillism changed since it was trusted as version 1\.0\.0\. Read its files in .+, then run: node "[^"]+\/tools\/styles\.js" trust pointillism$/);
   styles.trust('pointillism', env, quiet);
   await styles.check('pointillism', env, quiet);
 
@@ -456,7 +456,7 @@ test('npm run styles resolves ARTIFEX_HOME from the caller and lists, prints JSO
   assert.match(unknown.stderr, /no style named "puntillismo"\. Available: .*pointillism \(installed\)/);
   const untrusted = run('check', 'pointillism');
   assert.equal(untrusted.status, 1);
-  assert.match(untrusted.stderr, /npm --prefix "[^"]+" run styles -- trust pointillism/);
+  assert.match(untrusted.stderr, /node "[^"]+\/tools\/styles\.js" trust pointillism/);
   for (const args of [['check'], ['trust', 'a', 'b'], ['list', '--all'], ['remove', 'pointillism']]) {
     assert.match(run(...args).stderr, /^styles: .+\nusage: npm run styles /, args.join(' '));
   }

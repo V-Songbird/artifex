@@ -957,7 +957,7 @@ test('contact sheet: --compare prints the frame gap of two PNG files and refuses
     assert.deepEqual(JSON.parse(json.stdout), frameGap(discFrame(60), discFrame(80), 100));
     const mismatch = run(small, ref);
     assert.equal(mismatch.status, 1);
-    assert.match(mismatch.stderr, /^seeds: the render is 8 x 8 px and the reference 160 x 80 px; .*, such as with npm --prefix "[^"]+" run still -- "<piece>" --scale "<k>", or crop the reference to the render's\n/);
+    assert.match(mismatch.stderr, /^seeds: the render is 8 x 8 px and the reference 160 x 80 px; .*, such as with node "[^"]+\/tools\/still-cli\.js" "<piece>" --scale "<k>", or crop the reference to the render's\n/);
     const missing = run(path.join(dir, 'none.png'), ref);
     assert.match(missing.stderr, /^seeds: --compare cannot read .*none\.png: ENOENT/);
     fs.writeFileSync(path.join(dir, 'fake.png'), 'not a png');

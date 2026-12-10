@@ -27,7 +27,7 @@ files, never a picture to copy:
 
 The open library ships no named styles of its own (`builtin.json` is empty).
 Styles come as [style packs](#installed-style-packs), and
-`npm --prefix "<library root>" run styles` lists every one installed.
+`node "<library root>/tools/styles.js"` lists every one installed.
 
 ## Use a style
 
@@ -215,7 +215,7 @@ and mottles widths under 1 px.
 Style packs are installed in `~/.artifex/styles/` (or under `ARTIFEX_HOME`).
 A pack is a guide and a module of mark functions, plus a proof that each
 function draws the same twice inside a box; it holds no piece or picture.
-`npm --prefix "<library root>" run styles` is the catalog of every installed
+`node "<library root>/tools/styles.js"` is the catalog of every installed
 style: each style's name, its signature in words, the names of its mark
 functions and the paths of its guide and module, with each pack's version and
 whether it is trusted; see [style packs](../../../docs/apis/style-packs.md).
@@ -243,5 +243,5 @@ divide the cell. Only the crop is embedded in the sheet. This command writes
 `my-piece-at-loupe-reference.png` beside the piece:
 
 ```shell
-npm --prefix "<library root>" run seeds -- "./my-piece.cjs" --at 0 --loupe 300,420 --reference "./torn-paper.webp" --png
+node "<library root>/tools/contact-sheet.js" "./my-piece.cjs" --at 0 --loupe 300,420 --reference "./torn-paper.webp" --png
 ```

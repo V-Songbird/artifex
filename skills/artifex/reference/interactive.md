@@ -23,18 +23,18 @@ Read with [the core skill](../SKILL.md) and [interactive pieces in the piece API
 
 ## Flashing and frame budget
 
-- **Session flash counting.** Live play does not count WCAG 2.3.1 flashes (`<= 3` large-area luminance or saturated-red flashes/s); only `npm --prefix "<library root>" run film -- "./my-piece.cjs" --session <file>` counts flashes on a saved session ([the export's flash count](../../../docs/apis/piece-api.md#the-exports-flash-count)).
+- **Session flash counting.** Live play does not count WCAG 2.3.1 flashes (`<= 3` large-area luminance or saturated-red flashes/s); only `node "<library root>/tools/film-cli.js" "./my-piece.cjs" --session <file>` counts flashes on a saved session ([the export's flash count](../../../docs/apis/piece-api.md#the-exports-flash-count)).
 - **Photosensitivity safety warning.** Live play or flashing exports can induce seizures; evaluate `flashes` numerically in `<film>.mp4.json` across rapid reversals, stops and repeated inputs before viewing. Mitigate high counts by bounding per-tick displacement in `play.step`, filtering high-frequency textures over pixel footprints, or limiting overlapping reaction areas.
 - **Frame budget.** Redraws run at display refresh rate; keep `draw` under ~10 ms with `layer` and `sprite` (`core/layer.js`). `layer()` caches per `(canvas, state)` object identity, so on `play` pieces its callback reads only immutable build-time state; draw mutable step state outside `layer()` or key `sprite` by value.
 - **Runtime particles.** Compile `particles(R, SPEC)` once per `draw` call and pass your own safe-integer or non-empty-string event key to `at(age, key)` / `ribbons(age, key)` so runtime events stay independent without recompiling.
 
 ## Delivery and session verification
 
-Build the standalone player page with `npm --prefix "<library root>" run page -- --player "./my-piece.cjs"` (full-window live player with `cursor: pointer` and a `Studio` button for seed, parameters, **save session**, and live PNG/SVG/MP4/WebM exports without resetting; SVG requires `'vector'`). Exports pause live stepping, resume at the same tick afterward, and download both the `-t<ticks>` file and `<name>-<seed>-t<ticks>.session.json` for `replay`. Parameter slider moves re-solve and replay the log silently up to the current tick (falling back to tick 0 on error or `> 500` ms step), while seed, piece, or **restart** starts fresh. Declared `finish` (`shutter` included) applies only to session films and exported stills, never live play:
+Build the standalone player page with `node "<library root>/tools/build-page.js" --player "./my-piece.cjs"` (full-window live player with `cursor: pointer` and a `Studio` button for seed, parameters, **save session**, and live PNG/SVG/MP4/WebM exports without resetting; SVG requires `'vector'`). Exports pause live stepping, resume at the same tick afterward, and download both the `-t<ticks>` file and `<name>-<seed>-t<ticks>.session.json` for `replay`. Parameter slider moves re-solve and replay the log silently up to the current tick (falling back to tick 0 on error or `> 500` ms step), while seed, piece, or **restart** starts fresh. Declared `finish` (`shutter` included) applies only to session films and exported stills, never live play:
 
 ```shell
-npm --prefix "<library root>" run film -- "./my-piece.cjs" --session "./run.session.json" --fps 60
-npm --prefix "<library root>" run replay -- "./my-piece-run.mp4" --piece "./my-piece.cjs"
-npm --prefix "<library root>" run still -- "./my-piece.cjs" --session "./run.session.json" --at 1.5
-npm --prefix "<library root>" run seeds -- "./my-piece.cjs" --frames 12 --session "./run.session.json" --sound --png
+node "<library root>/tools/film-cli.js" "./my-piece.cjs" --session "./run.session.json" --fps 60
+node "<library root>/tools/replay.js" "./my-piece-run.mp4" --piece "./my-piece.cjs"
+node "<library root>/tools/still-cli.js" "./my-piece.cjs" --session "./run.session.json" --at 1.5
+node "<library root>/tools/contact-sheet.js" "./my-piece.cjs" --frames 12 --session "./run.session.json" --sound --png
 ```

@@ -14,14 +14,14 @@ A style pack is one named style as knowledge: `guide.md`, which teaches the
 style's marks and creative direction; a module of functions that draw those
 marks on geometry a piece gives them; and a proof that runs each function
 twice inside a box. A pack holds no piece, sample or picture, so another
-agent who uses it composes its own piece. `npm --prefix "<library root>" run styles -- pack` builds it,
+agent who uses it composes its own piece. `node "<library root>/tools/styles.js" pack` builds it,
 proves each mark from a clean copy, and installs it. The format, the proof,
 the install folder and the commands are in
 [style packs](../../docs/apis/style-packs.md).
 
 ## Rules
 
-- **Never trust a pack for the user.** Do not run `npm --prefix "<library root>" run styles -- trust`.
+- **Never trust a pack for the user.** Do not run `node "<library root>/tools/styles.js" trust`.
   `pack` records trust only for the pack it builds from the user's own files,
   on this machine. A pack someone else made is theirs to read and trust; when
   one is refused, give the user the command it names.
@@ -40,7 +40,7 @@ the install folder and the commands are in
 
 1. **Confirm the name and the marks.** Agree the pack's name: lowercase
    kebab-case, at most 40 characters, not a built-in style's name
-   (`npm --prefix "<library root>" run styles` lists them) and not a Windows device name: `con`, `prn`,
+   (`node "<library root>/tools/styles.js"` lists them) and not a Windows device name: `con`, `prn`,
    `aux`, `nul`, `com1` to `com9` or `lpt0` to `lpt9`. The same rule, with
    `conin$` and `conout$`, holds for helper files in any case, whatever their
    extension: `pack` refuses `./aux.js` or `./con.min.js`, and any helper whose
@@ -86,7 +86,7 @@ the install folder and the commands are in
 5. **Run the command** from the user's project:
 
    ```bash
-   npm --prefix "<library root>" run styles -- pack ./marks.js --proof ./proof.js --name <name> --guide ./guide.md --summary "<the style's signature in one line>"
+   node "<library root>/tools/styles.js" pack ./marks.js --proof ./proof.js --name <name> --guide ./guide.md --summary "<the style's signature in one line>"
    ```
 
    Add `--title`, `--version` (default `1.0.0`), `--author` and `--license`
@@ -113,11 +113,11 @@ the install folder and the commands are in
    - *requires … the library file examples/…*: a pack may require only its
      own files and `artifex/core/<file>.js`. Copy that code into the project
      first.
-7. **Tell the user where the pack is** and what `npm --prefix "<library root>" run styles` now lists for
+7. **Tell the user where the pack is** and what `node "<library root>/tools/styles.js"` now lists for
    it. To share it, they zip its folder. The recipient extracts it into their
    `~/.artifex/styles/`, reads its files, trusts it with
-   `npm --prefix "<library root>" run styles -- trust <name>` and proves it on their own machine with
-   `npm --prefix "<library root>" run styles -- check <name>`.
+   `node "<library root>/tools/styles.js" trust <name>` and proves it on their own machine with
+   `node "<library root>/tools/styles.js" check <name>`.
 
 ## What the proof promises
 

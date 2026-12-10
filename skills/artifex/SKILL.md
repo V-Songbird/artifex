@@ -10,7 +10,7 @@ metadata:
 
 # Artifex
 
-Artifex is a subject-neutral authoring-time compiler, engine and verification toolkit (`npm --prefix "<library root>" run page -- --player "./my-piece.cjs"` compiles `reach()`-reached modules into one 0-dependency vanilla HTML file): every mark and audio event is computed deterministically from code, declared data, parameters, seed and playhead. Art direction, subject matter, composition, palette and style come solely from the user brief or an explicitly requested [style pack](#named-styles).
+Artifex is a subject-neutral authoring-time compiler, engine and verification toolkit (`node "<library root>/tools/build-page.js" --player "./my-piece.cjs"` compiles `reach()`-reached modules into one 0-dependency vanilla HTML file): every mark and audio event is computed deterministically from code, declared data, parameters, seed and playhead. Art direction, subject matter, composition, palette and style come solely from the user brief or an explicitly requested [style pack](#named-styles).
 
 ## Core invariants
 
@@ -22,7 +22,7 @@ Artifex is a subject-neutral authoring-time compiler, engine and verification to
 
 ## Start here
 
-**Library root** is the nearest parent above this file holding `core/piece.js` (install from `https://github.com/V-Songbird/artifex` if absent). Run scripts from any folder via `npm --prefix "<library root>" run <script>`; relative paths (`./my-piece.cjs`, `--out`, `--compare`, `--reference`, `--session`) resolve from caller cwd, never into a plugin. Use `/` in `require('<library root>/...')` on Windows.
+**Library root** is the nearest parent above this file holding `core/piece.js` (install from `https://github.com/V-Songbird/artifex` if absent). Run tools from any folder and shell via `node "<library root>/tools/<file>.js"` (not `npm run … --`: PowerShell drops the `--`); relative paths (`./my-piece.cjs`, `--out`, `--compare`, `--reference`, `--session`) resolve from caller cwd, never into a plugin. Use `/` in `require('<library root>/...')` on Windows.
 
 ```bash
 node -e "
@@ -41,14 +41,14 @@ require('fs').writeFileSync('out/first.svg', r.svg);
 
 Export external pieces via `module.exports` in `.cjs` files (load from custom Node scripts with `loadExternal` from `<library root>/tools/piece-input.js`).
 
-| Goal | Command (`npm --prefix "<library root>" run …`) |
+| Goal | Command (`node "<library root>/tools/…"`; `npm run` name) |
 |---|---|
-| 0-dep HTML live player | `page -- --player "./my-piece.cjs"` (compiles `reach()` into one vanilla HTML file; omit `--player` for studio, or `?player=1`) |
-| PNG still or plotter SVG | `still -- "./my-piece.cjs" --scale 8` or `--out "./my-piece.svg"` (`--seed`, `--at`, `--session`; see [stills, checks and layers](reference/library.md#stills-checks-and-layers)) |
-| Frame-exact MP4 + audio | `film -- "./my-piece.cjs"` (`--seed`, `--reframe`, `--session`, `--out`) |
-| Sweeps, strips & metrics | `seeds -- "./my-piece.cjs" --inspect` (1-shot PNG + JSON) · `seeds -- "./my-piece.cjs" 9 0.5 --png --json` (`--param`, `--frames`, `--at`, `--shots --cuts`, `--contacts`, `--plan`, `--armature`, `--figure`, `--slip`, `--onion`, `--loop`, `--style-reference`, `--loupe`, `--values`, `--readout`, `--gamut`, `--sound`) |
-| Flash / stitch / replay | `flashes -- "./my-piece.cjs"` (`--mark`) · `stitch -- "./s1.mp4" "./s2.mp4" --out "./full.mp4" --joins` · `replay -- "./out.png" --piece "./my-piece.cjs"` |
-| Image / measure / styles / tests | `image -- "./p.jpg" --source "…" --rights "…"` · `measure -- "./ref.jpg" --regions 24 --out "./ref.json"` · `styles -- --json` · `check` · `negative` |
+| 0-dep HTML live player | `build-page.js --player "./my-piece.cjs"` (page; compiles `reach()` into one vanilla HTML file; omit `--player` for studio, or `?player=1`) |
+| PNG still or plotter SVG | `still-cli.js "./my-piece.cjs" --scale 8` or `--out "./my-piece.svg"` (still; `--seed`, `--at`, `--session`; see [stills, checks and layers](reference/library.md#stills-checks-and-layers)) |
+| Frame-exact MP4 + audio | `film-cli.js "./my-piece.cjs"` (film; `--seed`, `--reframe`, `--session`, `--out`) |
+| Sweeps, strips & metrics | `contact-sheet.js "./my-piece.cjs" --inspect` (seeds; 1-shot PNG + JSON) · `contact-sheet.js "./my-piece.cjs" 9 0.5 --png --json` (`--param`, `--frames`, `--at`, `--shots --cuts`, `--contacts`, `--plan`, `--armature`, `--figure`, `--slip`, `--onion`, `--loop`, `--style-reference`, `--loupe`, `--values`, `--readout`, `--gamut`, `--sound`) |
+| Flash / stitch / replay | `flash-cli.js "./my-piece.cjs"` (flashes; `--mark`) · `stitch.js "./s1.mp4" "./s2.mp4" --out "./full.mp4" --joins` · `replay.js "./out.png" --piece "./my-piece.cjs"` |
+| Image / measure / styles | `image.js "./p.jpg" --source "…" --rights "…"` · `measure-reference.js "./ref.jpg" --regions 24 --out "./ref.json"` (measure) · `styles.js --json` |
 
 ## What the library gives you
 

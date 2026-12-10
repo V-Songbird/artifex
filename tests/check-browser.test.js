@@ -2595,8 +2595,8 @@ test('the browser check replays every film it exported, records its margins, and
   verdicts.drape = { match: false, detail: 'frame 12 decodes at 22.1 dB from its redraw, under the 30 dB floor', frames: [{ frame: 11, psnr: 33 }, { frame: 12, psnr: 22.1 }] };
   asked.length = 0;
   await assert.rejects(replayFilms(report, {}, { dir, replay }),
-    (error) => error.message === 'browser: drape: its film DIFFERS on replay: frame 12 decodes at 22.1 dB from its redraw, under the 30 dB floor; replay it with npm --prefix "'
-      + path.resolve(__dirname, '..').split(path.sep).join('/') + '" run replay -- "' + path.join(dir, 'browser-drape.mp4').split(path.sep).join('/') + '"' && error.report === report);
+    (error) => error.message === 'browser: drape: its film DIFFERS on replay: frame 12 decodes at 22.1 dB from its redraw, under the 30 dB floor; replay it with node "'
+      + path.resolve(__dirname, '..', 'tools', 'replay.js').split(path.sep).join('/') + '" "' + path.join(dir, 'browser-drape.mp4').split(path.sep).join('/') + '"' && error.report === report);
   assert.deepEqual(asked.map(([file]) => file), ['browser-stride.mp4', 'browser-drape.mp4']);
   // The run's --edge and a --timeout-ms other than the default go into the printed replay, so it finds the same Edge;
   // the default timeout and --headed do not.
@@ -2692,8 +2692,8 @@ test('a run replays every film it exported and the flash fixture\'s, with the fi
   // The fixture's film failing replay fails the run, carrying the report with its verdict.
   fixture = { match: false, detail: 'frame 3 decodes at 20 dB from its redraw, under the 30 dB floor', frames: [{ frame: 3, psnr: 20 }] };
   await assert.rejects(runBrowserCheck({ pagePath }, { edge, exportFilm, replay, dir }),
-    (error) => error.message === 'browser: the flash fixture: its film DIFFERS on replay: frame 3 decodes at 20 dB from its redraw, under the 30 dB floor; replay it with npm --prefix "'
-      + path.resolve(__dirname, '..').split(path.sep).join('/') + '" run replay -- "' + path.join(dir, 'browser-flash-film.mp4').split(path.sep).join('/')
+    (error) => error.message === 'browser: the flash fixture: its film DIFFERS on replay: frame 3 decodes at 20 dB from its redraw, under the 30 dB floor; replay it with node "'
+      + path.resolve(__dirname, '..', 'tools', 'replay.js').split(path.sep).join('/') + '" "' + path.join(dir, 'browser-flash-film.mp4').split(path.sep).join('/')
       + '" --piece "' + path.join(__dirname, '..', 'tools', 'fixtures', 'flash-film.cjs').split(path.sep).join('/') + '"'
       && error.report.flashFixture.replay.match === false && error.report.flashFixture.replay.pictureMarginDb === -10);
   // Any exported film without a replay verdict fails the run, by name.

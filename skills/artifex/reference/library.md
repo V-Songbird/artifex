@@ -34,12 +34,12 @@ const drain = (c, u) => mixOklch(c, greyOf(c), u);
 ## Stills, checks and layers
 
 ```shell
-npm --prefix "<library root>" run still -- "./my-piece.cjs" --scale 8
-npm --prefix "<library root>" run still -- "./my-piece.cjs" --out "./my-piece.svg"
-npm --prefix "<library root>" run replay -- "./my-piece.png" --piece "./my-piece.cjs"
+node "<library root>/tools/still-cli.js" "./my-piece.cjs" --scale 8
+node "<library root>/tools/still-cli.js" "./my-piece.cjs" --out "./my-piece.svg"
+node "<library root>/tools/replay.js" "./my-piece.png" --piece "./my-piece.cjs"
 ```
 
-- **Print scale, `--gamut` and replay.** Set `--scale` from `(inches * dpi) / size.w`. Soft-proof coated print gamut via `npm --prefix "<library root>" run seeds -- "./my-piece.cjs" --at 0 --gamut "./FOGRA39L.txt" --json` (`drain` pulls flagged colours in). Create test readback canvases with `{ willReadFrequently: true }`.
+- **Print scale, `--gamut` and replay.** Set `--scale` from `(inches * dpi) / size.w`. Soft-proof coated print gamut via `node "<library root>/tools/contact-sheet.js" "./my-piece.cjs" --at 0 --gamut "./FOGRA39L.txt" --json` (`drain` pulls flagged colours in). Create test readback canvases with `{ willReadFrequently: true }`.
 - **`layer` and `sprite` (`core/layer.js`).** `layer(g, s, 'ground', [0, 0, W, H], paintGround)` caches opaque, playhead-free backdrops on raster canvases while keeping vector paths on SVG ([static layers](../../../docs/apis/piece-api.md#static-layers)). `sprite(g, s, name, box, paint, { key, at })` bakes transformed cutouts within `BUDGET`, `MAX_SCALE` and `MAX_BAKE` ([sprites](../../../docs/apis/piece-api.md#sprites)).
 
 ## Core modules a piece does not require
@@ -49,7 +49,7 @@ piece: `piece.js` validates and solves, `surface-vector.js` serves
 `renderVector`, `finish.js` draws a declared `finish`, `webgpu-preview.js`
 serves the [WebGPU preview](webgpu.md), `film.js` and `export.js` save
 films and stills, `flash.js` counts flashes in an exported film's frames for
-the export's warning and for `npm --prefix "<library root>" run flashes`, and vendored third-party code sits behind five modules:
+the export's warning and for `node "<library root>/tools/flash-cli.js"`, and vendored third-party code sits behind five modules:
 `robust-predicates.js` behind `geom.js`, `earcut.js`, `delaunator.js` and
 `d3-delaunay.js` behind `mesh.js`, `kdbush.js`, `polylabel.js`, `tinyqueue.js`
 and `poisson-disk.js` behind `spatial.js`, `clipper2.js` behind `clip.js`, and

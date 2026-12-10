@@ -914,15 +914,20 @@ test('still: the replay hint prints its file and --piece paths with forward slas
     fs.rmSync(path.join(ROOT, folder), { recursive: true, force: true });
   }
   assert.deepEqual(lines, [`still: ${folder}/frame.png: hatch-film seed 1, the frame at 0 s; npm run film saves the whole film.`
-    + ` Check it with npm --prefix "${ROOT.split(path.sep).join('/')}" run replay -- "${folder}/frame.png" --piece "tests/fixtures/hatch-film.cjs"`]);
+    + ` Check it with node "${ROOT.split(path.sep).join('/')}/tools/replay.js" "${folder}/frame.png" --piece "tests/fixtures/hatch-film.cjs"`]);
 });
 
-test('hint: names the library root, quotes each path with forward slashes and leaves out empty words', () => {
+test('hint: names the script\'s file in the library, quotes each path with forward slashes and leaves out empty words', () => {
   const { hint, quote } = require('../tools/piece-input.js');
   const root = ROOT.split(path.sep).join('/');
   assert.equal(quote(['my pieces', 'a.cjs'].join(path.sep)), '"my pieces/a.cjs"');
-  assert.equal(hint('replay', quote(path.join('out', 'a b.mp4')), '--piece', quote('p.cjs')), `npm --prefix "${root}" run replay -- "out/a b.mp4" --piece "p.cjs"`);
-  assert.equal(hint('seeds', quote('p.cjs'), '', '--at "<s,s,...>" --loupe', '', '--png'), `npm --prefix "${root}" run seeds -- "p.cjs" --at "<s,s,...>" --loupe --png`);
+  assert.equal(hint('replay', quote(path.join('out', 'a b.mp4')), '--piece', quote('p.cjs')), `node "${root}/tools/replay.js" "out/a b.mp4" --piece "p.cjs"`);
+  assert.equal(hint('seeds', quote('p.cjs'), '', '--at "<s,s,...>" --loupe', '', '--png'), `node "${root}/tools/contact-sheet.js" "p.cjs" --at "<s,s,...>" --loupe --png`);
+  // Every package.json script a hint can name runs one tools/ file that exists.
+  for (const [name, script] of Object.entries(require('../package.json').scripts).filter(([, s]) => /^node tools\/[\w-]+\.js$/.test(s))) {
+    assert.ok(fs.existsSync(path.join(ROOT, script.slice(5))), name);
+    assert.equal(hint(name), `node "${root}/${script.slice(5)}"`, name);
+  }
 });
 
 test('library paths: a miscased path is inside the library, in its own spelling, where the file system ignores case', () => {
@@ -947,9 +952,9 @@ test('hint: a path holding $, !, a backtick or a double quote is single-quoted, 
   assert.equal(quote('a`b.cjs'), "'a`b.cjs'");
   assert.equal(quote('a"b.cjs'), `'a"b.cjs'`);
   assert.equal(quote("it's.cjs"), `"it's.cjs"`, 'a single quote alone stays inside double quotes');
-  assert.equal(hint('replay', quote('$x/a.mp4')), `npm --prefix "${root}" run replay -- '$x/a.mp4'`);
+  assert.equal(hint('replay', quote('$x/a.mp4')), `node "${root}/tools/replay.js" '$x/a.mp4'`);
   const byHand = hint('replay', quote("it's $x.mp4"));
-  assert.ok(byHand.startsWith(`npm --prefix "${root}" run replay -- "<path>" # `), byHand);
+  assert.ok(byHand.startsWith(`node "${root}/tools/replay.js" "<path>" # `), byHand);
   assert.ok(byHand.endsWith('quoted by hand: it holds a single quote and a $, a !, a backtick, a backslash or a double quote, straight or curly'), byHand);
   assert.ok(hint('seeds', '--contacts "<path>"').endsWith('straight or curly'), 'a placeholder inside a flags string still earns the note');
   assert.ok(!byHand.includes("$x"), 'the unsafe path is never printed where a shell would expand it');
@@ -990,7 +995,7 @@ test('still: the replay hint quotes a path holding a space as one argument', asy
     fs.rmSync(dir, { recursive: true, force: true });
   }
   assert.equal(lines.length, 1);
-  assert.ok(lines[0].endsWith(` Check it with npm --prefix "${ROOT.split(path.sep).join('/')}" run replay -- "my pieces/frame one.png" --piece "my pieces/square one.cjs"`), lines[0]);
+  assert.ok(lines[0].endsWith(` Check it with node "${ROOT.split(path.sep).join('/')}/tools/replay.js" "my pieces/frame one.png" --piece "my pieces/square one.cjs"`), lines[0]);
 });
 
 test('still: under npm run, a relative piece and --out resolve from the caller\'s folder, and the replay hint replays from there', async () => {
@@ -1006,7 +1011,7 @@ test('still: under npm run, a relative piece and --out resolve from the caller\'
     const still = await node('tools/still-cli.js', ['./square.cjs', '--out', 'square.svg'], npm('still'));
     assert.equal(still.status, 0, still.stderr);
     assert.ok(fs.existsSync(path.join(dir, 'square.svg')), 'the SVG lands in the caller\'s folder');
-    const hint = /Check it with npm --prefix "[^"]+" run replay -- (.+)\n$/.exec(still.stdout);
+    const hint = /Check it with node "[^"]+\/tools\/replay\.js" (.+)\n$/.exec(still.stdout);
     assert.ok(hint, still.stdout);
     assert.equal(hint[1], '"square.svg" --piece "square.cjs"', 'the hint names both files from the caller\'s folder');
     const replay = await node('tools/replay.js', hint[1].replace(/"/g, '').split(' '), npm('replay'));
