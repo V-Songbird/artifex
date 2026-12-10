@@ -8,7 +8,7 @@ related_files: ["skills/artifex/SKILL.md", "skills/artifex/film-scaffold.cjs", "
 
 Read with [the core skill](../SKILL.md) and [saving a film](../../../docs/knowledge/command-line-tools.md#saving-a-film).
 
-`node "<library root>/tools/film-cli.js" "./my-piece.cjs"` exports `<piece>.mp4` and `<piece>.mp4.json` via Edge; join multi-scene MP4s with `node "<library root>/tools/stitch.js" "./s1.mp4" "./s2.mp4" --out "./film.mp4" --joins` and verify via `replay`.
+`node "<library root>/tools/film-cli.js" "./my-piece.cjs"` exports `<piece>.mp4` and `<piece>.mp4.json` via Edge; join multi-scene MP4s with `node "<library root>/tools/stitch.js" "./s1.mp4" "./s2.mp4" --out "./film.mp4" --joins` and verify via `replay`. Films draw the design box's long edge at 1920 px (`filmScale`, never below 1): a 1280 x 720 box exports 1920 x 1080; `--scale 1` keeps the design size.
 
 ## Camera and framing
 
