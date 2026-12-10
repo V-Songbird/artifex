@@ -5839,6 +5839,39 @@ test('contact sheet: main() with --inspect attaches sheet.inspect to stdout JSON
   assert.ok(rigEmitted.inspect.coreModules.includes('core/captions.js'));
 });
 
+test('contact sheet: main() sets exit code 1 when a drawn sheet has failed cells, keeping its JSON on stdout', async () => {
+  const { main } = require('../tools/contact-sheet.js');
+  const cell = (error) => ({ name: 'drift', frame: 0, seconds: 0, seed: 1, bbox: { x: 0, y: 0, width: 10, height: 10 }, coverage: 1, rasterSize: { w: 10, h: 10 }, lightness: { mean: 0.5, min: 0.1, max: 0.9, range: 0.8, p5: 0.1, p95: 0.9 }, error });
+  const origArgv = process.argv, origLog = console.log, origErr = console.error, origCode = process.exitCode;
+  const run = async (flags, failures) => {
+    const stdout = [];
+    let stem = null;
+    process.argv = ['node', 'tools/contact-sheet.js', 'drift', ...flags];
+    process.exitCode = undefined;
+    console.log = (line) => stdout.push(line);
+    console.error = () => {};
+    try {
+      await main(async (_html, s) => {
+        stem = s;
+        return { shots: [], failures, sheet: { names: ['drift'], cells: [cell(failures ? 'drift.missing is not a function' : null)] } };
+      });
+      return { code: process.exitCode, stdout };
+    } finally {
+      process.argv = origArgv;
+      console.log = origLog;
+      console.error = origErr;
+      process.exitCode = origCode;
+      if (stem && fs.existsSync(stem + '.html')) fs.unlinkSync(stem + '.html');
+    }
+  };
+  for (const flags of [['--json'], ['--inspect'], ['--png']]) {
+    const failed = await run(flags, 1);
+    assert.equal(failed.code, 1, `${flags} with a failed cell`);
+    if (flags[0] !== '--png') assert.equal(JSON.parse(failed.stdout[0]).cells[0].error, 'drift.missing is not a function', `${flags} keeps the sheet on stdout`);
+    assert.equal((await run(flags, 0)).code, undefined, `${flags} with no failed cell`);
+  }
+});
+
 test('contact sheet: --style-reference and contourStats are translation/mirror invariant and distinguish variable-width and coloured contours', async (t) => {
   const W = 96, H = 72;
   const paintLines = (ox, mirror, varWidth, rgb) => {
