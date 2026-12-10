@@ -15,8 +15,9 @@ const { hex, toLinear, toSRGB, oklabOfLinear } = require('../core/colour.js');
 const { clusters, regions: snicRegions, structureField } = require('../core/image.js');
 const { fill, guidedFilter } = require('../core/maps.js');
 const { callerDirectory, shown } = require('./piece-input.js');
+const { success, cli } = require('./record.js');
 
-const USAGE = 'usage: npm run measure -- <reference> [--colors N] [--regions N] [--tolerance px] [--min-area px] [--out file.json] [--edge PATH] [--timeout-ms N] [--headed]';
+const USAGE = 'usage: npm run measure -- <reference> [--colors N] [--regions N] [--tolerance px] [--min-area px] [--out file.json] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const MAX_PIXELS = 50000000;
 // The bit depths each PNG colour type allows, and its samples per pixel.
@@ -497,11 +498,15 @@ function parseArgs(args) {
       out.file = a;
       continue;
     }
-    if (!['--colors', '--regions', '--tolerance', '--min-area', '--out', '--edge', '--timeout-ms', '--headed'].includes(a)) {
+    if (!['--colors', '--regions', '--tolerance', '--min-area', '--out', '--edge', '--timeout-ms', '--headed', '--json'].includes(a)) {
       throw refuse('unknown option ' + a);
     }
     if (seen.has(a)) throw refuse(`give ${a} only once`);
     seen.add(a);
+    if (a === '--json') {
+      out.json = true;
+      continue;
+    }
     if (a === '--headed') {
       ensureBrowser().headed = true;
       continue;
@@ -545,6 +550,7 @@ function parseArgs(args) {
 // Relative paths resolve from the caller's directory (callerDirectory: the directory npm run was started in), not the library root.
 async function main(args = process.argv.slice(2), cwd = callerDirectory(), edge) {
   if (args.includes('--help') || args.includes('-h')) return console.log(USAGE);
+  const started = Date.now();
   const options = parseArgs(args);
   const file = path.resolve(cwd, options.file);
   let bytes;
@@ -567,17 +573,25 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), edge)
   const report = measurePixels(decoded, {
     name: options.file, colors: options.colors, regions: options.regions ?? null, tolerance: options.tolerance, minArea: options.minArea,
   });
-  if (!options.out) return console.log(JSON.stringify(report));
+  const record = (fields) => console.log(success('measure', { piece: null, seed: null, ...fields, ms: { total: Date.now() - started } }));
+  // Without --out the report is the output, and under --json the record holds it.
+  if (!options.out) return options.json ? record({ outputs: [], ...report }) : console.log(JSON.stringify(report));
   const target = path.resolve(cwd, options.out);
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, JSON.stringify(report) + '\n');
+  const text = JSON.stringify(report) + '\n';
+  fs.writeFileSync(target, text);
   const count = report.colours.reduce((s, c) => s + c.outlines.length, 0);
   const regText = report.regions ? `, ${report.regions.length} regions` : '';
-  console.log(`measure: ${shown(target)}: ${report.size.w} x ${report.size.h}, ${report.colours.length} colours, ${count} outlines${regText}`);
+  // Under --json stdout holds only the record, so the prose goes to stderr.
+  (options.json ? console.error : console.log)(`measure: ${shown(target)}: ${report.size.w} x ${report.size.h}, ${report.colours.length} colours, ${count} outlines${regText}`);
+  if (options.json) {
+    record({
+      outputs: [{ path: target, bytes: Buffer.byteLength(text), width: report.size.w, height: report.size.h }],
+      size: report.size, colours: report.colours.length, outlines: count, ...(report.regions && { regions: report.regions.length }),
+    });
+  }
 }
 
 module.exports = { decodePng, palette, clearSmall, outlines, simplify, measure, measurePixels, measureRegions, parseArgs, main };
 
-if (require.main === module) {
-  main().catch((error) => { console.error(error.message); process.exitCode = 1; });
-}
+if (require.main === module) cli(main);

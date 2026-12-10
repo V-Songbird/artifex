@@ -2313,20 +2313,21 @@ function checkParses(page) {
   return true;
 }
 
-const USAGE = 'usage: page [--player] [path/to/piece.cjs]';
+const USAGE = 'usage: page [--player] [--json] [path/to/piece.cjs]';
 
 /** The page's file: out/index.html (the library's out/ from inside it, else the caller's), or <stem>-page.html in the piece's outputDirectory. */
 function pageFile(external, cwd) {
   return path.join(outputDirectory(external, cwd), external ? external.stem + '-page.html' : 'index.html');
 }
 
-function main() {
-  const argv = process.argv.slice(2);
+function main(argv = process.argv.slice(2)) {
   if (argv.includes('--help') || argv.includes('-h')) return console.log(USAGE);
+  const started = Date.now();
   const refuse = (cause) => new Error('page: ' + cause + '\n' + USAGE);
   const players = argv.filter((arg) => arg === '--player').length;
   if (players > 1) throw refuse('give --player only once');
-  const args = argv.filter((arg) => arg !== '--player');
+  const json = argv.includes('--json');
+  const args = argv.filter((arg) => arg !== '--player' && arg !== '--json');
   const style = args[0] === '--style';
   if (style && (!args[1] || args[1].startsWith('--'))) throw refuse('--style needs a style name; npm run styles lists them');
   const late = args.indexOf('--style', 1);
@@ -2343,7 +2344,14 @@ function main() {
   const file = pageFile(external);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, page);
-  console.log(`${shown(file)}  ${(Buffer.byteLength(page) / 1024).toFixed(1)} kB  ${ids.length + (external ? external.moduleCount : 0)} modules, no dependencies`);
+  const count = ids.length + (external ? external.moduleCount : 0);
+  // Under --json stdout holds only the record, so the prose goes to stderr.
+  (json ? console.error : console.log)(`${shown(file)}  ${(Buffer.byteLength(page) / 1024).toFixed(1)} kB  ${count} modules, no dependencies`);
+  if (json) {
+    console.log(require('./record.js').success('page', {
+      piece: external ? external.stem : null, seed: null, outputs: [{ path: file, bytes: Buffer.byteLength(page) }], ms: { total: Date.now() - started }, modules: count,
+    }));
+  }
 }
 
 /**
@@ -2371,5 +2379,5 @@ module.exports = { modules, checkResolvable, reach, pageModules, SHELL_MODULES, 
 // exports are set, since --style reaches this module back through
 // tools/styles.js.
 if (require.main === module) {
-  try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; }
+  require('./record.js').cli(main);
 }

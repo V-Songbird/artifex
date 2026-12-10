@@ -40,6 +40,7 @@ const { bundle, html } = require('./build-page.js');
 const { pngManifest, webmManifest, webmBlockTimes, ebmlHead } = require('../core/export.js');
 const { withEdge, waitFor, evaluate, evaluateInPieces, pageErrors, saveReport, TIMEOUT_MS, timeoutArg } = require('./check-browser.js');
 const { frameGap, FRAME_THRESHOLD, FRAME_GRID } = require('./contact-sheet.js');
+const { success, cli } = require('./record.js');
 
 const USAGE = 'usage: npm run replay -- <file> [--piece ./piece.cjs ...] [--edge PATH] [--timeout-ms N] [--headed] [--json] [--seed N] [--dump DIR] [--save-frames 0,24,2.5s] [--lag other.mp4 --at 2.5s] [--region x,y,w,h]';
 // Matches npm run film's ceiling so any film exported up to an hour can be replayed.
@@ -1566,7 +1567,8 @@ async function main(args = process.argv.slice(2), run = replay, dir) {
   if (args.includes('--help') || args.includes('-h')) return console.log(USAGE);
   const options = parseArgs(args);
   const result = await run(options.file, options);
-  if (options.json) console.log(JSON.stringify(result, null, 2));
+  // ok says the replay ran; match says whether the file is what its recipe draws.
+  if (options.json) console.log(success('replay', result));
   // Under --json stdout holds only the report, so the verdict and scene lines go to stderr.
   const say = options.json ? console.error : console.log;
   // A joined film names its scenes, then a line for each.
@@ -1600,4 +1602,4 @@ module.exports = {
 };
 
 // After the exports are set, so a module that requires this one back reads them whole.
-if (require.main === module) main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+if (require.main === module) cli(main);

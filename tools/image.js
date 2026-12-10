@@ -24,8 +24,9 @@ const { check, digest, MAX_PIXELS } = require('../core/image.js');
 const { decodePng } = require('./measure-reference.js');
 const { withEdge, waitFor, evaluateInPieces, pageErrors, timeoutArg } = require('./check-browser.js');
 const { callerDirectory, shown } = require('./piece-input.js');
+const { success, cli } = require('./record.js');
 
-const USAGE = 'usage: npm run image -- <image> --source <text> --rights <text> [--out file.image.js] [--width N] [--channels 1|3|4] [--raw] [--no-trim] [--edge PATH] [--timeout-ms N] [--headed]';
+const USAGE = 'usage: npm run image -- <image> --source <text> --rights <text> [--out file.image.js] [--width N] [--channels 1|3|4] [--raw] [--no-trim] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
 /** A refused argument: its cause, then the usage line. */
 const refuse = (cause) => new Error('image: ' + cause + '\n' + USAGE);
 
@@ -54,6 +55,7 @@ function parseArgs(args) {
     else if (a === '--edge') out.browser.edge = value(i++);
     else if (a === '--timeout-ms') out.browser.timeoutMs = timeoutArg(value(i++), refuse, { max: 3600000 });
     else if (a === '--headed') out.browser.headed = true;
+    else if (a === '--json') out.json = true;
     else if (a.startsWith('--')) throw refuse('unknown option ' + a);
     else if (out.image) throw refuse('one image per module, got "' + out.image + '" and "' + a + '"');
     else out.image = a;
@@ -277,6 +279,7 @@ function imageModule(decoded, options, name) {
 
 async function main(args = process.argv.slice(2), cwd = callerDirectory(), edge = withEdge) {
   if (args.includes('--help') || args.includes('-h')) return console.log(USAGE);
+  const started = Date.now();
   const options = parseArgs(args);
   const file = path.resolve(cwd, options.image);
   let bytes;
@@ -289,9 +292,16 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), edge 
   const out = options.out ? path.resolve(cwd, options.out) : path.join(path.dirname(file), path.basename(file, path.extname(file)) + '.image.js');
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, made.text);
-  console.log(`image: ${shown(out, cwd)}: ${made.w} x ${made.h}, ${made.channels} channel${made.channels === 1 ? '' : 's'}, ${(Buffer.byteLength(made.text) / 1024).toFixed(1)} kB, ${made.digest}. Declare it in the piece as images: { name: require('./${path.basename(out)}') }`);
+  // Under --json stdout holds only the record, so the prose goes to stderr.
+  (options.json ? console.error : console.log)(`image: ${shown(out, cwd)}: ${made.w} x ${made.h}, ${made.channels} channel${made.channels === 1 ? '' : 's'}, ${(Buffer.byteLength(made.text) / 1024).toFixed(1)} kB, ${made.digest}. Declare it in the piece as images: { name: require('./${path.basename(out)}') }`);
+  if (options.json) {
+    console.log(success('image', {
+      piece: null, seed: null, channels: made.channels, digest: made.digest,
+      outputs: [{ path: out, bytes: Buffer.byteLength(made.text), width: made.w, height: made.h }], ms: { total: Date.now() - started },
+    }));
+  }
 }
 
-if (require.main === module) main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+if (require.main === module) cli(main);
 
 module.exports = { parseArgs, edgeReason, decode, shrink, pack, imageModule, main };

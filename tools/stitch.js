@@ -44,8 +44,9 @@ const path = require('node:path');
 const { readMp4, muxMp4, writeMp4, filmCheck } = require('../core/film.js');
 const { flashNote } = require('../core/flash.js');
 const { callerDirectory } = require('./piece-input.js');
+const { success, cli } = require('./record.js');
 
-const USAGE = 'usage: npm run stitch -- <a.mp4> <b.mp4> [more.mp4 ...] -o <out.mp4> [--joins]';
+const USAGE = 'usage: npm run stitch -- <a.mp4> <b.mp4> [more.mp4 ...] -o <out.mp4> [--json] [--joins]';
 
 // --joins measures the last frame before a join and the first after it at most
 // this many pixels wide.
@@ -382,6 +383,7 @@ function parseArgs(args) {
       if (out.out) throw refuse('give -o only once');
       out.out = args[++i];
     } else if (a === '--joins') out.joins = true;
+    else if (a === '--json') out.json = true;
     else if (a.startsWith('-')) throw refuse('unknown option ' + a);
     else out.films.push(a);
   }
@@ -396,6 +398,7 @@ function parseArgs(args) {
 // join's line is printed; `open` stands in for withEdge.
 function main(args = process.argv.slice(2), cwd = callerDirectory(), open = null) {
   if (args.includes('--help') || args.includes('-h')) return console.log(USAGE);
+  const started = Date.now();
   const options = parseArgs(args);
   const target = path.resolve(cwd, options.out);
   const films = options.films.map((f) => {
@@ -406,13 +409,18 @@ function main(args = process.argv.slice(2), cwd = callerDirectory(), open = null
   fs.mkdirSync(path.dirname(target), { recursive: true });
   const { report, joins } = stitchFile(films, target);
   const sound = report.sound ? `, ${report.sound.codec === 'mp4a' ? 'AAC' : report.sound.codec}; ` + joins.map((j, i) => `scene ${i + 2}'s sound starts ${j.lateMs} ms after its first frame`).join(', ') : ', no soundtrack';
-  console.log(`stitch: ${target}: ${films.length} scenes, ${report.frames} frames (${report.seconds.toFixed(3)} s), ${report.width} x ${report.height} at ${report.hz} Hz${sound}`);
-  if (options.joins) return measureJoins(target, open).then((measured) => { for (const j of measured) console.log(joinLine(j)); });
+  // Under --json stdout holds only the record, so the prose goes to stderr.
+  const say = options.json ? console.error : console.log;
+  say(`stitch: ${target}: ${films.length} scenes, ${report.frames} frames (${report.seconds.toFixed(3)} s), ${report.width} x ${report.height} at ${report.hz} Hz${sound}`);
+  const record = (measured) => options.json && console.log(success('stitch', {
+    piece: null, seed: null, scenes: films.length, hz: report.hz, sound: report.sound || null,
+    outputs: [{ path: target, bytes: fs.statSync(target).size, width: report.width, height: report.height, frames: report.frames, seconds: report.seconds }],
+    ms: { total: Date.now() - started }, ...(measured && { joins: measured }),
+  }));
+  if (!options.joins) return void record();
+  return measureJoins(target, open).then((measured) => { for (const j of measured) say(joinLine(j)); record(measured); });
 }
 
-if (require.main === module) {
-  const fail = (error) => { console.error(error.message); process.exitCode = 1; };
-  try { Promise.resolve(main()).catch(fail); } catch (error) { fail(error); }
-}
+if (require.main === module) cli(main);
 
 module.exports = { stitch, stitchFile, parseArgs, main, measureJoins };

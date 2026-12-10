@@ -33,12 +33,13 @@ const { filmNote, captionSidecar } = require('../core/export.js');
 const { validate, atBox, parseReframe, solve } = require('../core/piece.js');
 const { withEdge, waitFor, evaluate, evaluateInPieces, pageErrors, FORCED, timeoutArg } = require('./check-browser.js');
 const { callerDirectory, shown, resolvePiece, outputDirectory, quote, quoteWord, hint, sessionInput, autoSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
+const { success, cli } = require('./record.js');
 const { SOUND_HELPERS, soundPicture, soundSummary, drawSound, silentSpans, contactList, SOUND_WAVE, SOUND_ROWS } = require('./contact-sheet.js');
 // soundInPage runs in Node too (in tests); contact-sheet keeps soundSquares only in the helpers it serializes.
 const soundSquares = new Function(SOUND_HELPERS + '\nreturn soundSquares;')();
 
 const USAGE = 'usage: npm run film -- <piece | ./piece.cjs> [--out file.mp4] [--seed n] [--scale n, default 1920 / long edge, at least 1] [--bitrate bit/s] [--shutter n] [--reframe t:WxH,t:WxH,...]'
-  + ' [--session file.session.json] [--fps n] [--captions vtt|srt|both] [--force no-aac|no-webgl2] [--crash-gpu ms] [--edge PATH] [--timeout-ms N] [--headed]';
+  + ' [--session file.session.json] [--fps n] [--captions vtt|srt|both] [--force no-aac|no-webgl2] [--crash-gpu ms] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
 // A long film takes minutes to draw and encode; the deadline still ends a hung export.
 const TIMEOUT_MS = 600000, MAX_TIMEOUT_MS = 3600000;
 // Bytes carried out of the page per base64 reply: a multiple of 3 (2,359,296 bytes -> 3 MiB base64),
@@ -129,6 +130,7 @@ function parseArgs(args) {
       if (!Object.hasOwn(FORCED, force)) throw refuse('--force takes no-aac or no-webgl2, got ' + force);
       out.browser.force = force;
     }
+    else if (a === '--json') out.json = true;
     else if (a.startsWith('--')) throw refuse('unknown option ' + a);
     else if (out.piece) throw refuse('one piece per film, got "' + out.piece + '" and "' + a + '"');
     else out.piece = a;
@@ -463,7 +465,8 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   const autoReport = target.session && target.session.auto
     ? { presses: target.session.presses, smallTargets: target.session.smallTargets, ...(target.session.unreachable && target.session.unreachable.length && { unreachable: target.session.unreachable }) }
     : null;
-  fs.writeFileSync(reportFile, JSON.stringify({ file: target.file, piece: target.name, browser, ...report, ...(forced && { forced }), ...(gpuCrash && { gpuCrash }), ...(decoded && { decoded }), ...(writtenCaptions && { captions: writtenCaptions }), ...(autoReport && { smallTargets: autoReport.smallTargets, autoSession: autoReport }), looks }, null, 2) + '\n');
+  const sidecar = { file: target.file, piece: target.name, browser, ...report, ...(forced && { forced }), ...(gpuCrash && { gpuCrash }), ...(decoded && { decoded }), ...(writtenCaptions && { captions: writtenCaptions }), ...(autoReport && { smallTargets: autoReport.smallTargets, autoSession: autoReport }), looks };
+  fs.writeFileSync(reportFile, JSON.stringify(sidecar, null, 2) + '\n');
   const crashNote = !gpuCrash ? '' : gpuCrash.crashed ? ' GPU process crashed ' + gpuCrash.atMs + ' ms into the export.' : ' The export ended before ' + gpuCrash.atMs + ' ms, so the GPU process was not crashed.';
   const soundNote = !decoded ? '' : decoded.file ? ' Decoded soundtrack: ' + shown(soundFile) + '.' : ' The soundtrack could not be decoded to draw it: ' + decoded.error + '.';
   const captionsNote = !writtenCaptions ? '' : ' Captions: ' + writtenCaptions.map((c) => shown(c.file)).join(', ') + '.';
@@ -471,9 +474,22 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   const drawn = report.rasterizer ? ' Film made from frames drawn ' + (report.rasterizer === 'gpu' ? 'on the GPU' : 'in memory') + '.' : '';
   // A forced film says so first, as a forced browser check does.
   const sessionNote = target.session ? ' Played from ' + shown(target.session.beside) + ', which replay reads beside it.' : '';
-  console.log('film' + (forced ? ' with ' + FORCED[forced].means : '') + ': ' + shown(target.file) + ': ' + filmNote(report) + drawn + crashNote + soundNote + captionsNote + sessionNote + ' Report: ' + shown(reportFile));
+  // Under --json stdout holds only the record, so the prose goes to stderr.
+  const say = options.json ? console.error : console.log;
+  say('film' + (forced ? ' with ' + FORCED[forced].means : '') + ': ' + shown(target.file) + ': ' + filmNote(report) + drawn + crashNote + soundNote + captionsNote + sessionNote + ' Report: ' + shown(reportFile));
   const smallLine = autoReport && smallTargetsLine(autoReport.smallTargets);
-  if (smallLine) console.log(smallLine);
+  if (smallLine) say(smallLine);
+  const sized = (file) => ({ path: file, bytes: fs.statSync(file).size });
+  if (options.json) {
+    console.log(success('film', {
+      ...sidecar, seed: report.manifest ? report.manifest.seed : null,
+      outputs: [
+        { path: target.file, bytes: bytes.length, width: report.width, height: report.height, frames: report.frames, seconds: report.seconds },
+        sized(reportFile), ...(decoded && decoded.file ? [sized(soundFile)] : []), ...(writtenCaptions || []).map((c) => sized(c.file)),
+      ],
+      ms: { total: report.totalMs, draw: report.drawMs, convert: report.convertMs, encodeWait: report.encodeWaitMs, flash: report.flashMs, sound: report.soundMs },
+    }));
+  }
   // filmLooks does not track session strips (which npm run seeds draws with --session), so a session's film is shown no looks to draw.
   if (target.session) return console.error(`film: a fresh-eyes review by a subagent without this work's context finds what the plan's author cannot see: ${shown(FILMS_MD)}#fresh-eyes-review`);
   // The film is saved either way; the looks not drawn since the piece changed go to stderr, one per line,
@@ -489,6 +505,6 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   console.error(`film: a fresh-eyes review by a subagent without this work's context finds what the plan's author cannot see, such as a place left unshown, a cause off screen or a beat that reads only to someone who knows it: ${shown(FILMS_MD)}#fresh-eyes-review`);
 }
 
-if (require.main === module) main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+if (require.main === module) cli(main);
 
 module.exports = { parseArgs, filmTarget, exportInPage, filmSlice, readFilmBytes, soundInPage, crashAfter, exportFilm, filmLooks, main, TIMEOUT_MS, TRANSFER_SLICE };

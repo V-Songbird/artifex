@@ -27,9 +27,10 @@ const { renderVector, playheads } = require('../core/render.js');
 const { targetsAt, smallTargets } = require('../core/play.js');
 const { timeoutArg } = require('./check-browser.js');
 const { callerDirectory, shown, quote, hint, resolvePiece, sessionInput, autoSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
+const { success, cli } = require('./record.js');
 
 const USAGE = 'usage: npm run still -- <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--at s] [--scale k] [--box WxH]'
-  + ' [--session file.session.json] [--edge PATH] [--timeout-ms N] [--headed]';
+  + ' [--session file.session.json] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
 /** A refused argument: its cause, then the usage line. */
 const refuse = (cause) => new Error('still: ' + cause + '\n' + USAGE);
 
@@ -69,6 +70,7 @@ function parseArgs(args) {
     else if (a === '--edge') out.browser.edge = value(i++);
     else if (a === '--timeout-ms') out.browser.timeoutMs = timeoutArg(value(i++), refuse, { max: 3600000 });
     else if (a === '--headed') out.browser.headed = true;
+    else if (a === '--json') out.json = true;
     else if (a.startsWith('--')) throw refuse('unknown option ' + a);
     else if (out.piece) throw refuse('one piece per still, got "' + out.piece + '" and "' + a + '"');
     else out.piece = a;
@@ -142,6 +144,7 @@ function monotonyLines(reports = []) {
 
 async function main(args = process.argv.slice(2), draw = drawStill, cwd = callerDirectory()) {
   if (args.includes('--help') || args.includes('-h')) return console.log(USAGE);
+  const started = Date.now();
   const options = parseArgs(args);
   const target = stillTarget(options, cwd);
   const { bytes, manifest, monotony } = await draw(target, options);
@@ -155,17 +158,28 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   // Replay resolves both paths from the caller's directory, so the hint does too.
   const here = (file) => shown(file, cwd);
   const from = target.external ? ['--piece', quote(here(target.external.entry))] : [];
-  console.log(`still: ${shown(target.file)}: ${manifest.piece} seed ${manifest.seed}${options.box ? ` at box ${manifest.size.w}x${manifest.size.h}` : ''}${manifest.scale ? ' at scale ' + manifest.scale : ''}${frame}. Check it with ${hint('replay', quote(here(target.file)), ...from)}`);
-  for (const line of monotonyLines(monotony)) console.log(line);
+  // Under --json stdout holds only the record, so the prose goes to stderr.
+  const say = options.json ? console.error : console.log;
+  say(`still: ${shown(target.file)}: ${manifest.piece} seed ${manifest.seed}${options.box ? ` at box ${manifest.size.w}x${manifest.size.h}` : ''}${manifest.scale ? ' at scale ' + manifest.scale : ''}${frame}. Check it with ${hint('replay', quote(here(target.file)), ...from)}`);
+  for (const line of monotonyLines(monotony)) say(line);
   let small = target.session && target.session.smallTargets ? target.session.smallTargets : null;
   if (!small && target.piece.play && target.piece.play.targets) {
     const solved = solve(target.piece, options.seed ?? target.piece.seed);
     if (!solved.stages.error) small = smallTargets(targetsAt(target.piece, solved.state, 0));
   }
   const smallLine = smallTargetsLine(small);
-  if (smallLine) console.log(smallLine);
+  if (smallLine) say(smallLine);
+  if (!options.json) return;
+  const scale = options.svg ? 1 : options.scale ?? 1;
+  console.log(success('still', {
+    piece: manifest.piece, seed: manifest.seed, at: options.at,
+    outputs: [{ path: target.file, bytes: bytes.length, width: target.piece.size.w * scale, height: target.piece.size.h * scale }],
+    ms: { total: Date.now() - started },
+    ...(monotony && monotony.length && { monotony }),
+    ...(small && small.length && { smallTargets: small }),
+  }));
 }
 
-if (require.main === module) main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+if (require.main === module) cli(main);
 
 module.exports = { parseArgs, stillTarget, drawStill, main };

@@ -27,6 +27,7 @@ const { validate, atBox, parseReframe } = require('../core/piece.js');
 const { playheads } = require('../core/render.js');
 const { withEdge, waitFor, evaluateInPieces, pageErrors, timeoutArg } = require('./check-browser.js');
 const { callerDirectory, shown, slash, resolvePiece, autoSessionInput, smallTargetsLine } = require('./piece-input.js');
+const { success, cli } = require('./record.js');
 
 const USAGE = 'usage: npm run flashes -- <piece | ./piece.cjs> [--from s] [--to s] [--seed n] [--scale n] [--shutter n]'
   + ' [--box WxH] [--reframe t:WxH,...] [--session file.session.json] [--mark] [--out file.png] [--json]'
@@ -499,7 +500,7 @@ async function main(args = process.argv.slice(2), run = countFlashes, cwd = call
     ...(target.markFile && markPng && { mark: target.markFile }),
   };
   if (options.json) {
-    console.log(JSON.stringify(output));
+    console.log(success('flashes', output));
     return;
   }
   for (const line of formatSummary(output, target.markFile && markPng ? target.markFile : null)) console.log(line);
@@ -507,4 +508,4 @@ async function main(args = process.argv.slice(2), run = countFlashes, cwd = call
 
 module.exports = { parseArgs, flashTarget, countInPage, countFlashes, formatSummary, main, TIMEOUT_MS };
 
-if (require.main === module) main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+if (require.main === module) cli(main);

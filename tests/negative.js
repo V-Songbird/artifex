@@ -6389,7 +6389,7 @@ const MUTATIONS = [
   {
     why: 'npm run page prints a stack trace around a refused style instead of its reason',
     file: 'tools/build-page.js',
-    from: '  try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; }',
+    from: "  require('./record.js').cli(main);",
     to: '  main();',
     expect: '--style draws nothing: page and seeds refuse it by exit code with the style\'s guide and module, and write nothing',
   },

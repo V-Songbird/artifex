@@ -106,6 +106,15 @@ Under `npm run`, a tool resolves a relative path from the folder you ran npm in,
 
 `tests/cli.test.js` checks every `node tools/` script, the runner exception and a tool started with the runner's environment from another folder, and `tests/external-piece.test.js` checks the page and seeds commands under `npm --prefix`.
 
+### One record under `--json`
+
+`still`, `film`, `page`, `stitch`, `image`, `measure`, `replay` and `flashes` take `--json`. Each then prints exactly one compact JSON line on stdout and moves its prose lines to stderr; flags stay the input. `tools/record.js` builds the line.
+
+- A success is `{ "ok": true, "tool", "piece", "seed", "outputs": [{ "path", "bytes", "width", "height", "frames"?, "seconds"? }], "ms": { "total", ... } }` plus the tool's own fields. `piece` and `seed` are `null` where a tool draws no piece at a seed (`stitch`, `image`, `measure`; `page` names the piece's file stem with seed `null`). Files that are not pictures (a film's `.mp4.json`, its `.sound.png`, captions, a page) list only `path` and `bytes`. `film` adds every field of its `.mp4.json` sidecar, and `ms` carries the export's `draw`, `convert`, `encodeWait`, `flash` and `sound` times. `measure` without `--out` puts the whole report in the record, with `outputs: []`; with `--out` it gives `size` and the counts of `colours`, `outlines` and `regions`. `replay` and `flashes` add `ok` and `tool` to the report they printed before; `ok: true` from `replay` means it ran, `match` says whether the file is what its recipe draws, and a file that differs still exits 1.
+- A refusal is `{ "ok": false, "error": { "code", "message", "path"?, "got"?, "expected"?, "hint"? } }` with exit 1, while the same prose refusal, its cause, then the usage line, goes to stderr. `message` is the cause without the usage line. An unknown option has code `unknown-option`, `got` the option, and `hint` the tool's flag nearest it by edit distance (`still --sed 3` hints `--seed`). A `PieceError` that reaches the tool as thrown carries its diagnostic (`unknown-key`, `missing-key`, `invalid-field`, `conflict`, `not-object`) with `path`, `expected` and `got`; a system error keeps its own code, such as `ENOENT`; any other refusal is `refused`.
+
+`tests/cli-records.test.js` checks both shapes for every tool.
+
 ## Style packs
 
 `npm run styles` is the catalog of built-in styles and installed style packs: each style's name, signature, mark functions and the paths of its guide and module. [Style packs](../apis/style-packs.md) defines the pack format, the proof, the install folder, name resolution, `trust` and `check`. Listing runs no pack code. `ARTIFEX_HOME` replaces `~/.artifex`; a relative value resolves from npm's invocation directory, as `page` and `seeds` paths do.

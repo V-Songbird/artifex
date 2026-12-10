@@ -1851,7 +1851,7 @@ test('under --json a joined film\'s verdict and scene lines go to stderr and std
   const scenes = [{ scene: 1, piece: 'a', seed: 3, range: [0, 30], match: true, detail: 'fine' }];
   const joined = { file: 'j.mp4', type: 'mp4', manifest: { scenes: [] }, scenes, match: true, detail: 'identical' };
   await main(['j.mp4', '--json'], async () => joined, dir);
-  assert.deepEqual(JSON.parse(logged.join('\n')), joined);
+  assert.deepEqual(JSON.parse(logged.join('\n')), { ok: true, tool: 'replay', ...joined });
   assert.equal(errors.length, 2);
   assert.match(errors[0], /^replay: j\.mp4 \(mp4, 1 scenes\): matches; identical$/);
   assert.equal(errors[1], '  scene 1, frames 0 to 29 (a seed 3): matches; fine');

@@ -1,0 +1,57 @@
+'use strict';
+
+// One compact JSON line on stdout for a command-line tool run with --json.
+// A success is { ok: true, tool, ...fields }; a refusal is
+// { ok: false, error: { code, message, path?, got?, expected?, hint? } } with
+// exit 1, while its prose stays on stderr.
+
+/** A success record as one line. */
+const success = (tool, fields) => JSON.stringify({ ok: true, tool, ...fields });
+
+/** Edit distance from `a` to `b`. */
+function distance(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+
+/**
+ * A thrown error as a refusal record. A refusal's last line is its tool's
+ * usage line, which names the flags an unknown option's hint is chosen from;
+ * a PieceError's diagnostic gives its code, path, expected and got, a system
+ * error its own code (ENOENT), and any other refusal is code refused.
+ */
+function failure(error) {
+  const lines = String(error && error.message !== undefined ? error.message : error).split('\n');
+  const usage = /^usage: /.test(lines.at(-1)) && lines.length > 1 ? lines.pop() : null;
+  const message = lines.join('\n');
+  const unknown = /^[\w -]+: unknown option (\S+)$/.exec(message);
+  const d = (error && error.diagnostic) || {};
+  const out = { code: unknown ? 'unknown-option' : d.code || (error && typeof error.code === 'string' && error.code) || 'refused', message };
+  for (const k of ['path', 'got', 'expected']) if (d[k] !== undefined) out[k] = d[k];
+  if (unknown) {
+    const flags = [...new Set((usage || '').match(/--[a-z][\w-]*/g) || [])];
+    out.got = unknown[1];
+    if (flags.length) out.hint = flags.reduce((a, b) => (distance(unknown[1], b) < distance(unknown[1], a) ? b : a));
+  }
+  return out;
+}
+
+/**
+ * Run `main(args)` as the command line does: a thrown error prints its prose
+ * on stderr and, under --json, its record on stdout; either sets exit 1.
+ */
+function cli(main, args = process.argv.slice(2), write = console.log) {
+  const fail = (error) => {
+    console.error(error.message);
+    if (args.includes('--json')) write(JSON.stringify({ ok: false, error: failure(error) }));
+    process.exitCode = 1;
+  };
+  try { return Promise.resolve(main(args)).catch(fail); } catch (error) { return fail(error); }
+}
+
+module.exports = { success, failure, cli };
