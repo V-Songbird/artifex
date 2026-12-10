@@ -1,6 +1,6 @@
 ---
 type: api_spec
-summary: "Shows a runnable custom Artifex piece and the public validation, noise, responsive-box, curve-contact and spatial-relation, interactive-piece and session, solving, build-stage reuse, rendering, closed-loop and drawing-rate, camera-rig, key-outline, depth-armature, closed-volume and recess, cross-contour, path-growing, simulation, particle and ribbon, static-layer, sprite, image, filled-solid raster, colour-dissolve, soundtrack and film-finish entry points."
+summary: "Shows a runnable custom Artifex piece and the public validation, noise, responsive-box, curve-contact and spatial-relation, interactive-piece and session, solving, build-stage reuse, rendering, closed-loop and drawing-rate, camera-rig, key-outline, depth-armature, closed-volume and recess, cross-contour, path-growing, simulation, particle and ribbon, static-layer, sprite, image, filled-solid raster, colour-dissolve, soundtrack, film-finish and cast-shadow entry points."
 related_files:
   - core/piece.js
   - core/sim.js
@@ -66,6 +66,8 @@ related_files:
   - tests/raster3d.test.js
   - core/stroke-font.js
   - tests/stroke-font.test.js
+  - core/cast-shadow.js
+  - tests/cast-shadow.test.js
 ---
 
 # Piece API
@@ -988,6 +990,30 @@ fill(g, skeletal(leaf, line, 16));                                  // a leaf sh
 ```
 
 Any polyline works as `pts`, including glyph runs from [`core/stroke-font.js`](../../core/stroke-font.js) (`glyph(ch, { face })`) when variable-width nib or skeletal lettering is needed alongside constant-width `text()` and layered `display()` ([entry points](#entry-points)). Run `node --test tests/strokes.test.js` for these contracts.
+
+## Cast shadows
+
+`castShadow(g, surface, outline, opt)` in `artifex/core/cast-shadow.js` fills the shadow a shape throws onto a surface seen side-on. `surface(x)` gives the surface's `y` at `x`, with `y` growing downward; `outline` is the shape's `[x, y]` points. Each point travels along the light until it meets the surface, so a rise between the shape and the ground catches the shadow first, and the band follows the surface's relief between the outermost landings. The function knows nothing of what the shape or the surface depicts.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `light` | `[0, 1]` | The direction light travels, `[dx, dy]`. Only its direction counts. `light[1]` must be above 0. |
+| `depth` | `8` | Half the band's thickness at contact, in the surface's units. It widens to twice that at `reach`. |
+| `reach` | `200` | How far a point may travel: the shadow fades with the mean travel and is gone at `reach`. A point that has not met the surface by then is left out. |
+| `alpha` | `0.35` | The fill's opacity at contact, multiplied into the caller's `globalAlpha`, which comes back after the fill. |
+| `colour` | `'rgb(0,0,0)'` | The fill colour. |
+| `step` | `2` | The spacing of samples along the march and across the band. `reach / step` may be at most 1,000,000. |
+
+It returns `{ from, to, distance }`: the x span where the shadow lands and the mean distance travelled, so a caller can ground a contact; all three are `null` when fewer than two distinct points land. It throws on a light that does not travel downward, a non-finite option, point or surface value, or `step` or `reach` not above 0, each naming `castShadow`, such as `castShadow: light must travel downward (light[1] > 0)`.
+
+```js
+const { castShadow } = require('artifex/core/cast-shadow.js');
+
+const ground = (x) => 120 + 10 * Math.sin(x / 30);
+castShadow(g, ground, shape, { light: [0.6, 1], reach: 150 });   // drawn before the shape itself
+```
+
+Run `node --test tests/cast-shadow.test.js` for these contracts.
 
 ## Polygon booleans and offsets
 

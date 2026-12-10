@@ -68,6 +68,7 @@ require('artifex/core/field.js')   // sampleGrid, gradient, curl, warp, threshol
 require('artifex/core/grow.js')    // stipple, colonise, lsystem, turtle, differential, grayScott
 require('artifex/core/diagram.js') // radar, timeline, layered, sankey
 require('artifex/core/deform.js')  // shapeMesh, deformer, riders, squashStretch, drawMesh
+require('artifex/core/cast-shadow.js') // castShadow
 require('artifex/core/solid.js')   // box, prism, cylinder, loft, tube, place, clipSolid, camera, outlines, ellipsoid, hullOutline, bvh, sdfSphere, sdfBox, sdfCapsule, sdfTorus, sdfPlace, sdfSmooth, marchSdf, sdfOutlines
 require('artifex/core/raster3d.js') // createTexture, solidToMesh, sphereMesh, createRenderer
 require('artifex/core/camera.js')  // rig

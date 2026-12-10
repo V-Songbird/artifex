@@ -96,6 +96,7 @@ Read [verifying changes](verification.md#focused-checks-by-area) for the tests t
 | [`core/grow.js`](../../core/grow.js) | Tone as evenly spaced dots, lines that branch towards attractors, L-systems and their turtle lines, a line that folds as it lengthens, and reaction-diffusion; see [growth by rule](../apis/grow.md). |
 | [`core/diagram.js`](../../core/diagram.js) | A radar, a timeline, a layered graph and a sankey laid out from data as geometry only; see [diagrams](../apis/diagrams.md). |
 | [`core/deform.js`](../../core/deform.js) | A filled outline meshed once and bent by a few pins; see [shapes bent by pins](../apis/deform.md). |
+| [`core/cast-shadow.js`](../../core/cast-shadow.js) | A shadow cast side-on onto a surface `y = surface(x)`, bent over its relief; see [cast shadows](../apis/piece-api.md#cast-shadows). |
 | [`core/solid.js`](../../core/solid.js) | Solids, a camera and the lines a drawing of them shows, hidden parts cut away; see [solids drawn as lines](../apis/solids.md). |
 | [`core/maps.js`](../../core/maps.js) | Grids of numbers composed into a surface: noise, bends, layers, light and standing derived from a height, colour by ramp and mask; see the [map helpers](../apis/maps.md). |
 | [`core/time.js`](../../core/time.js) | Spans, named rate curves, tweens, shot lists cut on whole frames, damped springs and followers; see [authored time](../apis/piece-api.md#authored-time). |

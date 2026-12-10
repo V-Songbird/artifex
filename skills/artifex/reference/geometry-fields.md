@@ -1,7 +1,7 @@
 ---
 type: knowledge
 summary: "Technical reference for Artifex geometry, strokes, fields, growth, mesh deformation, 3D solids/SDFs and raster3d."
-related_files: ["skills/artifex/SKILL.md", "core/geom.js", "core/mesh.js", "core/spatial.js", "core/clip.js", "core/path.js", "core/field.js", "core/grow.js", "core/deform.js", "core/solid.js", "core/raster3d.js", "docs/apis/geometry.md", "docs/apis/fields.md", "docs/apis/solids.md"]
+related_files: ["skills/artifex/SKILL.md", "core/geom.js", "core/mesh.js", "core/spatial.js", "core/clip.js", "core/path.js", "core/field.js", "core/grow.js", "core/deform.js", "core/cast-shadow.js", "core/solid.js", "core/raster3d.js", "docs/apis/geometry.md", "docs/apis/fields.md", "docs/apis/solids.md"]
 ---
 
 # Geometry and fields
@@ -38,3 +38,4 @@ if (clean.length < 2) throw new Error('expected sampled curve');
 
 - **Fields, growth and deformation.** `isolines`, `streamlines` (`step < separation / 2`) and bidirectional `evenStreamlines` live in `core/field.js` (`axial: true` for undirected fields). Drive flows with `gradient2` (`worley2`/`turbulence` crease), `gabor` streaks, and `periodic2` at `x * n / T` (integer `n`). Run `core/grow.js` ([growth by rule](../../../docs/apis/grow.md)) and `shapeMesh`/`deformer` (`core/deform.js`, geodesic falloff, paired pins; [shapes bent by pins](../../../docs/apis/deform.md)) in `build`, warping images or `medium.js` sprites via `drawMesh(g, source, restMesh, bent, opt)`.
 - **3D solids, SDFs and `raster3d`.** `core/solid.js` builds meshes (`box`, `prism`, `cylinder`, `loft`, `tube` `closed: true`, `clipSolid`), `ellipsoid` `hullOutline`, `bvh` rays, `camera` + `outlines`, and CSG (`sdf*`, `marchSdf`, `sdfOutlines` with `{ regions: true }` prepending depth-ordered closed 2D polygons per part/light band; [solids drawn as lines](../../../docs/apis/solids.md)), plus `inflateOutline`/`shadeNormal` (`core/maps.js`). `core/raster3d.js` shades meshes (`solidToMesh`, `sphereMesh`, `createTexture`, `createRenderer` at `g.getTransform().a`; cache renderer at module scope, not `state`; `castShadow: false` on wide grounds; check sweeps with `flashes`).
+- **Cast shadows.** `castShadow(g, surface, outline, { light, depth, reach, alpha, colour, step })` (`core/cast-shadow.js`) marches each outline point along `light` (`light[1] > 0`) to `surface(x)` and fills a band there that bends over relief, gone at `reach`; returns `{ from, to, distance }` ([cast shadows](../../../docs/apis/piece-api.md#cast-shadows)).
