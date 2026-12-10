@@ -15,6 +15,11 @@ const { parseArgs, filmTarget, exportFilm, exportInPage, filmSlice, readFilmByte
 const ROOT = path.join(__dirname, '..');
 const EXAMPLES = require('../examples/index.js');
 
+test('film: --help names the default scale, the long edge drawn at 1920 px', () => {
+  const out = require('node:child_process').execFileSync(process.execPath, [path.join(ROOT, 'tools', 'film-cli.js'), '--help'], { encoding: 'utf8' });
+  assert.match(out, /--scale n, default 1920 \/ long edge, at least 1/);
+});
+
 test('film: arguments name one piece and pass --scale and --bitrate to the page unchanged', () => {
   assert.deepEqual(parseArgs(['readout']), { piece: 'readout', style: null, out: null, film: {}, browser: { timeoutMs: TIMEOUT_MS } });
   assert.deepEqual(parseArgs(['./boat.cjs', '--out', 'boat.mp4', '--scale', '2', '--bitrate', '30000000', '--headed', '--edge', 'e.exe', '--timeout-ms', '900000']), {

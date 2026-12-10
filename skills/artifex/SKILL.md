@@ -45,7 +45,7 @@ Export external pieces via `module.exports` in `.cjs` files (load from custom No
 |---|---|
 | 0-dep HTML live player | `build-page.js --player "./my-piece.cjs"` (page; compiles `reach()` into one vanilla HTML file; omit `--player` for studio, or `?player=1`) |
 | PNG still or plotter SVG | `still-cli.js "./my-piece.cjs" --scale 8` or `--out "./my-piece.svg"` (still; `--seed`, `--at`, `--session`; see [stills, checks and layers](reference/library.md#stills-checks-and-layers)) |
-| Frame-exact MP4 + audio | `film-cli.js "./my-piece.cjs"` (film; `--seed`, `--reframe`, `--session`, `--out`) |
+| Frame-exact MP4 + audio | `film-cli.js "./my-piece.cjs"` (film; long edge drawn at 1920 px unless `--scale`; `--seed`, `--reframe`, `--session`, `--out`) |
 | Sweeps, strips & metrics | `contact-sheet.js "./my-piece.cjs" --inspect` (seeds; 1-shot PNG + JSON) · `contact-sheet.js "./my-piece.cjs" 9 0.5 --png --json` (`--param`, `--frames`, `--at`, `--shots --cuts`, `--contacts`, `--plan`, `--armature`, `--figure`, `--slip`, `--onion`, `--loop`, `--style-reference`, `--loupe`, `--values`, `--readout`, `--gamut`, `--sound`) |
 | Flash / stitch / replay | `flash-cli.js "./my-piece.cjs"` (flashes; `--mark`) · `stitch.js "./s1.mp4" "./s2.mp4" --out "./full.mp4" --joins` · `replay.js "./out.png" --piece "./my-piece.cjs"` |
 | Image / measure / styles | `image.js "./p.jpg" --source "…" --rights "…"` · `measure-reference.js "./ref.jpg" --regions 24 --out "./ref.json"` (measure) · `styles.js --json` |
@@ -107,12 +107,13 @@ require('<library root>/core/render.js') // drawFrame, renderVector, playheads, 
 
 ```js
 {
-  name: 'kebab-case', size: { w, h }, state: () => ({}),
-  build: [['stage', fn, [params]]], // pure; [] caches across slider moves
-  draw(surface, state, t, clock),   // pure in (state, t); t in [0, 1]
+  name: 'kebab-case', size: { w, h }, state: () => ({}), // solve adds state.seed, state.params
+  build: [['stage', (state) => { state.pts = []; }, ['n']]], // mutates state; names params read ([] none)
+  draw(surface, state, t, clock),   // the built state; pure in (state, t); t in [0, 1]
   seed: 1, time: null,              // or { duration, hz, loop? }
   outputs: ['raster'],              // add 'vector' for SVG
-  params: {}, sound: null, preview: null, boxes: null, reframe: null,
+  params: { n: { value: 8, min: 1, max: 32, meaning: 'mark count' } }, // state.params.n
+  sound: null, preview: null, boxes: null, reframe: null,
   finish: null, images: null, play: null,
 }
 ```
