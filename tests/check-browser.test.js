@@ -57,7 +57,7 @@ test('browser CLI validates deadlines and never requires a browser for help', ()
 });
 
 test('browser discovery reports an actionable missing-Edge error', async () => {
-  await assert.rejects(findEdge(path.join(os.tmpdir(), 'artifex-no-such-edge', 'msedge.exe')), /--edge PATH or EDGE_PATH/);
+  await assert.rejects(findEdge(path.join(os.tmpdir(), 'artifex-no-such-edge', 'msedge.exe')), /; use --edge PATH, EDGE_PATH or CHROME_PATH \(no browser is downloaded\)$/);
   assert.equal(await findEdge(process.execPath), process.execPath);
 });
 
@@ -75,8 +75,8 @@ test('browser discovery looks for Edge first, then Chrome, then Chromium, on eve
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-browsers-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const env = { ProgramFiles: dir }, chrome = path.join(dir, 'Google', 'Chrome', 'Application', 'chrome.exe');
-  await assert.rejects(findEdge(undefined, env, 'win32'), (error) => error.message.startsWith('browser: no installed Microsoft Edge, Chrome or Chromium was found at '
-    + path.join(dir, 'Microsoft', 'Edge', 'Application', 'msedge.exe') + ' or ' + chrome + ' or ') && error.message.endsWith('; use --edge PATH or EDGE_PATH (no browser is downloaded)'));
+  await assert.rejects(findEdge(undefined, env, 'win32'), (error) => error.message.startsWith('browser: no browser was found at '
+    + path.join(dir, 'Microsoft', 'Edge', 'Application', 'msedge.exe') + ' or ' + chrome + ' or ') && error.message.endsWith(' or msedge.exe, microsoft-edge.exe, google-chrome.exe, chromium.exe or chromium-browser.exe on PATH; use --edge PATH, EDGE_PATH or CHROME_PATH (no browser is downloaded)'));
   await fs.mkdir(path.dirname(chrome), { recursive: true });
   await fs.writeFile(chrome, '');
   assert.equal(await findEdge(undefined, env, 'win32'), chrome);
@@ -106,7 +106,7 @@ test('the missing-Edge refusal names the resolved path it tried, from the folder
   try {
     const env = { npm_lifecycle_event: 'browser', npm_package_json: path.join(path.resolve(__dirname, '..'), 'package.json'), INIT_CWD: dir };
     const tried = path.join(dir, 'no-such-edge');
-    await assert.rejects(findEdge('no-such-edge', env), (error) => error.message.startsWith('browser: installed Microsoft Edge was not found at ' + tried + '; use --edge PATH or EDGE_PATH'));
+    await assert.rejects(findEdge('no-such-edge', env), (error) => error.message.startsWith('browser: no browser was found at ' + tried + '; use --edge PATH, EDGE_PATH or CHROME_PATH (no browser is downloaded)'));
     await assert.rejects(findEdge(undefined, { ...env, EDGE_PATH: './no-such-edge' }), (error) => error.message.includes(' at ' + tried + ';'));
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });

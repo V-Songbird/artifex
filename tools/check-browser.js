@@ -40,7 +40,7 @@ const IMAGE_LEVELS = 6;
 // light, and those values on the sRGB curve, as npm run image must store them.
 const GAMMA_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAMAAAABCAIAAACUgoPjAAAABGdBTUEAAYagMeiWXwAAABJJREFUeNpjaHD47/C/4X+DAwAaOwU+5g9omwAAAABJRU5ErkJggg==';
 const GAMMA_SRGB = [188, 137, 255, 137, 255, 188, 255, 188, 137];
-const USAGE = 'usage: node tools/check-browser.js [--edge PATH] [--timeout-ms 60000] [--headed] [--force no-aac|no-webgl2|no-h264|gpu-crash] [--allow-fallback] [--json]';
+const USAGE = 'usage: node tools/check-browser.js [--edge PATH] [--browser-arg ARG] [--timeout-ms 60000] [--headed] [--force no-aac|no-webgl2|no-h264|gpu-crash] [--allow-fallback] [--json]';
 
 // Serialized into the page before it loads, one per export fallback. Each takes
 // away one thing the browser can do, as a browser without it would answer, and
@@ -98,6 +98,11 @@ function parseArgs(args) {
       if (!args[i + 1] || args[i + 1].startsWith('--')) throw refuse('--edge needs the path to msedge');
       options.edge = args[++i];
     }
+    // Passed to the browser as given; the tool adds no such argument itself.
+    else if (arg === '--browser-arg') {
+      if (args[i + 1] === undefined) throw refuse('--browser-arg needs the argument to pass to the browser, got nothing');
+      (options.browserArgs ??= []).push(args[++i]);
+    }
     else if (arg === '--timeout-ms') {
       if (!/^\d+$/.test(args[i + 1] || '')) throw refuse('--timeout-ms needs a whole number of milliseconds, got ' + (args[i + 1] ?? 'nothing'));
       options.timeoutMs = timeoutArg(args[++i], refuse);
@@ -137,20 +142,80 @@ function browserCandidates(env = process.env, platform = process.platform) {
     '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium'];
 }
 
-/** The browser the tools drive: `--edge` or EDGE_PATH when given (any Chromium-family browser), else the first of browserCandidates on disk. */
+// Where Playwright puts a Chromium inside its chromium-<revision> folder, Chrome
+// for Testing builds first and the older Chromium builds after.
+const PLAYWRIGHT_EXECUTABLES = {
+  win32: [['chrome-win64', 'chrome.exe'], ['chrome-win', 'chrome.exe']],
+  darwin: [['chrome-mac-arm64', 'Google Chrome for Testing.app', 'Contents', 'MacOS', 'Google Chrome for Testing'],
+    ['chrome-mac-x64', 'Google Chrome for Testing.app', 'Contents', 'MacOS', 'Google Chrome for Testing'],
+    ['chrome-mac', 'Chromium.app', 'Contents', 'MacOS', 'Chromium']],
+  linux: [['chrome-linux64', 'chrome'], ['chrome-linux-arm64', 'chrome'], ['chrome-linux', 'chrome']],
+};
+const PATH_NAMES = ['msedge', 'microsoft-edge', 'google-chrome', 'chromium', 'chromium-browser'];
+
+/** The folders Playwright keeps browsers in: PLAYWRIGHT_BROWSERS_PATH, else /opt/pw-browsers on Linux and its default cache. */
+function playwrightRoots(env, platform) {
+  const set = env.PLAYWRIGHT_BROWSERS_PATH;
+  if (set && set !== '0') return [set];
+  const home = env.HOME || env.USERPROFILE;
+  const cache = platform === 'win32' ? env.LOCALAPPDATA || (home && path.join(home, 'AppData', 'Local'))
+    : platform === 'darwin' ? home && path.join(home, 'Library', 'Caches') : env.XDG_CACHE_HOME || (home && path.join(home, '.cache'));
+  return [...(platform === 'linux' ? ['/opt/pw-browsers'] : []), ...(cache ? [path.join(cache, 'ms-playwright')] : [])];
+}
+
+/** The newest chromium-<revision> under `root` that holds a browser, by revision number. */
+async function newestPlaywright(root, platform, isFile) {
+  const revisions = (await fs.readdir(root).catch(() => [])).map((name) => /^chromium-(\d+)$/.exec(name)).filter(Boolean)
+    .sort((a, b) => Number(b[1]) - Number(a[1]));
+  for (const [name] of revisions) {
+    for (const parts of PLAYWRIGHT_EXECUTABLES[platform] ?? PLAYWRIGHT_EXECUTABLES.linux) {
+      const file = path.join(root, name, ...parts);
+      if (await isFile(file)) return file;
+    }
+  }
+  return null;
+}
+
+/**
+ * The browser the tools drive (any Chromium-family browser). `--edge` or
+ * EDGE_PATH, when given, is the only place looked. Otherwise, in order:
+ * CHROME_PATH, PUPPETEER_EXECUTABLE_PATH, the newest Chromium Playwright
+ * installed, browserCandidates, then the usual browser names on PATH.
+ */
 async function findEdge(explicit, env = process.env, platform = process.platform) {
   const named = explicit || env.EDGE_PATH;
-  const candidates = named ? [named] : browserCandidates(env, platform);
-  // A relative Edge path follows the npm-run rule of every other path argument.
+  // A relative path a caller names follows the npm-run rule of every other path argument.
   const caller = callerDirectory(process.cwd(), env);
+  const isFile = (file) => fs.stat(file).then((stat) => stat.isFile(), () => false);
   const tried = [];
-  for (const candidate of candidates) {
-    const resolved = path.resolve(caller, candidate);
-    if (await fs.stat(resolved).then((stat) => stat.isFile(), () => false)) return resolved;
-    tried.push(resolved);
+  const given = (named ? [named] : [env.CHROME_PATH, env.PUPPETEER_EXECUTABLE_PATH].filter(Boolean)).map((file) => path.resolve(caller, file));
+  for (const file of given) {
+    if (await isFile(file)) return file;
+    tried.push(file);
   }
-  throw new Error('browser: ' + (named ? 'installed Microsoft Edge was not found at ' : 'no installed Microsoft Edge, Chrome or Chromium was found at ')
-    + tried.join(' or ') + '; use --edge PATH or EDGE_PATH (no browser is downloaded)');
+  if (!named) {
+    for (const root of playwrightRoots(env, platform)) {
+      const resolved = path.resolve(caller, root);
+      const found = await newestPlaywright(resolved, platform, isFile);
+      if (found) return found;
+      tried.push(path.join(resolved, 'chromium-*'));
+    }
+    for (const file of browserCandidates(env, platform)) {
+      if (await isFile(file)) return file;
+      tried.push(file);
+    }
+    const names = PATH_NAMES.map((name) => name + (platform === 'win32' ? '.exe' : ''));
+    for (const dir of (env.PATH ?? env.Path ?? '').split(platform === 'win32' ? ';' : ':').filter(Boolean)) {
+      for (const name of names) if (await isFile(path.join(dir, name))) return path.join(dir, name);
+    }
+    tried.push(names.slice(0, -1).join(', ') + ' or ' + names.at(-1) + ' on PATH');
+  }
+  throw new Error('browser: no browser was found at ' + tried.join(' or ') + '; use --edge PATH, EDGE_PATH or CHROME_PATH (no browser is downloaded)');
+}
+
+/** The caller's launch arguments: `--browser-arg` values, then ARTIFEX_BROWSER_ARGS split on spaces. */
+function browserArgs(options, env = process.env) {
+  return [...(options.browserArgs ?? []), ...(env.ARTIFEX_BROWSER_ARGS ?? '').split(/\s+/).filter(Boolean)];
 }
 
 function untilAbort(promise, signal) {
@@ -825,6 +890,9 @@ const HANDOFF_MS = 15000;
 // 0xC0000005 seen), or its GPU process dies later. An exit 0 is a hand-off.
 const SANDBOX_HINT = ': Edge could not run here, and a command sandbox such as an agent host\'s is the likely cause; run this command outside the sandbox';
 
+// What Chromium prints, then exits 1, when started as root with its sandbox on.
+const ROOT_REFUSED = /Running as root without --no-sandbox is not supported/;
+
 /** Whether the failure `message`, from `phase`, has the marks of a sandboxed Edge. */
 function sandboxStopped(message, phase) {
   return /Edge launch failed: .*\b(EPERM|EACCES)\b|GPU process isn't usable/.test(message)
@@ -929,7 +997,7 @@ async function withEdge(page, options, work) {
       child = (options.spawn ?? spawn)(edge, [
         '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
         '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check',
-        '--disable-background-networking', ...(options.headed ? [] : ['--headless=new']), 'about:blank',
+        '--disable-background-networking', ...(options.headed ? [] : ['--headless=new']), ...browserArgs(options), 'about:blank',
       ], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
     } catch (error) { throw new Error('browser: Edge launch failed: ' + error.message); }
     child.stderr.on('data', (chunk) => { browserLog = (browserLog + chunk).slice(-3000); });
@@ -1004,7 +1072,11 @@ async function withEdge(page, options, work) {
     if (/CDP connection closed|Edge exited/.test(failure.message) && browserLog) {
       failure.message += '\nEdge diagnostics:\n' + browserLog.trim();
     }
-    if (sandboxStopped(failure.message, context.phase)) failure.message += '\n' + (options.command ?? 'browser') + SANDBOX_HINT;
+    const tool = options.command ?? 'browser';
+    if (ROOT_REFUSED.test(browserLog)) {
+      failure.message += '\n' + tool + ': the browser refuses to run as root with its own sandbox; if this container is the sandbox, '
+        + (tool === 'browser' ? 'pass --browser-arg --no-sandbox or ' : '') + 'set ARTIFEX_BROWSER_ARGS=--no-sandbox (Artifex never adds it)';
+    } else if (sandboxStopped(failure.message, context.phase)) failure.message += '\n' + tool + SANDBOX_HINT;
   } finally {
     clearTimeout(timer);
     process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', interrupt);
@@ -1202,7 +1274,7 @@ async function replayFilm(holder, name, file, bytes, report, options, { replay, 
   // Required here: tools/replay.js requires this module.
   const replayer = require('./replay.js');
   replay ??= replayer.replay;
-  const browser = { edge: options.edge, timeoutMs: options.timeoutMs, headed: options.headed };
+  const browser = { edge: options.edge, timeoutMs: options.timeoutMs, headed: options.headed, ...(options.browserArgs && { browserArgs: options.browserArgs }) };
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, bytes);
   const started = performance.now();
@@ -1304,7 +1376,7 @@ async function checkImageFixture(report, options, deps = {}) {
 async function imageFixtureSteps(report, options, { dir = OUT, edge: inEdge = withEdge, still, exportFilm, replay, decode }) {
   const external = loadExternal(IMAGE_FIXTURE, ROOT);
   const [name] = external.names, { piece } = external;
-  const browser = { edge: options.edge, timeoutMs: options.timeoutMs, headed: options.headed };
+  const browser = { edge: options.edge, timeoutMs: options.timeoutMs, headed: options.headed, ...(options.browserArgs && { browserArgs: options.browserArgs }) };
   const fixture = report.imageFixture = {};
   const fail = (message) => Object.assign(new Error('browser: the image fixture\'s PNG ' + message), { report });
   // The page's credit, read once the PNG is drawn in the same page.
@@ -1400,7 +1472,7 @@ async function checkPlayFixture(report, options, { dir = OUT, edge = withEdge, e
 async function playFixtureSteps(report, options, { dir, edge, exportFilm, still, replay }) {
   const external = loadExternal(PLAY_FIXTURE, ROOT);
   const [name] = external.names;
-  const browser = { edge: options.edge, timeoutMs: options.timeoutMs, headed: options.headed };
+  const browser = { edge: options.edge, timeoutMs: options.timeoutMs, headed: options.headed, ...(options.browserArgs && { browserArgs: options.browserArgs }) };
   const fixture = report.playFixture = {};
   const { bundle, html } = require('./build-page.js');
   const played = await edge(html(bundle(external), { count: 1, player: true }), { ...browser, command: 'browser' }, async (client, context) => {
@@ -2349,7 +2421,7 @@ async function main(args = process.argv.slice(2), run = runAll, dir = OUT) {
 if (require.main === module) main().catch((error) => { console.error(error.message); process.exitCode = 1; });
 
 module.exports = {
-  parseArgs, findEdge, browserCandidates, connectCDP, evaluate, servePage, inspectPiece, inspectStill, pagePng, stillVerdict, filmsToExport, inspectFilm, runBrowserCheck, checkPage, replayFilms, requireReplays,
+  parseArgs, findEdge, browserCandidates, browserArgs, connectCDP, evaluate, servePage, inspectPiece, inspectStill, pagePng, stillVerdict, filmsToExport, inspectFilm, runBrowserCheck, checkPage, replayFilms, requireReplays,
   stopBrowser, stopRelaunched, removeProfile, main, saveReport, FORCED, retryBehindSchedule, crashPartway, sheetReady, sheetData, captureSheet, frameMatch, soundMatch, loudnessMatch, PAGE_LOUDNESS_MATCH, withEdge, waitFor, pageErrors, routeVerdict, redrawPhrase,
   evaluateInPieces, PIECE_CHARS, SHOT_BYTES, bandRows, sheetPieces, sheetCuts, writePieces, removeGoneSections, sheetParts, sheetClip, checkFlashFixture, checkImageFixture, checkPlayFixture, imageMiss, TIMEOUT_MS, timeoutArg, SHEET_PROGRESS,
   exportBytes, poolSource, poolVerdict, POOL_PIECES, POOL_SCRATCH, POOL_WORKERS,

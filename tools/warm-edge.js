@@ -62,7 +62,7 @@ function takeLock(profile) {
  * navigated only when it does not already hold exactly `page`.
  */
 async function warmEdge(page, options, work, { cold = B.withEdge, state = warmState() } = {}) {
-  const unsafe = options.force || options.headed || options.phaseDeadline || options.file || options.spawn || options.edge;
+  const unsafe = options.force || options.headed || options.phaseDeadline || options.file || options.spawn || options.edge || options.browserArgs?.length;
   // Listeners hear the page from its start, so their call loads it again, as a fresh one does.
   const fresh = options.fresh || options.listen;
   const release = !unsafe && state && takeLock(state.profile);
@@ -131,7 +131,7 @@ async function start() {
   const edge = await B.findEdge();
   const profile = await fsp.mkdtemp(path.join(await fsp.realpath(os.tmpdir()), 'artifex-browser-warm-'));
   const child = spawn(edge, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--user-data-dir=' + profile,
-    '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--headless=new', 'about:blank'],
+    '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--headless=new', ...B.browserArgs({}), 'about:blank'],
   { detached: true, stdio: 'ignore', windowsHide: true });
   child.unref();
   let port, version;

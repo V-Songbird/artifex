@@ -17,4 +17,4 @@ Read with [the core skill](../SKILL.md). Each item below silently breaks determi
 - **Vacuous zero-difference checks.** An assertion requiring only `diff === 0` passes on a blank canvas; pair equality bounds with a non-zero mark/pixel floor.
 - **Timing deferred Canvas2D submission.** Force rasterisation (e.g. a 1×1 `getImageData` on a scratch canvas) before stopping a frame timer.
 - **Dead or cyclic endpoint parameters.** Verify every declared `params` knob moves output across `min`, `value` and `max` (`seeds --param <key> --json` checks `sensitivity.state`).
-- **Host sandboxes blocking headless Edge.** Restricted agent sandboxes (such as Windows `workspace-write`) can terminate Edge at launch during `film`, `still`, `browser`, `flashes` or `seeds --png`; re-run the reported command outside the sandbox when the host permits.
+- **Browser launch.** An agent sandbox (such as Windows `workspace-write`) can stop Edge at launch: re-run outside it. Chromium run as root in a container needs `ARTIFEX_BROWSER_ARGS=--no-sandbox`; Artifex never adds it. A no-browser refusal lists every place it looked.

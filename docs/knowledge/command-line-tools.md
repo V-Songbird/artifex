@@ -48,7 +48,18 @@ The commands print library paths from the library root. `npm run film`, `flashes
 
 ### Which browser the tools drive
 
-Every command that draws in a browser (`--png`, `npm run film`, a PNG from `npm run still`, `npm run browser`, replay of a PNG or film) looks for an installed Microsoft Edge first, then Google Chrome, then Chromium, in each one's usual install folders on Windows, macOS and Linux. It downloads nothing. `--edge <path>` or the `EDGE_PATH` variable names another Chromium-family browser. Where these pages say "installed Edge", a machine without Edge uses Chrome or Chromium. Artifex's own checks run on Edge; Chrome and Chromium are found by the same lookup but their film export was not run. A Chromium build without the H.264 and AAC encoders saves the WebM film instead of the MP4 ([output formats](output-formats.md)).
+Every command that draws in a browser (`--png`, `npm run film`, a PNG from `npm run still`, `npm run browser`, replay of a PNG or film) finds its browser with `findEdge` in `tools/check-browser.js`. It downloads nothing. `--edge <path>` or the `EDGE_PATH` variable names any Chromium-family browser, and then only that path is tried. Otherwise the lookup takes the first that exists of:
+
+1. `CHROME_PATH`, then `PUPPETEER_EXECUTABLE_PATH`.
+2. The newest `chromium-<revision>` Playwright installed under `PLAYWRIGHT_BROWSERS_PATH`; when that is unset or `0`, under `/opt/pw-browsers` on Linux and Playwright's default cache (`ms-playwright` in `XDG_CACHE_HOME` or `~/.cache`, `~/Library/Caches`, or `%LOCALAPPDATA%`).
+3. Microsoft Edge, then Google Chrome, then Chromium, in each one's usual install folders on Windows, macOS and Linux.
+4. `msedge`, `microsoft-edge`, `google-chrome`, `chromium` and `chromium-browser` on `PATH` (with `.exe` on Windows).
+
+When none exists, the refusal lists every place tried and names `--edge`, `EDGE_PATH` and `CHROME_PATH`.
+
+The browser starts with Artifex's own arguments, then the caller's: each `--browser-arg <arg>` of `npm run browser`, then `ARTIFEX_BROWSER_ARGS`, split on spaces, which every command reads (a warm Edge from `npm run edge -- start` starts with it too). The tools never weaken the browser's sandbox themselves. Chromium started as root exits with `Running as root without --no-sandbox is not supported`, and the refusal then names `ARTIFEX_BROWSER_ARGS=--no-sandbox` (and `--browser-arg` under `npm run browser`); set it only where the container itself is the sandbox.
+
+Where these pages say "installed Edge", a machine without Edge uses Chrome or Chromium. Artifex's own checks run on Edge; Chrome and Chromium are found by the same lookup but their film export was not run. A Chromium build without the H.264 and AAC encoders saves the WebM film instead of the MP4 ([output formats](output-formats.md)).
 
 ### Paths under npm run
 
