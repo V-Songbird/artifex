@@ -102,6 +102,32 @@ test('loft joins sections, place turns and moves, and outlines refuses what is n
   assert.throws(() => outlines([box([1, 1, 1])], cam([0, -5, 1]), { step: 0 }), /outlines: step must be a spacing over 0, got 0/);
 });
 
+test('place turns about any axis through about, right-handed, then moves, so a part built once can be posed', () => {
+  const dot1 = (p) => ({ points: [p], faces: [] });
+  const at = (p, opt) => place(dot1(p), opt).points[0];
+  const nearPoint = (got, want) => want.forEach((v, i) => near(got[i], v, 1e-12));
+  nearPoint(at([1, 0, 0], { axis: [0, 1, 0], turn: Math.PI / 2 }), [0, 0, -1]);
+  nearPoint(at([0, 1, 0], { axis: [1, 0, 0], turn: Math.PI / 2 }), [0, 0, 1]);
+  nearPoint(at([1, 0, 0], { axis: [0, 3, 0], turn: Math.PI / 2 }), [0, 0, -1]);
+  nearPoint(at([1, 0, 0], { axis: [1, 1, 1], turn: 2 * Math.PI / 3 }), [0, 1, 0]);
+  nearPoint(at([1, 3, 3], { axis: [1, 0, 0], turn: Math.PI / 2, about: [1, 2, 3], move: [10, 0, 0] }), [11, 2, 4]);
+  nearPoint(at([0.3, -0.2, 0.9], { axis: [0, 0, 1], turn: 0.7 }), at([0.3, -0.2, 0.9], { turn: 0.7 }));
+  const pitched = place(dot1([1, 0, 0]), { axis: [0, -1, 0], turn: Math.PI / 4 });
+  nearPoint(place(pitched, { turn: Math.PI / 2 }).points[0], [0, Math.SQRT1_2, Math.SQRT1_2]);
+  assert.equal(at([0.3, -0.2, 0.9], { turn: 0.7 })[2], 0.9);
+
+  const link = tube([[0, 0, 0], [1, 0, 0]], 0.1, { sides: 12, caps: true });
+  const posed = place(link, { axis: [0, 1, 0], turn: -0.6, about: [0, 0, 0], move: [0, 0, 1] });
+  assert.equal(posed.faces, link.faces);
+  near(Math.hypot(...sub3(posed.points[0], posed.points[posed.points.length - 1])), Math.hypot(...sub3(link.points[0], link.points[link.points.length - 1])), 1e-12);
+  assert.ok(outlines([posed], cam([4, -6, 3], [0.5, 0, 1.3])).length > 0);
+
+  assert.throws(() => place(link, { axis: [0, 0, 0], turn: 1 }), /place: axis must be a direction of length over 0, got \[0,0,0\]/);
+  assert.throws(() => place(link, { axis: [0, NaN, 1], turn: 1 }), /place: axis must be a finite \[x, y, z\] point/);
+  assert.throws(() => place(link, { axis: 'y', turn: 1 }), /place: axis must be a finite \[x, y, z\] point/);
+});
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+
 // Smooth parts: the outline of ellipsoids and of the convex hull of several.
 const shoelace = (r) => r.reduce((s, a, i) => { const b = r[(i + 1) % r.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0) / 2;
 const support = (pts, t) => pts.reduce((m, [x, y]) => Math.max(m, x * Math.cos(t) + y * Math.sin(t)), -Infinity);

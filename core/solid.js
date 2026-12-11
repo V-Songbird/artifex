@@ -217,13 +217,39 @@ function tube(points, radius, opt = {}) {
   return { points: outPoints, faces };
 }
 
-/** The solid moved by `move` [x, y, z] after a turn of `turn` radians about the z axis through `about` (default the origin). A new solid. */
+/**
+ * The solid moved by `move` [x, y, z] after a right-handed turn of `turn`
+ * radians about `axis` (default the z axis) through `about` (default the
+ * origin). A new solid sharing the faces, so a part built once can be posed
+ * each frame; nest calls to turn about one axis, then another.
+ */
 function place(solid, opt = {}) {
-  const { move = [0, 0, 0], turn = 0, about = [0, 0, 0] } = opt;
+  const { move = [0, 0, 0], turn = 0, about = [0, 0, 0], axis } = opt;
   point3('place', 'move', move);
   point3('place', 'about', about);
   if (!Number.isFinite(turn)) throw new RangeError(`place: turn must be a finite angle in radians, got ${turn}`);
   const c = Math.cos(turn), s = Math.sin(turn);
+  if (axis !== undefined) {
+    point3('place', 'axis', axis);
+    if (!(Math.hypot(...axis) > 0)) throw new RangeError(`place: axis must be a direction of length over 0, got ${JSON.stringify(axis)}`);
+    const [kx, ky, kz] = unit(axis), d = 1 - c;
+    const m = [
+      c + kx * kx * d, kx * ky * d - kz * s, kx * kz * d + ky * s,
+      ky * kx * d + kz * s, c + ky * ky * d, ky * kz * d - kx * s,
+      kz * kx * d - ky * s, kz * ky * d + kx * s, c + kz * kz * d,
+    ];
+    return {
+      points: solid.points.map(([x, y, z]) => {
+        const u = x - about[0], v = y - about[1], w = z - about[2];
+        return [
+          about[0] + m[0] * u + m[1] * v + m[2] * w + move[0],
+          about[1] + m[3] * u + m[4] * v + m[5] * w + move[1],
+          about[2] + m[6] * u + m[7] * v + m[8] * w + move[2],
+        ];
+      }),
+      faces: solid.faces,
+    };
+  }
   return {
     points: solid.points.map(([x, y, z]) => { const u = x - about[0], v = y - about[1]; return [about[0] + u * c - v * s + move[0], about[1] + u * s + v * c + move[1], z + move[2]]; }),
     faces: solid.faces,
