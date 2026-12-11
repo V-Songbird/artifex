@@ -1,0 +1,199 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const { parseArgs, doctor, main, USAGE } = require('../tools/doctor.js');
+
+const ROOT = path.resolve(__dirname, '..');
+
+async function tempDir(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-doctor-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+async function touch(file) {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, '');
+  return file;
+}
+
+/**
+ * A stand-in for withEdge: the work runs against a page whose globals are
+ * `page`, each CDP expression evaluated there in a fresh context.
+ */
+function fakeEdge(page, seen = {}) {
+  return async (html, options, work) => {
+    Object.assign(seen, { html, options });
+    const sandbox = vm.createContext({ document: { readyState: 'complete', createElement: () => page.canvas }, ...page.globals });
+    const client = {
+      command: options.command,
+      send: async (method, { expression }) => ({ result: { value: await vm.runInContext(expression, sandbox) } }),
+    };
+    return work(client, { errors: [], signal: new AbortController().signal, version: { Browser: 'HeadlessEdg/154.0.0.0' } });
+  };
+}
+
+const canvas = { getContext: () => ({ fillRect() {} }), toDataURL: () => 'data:image/png;base64,AAAA' };
+// A WebCodecs encoder class: a function with a static isConfigSupported.
+const encoder = (supports, asked = []) => Object.assign(function Encoder() {}, {
+  isConfigSupported: async (config) => { asked.push(config); return { supported: supports(config.codec), config }; } });
+const everything = { canvas, globals: { VideoEncoder: encoder(() => true), AudioEncoder: encoder(() => true) } };
+// An install path findEdge looks at on Linux.
+const EDGE = '/usr/bin/chromium';
+const found = async () => EDGE;
+const missing = async () => { throw new Error('browser: no browser was found at /usr/bin/chromium; use --edge PATH, EDGE_PATH or CHROME_PATH (no browser is downloaded)'); };
+
+test('doctor: parseArgs takes --need, --timeout-ms and --edge, and refuses anything else with the usage line', async (t) => {
+  const defaults = parseArgs([]);
+  assert.deepEqual(defaults.need, []);
+  assert.ok(defaults.timeoutMs < 5000, 'the default wait leaves the whole record under 5 s');
+  assert.deepEqual(parseArgs(['--need', 'png,mp4']).need, ['png', 'mp4']);
+  assert.equal(parseArgs(['--timeout-ms', '9000']).timeoutMs, 9000);
+  assert.equal(parseArgs(['--edge', 'chrome.exe']).edge, 'chrome.exe');
+  assert.equal(parseArgs(['--help']).help, true);
+  await t.test('an unknown output', () => assert.throws(() => parseArgs(['--need', 'png,gif']),
+    { message: 'doctor: --need takes svg, page, png or mp4, comma-separated, got gif\n' + USAGE }));
+  await t.test('an empty name', () => assert.throws(() => parseArgs(['--need', 'png,']), { message: 'doctor: --need takes svg, page, png or mp4, comma-separated, got ""\n' + USAGE }));
+  await t.test('--need with nothing',() => assert.throws(() => parseArgs(['--need']), { message: 'doctor: --need takes svg, page, png or mp4, comma-separated, got nothing\n' + USAGE }));
+  await t.test('a bad wait', () => assert.throws(() => parseArgs(['--timeout-ms', 'soon']), { message: /^doctor: --timeout-ms takes an integer .* got soon\n/ }));
+  await t.test('an unknown argument', () => assert.throws(() => parseArgs(['--png']), { message: 'doctor: unknown argument --png\n' + USAGE }));
+});
+
+test('doctor: a machine where every output works gives one record with each field the entry names', async () => {
+  const seen = {};
+  const record = await doctor(parseArgs([]), { find: found, edge: fakeEdge(everything, seen), env: {}, platform: 'linux' });
+  assert.deepEqual(Object.keys(record), ['ok', 'artifex', 'node', 'platform', 'arch', 'user', 'libraryRoot', 'browser', 'outputs', 'optional', 'ms']);
+  assert.equal(record.ok, true);
+  assert.equal(record.artifex, require('../core/piece.js').VERSION);
+  assert.equal(record.node, process.version);
+  assert.equal(record.platform, 'linux');
+  assert.equal(typeof record.user.root, 'boolean');
+  assert.equal(record.libraryRoot, ROOT);
+  assert.deepEqual(record.browser, { path: EDGE, source: 'install', version: 'HeadlessEdg/154.0.0.0' });
+  assert.deepEqual(record.outputs, { svg: { ok: true }, page: { ok: true }, png: { ok: true }, mp4: { ok: true, h264: true, aac: true } });
+  assert.deepEqual(record.optional, { nodeRaster: null, nodeAudio: null, ffmpeg: null });
+  assert.ok(Number.isInteger(record.ms) && record.ms >= 0);
+  assert.equal(seen.options.edge, record.browser.path, 'the browser found is the one launched');
+  assert.equal(seen.options.command, 'doctor');
+  assert.equal(seen.options.timeoutMs, parseArgs([]).timeoutMs);
+});
+
+test('doctor: the film question is the export\'s own, asked of the browser\'s encoders', async (t) => {
+  const asked = [];
+  const record = await doctor(parseArgs([]), { find: found, env: {}, platform: 'linux', edge: fakeEdge({ canvas, globals: {
+    VideoEncoder: encoder(() => true, asked), AudioEncoder: encoder(() => true) } }) });
+  assert.equal(record.outputs.mp4.ok, true);
+  assert.equal(asked[0].width, 1920);
+  assert.equal(asked[0].height, 1080);
+  assert.equal(asked[0].framerate, 30);
+  assert.match(asked[0].codec, /^avc1\./);
+
+  await t.test('H.264 refused', async () => {
+    const r = await doctor(parseArgs([]), { find: found, env: {}, platform: 'linux',
+      edge: fakeEdge({ canvas, globals: { VideoEncoder: encoder((c) => !/^avc1\./.test(c)), AudioEncoder: encoder(() => true) } }) });
+    assert.deepEqual(r.outputs.mp4, { ok: false, h264: false, aac: true,
+      why: 'the browser\'s VideoEncoder refuses H.264 at 1920x1080 and 30 frames a second, so a film exports as WebM, not MP4' });
+    assert.equal(r.outputs.png.ok, true);
+  });
+  await t.test('AAC refused, Opus taken', async () => {
+    const r = await doctor(parseArgs([]), { find: found, env: {}, platform: 'linux',
+      edge: fakeEdge({ canvas, globals: { VideoEncoder: encoder(() => true), AudioEncoder: encoder((c) => !/^mp4a\./.test(c)) } }) });
+    assert.deepEqual(r.outputs.mp4, { ok: false, h264: true, aac: false,
+      why: 'the browser\'s AudioEncoder refuses AAC, so a film with sound carries an Opus soundtrack' });
+  });
+  await t.test('AAC and Opus refused', async () => {
+    const r = await doctor(parseArgs([]), { find: found, env: {}, platform: 'linux',
+      edge: fakeEdge({ canvas, globals: { VideoEncoder: encoder(() => true), AudioEncoder: encoder(() => false) } }) });
+    assert.equal(r.outputs.mp4.why, 'the browser\'s AudioEncoder refuses AAC and Opus, so a piece with sound gets no film');
+  });
+  await t.test('no WebCodecs at all', async () => {
+    const r = await doctor(parseArgs([]), { find: found, env: {}, platform: 'linux', edge: fakeEdge({ canvas, globals: {} }) });
+    assert.deepEqual(r.outputs.mp4, { ok: false, h264: false, aac: false,
+      why: 'the browser has no VideoEncoder, so it encodes no film; the browser has no AudioEncoder, so it encodes no sound' });
+  });
+  await t.test('a canvas that makes no PNG', async () => {
+    const r = await doctor(parseArgs([]), { find: found, env: {}, platform: 'linux',
+      edge: fakeEdge({ canvas: { getContext: () => null }, globals: everything.globals }) });
+    assert.deepEqual(r.outputs.png, { ok: false, why: 'the browser\'s canvas makes no PNG' });
+  });
+});
+
+test('doctor: no browser, or one that will not start, says why for PNG and MP4 and still exits 0 without --need', async (t) => {
+  const record = await doctor(parseArgs([]), { find: missing, edge: () => assert.fail('nothing to launch'), env: {}, platform: 'linux' });
+  assert.equal(record.ok, true);
+  assert.equal(record.browser, null);
+  assert.deepEqual(record.outputs.svg, { ok: true });
+  assert.deepEqual(record.outputs.page, { ok: true });
+  assert.deepEqual(record.outputs.png, { ok: false, why: 'browser: no browser was found at /usr/bin/chromium; use --edge PATH, EDGE_PATH or CHROME_PATH (no browser is downloaded)' });
+  assert.deepEqual(record.outputs.mp4, { ok: false, h264: false, aac: false, why: record.outputs.png.why });
+
+  await t.test('a launch failure keeps its first line and the doctor hints, not the browser log', async () => {
+    const failed = async () => { throw new Error('browser: Edge exited before completion (1) during startup\nEdge diagnostics:\n[0101] Running as root without --no-sandbox is not supported.\n'
+      + 'doctor: the browser refuses to run as root with its own sandbox; if this container is the sandbox, set ARTIFEX_BROWSER_ARGS=--no-sandbox (Artifex never adds it)'); };
+    const r = await doctor(parseArgs([]), { find: found, edge: failed, env: {}, platform: 'linux' });
+    assert.deepEqual(r.browser, { path: EDGE, source: 'install', version: null });
+    assert.equal(r.outputs.png.why, 'browser: Edge exited before completion (1) during startup; doctor: the browser refuses to run as root with its own sandbox;'
+      + ' if this container is the sandbox, set ARTIFEX_BROWSER_ARGS=--no-sandbox (Artifex never adds it)');
+    assert.equal(r.outputs.mp4.why, r.outputs.png.why);
+  });
+});
+
+test('doctor: --need exits 1 and ok is false exactly when a named output is not possible', async (t) => {
+  const run = async (args, find = missing) => {
+    const lines = [], errors = [];
+    const code = await main(args, { find, edge: fakeEdge(everything), env: {}, platform: 'linux', print: (line) => lines.push(line), printError: (line) => errors.push(line) });
+    return { code, lines, errors };
+  };
+  await t.test('a needed output that is missing', async () => {
+    const { code, lines } = await run(['--need', 'png']);
+    assert.equal(code, 1);
+    assert.equal(lines.length, 1, 'one JSON line');
+    assert.equal(JSON.parse(lines[0]).ok, false);
+  });
+  await t.test('needed outputs that work', async () => {
+    const { code, lines } = await run(['--need', 'svg,page']);
+    assert.equal(code, 0);
+    assert.equal(JSON.parse(lines[0]).ok, true);
+  });
+  await t.test('every output, with a browser', async () => {
+    const { code } = await run(['--need', 'svg,page,png,mp4'], found);
+    assert.equal(code, 0);
+  });
+  await t.test('a refused argument prints the refusal and no record', async () => {
+    const { code, lines, errors } = await run(['--need', 'webm']);
+    assert.equal(code, 1);
+    assert.deepEqual(lines, []);
+    assert.match(errors[0], /^doctor: --need takes svg, page, png or mp4/);
+  });
+  await t.test('--help prints the usage line and nothing else', async () => {
+    const { code, lines } = await run(['--help']);
+    assert.equal(code, 0);
+    assert.deepEqual(lines, [USAGE]);
+  });
+});
+
+test('doctor: browser.source names the lookup step that found the browser', async (t) => {
+  const dir = await tempDir(t);
+  const named = await touch(path.join(dir, 'named', 'msedge.exe'));
+  const chrome = await touch(path.join(dir, 'chrome-path', 'chrome.exe'));
+  const puppeteer = await touch(path.join(dir, 'puppeteer', 'chrome.exe'));
+  const playwright = await touch(path.join(dir, 'pw', 'chromium-1200', 'chrome-win64', 'chrome.exe'));
+  const fixed = await touch(path.join(dir, 'pf', 'Google', 'Chrome', 'Application', 'chrome.exe'));
+  const onPath = await touch(path.join(dir, 'bin', 'chromium.exe'));
+  const source = async (env, args = []) => (await doctor(parseArgs(args), { edge: fakeEdge(everything), env, platform: 'win32' })).browser;
+  assert.deepEqual(await source({ EDGE_PATH: named }), { path: named, source: 'EDGE_PATH', version: 'HeadlessEdg/154.0.0.0' });
+  assert.equal((await source({ CHROME_PATH: chrome }, ['--edge', named])).source, '--edge');
+  assert.equal((await source({ CHROME_PATH: chrome, PUPPETEER_EXECUTABLE_PATH: puppeteer })).source, 'CHROME_PATH');
+  assert.equal((await source({ PUPPETEER_EXECUTABLE_PATH: puppeteer })).source, 'PUPPETEER_EXECUTABLE_PATH');
+  assert.deepEqual(await source({ PLAYWRIGHT_BROWSERS_PATH: path.join(dir, 'pw') }), { path: playwright, source: 'playwright', version: 'HeadlessEdg/154.0.0.0' });
+  assert.deepEqual(await source({ ProgramFiles: path.join(dir, 'pf'), LOCALAPPDATA: dir }), { path: fixed, source: 'install', version: 'HeadlessEdg/154.0.0.0' });
+  assert.deepEqual(await source({ PATH: path.join(dir, 'bin'), LOCALAPPDATA: dir }), { path: onPath, source: 'PATH', version: 'HeadlessEdg/154.0.0.0' });
+  // A CHROME_PATH at an install path is named by the variable, the step that found it.
+  assert.equal((await source({ CHROME_PATH: fixed, ProgramFiles: path.join(dir, 'pf') })).source, 'CHROME_PATH');
+});

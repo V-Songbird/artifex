@@ -46,6 +46,7 @@
     "lint": "node tools/lint-unread.js",
     "page": "node tools/build-page.js",
     "browser": "node tools/check-browser.js",
+    "doctor": "node tools/doctor.js",
     "seeds": "node tools/contact-sheet.js",
     "replay": "node tools/replay.js",
     "film": "node tools/film-cli.js",

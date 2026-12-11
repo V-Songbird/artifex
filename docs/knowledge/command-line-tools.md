@@ -1,7 +1,7 @@
 ---
 type: knowledge
 summary: "How to run Artifex's command-line tools on external pieces and style packs, draw contact sheets, sweeps and time strips, save a still or a film, count flashes without exporting a film, join scene films, replay a saved file, turn an image into a module a piece declares and measure a reference image, and which tests cover each; read before using or changing one of these commands."
-related_files: ["tools/piece-input.js", "tools/run-tests.js", "tools/bench-sim.js", "tools/styles.js", "tools/contact-sheet.js", "tools/still-cli.js", "tests/cli.test.js", "tools/film-cli.js", "tools/flash-cli.js", "core/flash.js", "core/export.js", "core/film.js", "tools/build-page.js", "tools/js-comments.js", "tools/stitch.js", "tests/stitch.test.js", "tools/replay.js", "tools/check-browser.js", "tests/external-piece.test.js", "tests/styles.test.js", "tests/contact-sheet.test.js", "tests/fixtures/print-characterization-synthetic.txt", "tests/film-cli.test.js", "tests/flash-cli.test.js", "tests/flash.test.js", "tests/replay.test.js", "tests/fixtures/empty-film.cjs", "tests/fixtures/noise-film.cjs", "tests/fixtures/grain-film.cjs", "tests/fixtures/burst-film.cjs", "tests/fixtures/peak-film.cjs", "tests/fixtures/light-film.cjs", "tests/fixtures/activity-film.cjs", "tools/measure-reference.js", "tests/measure-reference.test.js", "tools/image.js"]
+related_files: ["tools/piece-input.js", "tools/run-tests.js", "tools/bench-sim.js", "tools/styles.js", "tools/contact-sheet.js", "tools/still-cli.js", "tests/cli.test.js", "tools/film-cli.js", "tools/flash-cli.js", "core/flash.js", "core/export.js", "core/film.js", "tools/build-page.js", "tools/js-comments.js", "tools/stitch.js", "tests/stitch.test.js", "tools/replay.js", "tools/check-browser.js", "tests/external-piece.test.js", "tests/styles.test.js", "tests/contact-sheet.test.js", "tests/fixtures/print-characterization-synthetic.txt", "tests/film-cli.test.js", "tests/flash-cli.test.js", "tests/flash.test.js", "tests/replay.test.js", "tests/fixtures/empty-film.cjs", "tests/fixtures/noise-film.cjs", "tests/fixtures/grain-film.cjs", "tests/fixtures/burst-film.cjs", "tests/fixtures/peak-film.cjs", "tests/fixtures/light-film.cjs", "tests/fixtures/activity-film.cjs", "tools/measure-reference.js", "tests/measure-reference.test.js", "tools/image.js", "tools/doctor.js", "tests/doctor.test.js"]
 ---
 
 # Command-line tools
@@ -60,6 +60,24 @@ When none exists, the refusal lists every place tried and names `--edge`, `EDGE_
 The browser starts with Artifex's own arguments, then the caller's: each `--browser-arg <arg>` of `npm run browser`, then `ARTIFEX_BROWSER_ARGS`, split on spaces, which every command reads (a warm Edge from `npm run edge -- start` starts with it too). The tools never weaken the browser's sandbox themselves. Chromium started as root exits with `Running as root without --no-sandbox is not supported`, and the refusal then names `ARTIFEX_BROWSER_ARGS=--no-sandbox` (and `--browser-arg` under `npm run browser`); set it only where the container itself is the sandbox.
 
 Where these pages say "installed Edge", a machine without Edge uses Chrome or Chromium. Artifex's own checks run on Edge; Chrome and Chromium are found by the same lookup but their film export was not run. A Chromium build without the H.264 and AAC encoders saves the WebM film instead of the MP4 ([output formats](output-formats.md)).
+
+### What this machine can produce
+
+`node "<library root>/tools/doctor.js"` (`npm run doctor`) prints one JSON line, without drawing a piece, in about 2.5 s on Windows with Edge:
+
+```json
+{"ok":true,"artifex":"0.3.0","node":"v22.23.5","platform":"win32","arch":"x64","user":{"root":false},"libraryRoot":"C:\\...\\artifex","browser":{"path":"C:\\...\\msedge.exe","source":"EDGE_PATH","version":"Edg/158.0.4370.61"},"outputs":{"svg":{"ok":true},"page":{"ok":true},"png":{"ok":true},"mp4":{"ok":true,"h264":true,"aac":true}},"optional":{"nodeRaster":null,"nodeAudio":null,"ffmpeg":null},"ms":2350}
+```
+
+- `svg` and `page` need Node alone and are always `ok`.
+- `browser` is the one the lookup above finds, or `null` with the refusal as the `why` of `png` and `mp4`. `source` names the step that found it: `--edge`, `EDGE_PATH`, `CHROME_PATH`, `PUPPETEER_EXECUTABLE_PATH`, `playwright`, `install` or `PATH`. `version` is the browser's own name for itself, `null` when it would not start.
+- `png` asks the browser's canvas for a PNG. `mp4` asks its encoders the export's own questions (`filmConfig` and `soundConfig` in `core/film.js`) for a 1920x1080 film at 30 frames a second: `h264` when some H.264 level fits, `aac` when AAC is the soundtrack codec. `ok` needs both; `why` says what the export does instead (a WebM film, or an Opus soundtrack).
+- A browser that will not start gives the failure's first line and the tool's hints, such as `ARTIFEX_BROWSER_ARGS=--no-sandbox` for root, as `why`.
+- `user.root` is whether the process runs as root. `optional` stays `null` until Artifex has a Node raster, Node sound or ffmpeg backend.
+- `--need png,mp4` (any of `svg`, `page`, `png`, `mp4`) sets `ok` to whether every named output is possible and exits 1 when one is not. Without it `ok` is `true` and the exit is 0.
+- `--timeout-ms` bounds the browser's start and questions (default 4000); `--edge PATH` names the browser as the other tools take it.
+
+Run it once in each sandbox an agent works in and keep the records. Covered by `tests/doctor.test.js`.
 
 ### Paths under npm run
 

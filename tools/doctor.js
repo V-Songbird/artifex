@@ -1,0 +1,126 @@
+#!/usr/bin/env node
+'use strict';
+
+// One JSON record of what this machine can produce, and why not, without
+// drawing anything: SVG and the page need Node alone; PNG and MP4 need a
+// Chromium-family browser, which is started once to ask its canvas and its
+// encoders the export's own questions (filmConfig and soundConfig) for a
+// 1920x1080 film at 30 frames a second.
+//
+//   node tools/doctor.js                  the record; exit 0
+//   node tools/doctor.js --need png,mp4   exit 1 when a named output is not possible
+
+const path = require('node:path');
+
+const { VERSION } = require('../core/piece.js');
+const { filmConfig, soundConfig } = require('../core/film.js');
+const { findEdge, browserCandidates, withEdge, evaluate, waitFor, timeoutArg } = require('./check-browser.js');
+const { callerDirectory } = require('./piece-input.js');
+
+const OUTPUTS = ['svg', 'page', 'png', 'mp4'];
+const TIMEOUT_MS = 4000;
+const FILM = { size: { w: 1920, h: 1080 }, time: { hz: 30 } };
+const USAGE = 'usage: node tools/doctor.js [--need svg,page,png,mp4] [--edge PATH] [--timeout-ms ' + TIMEOUT_MS + ']';
+const refuse = (cause) => new Error('doctor: ' + cause + '\n' + USAGE);
+
+function parseArgs(args) {
+  const options = { need: [], edge: undefined, timeoutMs: TIMEOUT_MS, help: false };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--help' || arg === '-h') options.help = true;
+    else if (arg === '--need') {
+      const names = (args[i + 1] ?? '').split(',');
+      const wrong = args[i + 1] === undefined ? 'nothing' : names.filter((name) => !OUTPUTS.includes(name)).map((name) => name || '""').join(', ');
+      if (wrong) throw refuse('--need takes svg, page, png or mp4, comma-separated, got ' + wrong);
+      options.need = names;
+      i++;
+    } else if (arg === '--edge') {
+      if (!args[i + 1] || args[i + 1].startsWith('--')) throw refuse('--edge needs the path to the browser');
+      options.edge = args[++i];
+    } else if (arg === '--timeout-ms') options.timeoutMs = timeoutArg(args[++i] ?? 'nothing', refuse, { fallback: TIMEOUT_MS });
+    else throw refuse('unknown argument ' + arg);
+  }
+  return options;
+}
+
+/** Which lookup step of findEdge gave `file`, by findEdge's own order. */
+function browserSource(file, explicit, env, platform) {
+  if (explicit) return '--edge';
+  const caller = callerDirectory(process.cwd(), env);
+  for (const name of ['EDGE_PATH', 'CHROME_PATH', 'PUPPETEER_EXECUTABLE_PATH']) {
+    if (env[name] && path.resolve(caller, env[name]) === file) return name;
+  }
+  if (/[\\/]chromium-\d+[\\/]/.test(file)) return 'playwright';
+  return browserCandidates(env, platform).includes(file) ? 'install' : 'PATH';
+}
+
+// A failure's first line and the hints withEdge adds for this tool, without the browser's log.
+const brief = (error) => error.message.split('\n').filter((line, i) => i === 0 || line.startsWith('doctor: ')).join('; ');
+
+const PNG = `(() => { try { const c = document.createElement('canvas'); c.width = c.height = 1; c.getContext('2d').fillRect(0, 0, 1, 1);
+  return c.toDataURL('image/png').startsWith('data:image/png'); } catch { return false; } })()`;
+
+/** What the browser's canvas and encoders answer, in a page withEdge serves. */
+async function ask(client, context) {
+  await waitFor(client, context, 'document.readyState === "complete"');
+  const page = await evaluate(client, `({ png: ${PNG}, video: typeof VideoEncoder === 'function', audio: typeof AudioEncoder === 'function' })`);
+  const encoder = (name) => ({ isConfigSupported: (config) => evaluate(client, name + '.isConfigSupported(' + JSON.stringify(config) + ').then((s) => ({ supported: s.supported }))') });
+  const film = page.video && await filmConfig(FILM, encoder('VideoEncoder'));
+  const sound = page.audio && await soundConfig(encoder('AudioEncoder'));
+  const why = [];
+  if (!page.video) why.push('the browser has no VideoEncoder, so it encodes no film');
+  else if (!film) why.push('the browser\'s VideoEncoder refuses H.264 at 1920x1080 and 30 frames a second, so a film exports as WebM, not MP4');
+  if (!page.audio) why.push('the browser has no AudioEncoder, so it encodes no sound');
+  else if (!sound) why.push('the browser\'s AudioEncoder refuses AAC and Opus, so a piece with sound gets no film');
+  else if (sound.codec !== 'mp4a.40.2') why.push('the browser\'s AudioEncoder refuses AAC, so a film with sound carries an Opus soundtrack');
+  const h264 = !!film, aac = sound?.codec === 'mp4a.40.2';
+  return {
+    version: context.version?.Browser ?? null,
+    png: page.png ? { ok: true } : { ok: false, why: 'the browser\'s canvas makes no PNG' },
+    mp4: { ok: h264 && aac, h264, aac, ...(why.length && { why: why.join('; ') }) },
+  };
+}
+
+/** The record. `deps` stands in for the browser lookup, the launch, the environment and the platform in tests. */
+async function doctor(options, { find = findEdge, edge = withEdge, env = process.env, platform = process.platform } = {}) {
+  const started = performance.now();
+  let browser = null, png, mp4;
+  try {
+    const file = await find(options.edge, env, platform);
+    browser = { path: file, source: browserSource(file, options.edge, env, platform), version: null };
+    const answer = await edge('<!DOCTYPE html><meta charset="utf-8"><title>doctor</title>', { edge: file, timeoutMs: options.timeoutMs, command: 'doctor' }, ask);
+    browser.version = answer.version;
+    ({ png, mp4 } = answer);
+  } catch (error) {
+    png = { ok: false, why: brief(error) };
+    mp4 = { ok: false, h264: false, aac: false, why: png.why };
+  }
+  const outputs = { svg: { ok: true }, page: { ok: true }, png, mp4 };
+  return {
+    ok: options.need.every((name) => outputs[name].ok),
+    artifex: VERSION,
+    node: process.version,
+    platform,
+    arch: process.arch,
+    user: { root: typeof process.getuid === 'function' && process.getuid() === 0 },
+    libraryRoot: path.resolve(__dirname, '..'),
+    browser,
+    outputs,
+    optional: { nodeRaster: null, nodeAudio: null, ffmpeg: null },
+    ms: Math.round(performance.now() - started),
+  };
+}
+
+/** Prints the record, or a refusal, and returns the exit code. */
+async function main(args = process.argv.slice(2), { print = console.log, printError = console.error, ...deps } = {}) {
+  let options;
+  try { options = parseArgs(args); } catch (error) { printError(error.message); return 1; }
+  if (options.help) { print(USAGE); return 0; }
+  const record = await doctor(options, deps);
+  print(JSON.stringify(record));
+  return record.ok ? 0 : 1;
+}
+
+if (require.main === module) main().then((code) => { process.exitCode = code; }, (error) => { console.error(error.message); process.exitCode = 1; });
+
+module.exports = { parseArgs, doctor, main, browserSource, USAGE };
