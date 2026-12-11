@@ -179,8 +179,10 @@ async function newestPlaywright(root, platform, isFile) {
 /**
  * The browser the tools drive (any Chromium-family browser). `--edge` or
  * EDGE_PATH, when given, is the only place looked. Otherwise, in order:
- * CHROME_PATH, PUPPETEER_EXECUTABLE_PATH, the newest Chromium Playwright
- * installed, browserCandidates, then the usual browser names on PATH.
+ * CHROME_PATH, PUPPETEER_EXECUTABLE_PATH, browserCandidates, the newest
+ * Chromium Playwright installed, then the usual browser names on PATH. An
+ * installed browser comes before Playwright's because the checks run on Edge
+ * and an open-source Chromium may lack the H.264 and AAC encoders.
  */
 async function findEdge(explicit, env = process.env, platform = process.platform) {
   const named = explicit || env.EDGE_PATH;
@@ -194,15 +196,15 @@ async function findEdge(explicit, env = process.env, platform = process.platform
     tried.push(file);
   }
   if (!named) {
+    for (const file of browserCandidates(env, platform)) {
+      if (await isFile(file)) return file;
+      tried.push(file);
+    }
     for (const root of playwrightRoots(env, platform)) {
       const resolved = path.resolve(caller, root);
       const found = await newestPlaywright(resolved, platform, isFile);
       if (found) return found;
       tried.push(path.join(resolved, 'chromium-*'));
-    }
-    for (const file of browserCandidates(env, platform)) {
-      if (await isFile(file)) return file;
-      tried.push(file);
     }
     const names = PATH_NAMES.map((name) => name + (platform === 'win32' ? '.exe' : ''));
     for (const dir of (env.PATH ?? env.Path ?? '').split(platform === 'win32' ? ';' : ':').filter(Boolean)) {

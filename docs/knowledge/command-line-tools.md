@@ -51,8 +51,8 @@ The commands print library paths from the library root. `npm run film`, `flashes
 Every command that draws in a browser (`--png`, `npm run film`, a PNG from `npm run still`, `npm run browser`, replay of a PNG or film) finds its browser with `findEdge` in `tools/check-browser.js`. It downloads nothing. `--edge <path>` or the `EDGE_PATH` variable names any Chromium-family browser, and then only that path is tried. Otherwise the lookup takes the first that exists of:
 
 1. `CHROME_PATH`, then `PUPPETEER_EXECUTABLE_PATH`.
-2. The newest `chromium-<revision>` Playwright installed under `PLAYWRIGHT_BROWSERS_PATH`; when that is unset or `0`, under `/opt/pw-browsers` on Linux and Playwright's default cache (`ms-playwright` in `XDG_CACHE_HOME` or `~/.cache`, `~/Library/Caches`, or `%LOCALAPPDATA%`).
-3. Microsoft Edge, then Google Chrome, then Chromium, in each one's usual install folders on Windows, macOS and Linux.
+2. Microsoft Edge, then Google Chrome, then Chromium, in each one's usual install folders on Windows, macOS and Linux.
+3. The newest `chromium-<revision>` Playwright installed under `PLAYWRIGHT_BROWSERS_PATH`; when that is unset or `0`, under `/opt/pw-browsers` on Linux and Playwright's default cache (`ms-playwright` in `XDG_CACHE_HOME` or `~/.cache`, `~/Library/Caches`, or `%LOCALAPPDATA%`). An installed browser comes first because Artifex's checks run on Edge and an open-source Chromium may lack the H.264 and AAC encoders; a machine with only Playwright's Chromium, such as a cloud sandbox, still finds it here.
 4. `msedge`, `microsoft-edge`, `google-chrome`, `chromium` and `chromium-browser` on `PATH` (with `.exe` on Windows).
 
 When none exists, the refusal lists every place tried and names `--edge`, `EDGE_PATH` and `CHROME_PATH`.
@@ -66,14 +66,14 @@ Where these pages say "installed Edge", a machine without Edge uses Chrome or Ch
 `node "<library root>/tools/doctor.js"` (`npm run doctor`) prints one JSON line, without drawing a piece, in about 2.5 s on Windows with Edge:
 
 ```json
-{"ok":true,"artifex":"0.3.0","node":"v22.23.5","platform":"win32","arch":"x64","user":{"root":false},"libraryRoot":"C:\\...\\artifex","browser":{"path":"C:\\...\\msedge.exe","source":"EDGE_PATH","version":"Edg/158.0.4370.61"},"outputs":{"svg":{"ok":true},"page":{"ok":true},"png":{"ok":true},"mp4":{"ok":true,"h264":true,"aac":true}},"optional":{"nodeRaster":null,"nodeAudio":null,"ffmpeg":null},"ms":2350}
+{"ok":true,"artifex":"0.3.0","node":"v22.23.5","platform":"win32","arch":"x64","user":{"root":false},"libraryRoot":"C:\\...\\artifex","browser":{"path":"C:\\...\\msedge.exe","source":"EDGE_PATH","version":"Edg/158.0.4370.61"},"outputs":{"svg":{"ok":true},"page":{"ok":true},"png":{"ok":true},"mp4":{"ok":true,"h264":true,"aac":true}},"optional":{"nodeRaster":null,"nodeAudio":null,"ffmpeg":{"ok":true,"version":"9.1"}},"ms":2350}
 ```
 
 - `svg` and `page` need Node alone and are always `ok`.
 - `browser` is the one the lookup above finds, or `null` with the refusal as the `why` of `png` and `mp4`. `source` names the step that found it: `--edge`, `EDGE_PATH`, `CHROME_PATH`, `PUPPETEER_EXECUTABLE_PATH`, `playwright`, `install` or `PATH`. `version` is the browser's own name for itself, `null` when it would not start.
 - `png` asks the browser's canvas for a PNG. `mp4` asks its encoders the export's own questions (`filmConfig` and `soundConfig` in `core/film.js`) for a 1920x1080 film at 30 frames a second: `h264` when some H.264 level fits, `aac` when AAC is the soundtrack codec. `ok` needs both; `why` says what the export does instead (a WebM film, or an Opus soundtrack).
 - A browser that will not start gives the failure's first line and the tool's hints, such as `ARTIFEX_BROWSER_ARGS=--no-sandbox` for root, as `why`.
-- `user.root` is whether the process runs as root. `optional` stays `null` until Artifex has a Node raster, Node sound or ffmpeg backend.
+- `user.root` is whether the process runs as root. `optional.ffmpeg` is `{ "ok": true, "version" }` with the version `ffmpeg -version` prints from `PATH`, or `{ "ok": false, "why" }`: no ffmpeg on `PATH`, no answer within 1500 ms (asked while the browser starts), or no version in its answer. `nodeRaster` and `nodeAudio` stay `null` until Artifex has a Node raster or Node sound backend.
 - `--need png,mp4` (any of `svg`, `page`, `png`, `mp4`) sets `ok` to whether every named output is possible and exits 1 when one is not. Without it `ok` is `true` and the exit is 0.
 - `--timeout-ms` bounds the browser's start and questions (default 4000); `--edge PATH` names the browser as the other tools take it.
 

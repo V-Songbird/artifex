@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const { parseArgs, doctor, main, USAGE } = require('../tools/doctor.js');
+const { parseArgs, doctor, main, probeFfmpeg, USAGE } = require('../tools/doctor.js');
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -67,7 +67,8 @@ test('doctor: parseArgs takes --need, --timeout-ms and --edge, and refuses anyth
 
 test('doctor: a machine where every output works gives one record with each field the entry names', async () => {
   const seen = {};
-  const record = await doctor(parseArgs([]), { find: found, edge: fakeEdge(everything, seen), env: {}, platform: 'linux' });
+  const record = await doctor(parseArgs([]), { find: found, edge: fakeEdge(everything, seen), env: {}, platform: 'linux',
+    ffmpeg: async () => ({ ok: true, version: '9.1' }) });
   assert.deepEqual(Object.keys(record), ['ok', 'artifex', 'node', 'platform', 'arch', 'user', 'libraryRoot', 'browser', 'outputs', 'optional', 'ms']);
   assert.equal(record.ok, true);
   assert.equal(record.artifex, require('../core/piece.js').VERSION);
@@ -77,7 +78,7 @@ test('doctor: a machine where every output works gives one record with each fiel
   assert.equal(record.libraryRoot, ROOT);
   assert.deepEqual(record.browser, { path: EDGE, source: 'install', version: 'HeadlessEdg/154.0.0.0' });
   assert.deepEqual(record.outputs, { svg: { ok: true }, page: { ok: true }, png: { ok: true }, mp4: { ok: true, h264: true, aac: true } });
-  assert.deepEqual(record.optional, { nodeRaster: null, nodeAudio: null, ffmpeg: null });
+  assert.deepEqual(record.optional, { nodeRaster: null, nodeAudio: null, ffmpeg: { ok: true, version: '9.1' } });
   assert.ok(Number.isInteger(record.ms) && record.ms >= 0);
   assert.equal(seen.options.edge, record.browser.path, 'the browser found is the one launched');
   assert.equal(seen.options.command, 'doctor');
@@ -196,4 +197,36 @@ test('doctor: browser.source names the lookup step that found the browser', asyn
   assert.deepEqual(await source({ PATH: path.join(dir, 'bin'), LOCALAPPDATA: dir }), { path: onPath, source: 'PATH', version: 'HeadlessEdg/154.0.0.0' });
   // A CHROME_PATH at an install path is named by the variable, the step that found it.
   assert.equal((await source({ CHROME_PATH: fixed, ProgramFiles: path.join(dir, 'pf') })).source, 'CHROME_PATH');
+  // An installed browser and a Playwright Chromium on one machine: the installed one is launched.
+  assert.deepEqual(await source({ PLAYWRIGHT_BROWSERS_PATH: path.join(dir, 'pw'), ProgramFiles: path.join(dir, 'pf'), LOCALAPPDATA: dir }),
+    { path: fixed, source: 'install', version: 'HeadlessEdg/154.0.0.0' });
+});
+
+test('doctor: optional.ffmpeg is the version ffmpeg -version prints from PATH, or why there is none', async (t) => {
+  // A stand-in for execFile: records the call and answers with `error` and `stdout`.
+  const answering = (error, stdout, seen = {}) => (file, args, options, done) => {
+    Object.assign(seen, { file, args, options });
+    setImmediate(() => done(error, stdout, ''));
+  };
+  const seen = {};
+  const env = { PATH: '/somewhere' };
+  assert.deepEqual(await probeFfmpeg(env, answering(null, 'ffmpeg version 9.1-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers\nbuilt with gcc\n', seen)),
+    { ok: true, version: '9.1-full_build-www.gyan.dev' });
+  assert.equal(seen.file, 'ffmpeg');
+  assert.deepEqual(seen.args, ['-version']);
+  assert.equal(seen.options.env, env, 'the PATH searched is the environment doctor was given');
+  assert.ok(seen.options.timeout > 0 && seen.options.timeout < 5000, 'a hung ffmpeg cannot hold the record');
+  assert.equal(seen.options.windowsHide, true);
+  await t.test('not on PATH', async () => assert.deepEqual(await probeFfmpeg(env, answering(Object.assign(new Error('spawn ffmpeg ENOENT'), { code: 'ENOENT' }), '')),
+    { ok: false, why: 'no ffmpeg on PATH' }));
+  await t.test('no answer in time', async () => assert.deepEqual(await probeFfmpeg(env, answering(Object.assign(new Error('killed'), { killed: true, signal: 'SIGTERM' }), '')),
+    { ok: false, why: 'ffmpeg -version gave no answer within 1500 ms' }));
+  await t.test('an answer without a version', async () => assert.deepEqual(await probeFfmpeg(env, answering(null, 'something else\n')),
+    { ok: false, why: 'ffmpeg -version printed no version' }));
+  await t.test('doctor reports the probe it ran with its own environment', async () => {
+    const asked = [];
+    const r = await doctor(parseArgs([]), { find: missing, env, platform: 'linux', ffmpeg: async (given) => { asked.push(given); return { ok: false, why: 'no ffmpeg on PATH' }; } });
+    assert.deepEqual(asked, [env]);
+    assert.deepEqual(r.optional, { nodeRaster: null, nodeAudio: null, ffmpeg: { ok: false, why: 'no ffmpeg on PATH' } });
+  });
 });

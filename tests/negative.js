@@ -632,21 +632,46 @@ const MUTATIONS = [
     file: 'tools/check-browser.js',
     from: '[env.CHROME_PATH, env.PUPPETEER_EXECUTABLE_PATH]',
     to: '[env.PUPPETEER_EXECUTABLE_PATH]',
-    expect: 'the lookup takes CHROME_PATH, then PUPPETEER_EXECUTABLE_PATH, then Playwright, then the fixed paths, then PATH',
+    expect: 'the lookup takes CHROME_PATH, then PUPPETEER_EXECUTABLE_PATH, then the fixed paths, then Playwright, then PATH',
   },
   {
     why: 'the browser lookup never searches PATH',
     file: 'tools/check-browser.js',
     from: '      for (const name of names) if (await isFile(path.join(dir, name))) return path.join(dir, name);\n',
     to: '',
-    expect: 'the lookup takes CHROME_PATH, then PUPPETEER_EXECUTABLE_PATH, then Playwright, then the fixed paths, then PATH',
+    expect: 'the lookup takes CHROME_PATH, then PUPPETEER_EXECUTABLE_PATH, then the fixed paths, then Playwright, then PATH',
   },
   {
     why: 'a missing --edge or EDGE_PATH falls through to another browser',
     file: 'tools/check-browser.js',
-    from: '  if (!named) {\n    for (const root of playwrightRoots',
-    to: '  if (true) {\n    for (const root of playwrightRoots',
+    from: '  if (!named) {\n    for (const file of browserCandidates',
+    to: '  if (true) {\n    for (const file of browserCandidates',
     expect: 'a CHROME_PATH that is not there falls through and is named in the refusal; --edge and EDGE_PATH never fall through',
+  },
+  {
+    why: 'a Playwright Chromium is taken before an installed browser on the same machine',
+    file: 'tools/check-browser.js',
+    from: '    for (const file of browserCandidates(env, platform)) {\n      if (await isFile(file)) return file;\n      tried.push(file);\n    }\n'
+      + '    for (const root of playwrightRoots(env, platform)) {\n      const resolved = path.resolve(caller, root);\n      const found = await newestPlaywright(resolved, platform, isFile);\n'
+      + '      if (found) return found;\n      tried.push(path.join(resolved, \'chromium-*\'));\n    }\n',
+    to: '    for (const root of playwrightRoots(env, platform)) {\n      const resolved = path.resolve(caller, root);\n      const found = await newestPlaywright(resolved, platform, isFile);\n'
+      + '      if (found) return found;\n      tried.push(path.join(resolved, \'chromium-*\'));\n    }\n'
+      + '    for (const file of browserCandidates(env, platform)) {\n      if (await isFile(file)) return file;\n      tried.push(file);\n    }\n',
+    expect: 'the lookup takes CHROME_PATH, then PUPPETEER_EXECUTABLE_PATH, then the fixed paths, then Playwright, then PATH',
+  },
+  {
+    why: 'doctor reports no ffmpeg whatever the probe found',
+    file: 'tools/doctor.js',
+    from: 'ffmpeg: await ffmpegAnswer },',
+    to: 'ffmpeg: null },',
+    expect: 'doctor: a machine where every output works gives one record with each field the entry names',
+  },
+  {
+    why: 'the ffmpeg probe takes no version from what ffmpeg -version prints',
+    file: 'tools/doctor.js',
+    from: '/^ffmpeg version (\\S+)/',
+    to: '/^ffmpeg version (\\d+)$/',
+    expect: 'doctor: optional.ffmpeg is the version ffmpeg -version prints from PATH, or why there is none',
   },
   {
     why: 'the oldest Playwright Chromium is taken instead of the newest',

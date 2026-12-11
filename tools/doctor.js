@@ -11,6 +11,7 @@
 //   node tools/doctor.js --need png,mp4   exit 1 when a named output is not possible
 
 const path = require('node:path');
+const { execFile } = require('node:child_process');
 
 const { VERSION } = require('../core/piece.js');
 const { filmConfig, soundConfig } = require('../core/film.js');
@@ -19,6 +20,7 @@ const { callerDirectory } = require('./piece-input.js');
 
 const OUTPUTS = ['svg', 'page', 'png', 'mp4'];
 const TIMEOUT_MS = 4000;
+const FFMPEG_TIMEOUT_MS = 1500;
 const FILM = { size: { w: 1920, h: 1080 }, time: { hz: 30 } };
 const USAGE = 'usage: node tools/doctor.js [--need svg,page,png,mp4] [--edge PATH] [--timeout-ms ' + TIMEOUT_MS + ']';
 const refuse = (cause) => new Error('doctor: ' + cause + '\n' + USAGE);
@@ -50,8 +52,21 @@ function browserSource(file, explicit, env, platform) {
   for (const name of ['EDGE_PATH', 'CHROME_PATH', 'PUPPETEER_EXECUTABLE_PATH']) {
     if (env[name] && path.resolve(caller, env[name]) === file) return name;
   }
-  if (/[\\/]chromium-\d+[\\/]/.test(file)) return 'playwright';
-  return browserCandidates(env, platform).includes(file) ? 'install' : 'PATH';
+  if (browserCandidates(env, platform).includes(file)) return 'install';
+  return /[\\/]chromium-\d+[\\/]/.test(file) ? 'playwright' : 'PATH';
+}
+
+/** ffmpeg on the PATH of `env`: `{ ok: true, version }` as `ffmpeg -version` prints it, or `{ ok: false, why }`. Never rejects. */
+function probeFfmpeg(env = process.env, run = execFile) {
+  return new Promise((resolve) => {
+    run('ffmpeg', ['-version'], { env, timeout: FFMPEG_TIMEOUT_MS, windowsHide: true }, (error, stdout) => {
+      const version = /^ffmpeg version (\S+)/.exec(String(stdout ?? ''))?.[1];
+      if (version) resolve({ ok: true, version });
+      else if (error?.code === 'ENOENT') resolve({ ok: false, why: 'no ffmpeg on PATH' });
+      else if (error?.killed) resolve({ ok: false, why: 'ffmpeg -version gave no answer within ' + FFMPEG_TIMEOUT_MS + ' ms' });
+      else resolve({ ok: false, why: 'ffmpeg -version printed no version' });
+    });
+  });
 }
 
 // A failure's first line and the hints withEdge adds for this tool, without the browser's log.
@@ -81,9 +96,11 @@ async function ask(client, context) {
   };
 }
 
-/** The record. `deps` stands in for the browser lookup, the launch, the environment and the platform in tests. */
-async function doctor(options, { find = findEdge, edge = withEdge, env = process.env, platform = process.platform } = {}) {
+/** The record. `deps` stands in for the browser lookup, the launch, the ffmpeg probe, the environment and the platform in tests. */
+async function doctor(options, { find = findEdge, edge = withEdge, ffmpeg = probeFfmpeg, env = process.env, platform = process.platform } = {}) {
   const started = performance.now();
+  // Asked while the browser starts, so its wait overlaps the browser's.
+  const ffmpegAnswer = ffmpeg(env);
   let browser = null, png, mp4;
   try {
     const file = await find(options.edge, env, platform);
@@ -106,7 +123,7 @@ async function doctor(options, { find = findEdge, edge = withEdge, env = process
     libraryRoot: path.resolve(__dirname, '..'),
     browser,
     outputs,
-    optional: { nodeRaster: null, nodeAudio: null, ffmpeg: null },
+    optional: { nodeRaster: null, nodeAudio: null, ffmpeg: await ffmpegAnswer },
     ms: Math.round(performance.now() - started),
   };
 }
@@ -123,4 +140,4 @@ async function main(args = process.argv.slice(2), { print = console.log, printEr
 
 if (require.main === module) main().then((code) => { process.exitCode = code; }, (error) => { console.error(error.message); process.exitCode = 1; });
 
-module.exports = { parseArgs, doctor, main, browserSource, USAGE };
+module.exports = { parseArgs, doctor, main, browserSource, probeFfmpeg, USAGE };

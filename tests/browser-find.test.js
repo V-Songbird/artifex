@@ -3,11 +3,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
+const { existsSync } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 
-const { findEdge, parseArgs, browserArgs, withEdge } = require('../tools/check-browser.js');
+const { findEdge, browserCandidates, parseArgs, browserArgs, withEdge } = require('../tools/check-browser.js');
+
+// A Linux host with a browser at a fixed install path, as hosted CI runners have, finds it before
+// any Playwright Chromium or PATH name, so the Linux cases below expect it and skip the refusals.
+const linuxInstalled = process.platform === 'linux' ? browserCandidates({}, 'linux').find(existsSync) : undefined;
 
 async function tempDir(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-find-'));
@@ -23,19 +28,20 @@ async function touch(file) {
 
 const refusal = (error) => error.message;
 
-test('the lookup takes CHROME_PATH, then PUPPETEER_EXECUTABLE_PATH, then Playwright, then the fixed paths, then PATH', async (t) => {
+test('the lookup takes CHROME_PATH, then PUPPETEER_EXECUTABLE_PATH, then the fixed paths, then Playwright, then PATH', async (t) => {
   const dir = await tempDir(t);
   const chrome = await touch(path.join(dir, 'chrome-path', 'chrome.exe'));
   const puppeteer = await touch(path.join(dir, 'puppeteer', 'chrome.exe'));
   const playwright = await touch(path.join(dir, 'pw', 'chromium-1200', 'chrome-win64', 'chrome.exe'));
-  const fixed = await touch(path.join(dir, 'pf', 'Google', 'Chrome', 'Application', 'chrome.exe'));
+  const fixed = await touch(path.join(dir, 'pf', 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
   const onPath = await touch(path.join(dir, 'bin', 'chromium.exe'));
   const env = { CHROME_PATH: chrome, PUPPETEER_EXECUTABLE_PATH: puppeteer, PLAYWRIGHT_BROWSERS_PATH: path.join(dir, 'pw'),
     ProgramFiles: path.join(dir, 'pf'), PATH: path.join(dir, 'none') + ';' + path.join(dir, 'bin') };
   assert.equal(await findEdge(undefined, env, 'win32'), chrome);
   assert.equal(await findEdge(undefined, { ...env, CHROME_PATH: undefined }, 'win32'), puppeteer);
-  assert.equal(await findEdge(undefined, { ...env, CHROME_PATH: undefined, PUPPETEER_EXECUTABLE_PATH: undefined }, 'win32'), playwright);
-  assert.equal(await findEdge(undefined, { ...env, CHROME_PATH: undefined, PUPPETEER_EXECUTABLE_PATH: undefined, PLAYWRIGHT_BROWSERS_PATH: undefined, LOCALAPPDATA: dir }, 'win32'), fixed);
+  assert.equal(await findEdge(undefined, { ...env, CHROME_PATH: undefined, PUPPETEER_EXECUTABLE_PATH: undefined }, 'win32'), fixed,
+    'an installed browser wins over a Playwright Chromium on the same machine');
+  assert.equal(await findEdge(undefined, { ...env, CHROME_PATH: undefined, PUPPETEER_EXECUTABLE_PATH: undefined, ProgramFiles: undefined }, 'win32'), playwright);
   assert.equal(await findEdge(undefined, { PATH: env.PATH, LOCALAPPDATA: dir }, 'win32'), onPath);
   assert.equal(await findEdge(undefined, { Path: env.PATH, LOCALAPPDATA: dir }, 'win32'), onPath, 'Windows spells the variable Path');
 });
@@ -61,19 +67,19 @@ test('the newest Chromium under PLAYWRIGHT_BROWSERS_PATH wins by revision number
   const env = { PLAYWRIGHT_BROWSERS_PATH: dir, LOCALAPPDATA: path.join(dir, 'local') };
   assert.equal(await findEdge(undefined, env, 'win32'), newest, 'an empty revision folder and the headless shell are passed over');
   const linux = await touch(path.join(dir, 'chromium-1500', 'chrome-linux64', 'chrome'));
-  assert.equal(await findEdge(undefined, env, 'linux'), linux);
+  assert.equal(await findEdge(undefined, env, 'linux'), linuxInstalled ?? linux);
 });
 
 test('with PLAYWRIGHT_BROWSERS_PATH unset or 0, /opt/pw-browsers and the default Playwright cache are looked at', async (t) => {
   const dir = await tempDir(t);
-  for (const value of [undefined, '0']) {
+  for (const value of linuxInstalled ? [] : [undefined, '0']) {
     const message = await findEdge(undefined, { PLAYWRIGHT_BROWSERS_PATH: value, HOME: dir, PATH: '' }, 'linux').then(() => '', refusal);
     assert.ok(message.includes(path.join('/opt/pw-browsers', 'chromium-*')), message);
     assert.ok(message.includes(path.join(dir, '.cache', 'ms-playwright', 'chromium-*')), message);
   }
   const cache = path.join(dir, 'xdg');
   const found = await touch(path.join(cache, 'ms-playwright', 'chromium-1200', 'chrome-linux', 'chrome'));
-  assert.equal(await findEdge(undefined, { XDG_CACHE_HOME: cache, HOME: dir }, 'linux'), found);
+  assert.equal(await findEdge(undefined, { XDG_CACHE_HOME: cache, HOME: dir }, 'linux'), linuxInstalled ?? found);
   const local = path.join(dir, 'local');
   const win = await touch(path.join(local, 'ms-playwright', 'chromium-1200', 'chrome-win64', 'chrome.exe'));
   assert.equal(await findEdge(undefined, { LOCALAPPDATA: local }, 'win32'), win);
@@ -85,7 +91,8 @@ test('the no-browser refusal lists every place tried, the PATH names once, and n
     ProgramFiles: path.join(dir, 'pf'), PATH: path.join(dir, 'bin') + ';;' + path.join(dir, 'bin2') };
   const message = await findEdge(undefined, env, 'win32').then(() => '', refusal);
   assert.ok(message.startsWith('browser: no browser was found at ' + env.CHROME_PATH + ' or ' + env.PUPPETEER_EXECUTABLE_PATH + ' or '
-    + path.join(env.PLAYWRIGHT_BROWSERS_PATH, 'chromium-*') + ' or ' + path.join(dir, 'pf', 'Microsoft', 'Edge', 'Application', 'msedge.exe') + ' or '), message);
+    + path.join(dir, 'pf', 'Microsoft', 'Edge', 'Application', 'msedge.exe') + ' or ' + path.join(dir, 'pf', 'Google', 'Chrome', 'Application', 'chrome.exe') + ' or '
+    + path.join(dir, 'pf', 'Chromium', 'Application', 'chrome.exe') + ' or ' + path.join(env.PLAYWRIGHT_BROWSERS_PATH, 'chromium-*') + ' or '), message);
   assert.ok(message.endsWith(' or msedge.exe, microsoft-edge.exe, google-chrome.exe, chromium.exe or chromium-browser.exe on PATH'
     + '; use --edge PATH, EDGE_PATH or CHROME_PATH (no browser is downloaded)'), message);
   assert.doesNotMatch(message, /bin2/, 'PATH folders are not listed one by one');
@@ -95,7 +102,8 @@ test('PATH is split by the platform\'s separator and names carry .exe only on Wi
   const dir = await tempDir(t);
   const found = await touch(path.join(dir, 'bin', 'google-chrome'));
   // On Windows a POSIX-separated PATH holds a drive letter, so only test the split where it is safe.
-  if (process.platform !== 'win32') assert.equal(await findEdge(undefined, { PATH: '/nowhere:' + path.dirname(found), HOME: dir }, 'linux'), found);
+  if (process.platform !== 'win32') assert.equal(await findEdge(undefined, { PATH: '/nowhere:' + path.dirname(found), HOME: dir }, 'linux'), linuxInstalled ?? found);
+  if (linuxInstalled) return;
   const message = await findEdge(undefined, { PATH: '', HOME: dir }, 'linux').then(() => '', refusal);
   assert.ok(message.includes(' or msedge, microsoft-edge, google-chrome, chromium or chromium-browser on PATH;'), message);
 });
