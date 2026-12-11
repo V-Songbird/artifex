@@ -5956,7 +5956,9 @@ async function main(capture = captureSheet) {
   });
 }
 
-if (require.main === module) require('./record.js').cli(() => main());
+// --inspect prints its sheet as JSON, so a refusal under it is a record on stdout too.
+const ARGV = process.argv.slice(2);
+if (require.main === module) require('./record.js').cli(() => main(), ARGV.includes('--inspect') ? [...ARGV, '--json'] : ARGV);
 
 module.exports = {
   page, parseArgs, printData, photoCrop, cropReference, measureStyleReference, measureSound, soundProfile, soundStems, shotGaps, silentSpans, SOUND_HELPERS, cellViews, contourStats, styleStats, styleGap, styleText, frameGap, frameText, FRAME_THRESHOLD, FRAME_GRID, planSheet, sweepLabels, planStrip, pixelBounds, measureFrame, frameDetail, gridChange, stripFlags, trustedCell, STRIP_RULES,

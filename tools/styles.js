@@ -23,6 +23,7 @@ const { bundle, html } = require('./build-page.js');
 const { pngWithManifest } = require('../core/export.js');
 const { VectorSurface } = require('../core/surface-vector.js');
 const { withEdge, waitFor, evaluate, evaluateInPieces, pageErrors } = require('./check-browser.js');
+const { success, cli } = require('./record.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const STYLES = path.resolve(__dirname, '..', 'skills', 'artifex', 'styles');
@@ -552,7 +553,7 @@ async function check(name, env = process.env, log = console.log) {
     const problem = fs.existsSync(style.guide) ? guideProblem(fs.readFileSync(style.guide, 'utf8')) : 'is missing';
     if (problem) throw new Error('style: ' + style.name + "'s guide " + style.guide + ' ' + problem);
     log('check ' + style.name + ': built in; its module exports ' + functions.length + ' mark functions and no piece, and its guide has every heading');
-    return;
+    return { name: style.name, source: 'builtin', marks: functions };
   }
   verify(style);
   if (!style.trusted) {
@@ -565,6 +566,7 @@ async function check(name, env = process.env, log = console.log) {
   const names = provePack(style.folder, style.manifest, 'style: ' + style.name + ': ');
   log('check ' + style.name + ': ' + Object.keys(style.manifest.files).length + ' files match style.json, trusted, its guide has every heading, '
     + style.manifest.module + ' loads within the pack\'s own files and exports its ' + names.length + ' mark functions, and each draws the same twice inside its proof\'s box on Artifex ' + VERSION);
+  return { name: style.name, source: 'installed', version: style.manifest.version, folder: style.folder, files: Object.keys(style.manifest.files), marks: names, artifex: VERSION };
 }
 
 // The headings every guide has, in this order, each matched by its start.
@@ -821,6 +823,7 @@ async function pack(options, env = process.env, log = console.log) {
     }
     try { if (old) fs.rmSync(old, { recursive: true, force: true }); }
     catch (error) { log('pack ' + name + ': installed, but the pack it replaced could not be removed from ' + old + ': ' + error.message); }
+    return { name, version: m.version, folder: dest, files: Object.keys(files), marks };
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }
@@ -836,7 +839,7 @@ function list(env = process.env, json = false, log = console.log) {
   const { dir, packs, problems } = scan(env);
   const functions = (exported) => Object.keys(exported).filter((key) => typeof exported[key] === 'function');
   const styles = [...builtins().map((style) => ({ ...style, marks: functions(require(style.module)) })), ...packs.map(({ manifest, hash, ...pack }) => pack)];
-  if (json) { log(JSON.stringify({ home: home(env), packs: dir, styles, problems }, null, 2)); return; }
+  if (json) { log(success('styles', { command: 'list', home: home(env), packs: dir, styles, problems })); return; }
   const width = Math.max(...styles.map((s) => s.name.length), ...problems.map((p) => p.name.length));
   for (const s of styles) {
     const where = s.source === 'builtin' ? 'built in' : 'installed ' + s.version + ', packed with ' + s.artifex + ', ' + (s.trusted ? 'trusted' : 'not trusted');
@@ -848,27 +851,34 @@ function list(env = process.env, json = false, log = console.log) {
   log('Packs are installed in ' + dir + '.');
 }
 
-const USAGE = 'usage: artifex styles [list] [--json] | artifex styles check <name> | artifex styles trust <name> | artifex styles pack <marks.js> …';
+const USAGE = 'usage: artifex styles [list] [--json] | artifex styles check <name> [--json] | artifex styles trust <name> | '
+  + PACK_USAGE.slice('usage: '.length).replace(' [--title', ' [--json] [--title');
 
-async function main(args = process.argv.slice(2), env = process.env, log = console.log) {
+/**
+ * Under --json, list, check and pack print one compact record through `log`
+ * and their prose through `warn`; a refusal's record is record.js cli()'s.
+ */
+async function main(args = process.argv.slice(2), env = process.env, log = console.log, warn = console.error) {
   if (args.includes('--help') || args.includes('-h')) return log(args[0] === 'pack' ? PACK_USAGE : USAGE);
-  if (args[0] === 'pack') return pack(packArgs(args.slice(1)), env, log);
-  const refuse = (cause) => new Error('styles: ' + cause + '\n' + USAGE);
   const json = args.includes('--json');
   const rest = args.filter((arg) => arg !== '--json');
+  const say = json ? warn : log;
+  const record = (command, fields) => { if (json) log(success('styles', { command, ...fields })); };
+  if (rest[0] === 'pack') return record('pack', await pack(packArgs(rest.slice(1)), env, say));
+  const refuse = (cause) => new Error('styles: ' + cause + '\n' + USAGE);
   const option = rest.find((arg) => arg.startsWith('-'));
   if (option) throw refuse('unknown option ' + option);
   const [command = 'list', name, ...extra] = rest;
   if (!['list', 'check', 'trust'].includes(command)) throw refuse('unknown command "' + command + '"');
   if (command === 'list' && name) throw refuse('list takes no style name, got "' + name + '"');
   if (command === 'list') return list(env, json, log);
-  if (json) throw refuse('--json belongs to list, not ' + command);
+  if (json && command === 'trust') throw refuse('--json belongs to list, check and pack, not trust');
   if (!name) throw refuse(command + ' needs a style name; artifex styles lists them');
   if (extra.length) throw refuse(command + ' takes one style name, got "' + rest.slice(1).join('" "') + '"');
-  return command === 'check' ? check(name, env, log) : trust(name, env, log);
+  return command === 'check' ? record('check', await check(name, env, say)) : trust(name, env, log);
 }
 
-if (require.main === module) main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+if (require.main === module) cli(main);
 
 module.exports = {
   home, builtins, markNames, pathProblem, validateManifest, scan, resolve, pieceHint, styleCause, verify, trust, check, list, main, STYLES,

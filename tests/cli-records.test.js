@@ -88,6 +88,20 @@ test('without --json a refusal prints nothing on stdout', async () => {
   assert.match(r.stderr, /^still: unknown option --sed\nusage: /);
 });
 
+test('seeds --inspect prints its sheet as JSON, so a refusal under it is one record on stdout without --json', async (t) => {
+  const flag = await run('tools/contact-sheet.js', ['drift', '--inspect', '--sed', '3']);
+  assert.equal(flag.status, 1);
+  assert.deepEqual(only(flag.stdout), { ok: false, error: { code: 'unknown-option', message: 'seeds: unknown option --sed', got: '--sed', hint: '--seed' } });
+  assert.match(flag.stderr, /^seeds: unknown option --sed\nusage: [^\n]+\n$/, 'the prose stays on stderr');
+  const dir = scratch(t);
+  fs.writeFileSync(path.join(dir, 'bad.cjs'), "module.exports = { name: 'bad', size: { w: 10, h: 10 }, draw() {}, bogusKey: 1 };\n");
+  const contract = await run('tools/contact-sheet.js', ['./bad.cjs', '--inspect'], dir);
+  assert.equal(contract.status, 1);
+  const { error } = only(contract.stdout);
+  assert.deepEqual([error.code, error.path, error.got], ['unknown-key', '', ['bogusKey']]);
+  assert.ok(contract.stderr.startsWith(error.message), 'the prose names the same refusal');
+});
+
 test('a refusal the piece contract makes carries its code, path, expected and got', () => {
   const { failure } = require('../tools/record.js');
   const { validate } = require('../core/piece.js');

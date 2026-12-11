@@ -1345,3 +1345,52 @@ test('kit batchReveal: AABB viewport culling, widthStep quantization, ease, alph
   assert.throws(() => valid.draw(vs, 0, { viewport: [10, 0, 5, 10] }), /^TypeError: kit batchReveal: viewport takes \[x0, y0, x1, y1\]/);
   assert.throws(() => valid.draw(vs, 0, { path2d: 'yes' }), /^TypeError: kit batchReveal: path2d takes a boolean/);
 });
+
+test('styles --json: list, check and pack print one compact record on stdout and their prose on stderr; a refusal is a record', (t) => {
+  const { dir } = tempHome(t);
+  const author = authored(t);
+  const run = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'tools', 'styles.js'), ...args],
+    { cwd: ROOT, encoding: 'utf8', env: { ...process.env, ARTIFEX_HOME: dir }, timeout: 120000 });
+  const one = (r) => {
+    const lines = r.stdout.split('\n').filter(Boolean);
+    assert.equal(lines.length, 1, 'exactly one line on stdout, got ' + JSON.stringify(r.stdout.slice(0, 400)));
+    assert.doesNotMatch(lines[0], /\{\s+"/, 'compact');
+    return JSON.parse(lines[0]);
+  };
+  const folder = path.join(dir, 'styles', 'pointillism');
+  const files = ['lib/ink.js', 'marks.cjs', 'proof.cjs', 'guide.md'];
+  const packed = run('pack', path.join(author, 'marks.js'), '--proof', path.join(author, 'proof.js'), '--name', 'pointillism',
+    '--guide', path.join(author, 'guide.md'), '--summary', 'Dots of unmixed colour.', '--json');
+  assert.equal(packed.status, 0, packed.stderr);
+  assert.deepEqual(one(packed), { ok: true, tool: 'styles', command: 'pack', name: 'pointillism', version: '1.0.0', folder, files, marks: ['dots', 'dash'] });
+  assert.match(packed.stderr, /^pack pointillism: 4 files in [^\n]+\n(?:[^\n]*\n)*Trusted pointillism 1\.0\.0 /);
+  const checked = run('check', 'pointillism', '--json');
+  assert.equal(checked.status, 0, checked.stderr);
+  assert.deepEqual(one(checked), { ok: true, tool: 'styles', command: 'check', name: 'pointillism', source: 'installed', version: '1.0.0', folder, files, marks: ['dots', 'dash'], artifex: VERSION });
+  assert.match(checked.stderr, /^check pointillism: 4 files match style\.json, trusted/);
+  const listed = run('--json');
+  assert.equal(listed.status, 0, listed.stderr);
+  const report = one(listed);
+  assert.deepEqual([report.ok, report.tool, report.command, report.home, report.packs], [true, 'styles', 'list', dir, path.join(dir, 'styles')]);
+  assert.deepEqual(report.styles.map((s) => [s.name, s.trusted]), [['pointillism', true]]);
+  assert.equal(listed.stderr, '');
+  for (const [args, error] of [
+    [['chek', 'pointillism'], { code: 'refused', message: 'styles: unknown command "chek"' }],
+    [['check', 'pointillism', '--nme'], { code: 'unknown-option', message: 'styles: unknown option --nme', got: '--nme', hint: '--name' }],
+    [['trust', 'pointillism'], { code: 'refused', message: 'styles: --json belongs to list, check and pack, not trust' }],
+    [['pack', 'a.cjs', '--prof', 'p.js'], { code: 'unknown-option', message: 'styles pack: unknown option --prof', got: '--prof', hint: '--proof' }],
+  ]) {
+    const refused = run(...args, '--json');
+    assert.equal(refused.status, 1, args.join(' '));
+    assert.deepEqual(one(refused), { ok: false, error }, args.join(' '));
+    assert.ok(refused.stderr.startsWith(error.message + '\nusage: artifex styles '), args.join(' ') + ' keeps its prose on stderr');
+  }
+  const gone = run('check', 'pointillisme', '--json');
+  assert.equal(gone.status, 1);
+  assert.match(one(gone).error.message, /^style: no style named "pointillisme"/);
+});
+
+test('styles usage names every flag pack requires', () => {
+  assert.match(styles.USAGE, /^usage: artifex styles \[list\] \[--json\] \| artifex styles check <name> \[--json\] \| artifex styles trust <name> \| artifex styles pack <marks\.js> --proof <proof\.js> --name <name> --guide <guide\.md> --summary <text> /);
+  assert.doesNotMatch(styles.USAGE, /\n/, 'one line, so a refusal record takes its flags from it');
+});

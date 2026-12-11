@@ -1268,7 +1268,7 @@ test('styles: a refused argument or command is named, then the usage line', asyn
     [['--bogus'], 'styles: unknown option --bogus'],
     [['remove', 'dots'], 'styles: unknown command "remove"'],
     [['list', 'dots'], 'styles: list takes no style name, got "dots"'],
-    [['check', 'dots', '--json'], 'styles: --json belongs to list, not check'],
+    [['trust', 'dots', '--json'], 'styles: --json belongs to list, check and pack, not trust'],
     [['trust'], 'styles: trust needs a style name; artifex styles lists them'],
     [['check', 'a', 'b'], 'styles: check takes one style name, got "a" "b"'],
   ]) await assert.rejects(main(args, {}, () => {}), refusal(cause), args.join(' '));
