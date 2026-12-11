@@ -14,7 +14,7 @@ const {
   main, sheetPlans, sheetStem, sheetWidth, drawsInPage, refuseSheet, soundPicture, soundSummary, beatSummary, shotList, USAGE,
   contactList, CONTACT_WINDOW, MAX_CONTACTS, recordMarks, paintOrder, layerSwaps, partCover, figureFill, silhouette, PAINT, armatureList, jointFaults, armatureText, ARMATURE_RULES,
   viewPlan, planText, planPage, cutPlan, cutOverlay, strayEdge, massShare, litArea, CUT_RULES, joinCut, JOIN_RULES, declaredValues, levelText, failureText,
-  SENSITIVITY, sweepAxes, sweepSensitivity, sensitivityText, applyInspectDefaults, buildInspect,
+  SENSITIVITY, sweepAxes, sweepSensitivity, sensitivityText, applyInspectDefaults, buildInspect, locateSilent,
   contourStats, measureStyleReference, silhouetteCollisions, summarizeCollisions,
   SLIP_RULES, plantedSlip, figureBaseSlip, slipText, onionSummary, measureLoopSeam,
 } = require('../tools/contact-sheet.js');
@@ -264,6 +264,72 @@ test('contact sheet: measureFrame counts marks after reset() or a restore() past
   }, null, 0.5);
   assert.equal(finish.unscaled, 0, "marks after the cell's closing restore()");
   assert.equal('unscaled' in measureFrame(g, (s) => s.fillRect(0, 0, 1, 1)), false, 'no scale, no unscaled count');
+});
+
+// A context that, as Canvas2D does, ignores a style it cannot parse: it takes
+// lowercase #rrggbb as given, `red` and `#f00` as #ff0000, and a gradient object.
+function strictStyleContext() {
+  const gradient = { kind: 'gradient' }, styles = { fillStyle: '#000000', strokeStyle: '#000000' }, calls = [];
+  const parse = (v) => (v === gradient ? v : typeof v !== 'string' ? null : /^#[0-9a-f]{6}$/.test(v) ? v : v === 'red' || v === '#f00' ? '#ff0000' : null);
+  const ctx = {
+    canvas: { width: 2, height: 2 }, gradient, calls,
+    getImageData: () => ({ width: 2, height: 2, data: new Uint8ClampedArray(16) }),
+  };
+  for (const name of ['beginPath', 'moveTo', 'lineTo', 'arc', 'fill', 'stroke', 'fillRect', 'save', 'restore']) ctx[name] = (...args) => { calls.push(name); };
+  for (const key of Object.keys(styles)) {
+    Object.defineProperty(ctx, key, { get: () => styles[key], set: (v) => { const s = parse(v); if (s !== null) styles[key] = s; } });
+  }
+  return ctx;
+}
+
+test('contact sheet: measureFrame counts calls Canvas2D ignores for a NaN or infinite argument and style values it rejects, with the first of each', () => {
+  const ctx = strictStyleContext();
+  const m = measureFrame(ctx, (s) => {
+    s.beginPath(); s.moveTo(0, 0); s.lineTo(NaN, 1); s.lineTo(1, Infinity); s.arc(1, 1, NaN, 0, NaN); s.fill();
+    s.fillRect(0, 0, -Infinity, 1);
+    s.fillStyle = '#ff0000';
+    s.fillStyle = '#f00';
+    s.fillStyle = 'red';
+    s.fillStyle = [255, 0, 0];
+    assert.equal(s.fillStyle, '#ff0000', 'a rejected style leaves the one before it');
+    s.strokeStyle = 'rgb 1 2 3';
+    s.strokeStyle = ctx.gradient;
+    assert.equal(s.strokeStyle, ctx.gradient);
+  });
+  assert.equal(m.nonFinite.count, 4, 'each call counts once, however many of its arguments are not finite');
+  assert.deepEqual([m.nonFinite.first.op, m.nonFinite.first.got], ['lineTo', 'NaN']);
+  assert.equal(typeof m.nonFinite.first.stack, 'string');
+  assert.equal(m.invalidStyles.count, 2, 'a colour given again in another spelling is not rejected');
+  assert.deepEqual([m.invalidStyles.first.op, m.invalidStyles.first.got], ['fillStyle', '[255,0,0]']);
+  assert.equal(m.markCount, 2, 'the ignored calls still reach the context');
+  assert.deepEqual(ctx.calls.filter((c) => c === 'fillRect' || c === 'lineTo').length, 3);
+  const clean = measureFrame(strictStyleContext(), (s) => { s.fillStyle = 'red'; s.fillStyle = 'red'; s.fillRect(0, 0, 1, 1); });
+  assert.deepEqual([clean.nonFinite, clean.invalidStyles], [{ count: 0, first: null }, { count: 0, first: null }]);
+  const infinite = measureFrame(strictStyleContext(), (s) => s.fillRect(0, 0, 1, -Infinity));
+  assert.equal(infinite.nonFinite.first.got, '-Infinity', 'got is a string, since JSON turns NaN and Infinity into null');
+});
+
+test('contact sheet: locateSilent names the first silent call of each kind by file and line and totals them in flags, the stacks dropped', () => {
+  const DRAW = path.join(__dirname, 'fixtures', 'runtime-errors', 'throw-draw.cjs');
+  loadExternal(DRAW);
+  const at = (line) => 'Error\n    at measure (http://127.0.0.1:4000/:9:9)\n    at Object.draw (' + DRAW + ':' + line + ':27)';
+  const sheet = {
+    flags: null,
+    cells: [
+      { error: null, nonFinite: { count: 0, first: null }, invalidStyles: { count: 1, first: { op: 'fillStyle', got: '[1,2,3]', stack: 'Error\n    at elsewhere (core/x.js:1:1)' } } },
+      { error: 'boom' },
+      { error: null, nonFinite: { count: 3, first: { op: 'lineTo', got: 'NaN', stack: at(13) } }, invalidStyles: { count: 2, first: { op: 'strokeStyle', got: 'blue-ish', stack: at(12) } } },
+    ],
+  };
+  assert.equal(locateSilent(sheet, ''), sheet);
+  assert.deepEqual(sheet.cells[2].nonFinite, { count: 3, first: { op: 'lineTo', got: 'NaN', file: DRAW, line: 13 } });
+  assert.deepEqual(sheet.cells[0].invalidStyles.first, { op: 'fillStyle', got: '[1,2,3]', file: null, line: null }, 'no frame in a loaded module, no place');
+  assert.deepEqual(sheet.flags, {
+    nonFinite: { count: 3, first: { op: 'lineTo', got: 'NaN', file: DRAW, line: 13 } },
+    invalidStyles: { count: 3, first: { op: 'fillStyle', got: '[1,2,3]', file: null, line: null } },
+  });
+  const kept = locateSilent({ flags: { empty: [] }, cells: [{ error: null }] }, '');
+  assert.deepEqual(kept.flags, { empty: [], nonFinite: { count: 0, first: null }, invalidStyles: { count: 0, first: null } }, 'a strip keeps its other flags');
 });
 
 test('contact sheet: bundled pages parse in all three modes and preserve the inspection interface', () => {
@@ -5718,7 +5784,10 @@ test('contact sheet: applyInspectDefaults and buildInspect report coreModules, b
     sound: { peakDb: -2.0, rmsDb: { min: -28.5, max: -12.1 }, level: { gain: 24.77, measured: { lufs: -32.4, dbtp: -14.8 } }, error: null },
   };
   const rigInspect = buildInspect(validate(EXAMPLES['rig-probe']), null, rigSheet, [{ file: path.join(__dirname, '..', 'out', 'rig-probe-inspect.png'), width: 480, height: 600 }]);
-  assert.deepEqual(Object.keys(rigInspect).sort(), ['audio', 'bounds', 'contrast', 'coreModules', 'png', 'targets']);
+  assert.deepEqual(Object.keys(rigInspect).sort(), ['audio', 'bounds', 'contrast', 'coreModules', 'invalidStyles', 'nonFinite', 'png', 'targets']);
+  assert.deepEqual([rigInspect.nonFinite, rigInspect.invalidStyles], [{ count: 0, first: null }, { count: 0, first: null }], 'cells without counts count none');
+  const silentCells = [{ ...rigSheet.cells[0], nonFinite: { count: 0, first: null } }, { ...rigSheet.cells[1], nonFinite: { count: 5, first: { op: 'arc', got: 'Infinity', file: 'p.cjs', line: 4 } } }];
+  assert.deepEqual(buildInspect(validate(EXAMPLES['rig-probe']), null, { cells: silentCells }, []).nonFinite, { count: 5, first: { op: 'arc', got: 'Infinity', file: 'p.cjs', line: 4 } });
   for (const mod of ['core/armature.js', 'core/camera.js', 'core/captions.js', 'core/deform.js', 'core/instruments.js', 'core/particles.js', 'core/raster3d.js', 'core/score.js', 'core/solid.js']) {
     assert.ok(rigInspect.coreModules.includes(mod), `expected ${mod} in rig-probe coreModules`);
   }
@@ -5776,8 +5845,10 @@ test('contact sheet: main() with --inspect attaches sheet.inspect to stdout JSON
         sheet: {
           names: ['ext-inspect'],
           cells: [
-            { frame: 0, seconds: 0, seed: 2, bbox: { x: 0, y: 0, width: 120, height: 80 }, coverage: 1, rasterSize: { w: 120, h: 80 }, lightness: { mean: 0.25, min: 0.2, max: 0.8, range: 0.6, p5: 0.2, p95: 0.8 }, error: null },
+            { frame: 0, seconds: 0, seed: 2, bbox: { x: 0, y: 0, width: 120, height: 80 }, coverage: 1, rasterSize: { w: 120, h: 80 }, lightness: { mean: 0.25, min: 0.2, max: 0.8, range: 0.6, p5: 0.2, p95: 0.8 }, error: null,
+              nonFinite: { count: 2, first: { op: 'lineTo', got: 'NaN', stack: 'Error\n    at Object.draw (' + file + ':11:30)' } }, invalidStyles: { count: 0, first: null } },
           ],
+          flags: null,
           smallTargets: [],
         },
       };
@@ -5802,6 +5873,12 @@ test('contact sheet: main() with --inspect attaches sheet.inspect to stdout JSON
   assert.match(emitted.inspect.png[0].path, /probe-inspect\.png$/);
   assert.deepEqual([emitted.inspect.png[0].width, emitted.inspect.png[0].height], [1280, 600]);
   assert.ok(stderr.length > 0, 'human summary goes to stderr');
+  // A silent call is reported, never failed: the run keeps exit 0.
+  const silent = { count: 2, first: { op: 'lineTo', got: 'NaN', file, line: 11 } };
+  assert.deepEqual([emitted.inspect.nonFinite, emitted.flags.nonFinite, emitted.cells[0].nonFinite], [silent, silent, silent]);
+  assert.deepEqual(emitted.inspect.invalidStyles, { count: 0, first: null });
+  assert.notEqual(process.exitCode, 1);
+  assert.ok(stderr.some((line) => /^silent: 2 canvas calls ignored for a NaN or infinite argument, first lineTo\(NaN\) at .*probe\.cjs:11$/.test(line)), stderr.join('\n'));
 
   // Registered sounding timeline through main() with fake capture verifies frames=3, auto sound, and rawTruePeakDb.
   const timelineOut = [];

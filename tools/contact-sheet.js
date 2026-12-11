@@ -1279,6 +1279,12 @@ const PAINT = { fill: 'fillStyle', fillRect: 'fillStyle', fillText: 'fillStyle',
 // restore(), such as a finish's, are not counted. The transform is read at each
 // transform call while the scale is dropped and the count is open, never per
 // mark and never once a restore() on no saves has ended the count.
+// Canvas2D ignores without an error a call given a NaN or infinite number and a
+// fillStyle or strokeStyle it cannot parse, such as an [r, g, b] array:
+// `nonFinite` counts the calls that returned with such an argument, and
+// `invalidStyles` the style values the context kept its old style for, each
+// with its `first` as { op, got, stack }, `got` a string since JSON writes NaN
+// as null.
 function measureFrame(ctx, draw, read, scale) {
   const methods = new Map(), track = scale !== undefined && scale !== 1, kept = [];
   const MOVES = new Set(['restore', 'reset', 'setTransform', 'resetTransform', 'transform', 'scale', 'translate', 'rotate']);
@@ -1286,12 +1292,39 @@ function measureFrame(ctx, draw, read, scale) {
   // marks after it wait in `pending` until a restore() on no saves shows the
   // close came later; after the close, `done` stops the count.
   let markCount = 0, unscaled = 0, reset = false, flat = false, after = false, pending = 0, done = false;
+  const silent = { nonFinite: { count: 0, first: null }, invalidStyles: { count: 0, first: null } };
+  const note = (kind, op, got) => {
+    const one = silent[kind];
+    if (one.count++) return;
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = 50;
+    one.first = { op, got: got.length > 80 ? got.slice(0, 77) + '...' : got, stack: String(new Error(op).stack) };
+    Error.stackTraceLimit = limit;
+  };
+  // A style the context took changes what it reads back. One that reads back
+  // as before was either the same colour or refused: given after a sentinel
+  // colour that differs from the old one, a refused value leaves the sentinel.
+  const setStyle = (target, key, value) => {
+    const before = target[key];
+    target[key] = value;
+    if (target[key] !== before || value === before) return;
+    const sentinel = before === '#010203' ? '#040506' : '#010203';
+    target[key] = sentinel;
+    const mark = target[key];
+    target[key] = value;
+    if (target[key] !== mark) return;
+    target[key] = before;
+    let got;
+    try { got = typeof value === 'string' ? value : JSON.stringify(value); } catch (e) { got = undefined; }
+    note('invalidStyles', key, got === undefined ? String(value) : got);
+  };
   const surface = new Proxy(ctx, {
     get(target, key) {
       const value = Reflect.get(target, key, target);
       if (typeof value !== 'function') return value;
       if (!methods.has(key)) methods.set(key, (...args) => {
         const result = value.apply(target, args);
+        for (const a of args) if (typeof a === 'number' && !Number.isFinite(a)) { note('nonFinite', String(key), String(a)); break; }
         if (track && !done) {
           if (key === 'save') kept.push(reset);
           else if (key === 'restore') {
@@ -1310,13 +1343,16 @@ function measureFrame(ctx, draw, read, scale) {
       });
       return methods.get(key);
     },
-    set(target, key, value) { return Reflect.set(target, key, value, target); },
+    set(target, key, value) {
+      if (key === 'fillStyle' || key === 'strokeStyle') { setStyle(target, key, value); return true; }
+      return Reflect.set(target, key, value, target);
+    },
   });
   draw(surface);
   const { width, height } = ctx.canvas;
   const image = ctx.getImageData(0, 0, width, height);
   if (read) read(image);
-  return { markCount, ...(scale !== undefined && { unscaled }), ...pixelBounds(image) };
+  return { markCount, ...(scale !== undefined && { unscaled }), ...pixelBounds(image), ...silent };
 }
 
 // A time strip's cells are this many pixels wide unless --scale says otherwise,
@@ -2133,6 +2169,52 @@ function locateErrors(sheet, page) {
     if (at) one.errorAt = at;
   }
   return sheet;
+}
+
+// The kinds of call measureFrame counts that Canvas2D ignores without an error.
+const SILENT = ['nonFinite', 'invalidStyles'];
+
+/** Over `cells`, the `kind` measureFrame counted: { count, first }, `first` the earliest cell's. */
+function silentSummary(cells, kind) {
+  let count = 0, first = null;
+  for (const cell of cells || []) {
+    const one = cell && cell[kind];
+    if (!one || !one.count) continue;
+    count += one.count;
+    if (!first) first = one.first;
+  }
+  return { count, first };
+}
+
+/**
+ * Each cell's first silent call of each kind (measureFrame) with its page
+ * `stack` traded for the `file` and `line` errorAt finds, null when no frame
+ * runs in a loaded module, and their totals set on `sheet.flags`, made for a
+ * sheet that has none.
+ */
+function locateSilent(sheet, page) {
+  for (const cell of sheet.cells || []) {
+    for (const kind of SILENT) {
+      const first = cell && cell[kind] && cell[kind].first;
+      if (!first || first.stack === undefined) continue;
+      const at = errorAt(mapBundleStack(first.stack, page));
+      delete first.stack;
+      first.file = at ? at.file : null;
+      first.line = at ? at.line : null;
+    }
+  }
+  sheet.flags = sheet.flags || {};
+  for (const kind of SILENT) sheet.flags[kind] = silentSummary(sheet.cells, kind);
+  return sheet;
+}
+
+/** The line seeds prints for `kind` when the sheet counted any, or null. */
+function silentText(kind, { count, first }) {
+  if (!count) return null;
+  const where = first && first.file ? ` at ${shown(first.file)}:${first.line}` : '';
+  return kind === 'nonFinite'
+    ? `silent: ${count} canvas call${count === 1 ? '' : 's'} ignored for a NaN or infinite argument, first ${first.op}(${first.got})${where}`
+    : `silent: ${count} ${count === 1 ? 'fillStyle or strokeStyle value' : 'fillStyle and strokeStyle values'} the canvas rejected, first ${first.op} = ${first.got}${where}`;
 }
 
 /** The lines seeds prints for a sheet with failures: each distinct error with the cells it hit, the soundtrack's included. */
@@ -4578,6 +4660,15 @@ ${sweeping ? `  var SWEEP = ${json(sweepAxes(count, paramNames, seeds ? seeds.le
           result.t = render.drawFrame(surface, p, solved, at, { scale: k });
         }, function (pixels) { image = pixels; }, STRIP ? k : undefined));
         result.rasterSize = { width: c.width, height: c.height };
+        // Calls Canvas2D ignored without an error: a flag, never a failure.
+        [['nonFinite', ' call(s) ignored for a NaN or infinite argument, first '], ['invalidStyles', ' style value(s) the canvas rejected, first ']].forEach(function (s) {
+          var one = result[s[0]];
+          if (!one.count) return;
+          var line = document.createElement('div');
+          line.className = 'flag';
+          line.textContent = 'silent: ' + one.count + s[1] + one.first.op + (s[0] === 'nonFinite' ? '(' + one.first.got + ')' : ' = ' + one.first.got);
+          cap.appendChild(line);
+        });
 ${sweeping ? '        grids[ri] = frameDetail(image).grid;\n' : ''}        if (STRIP) {
           var d = frameDetail(image), prev = grids[ri - 1], last = results[ri - 1], after = trustedCell(results, lumas, ri - 1);
           result.detail = d.detail;
@@ -5822,7 +5913,7 @@ function buildInspect(piece, external, sheet, shots = []) {
     }
     : null;
   const png = (shots || []).map((shot) => ({ path: shown(shot.file), width: shot.width, height: shot.height }));
-  return { coreModules, bounds, contrast, targets, audio, png };
+  return { coreModules, bounds, contrast, targets, audio, png, nonFinite: silentSummary(cells, 'nonFinite'), invalidStyles: silentSummary(cells, 'invalidStyles') };
 }
 
 // A page Edge draws (--png, --json) tags a plain strip's shots itself, so planStrip skips its Node build.
@@ -5922,6 +6013,7 @@ async function main(capture = captureSheet, argv = process.argv.slice(2), print 
   return capture(html, stem, { cells, width: sheetWidth(count, paramNames, layout), images: args.png, ...launch }, require('./warm-edge.js').warmEdge).then(({ shots, failures, sheet }) => {
     refuseSheet(sheet);
     locateErrors(sheet, html);
+    locateSilent(sheet, html);
     for (const shot of shots) say(`${shown(shot.file)}  ${shot.width} x ${shot.height} px`);
     // Each crop's style gap from the photo; the sheet's JSON holds it as each cell's `style`.
     for (const cell of (reference || styleReference) ? sheet.cells : []) {
@@ -5940,6 +6032,8 @@ async function main(capture = captureSheet, argv = process.argv.slice(2), print 
     }
     say(`${cells} cells, ${failures} failed.`);
     if (failures > 0) for (const line of failureText(sheet)) say(line);
+    // Reported, never failed, as the strip's flags are.
+    for (const kind of SILENT) { const line = silentText(kind, sheet.flags[kind]); if (line) say(line); }
     if (sheet.motion && !sheet.motion.error) say(`motion: median change ${sheet.motion.median}, ${sheet.motion.still.length} still stretch${sheet.motion.still.length === 1 ? '' : 'es'} of ${MOTION.stillSeconds} s or more, ${sheet.motion.jumps.length} frame${sheet.motion.jumps.length === 1 ? '' : 's'} over ${MOTION.jump} times the median with no cut`);
     const pops = sheet.motion && !sheet.motion.error ? sheet.motion.pops || [] : [];
     for (const pop of pops.slice(0, 10)) say(`motion: frame ${pop.frame} (${pop.seconds} s) is one frame ${Math.abs(pop.rise)} levels ${pop.rise > 0 ? 'brighter' : 'darker'} than both neighbours`);
@@ -5967,5 +6061,5 @@ module.exports = {
   main, sheetPlans, sheetStem, sheetWidth, drawsInPage, refuseSheet, soundPicture, soundSummary, beatSummary, shotList, drawSound, SOUND_WAVE, SOUND_ROWS, USAGE, motionSummary, drawMotion, MOTION,
   SENSITIVITY, sweepAxes, sweepSensitivity, sensitivityText,
   contactList, CONTACT_WINDOW, MAX_CONTACTS, recordMarks, paintOrder, layerSwaps, partCover, figureFill, silhouette, silhouetteCollisions, summarizeCollisions, SLIP_RULES, plantedSlip, figureBaseSlip, slipText, onionSummary, drawOnion, measureLoopSeam, drawLoopSeam, PAINT, armatureList, jointFaults, armatureText, ARMATURE_RULES,
-  viewPlan, planText, planPage, parsePlan, cutPlan, cutOverlay, strayEdge, massShare, litArea, CUT_RULES, joinCut, JOIN_RULES, declaredValues, levelText, failureText, locateErrors, readSession, clonesWhole, applyInspectDefaults, buildInspect,
+  viewPlan, planText, planPage, parsePlan, cutPlan, cutOverlay, strayEdge, massShare, litArea, CUT_RULES, joinCut, JOIN_RULES, declaredValues, levelText, failureText, locateErrors, locateSilent, silentSummary, readSession, clonesWhole, applyInspectDefaults, buildInspect,
 };
