@@ -44,8 +44,8 @@ Export external pieces via `module.exports` in `.cjs` files (load from custom No
 | Goal | Command (`node "<library root>/tools/…"`; `npm run` name) |
 |---|---|
 | 0-dep HTML live player | `build-page.js --player "./my-piece.cjs"` (page; compiles `reach()` into one vanilla HTML file; omit `--player` for studio, or `?player=1`) |
-| PNG still or plotter SVG | `still-cli.js "./my-piece.cjs" --scale 8` or `--out "./my-piece.svg"` (still; `--seed`, `--at`, `--session`; see [stills, checks and layers](reference/library.md#stills-checks-and-layers)) |
-| Frame-exact MP4 + audio | `film-cli.js "./my-piece.cjs"` (film; long edge drawn at 1920 px unless `--scale`; `--seed`, `--reframe`, `--session`, `--out`) |
+| PNG still or plotter SVG | `still-cli.js "./my-piece.cjs" --scale 8` or `--out "./my-piece.svg"` (still; `--seed`, `--at`, `--session`, `--check`; [stills, checks, layers](reference/library.md#stills-checks-and-layers)) |
+| Frame-exact MP4 + audio | `film-cli.js "./my-piece.cjs"` (film; long edge 1920 px unless `--scale`; `--seed`, `--reframe`, `--session`, `--out`, `--check`) |
 | Sweeps, strips & metrics | `contact-sheet.js "./my-piece.cjs" --inspect` (seeds; 1-shot PNG + JSON) · `contact-sheet.js "./my-piece.cjs" 9 0.5 --png --json` (`--param`, `--frames`, `--at`, `--shots --cuts`, `--contacts`, `--plan`, `--armature`, `--figure`, `--slip`, `--onion`, `--loop`, `--style-reference`, `--loupe`, `--values`, `--readout`, `--gamut`, `--sound`) |
 | Flash / stitch / replay | `flash-cli.js "./my-piece.cjs"` (flashes; `--mark`) · `stitch.js "./s1.mp4" "./s2.mp4" --out "./full.mp4" --joins` · `replay.js "./out.png" --piece "./my-piece.cjs"` |
 | A core export's signature | `api.js field evenStreamlines` (api; doc comment, parameters, options; `api.js field` lists the exports) |

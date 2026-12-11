@@ -36,9 +36,10 @@ const { success, cli } = require('./record.js');
 const { SOUND_HELPERS, soundPicture, soundSummary, drawSound, silentSpans, contactList, SOUND_WAVE, SOUND_ROWS } = require('./contact-sheet.js');
 // soundInPage runs in Node too (in tests); contact-sheet keeps soundSquares only in the helpers it serializes.
 const soundSquares = new Function(SOUND_HELPERS + '\nreturn soundSquares;')();
+const { parseCheck, cueFrames, filmChecks, checkLine } = require('./check-run.js');
 
 const USAGE = 'usage: artifex film <piece | ./piece.cjs> [--out file.mp4] [--seed n] [--scale n, default 1920 / long edge, at least 1] [--bitrate bit/s] [--shutter n] [--reframe t:WxH,t:WxH,...]'
-  + ' [--session file.session.json] [--fps n] [--captions vtt|srt|both] [--force no-aac|no-webgl2] [--crash-gpu ms] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
+  + ' [--session file.session.json] [--fps n] [--captions vtt|srt|both] [--force no-aac|no-webgl2] [--crash-gpu ms] [--check[=strip,replay]] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
 // A long film takes minutes to draw and encode; the deadline still ends a hung export.
 const TIMEOUT_MS = 600000, MAX_TIMEOUT_MS = 3600000;
 // Bytes carried out of the page per base64 reply: a multiple of 3 (2,359,296 bytes -> 3 MiB base64),
@@ -130,6 +131,11 @@ function parseArgs(args) {
       out.browser.force = force;
     }
     else if (a === '--json') out.json = true;
+    // Strip and replay in this call's browser; check-run.js reads the facts.
+    else if (a === '--check' || a.startsWith('--check=')) {
+      if (out.check) throw refuse('give --check only once');
+      out.check = parseCheck(a, refuse);
+    }
     else if (a.startsWith('--')) throw refuse('unknown option ' + a);
     else if (out.piece) throw refuse('one piece per film, got "' + out.piece + '" and "' + a + '"');
     else out.piece = a;
@@ -138,6 +144,7 @@ function parseArgs(args) {
   if (out.piece && out.style) throw refuse('give a piece or --style, not both; got "' + out.piece + '" and --style ' + out.style);
   // Only an .mp4 is written, so a slip of the option never replaces a piece or its data.
   if (out.out !== null && !/\.mp4$/i.test(out.out)) throw refuse('--out must name an .mp4 file, got ' + out.out);
+  if (out.check && out.crashGpu !== undefined) throw refuse('give --check or --crash-gpu, not both: a crashed export is a probe, not a film to check');
   return out;
 }
 
@@ -347,9 +354,12 @@ async function exportFilm(target, film = {}, browser = {}, crashGpu, edge = with
     const { report, length = 0, sound } = await exported;
     pageErrors(client, context);
     context.phase = 'film transfer ' + target.name;
+    // --check reads the film in this page after its transfer, which clears __artifexFilmBytes.
+    if (target.check) await evaluate(client, 'window.__replayBytes = globalThis.__artifexFilmBytes, true');
     const bytes = await readFilmBytes(client, length);
     pageErrors(client, context);
-    return { browser: context.version.Browser, report, bytes, sound, ...(crashed !== undefined && { crashed }) };
+    const checked = target.check ? await filmChecks(client, context, bytes, report, sound, target) : null;
+    return { browser: context.version.Browser, report, bytes, sound, ...(crashed !== undefined && { crashed }), ...(checked && { checked }) };
   });
 }
 
@@ -428,6 +438,18 @@ function filmLooks(target, report) {
 }
 
 /**
+ * The cue frames of `target`'s built state at the film's seed and box
+ * timeline, for --check's strip: none for a piece that fails to build.
+ */
+function checkCues(target) {
+  const declared = validate(target.external ? target.external.piece : EXAMPLES[target.name]);
+  const built = target.reframe ? atBox(declared, target.reframe) : declared;
+  if (!built.time) return [];
+  const solved = solve(built, target.seed ?? built.seed);
+  return solved.stages.error ? [] : cueFrames(solved.state, built.time.hz);
+}
+
+/**
  * The film's looks as one state line: how many are missing, stale (older than
  * the module named) and fresh, each count with its looks' names, then where
  * films.md defines them.
@@ -441,9 +463,13 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   if (args.includes('--help') || args.includes('-h')) return console.log(USAGE);
   const options = parseArgs(args);
   const target = filmTarget(options, cwd);
+  if (options.check) {
+    if (target.session) throw refuse('give --check only for a timed piece: a session\'s film is checked by artifex replay beside its session');
+    Object.assign(target, { check: options.check, cues: checkCues(target) });
+  }
   // A warm Edge from npm run edge -- start, when one runs; crashing a GPU process takes a cold one.
   const edge = options.crashGpu === undefined ? require('./warm-edge.js').freshEdge : undefined;
-  const { browser, report, bytes, sound = null, crashed } = await run(target, options.film, options.browser, options.crashGpu, edge);
+  const { browser, report, bytes, sound = null, crashed, checked = null } = await run(target, options.film, options.browser, options.crashGpu, edge);
   // A film cut short in transfer is never written.
   if (bytes.length !== report.bytes) throw new Error(`film: ${bytes.length} of the film's ${report.bytes} bytes arrived; nothing was written`);
   fs.mkdirSync(path.dirname(target.file), { recursive: true });
@@ -474,6 +500,12 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
     ? { presses: target.session.presses, smallTargets: target.session.smallTargets, ...(target.session.unreachable && target.session.unreachable.length && { unreachable: target.session.unreachable }) }
     : null;
   const sidecar = { file: target.file, piece: target.name, browser, ...report, ...(forced && { forced }), ...(gpuCrash && { gpuCrash }), ...(decoded && { decoded }), ...(writtenCaptions && { captions: writtenCaptions }), ...(autoReport && { smallTargets: autoReport.smallTargets, autoSession: autoReport }), looks };
+  // --check's strip beside the film, an earlier run's removed, and its facts in the report.
+  const stripFile = target.file + '.strip.png';
+  if (options.check) fs.rmSync(stripFile, { force: true });
+  const strip = checked && checked.strip && { path: stripFile, width: checked.strip.width, height: checked.strip.height, frames: checked.strip.cells.map((c) => c.frame) };
+  if (strip) fs.writeFileSync(stripFile, Buffer.from(checked.strip.png, 'base64'));
+  if (checked) Object.assign(sidecar, { looks: { ...looks, ...(strip && { strip }) }, checks: checked.checks });
   fs.writeFileSync(reportFile, JSON.stringify(sidecar, null, 2) + '\n');
   const crashNote = !gpuCrash ? '' : gpuCrash.crashed ? ' GPU process crashed ' + gpuCrash.atMs + ' ms into the export.' : ' The export ended before ' + gpuCrash.atMs + ' ms, so the GPU process was not crashed.';
   const soundNote = !decoded ? '' : decoded.file ? ' Decoded soundtrack: ' + shown(soundFile) + '.' : ' The soundtrack could not be decoded to draw it: ' + decoded.error + '.';
@@ -487,6 +519,7 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   say('film' + (forced ? ' with ' + FORCED[forced].means : '') + ': ' + shown(target.file) + ': ' + filmNote(report) + drawn + crashNote + soundNote + captionsNote + sessionNote + ' Report: ' + shown(reportFile));
   const smallLine = autoReport && smallTargetsLine(autoReport.smallTargets);
   if (smallLine) say(smallLine);
+  if (checked) say(checkLine('film', checked.checks, strip && { ...strip, path: shown(stripFile) }));
   const sized = (file) => ({ path: file, bytes: fs.statSync(file).size });
   if (options.json) {
     console.log(success('film', {
@@ -494,14 +527,17 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
       outputs: [
         { path: target.file, bytes: bytes.length, width: report.width, height: report.height, frames: report.frames, seconds: report.seconds },
         sized(reportFile), ...(decoded && decoded.file ? [{ ...sized(soundFile), width: decoded.width, height: decoded.height }] : []), ...(writtenCaptions || []).map((c) => sized(c.file)),
+        ...(strip ? [{ ...sized(stripFile), width: strip.width, height: strip.height }] : []),
       ],
       ms: { total: report.totalMs, draw: report.drawMs, convert: report.convertMs, encodeWait: report.encodeWaitMs, flash: report.flashMs, sound: report.soundMs },
     }));
   }
   // filmLooks does not track session strips (which npm run seeds draws with --session), so a session's film states no looks.
   if (!target.session) console.error(looksLine(looks));
+  // Exit 1 on a fact the checks measured; the film and its report are written first.
+  if (checked && checked.checks.failed.length) process.exitCode = 1;
 }
 
 if (require.main === module) cli(main);
 
-module.exports = { parseArgs, filmTarget, exportInPage, filmSlice, readFilmBytes, soundInPage, crashAfter, exportFilm, filmLooks, main, TIMEOUT_MS, TRANSFER_SLICE, USAGE };
+module.exports = { parseArgs, filmTarget, checkCues, exportInPage, filmSlice, readFilmBytes, soundInPage, crashAfter, exportFilm, filmLooks, main, TIMEOUT_MS, TRANSFER_SLICE, USAGE };

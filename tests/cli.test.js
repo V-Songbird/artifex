@@ -1460,4 +1460,22 @@ test('film and still: a piece declaring play.targets synthesizes auto-sessions w
   assert.equal(ft.session.name, 'targets-game-auto.session.json');
   assert.deepEqual(ft.session.presses.map((p) => p.name), ['pad', 'pin']);
   assert.deepEqual(ft.session.smallTargets, [{ name: 'pin', label: 'Tiny pin', w: 12, h: 12 }]);
+
+  // --check reads a timed film or a frame drawn without a session, refused before Edge starts.
+  await assert.rejects(film.main([piecePath, '--check'], async () => assert.fail('no film is exported'), dir),
+    refusal('film: give --check only for a timed piece: a session\'s film is checked by artifex replay beside its session'));
+  await assert.rejects(still.main([piecePath, '--at', '0.5', '--check'], async () => assert.fail('no frame is drawn'), dir),
+    refusal('still: give --check only for a frame drawn without a session: a session\'s frame is checked by artifex replay beside its session'));
+});
+
+test('film and still: --check argument refusals are named, then the usage line', async (t) => {
+  const film = require('../tools/film-cli.js'), still = require('../tools/still-cli.js');
+  for (const [parse, args, cause] of [
+    [film.parseArgs, ['readout', '--check', '--check=replay'], 'film: give --check only once'],
+    [film.parseArgs, ['readout', '--check=sound'], 'film: --check takes strip, replay or both, comma-separated, got "sound"'],
+    [film.parseArgs, ['readout', '--check', '--crash-gpu', '10'], 'film: give --check or --crash-gpu, not both: a crashed export is a probe, not a film to check'],
+    [still.parseArgs, ['specimen', '--check=strip,strip'], 'still: --check names each check once, got strip,strip'],
+    [still.parseArgs, ['specimen', '--check', '--out', 'a.svg'], 'still: --check draws and replays a PNG in Edge, and an SVG is drawn in Node; check the SVG with artifex replay'],
+    [still.parseArgs, ['specimen', '--check', '--session', 'a.session.json'], 'still: give --check only without --session: a session\'s frame is checked by artifex replay beside its session'],
+  ]) await t.test(args.join(' '), () => assert.throws(() => parse(args), refusal(cause)));
 });

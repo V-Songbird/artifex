@@ -28,9 +28,10 @@ const { targetsAt, smallTargets } = require('../core/play.js');
 const { timeoutArg } = require('./check-browser.js');
 const { callerDirectory, shown, quote, hint, resolvePiece, sessionInput, autoSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
+const { parseCheck, stillChecks, checkLine } = require('./check-run.js');
 
 const USAGE = 'usage: artifex still <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--at s] [--scale k] [--box WxH]'
-  + ' [--session file.session.json] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
+  + ' [--session file.session.json] [--check[=strip,replay]] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
 /** A refused argument: its cause, then the usage line. */
 const refuse = (cause) => new Error('still: ' + cause + '\n' + USAGE);
 
@@ -71,6 +72,11 @@ function parseArgs(args) {
     else if (a === '--timeout-ms') out.browser.timeoutMs = timeoutArg(value(i++), refuse, { max: 3600000 });
     else if (a === '--headed') out.browser.headed = true;
     else if (a === '--json') out.json = true;
+    // Strip and replay in this call's browser; check-run.js reads the facts.
+    else if (a === '--check' || a.startsWith('--check=')) {
+      if (out.check) throw refuse('give --check only once');
+      out.check = parseCheck(a, refuse);
+    }
     else if (a.startsWith('--')) throw refuse('unknown option ' + a);
     else if (out.piece) throw refuse('one piece per still, got "' + out.piece + '" and "' + a + '"');
     else out.piece = a;
@@ -81,6 +87,8 @@ function parseArgs(args) {
   if (out.out !== null && !/\.(png|svg)$/i.test(out.out)) throw refuse('--out must name a .png or .svg file, got ' + out.out);
   out.svg = out.out !== null && /\.svg$/i.test(out.out);
   if (out.svg && out.scale !== null) throw refuse('--scale sets a PNG\'s pixels; an SVG is drawn at the design box');
+  if (out.check && out.svg) throw refuse('--check draws and replays a PNG in Edge, and an SVG is drawn in Node; check the SVG with artifex replay');
+  if (out.check && out.session) throw refuse('give --check only without --session: a session\'s frame is checked by artifex replay beside its session');
   return out;
 }
 
@@ -132,6 +140,17 @@ async function drawStill(target, options, edge) {
   const session = target.session ? { file: target.session.file, name: target.session.name } : null;
   // A warm Edge from npm run edge -- start, when one runs; a session changes the page, so it goes cold.
   const inEdge = edge ?? (session ? undefined : require('./warm-edge.js').warmEdge);
+  // --check strips and replays the drawn PNG in the same page, before the browser closes.
+  if (options.check) {
+    let checked = null;
+    const open = (page, opts, work) => (inEdge ?? require('./check-browser.js').withEdge)(page, opts, async (client, context) => {
+      const drawn = await work(client, context);
+      checked = await stillChecks(client, context, drawn, { ...target, check: options.check });
+      return drawn;
+    });
+    const out = await require('./styles.js').pngInEdge(target.external, target.name, seed, target.t, width, options.browser, options.box, open, 'still', null, true);
+    return { ...out, checked };
+  }
   return require('./styles.js').pngInEdge(target.external, target.name, seed, target.t, width, options.browser, options.box, inEdge, 'still', session, true);
 }
 
@@ -147,7 +166,8 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   const started = Date.now();
   const options = parseArgs(args);
   const target = stillTarget(options, cwd);
-  const { bytes, manifest, monotony } = await draw(target, options);
+  if (options.check && target.session) throw refuse('give --check only for a frame drawn without a session: a session\'s frame is checked by artifex replay beside its session');
+  const { bytes, manifest, monotony, checked = null } = await draw(target, options);
   fs.mkdirSync(path.dirname(target.file), { recursive: true });
   fs.writeFileSync(target.file, bytes);
   // Replay reads a session's frame beside the session it was played from.
@@ -169,14 +189,24 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   }
   const smallLine = smallTargetsLine(small);
   if (smallLine) say(smallLine);
+  // --check's strip beside the PNG, an earlier run's removed.
+  const stripFile = target.file + '.strip.png';
+  if (options.check) fs.rmSync(stripFile, { force: true });
+  const strip = checked && checked.strip && { path: stripFile, width: checked.strip.width, height: checked.strip.height };
+  if (strip) fs.writeFileSync(stripFile, Buffer.from(checked.strip.png, 'base64'));
+  if (checked) say(checkLine('still', checked.checks, strip && { ...strip, path: shown(stripFile) }));
+  // Exit 1 on a fact the checks measured; the PNG is written first.
+  if (checked && checked.checks.failed.length) process.exitCode = 1;
   if (!options.json) return;
   const scale = options.svg ? 1 : options.scale ?? 1;
   console.log(success('still', {
     piece: manifest.piece, seed: manifest.seed, at: options.at,
-    outputs: [{ path: target.file, bytes: bytes.length, width: target.piece.size.w * scale, height: target.piece.size.h * scale }],
+    outputs: [{ path: target.file, bytes: bytes.length, width: target.piece.size.w * scale, height: target.piece.size.h * scale },
+      ...(strip ? [{ path: stripFile, bytes: fs.statSync(stripFile).size, width: strip.width, height: strip.height }] : [])],
     ms: { total: Date.now() - started },
     ...(monotony && monotony.length && { monotony }),
     ...(small && small.length && { smallTargets: small }),
+    ...(checked && { looks: { ...(strip && { strip }) }, checks: checked.checks }),
   }));
 }
 
