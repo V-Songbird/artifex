@@ -22,8 +22,8 @@ function ringOf(name, pts, min) {
 }
 
 /**
- * Cut a polygon, holes allowed, into triangles that cover it exactly: earcut
- * (vendored in core/earcut.js). `outer` and each hole are closed rings of
+ * Cut a polygon, holes allowed, into triangles that cover it exactly, by ear
+ * clipping (core/earcut.js). `outer` and each hole are closed rings of
  * [x, y] points, the closing point not repeated. Returns [a, b, c] point
  * triples, copies of the input points; no point is added.
  *
@@ -49,8 +49,7 @@ function triangulate(outer, holes = []) {
 }
 
 /**
- * Delaunay triangulation of a point set: Delaunator (vendored in
- * core/delaunator.js), decided with exact predicates. No triangle's circumcircle
+ * Delaunay triangulation of a point set (core/delaunator.js), decided with exact predicates. No triangle's circumcircle
  * holds another point, so the triangles are as fat as the points allow.
  * Returns { triangles, hull }: index triples into `points`, and the convex
  * hull as indices in order. A repeated point appears in no triangle; fewer
@@ -66,7 +65,7 @@ function delaunay(points) {
 
 /**
  * Voronoi cells of a point set, clipped to `bounds` [x0, y0, x1, y1]:
- * d3-delaunay (vendored in core/d3-delaunay.js). Cell i is the region nearer
+ * core/d3-delaunay.js. Cell i is the region nearer
  * to points[i] than to any other point, a closed ring with its closing point
  * not repeated; a repeated point's cell is empty.
  */

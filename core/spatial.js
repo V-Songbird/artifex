@@ -29,7 +29,7 @@ function ringOf(name, pts, min) {
 }
 
 /**
- * A point index (kdbush, vendored in core/kdbush.js) over `points`, built once.
+ * A point index (core/kdbush.js) over `points`, built once.
  * `within(p, r)` returns the indices into `points` of every point at distance
  * r or less from p, in ascending order: the same answer as testing each point,
  * without visiting most of them.
@@ -53,8 +53,7 @@ function pointIndex(points) {
 }
 
 /**
- * The largest circle inside a polygon, holes allowed: polylabel (vendored in
- * core/polylabel.js), its centre the pole of inaccessibility. `outer` and each
+ * The largest circle inside a polygon, holes allowed (core/polylabel.js), its centre the pole of inaccessibility. `outer` and each
  * hole are rings of [x, y] points, the closing point not repeated. Returns
  * { centre, radius }; radius is the distance from centre to the nearest edge,
  * within `precision` design units of the largest possible.
@@ -75,8 +74,8 @@ function innerCircle(outer, holes = [], precision = 1) {
 /**
  * Points scattered over `bounds` [x0, y0, x1, y1] no closer than `radius` to
  * each other, added until no tried candidate fits, so a small gap can remain,
- * mostly at the edges: Bridson's Poisson-disk
- * method, from fast-2d-poisson-disk-sampling (vendored in core/poisson-disk.js),
+ * mostly at the edges: the Poisson-disk
+ * method (core/poisson-disk.js),
  * with every random draw R(name, 'poissonDisk', i) for i = 0, 1, 2 and so on.
  * The same seed and name give the same points in the same order, all inside
  * bounds.

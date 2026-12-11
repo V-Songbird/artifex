@@ -212,7 +212,7 @@ dots/
 - **`demo.cjs`** is a piece that draws the gallery's bird ([`tools/gallery-subject.js`](../../tools/gallery-subject.js)) with the pack's mark functions. It may require only its pack's listed files, `artifex/core/<file>.js`, `artifex/site/subject.js` (the bird) and `artifex/styles/kit.js` (the shared helpers). Declare one or two parameters, so a page that shows it has sliders.
 - **The pack folder** passes `npm run styles -- check`.
 
-An item holds nothing else. It has no picture, because the card draws the bird with the pack's marks. No file in an item may name a private working record such as `.private/` or `docs/tasks/`. No code or data file may hold an address with a scheme such as `https://`, or call a loading API such as `fetch` or `import()`. An address in a comment is allowed.
+An item holds nothing else. It has no picture, because the card draws the bird with the pack's marks. No file in an item may name a private working record; `npm run gallery` refuses one and names the path it found. No code or data file may hold an address with a scheme such as `https://`, or call a loading API such as `fetch` or `import()`. An address in a comment is allowed.
 
 `npm run gallery -- <folder>` checks a gallery folder, and stops at the first failure with its reason:
 

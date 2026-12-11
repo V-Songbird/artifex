@@ -707,7 +707,7 @@ function blur(a, cols, rows, sigma) {
   return out;
 }
 
-// The structure tensor of a colour image (Di Zenzo 1986): per cell, the sums
+// The structure tensor of a colour image: per cell, the sums
 // over the three OKLab channels of gx*gx, gx*gy and gy*gy, each then blurred,
 // so a cell knows how its neighbourhood changes and along which line.
 function tensor(grid, smooth) {
@@ -786,7 +786,7 @@ function spread(lab, cells) {
 /**
  * The image cut into about `n` (default 64) blocks of like colour that hold
  * together, by growing them all at once from an even grid of seeds, nearest
- * first in colour and place (SNIC, Achanta and Süsstrunk 2017). Returns
+ * first in colour and place (SNIC). Returns
  * `{ cols, rows, label, regions, at }`: `label` gives each cell of the cols x
  * rows grid its block's index, `at(u, v)` the block at a point of the image,
  * and `regions` each block's `{ colour, share, centre: [u, v], box: [u0, v0,

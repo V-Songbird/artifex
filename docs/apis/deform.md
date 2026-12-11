@@ -6,7 +6,7 @@ related_files: ["core/deform.js", "core/mesh.js", "core/geom.js", "core/armature
 
 # Shapes bent by pins
 
-Import helpers from `core/deform.js`. A hinged figure bends only at its joints. A painted shape, such as a leaf, a sleeve, a tail or a whole body drawn as one outline, should bend along its length. Mesh the outline once, pin a few of its points, move the pins by the playhead, and the rest of the shape follows: each small piece turns as it must but keeps its size and form as nearly as it can, after Sorkine and Alexa (2007).
+Import helpers from `core/deform.js`. A hinged figure bends only at its joints. A painted shape, such as a leaf, a sleeve, a tail or a whole body drawn as one outline, should bend along its length. Mesh the outline once, pin a few of its points, move the pins by the playhead, and the rest of the shape follows: each small piece turns as it must but keeps its size and form as nearly as it can.
 
 | Function | Returns |
 | --- | --- |
@@ -41,7 +41,7 @@ The cost of one bend grows with the points times `rounds`. A smaller `spacing` b
 
 ## Pins carried by bones
 
-A painted outline can follow a [depth armature](piece-api.md#depth-armature) without bone weights. Each bone carries a few pins inside its own length, and the bend fills the rest. That makes the bones rigid and lets the outline bend at the joints. The same split works in skinning tools, where a handle's points take the handle's motion and an energy shapes the rest (Jacobson, *Skinning*, SIGGRAPH course 2014), and in puppet tools that leave a gap between rigid sticks so the shape bends there.
+A painted outline can follow a [depth armature](piece-api.md#depth-armature) without bone weights. Each bone carries a few pins inside its own length, and the bend fills the rest. That makes the bones rigid and lets the outline bend at the joints.
 
 - **Pins sit inside the bone, never on the joint.** Leave a gap at each end of a bone, so the mesh around the joint is free to fold. A gap of about the limb's width over the bone's length is a starting value, judged on a proof. Pins on the joint itself pinch the inner side of the bend.
 - **Carry each pin in its bone's frame.** Store each pin's place on the rest pose as a share along the bone and an offset across it. Each frame, put it at the same share along the posed bone, and scale the offset by the bone's projected width. A bone turned toward the viewer then shortens, and the outline shortens with it.

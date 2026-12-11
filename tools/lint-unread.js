@@ -193,8 +193,8 @@ function unreadNames(files) {
   const hits = [];
   let declared = 0;
   for (const [file, src] of files) {
-    // Vendored third-party code is kept as published, whole: its names read
-    // others, but an API it ships and nobody calls is not ours to delete.
+    // Vendored code is kept as published, whole: its names read others, but
+    // an API it ships and nobody calls is not ours to delete.
     if (vendored.has(file)) continue;
     const names = declarations(src);
     const members = new Map();

@@ -1,8 +1,7 @@
 // A drawn shape bent by a few pins: the shape is meshed once, and each frame
 // the mesh moves so that the pins sit where they are put and every small
 // piece of the shape keeps its own form as nearly as it can, turning but not
-// stretching (Sorkine & Alexa 2007, "As-rigid-as-possible surface modeling",
-// in the plane). Frame-pure: the answer depends on the pins alone.
+// stretching (as-rigid-as-possible, in the plane). Frame-pure: the answer depends on the pins alone.
 //
 // Nothing here knows what kind of art a piece makes.
 'use strict';

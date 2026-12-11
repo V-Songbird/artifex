@@ -1,6 +1,5 @@
-// Vendored from kdbush 4.1.0 (https://github.com/mourner/kdbush),
-// file index.js, converted to CommonJS with no other change.
-// Licence: ISC, reproduced in core/kdbush.LICENSE.
+// Vendored from a published library, converted to CommonJS with no other change.
+// Licence: core/kdbush.LICENSE.
 
 'use strict';
 

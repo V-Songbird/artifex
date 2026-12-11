@@ -1,5 +1,5 @@
 'use strict';
-// Scores an agent run from the JSONL transcript a Claude Code subagent leaves,
+// Scores an agent run from the JSONL transcript its agent host leaves,
 // and compares two scores. It counts calls, reads and refusals; it judges nothing
 // about what the run made.
 const fs = require('fs');

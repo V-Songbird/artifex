@@ -14,8 +14,8 @@ function whole(who, what, v, min) {
 }
 
 /**
- * `k` onsets spread as evenly as `n` steps allow (Toussaint 2005, the
- * Euclidean rhythms): a list of `n` true and false, the first always an onset
+ * `k` onsets spread as evenly as `n` steps allow (Euclidean
+ * rhythms): a list of `n` true and false, the first always an onset
  * when `k` is over 0. `rotation` (default 0) starts the pattern that many
  * steps later. euclid(3, 8) is the tresillo: x . . x . . x .
  */
@@ -41,7 +41,7 @@ function tones(chord) {
 }
 
 /**
- * The triad one small step away (Cohn 1997): each move keeps two notes and
+ * The triad one small step away: each move keeps two notes and
  * shifts the third by a semitone or a tone, and turns major into minor or
  * back. 'P' keeps root and fifth (C major to C minor), 'R' goes to the
  * relative (C major to A minor), 'L' moves the root down a semitone (C major
@@ -59,8 +59,8 @@ function shift(chord, moves) {
 }
 
 /**
- * Where each voice goes for the next chord with the least motion (Tymoczko
- * 2006): `from` is the voices' notes, low to high; `chord` the pitch classes
+ * Where each voice goes for the next chord with the least motion:
+ * `from` is the voices' notes, low to high; `chord` the pitch classes
  * to reach. Every voice lands on a note of the chord, every pitch class is
  * sounded when there are voices enough, no voice crosses another, and the sum
  * of the moves in semitones is the least there is. Among equal sums it takes
@@ -203,8 +203,8 @@ const KINDS = [undefined, 'return', 'peak'];
 const TURN = 0.6;
 
 /**
- * A beat grid that breathes with the form, after the KTH performance rules
- * (Friberg, Bresin and Sundberg 2006). `plan` lists the form's sections in
+ * A beat grid that breathes with the form, by a set of
+ * performance rules. `plan` lists the form's sections in
  * order, `[{ name, bars, kind }]`, `kind` 'return' for a section that brings
  * the theme back and 'peak' for the high point. `opt` is `bars()`'s, plus how
  * far each rule reaches. Every section's downbeat stays where `bars(opt)` puts
@@ -218,7 +218,7 @@ const TURN = 0.6;
  *   last bar broadens; the peak holds that level;
  * - the close (`close`, the final tempo): the last section's last bar slows on
  *   the stopping runner's curve, v(x) = (1 + (w^q - 1) x)^(1/q) with q 3
- *   (Friberg and Sundberg 1999), and fades.
+ *   and fades.
  * Returns the frozen grid of `bars(opt)` with `seconds` and `frame` warped,
  * `level(bar, beat)`, a gain near 1 for the note's velocity, and the `plan`.
  * Past the plan's last bar the grid is straight and the level 1.

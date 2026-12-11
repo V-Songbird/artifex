@@ -1,6 +1,5 @@
-// Vendored from d3-delaunay 6.0.4 (https://github.com/d3/d3-delaunay),
-// files src/path.js, polygon.js, voronoi.js and delaunay.js joined in that order, converted to CommonJS with no other change.
-// Licence: ISC, reproduced in core/d3-delaunay.LICENSE.
+// Vendored from a published library, converted to CommonJS with no other change.
+// Licence: core/d3-delaunay.LICENSE.
 
 'use strict';
 

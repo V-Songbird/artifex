@@ -251,7 +251,7 @@ const MAX_CELLS = 2 ** 22;
 
 /**
  * Lines along a direction field that fill `bounds`, evenly spaced and as long
- * as the space allows (Jobard & Lefer 1997). Each line is walked both ways
+ * as the space allows. Each line is walked both ways
  * from its seed. A seed starts only `separation` away from every line laid
  * before it; a line ends only when it comes within `gap` (default half of
  * `separation`) of another line or of its own earlier part; and each line laid
@@ -469,7 +469,7 @@ function runsWhere(pts, keep) {
   return runs;
 }
 
-/** A polyline without the points that lie within `slack` of the line left (Douglas and Peucker 1973). */
+/** A polyline without the points that lie within `slack` of the line left. */
 function straightened(pts, slack) {
   const keep = new Uint8Array(pts.length);
   keep[0] = keep[pts.length - 1] = 1;
@@ -496,7 +496,7 @@ function lattice([x0, y0, x1, y1], cols, rows) {
   return points.sort((a, b) => far(a) - far(b));
 }
 
-// Truncation radius multiple c = r * a = 1 (Lagae et al. 2009: sqrt(-ln(0.05)/pi) ≈ 0.98)
+// Truncation radius multiple c = r * a = 1 (sqrt(-ln(0.05)/pi) ≈ 0.98)
 // and matched Padé-Gaussian decay kappa = pi * c^2 - 2 so (1 - t)^2 / (1 + k1*t + k2*t^2 + k3*t^3)
 // matches exp(-pi * a^2 * d^2) to O(d^4) near 0 and reaches 0 with zero slope at d = r.
 const GABOR_CUTOFF = 1;
@@ -575,7 +575,7 @@ function poissonCdf(mu) {
 }
 
 /**
- * Deterministic Sparse Gabor Noise (Lagae et al. 2009), addressed via `R = rng(seed)`.
+ * Deterministic Sparse Gabor Noise, addressed via `R = rng(seed)`.
  * Returns a pure scalar field `(x, y) => value` with zero mean and 3-sigma scale ~[-1, 1].
  * `orientation` (angle in radians, `[dx, dy]` vector, or `(x, y) => angle | [dx, dy]`)
  * sets the streak/crest direction; the harmonic carrier oscillates across it at

@@ -694,16 +694,16 @@ promise across browser rasterization paths.
 
 ## Sources and limits
 
-The water layer follows Curtis, Anderson, Seims, Fleischer and Salesin, "Computer-Generated Watercolor" (SIGGRAPH 1997):
+The water layer:
 
 - shallow water moved by its pressure, the paper's slope and the tilt;
 - pigment that floats, settles into the hollows and lifts again;
 - capillary water that widens a drying area;
 - faster drying at the wet edge, which makes the dark rim.
 
-The body paint follows Baxter, Wendt and Lin, "IMPaSTo" (NPAR 2004): a wet layer over a dry one, with bristles that each lay down and pick up paint.
+The body paint: a wet layer over a dry one, with bristles that each lay down and pick up paint.
 
-These parts are Artifex's own and come from no paper:
+These parts are Artifex's own:
 
 - the brush's flood past its bristles into standing water;
 - the bead along a tilted wash's low edge, and the drips it lets go;

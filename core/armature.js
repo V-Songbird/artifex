@@ -214,8 +214,7 @@ function project(segments, { view = [0, 0, 1], up = [0, -1, 0], focal = Infinity
 }
 
 /**
- * Solves a chain of any number of joints toward `target` by FABRIK (Aristidou
- * and Lasenby, 2011): each pass pulls the chain from its end to the target and
+ * Solves a chain of any number of joints toward `target` by FABRIK: each pass pulls the chain from its end to the target and
  * back to its root, keeping every segment's length. Joints are all `[x, y]` or
  * all `[x, y, z]`; the result has the same form. A target beyond the chain's
  * length straightens it toward the target. `pole` turns each middle joint, about

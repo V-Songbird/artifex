@@ -16,38 +16,12 @@
 // metrics table to show what the letters look like.
 //
 // FACES. That face is `mono`, the default; nothing below changes it. The other
-// faces are Hershey fonts, proportional and in the same units (3 Hershey units
+// faces are vector fonts, proportional and in the same units (3 font units
 // to 1, cap line 0, baseline 7, left bearing at x 0): ASCII 32 to 126 from the
-// Hershey records below, extended with Spanish glyphs and common symbols
-// (`°`, `—`, `«`, `»`, `€`) built in each face's stroke style:
-// sans from futural.jhf, serif timesr.jhf, italic timesi.jhf, bold
-// timesrb.jhf, script scripts.jhf and gothic gothiceng.jhf.
-// The data is the .jhf files of https://github.com/kamalmostafa/hershey-fonts
-// (from http://emergent.unpythonic.net/software/hershey), each glyph's record
-// kept as written there, not in the NTIS format. Their use restriction:
-//
-//   This distribution of the Hershey Fonts may be used by anyone for
-//   any purpose, commercial or otherwise, providing that:
-//     1. The following acknowledgements must be distributed with
-//        the font data:
-//        - The Hershey Fonts were originally created by Dr.
-//          A. V. Hershey while working at the U. S.
-//          National Bureau of Standards.
-//        - The format of the Font data in this distribution
-//          was originally created by
-//            James Hurt
-//            Cognition, Inc.
-//            900 Technology Park Drive
-//            Billerica, MA 01821
-//            (mit-eddie!ci-dandelion!hurt)
-//     2. The font data in this distribution may be converted into
-//        any other format *EXCEPT* the format distributed by
-//        the U.S. NTIS (which organization holds the rights
-//        to the distribution and use of the font data in that
-//        particular format). Not that anybody would really
-//        *want* to use their format... each point is described
-//        in eight bytes as "xxx yyy:", where xxx and yyy are
-//        the coordinate values as ASCII numbers.
+// records below, extended with Spanish glyphs and common symbols
+// (`°`, `—`, `«`, `»`, `€`) built in each face's stroke style: sans, serif,
+// italic, bold, script and gothic. The font data's use terms are in
+// core/stroke-font.LICENSE.
 
 'use strict';
 
@@ -230,7 +204,7 @@ function faceOf(opts) {
 }
 
 // Per-face slant and x-height used to build extended Spanish and symbol glyphs
-// in each Hershey face's geometry.
+// in each face's geometry.
 const FACE_STYLE = {
   sans: { slant: 0, xTop: 7 / 3 },
   serif: { slant: 0, xTop: 7 / 3 },
@@ -326,7 +300,7 @@ function hersheyMark(face, mark, cx, cap) {
 }
 
 // Add the 16 Spanish glyphs and 5 non-ASCII symbols (° — « » €) to one
-// decoded Hershey face map without modifying any ASCII 32..126 record.
+// decoded face map without modifying any ASCII 32..126 record.
 function extendHershey(face, map) {
   const { slant, xTop } = FACE_STYLE[face];
   // 1. Accented Spanish letters: base glyph + face-styled diacritic.
@@ -357,7 +331,7 @@ function extendHershey(face, map) {
     map.set(ch, { runs: [...body, ...hersheyMark(face, mark, cx, cap)], advance: src.advance });
   }
   // 2. Turned Spanish punctuation: 180-degree rotation of ! and ?, hung to
-  // Hershey's descender depth (7/3 below baseline, starting at x-height 7/3).
+  // The faces' descender depth (7/3 below baseline, starting at x-height 7/3).
   for (const [turned, upright] of [['¡', '!'], ['¿', '?']]) {
     const src = map.get(upright);
     const runs = shiftRuns(rot180Runs(src.runs, src.advance / 2, 3.5), 0, 7 / 3);
@@ -387,7 +361,7 @@ function extendHershey(face, map) {
     }
     map.set('°', { runs, advance: adv });
   }
-  // 4. Em dash (—): wider than hyphen at Hershey's midline (y = 4).
+  // 4. Em dash (—): wider than hyphen at the faces' midline (y = 4).
   {
     const adv = 28 / 3;
     const runs = face === 'bold' || face === 'gothic'
@@ -438,7 +412,7 @@ function extendHershey(face, map) {
   }
 }
 
-// One character of a Hershey face, decoded once per face: its runs in font
+// One character of a vector face, decoded once per face: its runs in font
 // units and its advance, the record's right bearing less its left. A record is
 // the two bearings, then x,y pairs as letters counted from 'R', " R" lifting
 // the pen.
@@ -478,7 +452,7 @@ function runCount(text, opts) {
 
 /**
  * A face's `ascent`, `descent` and `leading` in cap heights; the default face's
- * are the exported ones. A Hershey face is measured over its ASCII 32..126
+ * are the exported ones. A vector face is measured over its ASCII 32..126
  * glyphs (accented capitals are excluded, as in `mono`, so setting them never
  * re-spaces stacked text), and its brackets rise and hang furthest (script's
  * swashes hang deeper still). Its `leading` leaves the default face's clear
@@ -507,7 +481,7 @@ const plain = (opts) => opts === undefined || (faceOf(opts) === 'mono' && !opts.
 
 // Where each character of `str` starts, from 0 in design units, and where the
 // line ends: the last ink box's right edge in mono, the last advance in a
-// Hershey face, whose bearings are part of its spacing. A character a face
+// vector face, whose bearings are part of its spacing. A character a face
 // lacks takes the space's advance.
 function layout(str, size, opts) {
   const face = faceOf(opts);
@@ -670,11 +644,11 @@ function display(g, str, x, y, size, opts = {}) {
 
 module.exports = { glyph, missing, runCount, width, text, display, metrics, GLYPHS, ascent, descent, leading, faces: FACES, KERN };
 
-// The Hershey faces named in the header: per face, the 95 .jhf records of
+// The vector faces named in the header: per face, the 95 records of
 // ASCII 32 to 126 in order, each without its glyph number and vertex count,
 // joined by tabs.
 const HERSHEY = {
-  sans: // futural.jhf
+  sans:
     "JZ\tMWRFRT RRYQZR[SZRY\tJZNFNM RVFVM\tH]SBLb RYBRb RLOZO RKUYU\tH\\PBP_ RTBT_ RYIWGTFPFMGKIK"
     + "KLMMNOOUQWRXSYUYXWZT[P[MZKX\tF^[FI[ RNFPHPJOLMMKMIKIIJGLFNFPGSHVHYG[F RWTUUTWTYV[X[ZZ[X[VYTW"
     + "T\tE_\\O\\N[MZMYNXPVUTXRZP[L[JZIYHWHUISJRQNRMSKSIRGPFNGMIMKNNPQUXWZY[[[\\Z\\Y\tMWRHQGRFSGSIR"
@@ -706,7 +680,7 @@ const HERSHEY = {
     + "PFPHQJRKSMSOQQ RRCQEQGRISJTLTNSPORSTTVTXSZR[Q]Q_Ra RQSSUSWRYQZP\\P^Q`RaTb\tNVRBRb\tKYPBRCSDT"
     + "FTHSJRKQMQOSQ RRCSESGRIQJPLPNQPURQTPVPXQZR[S]S_Ra RSSQUQWRYSZT\\T^S`RaPb\tF^IUISJPLONOPPTSVT"
     + "XTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
-  serif: // timesr.jhf
+  serif:
     "JZ\tMWRFQHRTSHRF RRHRN RRYQZR[SZRY\tI[NFMGMM RNGMM RNFOGMM RWFVGVM RWGVM RWFXGVM\tH]SBLb RYB"
     + "Rb RLOZO RKUYU\tH\\PBP_ RTBT_ RXIWJXKYJYIWGTFPFMGKIKKLMMNOOUQWRYT RKKMMONUPWQXRYTYXWZT[P[MZK"
     + "XKWLVMWLX\tF^[FI[ RNFPHPJOLMMKMIKIIJGLFNFPGSHVHYG[F RWTUUTWTYV[X[ZZ[X[VYTWT\tF_[NZO[P\\O\\N["
@@ -761,7 +735,7 @@ const HERSHEY = {
     + " RJMPM RTMZM\tI[WML[ RXMM[ RMMLQLMXM RL[X[XWW[\tKYTBRCQDPFPHQJRKSMSOQQ RRCQEQGRISJTLTNSPORST"
     + "TVTXSZR[Q]Q_Ra RQSSUSWRYQZP\\P^Q`RaTb\tNVRBRb\tKYPBRCSDTFTHSJRKQMQOSQ RRCSESGRIQJPLPNQPURQTP"
     + "VPXQZR[S]S_Ra RSSQUQWRYSZT\\T^S`RaPb\tF^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
-  italic: // timesi.jhf
+  italic:
     "JZ\tMXUFTGRS RUGRS RUFVGRS RPYOZP[QZPY\tI[PFNM RQFNM RYFWM RZFWM\tH]SBLb RYBRb RLOZO RKUYU\t"
     + "H]TBL_ RYBQ_ RZJYKZL[K[JZHYGVFRFOGMIMKNMONVRXT RMKOMVQWRXTXWWYVZS[O[LZKYJWJVKULVKW\tF^[FI[ R"
     + "NFPHPJOLMMKMIKIIJGLFNFPGSHVHYG[F RWTUUTWTYV[X[ZZ[X[VYTWT\tF_[NZO[P\\O\\N[MZMYNXPVUTXRZP[M[JZ"
@@ -819,7 +793,7 @@ const HERSHEY = {
     + "LYNYRZUZWY RNYR[U[WYXW\tKYTBRCQDPFPHQJRKSMSOQQ RRCQEQGRISJTLTNSPORSTTVTXSZR[Q]Q_Ra RQSSUSWRY"
     + "QZP\\P^Q`RaTb\tNVRBRb\tKYPBRCSDTFTHSJRKQMQOSQ RRCSESGRIQJPLPNQPURQTPVPXQZR[S]S_Ra RSSQUQWRYS"
     + "ZT\\T^S`RaPb\tF^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
-  bold: // timesrb.jhf
+  bold:
     "JZ\tMXRFQGQIRQ RRFRTST RRFSFST RSFTGTISQ RRXQYQZR[S[TZTYSXRX RRYRZSZSYRY\tI[NFMGMM RNGMM RNF"
     + "OGMM RWFVGVM RWGVM RWFXGVM\tH]SBLb RYBRb RLOZO RKUYU\tH\\PBP_ RTBT_ RXKXJWJWLYLYJXHWGTFPFMGK"
     + "IKLLNOPURWSXUXXWZ RLLMNOOUQWRXT RMGLILKMMONUPXRYTYWXYWZT[P[MZLYKWKUMUMWLWLV\tF^[FI[ RNFPHPJO"
@@ -912,7 +886,7 @@ const HERSHEY = {
     + "RISJTLTNSPORSTTVTXSZR[Q]Q_Ra RQSSUSWRYQZP\\P^Q`RaTb\tNVRBRb\tKYPBRCSDTFTHSJRKQMQOSQ RRCSESGR"
     + "IQJPLPNQPURQTPVPXQZR[S]S_Ra RSSQUQWRYSZT\\T^S`RaPb\tF^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVU"
     + "XUZT[Q[O",
-  script: // scripts.jhf
+  script:
     "JZ\tMXUFTGRS RUGRS RUFVGRS RPYOZP[QZPY\tI[PFNM RQFNM RYFWM RZFWM\tH]SBLb RYBRb RLOZO RKUYU\t"
     + "H]TBL_ RYBQ_ RZJYKZL[K[JZHYGVFRFOGMIMKNMONVRXT RMKOMVQWRXTXWWYVZS[O[LZKYJWJVKULVKW\tF^[FI[ R"
     + "NFPHPJOLMMKMIKIIJGLFNFPGSHVHYG[F RWTUUTWTYV[X[ZZ[X[VYTWT\tE_\\N[O\\P]O]N\\M[MYNWPRXPZN[K[HZG"
@@ -966,7 +940,7 @@ const HERSHEY = {
     + "LVNSPRRRTTTVSXQZN[P\\Q^QaPdOfMgLfLdMaP^S\\WYZV\tKYTBRCQDPFPHQJRKSMSOQQ RRCQEQGRISJTLTNSPORST"
     + "TVTXSZR[Q]Q_Ra RQSSUSWRYQZP\\P^Q`RaTb\tNVRBRb\tKYPBRCSDTFTHSJRKQMQOSQ RRCSESGRIQJPLPNQPURQTP"
     + "VPXQZR[S]S_Ra RSSQUQWRYSZT\\T^S`RaPb\tF^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
-  gothic: // gothiceng.jhf
+  gothic:
     "JZ\tLXRFQGOHQIRT RRISHRGQHRIRT RRFSGUHSIRT RRXPZR[TZRX RRYQZSZRY\tI[NFMGMM RNGMM RNFOGMM RWF"
     + "VGVM RWGVM RWFXGVM\tH]SBLb RYBRb RLOZO RKUYU\tH\\PBP_ RTBT_ RTFVGWIWKYJXHWGTFPFMGKIKLLNOPURW"
     + "SXUXXWZ RXJWH RLLMNOOUQWRXT RMYLW RMGLILKMMONUPXRYTYWXYWZT[P[MZLYKWMVMXNZP[\tF^[FI[ RNFPHPJO"

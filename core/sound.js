@@ -496,7 +496,7 @@ function ambience(ctx, R, name, at, spec) {
   const faded = (i) => (i >= fadeN && n - 1 - i >= fadeN ? 1 : 0.5 - 0.5 * Math.cos(Math.PI * Math.min(i / fadeN, (n - 1 - i) / fadeN)));
   if (level > 0) ['bed left', 'bed right'].forEach((side, c) => {
     const data = buf.getChannelData(c);
-    // Two state-variable band-passes in a row (Zavalishin's), stable at any corner and
+    // Two zero-delay state-variable band-passes in a row, stable at any corner and
     // steep enough that the band, not the hiss around it, is heard; retuned every 32 samples.
     const st = [0, 0, 0, 0];
     let a1 = 0, a2 = 0, a3 = 0, keep = 0, gain = 0;
@@ -1107,8 +1107,7 @@ function formant(ctx, R, name, at, spec) {
 }
 
 /**
- * A sustained bowed-string digital waveguide (Smith 1986; McIntyre, Schumacher &
- * Woodhouse 1983), rendered offline into a mono buffer started at `at` seconds:
+ * A sustained bowed-string digital waveguide, rendered offline into a mono buffer started at `at` seconds:
  * two fractional-delay string segments meet at fractional bridge distance
  * `position` (default 0.13, from 0.05 sul ponticello to 0.48 sul tasto) under a
  * nonlinear stick-slip bow reflection curve driven by `pressure` (default 0.5).
@@ -1309,7 +1308,7 @@ function nextPrime(n) {
 /**
  * Depth-coupled stereo room reverberator combining a seeded Filtered Velvet
  * Noise early reflection cluster with an 8-channel unitary Walsh-Hadamard
- * Feedback Delay Network (Jot & Chaigne 1991; Välimäki et al. 2013), returned
+ * Feedback Delay Network, returned
  * as an unnormalized `ConvolverNode` (`conv.normalize = false`).
  *
  * `z` (0 near to 1 far, default 0) couples scene depth to room acoustics: as `z`
@@ -1406,7 +1405,7 @@ function reverb(ctx, R, name, opts = {}) {
 }
 
 /**
- * Aeroacoustic wind and object swings (Selfridge, Moffat & Reiss 2017), started
+ * Aeroacoustic wind and object swings, started
  * at `at` seconds and lasting `length`, rendered offline into a stereo (or mono)
  * buffer: brown-noise obstacle wake high-passed at `colour * u(t)` scaling in
  * intensity with the eighth power of air speed `u(t)`, plus an optional narrow

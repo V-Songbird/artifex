@@ -29,8 +29,7 @@
 // NAME ("has not declared vector output") instead of emitting a file that is
 // silently wrong.
 //
-// The verdict is Sprott's, from Strange Attractors: Creating Patterns in Chaos
-// (1993): iterate, and call the result UNBOUNDED, FIXED POINT, PERIODIC or
+// The verdict: iterate, and call the result UNBOUNDED, FIXED POINT, PERIODIC or
 // STRANGE. About 1.7% of random coefficient sets in this family are strange
 // (measured: 69 of 4,000), so a piece that assumed instead of measuring would be
 // drawing a dot, a loop or nothing at all 98% of the time.
@@ -49,7 +48,7 @@ const FOOT = 104;                   // deeper foot: a plate is hung, not centred
 const COLS = W - 2 * M;             // one density cell per design unit
 const ROWS = H - M - FOOT;
 
-// The map: a Sprott quadratic, twelve coefficients rolled in [-1.2, 1.2].
+// The map: a quadratic, twelve coefficients rolled in [-1.2, 1.2].
 //   x' = a0 + a1 x + a2 xx + a3 xy + a4 y + a5 yy
 //   y' = a6 + a7 x + a8 xx + a9 xy + a10 y + a11 yy
 const SPAN = 1.2;
@@ -362,7 +361,7 @@ function coefficients(R, trial) {
 }
 
 /**
- * Sprott's verdict: UNBOUNDED, FIXED POINT, PERIODIC or STRANGE.
+ * The verdict: UNBOUNDED, FIXED POINT, PERIODIC or STRANGE.
  *
  * Two orbits a hair apart, renormalised every step, and the growth of the gap
  * averaged: that is the largest Lyapunov exponent, and its sign is what

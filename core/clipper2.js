@@ -1,13 +1,9 @@
-// Vendored from clipper2-js 1.2.4 (https://github.com/IRobot1/clipper2-ts/tree/master/projects/clipper2-js),
-// a port of Angus Johnson's Clipper2 (https://github.com/AngusJohnson/Clipper2),
-// file fesm2020/clipper2-js.mjs, converted to CommonJS. Port errors are fixed
-// to match the C# original: in ClipperOffset.offsetPoint each vertex joins the
-// edge before it (C#'s `ref k`, which the port lost) and sinA, not cosA, is
-// clamped to [-1, 1]; a one-point open line offsets to a square from
+// Vendored from a published library, converted to CommonJS. Fixes kept: in
+// ClipperOffset.offsetPoint each vertex joins the edge before it and sinA, not
+// cosA, is clamped to [-1, 1]; a one-point open line offsets to a square from
 // (x - d, y - d) to (x + d, y + d), not one of no size; and points are compared
-// by their coordinates, as C#'s Point64 struct is, not by object identity.
-// No other change.
-// Licence: BSL-1.0, reproduced in core/clipper2.LICENSE.
+// by their coordinates, not by object identity. No other change.
+// Licence: core/clipper2.LICENSE.
 
 'use strict';
 

@@ -10,7 +10,7 @@ Import these subject-independent helpers from `core/geom.js`. Points are finite 
 
 These operations use JavaScript double arithmetic. Segment calculations avoid squaring unscaled lengths, so uniformly tiny or large geometry is supported. No snapping tolerance is applied.
 
-`segmentIntersection` and `pointInPoly` decide with exact orientation predicates (Shewchuk's adaptive method, vendored from robust-predicates in `core/robust-predicates.js`). Whether two segments meet, touch or overlap, and which side of an edge a point lies on, is correct even one ulp from a degenerate case. A crossing point that is not an input endpoint is still computed in doubles. The other operations are not exact: near-collinear data, extreme ratios of coordinate magnitudes, or detail smaller than the precision at its coordinate origin can lose accuracy there. Do not treat this API as a robust polygon-boolean kernel.
+`segmentIntersection` and `pointInPoly` decide with exact orientation predicates (an adaptive method, in `core/robust-predicates.js`). Whether two segments meet, touch or overlap, and which side of an edge a point lies on, is correct even one ulp from a degenerate case. A crossing point that is not an input endpoint is still computed in doubles. The other operations are not exact: near-collinear data, extreme ratios of coordinate magnitudes, or detail smaller than the precision at its coordinate origin can lose accuracy there. Do not treat this API as a robust polygon-boolean kernel.
 
 ## Closest point and distance
 
@@ -70,7 +70,7 @@ For a closed-shape offset, or a band round a line that merges where it meets its
 
 ## Triangles, Delaunay and Voronoi
 
-Import these three from `core/mesh.js`, kept apart so a page that never uses them does not carry them. They come from vendored libraries, kept as published in `core/` with their licences beside them: earcut 3.2.4, Delaunator 5.1.0 (on the exact predicates above) and d3-delaunay 6.0.4, all ISC. Rings are arrays of `[x, y]` points with the closing point not repeated.
+Import these three from `core/mesh.js`, kept apart so a page that never uses them does not carry them. They sit in `core/earcut.js`, `core/delaunator.js` (on the exact predicates above) and `core/d3-delaunay.js`, each with its licence beside it. Rings are arrays of `[x, y]` points with the closing point not repeated.
 
 | Function | Returns |
 | --- | --- |
@@ -89,17 +89,17 @@ voronoi([[2, 2], [8, 8]], [0, 0, 10, 10]);
 
 ## Point index, inner circle and Poisson-disk scatter
 
-Import these three from `core/spatial.js`, kept apart from `core/geom.js` like `core/mesh.js`. They come from vendored libraries, kept in `core/` with their licences beside them: kdbush 4.1.0 and polylabel 2.1.0 with its queue tinyqueue 3.0.0, all ISC, and fast-2d-poisson-disk-sampling 1.0.3, MIT. The scatter's one change from the published code: it must be given a random source, and has no fallback to `Math.random`.
+Import these three from `core/spatial.js`, kept apart from `core/geom.js` like `core/mesh.js`. They sit in `core/kdbush.js`, `core/polylabel.js` with its queue `core/tinyqueue.js`, and `core/poisson-disk.js`, each with its licence beside it. The scatter must be given a random source, and has no fallback to `Math.random`.
 
 | Function | Returns |
 | --- | --- |
 | `pointIndex(points)` | An index built once over `points`. Its `within(p, r)` returns the indices into `points` of every point at distance `r` or less from `p`, in ascending order: the same list as testing each point. |
-| `innerCircle(outer, holes = [], precision = 1)` | `{ centre, radius }`: the largest circle inside `outer` and outside each hole, found by polylabel. `radius` is the distance from `centre` to the nearest edge, within `precision` design units of the largest possible. |
+| `innerCircle(outer, holes = [], precision = 1)` | `{ centre, radius }`: the largest circle inside `outer` and outside each hole. `radius` is the distance from `centre` to the nearest edge, within `precision` design units of the largest possible. |
 | `poissonDisk(R, name, bounds, radius)` | Points inside `bounds` `[x0, y0, x1, y1]`, no two closer than `radius`, added until no tried candidate fits; a small gap can remain, mostly at the edges. |
 
 - `within` costs about the number of points it returns, not the number of points in the index. In one measurement over 100,000 points, 2,000 queries of radius 10 took 17 ms through the index and 1,206 ms as a scan of every point.
 - `innerCircle` takes rings with the closing point not repeated; their winding does not matter. Its centre suits a mark that must stay clear of the edges, even in a bent shape whose `centroid` falls outside it. When the narrower side of the outer ring's box is no wider than `precision`, it returns the box's top-left corner with radius 0.
-- `poissonDisk` uses Bridson's method. Every random number it uses is `R(name, 'poissonDisk', i)`, for `i` counting from 0, so the same seed and `name` give the same points in the same order. The closest pair is `radius` apart, to within rounding. The number of points follows from the bounds and the radius: about 0.9 × width × height / radius². A radius so small that (width / radius) × (height / radius) passes about 2 million throws `RangeError`.
+- `poissonDisk` uses the active-list Poisson-disk method. Every random number it uses is `R(name, 'poissonDisk', i)`, for `i` counting from 0, so the same seed and `name` give the same points in the same order. The closest pair is `radius` apart, to within rounding. The number of points follows from the bounds and the radius: about 0.9 × width × height / radius². A radius so small that (width / radius) × (height / radius) passes about 2 million throws `RangeError`.
 
 Too few points, a bad `bounds` or a bad `R` or `name` throws `TypeError` naming the function; a non-finite point throws the same `geometry:` error as `core/geom.js`; a bad radius or precision throws `RangeError` naming the function.
 

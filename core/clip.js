@@ -1,9 +1,9 @@
 // Polygon booleans and offsets: union, intersection, difference and xor of
 // closed shapes, and the outline at a distance round closed shapes or open
-// lines, from Clipper2 (vendored in core/clipper2.js). Kept apart from geom.js
+// lines, from a vendored library (core/clipper2.js). Kept apart from geom.js
 // so a site shot that never requires clip.js does not load it.
 //
-// Clipper2 works on integers: every coordinate is multiplied by `scale`
+// The library works on integers: every coordinate is multiplied by `scale`
 // (default 1000) and rounded, so results sit on a grid of 1 / scale design
 // units, and divided back on the way out.
 //
@@ -13,7 +13,7 @@
 
 const { Clipper, ClipperOffset, ClipType, Paths64, Path64, Point64, FillRule, JoinType, EndType } = require('./clipper2.js');
 
-// Past 2^25 grid units, Clipper2's products of coordinates leave the integers
+// Past 2^25 grid units, the library's products of coordinates leave the integers
 // a double holds exactly. The bound holds for inputs and, in offset, for the
 // farthest an outline can reach: a coordinate plus the distance times the
 // larger of miterLimit and 2.
@@ -114,13 +114,13 @@ function offset(shapes, distance, { closed = true, join = 'miter', end = 'butt',
     throw new RangeError(`offset: distance ${distance} at scale ${scale} reaches past ${LIMIT} grid units; use a smaller scale`);
   }
   if (!closed && distance * scale < 0.25) return [];
-  // Clipper2 reads every ring's winding from the lowest one, so rings wound
+  // The clipper reads every ring's winding from the lowest one, so rings wound
   // otherwise would be lost; merged rings wind as the booleans' results do.
   if (closed) paths = Clipper.BooleanOp(ClipType.Union, paths, new Paths64(), rule);
   const co = new ClipperOffset(miterLimit);
   co.addPaths(paths, joinType, endType);
   const out = new Paths64();
-  // Clipper2 takes an open line's delta as the band's full width.
+  // The offsetter takes an open line's delta as the band's full width.
   co.execute(distance * scale * (closed ? 1 : 2), out);
   return fromPaths(out, scale);
 }

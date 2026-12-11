@@ -19,7 +19,7 @@
 //
 // Bodies that turn are a second solver beside the first: boxes and convex
 // shapes with an angle, a spin and the inertia their shape gives, solved by
-// the vendored planck (core/planck.js) against the same fixed walls and logged
+// the physics solver (core/planck.js) against the same fixed walls and logged
 // in the same contact log. Bodies and particles do not meet each other.
 
 'use strict';
@@ -211,7 +211,7 @@ function convexSignedDist(wx, wy, poly, orient) {
 /**
  * The `bodies` of a spec, checked, each with its corners relative to its
  * origin and its area: a box `width` by `height` centred on (x, y), or the
- * convex shape its `points` go round. `h` is the length of a substep: planck
+ * convex shape its `points` go round. `h` is the length of a substep: the solver
  * turns a body at most a quarter turn a step, so a faster start spin is
  * refused.
  */
@@ -264,7 +264,7 @@ function readBodies(list, h) {
     const extent = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
     return { x: b.x, y: b.y, angle, vx, vy, spin, mass, hold, box: points === undefined ? [width, height] : null, corners, area: Math.abs(area), extent };
   });
-  // planck merges corners closer than half its linearSlop, in units of the
+  // The solver merges corners closer than half its linearSlop, in units of the
   // median extent, and makes a shape left with fewer than 3 a box 2 units
   // wide: such a body would collide as a shape it is not.
   if (shapes.some((s) => !s.box)) {
@@ -280,13 +280,13 @@ function readBodies(list, h) {
 }
 
 /**
- * Solve the bodies with planck, the walls fixed, one world step per substep:
+ * Solve the bodies with the physics solver, the walls fixed, one world step per substep:
  * poses and motions per frame, and the contacts as the particles' log words
- * them. planck's tolerances suit bodies about 1 unit across, so every length,
+ * them. The solver's tolerances suit bodies about 1 unit across, so every length,
  * position, speed and gravity is divided by U, the median of the bodies'
  * widest extents, on the way in, and multiplied back on the way out; angles
  * and spin are not scaled. A body far smaller or larger than U, beyond about
- * 50 times, gets planck's tolerances in its own size.
+ * 50 times, gets the solver's tolerances in its own size.
  */
 function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, friction, quiet, eventOpts, eventScale, fluidCoupling }) {
   const nb = list.length;
@@ -308,16 +308,16 @@ function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, fr
     return { poses, motions, log, events: [] };
   }
   const planck = require('./planck.js');
-  // planck would slow a body to 2 units a step, twice U; the sweep against
+  // The solver would slow a body to 2 units a step, twice U; the sweep against
   // the walls catches a faster one, so a body keeps the speed it is given.
   planck.Settings.maxTranslation = Infinity;
   const U =list.map((b) => b.extent).sort((a, b) => a - b)[nb >> 1];
   const h = 1 / (hz * S);
-  // planck stops bouncing below 1 unit a second, U in design units, so a large
+  // The solver stops bouncing below 1 unit a second, U in design units, so a large
   // body would not bounce at all; it rests below the particles' speed instead.
   planck.Settings.velocityThreshold = (REST * Math.hypot(gravity[0], gravity[1]) * h) / U;
   const vec = (x, y) => new planck.Vec2(x / U, y / U);
-  // planck puts a body turning or drifting below its fixed tolerances to sleep
+  // The solver puts a body turning or drifting below its fixed tolerances to sleep
   // and stops it; a body here moves until something it meets stops it.
   const world = new planck.World({ gravity: vec(gravity[0], gravity[1]), allowSleep: false });
   const ground = world.createBody();
@@ -334,7 +334,7 @@ function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, fr
   let f = 0;
   let sec = 0;
   let curStep = 0;
-  // planck reports a touch the last step's solve made as this step opens,
+  // The solver reports a touch the last step's solve made as this step opens,
   // before it moves anything, and a touch its sweep finds
   // after this step's solve. The first is stamped with the last step, whose
   // frame is the first to show it.
@@ -550,7 +550,7 @@ function solveBodies(list, { frames, hz, S, gravity, keep, wall, restitution, fr
         }
       }
       // A bullet's step is swept against the other bodies too, not only the
-      // walls. Only a body that a step carries further than planck's linear
+      // walls. Only a body that a step carries further than the solver's linear
       // tolerance is one: sweeping a resting stack's bodies tips it over.
       for (let j = 0; j < nb; j++) {
         const it = solids[j];
@@ -671,7 +671,7 @@ function grid(first, cols, rows) {
  * - `quiet` (default 0): contacts approaching slower than this, in units per
  *   second, are not recorded; nor a body's slower than two substeps of gravity.
  * - `bodies` (default `[]`): `{ x, y, angle, vx, vy, spin, width, height,
- *   points, mass, hold }`, boxes and convex shapes that turn, solved by planck
+ *   points, mass, hold }`, boxes and convex shapes that turn, solved by the physics solver
  *   one world step a substep. A box is `width` by `height` centred on (x, y);
  *   `points` instead are 3 to 8 corners `[x, y]` of a convex shape relative to
  *   (x, y). `angle` in radians turns +x towards +y, as the canvas `rotate`

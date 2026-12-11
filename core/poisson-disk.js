@@ -1,9 +1,7 @@
-// Vendored from fast-2d-poisson-disk-sampling 1.0.3 (https://github.com/kchapelier/fast-2d-poisson-disk-sampling),
-// files src/tiny-ndarray.js and src/fast-poisson-disk-sampling.js, joined in that order
-// with the require between them resolved. One change: the constructor's `rng`
-// is required, with no fallback to the unseeded global random (code and doc
-// comment), so the same source gives the same points. No other change.
-// Licence: MIT, reproduced in core/poisson-disk.LICENSE.
+// Vendored from a published library, converted to CommonJS. One change: the
+// constructor's `rng` is required, with no fallback to the unseeded global random
+// (code and doc comment), so the same source gives the same points. No other change.
+// Licence: core/poisson-disk.LICENSE.
 
 'use strict';
 

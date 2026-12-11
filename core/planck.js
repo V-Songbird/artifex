@@ -1,9 +1,8 @@
-// Vendored from planck 1.5.1 (https://github.com/piqnt/planck.js), file
-// dist/planck.js. Changes: `math_random` throws instead of reading the
+// Vendored from a published library. Changes: `math_random` throws instead of reading the
 // platform's random source, `Timer.now` and `Timer.diff` return 0 instead of reading
 // Date.now (they only time the solver's own statistics), and the closing
 // sourceMappingURL line is removed. No other change.
-// Licence: MIT, reproduced in core/planck.LICENSE.
+// Licence: core/planck.LICENSE.
 (function(global, factory) {
   typeof exports === "object" && typeof module !== "undefined" ? factory(exports) : typeof define === "function" && define.amd ? define(["exports"], factory) : (global = typeof globalThis !== "undefined" ? globalThis : global || self, factory(global.planck = {}));
 })(this, (function(exports2) {

@@ -271,7 +271,7 @@ function blur(m, sigma) {
 
 /**
  * `map` smoothed along the edges of `guide`, a map of its size that may be
- * `map` itself (the guided filter, He, Sun and Tang 2010): within each square
+ * `map` itself (the guided filter): within each square
  * window of 2 * `radius` + 1 cells, the result is the straight line of
  * `guide` that fits `map` best, and a cell takes the mean of its windows'
  * lines. `eps` is in the guide's squared units: where the guide's variance in
@@ -397,7 +397,7 @@ function relief(height, sigma) {
   return soft;
 }
 
-// Exact 1D squared Euclidean distance transform (Felzenszwalb and Huttenlocher 2012) over n samples.
+// Exact 1D squared Euclidean distance transform over n samples.
 function edt1d(f, n, out, v, z) {
   let k = -1;
   for (let q = 0; q < n; q++) {
@@ -445,8 +445,8 @@ function edt2d(w, h, pred) {
 
 /**
  * Exact 2D Euclidean distance in cells from every cell of `m` to the nearest
- * cell at or above `opt.threshold` (default 0.5), in linear O(w * h) time
- * (Felzenszwalb and Huttenlocher 2012). With `opt.signed: true`, returns signed
+ * cell at or above `opt.threshold` (default 0.5), in linear O(w * h) time.
+ * With `opt.signed: true`, returns signed
  * distance to the mask's cell-edge boundary: positive outside, negative inside.
  */
 function distance(m, opt = {}) {

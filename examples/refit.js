@@ -30,8 +30,8 @@
 // it could touch is stepped outside the sim, and once every thing has
 // landed in a still box, only what still moves is simulated, with what it
 // could reach, while the heap settles. At the smallest grain and the
-// strongest grip the default box solves in about three seconds on the
-// owner's machine, give or take the fifth that a pile's last second of
+// strongest grip the default box solves in about three seconds on a
+// desktop machine, give or take the fifth that a pile's last second of
 // settling varies by; the wide short boxes whose factor comes to about
 // one, which hold up to an eighth more things than the default box, take
 // up to a tenth or so longer, and every other declared box less, where the

@@ -10,17 +10,14 @@
 //
 // TWO LAYERS SHARE ONE SHEET.
 //
-//   water  Shallow water inside a wet area, after Curtis, Anderson, Seims,
-//          Fleischer and Salesin, "Computer-Generated Watercolor" (SIGGRAPH
-//          1997): the water moves under its own pressure, the paper's slope
+//   water  Shallow water inside a wet area: the water moves under its own pressure, the paper's slope
 //          and the tilt; it leaves faster near the edge of the wet area, so it
 //          carries pigment there and a dried wash keeps a darker rim; pigment
 //          floats in it, settles into the paper's hollows (granulation) and
 //          lifts again unless it stains; water soaked into the paper creeps
 //          outward and widens a drying area, which is a bloom; what still
 //          floats when a cell dries settles where it is.
-//   paint  Body paint as a height and pigment volumes per cell, after Baxter,
-//          Wendt and Lin, "IMPaSTo" (NPAR 2004): a wet top layer over a dry one,
+//   paint  Body paint as a height and pigment volumes per cell: a wet top layer over a dry one,
 //          so a stroke over dry paint lies on it and a stroke through wet paint
 //          drags it along. A brush is a row of bristles, each holding its own
 //          paint: each lays some down and picks some up, so its colour changes

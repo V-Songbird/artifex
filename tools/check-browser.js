@@ -886,8 +886,7 @@ async function removeProfile(profile, { limitMs = PROFILE_MS, rm = fs.rm } = {})
 // not a failure: the debugging port says whether it took, within this time.
 const HANDOFF_MS = 15000;
 
-// An agent host's command sandbox, such as Codex's workspace-write on Windows,
-// stops Edge in one of three ways: the launch is denied (EPERM or EACCES, its
+// An agent host's command sandbox stops Edge in one of three ways: the launch is denied (EPERM or EACCES, its
 // stderr pipe included), Edge exits non-zero at startup (0x80000003 and
 // 0xC0000005 seen), or its GPU process dies later. An exit 0 is a hand-off.
 const SANDBOX_HINT = ': Edge could not run here, and a command sandbox such as an agent host\'s is the likely cause; run this command outside the sandbox';

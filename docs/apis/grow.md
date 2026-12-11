@@ -10,11 +10,11 @@ Import helpers from `core/grow.js`. Where a helper takes `R`, pass the seeded so
 
 ## Tone as dots
 
-`stipple(R, tone, bounds, n, opt)` returns `n` points over `bounds`, `[x0, y0, x1, y1]`, crowded where `tone(x, y)` is high and sparse where it is low, each evenly spaced among its neighbours, after Secord (2002). `tone` returns 0 to 1: how much ink a place takes. The points start where `R` and the tone put them and then move, `opt.rounds` times (default 30), to the weighted middle of the region nearer to each than to any other. `opt.grid` (default 512, from 8 to 2048) is how many samples of the tone the longer side takes; keep it well above the number of dots across, or dots in the darkest places share a sample and clump. `opt.name` (default `'stipple'`) separates one set from another. A tone that is 0 everywhere gives no dots. The result is plain points, the same for a canvas and an SVG.
+`stipple(R, tone, bounds, n, opt)` returns `n` points over `bounds`, `[x0, y0, x1, y1]`, crowded where `tone(x, y)` is high and sparse where it is low, each evenly spaced among its neighbours. `tone` returns 0 to 1: how much ink a place takes. The points start where `R` and the tone put them and then move, `opt.rounds` times (default 30), to the weighted middle of the region nearer to each than to any other. `opt.grid` (default 512, from 8 to 2048) is how many samples of the tone the longer side takes; keep it well above the number of dots across, or dots in the darkest places share a sample and clump. `opt.name` (default `'stipple'`) separates one set from another. A tone that is 0 everywhere gives no dots. The result is plain points, the same for a canvas and an SVG.
 
 ## Lines that branch
 
-`colonise(attractors, roots, opt)` grows from `roots`, `[x, y]` points, towards `attractors`, `[x, y]` points, after Runions and others (2007). Each round every attractor within `opt.reach` of the growth pulls on its nearest point; a pulled point grows a new one `opt.step` away, towards the mean of its pulls; an attractor nearer than `opt.kill` is used up. It ends when nothing pulls or after `opt.rounds` (default 400).
+`colonise(attractors, roots, opt)` grows from `roots`, `[x, y]` points, towards `attractors`, `[x, y]` points. Each round every attractor within `opt.reach` of the growth pulls on its nearest point; a pulled point grows a new one `opt.step` away, towards the mean of its pulls; an attractor nearer than `opt.kill` is used up. It ends when nothing pulls or after `opt.rounds` (default 400).
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ It returns `{ points, parent, width }`: every point grown, the index of the one 
 
 ## A word that rewrites itself
 
-`lsystem(R, axiom, rules, steps, opt)` returns `axiom` rewritten `steps` times (0 to 1000), every module at once: an L-system, after Prusinkiewicz and Lindenmayer (1990). A module is `[symbol, ...numbers]`, and the modules `[` and `]` open and close a side branch. `axiom`, and each rule's `to`, is a list of modules or a string, where each character that is not a space is one module.
+`lsystem(R, axiom, rules, steps, opt)` returns `axiom` rewritten `steps` times (0 to 1000), every module at once: an L-system. A module is `[symbol, ...numbers]`, and the modules `[` and `]` open and close a side branch. `axiom`, and each rule's `to`, is a list of modules or a string, where each character that is not a space is one module.
 
 | Rule key | Meaning |
 | --- | --- |
@@ -103,7 +103,7 @@ The cost grows with points times rounds, and rises where folds crowd together. A
 
 ## Spots and stripes
 
-`grayScott(R, w, h, opt)` runs two substances, u and v, over a `w` by `h` grid of cells until they settle into spots, stripes or mazes: Gray-Scott reaction-diffusion, with feed and kill rates as Pearson (1993) maps them. Each side takes at least 3 cells, the grid at most 4194304 cells, and cells times rounds at most 2147483648.
+`grayScott(R, w, h, opt)` runs two substances, u and v, over a `w` by `h` grid of cells until they settle into spots, stripes or mazes: Gray-Scott reaction-diffusion, with feed and kill rates. Each side takes at least 3 cells, the grid at most 4194304 cells, and cells times rounds at most 2147483648.
 
 | Option | Default | Meaning |
 | --- | --- | --- |

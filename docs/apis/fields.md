@@ -92,7 +92,7 @@ Without `separation` and `minLength`, `streamlines` returns exactly what it retu
 
 ### Lines that fill a region
 
-`evenStreamlines(field, bounds, options)` fills `bounds` with lines along the field, evenly spaced and as long as the space allows, after Jobard and Lefer (1997). Use it when the lines are the picture: grain, hair, hatching that follows a form. `streamlines` with a `separation` walks one way from each seed and ends a trace as soon as it comes within `separation` of another, so where a flow narrows it leaves short traces. `evenStreamlines` differs in three ways:
+`evenStreamlines(field, bounds, options)` fills `bounds` with lines along the field, evenly spaced and as long as the space allows. Use it when the lines are the picture: grain, hair, hatching that follows a form. `streamlines` with a `separation` walks one way from each seed and ends a trace as soon as it comes within `separation` of another, so where a flow narrows it leaves short traces. `evenStreamlines` differs in three ways:
 
 - Each line is walked both ways from its seed and returned as one polyline.
 - A seed starts only `separation` away from every line laid before it, but a line ends only when it comes within `gap` of another, so lines run on where the flow narrows.
@@ -148,7 +148,7 @@ for (const pts of lines) stroke(g, pts);
 
 ## Sparse Gabor noise
 
-`gabor(R, options)` builds deterministic Sparse Gabor Noise after Lagae et al. (2009), seeded through `R = rng(seed)` from `core/rand.js`, and returns a pure scalar field `(x, y) => value` with zero mean and standard deviation `1 / 3` (about `[-1, 1]`, unclamped). Unlike isotropic lattice noise, it sets spatial frequency, frequency bandwidth and local feature orientation at the same time.
+`gabor(R, options)` builds deterministic Sparse Gabor Noise, seeded through `R = rng(seed)` from `core/rand.js`, and returns a pure scalar field `(x, y) => value` with zero mean and standard deviation `1 / 3` (about `[-1, 1]`, unclamped). Unlike isotropic lattice noise, it sets spatial frequency, frequency bandwidth and local feature orientation at the same time.
 
 | Option | Default | Meaning |
 | --- | --- | --- |

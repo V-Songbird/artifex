@@ -1,6 +1,5 @@
-// Vendored from polylabel 2.1.0 (https://github.com/mapbox/polylabel),
-// file polylabel.js, converted to CommonJS with no other change.
-// Licence: ISC, reproduced in core/polylabel.LICENSE.
+// Vendored from a published library, converted to CommonJS with no other change.
+// Licence: core/polylabel.LICENSE.
 
 'use strict';
 

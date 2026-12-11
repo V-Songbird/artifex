@@ -66,8 +66,7 @@ function mix(a, b, u) {
   ]);
 }
 
-// OKLab, with the matrices Björn Ottosson published with it: "A perceptual
-// color space for image processing" (2020), https://bottosson.github.io/posts/oklab/
+// OKLab, with its published matrices.
 
 /** A colour to OKLCh: [lightness 0..1, chroma, hue in radians from atan2]. */
 function oklch(colour) {

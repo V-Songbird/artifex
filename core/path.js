@@ -351,7 +351,7 @@ function distinct(who, pts) {
 
 /**
  * The shape a broad nib leaves when it is pulled along a line without turning:
- * Noordzij's translation. The nib is a straight edge `width` long held at
+ * a translation. The nib is a straight edge `width` long held at
  * `angle` (radians from the x axis, canvas y down), so the stroke is as thick
  * as the nib's reach across the way the line runs, width * |sin(heading -
  * angle)|: full across the nib, nothing along it. Thick and thin come from
@@ -392,7 +392,7 @@ function broadNib(pts, width, angle) {
 }
 
 /**
- * A pointed pen's stroke: Noordzij's expansion. The nib spreads as it is
+ * A pointed pen's stroke: an expansion. The nib spreads as it is
  * pressed, so the stroke is thick where the line runs the way the pen is
  * pulled, `pull` (canvas y down, so [0, 1] is a downstroke), and `thin` where
  * it runs across or against it: the width is thin + (width - thin) * the
@@ -420,8 +420,7 @@ function pointedNib(pts, width, { pull = [0, 1], thin = 0, cap = 'round', miterL
 }
 
 /**
- * A shape bent along a line, as a skeletal stroke bends its picture (Hsu and
- * Lee 1994): a serif, a leaf of a stroke, a decorated band or any filled form
+ * A shape bent along a line, as a skeletal stroke bends its picture: a serif, a leaf of a stroke, a decorated band or any filled form
  * drawn once straight, then laid on every line that needs it.
  *
  * `shape` is a closed ring of [u, v] points: u from 0 at the line's first
@@ -1230,7 +1229,7 @@ function same(a, b) {
 
 /**
  * Clip a closed ring to a box, for FILLING: the part of the area inside the
- * box, as closed rings (Sutherland and Hodgman 1974, one box side at a time).
+ * box, as closed rings (one box side at a time).
  * `clipPolyline` returns runs, which are right for a stroke and wrong for a
  * fill: filling an open run closes it with a chord across the form. Returns
  * [] when nothing is inside, else one ring, its closing point not repeated;

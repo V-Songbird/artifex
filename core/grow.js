@@ -18,7 +18,7 @@ function box(who, bounds) {
 }
 
 /**
- * Tone as dots (Secord 2002, weighted Voronoi stippling): `n` points over
+ * Tone as dots (weighted Voronoi stippling): `n` points over
  * `bounds`, crowded where `tone(x, y)` is high and sparse where it is low,
  * evenly spaced among their neighbours. `tone` returns 0 to 1, how much ink
  * a place takes. The points start where `R` and the tone put them, then each
@@ -73,8 +73,8 @@ function stipple(R, tone, bounds, n, opt = {}) {
 }
 
 /**
- * Lines that branch towards what attracts them (Runions and others 2007,
- * space colonisation). `attractors` are [x, y] points the growth reaches
+ * Lines that branch towards what attracts them (space
+ * colonisation). `attractors` are [x, y] points the growth reaches
  * for; `roots` are the [x, y] points it starts from. Each round, every
  * attractor within `reach` of the growth pulls on its nearest tip; a pulled
  * tip grows a new point `step` away, towards the mean of its pulls; an
@@ -230,8 +230,8 @@ function neighbours(word, skip) {
 }
 
 /**
- * A word rewritten `steps` times, every module at once (an L-system,
- * Prusinkiewicz and Lindenmayer 1990): context-sensitive, parametric and,
+ * A word rewritten `steps` times, every module at once (an L-system):
+ * context-sensitive, parametric and,
  * where several rules fit, chosen by `R`. A module is [symbol, ...numbers]
  * and '[' and ']' hold a side branch; `axiom` is a list of them, or a string
  * of one-character symbols. A rule is `{ of, to }` with optional `left`,
@@ -568,8 +568,8 @@ const LINKS = [[1, 0], [0, 1], [1, 1], [-1, 1]];
 
 /**
  * Two substances, u and v, feeding on each other over a w x h grid until they
- * settle into spots, stripes or mazes (Gray-Scott reaction-diffusion, as
- * Pearson 1993 maps it): each of `rounds` (default 4000), they spread by
+ * settle into spots, stripes or mazes (Gray-Scott reaction-diffusion):
+ * each of `rounds` (default 4000), they spread by
  * `du` and `dv` (defaults 0.16 and 0.08, at most 0.2), u turns into v where
  * they meet, u is fed in at `feed` (default 0.037) and v taken out at
  * `feed + kill` (`kill` default 0.06). `anisotropy` (0 to 0.8, default 0)

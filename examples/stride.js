@@ -565,8 +565,8 @@ module.exports = {
       // each a few milliseconds, higher, its level 9 to 17 dB under the
       // crack's. Its level, colour, ticks and their places differ every step.
       // The crack rises over 5 ms, not 2, at the same peak: a shoe on brick
-      // is no click, the owner's reference recording's steps taking 5 to 16
-      // ms, 11 in the median, from 20 dB under their peak to it. The rise
+      // is no click, a recorded step taking 5 to 16 ms, 11 in the median,
+      // from 20 dB under its peak to it. The rise
       // does not set the AAC film's replay margin: the block of a crack's
       // onset codes at 24 to 30 dB by how much of it the block holds, either
       // side of replay's 25 dB floor, with a 2, 5 or 10 ms rise alike.

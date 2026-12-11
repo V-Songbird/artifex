@@ -657,8 +657,7 @@ function fitBezier(pts, tolerance, { corners = [] } = {}) {
 }
 
 /**
- * The smooth curve through every point that Hobby's method draws (Hobby 1986,
- * the curves of METAFONT), as a path `bezier` takes: a start point, then one
+ * The smooth curve through every point that Hobby's method draws, as a path `bezier` takes: a start point, then one
  * `[control1, control2, end]` per span.
  *
  * Why this and not `spline`: each point's direction is solved for the whole

@@ -1,6 +1,5 @@
-// Vendored from tinyqueue 3.0.0 (https://github.com/mourner/tinyqueue),
-// file index.js, converted to CommonJS with no other change.
-// Licence: ISC, reproduced in core/tinyqueue.LICENSE.
+// Vendored from a published library, converted to CommonJS with no other change.
+// Licence: core/tinyqueue.LICENSE.
 
 'use strict';
 

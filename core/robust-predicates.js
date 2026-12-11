@@ -1,7 +1,6 @@
-// Vendored from robust-predicates 3.0.3 (https://github.com/mourner/robust-predicates),
-// files esm/util.js and esm/orient2d.js, converted to CommonJS; only orient2d and what
-// it uses are kept. A port of Jonathan Shewchuk's adaptive exact predicates.
-// Licence: Unlicense (public domain), reproduced in core/robust-predicates.LICENSE.
+// Vendored from a published library, converted to CommonJS; only orient2d and what
+// it uses are kept.
+// Licence: core/robust-predicates.LICENSE.
 //
 // orient2d(ax, ay, bx, by, cx, cy) has the exact sign of
 // (ay - cy) * (bx - cx) - (ax - cx) * (by - cy): negative when c lies to the left of

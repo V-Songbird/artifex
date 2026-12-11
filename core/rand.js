@@ -264,8 +264,6 @@ function octaveNames(name, octaves) {
 // integers, and `noise2` is value noise, whose derivative across its own
 // lattice lines is zero. Those octaves share a grid of zero-gradient lines.
 // At 2.17 the octaves no longer share that integer lattice.
-// Texturing & Modeling (3rd ed., p. 88) multiplies by 2.17 for exactly this
-// reason.
 //
 // Changing this ratio changes seeded output. tests/rand.test.js compares lattice
 // and off-lattice derivatives; tests/negative.js restores 2 to check that guard.
@@ -372,7 +370,7 @@ function worley2(R, x, y, name = 'field') {
   return { f1: Math.sqrt(d1), f2: Math.sqrt(d2), id };
 }
 
-// A 64 x 64 toroidal Void-and-Cluster blue-noise tile (Ulichney 1993, sigma = 1.5).
+// A 64 x 64 toroidal Void-and-Cluster blue-noise tile (sigma = 1.5).
 // Past 9 texels exp(-d^2 / (2 * 1.5^2)) is under 1.6e-8, while every cell on the
 // torus sees the same 253 neighbours, so removing the tightest cluster of zeros
 // in Phase III is identical to filling the largest void of ones.

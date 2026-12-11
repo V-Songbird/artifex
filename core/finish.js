@@ -396,7 +396,7 @@ function curveAt(c, v) {
  * of 255: two cubic Hermite spans, whose slope at black is the first span's
  * mean slope times (1 - toe), at white the second's times (1 - shoulder), and
  * at the middle the harmonic mean of the two. Each span's end slopes are at
- * most twice its mean, so the curve never turns back (Fritsch and Carlson).
+ * most twice its mean, so the curve never turns back (a monotone cubic).
  * At its defaults, toe 0, mid 0.5, shoulder 0, it is the straight line.
  */
 function curve({ toe = 0, mid = 0.5, shoulder = 0 } = {}) {

@@ -298,10 +298,7 @@ function litArea(d) {
  *   With `views.readout`, `valueShares` is the `{ dark, mid, light }` share of
  *   pixels in each level, 4 decimals, null on an empty image.
  * - `deuteranopia`, `protanopia`, `tritanopia`: dichromat simulations with the
- *   severity-1.0 matrices of Machado, Oliveira and Fernandes, "A Physiologically-
- *   based Model for Simulation of Color Vision Deficiency", IEEE TVCG 15(6), 2009,
- *   as published at https://www.inf.ufrgs.br/~oliveira/pubs_files/CVD_Simulation/CVD_Simulation.html,
- *   applied to linear RGB.
+ *   published severity-1.0 matrices, applied to linear RGB.
  * - `gamut`: each pixel outside an approximate print gamut painted #ff00ff, every
  *   other pixel its grey. `views.gamut` holds the patches printData reads from
  *   characterization data such as Fogra's FOGRA39L (offset printing on coated
@@ -310,7 +307,7 @@ function litArea(d) {
  *   C, M and K 100% patch as black, taken to XYZ D50, mapped by
  *   black-point compensation linear in XYZ, (XYZ - Yk W) / (Yp - Yk) with W the
  *   D50 white and Yp, Yk the Y of paper and black, so paper becomes white and
- *   black black, then through Lindbloom's Bradford-adapted matrix to linear sRGB
+ *   black black, then through the Bradford-adapted matrix to linear sRGB
  *   and on to OKLab. With them, the data's two-ink patches between those tints
  *   (`faces`) and the solids with 20 and 40% black (`blacks`) form rings around
  *   grey: one per coverage through the inks, overprints and two-ink patches at
@@ -361,7 +358,7 @@ function cellViews({ data, width, height }, views) {
   const { Math, Infinity } = globalThis;
   const n = width * height, L = new Float64Array(n), ab = views.gamut ? new Float64Array(n * 2) : null, lin = views.colourVision ? new Float64Array(n * 3) : null;
   const linear = (c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
-  // Linear sRGB to OKLab, with Björn Ottosson's matrices, written into `o`.
+  // Linear sRGB to OKLab, with its published matrices, written into `o`.
   const oklab = (r, g, b, o = [0, 0, 0]) => {
     const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
     const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
@@ -665,7 +662,7 @@ function cellViews({ data, width, height }, views) {
  * anything is, so a mirrored or shuffled picture of the same marks reads the
  * same. A fully transparent pixel is not counted, such as the blank margin of a
  * photo crop; a partly transparent one is laid over white, as the sheet shows
- * it. Colours are OKLab, with Björn Ottosson's matrices, as in core/colour.js.
+ * it. Colours are OKLab, with its published matrices, as in core/colour.js.
  *
  * - `colour`: the share of pixels in each OKLab bin, 10 lightness steps of 0.1
  *   by 11 steps of a and 11 of b, each 0.06 wide; the middle a and b steps are

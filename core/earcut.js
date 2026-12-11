@@ -1,6 +1,5 @@
-// Vendored from earcut 3.2.4 (https://github.com/mapbox/earcut),
-// file src/earcut.js, converted to CommonJS with no other change.
-// Licence: ISC, reproduced in core/earcut.LICENSE.
+// Vendored from a published library, converted to CommonJS with no other change.
+// Licence: core/earcut.LICENSE.
 
 'use strict';
 

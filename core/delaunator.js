@@ -1,6 +1,5 @@
-// Vendored from delaunator 5.1.0 (https://github.com/mapbox/delaunator),
-// file index.js, converted to CommonJS with no other change.
-// Licence: ISC, reproduced in core/delaunator.LICENSE.
+// Vendored from a published library, converted to CommonJS with no other change.
+// Licence: core/delaunator.LICENSE.
 
 'use strict';
 
