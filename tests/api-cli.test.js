@@ -47,6 +47,46 @@ test('api: an export re-exported from another core module prints its definition 
   assert.match(r.stdout, /^core\/image\.js:\d+\n/);
 });
 
+test('api: the methods of an object an export returns', async (t) => {
+  const render = 'core/raster3d.js:' + lineOf('core/raster3d.js', 'function render(');
+  const present = 'core/raster3d.js:' + lineOf('core/raster3d.js', 'function present(');
+  await t.test('print under the export, each with its place, doc block, parameter line and options destructure', () => {
+    const r = api('raster3d', 'createRenderer');
+    assert.equal(r.status, 0, r.stderr);
+    const out = r.stdout.split('\n');
+    assert.ok(out.includes('createRenderer returns { w, h, rgba, depth, render, present }; its methods:'), r.stdout);
+    const at = out.indexOf(render);
+    assert.ok(at > 0 && out.indexOf(present) > at, r.stdout);
+    assert.ok(r.stdout.includes(' * Draw `meshes` seen by `cam` into a fresh frame.'), r.stdout);
+    assert.ok(out.includes('render(meshes, cam, ropt = {})'), r.stdout);
+    assert.ok(out.some((line) => /^ {2}const \{ frame = \[0, 0, w, h\], near = 0\.05, .*\} = ropt;$/.test(line)), r.stdout);
+    assert.ok(out.includes('present(g, x = 0, y = 0, dw = w, dh = h)'), r.stdout);
+  });
+  await t.test('print by name, saying which export returns them', () => {
+    const r = api('raster3d', 'render');
+    assert.equal(r.status, 0, r.stderr);
+    const out = r.stdout.trim().split('\n');
+    assert.equal(out[0], render);
+    assert.ok(out.includes('render(meshes, cam, ropt = {})'), r.stdout);
+    assert.equal(out.at(-1), 'render is a method of the object createRenderer returns');
+  });
+  await t.test('print by name under every export that returns one of that name', () => {
+    const r = api('image', 'at');
+    assert.equal(r.status, 0, r.stderr);
+    const out = r.stdout.trim().split('\n');
+    assert.ok(out.includes('at is a method of the object regions returns'), r.stdout);
+    assert.equal(out.at(-1), 'at is a method of the object inkRegions returns');
+  });
+  await t.test('list under the export in a module listing, indented', () => {
+    const r = api('raster3d');
+    assert.equal(r.status, 0, r.stderr);
+    const lines = r.stdout.trim().split('\n');
+    const at = lines.findIndex((line) => line.startsWith('createRenderer('));
+    assert.ok(lines[at + 1].startsWith('  .render(meshes, cam, ropt = {})  Draw `meshes` seen by `cam` into a fresh frame.'), r.stdout);
+    assert.ok(lines[at + 2].startsWith('  .present(g, x = 0, y = 0, dw = w, dh = h)'), r.stdout);
+  });
+});
+
 test('api: a module prints one line per export, in export order', () => {
   const r = api('field');
   assert.equal(r.status, 0, r.stderr);
@@ -78,6 +118,7 @@ test('api: refusals', async (t) => {
   await t.test('no module', () => refused(api(), 'api: needs a core module, got nothing; the modules are ' + fs.readdirSync(path.join(ROOT, 'core')).filter((f) => f.endsWith('.js')).map((f) => f.slice(0, -3)).join(', ')));
   await t.test('a misspelled module names the closest', () => refused(api('feild'), 'api: core/ has no module feild; the closest is field'));
   await t.test('a misspelled export names the closest', () => refused(api('field', 'evenStreamline'), 'api: core/field.js has no export evenStreamline; the closest is evenStreamlines'));
+  await t.test('a misspelled method names the closest', () => refused(api('raster3d', 'rendr'), 'api: core/raster3d.js has no export rendr; the closest is render'));
   await t.test('an export of another module names that module', () => refused(api('field', 'room'), 'api: core/field.js has no export room; core/sound.js exports room'));
   await t.test('an unknown export with nothing close says how to list them', () => refused(api('field', 'zzzzzzzzzzzz'), 'api: core/field.js has no export zzzzzzzzzzzz; ' + require('../tools/piece-input.js').hint('api', 'field') + ' lists them'));
   await t.test('too many arguments', () => refused(api('field', 'curl', 'extra'), 'api: takes a module and an export, got 3 arguments'));

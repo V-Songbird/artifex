@@ -87,9 +87,10 @@ Run it once in each sandbox an agent works in and keep the records. Covered by `
 - the comment directly above the declaration, as written;
 - the parameter line with its defaults as written, such as `evenStreamlines(field, bounds, opt = {})`, or `new Name(…)` for a class;
 - an options destructure among the first five lines of the body, indented, when it names a parameter: `const { separation, gap = separation / 2, … } = opt;`;
-- for an export with no comment above it, `no doc comment; docs/apis names it at:` and each `docs/apis/<file>.md:<line>` whose code names it (`` `name` `` or `` `name(``), at most 10.
+- for an export with no comment above it, `no doc comment; docs/apis names it at:` and each `docs/apis/<file>.md:<line>` whose code names it (`` `name` `` or `` `name(``), at most 10;
+- for a function whose body ends by returning an object of functions declared in that body, as `createRenderer` in `core/raster3d.js` does, `<export> returns { … }; its methods:` and each of those functions printed the same way after a blank line.
 
-With the module alone it prints one line per export, in export order: the parameter line and the first sentence of its comment. A misspelled module or export is refused with the closest name; an export of another core module is refused with the module that exports it; both exit 1. An export with no top-level declaration of its name, such as `faces` in `core/stroke-font.js` or the enums of the bundled third-party modules, prints its type only. Covered by `tests/api-cli.test.js`.
+A method's name in place of the export (`api.js raster3d render`) prints that method alone, then `render is a method of the object createRenderer returns`. With the module alone it prints one line per export, in export order: the parameter line and the first sentence of its comment, with each method the export returns on an indented line below it, as `  .render(meshes, cam, ropt = {})`. A misspelled module, export or method is refused with the closest name; an export of another core module is refused with the module that exports it; both exit 1. An export with no top-level declaration of its name, such as `faces` in `core/stroke-font.js` or the enums of the bundled third-party modules, prints its type only. Covered by `tests/api-cli.test.js`.
 
 ### Paths under npm run
 
