@@ -1,7 +1,7 @@
 ---
 type: api_spec
-summary: "Defines core/solid.js: solids modelled once (boxes, prisms, cylinders, lofts, holonomy-closed tubes and planar cutaways), perspective and orthographic/axonometric cameras, hidden-line outlines, exact ellipsoid and convex-hull outlines, BVH ray queries, and signed distance solids with hierarchical interval pruning and smooth 2D contours, suggestive contours and curvature hatching; read when a piece must draw a 3D object from a chosen angle."
-related_files: ["core/solid.js", "core/mesh.js", "core/geom.js", "core/field.js", "core/clip.js", "core/delaunator.js", "tests/solid.test.js", "skills/artifex/reference/geometry-fields.md"]
+summary: "Defines core/solid.js: solids modelled once (boxes, prisms, cylinders, lofts, holonomy-closed tubes and planar cutaways), perspective and orthographic/axonometric cameras, hidden-line outlines, exact ellipsoid and convex-hull outlines, BVH ray queries, and signed distance solids with hierarchical interval pruning and smooth 2D contours, suggestive contours and curvature hatching, and core/gltf.js writing rendered meshes as a .glb model file; read when a piece must draw a 3D object from a chosen angle."
+related_files: ["core/solid.js", "core/mesh.js", "core/geom.js", "core/field.js", "core/clip.js", "core/delaunator.js", "core/gltf.js", "tests/solid.test.js", "tests/gltf.test.js", "skills/artifex/reference/geometry-fields.md"]
 ---
 
 # Solids drawn as lines
@@ -130,5 +130,26 @@ const paths = sdfOutlines(form, cam, { step: 3, hatch: { spacing: 10, light: [-0
 ```
 
 Limits: `marchSdf` and `sdfOutlines` assume a valid `lipschitz`-bounded SDF (exact SDFs have `lipschitz = 1`). Sharp creases smaller than `step` or features narrower than the sampling grid can be missed until `step` is reduced.
+
+## Model files
+
+`toGlb(meshes)` in [`core/gltf.js`](../../core/gltf.js) returns the bytes of a binary glTF 2.0 file (`.glb`) holding `meshes` from `solidToMesh` and `sphereMesh` of [`core/raster3d.js`](piece-api.md): for each mesh, its triangles with their normals and texture coordinates, and one material with its `color` as the base colour, its `metallic` (0 when unset) and its `doubleSided`. The points are written as the mesh holds them, under a root node that turns z up into the y up glTF expects. A mesh with no triangles is left out; a list with no triangles at all is refused. The same meshes give the same bytes. It writes no file, so a Node script saves the bytes itself.
+
+What the file carries is bare geometry and a flat colour, not the picture: textures, specular light, shadows and every mark, medium or finish painted over the pixels stay behind. Nothing here checks that a mesh is closed or could be printed. A model built for one camera may have no back, open shells or solids that pass through each other, and the file keeps them so. There is no animation, skinning or vertex welding: a pose solved per frame is one file per frame.
+
+A piece may build some meshes in `build` and others in `draw` without storing them, so the full scene at one time is the list it passes to `render`. Capture that list from a Node script, wrapping `createRenderer` before the piece is loaded:
+
+```js
+const fs = require('node:fs');
+const raster3d = require('<library root>/core/raster3d.js');
+const { toGlb } = require('<library root>/core/gltf.js');
+const make = raster3d.createRenderer;
+let seen = null;
+raster3d.createRenderer = (...a) => { const r = make(...a), render = r.render; r.render = (meshes, ...rest) => ((seen = meshes), render(meshes, ...rest)); return r; };
+// Load the piece now and draw the frame wanted with drawFrame of core/render.js, then:
+fs.writeFileSync('out/model.glb', toGlb(seen));
+```
+
+Run `node --test tests/gltf.test.js` for a box and a sphere read back by a reader of its own (header, chunk lengths, vertex counts, every point, normal and coordinate, bounds, materials, the root turn), identical bytes from two runs, empty meshes and the refusals. The tests do not establish how any viewer shows the file.
 
 Run `node --test tests/solid.test.js` for perspective and orthographic/axonometric cameras, `tube` holonomy closure, `clipSolid` cutaways, the edge kinds, hiding, the smooth outlines against analytic circles and ellipses and against sampled surfaces, rays against a test of every face, open sky against an open floor, a wall and a closed box, SDF interval pruning, smooth-SDF silhouettes, suggestive contours, curvature hatching, and the refusals. The tests do not establish that a drawing reads well.

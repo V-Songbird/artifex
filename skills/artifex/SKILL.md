@@ -74,6 +74,7 @@ require('artifex/core/deform.js')  // shapeMesh, deformer, riders, squashStretch
 require('artifex/core/cast-shadow.js') // castShadow
 require('artifex/core/solid.js')   // box, prism, cylinder, loft, tube, place, clipSolid, camera, outlines, ellipsoid, hullOutline, bvh, sdfSphere, sdfBox, sdfCapsule, sdfTorus, sdfPlace, sdfSmooth, marchSdf, sdfOutlines
 require('artifex/core/raster3d.js') // createTexture, solidToMesh, sphereMesh, createRenderer
+require('artifex/core/gltf.js')     // toGlb
 require('artifex/core/camera.js')  // rig
 require('artifex/core/maps.js')    // fill, noise, cells, warp, levels, steps, blur, guidedFilter, slopeBlur, combine, shade, relief, inflateOutline, shadeNormal, distance, summedArea, coc, variableBlur, toImage, over, inpaintMask
 require('artifex/core/image.js')   // sample, tone, toneField, fit, show, drawMesh, sharpen, inpaintMask, palette, values, structureField, regions, inkRegions, check, inflateRaw, solved, describe, digest, clusters, MAX_PIXELS
