@@ -8,7 +8,7 @@ related_files: ["skills/artifex/SKILL.md", "skills/artifex/film-scaffold.cjs", "
 
 Read with [the core skill](../SKILL.md) and [saving a film](../../../docs/knowledge/command-line-tools.md#saving-a-film).
 
-`node "<library root>/tools/film-cli.js" "./my-piece.cjs"` exports `<piece>.mp4` and `<piece>.mp4.json` via Edge; `--check` strips and replays it in that launch, exit 1 on a fact. Join multi-scene MP4s with `node "<library root>/tools/stitch.js" "./s1.mp4" "./s2.mp4" --out "./film.mp4" --joins` and verify via `replay`. Films draw the long edge at 1920 px (`filmScale`, at least 1); `--scale 1` keeps the box size.
+`node "<library root>/tools/film-cli.js" "./my-piece.cjs"` exports `<piece>.mp4` and `<piece>.mp4.json` via Edge; `--check` strips and replays it in that launch, exit 1 on a fact. Join multi-scene MP4s with `node "<library root>/tools/stitch.js" "./s1.mp4" "./s2.mp4" -o "./film.mp4" --joins` and verify via `replay`. Films draw the long edge at 1920 px (`filmScale`, at least 1); `--scale 1` keeps the box size.
 
 ## Camera and framing
 
@@ -24,7 +24,7 @@ Index polylines in `build` via `preparePath(pts)` (`core/path.js`) and query `gr
 
 ## Look at a film
 
-`node "<library root>/tools/contact-sheet.js"` strip modes (`--png` images, `--json` metrics): `--frames <n>`, `--at <s,...>`, `--shots` / `--shots --cuts`, `--contacts <path>`, `--armature`, `--figure <name=#hex>` (`2+` figures/parts record `collisions`), `--slip`, `--onion`, `--loop`, `--style-reference <img>`, `--loupe x,y`, and `--sound`.
+`node "<library root>/tools/contact-sheet.js" --help` lists the strip modes (`--png` images, `--json` metrics); `--figure` with `2+` figures or parts records `collisions`.
 
 ### Fresh-eyes review
 

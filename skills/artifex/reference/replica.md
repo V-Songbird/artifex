@@ -6,7 +6,7 @@ related_files: ["skills/artifex/SKILL.md", "tools/measure-reference.js", "tools/
 
 # Replica mode
 
-Read with [the core skill](../SKILL.md) for compact geometric/emblem studies of one reference image (`node "<library root>/tools/build-page.js" --player "./replica.cjs"` compiles `reach()` into one 0-dep HTML file; to sample or composite user images directly, declare `images` per [images in](images-in.md)).
+Read with [the core skill](../SKILL.md) for compact geometric/emblem studies of one reference image (to sample or composite user images directly, declare `images` per [images in](images-in.md)).
 
 1. **Explicit request and provenance.** Enter replica mode only when the user explicitly asks to copy/study an image or calibrate a style pack's marks from it. Record replica status, work title, creator and source/rights in the piece header; keep replicas in the user's project, never in library `examples/`, and never declare the reference in `images`.
 2. **Measure regions (`measure`).** Run `node "<library root>/tools/measure-reference.js" "./ref.jpg" --out "./ref.json"` (`.png` in Node; `.jpg`/`.webp`/ICC via Edge; optional `--regions N` adds OKLab superpixel `curves`, `holes`, `[shadow, mid, lit]` `ramp` and `orientation`; [measuring a reference image](../../../docs/knowledge/command-line-tools.md#measuring-a-reference-image)), set piece `size` to `report.size`, and raise `--tolerance` to simplify outlines. Paint regions outer-to-inner by containment rather than `share`. Outlines marked `hole: true` bound interior cutouts; cut transparent holes out of the enclosing fill in one path (`g.beginPath()`, outer + hole loops, then `g.fill('evenodd')` or `g.clip('evenodd')`; see [holes](../../../docs/knowledge/command-line-tools.md#holes)).

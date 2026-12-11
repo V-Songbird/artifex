@@ -33,12 +33,6 @@ const drain = (c, u) => mixOklch(c, greyOf(c), u);
 
 ## Stills, checks and layers
 
-```shell
-node "<library root>/tools/still-cli.js" "./my-piece.cjs" --scale 8
-node "<library root>/tools/still-cli.js" "./my-piece.cjs" --out "./my-piece.svg"
-node "<library root>/tools/replay.js" "./my-piece.png" --piece "./my-piece.cjs"
-```
-
 - **Print scale, `--gamut` and replay.** Set `--scale` from `(inches * dpi) / size.w`. Soft-proof coated print gamut via `node "<library root>/tools/contact-sheet.js" "./my-piece.cjs" --at 0 --gamut "./FOGRA39L.txt" --json` (`drain` pulls flagged colours in). Create test readback canvases with `{ willReadFrequently: true }`.
 - **`layer` and `sprite` (`core/layer.js`).** `layer(g, s, 'ground', [0, 0, W, H], paintGround)` caches opaque, playhead-free backdrops on raster canvases while keeping vector paths on SVG ([static layers](../../../docs/apis/piece-api.md#static-layers)). `sprite(g, s, name, box, paint, { key, at })` bakes transformed cutouts within `BUDGET`, `MAX_SCALE` and `MAX_BAKE` ([sprites](../../../docs/apis/piece-api.md#sprites)).
 

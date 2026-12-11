@@ -3,7 +3,7 @@ name: artifex
 description: Deterministic JavaScript engine and CLI toolkit for programmatic visuals, geometry, 3D solids, simulation, procedural sound and interactive pieces — rendered from one seeded source to a self-contained HTML page, high-resolution PNG still, plotter-ready SVG, or frame-exact MP4 film with offline Web Audio soundtrack. Use when building, inspecting, testing, profiling or exporting seeded algorithmic/procedural visuals, animations, vector/plotter drawings, audio-reactive or physical-synthesis films, or interactive canvas pieces. Not for chart dashboards, standard CRUD UI mockups, or prompt-to-image diffusion tools.
 argument-hint: "<piece goal — optional seed, size, output format or style pack>"
 license: FSL-1.1-ALv2
-compatibility: Requires Node 22+ and the full Artifex plugin or repository clone. PNG strips/sheets (--png), npm run film, PNG output from npm run still, npm run browser, flash checks and PNG/MP4 replay require installed Microsoft Edge (or Chrome/Chromium). Zero npm dependencies; no network access required.
+compatibility: Requires Node 22+ and the full Artifex plugin or repository clone. PNG stills, films, --png strips, flash checks and PNG/MP4 replay draw in installed Microsoft Edge (or Chrome/Chromium); doctor says what this machine can export. Zero npm dependencies; no network access required.
 metadata:
   version: "0.3.0"
 ---
@@ -41,13 +41,15 @@ require('fs').writeFileSync('out/first.svg', r.svg);
 
 Export external pieces via `module.exports` in `.cjs` files (load from custom Node scripts with `loadExternal` from `<library root>/tools/piece-input.js`).
 
-| Goal | Command (`node "<library root>/tools/…"`; `npm run` name) |
+Each tool prints its flags for `--help`; `node "<library root>/tools/cli.js" --help` lists the commands.
+
+| Goal | Command (`node "<library root>/tools/…"`; `artifex` command) |
 |---|---|
 | 0-dep HTML live player | `build-page.js --player "./my-piece.cjs"` (page; compiles `reach()` into one vanilla HTML file; omit `--player` for studio, or `?player=1`) |
-| PNG still or plotter SVG | `still-cli.js "./my-piece.cjs" --scale 8` or `--out "./my-piece.svg"` (still; `--seed`, `--at`, `--session`, `--check`; [stills, checks, layers](reference/library.md#stills-checks-and-layers)) |
-| Frame-exact MP4 + audio | `film-cli.js "./my-piece.cjs"` (film; long edge 1920 px unless `--scale`; `--seed`, `--reframe`, `--session`, `--out`, `--check`) |
-| Sweeps, strips & metrics | `contact-sheet.js "./my-piece.cjs" --inspect` (seeds; 1-shot PNG + JSON) · `contact-sheet.js "./my-piece.cjs" 9 0.5 --png --json` (`--param`, `--frames`, `--at`, `--shots --cuts`, `--contacts`, `--plan`, `--armature`, `--figure`, `--slip`, `--onion`, `--loop`, `--style-reference`, `--loupe`, `--values`, `--readout`, `--gamut`, `--sound`) |
-| Flash / stitch / replay | `flash-cli.js "./my-piece.cjs"` (flashes; `--mark`) · `stitch.js "./s1.mp4" "./s2.mp4" --out "./full.mp4" --joins` · `replay.js "./out.png" --piece "./my-piece.cjs"` |
+| PNG still or plotter SVG | `still-cli.js "./my-piece.cjs" --scale 8` or `--out "./my-piece.svg"` (still; `--check`; [stills, checks, layers](reference/library.md#stills-checks-and-layers)) |
+| Frame-exact MP4 + audio | `film-cli.js "./my-piece.cjs" --check` (film; long edge 1920 px unless `--scale`) |
+| Sweeps, strips & metrics | `contact-sheet.js "./my-piece.cjs" --inspect` (seeds; 1-shot PNG + JSON) · `contact-sheet.js "./my-piece.cjs" 9 0.5 --png --json` |
+| Flash / stitch / replay | `flash-cli.js "./my-piece.cjs"` (flashes) · `stitch.js "./s1.mp4" "./s2.mp4" -o "./full.mp4" --joins` · `replay.js "./out.png" --piece "./my-piece.cjs"` |
 | A core export's signature | `api.js field evenStreamlines` (api; doc comment, parameters, options; `api.js field` lists the exports) |
 | Image / measure / styles | `image.js "./p.jpg" --source "…" --rights "…"` · `measure-reference.js "./ref.jpg" --regions 24 --out "./ref.json"` (measure) · `styles.js --json` |
 

@@ -6,7 +6,7 @@ related_files: ["skills/artifex/SKILL.md", "core/image.js", "core/piece.js", "do
 
 # Images in
 
-Read with [the core skill](../SKILL.md) and [reading an image](../../../docs/apis/piece-api.md#reading-an-image) before declaring `images` (`node "<library root>/tools/build-page.js" --player "./my-piece.cjs"` compiles `reach()` + `.image.js` into one 0-dep HTML file; [replica mode](replica.md)'s no-`images` `<= 12`-point rule targets compact geometric studies only).
+Read with [the core skill](../SKILL.md) and [reading an image](../../../docs/apis/piece-api.md#reading-an-image) before declaring `images` (the page bundles `.image.js` with `reach()`; [replica mode](replica.md)'s no-`images` `<= 12`-point rule targets compact geometric studies only).
 
 1. **Pack with source and rights.** In the caller's folder, run `node "<library root>/tools/image.js" "./photo.jpg" --source "<origin>" --rights "<owner and terms>"` ([turning an image into a module](../../../docs/knowledge/command-line-tools.md#turning-an-image-into-a-module-a-piece-declares)); both flags are required, and `.image.js` stays in the user's project. Declare `images: { photo: require('./photo.image.js') }`.
 2. **Sample and analyse via `core/image.js` (`state.images.photo`).** Sample in `build` whenever derived geometry does not depend on the playhead:

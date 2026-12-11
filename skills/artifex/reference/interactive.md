@@ -23,7 +23,7 @@ Read with [the core skill](../SKILL.md) and [interactive pieces in the piece API
 
 ## Flashing and frame budget
 
-- **Session flash counting.** Live play does not count WCAG 2.3.1 flashes (`<= 3` large-area luminance or saturated-red flashes/s); only `node "<library root>/tools/film-cli.js" "./my-piece.cjs" --session <file>` counts flashes on a saved session ([the export's flash count](../../../docs/apis/piece-api.md#the-exports-flash-count)).
+- **Session flash counting.** Live play does not count WCAG 2.3.1 flashes (`<= 3` large-area luminance or saturated-red flashes/s); only a session film (below) counts them ([the export's flash count](../../../docs/apis/piece-api.md#the-exports-flash-count)).
 - **Photosensitivity safety warning.** Live play or flashing exports can induce seizures; evaluate `flashes` numerically in `<film>.mp4.json` across rapid reversals, stops and repeated inputs before viewing. Mitigate high counts by bounding per-tick displacement in `play.step`, filtering high-frequency textures over pixel footprints, or limiting overlapping reaction areas.
 - **Frame budget.** Redraws run at display refresh rate; keep `draw` under ~10 ms with `layer` and `sprite` (`core/layer.js`). `layer()` caches per `(canvas, state)` object identity, so on `play` pieces its callback reads only immutable build-time state; draw mutable step state outside `layer()` or key `sprite` by value.
 - **Runtime particles.** Compile `particles(R, SPEC)` once per `draw` call and pass your own safe-integer or non-empty-string event key to `at(age, key)` / `ribbons(age, key)` so runtime events stay independent without recompiling.
@@ -34,7 +34,6 @@ Build the standalone player page with `node "<library root>/tools/build-page.js"
 
 ```shell
 node "<library root>/tools/film-cli.js" "./my-piece.cjs" --session "./run.session.json" --fps 60
-node "<library root>/tools/replay.js" "./my-piece-run.mp4" --piece "./my-piece.cjs"
-node "<library root>/tools/still-cli.js" "./my-piece.cjs" --session "./run.session.json" --at 1.5
-node "<library root>/tools/contact-sheet.js" "./my-piece.cjs" --frames 12 --session "./run.session.json" --sound --png
 ```
+
+`still-cli.js` (with `--at`), `contact-sheet.js` and `flash-cli.js` take the same `--session`; `replay.js "./my-piece-run.mp4" --piece "./my-piece.cjs"` checks the film.
