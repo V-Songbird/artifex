@@ -96,12 +96,12 @@ require('<library root>/core/render.js') // drawFrame, renderVector, playheads, 
 | Variable-width/nib strokes, curve fitting & morphing | `path.js` (`outline`, `litOutline`, `bandEdges`, `broadNib`, `pointedNib`, `skeletal`, `pathFrames`, `grow`), `geom.js` (`spline`, `bezier`, `hobby`, `fitBezier`, `keyOutline`, `morphOutline`) |
 | Polygon booleans, offsets, meshes, Voronoi & scatters | `clip.js` (`union`, `intersection`, `difference`, `xor`, `offset`), `mesh.js` (`triangulate`, `delaunay`, `voronoi`), `spatial.js` (`poissonDisk`, `pointIndex`, `innerCircle`) |
 | Differential fields, contours, streamlines & hatching | `rand.js` (`gradient2`, `periodic2`, `worley2`, `blue2`), `field.js` (`gradient`, `curl`, `warp`, `isolines`, `evenStreamlines`, `hatchField`, `gabor`) |
-| 3D rooms & objects: hidden lines, SDFs & software PBR | `solid.js` (`camera`, `loft`, `tube`, `clipSolid`, `outlines`, `bvh`, `sdf*`, `marchSdf`, `sdfOutlines`), `raster3d.js` |
-| A two-bone limb reaching a point, figures & skinning | `armature.js` (`reach`, `pose`, `fabrik`, `stance`, `project`, `chainOutline`, `volumeOutline`, `recess`), `path.js` (`crossContours`), `deform.js` (`shapeMesh`, `deformer`, `drawMesh`, `squashStretch`) |
+| 3D rooms & objects: hidden lines, SDFs & PBR; chains below | `solid.js` (`camera`, `loft`, `tube`, `clipSolid`, `outlines`, `bvh`, `sdf*`, `marchSdf`, `sdfOutlines`), `raster3d.js` |
+| 3D jointed chains: two-bone limb IK, figures, skinning | `armature.js` (`reach`, `pose`, `fabrik`, `stance`, `project`, `chainOutline`, `volumeOutline`, `recess`), `path.js` (`crossContours`), `deform.js` (`shapeMesh`, `deformer`, `drawMesh`, `squashStretch`) |
 | Rule growth, rigid/cloth physics, fluids & particles | `grow.js` (`colonise`, `lsystem`, `differential`, `grayScott`), `sim.js` (`simulate`, `fluid`, `contactCues`), `particles.js` |
 | Perceptual/spectral colour, DOF/relief maps & paint | `colour.js` (`mix`, `mixOklch`, `mixPigment`, `mixSpectral`, `gradientStops`, `kelvin`, `toneMap`), `maps.js` (`guidedFilter`, `shade`, `inflateOutline`, `shadeNormal`, `inpaintMask`, `coc`, `variableBlur`, `toImage`), `medium.js` |
 | A camera moving over layered planes, cuts, springs, gaits & lip-sync | `camera.js` (`rig`), `time.js` (`shots`, `spring`, `follow`, `gaitAt`, `speechTrack`, `timeRemap`, `matchedCut`), `captions.js`, `layer.js` (`layer`, `sprite`, `partFrames`, `invFramePoint`) |
-| Web Audio DSP, physical/subtractive synths & scores | Custom `OfflineAudioContext`/`AudioBuffer` DSP, `sound.js` (`sumInto`, `struck`, `subtractive`, `drum`, `texture`, `spatial`, `motionCurve`, `voice`, `formant`, `bowed`, `reed`, `impact`, `friction`, `bubble`, `wind`, `reverb`, `foley`, `virtualBass`, `haasWidth`, `decorrelate`), `instruments.js`, `score.js` |
+| Web Audio DSP, physical/subtractive synths & scores | `OfflineAudioContext`/`AudioBuffer` DSP, `sound.js` (`sumInto`, `struck`, `subtractive`, `drum`, `texture`, `spatial`, `motionCurve`, `voice`, `formant`, `bowed`, `reed`, `impact`, `friction`, `bubble`, `wind`, `reverb`, `foley`, `virtualBass`, `haasWidth`, `decorrelate`), `instruments.js`, `score.js` |
 
 ## The contract
 
