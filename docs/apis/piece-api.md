@@ -2138,7 +2138,7 @@ The cap covers flicker only. The other parts of the finish are not capped this w
 
 ### The export's flash count
 
-Every film export counts the flashes in the frames it encodes, after `draw` and the whole finish, so it sees what the piece draws as well as what the finish adds, such as a bloom's glow. A film that flashes more than three times in one second is still saved, with a warning: the page's note and the `npm run film` summary line say how many flashes, in which second and where, and the report carries the count as `flashes` (see [the flash count](../knowledge/output-formats.md#the-flash-count)). Slow the flashing, shrink the area that flashes or soften the swing until the warning goes.
+Every film export counts the flashes in the frames it encodes, after `draw` and the whole finish, so it sees what the piece draws as well as what the finish adds, such as a bloom's glow. A film that flashes more than three times in one second is still saved, with a warning: the page's note and the `npm run film` summary line say how many flashes, in which second and where, and the report carries the count as `flashes` (see [the flash count](../knowledge/output-formats.md#the-flash-count)). Its `general` and `red` are the most flashes one area makes over the whole film, not in one second, so judge the limit by `worst` or by `over`, the seconds past three flashes, which is empty for a film within the limit. The count follows the frames at the scale they are drawn, so the same film exported at another scale can count a flash more or fewer: compare counts at one scale. Slow the flashing, shrink the area that flashes or soften the swing until the warning goes.
 
 The count follows WCAG 2.2's definitions:
 

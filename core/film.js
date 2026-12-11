@@ -1836,10 +1836,14 @@ function workerMain(scope, pieceMod, renderMod, examples, toNV12) {
  * the GPU and CPU routes, waiting for the browser to finish drawing each
  * frame, and on the encoder route its probes. `soundMs` is the soundtrack's own time, which runs
  * alongside the frames, and `encodeWaitMs` includes each frame's yield to it.
- * `flashes` counts the flashes in the finished frames (core/flash.js), and
- * `flashMs` is the time the frames spent on it: shrinking each, and waiting
- * for the count at the end, which runs alongside the export where the browser
- * has workers and includes waiting for the browser to finish drawing where not.
+ * `flashes` counts the flashes in the finished frames (core/flash.js):
+ * `general` and `red` are the most flashes one field makes over the whole film,
+ * `worst` is the second holding the most flashes in one field, and `over` lists
+ * every second past three flashes of a kind, { second, kind, start, flashes,
+ * x, y, w, h }, empty for a film within the limit. `flashMs` is the time the
+ * frames spent on it: shrinking each, and waiting for the count at the end,
+ * which runs alongside the export where the browser has workers and includes
+ * waiting for the browser to finish drawing where not.
  */
 async function exportFilm(piece, solved, env, opt = {}) {
   if (!piece.time) throw new Error('film: ' + stillFilmRefusal(piece));
@@ -2094,7 +2098,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
     const want = copy && probeWant(env);
     // Each finished frame is also read small for its flashes, through canvases
     // of the reader's own, so the film's canvas is never read back.
-    const flashes = flashReader(env.createCanvas, width, height, hz);
+    const flashes = flashReader(env.createCanvas, width, height, hz, { over: true });
     let pool = null;
     let workerRedraws = 0;
     const ready = new Map();
@@ -2180,7 +2184,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
           idle.push(...pool.workers);
         }
       }
-      const cpuCounter = pool && route === 'cpu' ? flashCounter(fw, fh, hz) : null;
+      const cpuCounter = pool && route === 'cpu' ? flashCounter(fw, fh, hz, { over: true }) : null;
       const nextPooled = async (i) => {
         const a = now();
         while (!ready.has(i)) {

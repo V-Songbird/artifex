@@ -1154,10 +1154,13 @@ test('the film report counts the flashes in the frames it encodes', async () => 
     assert.equal(report.flashes.worst.flashes, 4, report.conversion);
     assert.equal(report.flashes.general, 7);
     assert.deepEqual([report.flashes.worst.x, report.flashes.worst.y], [0, 0]);
+    // Both seconds hold 4 flashes, past the limit of 3; the worst is one of them.
+    assert.deepEqual(report.flashes.over.map((e) => [e.second, e.kind, e.flashes]), [[0, 'general', 4], [1, 'general', 4]]);
+    assert.ok(report.flashes.over.some((e) => e.start === report.flashes.worst.start), 'the worst second is listed over the limit');
     assert.ok(Number.isInteger(report.flashMs));
   }
   const still = piece({ draw(g) { g.fillStyle = '#fff'; g.fillRect(0, 0, 64, 48); } });
-  assert.deepEqual((await exportFilm(still.p, still.solved, env().env)).report.flashes, { general: 0, red: 0, worst: null });
+  assert.deepEqual((await exportFilm(still.p, still.solved, env().env)).report.flashes, { general: 0, red: 0, worst: null, over: [] });
 });
 
 test('an export whose flash worker fails still counts its flashes, and stops the worker of a pass it leaves', async () => {
@@ -1181,6 +1184,7 @@ test('an export whose flash worker fails still counts its flashes, and stops the
     assert.equal(report.conversion, 'cpu');
     assert.equal(report.flashes.worst.flashes, 4);
     assert.equal(report.flashes.general, 7);
+    assert.deepEqual(report.flashes.over.map((e) => e.second), [0, 1], 'the recount lists the seconds over the limit');
   } finally { Object.assign(global, saved); }
   assert.deepEqual(workers, { made: 2, stopped: 2 }, 'each pass made a worker and stopped it');
 });
@@ -2668,6 +2672,7 @@ test('worker pool proof (prediction first): out-of-order OffscreenCanvas workers
       ctrlEnv.codecs.log.frames.map((f) => [f.timestamp, f.keyFrame]),
       'VideoEncoder received frames in exact chronological timestamp and keyframe order',
     );
+    assert.ok(Array.isArray(parallel.report.flashes.over), `route ${parallel.report.conversion} lists the seconds over the flash limit`);
     assert.deepEqual(parallel.report.flashes, control.report.flashes, 'flash counts match single-thread control');
     assert.equal(parallel.bytes.length, control.bytes.length, 'MP4 byte length matches');
     assert.equal(parallel.bytes.findIndex((b, i) => b !== control.bytes[i]), -1, `first differing MP4 byte on ${parallel.report.conversion} route`);

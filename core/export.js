@@ -857,7 +857,7 @@ async function webm(p, s, name) {
     return new Promise(function (r) { mc.port1.onmessage = function () { r(); }; mc.port2.postMessage(0); });
   };
   await warmRecorder(copy, macro);
-  var flashes = flashReader(function (w, h) { var o = document.createElement('canvas'); o.width = w; o.height = h; return o; }, off.width, off.height, hz);
+  var flashes = flashReader(function (w, h) { var o = document.createElement('canvas'); o.width = w; o.height = h; return o; }, off.width, off.height, hz, { over: true });
   var track = new MediaStreamTrackGenerator({ kind: 'video' });
   var writer = track.writable.getWriter();
   var rec = new MediaRecorder(new MediaStream([track]), { mimeType: 'video/webm;codecs=vp8', videoBitsPerSecond: 8000000 });

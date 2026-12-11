@@ -275,7 +275,7 @@ test('flashes: countInPage counts full film, subranges and mark PNG on stand-in 
   assert.equal('markPng' in sub, false);
 });
 
-test('flashes: countInPage matches core/film.js exportFilm on size, shutter and { general, red, worst }', async () => {
+test('flashes: countInPage matches core/film.js exportFilm on size, shutter and { general, red, worst, over }', async () => {
   const createCanvas = (w, h) => new StandInCanvas(w, h);
   const runParity = async (rawPiece, opt = {}) => {
     const p = validate(rawPiece);
@@ -305,9 +305,9 @@ test('flashes: countInPage matches core/film.js exportFilm on size, shutter and 
     assert.equal(flashRes.width, filmRes.report.width, `${p.name} width matches exportFilm`);
     assert.equal(flashRes.height, filmRes.report.height, `${p.name} height matches exportFilm`);
     assert.deepEqual(
-      { general: flashRes.general, red: flashRes.red, worst: flashRes.worst },
+      { general: flashRes.general, red: flashRes.red, worst: flashRes.worst, over: flashRes.over },
       filmRes.report.flashes,
-      `${p.name} { general, red, worst } matches exportFilm`,
+      `${p.name} { general, red, worst, over } matches exportFilm`,
     );
     return { filmRes, flashRes };
   };

@@ -702,7 +702,7 @@ test('the WebM export records frames without alpha and saves the film with its l
   const saved = new Uint8Array(await report.blob.arrayBuffer());
   assert.deepEqual(webmBlockTimes(saved), [0, 250, 500, 750]);
   assert.equal(new DataView(saved.buffer).getFloat32(35), 1000, 'four frames at 4 Hz last 1000 units of 1 ms');
-  assert.deepEqual(JSON.parse(JSON.stringify(report.flashes)), { general: 0, red: 0, worst: null }, 'its frames are counted for flashes');
+  assert.deepEqual(JSON.parse(JSON.stringify(report.flashes)), { general: 0, red: 0, worst: null, over: [] }, 'its frames are counted for flashes, with no second over the limit');
 });
 
 test('the WebM button announces a plain sentence and shows its timings outside the live note', async () => {
