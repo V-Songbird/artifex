@@ -161,7 +161,7 @@ function monotonyLines(reports = []) {
     + `mean ${m.mean}; shorter than 1.5 widths ${m.short}`);
 }
 
-async function main(args = process.argv.slice(2), draw = drawStill, cwd = callerDirectory()) {
+async function main(args = process.argv.slice(2), draw = drawStill, cwd = callerDirectory(), print = console.log) {
   if (args.includes('--help') || args.includes('-h')) return console.log(USAGE);
   const started = Date.now();
   const options = parseArgs(args);
@@ -197,9 +197,10 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   if (checked) say(checkLine('still', checked.checks, strip && { ...strip, path: shown(stripFile) }));
   // Exit 1 on a fact the checks measured; the PNG is written first.
   if (checked && checked.checks.failed.length) process.exitCode = 1;
-  if (!options.json) return;
+  if (!options.json) return undefined;
   const scale = options.svg ? 1 : options.scale ?? 1;
-  console.log(success('still', {
+  // The record as printed, returned to a caller that drives main itself (tools/run.js).
+  const record = success('still', {
     piece: manifest.piece, seed: manifest.seed, at: options.at,
     outputs: [{ path: target.file, bytes: bytes.length, width: target.piece.size.w * scale, height: target.piece.size.h * scale },
       ...(strip ? [{ path: stripFile, bytes: fs.statSync(stripFile).size, width: strip.width, height: strip.height }] : [])],
@@ -207,7 +208,9 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
     ...(monotony && monotony.length && { monotony }),
     ...(small && small.length && { smallTargets: small }),
     ...(checked && { looks: { ...(strip && { strip }) }, checks: checked.checks }),
-  }));
+  });
+  print(record);
+  return JSON.parse(record);
 }
 
 if (require.main === module) cli(main);

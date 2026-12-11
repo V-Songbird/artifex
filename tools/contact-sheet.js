@@ -5833,10 +5833,10 @@ function refuseSheet(sheet) {
   if (sheet.refusal) throw new Error(sheet.refusal + '\n' + USAGE);
 }
 
-// `capture` stands in for captureSheet in a test.
-async function main(capture = captureSheet) {
-  if (process.argv.includes('--help') || process.argv.includes('-h')) return console.log(USAGE);
-  const args = parseArgs(process.argv.slice(2));
+// `capture` stands in for captureSheet in a test; tools/run.js passes its own `argv` and `print`.
+async function main(capture = captureSheet, argv = process.argv.slice(2), print = console.log) {
+  if (argv.includes('--help') || argv.includes('-h')) return console.log(USAGE);
+  const args = parseArgs(argv);
   if (args.compare) return compareFiles(args);
   if (args.plan) return writePlan(args);
   const { count, at, paramNames, box, strip = null, seeds = null, views = null } = args;
@@ -5951,8 +5951,10 @@ async function main(capture = captureSheet) {
     for (const axis of sheet.sensitivity || []) say(sensitivityText(axis));
     if (sheet.sound && sheet.sound.level) say(`soundtrack levelled as the film's AAC: ${levelText(sheet.sound.level)}`);
     if (args.inspect) sheet.inspect = buildInspect(ownPiece, external, sheet, shots);
-    if (args.json) console.log(JSON.stringify(sheet));
+    if (args.json) print(JSON.stringify(sheet));
     if (failures > 0) process.exitCode = 1;
+    // The sheet's data as printed, returned to a caller that drives main itself (tools/run.js).
+    return args.json ? JSON.parse(JSON.stringify(sheet)) : undefined;
   });
 }
 

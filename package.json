@@ -48,6 +48,8 @@
     "./styles/kit.js": "./skills/artifex/styles/kit.js",
     "./styles/kit": "./skills/artifex/styles/kit.js",
     "./skills/artifex/styles/kit.js": "./skills/artifex/styles/kit.js",
+    "./run": "./tools/run.js",
+    "./run.js": "./tools/run.js",
     "./package.json": "./package.json"
   },
   "scripts": {

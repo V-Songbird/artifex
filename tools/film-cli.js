@@ -459,7 +459,7 @@ function looksLine({ source, fresh, stale, missing }) {
   return 'film: looks: ' + count(missing, 'missing') + ', ' + count(stale, 'stale') + (stale.length && source ? ' older than ' + shown(source) : '') + ', ' + count(fresh, 'fresh') + `. Looks: ${shown(FILMS_MD)}#look-at-a-film`;
 }
 
-async function main(args = process.argv.slice(2), run = exportFilm, cwd = callerDirectory()) {
+async function main(args = process.argv.slice(2), run = exportFilm, cwd = callerDirectory(), print = console.log) {
   if (args.includes('--help') || args.includes('-h')) return console.log(USAGE);
   const options = parseArgs(args);
   const target = filmTarget(options, cwd);
@@ -521,8 +521,10 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   if (smallLine) say(smallLine);
   if (checked) say(checkLine('film', checked.checks, strip && { ...strip, path: shown(stripFile) }));
   const sized = (file) => ({ path: file, bytes: fs.statSync(file).size });
+  // The record as printed, returned to a caller that drives main itself (tools/run.js).
+  let record;
   if (options.json) {
-    console.log(success('film', {
+    record = success('film', {
       ...sidecar, seed: report.manifest ? report.manifest.seed : null,
       outputs: [
         { path: target.file, bytes: bytes.length, width: report.width, height: report.height, frames: report.frames, seconds: report.seconds },
@@ -530,12 +532,14 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
         ...(strip ? [{ ...sized(stripFile), width: strip.width, height: strip.height }] : []),
       ],
       ms: { total: report.totalMs, draw: report.drawMs, convert: report.convertMs, encodeWait: report.encodeWaitMs, flash: report.flashMs, sound: report.soundMs },
-    }));
+    });
+    print(record);
   }
   // filmLooks does not track session strips (which npm run seeds draws with --session), so a session's film states no looks.
   if (!target.session) console.error(looksLine(looks));
   // Exit 1 on a fact the checks measured; the film and its report are written first.
   if (checked && checked.checks.failed.length) process.exitCode = 1;
+  return record && JSON.parse(record);
 }
 
 if (require.main === module) cli(main);

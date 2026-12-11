@@ -128,6 +128,32 @@ Under `npm run`, a tool resolves a relative path from the folder you ran npm in,
 
 `tests/cli-records.test.js` checks both shapes for every tool and the `seeds --inspect` refusal; `tests/tool-state-lines.test.js` checks the `seeds --json` refusal, and `tests/styles.test.js` the `styles` records.
 
+### One browser for a script
+
+`tools/run.js` is the same commands as functions for a Node script of your own, on one headless Edge it launches once. Each call resolves to the record its command prints under `--json`:
+
+```js
+const { open } = require('<library root>/tools/run.js'); // or require('artifex-engine/run') from an npm install
+const s = await open({ timeoutMs: 120000 });              // also edge and browserArgs, as --edge and --browser-arg
+try {
+  const still = await s.still('./piece.cjs', { seed: 7, at: 2 });  // artifex still ./piece.cjs --seed 7 --at 2 --json
+  const film = await s.film('./piece.cjs', { check: true });       // artifex film ./piece.cjs --check --json
+  const strip = await s.frames('./piece.cjs', { at: [0, 1.5, 3] }); // artifex seeds ./piece.cjs --at 0,1.5,3 --png --json
+  const built = await s.solve('./piece.cjs', { seed: 7, params: { reach: 0.4 } });
+} finally {
+  await s.close();
+}
+```
+
+- **Options are the command's flags.** A key is its flag in camelCase (`timeoutMs` is `--timeout-ms`, `crashGpu` is `--crash-gpu`): `true` is the bare flag, a list is joined by commas, `false` and `null` are left out, and the command checks every value as on the command line. `edge`, `browserArgs`, `headed`, `json` and `png` belong to the session and are refused in a call. `frames` takes `at` (seconds) or `count` (`--frames`), not both, and always adds `--png --json`, so it resolves to the strip's data as `seeds --json` prints it; seeds has no `--out`, so the strip goes where [its output goes](#where-output-goes).
+- **`solve`** draws nothing: `{ "ok": true, "tool": "solve", "piece", "seed", "params", "stages": { "ms", "of" }, "state", "ms" }`, where `state` is `summarise` from `core/piece.js`, each key's number or string, or a list's length, kind and range. A stage that throws rejects with its name and message.
+- **A refusal** rejects with an `Error` whose message is the command's prose and whose own fields are the [refusal record](#one-record-under---json), so `JSON.stringify(error)` is the line the command prints. The prose lines a command moves to stderr under `--json` still go to stderr.
+- **One call at a time.** Calls run in the order made, each after the last has settled, so `Promise.all` over calls is safe and no faster. `close()` waits for the calls made before it and closes the browser; a call after it is refused. A script that ends without `close()`, normally or by `process.exit`, stops the browser as it exits and leaves its profile in the temporary folder; a script killed from outside, by a deadline or a task manager, leaves the browser running, so call `close()` in a `finally`.
+- **The exit code stays the script's.** A failed `--check` or a strip with failed cells sets the exit code of its command, not of your script: read `checks.failed` or `failures` in the record.
+- **Which browser.** Stills and strips reuse the loaded page while it is the same, as a [warm Edge](#a-warm-edge-for-many-stills) does; a film, and a still of a saved session, load the page again. `crashGpu` and `force` take a browser of their own, chosen as the session's was; a strip's `reference`, `styleReference` and `soundReference` are read in a browser of their own as `seeds` reads them, without the session's `edge` and `browserArgs`.
+
+On Windows with Edge, a session that drew three `specimen` stills, a two-frame strip and a 3 s film of `tools/fixtures/flash-film.cjs` launched Edge once: the stills took about 0.6 s, then 0.3 s and 0.2 s, against 1.6 s for one `node tools/still-cli.js specimen --json`, and the PNG was the same bytes. Covered by `tests/run-session.test.js`, with the browser stood in; run a session on Edge for the browser itself.
+
 ## Style packs
 
 `npm run styles` is the catalog of built-in styles and installed style packs: each style's name, signature, mark functions and the paths of its guide and module. [Style packs](../apis/style-packs.md) defines the pack format, the proof, the install folder, name resolution, `trust` and `check`. Listing runs no pack code. `list`, `check` and `pack` take `--json` for [one record](#one-record-under---json). `ARTIFEX_HOME` replaces `~/.artifex`; a relative value resolves from npm's invocation directory, as `page` and `seeds` paths do.

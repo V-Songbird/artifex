@@ -7,7 +7,7 @@ const { spawnSync } = require('node:child_process');
 
 const dir = path.join(__dirname, '..', 'tools');
 // Library modules with no command-line main: nothing to ask --help of.
-const NO_MAIN = ['piece-input.js', 'js-comments.js', 'gallery-subject.js', 'markdown-samples.js', 'record.js', 'check-run.js'];
+const NO_MAIN = ['piece-input.js', 'js-comments.js', 'gallery-subject.js', 'markdown-samples.js', 'record.js', 'check-run.js', 'run.js'];
 
 for (const name of fs.readdirSync(dir).filter((f) => f.endsWith('.js')).sort()) {
   if (NO_MAIN.includes(name)) {

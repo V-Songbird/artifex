@@ -124,14 +124,16 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
   }
 }
 
-async function start() {
-  const old = warmState();
-  if (old) return 'edge: already running for this checkout, process ' + old.pid;
-  await stopOld();
-  const edge = await B.findEdge();
+/**
+ * Launch headless Edge on a profile of its own with its debugging port open:
+ * resolves to the state warmEdge takes, { pid, port, profile, version }.
+ * `edge` and `browserArgs` choose the browser as withEdge's options do.
+ */
+async function launchEdge({ edge, browserArgs } = {}) {
+  const found = await B.findEdge(edge);
   const profile = await fsp.mkdtemp(path.join(await fsp.realpath(os.tmpdir()), 'artifex-browser-warm-'));
-  const child = spawn(edge, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--user-data-dir=' + profile,
-    '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--headless=new', ...B.browserArgs({}), 'about:blank'],
+  const child = spawn(found, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--user-data-dir=' + profile,
+    '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--headless=new', ...B.browserArgs({ browserArgs }), 'about:blank'],
   { detached: true, stdio: 'ignore', windowsHide: true });
   child.unref();
   let port, version;
@@ -146,14 +148,29 @@ async function start() {
   const browser = await B.connectCDP(version.webSocketDebuggerUrl, AbortSignal.timeout(3000));
   let pid;
   try { pid = (await browser.send('SystemInfo.getProcessInfo')).processInfo.find((item) => item.type === 'browser').id; } finally { browser.close(); }
-  fs.writeFileSync(STATE, JSON.stringify({ pid, port, profile, version }));
-  return 'edge: running, process ' + pid + '; npm run still reuses it until npm run edge -- stop';
+  return { pid, port, profile, version };
+}
+
+async function start() {
+  const old = warmState();
+  if (old) return 'edge: already running for this checkout, process ' + old.pid;
+  await stopOld();
+  const state = await launchEdge();
+  fs.writeFileSync(STATE, JSON.stringify(state));
+  return 'edge: running, process ' + state.pid + '; npm run still reuses it until npm run edge -- stop';
 }
 
 /** Close a state file's Edge, if it runs, and remove its profile and the file. */
 async function stopOld() {
   let state;
   try { state = JSON.parse(fs.readFileSync(STATE, 'utf8')); } catch { return false; }
+  await closeEdge(state);
+  fs.rmSync(STATE, { force: true });
+  return true;
+}
+
+/** Close launchEdge's browser, if it runs, and remove its profile. */
+async function closeEdge(state) {
   if (running(state.pid)) {
     try {
       const browser = await B.connectCDP(state.version.webSocketDebuggerUrl, AbortSignal.timeout(3000));
@@ -165,8 +182,6 @@ async function stopOld() {
     if (running(state.pid)) await B.stopRelaunched(state.pid);
   }
   await B.removeProfile(state.profile);
-  fs.rmSync(STATE, { force: true });
-  return true;
 }
 
 async function stop(profile) {
@@ -186,4 +201,4 @@ if (require.main === module) main().catch((error) => { console.error(error.messa
 /** warmEdge for a call whose work changes the page, such as a film: it always loads the page. */
 const freshEdge = (page, options, work) => warmEdge(page, { ...options, fresh: true }, work);
 
-module.exports = { warmEdge, freshEdge, warmState, main };
+module.exports = { warmEdge, freshEdge, warmState, launchEdge, closeEdge, main };
