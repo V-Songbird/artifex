@@ -13,7 +13,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { webmBlockTimes, filmVerdict, filmDrawnAgain } = require('../core/export.js');
 const { flashNote, WCAG } = require('../core/flash.js');
 const { LOUDNESS } = require('../core/film.js');
-const { loadExternal, slash, quote, hint, callerDirectory, outRoot } = require('./piece-input.js');
+const { loadExternal, slash, quote, hint, callerDirectory, outRoot, mapBundleStack, errorAt } = require('./piece-input.js');
 const { solve } = require('../core/piece.js');
 const { sample } = require('../core/image.js');
 
@@ -279,6 +279,13 @@ async function connectCDP(url, signal, WebSocketClass = globalThis.WebSocket) {
   };
 }
 
+/**
+ * The page's description of an exception (CDP exceptionDetails), its frames in
+ * a piece's or helper's own lines named by that file and line (mapBundleStack)
+ * when `page` is the page that threw.
+ */
+const exceptionText = (details, page) => mapBundleStack(details.exception?.description || details.text, page);
+
 // The page's description of an error it threw: "<name>: <message>", then the stack.
 const PAGE_ERROR = /^(\w+): ([^]*?)(?:\n\s+at [^]*)?$/;
 
@@ -305,10 +312,11 @@ function pageRefusal(description, command) {
 async function evaluate(client, expression) {
   const reply = await client.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
   if (reply.exceptionDetails) {
-    const description = reply.exceptionDetails.exception?.description || reply.exceptionDetails.text;
+    const description = exceptionText(reply.exceptionDetails, client.page);
     const refusal = pageRefusal(description, client.command);
-    if (refusal) throw Object.assign(new Error(refusal), { pageRefusal: true });
-    throw new Error('browser: evaluation failed: ' + description);
+    const at = errorAt(description);
+    if (refusal) throw Object.assign(new Error(refusal), { pageRefusal: true }, at && { errorAt: at });
+    throw Object.assign(new Error('browser: evaluation failed: ' + description), at && { errorAt: at });
   }
   return reply.result?.value;
 }
@@ -1044,12 +1052,12 @@ async function withEdge(page, options, work) {
     context.phase = 'CDP connection';
     client = await connectCDP(target.webSocketDebuggerUrl, signal, options.WebSocket);
     client.command = options.command ?? null;
+    client.page = page;
     // Before navigation, so no event the page sends as it loads is missed.
     options.listen?.(client, context);
     client.onEvent((event) => {
       if (event.method === 'Runtime.exceptionThrown') {
-        const details = event.params.exceptionDetails;
-        context.errors.push(details.exception?.description || details.text);
+        context.errors.push(exceptionText(event.params.exceptionDetails, page));
       } else if (event.method === 'Runtime.consoleAPICalled' && event.params.type === 'error') {
         context.errors.push('console.error: ' + event.params.args.map((arg) => arg.value ?? arg.description ?? arg.type).join(' '));
       }
@@ -1066,6 +1074,7 @@ async function withEdge(page, options, work) {
   } catch (error) {
     failure = new Error(signal.aborted ? signal.reason.message + ' during ' + context.phase
       : error.pageRefusal ? error.message : error.message + ' during ' + context.phase);
+    if (error.errorAt) failure.errorAt = error.errorAt;
     if (error.poolFailed) {
       if (error.report) failure.report = error.report;
       failure.poolFailed = true;
@@ -1130,8 +1139,9 @@ async function withEdge(page, options, work) {
  */
 function pageErrors(client, context) {
   const refusal = context.errors.map((error) => pageRefusal(error, client.command)).find(Boolean);
-  if (refusal) throw Object.assign(new Error(refusal), { pageRefusal: true });
-  if (context.errors.length) throw new Error('browser: page errors:\n' + context.errors.join('\n'));
+  const at = context.errors.map(errorAt).find(Boolean);
+  if (refusal) throw Object.assign(new Error(refusal), { pageRefusal: true }, at && { errorAt: at });
+  if (context.errors.length) throw Object.assign(new Error('browser: page errors:\n' + context.errors.join('\n')), at && { errorAt: at });
 }
 
 /** Wait until `expression` holds in the page, failing at once on a page error (pageErrors). */
@@ -2422,7 +2432,7 @@ async function main(args = process.argv.slice(2), run = runAll, dir = OUT) {
 if (require.main === module) main().catch((error) => { console.error(error.message); process.exitCode = 1; });
 
 module.exports = {
-  parseArgs, findEdge, browserCandidates, browserArgs, connectCDP, evaluate, servePage, inspectPiece, inspectStill, pagePng, stillVerdict, filmsToExport, inspectFilm, runBrowserCheck, checkPage, replayFilms, requireReplays,
+  parseArgs, findEdge, browserCandidates, browserArgs, connectCDP, evaluate, exceptionText, servePage, inspectPiece, inspectStill, pagePng, stillVerdict, filmsToExport, inspectFilm, runBrowserCheck, checkPage, replayFilms, requireReplays,
   stopBrowser, stopRelaunched, removeProfile, main, saveReport, FORCED, retryBehindSchedule, crashPartway, sheetReady, sheetData, captureSheet, frameMatch, soundMatch, loudnessMatch, PAGE_LOUDNESS_MATCH, withEdge, waitFor, pageErrors, routeVerdict, redrawPhrase,
   evaluateInPieces, PIECE_CHARS, SHOT_BYTES, bandRows, sheetPieces, sheetCuts, writePieces, removeGoneSections, sheetParts, sheetClip, checkFlashFixture, checkImageFixture, checkPlayFixture, imageMiss, TIMEOUT_MS, timeoutArg, SHEET_PROGRESS,
   exportBytes, poolSource, poolVerdict, POOL_PIECES, POOL_SCRATCH, POOL_WORKERS,

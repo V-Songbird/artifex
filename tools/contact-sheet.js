@@ -57,7 +57,7 @@ const { playheads, drawFrame } = require('../core/render.js');
 const { VectorSurface } = require('../core/surface-vector.js');
 const { filmScale } = require('../core/film.js');
 const { project } = require('../core/armature.js');
-const { callerDirectory, isPiecePath, loadExternal, shown, outputDirectory, hint, slash, smallTargetsLine, PATH2D_OPS, isPath2D, installPath2D } = require('./piece-input.js');
+const { callerDirectory, isPiecePath, loadExternal, shown, outputDirectory, hint, slash, smallTargetsLine, PATH2D_OPS, isPath2D, installPath2D, mapBundleStack, errorAt } = require('./piece-input.js');
 const { pieceHint, styleCause } = require('./styles.js');
 const { decodePng } = require('./measure-reference.js');
 const { decode: decodeImage } = require('./image.js');
@@ -2120,14 +2120,31 @@ function exportHint(error) {
   const from = coreExports.get(name);
   return from ? `${error} (${from.join(', ')} ${from.length > 1 ? 'export' : 'exports'} ${name})` : error;
 }
+/**
+ * Each failed cell's and the soundtrack's page `stack` replaced by `errorAt`,
+ * { file, line, column } of the first frame in the external piece's or
+ * helper's own code (mapBundleStack in tools/piece-input.js), when one is.
+ */
+function locateErrors(sheet, page) {
+  for (const one of [...(sheet.cells || []), ...(sheet.sound ? [sheet.sound] : [])]) {
+    if (!one || one.stack === undefined) continue;
+    const at = errorAt(mapBundleStack(one.stack, page));
+    delete one.stack;
+    if (at) one.errorAt = at;
+  }
+  return sheet;
+}
+
 /** The lines seeds prints for a sheet with failures: each distinct error with the cells it hit, the soundtrack's included. */
 function failureText(sheet) {
   const byError = new Map(), hz = sheet.strip && sheet.strip.hz;
   const hit = (error, where) => byError.set(error, [...(byError.get(error) || []), where]);
   // A sweep's cells share one seed, so each is told apart by its parameter values, as its label on the sheet is.
   const given = (params) => Object.entries(params || {}).map(([key, value]) => ` ${key}=${value}`).join('');
-  for (const c of sheet.cells) if (c.error) hit(c.error, `${c.name} seed ${c.seed}${given(c.params)}${hz ? ` frame ${c.frame} (${c.seconds.toFixed(3)} s)` : ''}`);
-  if (sheet.sound && sheet.sound.error) hit(sheet.sound.error, 'the soundtrack');
+  // An error thrown in the piece's own code is told with where.
+  const told = (one) => one.errorAt ? `${one.error} at ${one.errorAt.file}:${one.errorAt.line}:${one.errorAt.column}` : one.error;
+  for (const c of sheet.cells) if (c.error) hit(told(c), `${c.name} seed ${c.seed}${given(c.params)}${hz ? ` frame ${c.frame} (${c.seconds.toFixed(3)} s)` : ''}`);
+  if (sheet.sound && sheet.sound.error) hit(told(sheet.sound), 'the soundtrack');
   const all = [...byError];
   const lines = all.slice(0, MAX_FAILURE_LINES).map(([error, where]) => `failed: ${exportHint(error)} -- ${where.join(', ')}`);
   if (all.length > MAX_FAILURE_LINES) lines.push(`... and ${all.length - MAX_FAILURE_LINES} more distinct errors; --json gives each cell's in cells[].error`);
@@ -4215,6 +4232,7 @@ function page(names, count, t, paramNames = [], external = null, box = null, str
       return gaps(buffer.sampleRate);
     }).catch(function (e) {
       result.error = e.message;
+      result.stack = String(e.stack || '');
       cap.className = 'bad';
       cap.textContent = 'soundtrack \\u2014 ' + e.message;
     }).then(function () { return result; });
@@ -4506,6 +4524,8 @@ ${sweeping ? `  var SWEEP = ${json(sweepAxes(count, paramNames, seeds ? seeds.le
       var ri = results.length - 1, solved = null;
       var fail = function (e) {
         result.error = e.message;
+        // Node names the piece's file and line from the stack (errorAt) and drops it.
+        result.stack = String(e.stack || '');
         // A failed cell is not judged, as stripFlags leaves its hold null; its lit area stays.
         if (STRIP) result.change = null;
         if (result.light) { result.light.move = null; result.light.step = null; }
@@ -5734,6 +5754,7 @@ function buildInspect(piece, external, sheet, shots = []) {
     coverage: cell.coverage ?? null,
     rasterSize: cell.rasterSize ?? null,
     error: cell.error ?? null,
+    ...(cell.errorAt && { errorAt: cell.errorAt }),
   }));
   const coverages = boundCells.map((c) => c.coverage).filter(Number.isFinite);
   const bounds = {
@@ -5786,6 +5807,7 @@ function buildInspect(piece, external, sheet, shots = []) {
       rmsDb: sheet.sound.rmsDb ?? null,
       level: sheet.sound.level ?? null,
       error: sheet.sound.error ?? null,
+      ...(sheet.sound.errorAt && { errorAt: sheet.sound.errorAt }),
     }
     : null;
   const png = (shots || []).map((shot) => shown(shot.file));
@@ -5886,6 +5908,7 @@ async function main(capture = captureSheet) {
   // A warm Edge from npm run edge -- start, when one runs.
   return capture(html, stem, { cells, width: sheetWidth(count, paramNames, layout), images: args.png, timeoutMs: args.timeoutMs }, require('./warm-edge.js').warmEdge).then(({ shots, failures, sheet }) => {
     refuseSheet(sheet);
+    locateErrors(sheet, html);
     for (const shot of shots) say(`${shown(shot.file)}  ${shot.width} x ${shot.height} px`);
     // Each crop's style gap from the photo; the sheet's JSON holds it as each cell's `style`.
     for (const cell of (reference || styleReference) ? sheet.cells : []) {
@@ -5929,5 +5952,5 @@ module.exports = {
   main, sheetPlans, sheetStem, sheetWidth, drawsInPage, refuseSheet, soundPicture, soundSummary, beatSummary, shotList, drawSound, SOUND_WAVE, SOUND_ROWS, USAGE, motionSummary, drawMotion, MOTION,
   SENSITIVITY, sweepAxes, sweepSensitivity, sensitivityText,
   contactList, CONTACT_WINDOW, MAX_CONTACTS, recordMarks, paintOrder, layerSwaps, partCover, figureFill, silhouette, silhouetteCollisions, summarizeCollisions, SLIP_RULES, plantedSlip, figureBaseSlip, slipText, onionSummary, drawOnion, measureLoopSeam, drawLoopSeam, PAINT, armatureList, jointFaults, armatureText, ARMATURE_RULES,
-  viewPlan, planText, planPage, parsePlan, cutPlan, cutOverlay, strayEdge, massShare, litArea, CUT_RULES, joinCut, JOIN_RULES, declaredValues, levelText, failureText, readSession, clonesWhole, applyInspectDefaults, buildInspect,
+  viewPlan, planText, planPage, parsePlan, cutPlan, cutOverlay, strayEdge, massShare, litArea, CUT_RULES, joinCut, JOIN_RULES, declaredValues, levelText, failureText, locateErrors, readSession, clonesWhole, applyInspectDefaults, buildInspect,
 };

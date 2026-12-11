@@ -678,8 +678,10 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
         dependency.id = visit(resolved);
         (dependency.id.startsWith('external/') ? requires.get(id) : libraries.get(id)).push(dependency.id);
       }
+      // A require written over several lines keeps its line breaks, so every later line stays the file's own.
       for (const dependency of dependencies.reverse()) {
-        source = source.slice(0, dependency.start) + 'require(' + json(dependency.id) + ')' + source.slice(dependency.end);
+        const breaks = source.slice(dependency.start, dependency.end).split('\n').length - 1;
+        source = source.slice(0, dependency.start) + 'require(' + json(dependency.id) + ')' + '\n'.repeat(breaks) + source.slice(dependency.end);
       }
     }
     // A string containing an HTML end tag is legitimate piece data. Escaping
@@ -688,6 +690,7 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
     source = '__def(' + json(id) + ', function (module, exports, require) {\n' + source + '\n});';
     // `file` as first spelled, `real` its real path, so callers judge or key it by the file on disk.
     modules.push({ id, file, real, source });
+    remember(file, source);
     // The same text the page runs, compiled here so Node defines the module as the page does.
     vm.runInThisContext('(function (__def) {' + source + '\n})', { filename: file, lineOffset: -1 })((key, fn) => table.set(key, fn));
     return id;
@@ -723,8 +726,12 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
     const id = visit(entry);
     let piece;
     try { piece = validate(run(id)); }
-    // A PieceError's diagnostic stays on the refusal, so a --json record can carry its code, path, expected and got.
-    catch (error) { throw Object.assign(new Error('piece: invalid module ' + entry + ': ' + error.message), error.diagnostic && { diagnostic: error.diagnostic }); }
+    // A PieceError's diagnostic stays on the refusal, so a --json record can carry its code, path, expected and got,
+    // and a throw in the piece's own code keeps where it was thrown.
+    catch (error) {
+      const at = errorAt(error && error.stack);
+      throw Object.assign(new Error('piece: invalid module ' + entry + ': ' + error.message), error.diagnostic && { diagnostic: error.diagnostic }, at && { errorAt: at });
+    }
     // One registry name per piece: a second module under the same name would replace the first.
     // Pieces compare by module id, so one file listed under two spellings is one piece.
     const named = byName.get(piece.name);
@@ -749,4 +756,68 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
   );
 }
 
-module.exports = { closest, callerDirectory, isPiecePath, outputStem, imports, loadExternal, inLibrary, realPath, slash, quote, quoteWord, hint, shown, outRoot, outputDirectory, resolvePiece, sessionInput, autoSessionInput, smallTargetsLine, keepSessionBeside, PATH2D_OPS, isPath2D, installPath2D };
+// The external modules loadExternal has read in this process, by their bundled
+// text: a page holding that text runs that file, so a stack frame in the page
+// can be named by the file. The oldest goes past MAX_REMEMBERED.
+const remembered = new Map();
+const MAX_REMEMBERED = 512;
+function remember(file, source) {
+  remembered.delete(source);
+  remembered.set(source, file);
+  if (remembered.size > MAX_REMEMBERED) remembered.delete(remembered.keys().next().value);
+}
+
+// The spans of `page` that run a remembered module's own lines, as
+// { file, header, last }: the page's line `header + n` is the file's line `n`
+// (its `__def(...)` line comes first), up to the page's line `last`.
+let lastPage = null, lastSpans = [];
+function bundleSpans(page) {
+  if (page === lastPage) return lastSpans;
+  const found = [];
+  for (const [source, file] of remembered) {
+    const at = page.indexOf(source);
+    if (at >= 0) found.push({ at, file, lines: source.split('\n').length });
+  }
+  found.sort((a, b) => a.at - b.at);
+  let line = 1, from = 0;
+  const spans = found.map(({ at, file, lines }) => {
+    for (let i = page.indexOf('\n', from); i >= 0 && i < at; i = page.indexOf('\n', i + 1)) line++;
+    from = at;
+    return { file, header: line, last: line + lines - 1 };
+  });
+  lastPage = page;
+  lastSpans = spans;
+  return spans;
+}
+
+/**
+ * `text`, a stack as the page served at http://127.0.0.1:<port>/ gave it, with
+ * each frame in a piece's or helper's own lines named by that file and its
+ * line there: `http://127.0.0.1:52117/:12054:22` becomes `<file>:11:22`. A
+ * frame elsewhere in the page, and any text without `page`, stays as given.
+ */
+function mapBundleStack(text, page) {
+  if (typeof text !== 'string' || typeof page !== 'string' || !/127\.0\.0\.1:\d+\//.test(text)) return text;
+  return text.replace(/http:\/\/127\.0\.0\.1:\d+\/(?:index\.html)?:(\d+):(\d+)/g, (frame, given, column) => {
+    const line = Number(given), span = bundleSpans(page).find((s) => line > s.header && line <= s.last);
+    return span ? span.file + ':' + (line - span.header) + ':' + column : frame;
+  });
+}
+
+/**
+ * The first frame of the stack `text` that runs in a module loadExternal read,
+ * as { file, line, column }, or null: the throw itself when the piece or its
+ * helper threw, or the piece's call when a library module did. Node's frames
+ * name the file already; a page's do once mapBundleStack has named them.
+ */
+function errorAt(text) {
+  if (typeof text !== 'string') return null;
+  const files = new Set(remembered.values());
+  for (const frame of text.split('\n')) {
+    const match = /^\s*at (?:.*? \()?(.+):(\d+):(\d+)\)?$/.exec(frame);
+    if (match && files.has(match[1])) return { file: match[1], line: Number(match[2]), column: Number(match[3]) };
+  }
+  return null;
+}
+
+module.exports = { mapBundleStack, errorAt, closest, callerDirectory, isPiecePath, outputStem, imports, loadExternal, inLibrary, realPath, slash, quote, quoteWord, hint, shown, outRoot, outputDirectory, resolvePiece, sessionInput, autoSessionInput, smallTargetsLine, keepSessionBeside, PATH2D_OPS, isPath2D, installPath2D };

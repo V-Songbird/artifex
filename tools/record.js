@@ -2,7 +2,7 @@
 
 // One compact JSON line on stdout for a command-line tool run with --json.
 // A success is { ok: true, tool, ...fields }; a refusal is
-// { ok: false, error: { code, message, path?, got?, expected?, hint? } } with
+// { ok: false, error: { code, message, path?, got?, expected?, file?, line?, column?, hint? } } with
 // exit 1, while its prose stays on stderr.
 
 /** A success record as one line. */
@@ -23,7 +23,10 @@ function distance(a, b) {
  * A thrown error as a refusal record. A refusal's last line is its tool's
  * usage line, which names the flags an unknown option's hint is chosen from;
  * a PieceError's diagnostic gives its code, path, expected and got, a system
- * error its own code (ENOENT), and any other refusal is code refused.
+ * error its own code (ENOENT), and any other refusal is code refused. An
+ * error thrown in an external piece's or helper's own code names that file and
+ * its line and column: as the browser tools found it (`errorAt`), or from the
+ * first frame of its stack in a module loadExternal read.
  */
 function failure(error) {
   const lines = String(error && error.message !== undefined ? error.message : error).split('\n');
@@ -33,6 +36,10 @@ function failure(error) {
   const d = (error && error.diagnostic) || {};
   const out = { code: unknown ? 'unknown-option' : d.code || (error && typeof error.code === 'string' && error.code) || 'refused', message };
   for (const k of ['path', 'got', 'expected']) if (d[k] !== undefined) out[k] = d[k];
+  // No piece was loaded while piece-input.js is unloaded, so its stack names none.
+  const input = require.cache[require.resolve('./piece-input.js')];
+  const at = (error && error.errorAt) || (input && error && input.exports.errorAt(error.stack));
+  if (at) Object.assign(out, { file: at.file, line: at.line, column: at.column });
   if (unknown) {
     const flags = [...new Set((usage || '').match(/--[a-z][\w-]*/g) || [])];
     out.got = unknown[1];

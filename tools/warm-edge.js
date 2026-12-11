@@ -76,10 +76,10 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
       const target = targets.find((item) => item.type === 'page');
       client = await B.connectCDP(target.webSocketDebuggerUrl, signal);
       client.command = options.command ?? null;
+      client.page = page;
       client.onEvent((event) => {
         if (event.method === 'Runtime.exceptionThrown') {
-          const details = event.params.exceptionDetails;
-          context.errors.push(details.exception?.description || details.text);
+          context.errors.push(B.exceptionText(event.params.exceptionDetails, page));
         } else if (event.method === 'Runtime.consoleAPICalled' && event.params.type === 'error') {
           context.errors.push('console.error: ' + event.params.args.map((arg) => arg.value ?? arg.description ?? arg.type).join(' '));
         }
@@ -110,8 +110,8 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
   } catch (error) {
     // A call that failed may have left the page changed: the next one loads it again.
     await B.evaluate(client, 'delete globalThis.__artifexWarmKey').catch(() => {});
-    throw new Error(signal.aborted ? 'browser: timed out after ' + (options.timeoutMs ?? B.TIMEOUT_MS) + ' ms during ' + context.phase
-      : error.pageRefusal ? error.message : error.message + ' during ' + context.phase);
+    throw Object.assign(new Error(signal.aborted ? 'browser: timed out after ' + (options.timeoutMs ?? B.TIMEOUT_MS) + ' ms during ' + context.phase
+      : error.pageRefusal ? error.message : error.message + ' during ' + context.phase), !signal.aborted && error.errorAt && { errorAt: error.errorAt });
   } finally {
     // A sheet sets the viewport; the next call starts from the tab's own.
     if (client && fresh) {
