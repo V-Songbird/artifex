@@ -6662,7 +6662,7 @@ const MUTATIONS = [
   {
     why: 'check or trust without a style name is refused with the usage line alone',
     file: 'tools/styles.js',
-    from: "  if (!name) throw refuse(command + ' needs a style name; npm run styles lists them');",
+    from: "  if (!name) throw refuse(command + ' needs a style name; artifex styles lists them');",
     to: '  if (!name) throw new Error(USAGE);',
     expect: 'styles: a refused argument or command is named, then the usage line',
   },
@@ -8389,7 +8389,7 @@ const MUTATIONS = [
   {
     why: 'npm run page -- --style without a name is refused with the usage line alone',
     file: 'tools/build-page.js',
-    from: "  if (style && (!args[1] || args[1].startsWith('--'))) throw refuse('--style needs a style name; npm run styles lists them');",
+    from: "  if (style && (!args[1] || args[1].startsWith('--'))) throw refuse('--style needs a style name; artifex styles lists them');",
     to: "  if (style && (!args[1] || args[1].startsWith('--'))) throw new Error(USAGE);",
     expect: 'page: a refused argument is named, then the usage line',
   },
@@ -8582,8 +8582,8 @@ const MUTATIONS = [
   {
     why: 'a second npm run film --force no-h264 explains WebM instead of saying one --force is taken',
     file: 'tools/film-cli.js',
-    from: "      if (out.browser.force) throw refuse('give --force only once');\n      // Without H.264 the page offers only its WebM recording, which this command does not save.\n      if (force === 'no-h264') throw refuse('--force no-h264 leaves the page only its WebM recording, which npm run film does not save; check that recording with npm run browser -- --force no-h264, which takes no piece and records the first film its run exports');\n",
-    to: "      // Without H.264 the page offers only its WebM recording, which this command does not save.\n      if (force === 'no-h264') throw refuse('--force no-h264 leaves the page only its WebM recording, which npm run film does not save; check that recording with npm run browser -- --force no-h264, which takes no piece and records the first film its run exports');\n      if (out.browser.force) throw refuse('give --force only once');\n",
+    from: "      if (out.browser.force) throw refuse('give --force only once');\n      // Without H.264 the page offers only its WebM recording, which this command does not save.\n      if (force === 'no-h264') throw refuse('--force no-h264 leaves the page only its WebM recording, which artifex film does not save; check that recording with node tools/check-browser.js --force no-h264 from the library root, which takes no piece and records the first film its run exports');\n",
+    to: "      // Without H.264 the page offers only its WebM recording, which this command does not save.\n      if (force === 'no-h264') throw refuse('--force no-h264 leaves the page only its WebM recording, which artifex film does not save; check that recording with node tools/check-browser.js --force no-h264 from the library root, which takes no piece and records the first film its run exports');\n      if (out.browser.force) throw refuse('give --force only once');\n",
     expect: 'film: a refused argument is named, then the usage line',
   },
   {

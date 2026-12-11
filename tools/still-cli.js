@@ -153,7 +153,7 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   // Replay reads a session's frame beside the session it was played from.
   if (target.session) keepSessionBeside(target.session);
   // A film's frame says which one it is and where the whole film comes from.
-  const frame = target.piece.time ? `, the frame at ${options.at} s; npm run film saves the whole film` : '';
+  const frame = target.piece.time ? `, the frame at ${options.at} s; artifex film saves the whole film` : '';
   // Replay finds a registered example itself, and needs to be told an external piece.
   // Replay resolves both paths from the caller's directory, so the hint does too.
   const here = (file) => shown(file, cwd);
@@ -182,4 +182,4 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
 
 if (require.main === module) cli(main);
 
-module.exports = { parseArgs, stillTarget, drawStill, main };
+module.exports = { parseArgs, stillTarget, drawStill, main, USAGE };

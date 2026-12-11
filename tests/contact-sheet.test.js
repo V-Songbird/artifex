@@ -383,7 +383,7 @@ test('contact sheet: every mode refuses a missing or flag-like --style name as a
   for (const [mode, base] of modes) {
     for (const [form, extra] of [['--style', ['--style']], ['--style --json', ['--style', '--json']], ['--style=', ['--style=']]]) {
       await t.test(`${mode} ${form}`, () => {
-        assert.throws(() => parseArgs([...base, ...extra]), (e) => /--style needs a style name; npm run styles lists them/.test(e.message) && !/no style named/.test(e.message));
+        assert.throws(() => parseArgs([...base, ...extra]), (e) => /--style needs a style name; artifex styles lists them/.test(e.message) && !/no style named/.test(e.message));
       });
     }
   }

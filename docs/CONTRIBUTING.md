@@ -46,7 +46,7 @@ Agents read the messages Artifex prints and act on them directly. Every refusal 
 
 - It starts with the tool's name in lowercase and a colon, such as `film:`, `seeds:` or `styles pack:`.
 - It says what is wrong, then what was given: `film: --force takes no-aac or no-webgl2, got no-opus`.
-- It names the valid values when there are few, or the command that lists them: `npm run styles lists them`.
+- It names the valid values when there are few, or the command that lists them: `artifex styles lists them`. A message names a command as `artifex <command>`, which runs in the repository and in an installed package alike; a next step the tool prints to run as is uses `node "<library root>/tools/<file>.js"`, which needs nothing on the path.
 - It says what to do when that is not obvious, and whether anything was written: `nothing was written`.
 - When the refusal is about the command's arguments, the tool's usage line follows on the next line.
 

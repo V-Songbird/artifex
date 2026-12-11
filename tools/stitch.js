@@ -423,4 +423,4 @@ function main(args = process.argv.slice(2), cwd = callerDirectory(), open = null
 
 if (require.main === module) cli(main);
 
-module.exports = { stitch, stitchFile, parseArgs, main, measureJoins };
+module.exports = { stitch, stitchFile, parseArgs, main, measureJoins, USAGE };

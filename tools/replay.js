@@ -132,7 +132,7 @@ function pieceFor(manifest, modulePath = null, cwd = callerDirectory(), loaded =
 function sessionFor(file, manifest, piece) {
   const s = manifest.session;
   if (!s || typeof s !== 'object' || typeof s.file !== 'string' || !s.file || path.basename(s.file) !== s.file) {
-    throw new Error(`replay: the file was drawn from a session and names no session file, ${JSON.stringify(s)}; npm run film and npm run still with --session make one that replay can check`);
+    throw new Error(`replay: the file was drawn from a session and names no session file, ${JSON.stringify(s)}; artifex film and artifex still with --session make one that replay can check`);
   }
   const beside = path.join(path.dirname(file), s.file);
   let text, saved, film;
@@ -1522,7 +1522,7 @@ function parseArgs(args) {
     }
     else if (a === '--style') {
       if (out.style) throw refuse('one --style at a time');
-      out.style = value(a, 'a style name; npm run styles lists them');
+      out.style = value(a, 'a style name; artifex styles lists them');
     }
     else if (a === '--edge') out.browser.edge = value(a, 'the path to msedge');
     else if (a === '--timeout-ms') {
@@ -1598,7 +1598,7 @@ module.exports = {
   fileType, manifestOf, pieceFor, replaySvg, filmPlan, filmFrames, replayVerdict, compareFilm, replay, parseArgs, main, FILM_FLOOR_DB,
   soundPlan, compareSound, soundWav, soundVerdict, SOUND_BLOCK, SOUND_FLOOR_DB, SOUND_GATE_DB, SOUND_BAND, SOUND_FLATNESS, SOUND_NOISE_DB, SOUND_VOICE, SOUND_MASK_DB, SOUND_CUT, SOUND_SPARSE, SOUND_NEAR_DB, SOUND_SPILL_DB,
   pngPlan, pngVerdict, comparePng, webmPlan, compareWebm, decodedFrame, scanFilm, PNG_FLOOR_DB, sendBytes,
-  frameChange, activityLag, scanText, SCAN_WIDTH, LAG_FRAMES,
+  frameChange, activityLag, scanText, SCAN_WIDTH, LAG_FRAMES, USAGE,
 };
 
 // After the exports are set, so a module that requires this one back reads them whole.

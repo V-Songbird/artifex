@@ -581,7 +581,7 @@ function renderPanel(targetName, sourceKind, moveFocus) {
       </div>
       <div class="note" id="describe" role="status" aria-live="polite"></div>
       <div class="note" id="soundnote" role="status" aria-live="polite"></div>
-      <div class="note">Press on the piece, or focus it and use the keys, to play. Restart plays again from the same seed. PNG (and SVG when vector is declared) saves the current tick, and film buttons save the session played so far (pausing live play while exporting and resuming afterward), each downloading its matching .session.json companion for npm run replay.</div>
+      <div class="note">Press on the piece, or focus it and use the keys, to play. Restart plays again from the same seed. PNG (and SVG when vector is declared) saves the current tick, and film buttons save the session played so far (pausing live play while exporting and resuming afterward), each downloading its matching .session.json companion for artifex replay.</div>
     </div>
 
     <div class="group" id="paramsGroup" hidden>
@@ -1970,7 +1970,7 @@ async function exportFilm(opts) {
       r.sessionFile = target.file;
       r.sessionName = target.sessionName;
     }
-    // The exported solve's shot list, so npm run film marks its cuts without building the piece again:
+    // The exported solve's shot list, so artifex film marks its cuts without building the piece again:
     // plain copies, so the report always serialises, and null unless every shot lies within the film's frames.
     var list = s.state && s.state.cues && s.state.cues.shots;
     r.shots = Array.isArray(list) && list.length && list.every(function (x) {
@@ -2329,7 +2329,7 @@ function main(argv = process.argv.slice(2)) {
   const json = argv.includes('--json');
   const args = argv.filter((arg) => arg !== '--player' && arg !== '--json');
   const style = args[0] === '--style';
-  if (style && (!args[1] || args[1].startsWith('--'))) throw refuse('--style needs a style name; npm run styles lists them');
+  if (style && (!args[1] || args[1].startsWith('--'))) throw refuse('--style needs a style name; artifex styles lists them');
   const late = args.indexOf('--style', 1);
   if (late > 0 && !args[0].startsWith('-')) throw refuse('give a piece or --style, not both; got "' + args[0] + '" and ' + args.slice(late, late + 2).join(' '));
   const option = args.find((arg, i) => arg.startsWith('-') && !(style && i === 0));
@@ -2372,7 +2372,7 @@ function bundle(external = null, ids = pageModules(external)) {
   return out;
 }
 
-module.exports = { modules, checkResolvable, reach, pageModules, SHELL_MODULES, checkParses, bundle, html, wrap, pageFile, extractRequires, MODULES };
+module.exports = { modules, checkResolvable, reach, pageModules, SHELL_MODULES, checkParses, bundle, html, wrap, pageFile, extractRequires, MODULES, USAGE };
 
 // Requirable, so the resolution check can be tested. Without this the only
 // check the delivery tool has would itself be unchecked. It runs after the

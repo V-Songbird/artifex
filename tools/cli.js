@@ -12,22 +12,42 @@ const { success, failure, distance } = require('./record.js');
 
 const USAGE = 'usage: artifex <command> [args] | artifex <command> --help | artifex --help [--json]';
 
-// name, tool file, arguments put after the caller's, summary, usage
+// name, tool file, arguments put after the caller's, summary
 const COMMANDS = [
-  ['still', 'still-cli.js', [], 'One frame of a piece as PNG or SVG.', 'artifex still <piece | ./piece.cjs> [options]'],
-  ['film', 'film-cli.js', [], 'The piece\'s MP4 film with its soundtrack.', 'artifex film <piece | ./piece.cjs> [options]'],
-  ['page', 'build-page.js', [], 'A self-contained HTML page that plays the piece.', 'artifex page [--player] [--json] [./piece.cjs]'],
-  ['seeds', 'contact-sheet.js', [], 'Contact sheets, parameter sweeps, time strips and readouts.', 'artifex seeds [piece] [count] [playhead] [options]'],
-  ['inspect', 'contact-sheet.js', ['--inspect'], 'One compact strip as PNG plus its JSON readout (seeds --inspect).', 'artifex inspect <piece | ./piece.cjs> [options]'],
-  ['flashes', 'flash-cli.js', [], 'Counts a film\'s photosensitive flashes without saving it.', 'artifex flashes <piece | ./piece.cjs> [options]'],
-  ['replay', 'replay.js', [], 'Redraws a saved file from the recipe it carries and compares.', 'artifex replay <file> [options]'],
-  ['stitch', 'stitch.js', [], 'Joins scene films into one film without encoding again.', 'artifex stitch <a.mp4> <b.mp4> [more.mp4 ...] -o <out.mp4> [options]'],
-  ['image', 'image.js', [], 'Turns an image into a module a piece declares in images.', 'artifex image <image> --source <text> --rights <text> [options]'],
-  ['measure', 'measure-reference.js', [], 'A reference image\'s size, colours and region outlines as JSON.', 'artifex measure <reference> [options]'],
-  ['styles', 'styles.js', [], 'Lists, checks, trusts and packs style packs.', 'artifex styles [list | check <name> | trust <name> | pack <marks.js> ...]'],
-  ['api', 'api.js', [], 'What a core export takes, read from its source.', 'artifex api <module> [export]'],
-  ['doctor', 'doctor.js', [], 'What this machine can export, and why not.', 'artifex doctor [options]'],
-].map(([name, file, extra, summary, usage]) => ({ name, file, extra, summary, usage }));
+  ['still', 'still-cli.js', [], 'One frame of a piece as PNG or SVG.'],
+  ['film', 'film-cli.js', [], 'The piece\'s MP4 film with its soundtrack.'],
+  ['page', 'build-page.js', [], 'A self-contained HTML page that plays the piece.'],
+  ['seeds', 'contact-sheet.js', [], 'Contact sheets, parameter sweeps, time strips and readouts.'],
+  ['inspect', 'contact-sheet.js', ['--inspect'], 'One compact strip as PNG plus its JSON readout (seeds --inspect).'],
+  ['flashes', 'flash-cli.js', [], 'Counts a film\'s photosensitive flashes without saving it.'],
+  ['replay', 'replay.js', [], 'Redraws a saved file from the recipe it carries and compares.'],
+  ['stitch', 'stitch.js', [], 'Joins scene films into one film without encoding again.'],
+  ['image', 'image.js', [], 'Turns an image into a module a piece declares in images.'],
+  ['measure', 'measure-reference.js', [], 'A reference image\'s size, colours and region outlines as JSON.'],
+  ['styles', 'styles.js', [], 'Lists, checks, trusts and packs style packs.'],
+  ['api', 'api.js', [], 'What a core export takes, read from its source.'],
+  ['doctor', 'doctor.js', [], 'What this machine can export, and why not.'],
+].map(([name, file, extra, summary]) => ({ name, file, extra, summary }));
+
+/**
+ * A command's usage as its tool's own --help prints it, without "usage: ". The
+ * tool is loaded only here, for --help --json; inspect takes the --inspect form
+ * of seeds' usage, named as the command that adds --inspect.
+ */
+function usageOf(command) {
+  const usage = require(path.join(__dirname, command.file)).USAGE.replace(/^usage: /, '');
+  if (!command.extra.length) return usage;
+  // The forms are the alternatives outside any bracket: a form's options hold ' | ' too.
+  const forms = [''];
+  let depth = 0;
+  for (let i = 0; i < usage.length; i++) {
+    if ('[('.includes(usage[i])) depth++;
+    else if ('])'.includes(usage[i])) depth--;
+    if (depth === 0 && usage.startsWith(' | ', i)) { forms.push(''); i += 2; } else forms[forms.length - 1] += usage[i];
+  }
+  const form = forms.find((f) => command.extra.every((a) => f.includes(' ' + a)));
+  return command.extra.reduce((f, a) => f.replace(' ' + a, ''), form).replace(/^artifex [a-z]+/, 'artifex ' + command.name);
+}
 
 const index = () => [USAGE, ...COMMANDS.map((c) => '  ' + c.name.padEnd(9) + c.summary), 'Each command prints its own options for --help.'].join('\n');
 
@@ -44,7 +64,7 @@ function main(args = process.argv.slice(2)) {
   const command = COMMANDS.find((c) => c.name === name);
   if (!command) {
     if ((name === undefined || name.startsWith('-')) && (args.includes('--help') || args.includes('-h'))) {
-      console.log(args.includes('--json') ? success('artifex', { usage: USAGE, commands: COMMANDS.map(({ name, summary, usage }) => ({ name, summary, usage })) }) : index());
+      console.log(args.includes('--json') ? success('artifex', { usage: USAGE, commands: COMMANDS.map((c) => ({ name: c.name, summary: c.summary, usage: usageOf(c) })) }) : index());
       return 0;
     }
     if (name === undefined) return refuse(args, 'name a command; artifex --help lists them');

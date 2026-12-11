@@ -88,7 +88,7 @@ function pathProblem(file) {
 function validateManifest(m, folder) {
   const bad = (why) => { throw new Error('style.json: ' + why); };
   if (!m || typeof m !== 'object' || Array.isArray(m)) bad('must be a JSON object');
-  if (m.stylePack === 1) bad('"stylePack" is 1, a pack that holds a piece and a sample; this library reads format 2, a guide and mark functions with their proof, so pack the style\'s mark functions again with npm run styles -- pack');
+  if (m.stylePack === 1) bad('"stylePack" is 1, a pack that holds a piece and a sample; this library reads format 2, a guide and mark functions with their proof, so pack the style\'s mark functions again with artifex styles pack');
   for (const key of Object.keys(m)) if (!KEYS.includes(key)) bad('unknown key "' + key + '"');
   for (const key of KEYS) if (!OPTIONAL.has(key) && !Object.hasOwn(m, key)) bad('missing key "' + key + '"');
   if (m.stylePack !== FORMAT) bad('"stylePack" must be ' + FORMAT + ', the format this library reads');
@@ -863,7 +863,7 @@ async function main(args = process.argv.slice(2), env = process.env, log = conso
   if (command === 'list' && name) throw refuse('list takes no style name, got "' + name + '"');
   if (command === 'list') return list(env, json, log);
   if (json) throw refuse('--json belongs to list, not ' + command);
-  if (!name) throw refuse(command + ' needs a style name; npm run styles lists them');
+  if (!name) throw refuse(command + ' needs a style name; artifex styles lists them');
   if (extra.length) throw refuse(command + ' takes one style name, got "' + rest.slice(1).join('" "') + '"');
   return command === 'check' ? check(name, env, log) : trust(name, env, log);
 }
@@ -872,5 +872,5 @@ if (require.main === module) main().catch((error) => { console.error(error.messa
 
 module.exports = {
   home, builtins, markNames, pathProblem, validateManifest, scan, resolve, pieceHint, styleCause, verify, trust, check, list, main, STYLES,
-  loadConfined, proofSurface, proveMarks, guideProblem, helperName, packSources, packArgs, pack, drawPng, pngInEdge,
+  loadConfined, proofSurface, proveMarks, guideProblem, helperName, packSources, packArgs, pack, drawPng, pngInEdge, USAGE,
 };

@@ -22,7 +22,7 @@ const OUTPUTS = ['svg', 'page', 'png', 'mp4'];
 const TIMEOUT_MS = 4000;
 const FFMPEG_TIMEOUT_MS = 1500;
 const FILM = { size: { w: 1920, h: 1080 }, time: { hz: 30 } };
-const USAGE = 'usage: node tools/doctor.js [--need svg,page,png,mp4] [--edge PATH] [--timeout-ms ' + TIMEOUT_MS + ']';
+const USAGE = 'usage: artifex doctor [--need svg,page,png,mp4] [--edge PATH] [--timeout-ms ' + TIMEOUT_MS + ']';
 const refuse = (cause) => new Error('doctor: ' + cause + '\n' + USAGE);
 
 function parseArgs(args) {

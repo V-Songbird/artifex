@@ -49,8 +49,8 @@ test('page: a refused argument is named, then the usage line', async () => {
   const cases = [
     [['--bogus'], 'page: unknown option --bogus'],
     [['a.cjs', '--bogus'], 'page: unknown option --bogus'],
-    [['--style'], 'page: --style needs a style name; npm run styles lists them'],
-    [['--style', '--json'], 'page: --style needs a style name; npm run styles lists them'],
+    [['--style'], 'page: --style needs a style name; artifex styles lists them'],
+    [['--style', '--json'], 'page: --style needs a style name; artifex styles lists them'],
     [['a.cjs', 'b.cjs'], 'page: one piece per page, got "a.cjs" and "b.cjs"'],
     [['--style', 'dots', 'b.cjs'], 'page: one piece per page, got "dots" and "b.cjs"'],
     [['a.cjs', '--style', 'dots'], 'page: give a piece or --style, not both; got "a.cjs" and --style dots'],
@@ -59,7 +59,7 @@ test('page: a refused argument is named, then the usage line', async () => {
     [['--player=1'], 'page: unknown option --player=1'],
     [['-p'], 'page: unknown option -p'],
     [['--player', 'a.cjs', 'b.cjs'], 'page: one piece per page, got "a.cjs" and "b.cjs"'],
-    [['--player', '--style'], 'page: --style needs a style name; npm run styles lists them'],
+    [['--player', '--style'], 'page: --style needs a style name; artifex styles lists them'],
   ];
   const runs = await Promise.all(cases.map(([args]) => run('tools/build-page.js', ...args)));
   cases.forEach(([args, cause], i) => {
@@ -286,7 +286,7 @@ test('seeds: every other argument refusal is named, then the usage line', async 
     [['drift', '--png', '--png'], 'seeds: use --png only once'],
     [['readout', '--frames', '3', '--png', '--json', '--png'], 'seeds: use --png only once'],
     [['readout', '--png', '--timeout-ms'], 'seeds: --timeout-ms needs a number of milliseconds'],
-    [['--style'], 'seeds: --style needs a style name; npm run styles lists them'],
+    [['--style'], 'seeds: --style needs a style name; artifex styles lists them'],
     [['refit', '--box', '405x720', '--box', '405x720'], 'seeds: use --box or --reframe only once'],
     [['refit', '--box', 'x'], 'seeds: --box needs a box as WIDTHxHEIGHT, such as 405x720'],
     [['refit', '--box', '405x720', '--reframe', '0:405x720'], 'seeds: use --box or --reframe only once'],
@@ -430,7 +430,7 @@ test('film: every other argument refusal is named, then the usage line', async (
     [['readout', '--out', 'film.mov'], 'film: --out must name an .mp4 file, got film.mov'],
     [['readout', '--seed', '-1'], 'film: --seed takes a whole number from 0 to 4294967295, got -1'],
     [['readout', '--seed', '7.5'], 'film: --seed takes a whole number from 0 to 4294967295, got 7.5'],
-    [['settle', '--force', 'no-h264'], 'film: --force no-h264 leaves the page only its WebM recording, which npm run film does not save; check that recording with npm run browser -- --force no-h264, which takes no piece and records the first film its run exports'],
+    [['settle', '--force', 'no-h264'], 'film: --force no-h264 leaves the page only its WebM recording, which artifex film does not save; check that recording with node tools/check-browser.js --force no-h264 from the library root, which takes no piece and records the first film its run exports'],
   ]) await t.test(args.join(' '), () => assert.throws(() => parseArgs(args), refusal(cause)));
   for (const [args, prefix] of [
     [['constructor'], 'film: no example called "constructor".'],
@@ -913,7 +913,7 @@ test('still: the replay hint prints its file and --piece paths with forward slas
     console.log = log;
     fs.rmSync(path.join(ROOT, folder), { recursive: true, force: true });
   }
-  assert.deepEqual(lines, [`still: ${folder}/frame.png: hatch-film seed 1, the frame at 0 s; npm run film saves the whole film.`
+  assert.deepEqual(lines, [`still: ${folder}/frame.png: hatch-film seed 1, the frame at 0 s; artifex film saves the whole film.`
     + ` Check it with node "${ROOT.split(path.sep).join('/')}/tools/replay.js" "${folder}/frame.png" --piece "tests/fixtures/hatch-film.cjs"`]);
 });
 
@@ -1269,7 +1269,7 @@ test('styles: a refused argument or command is named, then the usage line', asyn
     [['remove', 'dots'], 'styles: unknown command "remove"'],
     [['list', 'dots'], 'styles: list takes no style name, got "dots"'],
     [['check', 'dots', '--json'], 'styles: --json belongs to list, not check'],
-    [['trust'], 'styles: trust needs a style name; npm run styles lists them'],
+    [['trust'], 'styles: trust needs a style name; artifex styles lists them'],
     [['check', 'a', 'b'], 'styles: check takes one style name, got "a" "b"'],
   ]) await assert.rejects(main(args, {}, () => {}), refusal(cause), args.join(' '));
   for (const [args, cause] of [
@@ -1354,7 +1354,7 @@ test('image: a PNG becomes a module a piece declares, shrunk by area average, wi
   await main(['grid.png', '--source', 'made from code', '--rights', 'the tests\'; MIT'], dir, noEdge);
   const file = path.join(dir, 'grid.image.js');
   const text = fs.readFileSync(file, 'utf8');
-  assert.match(text, /^\/\/ grid\.png, decoded for an Artifex piece's images by npm run image\.\n\/\/ Source: "made from code"\n\/\/ Rights: "the tests'; MIT"\n\/\/ 4 x 2 pixels, RGB, fnv1a32:[0-9a-f]{8}\.\n/);
+  assert.match(text, /^\/\/ grid\.png, decoded for an Artifex piece's images by artifex image\.\n\/\/ Source: "made from code"\n\/\/ Rights: "the tests'; MIT"\n\/\/ 4 x 2 pixels, RGB, fnv1a32:[0-9a-f]{8}\.\n/);
   const img = require(file);
   const p = validate({ name: 'x', size: { w: 4, h: 2 }, draw() {}, images: { grid: img } });
   assert.deepEqual(Array.from(solve(p).state.images.grid.data), bytes, 'the bytes as the PNG holds them');

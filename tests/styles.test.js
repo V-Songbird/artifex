@@ -132,7 +132,7 @@ test('style.json validation refuses each broken rule by name', () => {
   assert.throws(() => styles.validateManifest((({ summary, ...rest }) => rest)(good), 'pointillism'), /missing key "summary"/);
   assert.throws(() => styles.validateManifest([], 'pointillism'), /must be a JSON object/);
   refused({ stylePack: 3 }, /"stylePack" must be 2/);
-  refused({ stylePack: 1, piece: 'piece.cjs', sample: 'sample.svg' }, /^Error: style\.json: "stylePack" is 1, a pack that holds a piece and a sample; this library reads format 2, .*npm run styles -- pack$/);
+  refused({ stylePack: 1, piece: 'piece.cjs', sample: 'sample.svg' }, /^Error: style\.json: "stylePack" is 1, a pack that holds a piece and a sample; this library reads format 2, .*artifex styles pack$/);
   refused({ name: 'Pointillism' }, /"name" must be lowercase kebab-case/);
   refused({ name: 'dots_and_more' }, /"name" must be lowercase kebab-case/);
   refused({ name: 'a'.repeat(41) }, /at most 40 characters/);

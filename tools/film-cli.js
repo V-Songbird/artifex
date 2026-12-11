@@ -124,7 +124,7 @@ function parseArgs(args) {
       const force = value(i++);
       if (out.browser.force) throw refuse('give --force only once');
       // Without H.264 the page offers only its WebM recording, which this command does not save.
-      if (force === 'no-h264') throw refuse('--force no-h264 leaves the page only its WebM recording, which npm run film does not save; check that recording with npm run browser -- --force no-h264, which takes no piece and records the first film its run exports');
+      if (force === 'no-h264') throw refuse('--force no-h264 leaves the page only its WebM recording, which artifex film does not save; check that recording with node tools/check-browser.js --force no-h264 from the library root, which takes no piece and records the first film its run exports');
       // The crash itself comes from --crash-gpu; FORCED's gpu-crash only hides WebGL2.
       if (force === 'gpu-crash') throw refuse('--force gpu-crash only hides WebGL2 and crashes nothing here; use --crash-gpu <ms> to crash the GPU process that many milliseconds into the export');
       if (!Object.hasOwn(FORCED, force)) throw refuse('--force takes no-aac or no-webgl2, got ' + force);
@@ -507,4 +507,4 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
 
 if (require.main === module) cli(main);
 
-module.exports = { parseArgs, filmTarget, exportInPage, filmSlice, readFilmBytes, soundInPage, crashAfter, exportFilm, filmLooks, main, TIMEOUT_MS, TRANSFER_SLICE };
+module.exports = { parseArgs, filmTarget, exportInPage, filmSlice, readFilmBytes, soundInPage, crashAfter, exportFilm, filmLooks, main, TIMEOUT_MS, TRANSFER_SLICE, USAGE };

@@ -22,7 +22,7 @@ const ROOT = path.resolve(__dirname, '..');
 const CORE = path.join(ROOT, 'core');
 const DOCS = path.join(ROOT, 'docs', 'apis');
 const MODULES = fs.readdirSync(CORE).filter((f) => f.endsWith('.js')).map((f) => f.slice(0, -3));
-const USAGE = 'usage: node tools/api.js <module> [export]';
+const USAGE = 'usage: artifex api <module> [export]';
 const MAX_POINTERS = 10;
 const BODY_LINES = 5;
 const refuse = (cause) => Object.assign(new Error('api: ' + cause + '\n' + USAGE), { refusal: true });

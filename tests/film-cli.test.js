@@ -45,7 +45,7 @@ test('film: --out must name an .mp4, so a slip never replaces a piece or its dat
 test('film: --force passes one of the browser check\'s conditions to withEdge and refuses no-h264 by name', () => {
   assert.deepEqual(parseArgs(['settle', '--force', 'no-aac']).browser, { timeoutMs: TIMEOUT_MS, force: 'no-aac' });
   assert.equal(parseArgs(['settle', '--force', 'no-webgl2']).browser.force, 'no-webgl2');
-  assert.throws(() => parseArgs(['settle', '--force', 'no-h264']), { message: /^film: --force no-h264 leaves the page only its WebM recording, which npm run film does not save; check that recording with npm run browser -- --force no-h264, which takes no piece and records the first film its run exports\nusage: artifex film / });
+  assert.throws(() => parseArgs(['settle', '--force', 'no-h264']), { message: /^film: --force no-h264 leaves the page only its WebM recording, which artifex film does not save; check that recording with node tools\/check-browser\.js --force no-h264 from the library root, which takes no piece and records the first film its run exports\nusage: artifex film / });
   assert.throws(() => parseArgs(['settle', '--force', 'gpu-crash']), { message: /^film: --force gpu-crash only hides WebGL2 .*use --crash-gpu <ms>.*\nusage: artifex film / });
   for (const args of [['settle', '--force'], ['settle', '--force', 'no-opus'], ['settle', '--force', 'constructor'], ['settle', '--force', 'no-aac', '--force', 'no-webgl2']]) {
     assert.throws(() => parseArgs(args), /film: .*--force/, args.join(' '));

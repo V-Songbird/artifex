@@ -86,11 +86,19 @@ test('artifex --help --json prints the index as one record: name, summary and us
   for (const c of record.commands) {
     assert.deepEqual(Object.keys(c), ['name', 'summary', 'usage'], c.name);
     assert.ok(c.summary && text.includes(c.summary), `${c.name}: the text index carries the same summary`);
-    assert.match(c.usage, new RegExp(`^artifex ${c.name}(?: |$)`), c.name);
+    // Each usage is the line the tool's own --help prints, without "usage: ".
+    const own = run(CLI, c.name, '--help').stdout.split('\n').find((l) => l.startsWith('usage: ')).slice('usage: '.length);
+    if (c.name === 'inspect') {
+      // inspect is seeds --inspect: the --inspect form of seeds' usage, named as artifex inspect.
+      assert.match(c.usage, /^artifex inspect <piece> \[--frames N \| --at s,s,\.\.\. \| .*\[--timeout-ms N\]$/);
+      assert.ok((' | ' + own + ' | ').includes(' | ' + c.usage.replace('artifex inspect <piece>', 'artifex seeds <piece> --inspect') + ' | '), c.usage);
+    } else {
+      assert.equal(c.usage, own, c.name);
+    }
   }
 });
 
-test('every indexed command answers --help with exit 0 and a usage line naming artifex', () => {
+test('every indexed command answers --help with exit 0 and a usage line naming artifex <command>', () => {
   for (const name of COMMANDS) {
     const r = run(CLI, name, '--help');
     assert.equal(r.status, 0, `${name}: ${r.stderr}`);
@@ -98,9 +106,21 @@ test('every indexed command answers --help with exit 0 and a usage line naming a
     assert.ok(usage, `${name} --help prints no usage line: ${r.stdout}`);
     // inspect is seeds --inspect, so its help is seeds' own.
     const own = name === 'inspect' ? 'seeds' : name;
-    assert.ok(usage.startsWith(`usage: artifex ${own} `) || usage.startsWith(`usage: node tools/`), `${name}: ${usage.slice(0, 120)}`);
+    assert.ok(usage.startsWith(`usage: artifex ${own} `), `${name}: ${usage.slice(0, 120)}`);
     if (name === 'inspect') assert.ok(usage.includes(`artifex seeds <piece> --inspect`), 'seeds usage names --inspect');
   }
+});
+
+test('no message an indexed tool prints names npm run, which an installed package cannot run', () => {
+  const { uncomment } = require('../tools/js-comments.js');
+  const { COMMANDS: index } = require('../tools/cli.js');
+  const found = [];
+  for (const file of new Set(index.map((c) => c.file))) {
+    uncomment(fs.readFileSync(path.join(ROOT, 'tools', file), 'utf8')).split('\n').forEach((line, i) => {
+      if (/npm run/.test(line)) found.push(`tools/${file}: ${line.trim().slice(0, 100)}`);
+    });
+  }
+  assert.deepEqual(found, []);
 });
 
 test('every shipped tool\'s usage line names artifex <command> or the node form, never npm run', () => {

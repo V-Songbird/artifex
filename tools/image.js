@@ -262,7 +262,7 @@ function imageModule(decoded, options, name) {
     `  pixels: '${declared.pixels}',`,
   ];
   const text = [
-    `// ${name.replace(BREAKS, escape)}, decoded for an Artifex piece's images by npm run image.`,
+    `// ${name.replace(BREAKS, escape)}, decoded for an Artifex piece's images by artifex image.`,
     `// Source: ${literal(options.source)}`,
     `// Rights: ${literal(options.rights)}`,
     `// ${w} x ${h} pixels, ${kind}${w === sw ? '' : `, area-averaged from ${sw} x ${sh}`}, ${fullDigest}.`,
@@ -304,4 +304,4 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), edge 
 
 if (require.main === module) cli(main);
 
-module.exports = { parseArgs, edgeReason, decode, shrink, pack, imageModule, main };
+module.exports = { parseArgs, edgeReason, decode, shrink, pack, imageModule, main, USAGE };

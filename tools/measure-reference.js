@@ -592,6 +592,6 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), edge)
   }
 }
 
-module.exports = { decodePng, palette, clearSmall, outlines, simplify, measure, measurePixels, measureRegions, parseArgs, main };
+module.exports = { decodePng, palette, clearSmall, outlines, simplify, measure, measurePixels, measureRegions, parseArgs, main, USAGE };
 
 if (require.main === module) cli(main);

@@ -506,6 +506,6 @@ async function main(args = process.argv.slice(2), run = countFlashes, cwd = call
   for (const line of formatSummary(output, target.markFile && markPng ? target.markFile : null)) console.log(line);
 }
 
-module.exports = { parseArgs, flashTarget, countInPage, countFlashes, formatSummary, main, TIMEOUT_MS };
+module.exports = { parseArgs, flashTarget, countInPage, countFlashes, formatSummary, main, TIMEOUT_MS, USAGE };
 
 if (require.main === module) cli(main);

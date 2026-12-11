@@ -1384,7 +1384,7 @@ test('a file drawn from a saved session is drawn again from the session beside i
   await t.test('another piece', () => refused('other', { ...saved, piece: 'other' }, (beside) => new RegExp('^replay: ' + beside + ': session: the session is of piece "other", not play-piece$')));
   await t.test('not JSON', () => refused('broken', '{', (beside) => new RegExp('^replay: ' + beside + ' is not a session: ')));
   await t.test('no session beside it', () => refused('missing', null, (beside) => new RegExp('^replay: the file was drawn from the session game\\.session\\.json, and no file of that name is beside it at ' + beside + '; put the session file there$')));
-  await t.test('no session named', () => refused('unnamed', saved, () => /^replay: the file was drawn from a session and names no session file, \{"hz":60,"ticks":6,"digest":"fnv1a32:[0-9a-f]{8}"\}; npm run film and npm run still with --session make one that replay can check$/, play.film(piece, saved)));
+  await t.test('no session named', () => refused('unnamed', saved, () => /^replay: the file was drawn from a session and names no session file, \{"hz":60,"ticks":6,"digest":"fnv1a32:[0-9a-f]{8}"\}; artifex film and artifex still with --session make one that replay can check$/, play.film(piece, saved)));
 });
 
 test('a PNG from the page is checked against its scale, size and playhead before any browser starts', async (t) => {

@@ -113,7 +113,7 @@ test('api: refusals', async (t) => {
     assert.equal(r.stdout, '');
     const lines = r.stderr.trim().split('\n');
     assert.equal(lines[0], first);
-    assert.match(lines[1], /^usage: node tools\/api\.js <module> \[export\]/);
+    assert.match(lines[1], /^usage: artifex api <module> \[export\]/);
   };
   await t.test('no module', () => refused(api(), 'api: needs a core module, got nothing; the modules are ' + fs.readdirSync(path.join(ROOT, 'core')).filter((f) => f.endsWith('.js')).map((f) => f.slice(0, -3)).join(', ')));
   await t.test('a misspelled module names the closest', () => refused(api('feild'), 'api: core/ has no module feild; the closest is field'));
@@ -127,5 +127,5 @@ test('api: refusals', async (t) => {
 test('api: --help prints the usage line and exits 0', () => {
   const r = api('--help');
   assert.equal(r.status, 0);
-  assert.match(r.stdout, /^usage: node tools\/api\.js <module> \[export\]/);
+  assert.match(r.stdout, /^usage: artifex api <module> \[export\]/);
 });

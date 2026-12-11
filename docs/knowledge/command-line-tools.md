@@ -13,7 +13,7 @@ These sections detail the commands listed in [developing Artifex](development.md
 [`tools/cli.js`](../../tools/cli.js) is the `artifex` bin of the `artifex-engine` package. `artifex <command> [args]` runs one tool's own main in a child Node process, in the caller's folder, and exits with its status, so its output, refusals and files are the same as `node "<library root>/tools/<file>.js" [args]`, which keeps working. The commands are `still`, `film`, `page`, `seeds`, `inspect` (`seeds` with `--inspect`), `flashes`, `replay`, `stitch`, `image`, `measure`, `styles`, `api` and `doctor`.
 
 - `artifex --help` prints the usage line, then one line per command with what it makes, in under 1,500 bytes; `artifex <command> --help` prints that tool's own usage line with every option.
-- `artifex --help --json` prints the index as one JSON record: `{ ok, tool, usage, commands: [{ name, summary, usage }] }`.
+- `artifex --help --json` prints the index as one JSON record: `{ ok, tool, usage, commands: [{ name, summary, usage }] }`, where each command's `usage` is the line its tool's own `--help` prints, without `usage: `, and `inspect`'s is the `--inspect` form of `seeds`' usage, named `artifex inspect`.
 - An unknown command is refused with the closest name, `artifex: unknown command "stil"; did you mean still? ...`, then the usage line, with exit 1; under `--json` the record's `error` carries `code: "unknown-command"`, `got` and `hint`. A command must come first: `artifex --json still` is refused.
 - In a project that installed `artifex-engine`, run it as `npx --no-install artifex <command>`, or as `node node_modules/artifex-engine/tools/cli.js <command>`. Without `--no-install`, npx fetches a package named `artifex` from the registry when none is installed.
 
