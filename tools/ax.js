@@ -9,14 +9,38 @@ const USAGE = 'usage: node tools/ax.js <transcript.jsonl> [--root <library root>
 const refuse = (cause) => new Error('ax: ' + cause + '\n' + USAGE);
 
 const norm = (p) => String(p).replace(/\\+/g, '/').replace(/\/+$/, '');
-const TOOL_COMMAND = /(?:^|[\s"'/])tools\/[\w.-]+\.js\b|\bnpm\b[^|;&]*\brun\b/;
+// An Artifex tool run: `tools/<file>.js`, `npm run`, or the `artifex` bin where a
+// command starts (`artifex still`, `npx artifex film`, `node_modules/.bin/artifex page`).
+const TOOL_COMMAND = /(?:^|[\s"'/])tools\/[\w.-]+\.js\b|\bnpm\b[^|;&]*\brun\b|(?:^|[;&|(]\s*)(?:npx\s+(?:-\S+\s+)*)?(?:[^\s;&|()]*\/)?artifex(?:\.cmd)?\s+[a-z]/m;
 // An Artifex tool names what it wrote first: `still: <file>.svg: ...`, or a page
-// or sheet as `<file>.html  12.3 kB`.
+// or sheet as `<file>.html  12.3 kB`. Under --json it prints a record instead.
 const OUTPUT_LINE = /^\s*(?:\d+\t)?(?:[a-z][\w -]*: \S[^\n]*\.(?:png|svg|mp4|html): |\S[^\n]*\.(?:png|svg|mp4|html) {2}\d)/im;
 const IMAGE = /\.(?:png|jpe?g|gif|webp)$/i;
+// A tool of an MCP server named for Artifex; still, film, page and seeds write a file.
+const ARTIFEX_MCP = /^mcp__.*artifex.*__/i;
+const MCP_OUTPUT = /__(?:still|film|page|seeds)$/;
+// A hook or permission denial is the harness's, not the tool's.
+const HARNESS = /^(?:\S+ hook (?:error|blocking)|Permission (?:to use|for this) |<tool_use_error>|The user doesn't want )/;
 
 const text = (content) => typeof content === 'string' ? content
   : Array.isArray(content) ? content.map((b) => b.type === 'text' ? b.text : '').join('') : '';
+
+// The JSON objects a result holds one per line: a --json record or a seeds
+// --inspect readout. A Read numbers its lines.
+function records(body) {
+  const out = [];
+  for (const line of body.split('\n')) {
+    const s = line.replace(/^\s*\d+\t/, '').trim();
+    if (!s.startsWith('{') || !s.endsWith('}')) continue;
+    try {
+      const value = JSON.parse(s);
+      if (value && typeof value === 'object' && !Array.isArray(value)) out.push(value);
+    } catch { /* a line that only looks like JSON */ }
+  }
+  return out;
+}
+const wroteFiles = (r) => (r.ok === true && Array.isArray(r.outputs) && r.outputs.length > 0) || (r.inspect !== null && typeof r.inspect === 'object');
+const firstLine = (s) => String(s ?? '').split('\n').map((l) => l.trim()).find((l) => l) ?? '';
 
 // A command's own `echo "exit=$?"` turns a failing tool into a result with no error.
 function exitOf(result, shell) {
@@ -53,14 +77,21 @@ function score(lines, root) {
     const command = call.input?.command;
     const toolCommand = typeof command === 'string' && TOOL_COMMAND.test(norm(command));
     const exit = exitOf(result, typeof command === 'string');
-    if (toolCommand && exit > 0) {
+    const json = records(body);
+    const refused = json.find((r) => r.ok === false);
+    const said = refused && firstLine(refused.error?.message ?? refused.error);
+    const mcp = ARTIFEX_MCP.test(call.name);
+    if (toolCommand && (exit > 0 || refused)) {
       const own = body.replace(/^Exit code \d+\n/, '').split('\n').map((l) => l.trim())
         .filter((l) => l && !/^exit[ =:]\s*\d+$/i.test(l) && !/^(?:npm|>) /.test(l));
-      record.refusals.push({ call: i + 1, exit, line: own.find((l) => /^[a-z][\w -]*: /.test(l)) ?? own[0] ?? '' });
+      record.refusals.push({ call: i + 1, exit, line: said || (own.find((l) => /^[a-z][\w -]*: /.test(l)) ?? own[0] ?? '') });
+    } else if (mcp && (refused || (result.is_error && !HARNESS.test(body)))) {
+      record.refusals.push({ call: i + 1, exit: null, line: said || firstLine(body) });
     }
     const file = call.input?.file_path ?? (call.name === 'Grep' ? call.input?.path ?? '.' : undefined);
     const inRoot = file !== undefined && (file === '.' || under(file));
-    if (record.callsToFirstOutput === null && !inRoot && !result.is_error && exit === 0 && OUTPUT_LINE.test(body)) record.callsToFirstOutput = i + 1;
+    const wrote = OUTPUT_LINE.test(body) || json.some(wroteFiles) || (mcp && MCP_OUTPUT.test(call.name));
+    if (record.callsToFirstOutput === null && !inRoot && !result.is_error && exit === 0 && !refused && wrote) record.callsToFirstOutput = i + 1;
     if ((call.name === 'Read' || call.name === 'Grep') && file && !result.is_error) {
       const key = file === '.' ? '.' : relative(file);
       if (call.name === 'Read' && IMAGE.test(key) && Array.isArray(result.content) && result.content.some((b) => b.type === 'image')) {

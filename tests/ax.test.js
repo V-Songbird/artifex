@@ -85,6 +85,81 @@ test('a page or sheet line is an output; a library file quoting one is not', asy
   }
 });
 
+test('an artifex bin call that refuses in JSON is a refusal, and a pure-JSON success is the first output', () => {
+  const refusal = '{"ok":false,"error":{"code":"unknown-key","message":"piece: invalid module p.cjs: params: unknown key\\nsecond line"}}';
+  const record = score([
+    call('a', 'Bash', { command: 'artifex still ./p.cjs --json' }),
+    result('a', 'Exit code 1\n' + refusal, true),
+    call('b', 'Bash', { command: 'cd /work && npx artifex still ./p.cjs --json' }),
+    result('b', '{"ok":true,"tool":"still","piece":"p","outputs":[{"path":"/work/p.png","bytes":10}],"ms":{"total":5}}'),
+    call('c', 'Bash', { command: 'cd /work && artifex film ./p.cjs --json | head -c 400' }),
+    result('c', refusal),
+    call('d', 'Bash', { command: 'git -C /src/artifex status' }),
+    result('d', 'Exit code 128\nfatal: not a git repository', true),
+    call('e', 'Bash', { command: 'node_modules/.bin/artifex.cmd page ./p.cjs' }),
+    result('e', 'Exit code 1\npage: no piece at ./p.cjs', true),
+  ], '/lib');
+  assert.deepEqual(record.refusals, [
+    { call: 1, exit: 1, line: 'piece: invalid module p.cjs: params: unknown key' },
+    { call: 3, exit: 0, line: 'piece: invalid module p.cjs: params: unknown key' },
+    { call: 5, exit: 1, line: 'page: no piece at ./p.cjs' },
+  ]);
+  assert.equal(record.callsToFirstOutput, 2);
+});
+
+test('a JSON record with outputs or an inspect readout is an output; an empty one or a library file is not', async (t) => {
+  const cases = [
+    ['an inspect readout', call('x', 'Bash', { command: 'artifex seeds ./p.cjs --inspect' }), result('x', '{"cells":[],"inspect":{"png":["/work/p-inspect.png"]}}'), 2],
+    ['a record read from a log', call('x', 'Read', { file_path: '/work/still.log' }), result('x', '1\tstill: drawing\n2\t{"ok":true,"tool":"still","outputs":[{"path":"/work/p.png"}]}'), 2],
+    ['a record with no outputs', call('x', 'Bash', { command: 'artifex still ./p.cjs --json' }), result('x', '{"ok":true,"tool":"still","outputs":[]}'), null],
+    ['a library file quoting a record', call('x', 'Read', { file_path: '/lib/docs/knowledge/command-line-tools.md' }), result('x', '9\t{"ok":true,"tool":"still","outputs":[{"path":"p.png"}]}'), null],
+  ];
+  for (const [name, c, r, expected] of cases) {
+    await t.test(name, () => {
+      const record = score([call('a', 'Read', { file_path: '/lib/skills/artifex/SKILL.md' }), result('a', 'skill'), c, r], '/lib');
+      assert.equal(record.callsToFirstOutput, expected);
+    });
+  }
+});
+
+test('an Artifex MCP tool call that errors is a refusal, and one that makes a film is an output', () => {
+  const record = score([
+    call('a', 'mcp__artifex__film', { piece: './p.cjs' }),
+    result('a', [{ type: 'text', text: 'film: ./p.cjs has no timeline\nusage: ...' }], true),
+    call('b', 'mcp__artifex__still', { piece: './p.cjs' }),
+    result('b', 'PreToolUse:mcp__artifex__still hook error: denied', true),
+    call('c', 'mcp__artifex__film', { piece: './p.cjs' }),
+    result('c', 'Permission for this tool use was denied. It requires approval.', true),
+    call('c2', 'mcp__artifex__film', { piece: './p.cjs' }),
+    result('c2', '<tool_use_error>InputValidationError: piece is required</tool_use_error>', true),
+    call('c3', 'mcp__other__still', { piece: './p.cjs' }),
+    result('c3', 'not ours', true),
+    call('d', 'mcp__other__still', { piece: './p.cjs' }),
+    result('d', 'saved'),
+    call('e', 'mcp__artifex__api', { module: 'field' }),
+    result('e', 'field.walk(opt)'),
+    call('f', 'mcp__artifex__still', { piece: './p.cjs' }),
+    result('f', '{"ok":false,"error":{"code":"refused","message":"still: --at must be a number"}}'),
+    call('g', 'mcp__plugin_artifex_artifex__film', { piece: './p.cjs' }),
+    result('g', [{ type: 'text', text: 'saved' }]),
+  ], '/lib');
+  assert.equal(record.toolCalls, 9);
+  assert.deepEqual(record.refusals, [
+    { call: 1, exit: null, line: 'film: ./p.cjs has no timeline' },
+    { call: 8, exit: null, line: 'still: --at must be a number' },
+  ]);
+  assert.equal(record.callsToFirstOutput, 9);
+});
+
+test('the bin fixture run scores one refusal and its first output at call 2', () => {
+  const r = run(path.join(FIXTURE, 'bin-json.jsonl'), '--root', '/lib');
+  assert.equal(r.status, 0, r.stderr);
+  const record = JSON.parse(r.stdout);
+  assert.equal(record.toolCalls, 3);
+  assert.deepEqual(record.refusals, [{ call: 1, exit: 1, line: 'piece: invalid module p.cjs: params: unknown key' }]);
+  assert.equal(record.callsToFirstOutput, 2);
+});
+
 test('a Grep on a folder or with no path still counts as a lookup', () => {
   const record = score([
     call('a', 'Grep', { path: '/lib/core', pattern: 'walk' }),
