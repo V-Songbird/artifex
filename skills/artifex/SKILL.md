@@ -10,7 +10,7 @@ metadata:
 
 # Artifex
 
-Artifex is a subject-neutral authoring-time compiler, engine and verification toolkit (`node "<library root>/tools/build-page.js" --player "./my-piece.cjs"` compiles `reach()`-reached modules into one 0-dependency vanilla HTML file): every mark and audio event is computed deterministically from code, declared data, parameters, seed and playhead. Art direction, subject matter, composition, palette and style come solely from the user brief or an explicitly requested [style pack](#named-styles).
+Artifex is a subject-neutral authoring-time compiler, engine and verification toolkit: every mark and audio event is computed deterministically from code, declared data, parameters, seed and playhead. Art direction, subject matter, composition, palette and style come solely from the user brief or an explicitly requested [style pack](#named-styles).
 
 ## Core invariants
 
@@ -48,6 +48,7 @@ Export external pieces via `module.exports` in `.cjs` files (load from custom No
 | Frame-exact MP4 + audio | `film-cli.js "./my-piece.cjs"` (film; long edge drawn at 1920 px unless `--scale`; `--seed`, `--reframe`, `--session`, `--out`) |
 | Sweeps, strips & metrics | `contact-sheet.js "./my-piece.cjs" --inspect` (seeds; 1-shot PNG + JSON) · `contact-sheet.js "./my-piece.cjs" 9 0.5 --png --json` (`--param`, `--frames`, `--at`, `--shots --cuts`, `--contacts`, `--plan`, `--armature`, `--figure`, `--slip`, `--onion`, `--loop`, `--style-reference`, `--loupe`, `--values`, `--readout`, `--gamut`, `--sound`) |
 | Flash / stitch / replay | `flash-cli.js "./my-piece.cjs"` (flashes; `--mark`) · `stitch.js "./s1.mp4" "./s2.mp4" --out "./full.mp4" --joins` · `replay.js "./out.png" --piece "./my-piece.cjs"` |
+| A core export's signature | `api.js field evenStreamlines` (api; doc comment, parameters, options; `api.js field` lists the exports) |
 | Image / measure / styles | `image.js "./p.jpg" --source "…" --rights "…"` · `measure-reference.js "./ref.jpg" --regions 24 --out "./ref.json"` (measure) · `styles.js --json` |
 
 ## What the library gives you

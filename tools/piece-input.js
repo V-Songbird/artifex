@@ -12,8 +12,8 @@ const ROOT = path.resolve(__dirname, '..');
 const CORE = fs.readdirSync(path.join(ROOT, 'core')).filter((f) => f.endsWith('.js'));
 const SCRIPTS = require('../package.json').scripts;
 const json = (value) => JSON.stringify(value).replace(/</g, '\\u003c');
-/** The core module whose name is within an edit distance of max(2, a third of `name`), nearest first, or null. */
-function closestCore(name) {
+/** The one of `names` within an edit distance of max(2, a third of `name`), nearest first, or null. */
+function closest(name, names) {
   const distance = (a, b) => {
     let row = Array.from({ length: b.length + 1 }, (_, j) => j);
     for (let i = 1; i <= a.length; i++) {
@@ -23,9 +23,14 @@ function closestCore(name) {
     }
     return row[b.length];
   };
-  const stem = name.replace(/\.js$/, ''), limit = Math.max(2, Math.floor(stem.length / 3));
-  const [best] = CORE.map((f) => [distance(stem, f.slice(0, -3)), f]).filter(([d]) => d <= limit).sort((a, b) => a[0] - b[0]);
+  const limit = Math.max(2, Math.floor(name.length / 3));
+  const [best] = names.map((n) => [distance(name, n), n]).filter(([d]) => d <= limit).sort((a, b) => a[0] - b[0]);
   return best ? best[1] : null;
+}
+/** The core module whose name is within an edit distance of max(2, a third of `name`), nearest first, or null. */
+function closestCore(name) {
+  const best = closest(name.replace(/\.js$/, ''), CORE.map((f) => f.slice(0, -3)));
+  return best && best + '.js';
 }
 const PATH2D_OPS = Symbol.for('artifex.path2d.ops');
 
@@ -743,4 +748,4 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
   );
 }
 
-module.exports = { callerDirectory, isPiecePath, outputStem, imports, loadExternal, inLibrary, realPath, slash, quote, quoteWord, hint, shown, outRoot, outputDirectory, resolvePiece, sessionInput, autoSessionInput, smallTargetsLine, keepSessionBeside, PATH2D_OPS, isPath2D, installPath2D };
+module.exports = { closest, callerDirectory, isPiecePath, outputStem, imports, loadExternal, inLibrary, realPath, slash, quote, quoteWord, hint, shown, outRoot, outputDirectory, resolvePiece, sessionInput, autoSessionInput, smallTargetsLine, keepSessionBeside, PATH2D_OPS, isPath2D, installPath2D };

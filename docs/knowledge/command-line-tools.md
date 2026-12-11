@@ -1,7 +1,7 @@
 ---
 type: knowledge
 summary: "How to run Artifex's command-line tools on external pieces and style packs, draw contact sheets, sweeps and time strips, save a still or a film, count flashes without exporting a film, join scene films, replay a saved file, turn an image into a module a piece declares and measure a reference image, and which tests cover each; read before using or changing one of these commands."
-related_files: ["tools/piece-input.js", "tools/run-tests.js", "tools/bench-sim.js", "tools/styles.js", "tools/contact-sheet.js", "tools/still-cli.js", "tests/cli.test.js", "tools/film-cli.js", "tools/flash-cli.js", "core/flash.js", "core/export.js", "core/film.js", "tools/build-page.js", "tools/js-comments.js", "tools/stitch.js", "tests/stitch.test.js", "tools/replay.js", "tools/check-browser.js", "tests/external-piece.test.js", "tests/styles.test.js", "tests/contact-sheet.test.js", "tests/fixtures/print-characterization-synthetic.txt", "tests/film-cli.test.js", "tests/flash-cli.test.js", "tests/flash.test.js", "tests/replay.test.js", "tests/fixtures/empty-film.cjs", "tests/fixtures/noise-film.cjs", "tests/fixtures/grain-film.cjs", "tests/fixtures/burst-film.cjs", "tests/fixtures/peak-film.cjs", "tests/fixtures/light-film.cjs", "tests/fixtures/activity-film.cjs", "tools/measure-reference.js", "tests/measure-reference.test.js", "tools/image.js", "tools/doctor.js", "tests/doctor.test.js"]
+related_files: ["tools/piece-input.js", "tools/run-tests.js", "tools/bench-sim.js", "tools/styles.js", "tools/contact-sheet.js", "tools/still-cli.js", "tests/cli.test.js", "tools/film-cli.js", "tools/flash-cli.js", "core/flash.js", "core/export.js", "core/film.js", "tools/build-page.js", "tools/js-comments.js", "tools/stitch.js", "tests/stitch.test.js", "tools/replay.js", "tools/check-browser.js", "tests/external-piece.test.js", "tests/styles.test.js", "tests/contact-sheet.test.js", "tests/fixtures/print-characterization-synthetic.txt", "tests/film-cli.test.js", "tests/flash-cli.test.js", "tests/flash.test.js", "tests/replay.test.js", "tests/fixtures/empty-film.cjs", "tests/fixtures/noise-film.cjs", "tests/fixtures/grain-film.cjs", "tests/fixtures/burst-film.cjs", "tests/fixtures/peak-film.cjs", "tests/fixtures/light-film.cjs", "tests/fixtures/activity-film.cjs", "tools/measure-reference.js", "tests/measure-reference.test.js", "tools/image.js", "tools/doctor.js", "tests/doctor.test.js", "tools/api.js", "tests/api-cli.test.js"]
 ---
 
 # Command-line tools
@@ -78,6 +78,18 @@ Where these pages say "installed Edge", a machine without Edge uses Chrome or Ch
 - `--timeout-ms` bounds the browser's start and questions (default 4000); `--edge PATH` names the browser as the other tools take it.
 
 Run it once in each sandbox an agent works in and keep the records. Covered by `tests/doctor.test.js`.
+
+### A core export's signature
+
+`node "<library root>/tools/api.js" <module> [export]` (`npm run api`) reads `core/<module>.js` itself, so there is no second copy to keep. With an export it prints, in about 0.1 s:
+
+- the export's `core/<file>:<line>`, following one `const { name } = require('./other.js')` to the module that declares it (`api.js deform drawMesh` prints `core/image.js:…`);
+- the comment directly above the declaration, as written;
+- the parameter line with its defaults as written, such as `evenStreamlines(field, bounds, opt = {})`, or `new Name(…)` for a class;
+- an options destructure among the first five lines of the body, indented, when it names a parameter: `const { separation, gap = separation / 2, … } = opt;`;
+- for an export with no comment above it, `no doc comment; docs/apis names it at:` and each `docs/apis/<file>.md:<line>` whose code names it (`` `name` `` or `` `name(``), at most 10.
+
+With the module alone it prints one line per export, in export order: the parameter line and the first sentence of its comment. A misspelled module or export is refused with the closest name; an export of another core module is refused with the module that exports it; both exit 1. An export with no top-level declaration of its name, such as `faces` in `core/stroke-font.js` or the enums of the bundled third-party modules, prints its type only. Covered by `tests/api-cli.test.js`.
 
 ### Paths under npm run
 
