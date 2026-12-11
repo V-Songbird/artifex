@@ -2313,7 +2313,7 @@ function checkParses(page) {
   return true;
 }
 
-const USAGE = 'usage: page [--player] [--json] [path/to/piece.cjs]';
+const USAGE = 'usage: artifex page [--player] [--json] [path/to/piece.cjs]';
 
 /** The page's file: out/index.html (the library's out/ from inside it, else the caller's), or <stem>-page.html in the piece's outputDirectory. */
 function pageFile(external, cwd) {

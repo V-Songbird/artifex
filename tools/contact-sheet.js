@@ -5210,11 +5210,11 @@ function buildsInWorkers(source, jobs, count) {
   });
 }
 
-const USAGE = 'usage: seeds [piece] [count] [playhead] [--param a[,b] [--seed n | --seeds n,n,...]] [--box WxH | --reframe t:WxH,...] [--style-reference photo] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--png] [--json] [--timeout-ms N]'
-  + ' | seeds <piece> (--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>) [--seed n | --session file.session.json] [--scale k] [--loupe [x,y] [--reference photo[@x,y] [--reference-scale k]]] [--style-reference photo] [--sound [--sound-reference sound-file]] [--motion] [--box WxH | --reframe t:WxH,...] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--part name=colour[+colour...]]... [--figure name=colour[+colour...]]... [--armature] [--slip] [--onion] [--loop] [--sample x,y]... [--two-values dark,light] [--png] [--json] [--timeout-ms N]'
-  + ' | seeds <piece> --inspect [--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>] [--seed n | --session file.session.json] [--scale k] [--sound] [--box WxH | --reframe t:WxH,...] [--light-page] [--timeout-ms N]'
-  + ' | seeds --compare <render.png> <reference.png> [--threshold n] [--json]'
-  + ' | seeds <piece> --plan [--seed n] [--json]';
+const USAGE = 'usage: artifex seeds [piece] [count] [playhead] [--param a[,b] [--seed n | --seeds n,n,...]] [--box WxH | --reframe t:WxH,...] [--style-reference photo] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--png] [--json] [--timeout-ms N]'
+  + ' | artifex seeds <piece> (--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>) [--seed n | --session file.session.json] [--scale k] [--loupe [x,y] [--reference photo[@x,y] [--reference-scale k]]] [--style-reference photo] [--sound [--sound-reference sound-file]] [--motion] [--box WxH | --reframe t:WxH,...] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--part name=colour[+colour...]]... [--figure name=colour[+colour...]]... [--armature] [--slip] [--onion] [--loop] [--sample x,y]... [--two-values dark,light] [--png] [--json] [--timeout-ms N]'
+  + ' | artifex seeds <piece> --inspect [--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>] [--seed n | --session file.session.json] [--scale k] [--sound] [--box WxH | --reframe t:WxH,...] [--light-page] [--timeout-ms N]'
+  + ' | artifex seeds --compare <render.png> <reference.png> [--threshold n] [--json]'
+  + ' | artifex seeds <piece> --plan [--seed n] [--json]';
 /** A refused argument: its cause, then the usage line. */
 const refuse = (cause) => new Error('seeds: ' + cause + '\n' + USAGE);
 // Said by parseArgs and by planSheet alike, so a caller of either reads the same refusal.

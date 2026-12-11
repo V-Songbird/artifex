@@ -46,7 +46,7 @@ const { flashNote } = require('../core/flash.js');
 const { callerDirectory } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
 
-const USAGE = 'usage: npm run stitch -- <a.mp4> <b.mp4> [more.mp4 ...] -o <out.mp4> [--json] [--joins]';
+const USAGE = 'usage: artifex stitch <a.mp4> <b.mp4> [more.mp4 ...] -o <out.mp4> [--json] [--joins]';
 
 // --joins measures the last frame before a join and the first after it at most
 // this many pixels wide.

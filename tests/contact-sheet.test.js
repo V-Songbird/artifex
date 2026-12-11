@@ -575,10 +575,10 @@ test('contact sheet: --timeout-ms sets the --png browser limit and refuses a mis
   assert.equal(parseArgs(['drift', '--png', '--timeout-ms', '100']).timeoutMs, 100, 'a seed sheet takes it too');
   assert.equal('timeoutMs' in parseArgs(['drift', '--png']), false, 'without it the browser keeps its default');
   for (const bad of [['--png', '--timeout-ms'], ['--png', '--timeout-ms', '--frames', '3']]) {
-    assert.throws(() => parseArgs(['readout', ...bad]), /^Error: seeds: --timeout-ms needs a number of milliseconds\nusage: seeds /, bad.join(' '));
+    assert.throws(() => parseArgs(['readout', ...bad]), /^Error: seeds: --timeout-ms needs a number of milliseconds\nusage: artifex seeds /, bad.join(' '));
   }
   for (const ms of ['99', '3600001', '1.5', 'soon']) {
-    assert.throws(() => parseArgs(['readout', '--png', '--timeout-ms', ms]), new RegExp(`^Error: seeds: --timeout-ms takes an integer from 100 to 3600000 milliseconds \\(default 60000\\), got ${ms.replace('.', '\\.')}\\nusage: seeds `), ms);
+    assert.throws(() => parseArgs(['readout', '--png', '--timeout-ms', ms]), new RegExp(`^Error: seeds: --timeout-ms takes an integer from 100 to 3600000 milliseconds \\(default 60000\\), got ${ms.replace('.', '\\.')}\\nusage: artifex seeds `), ms);
   }
   assert.throws(() => parseArgs(['readout', '--timeout-ms', '1000']), /--timeout-ms limits the browser that --png or --json starts; add one/);
   assert.throws(() => parseArgs(['readout', '--png', '--timeout-ms', '1000', '--timeout-ms', '2000']), /use --timeout-ms only once/);

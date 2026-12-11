@@ -29,7 +29,7 @@ const { timeoutArg } = require('./check-browser.js');
 const { callerDirectory, shown, quote, hint, resolvePiece, sessionInput, autoSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
 
-const USAGE = 'usage: npm run still -- <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--at s] [--scale k] [--box WxH]'
+const USAGE = 'usage: artifex still <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--at s] [--scale k] [--box WxH]'
   + ' [--session file.session.json] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
 /** A refused argument: its cause, then the usage line. */
 const refuse = (cause) => new Error('still: ' + cause + '\n' + USAGE);

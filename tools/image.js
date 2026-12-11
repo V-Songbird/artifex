@@ -26,7 +26,7 @@ const { withEdge, waitFor, evaluateInPieces, pageErrors, timeoutArg } = require(
 const { callerDirectory, shown } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
 
-const USAGE = 'usage: npm run image -- <image> --source <text> --rights <text> [--out file.image.js] [--width N] [--channels 1|3|4] [--raw] [--no-trim] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
+const USAGE = 'usage: artifex image <image> --source <text> --rights <text> [--out file.image.js] [--width N] [--channels 1|3|4] [--raw] [--no-trim] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
 /** A refused argument: its cause, then the usage line. */
 const refuse = (cause) => new Error('image: ' + cause + '\n' + USAGE);
 

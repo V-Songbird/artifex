@@ -54,4 +54,4 @@ function cli(main, args = process.argv.slice(2), write = console.log) {
   try { return Promise.resolve(main(args)).catch(fail); } catch (error) { return fail(error); }
 }
 
-module.exports = { success, failure, cli };
+module.exports = { success, failure, cli, distance };

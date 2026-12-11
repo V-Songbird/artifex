@@ -467,7 +467,7 @@ test('the command prints the report for plain PNGs without Edge, delegates JPEG/
 
   await assert.rejects(main(['missing.png'], dir, noEdge), refusal(`measure: no file at ${path.join(dir, 'missing.png')}; name an image file`));
   await main(['--help'], dir, noEdge);
-  assert.match(log.mock.calls[2].arguments[0], /^usage: npm run measure -- <reference>/);
+  assert.match(log.mock.calls[2].arguments[0], /^usage: artifex measure <reference>/);
 
   // Non-PNG (.jpg, .webp) and interlaced/ICC PNGs delegate to Edge and return exact reports; decodePng stays synchronous.
   const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46]);

@@ -95,7 +95,7 @@ To install the engine in a Node.js 22 or later project:
 npm install artifex-engine
 ```
 
-Import modules as `artifex-engine/core/<file>.js` or `artifex-engine/styles/kit.js`. Command-line tools (`page`, `seeds`, `still`, `film`, `replay`) ship in this Git repository and the agent plugin, not in `artifex-engine`.
+Import modules as `artifex-engine/core/<file>.js` or `artifex-engine/styles/kit.js`. Releases after 0.3.0 also carry the command-line tools, the registered examples and the agent skill behind one command. In a project that installed `artifex-engine`, `npx --no-install artifex --help` lists every command in one line each, and `npx --no-install artifex still automaton --out automaton.svg` saves an example's frame in the current folder; `--no-install` keeps npx from fetching another package named `artifex`. Up to 0.3.0, command-line tools (`page`, `seeds`, `still`, `film`, `replay`) ship in this Git repository and the agent plugin, not in `artifex-engine`.
 
 ## Render and compare
 

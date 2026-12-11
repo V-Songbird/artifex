@@ -42,7 +42,7 @@ const { withEdge, waitFor, evaluate, evaluateInPieces, pageErrors, saveReport, T
 const { frameGap, FRAME_THRESHOLD, FRAME_GRID } = require('./contact-sheet.js');
 const { success, cli } = require('./record.js');
 
-const USAGE = 'usage: npm run replay -- <file> [--piece ./piece.cjs ...] [--edge PATH] [--timeout-ms N] [--headed] [--json] [--seed N] [--dump DIR] [--save-frames 0,24,2.5s] [--lag other.mp4 --at 2.5s] [--region x,y,w,h]';
+const USAGE = 'usage: artifex replay <file> [--piece ./piece.cjs ...] [--edge PATH] [--timeout-ms N] [--headed] [--json] [--seed N] [--dump DIR] [--save-frames 0,24,2.5s] [--lag other.mp4 --at 2.5s] [--region x,y,w,h]';
 // Matches npm run film's ceiling so any film exported up to an hour can be replayed.
 const MAX_TIMEOUT_MS = 3600000;
 

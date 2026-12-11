@@ -458,7 +458,7 @@ test('npm run styles resolves ARTIFEX_HOME from the caller and lists, prints JSO
   assert.equal(untrusted.status, 1);
   assert.match(untrusted.stderr, /node "[^"]+\/tools\/styles\.js" trust pointillism/);
   for (const args of [['check'], ['trust', 'a', 'b'], ['list', '--all'], ['remove', 'pointillism']]) {
-    assert.match(run(...args).stderr, /^styles: .+\nusage: npm run styles /, args.join(' '));
+    assert.match(run(...args).stderr, /^styles: .+\nusage: artifex styles /, args.join(' '));
   }
 });
 
@@ -628,7 +628,7 @@ test('pack refuses by name and writes nothing', async (t) => {
   fs.symlinkSync(author, existing.folder, 'junction');
   await refused({ replace: true }, /pointillism is a link; remove it yourself first$/);
   assert.deepEqual(fs.readdirSync(author).sort(), ['guide.md', 'ink.js', 'marks.js', 'none.js', 'piece.js', 'proof.js', 'thin.md'], 'a linked folder is left alone');
-  const usage = /^Error: styles pack: .+\nusage: npm run styles -- pack <marks\.js> --proof <proof\.js> --name <name> --guide <guide\.md> --summary <text> /;
+  const usage = /^Error: styles pack: .+\nusage: artifex styles pack <marks\.js> --proof <proof\.js> --name <name> --guide <guide\.md> --summary <text> /;
   for (const args of [['pack'], ['pack', 'marks.js'], ['pack', 'marks.js', '--name', 'dots', '--guide', 'guide.md', '--summary', 's'], ['pack', 'a.js', 'b.js', '--proof', 'p.js', '--name', 'dots', '--guide', 'g.md', '--summary', 's'],
     ['pack', 'marks.js', '--proof', 'p.js', '--name', 'dots', '--guide', 'guide.md', '--summary', 's', '--seed', '3'], ['pack', 'marks.js', '--summary']]) {
     await assert.rejects(styles.main(args, env, quiet), usage, args.join(' '));

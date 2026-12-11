@@ -165,7 +165,7 @@ test('the command joins the films it names into the file -o names, never over on
   assert.equal(readMp4(new Uint8Array(fs.readFileSync(joined))).manifest.scenes.length, 2);
   assert.deepEqual(lines, [`stitch: ${joined}: 2 scenes, 45 frames (1.500 s), 32 x 24 at 30 Hz, AAC; scene 2's sound starts 2.67 ms after its first frame`]);
   assert.throws(() => main(['a.mp4', 'b.mp4', '-o', 'b.mp4'], dir), /^Error: stitch: -o b\.mp4 names one of the films to join; write the joined film elsewhere$/);
-  assert.throws(() => parseArgs(['a.mp4', 'b.mp4']), /name the joined film with -o <out\.mp4>\nusage: npm run stitch/);
+  assert.throws(() => parseArgs(['a.mp4', 'b.mp4']), /name the joined film with -o <out\.mp4>\nusage: artifex stitch/);
   assert.throws(() => parseArgs(['a.mp4', '-o', 'x.mp4']), /name at least two films to join/);
   assert.throws(() => parseArgs(['a.mp4', 'b.mp4', '-o', 'x.mov']), /^Error: stitch: -o must name an \.mp4 file, got x\.mov$/);
   assert.throws(() => parseArgs(['a.mp4', 'b.mp4', '-o']), /-o needs the \.mp4 file to write/);
@@ -306,7 +306,7 @@ test('--joins reads each join of a joined film: a planted 5% shift as a jump, an
 
 test('--joins is taken beside -o, and without -o the command still asks for the film to write', () => {
   assert.deepEqual(parseArgs(['a.mp4', 'b.mp4', '-o', 'x.mp4', '--joins']), { films: ['a.mp4', 'b.mp4'], out: 'x.mp4', joins: true });
-  assert.throws(() => parseArgs(['a.mp4', 'b.mp4', '--joins']), /^Error: stitch: name the joined film with -o <out\.mp4>\nusage: npm run stitch -- .* \[--joins\]$/);
+  assert.throws(() => parseArgs(['a.mp4', 'b.mp4', '--joins']), /^Error: stitch: name the joined film with -o <out\.mp4>\nusage: artifex stitch .* \[--joins\]$/);
 });
 
 // ---- replaying a joined film ------------------------------------------------

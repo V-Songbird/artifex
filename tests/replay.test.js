@@ -176,7 +176,7 @@ test('replay refuses --style before reading the file, since a style draws nothin
   // A style's name is no piece, so a file naming it is offered only --piece.
   await assert.rejects(replay(file, { env }), /no registered example is named "doodle"; pass its module with --piece$/);
   // No style of that name is installed, so the refusal names none; a pack's own guide and marks are named in cli.test.js.
-  const refused = /^Error: replay: --style draws nothing, since a style is a guide and the functions that draw its marks, not a picture; no style named "doodle"\. Available: none installed\. Packs are installed in .+\nusage: npm run replay -- /;
+  const refused = /^Error: replay: --style draws nothing, since a style is a guide and the functions that draw its marks, not a picture; no style named "doodle"\. Available: none installed\. Packs are installed in .+\nusage: artifex replay /;
   await assert.rejects(replay(file, { style: 'doodle', env }), refused);
   await assert.rejects(replay(path.join(dir, 'absent.svg'), { style: 'doodle', env }), refused);
   await assert.rejects(replay(file, { style: 'nosuch', env }), /^Error: replay: --style draws nothing, since a style is a guide and the functions that draw its marks, not a picture; no style named "nosuch"\. Available: /);
@@ -1776,7 +1776,7 @@ test('replay reads every file type it knows by its bytes and names a file that c
   assert.throws(() => manifestOf(webm([0]), 'a.webm'), /a\.webm carries no replay manifest/);
   assert.throws(() => manifestOf(Buffer.from('hello'), 'a.txt'), /a\.txt is not an SVG, MP4, PNG or WebM file/);
   assert.throws(() => manifestOf(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'), 'bare.svg'), /bare\.svg carries no replay manifest/);
-  assert.throws(() => parseArgs([]), /usage: npm run replay/);
+  assert.throws(() => parseArgs([]), /usage: artifex replay/);
   assert.throws(() => parseArgs(['a.svg', 'b.svg']), /usage/);
   assert.throws(() => parseArgs(['a.svg', '--piece']), /usage/);
   assert.throws(() => parseArgs(['a.mp4', '--timeout-ms', '5']), /--timeout-ms takes an integer from 100 to 3600000 milliseconds per film \(default 60000\), got 5/);

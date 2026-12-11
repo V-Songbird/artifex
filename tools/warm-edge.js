@@ -23,7 +23,7 @@ const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const B = require('./check-browser.js');
 
-const USAGE = 'usage: npm run edge -- start | status | stop';
+const USAGE = 'usage: node tools/warm-edge.js start | status | stop';
 const ROOT = path.resolve(__dirname, '..');
 // One warm Edge per checkout, found by this file in the temporary directory.
 const STATE = path.join(os.tmpdir(), 'artifex-warm-edge-' + crypto.createHash('sha256').update(ROOT.toLowerCase()).digest('hex').slice(0, 12) + '.json');

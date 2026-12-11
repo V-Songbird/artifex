@@ -10,6 +10,8 @@ Artifex has no dependency installation or source compilation step. Use the Node 
 
 ## Commands
 
+Each `npm run` command below that makes or checks artwork is also a command of the `artifex` bin, [`tools/cli.js`](../../tools/cli.js): `node tools/cli.js --help` lists them in one line each, `--help --json` prints that index as one JSON record, and `node tools/cli.js film readout` runs the same tool as `npm run film -- readout`. See [one command](command-line-tools.md#one-command-artifex).
+
 | Command | Purpose and result |
 | --- | --- |
 | `npm run check` | Runs lint and the Node test suite, which takes several minutes, so run it with a longer timeout or in the background with its raw output written to a file. |
@@ -145,7 +147,7 @@ The version is stated in both manifests, in `package.json` and in each skill's `
 
 The icon is an Artifex piece, [`assets/icon.cjs`](../../assets/icon.cjs), saved as `assets/icon.png` (1024 px) and `assets/icon.svg`. Claude Code finds `assets/icon.png` by its path, and Codex reads the `logo` and `composerIcon` paths in its interface block. Antigravity shows a generic icon: it takes one only from a `logo` field, which the Agent Plugins 1.0 schema of the root manifest does not allow. After changing the piece, draw both files again with `npm run still -- assets/icon.cjs --out assets/icon.png` and the same command with `assets/icon.svg`, then check each with `npm run replay -- assets/icon.png --piece assets/icon.cjs`.
 
-The skills need the whole plugin: they find the library as the nearest folder above `SKILL.md` that holds `core/piece.js`, and a skill folder copied alone has none. Plugin distribution is the Git repository, while npm ships the engine (`core/` and `skills/artifex/styles/kit.js`) as `artifex-engine`. A local-path install is for development, because a host may copy files Git does not track.
+The skills need the whole plugin: they find the library as the nearest folder above `SKILL.md` that holds `core/piece.js`, and a skill folder copied alone has none. Plugin distribution is the Git repository, while npm ships `artifex-engine`: the engine in `core/`, the registered `examples/` the tools name, the runtime skill in `skills/artifex/`, and `tools/` without its development-only files (the test runner, lint, benchmarks, gallery check and example renderer), with the `artifex` bin. `node --test tests/cli-bin.test.js` runs `npm pack --dry-run` and fails when a shipped module requires a file the package leaves out. A local-path install is for development, because a host may copy files Git does not track.
 
 Parsing these files proves their structure, not installation or discovery in a running host.
 

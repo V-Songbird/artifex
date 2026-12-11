@@ -42,7 +42,7 @@ test('every tool prints its usage and exits 0 for --help and -h', async () => {
     assert.equal(r.status, 0, `${r.file} ${r.flag}: ${r.stderr}`);
     assert.match(r.stdout, /^usage: [^\n]+\n$/, `${r.file} ${r.flag}`);
   }
-  assert.match((await run('tools/styles.js', 'pack', '--help')).stdout, /^usage: npm run styles -- pack <marks\.js> --proof <proof\.js> /, 'pack has a usage of its own');
+  assert.match((await run('tools/styles.js', 'pack', '--help')).stdout, /^usage: artifex styles pack <marks\.js> --proof <proof\.js> /, 'pack has a usage of its own');
 });
 
 test('page: a refused argument is named, then the usage line', async () => {

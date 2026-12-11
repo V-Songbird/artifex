@@ -724,7 +724,7 @@ async function pngInEdge(external, name, seed, t, width, browser = {}, box = nul
   return { bytes: Buffer.from(pngWithManifest(new Uint8Array(Buffer.from(drawn.png, 'base64')), drawn.manifest)), manifest: drawn.manifest, ...(strokeLog && { monotony: drawn.monotony || [] }) };
 }
 
-const PACK_USAGE = 'usage: npm run styles -- pack <marks.js> --proof <proof.js> --name <name> --guide <guide.md> --summary <text> '
+const PACK_USAGE = 'usage: artifex styles pack <marks.js> --proof <proof.js> --name <name> --guide <guide.md> --summary <text> '
   + '[--title <text>] [--version <v>] [--author <text>] [--license <spdx>] [--replace]';
 
 function packArgs(args) {
@@ -848,7 +848,7 @@ function list(env = process.env, json = false, log = console.log) {
   log('Packs are installed in ' + dir + '.');
 }
 
-const USAGE = 'usage: npm run styles [-- list] [-- --json] | npm run styles -- check <name> | npm run styles -- trust <name> | npm run styles -- pack <marks.js> …';
+const USAGE = 'usage: artifex styles [list] [--json] | artifex styles check <name> | artifex styles trust <name> | artifex styles pack <marks.js> …';
 
 async function main(args = process.argv.slice(2), env = process.env, log = console.log) {
   if (args.includes('--help') || args.includes('-h')) return log(args[0] === 'pack' ? PACK_USAGE : USAGE);

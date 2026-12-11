@@ -39,6 +39,6 @@ test('warmState is null for a missing file and for an Edge that no longer runs',
 });
 
 test('npm run edge refuses anything but start, status or stop', async () => {
-  await assert.rejects(main([]), /^Error: edge: name a command\nusage: npm run edge -- start \| status \| stop$/);
+  await assert.rejects(main([]), /^Error: edge: name a command\nusage: node tools\/warm-edge\.js start \| status \| stop$/);
   await assert.rejects(main(['launch']), /^Error: edge: unknown command launch\n/);
 });

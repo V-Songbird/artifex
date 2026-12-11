@@ -88,13 +88,14 @@ test('Codex presentation lives in the root manifest, so no second Codex manifest
   assert.strictEqual(exists('gemini-extension.json'), false, 'no Gemini manifest: that host is out of scope');
 });
 
-test('package.json ships only the open engine under FSL-1.1-ALv2 as artifex-engine', () => {
+test('package.json ships the open engine, its tools, examples and runtime skill under FSL-1.1-ALv2 as artifex-engine', () => {
   const pkg = read('package.json');
   assert.strictEqual(pkg.name, 'artifex-engine');
   assert.strictEqual(pkg.license, 'FSL-1.1-ALv2');
   assert.strictEqual(pkg.private, undefined);
-  assert.deepStrictEqual(pkg.files, ['core/', 'skills/artifex/styles/kit.js']);
-  for (const entry of pkg.files) assert.ok(exists(entry), `package.json files lists ${entry}, which is missing`);
+  assert.deepStrictEqual(pkg.files.filter((f) => !f.startsWith('!')), ['core/', 'examples/', 'skills/artifex/', 'tools/']);
+  for (const entry of pkg.files) assert.ok(exists(entry.replace(/^!/, '')), `package.json files lists ${entry}, which is missing`);
+  assert.ok(exists(pkg.bin.artifex), `package.json bin targets ${pkg.bin.artifex}, which is missing`);
   for (const target of Object.values(pkg.exports)) {
     const check = target.includes('*') ? path.dirname(target) : target;
     assert.ok(exists(check), `package.json exports targets ${target}, which is missing`);

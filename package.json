@@ -25,9 +25,22 @@
     "deterministic",
     "animation"
   ],
+  "bin": {
+    "artifex": "tools/cli.js"
+  },
   "files": [
     "core/",
-    "skills/artifex/styles/kit.js"
+    "examples/",
+    "skills/artifex/",
+    "tools/",
+    "!tools/run-tests.js",
+    "!tools/lint-unread.js",
+    "!tools/bench.js",
+    "!tools/bench-sim.js",
+    "!tools/gallery.js",
+    "!tools/gallery-subject.js",
+    "!tools/render-examples.js",
+    "!tools/markdown-samples.js"
   ],
   "exports": {
     "./core/*.js": "./core/*.js",

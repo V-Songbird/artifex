@@ -17,7 +17,7 @@ const { fill, guidedFilter } = require('../core/maps.js');
 const { callerDirectory, shown } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
 
-const USAGE = 'usage: npm run measure -- <reference> [--colors N] [--regions N] [--tolerance px] [--min-area px] [--out file.json] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
+const USAGE = 'usage: artifex measure <reference> [--colors N] [--regions N] [--tolerance px] [--min-area px] [--out file.json] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const MAX_PIXELS = 50000000;
 // The bit depths each PNG colour type allows, and its samples per pixel.
