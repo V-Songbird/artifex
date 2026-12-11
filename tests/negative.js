@@ -2475,6 +2475,27 @@ const MUTATIONS = [
     to: '',
     expect: 'contact sheet: main() sets exit code 1 when a drawn sheet has failed cells, keeping its JSON on stdout',
   },
+  {
+    why: 'a misspelled core module is refused without the closest module name, so the agent looks the fix up',
+    file: 'tools/piece-input.js',
+    from: '            const closest = closestCore(core[1]);',
+    to: '            const closest = null;',
+    expect: 'refusal hints: a misspelled core module names the closest one and where the modules are',
+  },
+  {
+    why: 'a seeds failure "<x>.<name> is not a function" no longer names the core module that exports <name>',
+    file: 'tools/contact-sheet.js',
+    from: '`failed: ${exportHint(error)} -- ${where.join(\', \')}`',
+    to: '`failed: ${error} -- ${where.join(\', \')}`',
+    expect: 'refusal hints: a missing function names the core module that exports it',
+  },
+  {
+    why: 'size checks w and h before its unknown keys, so { width, height } is refused as a bad size.w',
+    file: 'core/piece.js',
+    from: "      if (extra.length) return `unknown key(s) in size: ${extra.join(', ')}; size takes w and h`;\n      for (const k of ['w', 'h']) {\n        if (!Number.isFinite(v[k]) || v[k] <= 0) return `size.${k} must be a positive finite number`;\n      }\n",
+    to: "      for (const k of ['w', 'h']) {\n        if (!Number.isFinite(v[k]) || v[k] <= 0) return `size.${k} must be a positive finite number`;\n      }\n      if (extra.length) return `unknown key(s) in size: ${extra.join(', ')}; size takes w and h`;\n",
+    expect: 'refusal hints: size names its unknown keys before its value checks',
+  },
 
 
   // --- the memo: an optimisation must not become a change ------------------
@@ -6140,8 +6161,8 @@ const MUTATIONS = [
   {
     why: 'artifex/core/ names a file core/ does not have, and the load fails on a raw read error',
     file: 'tools/piece-input.js',
-    from: '          if (!CORE.includes(core[1])) throw',
-    to: '          if (false) throw',
+    from: '          if (!CORE.includes(core[1])) {',
+    to: '          if (false) {',
     expect: 'external piece requires artifex/core modules from any folder, as the page resolves them',
   },
   {

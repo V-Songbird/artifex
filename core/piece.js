@@ -31,11 +31,11 @@ const FIELDS = {
     required: true,
     check: (v) => {
       if (!v || typeof v !== 'object') return 'must be { w, h }';
+      const extra = Object.keys(v).filter((k) => k !== 'w' && k !== 'h');
+      if (extra.length) return `unknown key(s) in size: ${extra.join(', ')}; size takes w and h`;
       for (const k of ['w', 'h']) {
         if (!Number.isFinite(v[k]) || v[k] <= 0) return `size.${k} must be a positive finite number`;
       }
-      const extra = Object.keys(v).filter((k) => k !== 'w' && k !== 'h');
-      if (extra.length) return `unknown key(s) in size: ${extra.join(', ')}`;
       return null;
     },
     doc: 'The DESIGN BOX, in design units. It never changes unless the piece '

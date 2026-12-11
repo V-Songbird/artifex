@@ -12,6 +12,21 @@ const ROOT = path.resolve(__dirname, '..');
 const CORE = fs.readdirSync(path.join(ROOT, 'core')).filter((f) => f.endsWith('.js'));
 const SCRIPTS = require('../package.json').scripts;
 const json = (value) => JSON.stringify(value).replace(/</g, '\\u003c');
+/** The core module whose name is within an edit distance of max(2, a third of `name`), nearest first, or null. */
+function closestCore(name) {
+  const distance = (a, b) => {
+    let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      row = next;
+    }
+    return row[b.length];
+  };
+  const stem = name.replace(/\.js$/, ''), limit = Math.max(2, Math.floor(stem.length / 3));
+  const [best] = CORE.map((f) => [distance(stem, f.slice(0, -3)), f]).filter(([d]) => d <= limit).sort((a, b) => a[0] - b[0]);
+  return best ? best[1] : null;
+}
 const PATH2D_OPS = Symbol.for('artifex.path2d.ops');
 
 function isPath2D(value) {
@@ -638,7 +653,10 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
           vouched.add(realPath(resolved));
         }
         else if (core) {
-          if (!CORE.includes(core[1])) throw new Error('piece: cannot resolve ' + dependency.spec + ' from ' + file + ': core/ has no module ' + core[1]);
+          if (!CORE.includes(core[1])) {
+            const closest = closestCore(core[1]);
+            throw new Error('piece: cannot resolve ' + dependency.spec + ' from ' + file + ': core/ has no module ' + core[1] + (closest ? '; the closest is ' + closest : '') + '; the modules are the .js files of ' + path.join(ROOT, 'core'));
+          }
           resolved = path.join(ROOT, 'core', core[1]);
         }
         else if (style) {

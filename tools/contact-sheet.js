@@ -2108,6 +2108,21 @@ function levelText(level) {
 }
 
 const MAX_FAILURE_LINES = 3;
+let coreExports = null;
+/** `error`, and for "<x>.<name> is not a function" the core modules that export a function <name>. */
+function exportHint(error) {
+  const name = (/\.([A-Za-z_$][\w$]*) is not a function/.exec(error) || [])[1];
+  if (!name) return error;
+  if (!coreExports) {
+    coreExports = new Map();
+    for (const file of fs.readdirSync(path.join(__dirname, '..', 'core')).filter((f) => f.endsWith('.js'))) {
+      const lib = require(path.join(__dirname, '..', 'core', file));
+      for (const key of Object.keys(lib)) if (typeof lib[key] === 'function') coreExports.set(key, [...(coreExports.get(key) || []), 'core/' + file]);
+    }
+  }
+  const from = coreExports.get(name);
+  return from ? `${error} (${from.join(', ')} ${from.length > 1 ? 'export' : 'exports'} ${name})` : error;
+}
 /** The lines seeds prints for a sheet with failures: each distinct error with the cells it hit, the soundtrack's included. */
 function failureText(sheet) {
   const byError = new Map(), hz = sheet.strip && sheet.strip.hz;
@@ -2117,7 +2132,7 @@ function failureText(sheet) {
   for (const c of sheet.cells) if (c.error) hit(c.error, `${c.name} seed ${c.seed}${given(c.params)}${hz ? ` frame ${c.frame} (${c.seconds.toFixed(3)} s)` : ''}`);
   if (sheet.sound && sheet.sound.error) hit(sheet.sound.error, 'the soundtrack');
   const all = [...byError];
-  const lines = all.slice(0, MAX_FAILURE_LINES).map(([error, where]) => `failed: ${error} -- ${where.join(', ')}`);
+  const lines = all.slice(0, MAX_FAILURE_LINES).map(([error, where]) => `failed: ${exportHint(error)} -- ${where.join(', ')}`);
   if (all.length > MAX_FAILURE_LINES) lines.push(`... and ${all.length - MAX_FAILURE_LINES} more distinct errors; --json gives each cell's in cells[].error`);
   return lines;
 }
