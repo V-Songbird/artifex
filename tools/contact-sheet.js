@@ -4039,10 +4039,10 @@ async function drawCrop(c) {
  * around `at` (photo pixels, the centre when null) at `scale`, so the sheet
  * embeds only the crop, never the whole file. `edge` stands in for withEdge in a test.
  */
-async function cropReference(file, loupe, { at = null, scale = 1 } = {}, timeoutMs = undefined, edge = withEdge) {
+async function cropReference(file, loupe, { at = null, scale = 1 } = {}, browser = {}, edge = withEdge) {
   let bytes;
   try { bytes = fs.readFileSync(file); } catch (e) { throw refuse(`--reference cannot read ${file}: ${e.code || e.message}`); }
-  const result = await edge('<!doctype html><title>reference</title>', { file: bytes, timeoutMs, command: 'seeds' }, async (client, context) => {
+  const result = await edge('<!doctype html><title>reference</title>', { file: bytes, ...browser, command: 'seeds' }, async (client, context) => {
     context.phase = 'reference photo decoding';
     await waitFor(client, context, "location.protocol === 'http:' && document.readyState === 'complete'");
     const { W, H } = await evaluate(client, "(async () => { var b = globalThis.__photo = await createImageBitmap(await (await fetch('/file')).blob()); return { W: b.width, H: b.height }; })()");
@@ -4063,10 +4063,10 @@ async function cropReference(file, loupe, { at = null, scale = 1 } = {}, timeout
  * by soundProfile as the strip's soundtrack is. The file's bytes stay in memory
  * and in the loopback reply; only its numbers come back. `edge` stands in for withEdge in a test.
  */
-async function measureSound(file, timeoutMs = undefined, edge = withEdge) {
+async function measureSound(file, browser = {}, edge = withEdge) {
   let bytes;
   try { bytes = fs.readFileSync(file); } catch (e) { throw refuse(`--sound-reference cannot read ${file}: ${e.code || e.message}`); }
-  const result = await edge('<!doctype html><title>sound reference</title>', { file: bytes, timeoutMs, command: 'seeds' }, async (client, context) => {
+  const result = await edge('<!doctype html><title>sound reference</title>', { file: bytes, ...browser, command: 'seeds' }, async (client, context) => {
     context.phase = 'sound reference decoding';
     await waitFor(client, context, "location.protocol === 'http:' && document.readyState === 'complete'");
     const measured = await evaluateInPieces(client, "(async function () { var data = await (await fetch('/file')).arrayBuffer(), a; "
@@ -4086,7 +4086,7 @@ async function measureSound(file, timeoutMs = undefined, edge = withEdge) {
  * (`decodePng` in Node for plain sRGB PNGs, installed Edge for JPEG/WebP/ICC/interlaced PNG)
  * and measured with `styleStats(..., { contour: true, overWhite: true })`.
  */
-async function measureStyleReference(file, timeoutMs = undefined, edge = withEdge) {
+async function measureStyleReference(file, browser = {}, edge = withEdge) {
   let bytes;
   try { bytes = new Uint8Array(fs.readFileSync(file)); } catch (e) {
     throw refuse(`--style-reference cannot read ${file}: ${e.code || e.message}`);
@@ -4094,7 +4094,7 @@ async function measureStyleReference(file, timeoutMs = undefined, edge = withEdg
   const base = path.basename(file);
   let decoded;
   try {
-    decoded = await decodeImage(bytes, base, { ...(timeoutMs !== undefined && { timeoutMs }) }, edge);
+    decoded = await decodeImage(bytes, base, browser, edge);
   } catch (e) {
     throw refuse(`--style-reference cannot decode ${base}: ${String(e.message || e).replace(/^image:\s*/, '')}`);
   }
@@ -5230,9 +5230,9 @@ function buildsInWorkers(source, jobs, count) {
   });
 }
 
-const USAGE = 'usage: artifex seeds [piece] [count] [playhead] [--param a[,b] [--seed n | --seeds n,n,...]] [--box WxH | --reframe t:WxH,...] [--style-reference photo] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--png] [--json] [--timeout-ms N]'
-  + ' | artifex seeds <piece> (--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>) [--seed n | --session file.session.json] [--scale k] [--loupe [x,y] [--reference photo[@x,y] [--reference-scale k]]] [--style-reference photo] [--sound [--sound-reference sound-file]] [--motion] [--box WxH | --reframe t:WxH,...] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--part name=colour[+colour...]]... [--figure name=colour[+colour...]]... [--armature] [--slip] [--onion] [--loop] [--sample x,y]... [--two-values dark,light] [--png] [--json] [--timeout-ms N]'
-  + ' | artifex seeds <piece> --inspect [--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>] [--seed n | --session file.session.json] [--scale k] [--sound] [--box WxH | --reframe t:WxH,...] [--light-page] [--timeout-ms N]'
+const USAGE = 'usage: artifex seeds [piece] [count] [playhead] [--param a[,b] [--seed n | --seeds n,n,...]] [--box WxH | --reframe t:WxH,...] [--style-reference photo] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--png] [--json] [--timeout-ms N] [--edge PATH] [--browser-arg ARG]'
+  + ' | artifex seeds <piece> (--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>) [--seed n | --session file.session.json] [--scale k] [--loupe [x,y] [--reference photo[@x,y] [--reference-scale k]]] [--style-reference photo] [--sound [--sound-reference sound-file]] [--motion] [--box WxH | --reframe t:WxH,...] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--part name=colour[+colour...]]... [--figure name=colour[+colour...]]... [--armature] [--slip] [--onion] [--loop] [--sample x,y]... [--two-values dark,light] [--png] [--json] [--timeout-ms N] [--edge PATH] [--browser-arg ARG]'
+  + ' | artifex seeds <piece> --inspect [--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>] [--seed n | --session file.session.json] [--scale k] [--sound] [--box WxH | --reframe t:WxH,...] [--light-page] [--timeout-ms N] [--edge PATH] [--browser-arg ARG]'
   + ' | artifex seeds --compare <render.png> <reference.png> [--threshold n] [--json]'
   + ' | artifex seeds <piece> --plan [--seed n] [--json]';
 /** A refused argument: its cause, then the usage line. */
@@ -5396,7 +5396,8 @@ function parseArgs(args) {
   if (args.includes('--plan')) return parsePlan(args);
   const positional = [];
   let paramNames = [];
-  let seenParam = false, png = false, json = false, inspect = false, box = null;
+  let seenParam = false, png = false, json = false, inspect = false, box = null, edge = null;
+  const browserArgs = [];
   // A time strip: --frames or --at, and the --scale and --loupe it takes.
   let frames = null, times = null, scale = null, loupe = null, shots = false, cuts = false, sound = false, motion = false, timeoutMs = null, reference = null, referenceScale = null, styleReference = null, seed = null, contacts = null, seeds = null, soundReference = null, session = null;
   // The views under each cell, of any sheet or strip.
@@ -5550,6 +5551,16 @@ function parseArgs(args) {
       if (!args[i + 1] || args[i + 1].startsWith('--')) throw refuse('--timeout-ms needs a number of milliseconds');
       timeoutMs = timeoutArg(args[++i], refuse, { max: MAX_TIMEOUT_MS });
     }
+    // The browser --png or --json starts, as still, film and replay take it.
+    else if (arg === '--edge') {
+      once(edge, arg);
+      if (!args[i + 1] || args[i + 1].startsWith('--')) throw refuse('--edge needs the path to the browser');
+      edge = args[++i];
+    }
+    else if (arg === '--browser-arg') {
+      if (args[i + 1] === undefined) throw refuse('--browser-arg needs the argument to pass to the browser');
+      browserArgs.push(args[++i]);
+    }
     else if (arg === '--box') {
       if (box) throw refuse('use --box or --reframe only once');
       const m = /^(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)$/.exec(args[++i] || '');
@@ -5588,7 +5599,8 @@ function parseArgs(args) {
     json = true;
   }
   if (timeoutMs !== null && !png && !json) throw refuse('--timeout-ms limits the browser that --png or --json starts; add one');
-  const browser = { ...(timeoutMs !== null && { timeoutMs }), ...(lightPage && { lightPage }) };
+  if ((edge !== null || browserArgs.length) && !png && !json) throw refuse('--edge and --browser-arg choose the browser that --png or --json starts; add one');
+  const browser = { ...(timeoutMs !== null && { timeoutMs }), ...(edge !== null && { edge }), ...(browserArgs.length && { browserArgs }), ...(lightPage && { lightPage }) };
   const views = values || grey || colourVision || gamut ? { values, grey, colourVision, gamut, ...(readout && { readout }) } : null;
   const strip = frames !== null || times !== null || shots || contacts !== null || inspect
     ? { frames, at: times, scale, loupe, shots, sound, ...(inspect && { inspect: true }), ...(motion && { motion }), ...(cuts && { cuts }), ...(contacts !== null && { contacts }), ...(seed !== null && { seed }), ...(parts.length && { parts }), ...(figures.length && { figures }), ...(armature && { armature }), ...(slip && { slip }), ...(onion && { onion }), ...(loop && { loop }), ...(samples.length && { samples }), ...(twoValues && { twoValues }), ...(session !== null && { session: { path: session } }) } : null;
@@ -5716,7 +5728,6 @@ function writePlan(args) {
   fs.writeFileSync(file, html);
   say(`${shown(file)}  ${(Buffer.byteLength(html) / 1024).toFixed(1)} kB`);
   for (const line of planText(plan)) say(line);
-  say('Open it and LOOK -- the checks cannot see this half.');
   if (args.json) console.log(JSON.stringify({ ...plan, views: undefined }));
 }
 
@@ -5810,7 +5821,7 @@ function buildInspect(piece, external, sheet, shots = []) {
       ...(sheet.sound.errorAt && { errorAt: sheet.sound.errorAt }),
     }
     : null;
-  const png = (shots || []).map((shot) => shown(shot.file));
+  const png = (shots || []).map((shot) => ({ path: shown(shot.file), width: shot.width, height: shot.height }));
   return { coreModules, bounds, contrast, targets, audio, png };
 }
 
@@ -5875,14 +5886,16 @@ async function main(capture = captureSheet) {
     console.error(`warning: --at ${at.join(' and ')} fall in frame ${frame}, from ${+(frame / layout.hz).toFixed(d)} to ${+((frame + 1) / layout.hz).toFixed(d)} s at ${layout.hz} fps, so their cells are the same picture`
       + (layout.frames < 2 ? '' : `; for consecutive frames give each frame's centre, (frame + 0.5) / ${layout.hz} s, such as ${centre(first)},${centre(first + 1)}`));
   }
+  // The browser every Edge run of this call starts: its deadline, and --edge and --browser-arg.
+  const launch = { ...(args.timeoutMs !== undefined && { timeoutMs: args.timeoutMs }), ...(args.edge && { edge: args.edge }), ...(args.browserArgs && { browserArgs: args.browserArgs }) };
   // The photo is found from the caller's directory, as an external piece is.
   const reference = args.reference
-    && await cropReference(path.resolve(callerDirectory(), args.reference.file), layout.loupe, args.reference, args.timeoutMs);
+    && await cropReference(path.resolve(callerDirectory(), args.reference.file), layout.loupe, args.reference, launch);
   const styleReference = args.styleReference
-    && await measureStyleReference(path.resolve(callerDirectory(), args.styleReference), args.timeoutMs);
+    && await measureStyleReference(path.resolve(callerDirectory(), args.styleReference), launch);
   if (styleReference) say(`style reference ${styleReference.file}: ${styleReference.width} x ${styleReference.height} px, ${(styleReference.bytes / 1024).toFixed(1)} kB (full-frame OKLab + contour stats)`);
   // A reference sound is found from the caller's directory too, and only its numbers are kept.
-  const soundReference = args.soundReference && await measureSound(path.resolve(callerDirectory(), args.soundReference.file), args.timeoutMs);
+  const soundReference = args.soundReference && await measureSound(path.resolve(callerDirectory(), args.soundReference.file), launch);
   if (soundReference) say(`sound reference ${soundReference.file}: ${soundReference.seconds.toFixed(3)} s, ${soundReference.profile.events.length} events`);
   const html = page(names, count, at, paramNames, external, box, strip, reference, seeds, views, soundReference || null, !!args.lightPage, layout, styleReference || null);
   checkParses(html);
@@ -5898,7 +5911,7 @@ async function main(capture = captureSheet) {
     + ` at seed ${layout.cells[0].seed}, ${layout.width} px wide${layout.loupe ? (layout.hz ? ', each with a 100% crop' : ', with a 100% crop') : ''}${layout.sound ? ', with its soundtrack' : ''}${layout.motion ? ', with its motion energy' : ''}`
     : (seeds ? `${count} samples per axis at ${seeds.length} seeds (${count * seeds.length} cells), one row per seed ${seeds.join(', ')}` : paramNames.length ? `${count} samples per axis (${count ** paramNames.length} cells), fixed seed` : `${count} seeds`) + ` at t=${at}`;
   const viewNames = views ? [views.values && 'value', views.grey && 'greyscale', views.colourVision && 'colour-vision', views.gamut && 'print-gamut'].filter(Boolean) : [];
-  say(`${names.length} piece(s) x ${mode}${viewNames.length ? `, with ${viewNames.join(', ')} views` : ''}. Open it and LOOK -- the checks cannot see this half.`);
+  say(`${names.length} piece(s) x ${mode}${viewNames.length ? `, with ${viewNames.join(', ')} views` : ''}.`);
   if (layout && layout.armature) for (const line of armatureText(layout.armature.faults, layout.frames, layout.hz)) say(line);
   if (layout && layout.slip && !drawsInPage(args)) for (const line of slipText(layout.slip, layout.frames, layout.hz)) say(line);
   const smallLine = strip && strip.session && strip.session.auto && smallTargetsLine(strip.session.smallTargets);
@@ -5906,7 +5919,7 @@ async function main(capture = captureSheet) {
   if (!drawsInPage(args)) return undefined;
   const cells = layout ? layout.cells.length : sheetPlans(names, count, paramNames, external, box, null, seeds).reduce((sum, plan) => sum + plan.length, 0);
   // A warm Edge from npm run edge -- start, when one runs.
-  return capture(html, stem, { cells, width: sheetWidth(count, paramNames, layout), images: args.png, timeoutMs: args.timeoutMs }, require('./warm-edge.js').warmEdge).then(({ shots, failures, sheet }) => {
+  return capture(html, stem, { cells, width: sheetWidth(count, paramNames, layout), images: args.png, ...launch }, require('./warm-edge.js').warmEdge).then(({ shots, failures, sheet }) => {
     refuseSheet(sheet);
     locateErrors(sheet, html);
     for (const shot of shots) say(`${shown(shot.file)}  ${shot.width} x ${shot.height} px`);
@@ -5925,7 +5938,7 @@ async function main(capture = captureSheet) {
     if (sheet.loop && !sheet.loop.error) {
       say(`loop: frame ${sheet.loop.lastFrame} -> 0 mean diff ${sheet.loop.mean.toFixed(2)}, ${(100 * sheet.loop.off).toFixed(1)}% off, step ${sheet.loop.seamChange} vs adjacent ${sheet.loop.adjacentChange}${sheet.loop.pop ? ' (loop pop)' : sheet.loop.duplicate ? ' (duplicate endpoint)' : ''}`);
     }
-    say(`${cells} cells, ${failures} failed.` + (args.png ? ` Open ${shots.length > 1 ? 'these images' : 'this image'} and look at every cell.` : ''));
+    say(`${cells} cells, ${failures} failed.`);
     if (failures > 0) for (const line of failureText(sheet)) say(line);
     if (sheet.motion && !sheet.motion.error) say(`motion: median change ${sheet.motion.median}, ${sheet.motion.still.length} still stretch${sheet.motion.still.length === 1 ? '' : 'es'} of ${MOTION.stillSeconds} s or more, ${sheet.motion.jumps.length} frame${sheet.motion.jumps.length === 1 ? '' : 's'} over ${MOTION.jump} times the median with no cut`);
     const pops = sheet.motion && !sheet.motion.error ? sheet.motion.pops || [] : [];
@@ -5943,9 +5956,7 @@ async function main(capture = captureSheet) {
   });
 }
 
-if (require.main === module) {
-  Promise.resolve().then(main).catch((error) => { console.error(error.message); process.exitCode = 1; });
-}
+if (require.main === module) require('./record.js').cli(() => main());
 
 module.exports = {
   page, parseArgs, printData, photoCrop, cropReference, measureStyleReference, measureSound, soundProfile, soundStems, shotGaps, silentSpans, SOUND_HELPERS, cellViews, contourStats, styleStats, styleGap, styleText, frameGap, frameText, FRAME_THRESHOLD, FRAME_GRID, planSheet, sweepLabels, planStrip, pixelBounds, measureFrame, frameDetail, gridChange, stripFlags, trustedCell, STRIP_RULES,

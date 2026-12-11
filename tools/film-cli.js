@@ -19,9 +19,8 @@
 //
 // Writes the MP4 and its report, the MP4's name with .json added, and prints
 // one summary line. Exits 1 with the page's own message when the export fails.
-// On stderr it reminds, one line per look, which looks of "Look at a film" npm run seeds
-// has not drawn since the piece's module, or a module bundled with it, last changed, with
-// the command that draws each, then says what a fresh-eyes review of the saved film finds.
+// On stderr one line says which looks of "Look at a film" npm run seeds has not drawn,
+// or drew before the piece's module, or a module bundled with it, last changed.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -32,7 +31,7 @@ const { bundle, html } = require('./build-page.js');
 const { filmNote, captionSidecar } = require('../core/export.js');
 const { validate, atBox, parseReframe, solve } = require('../core/piece.js');
 const { withEdge, waitFor, evaluate, evaluateInPieces, pageErrors, FORCED, timeoutArg } = require('./check-browser.js');
-const { callerDirectory, shown, resolvePiece, outputDirectory, quote, quoteWord, hint, sessionInput, autoSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
+const { callerDirectory, shown, resolvePiece, outputDirectory, sessionInput, autoSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
 const { SOUND_HELPERS, soundPicture, soundSummary, drawSound, silentSpans, contactList, SOUND_WAVE, SOUND_ROWS } = require('./contact-sheet.js');
 // soundInPage runs in Node too (in tests); contact-sheet keeps soundSquares only in the helpers it serializes.
@@ -354,14 +353,11 @@ async function exportFilm(target, film = {}, browser = {}, crashGpu, edge = with
   });
 }
 
-// The looks films.md's "Look at a film" asks for before delivery, each with
-// the npm run seeds options that draw it; shots only for a film whose report
-// carries a shot list, contacts only for a piece whose built state keeps a
-// contact list, sound only for one with a soundtrack.
-const LOOKS = {
-  seeds: '', frames: '--frames 9', at: '--at "<each cut, beat and contact, in s>"', shots: '--shots',
-  contacts: '--contacts', loupe: '--at "<s,s,...>" --loupe', sound: '--frames 9 --sound',
-};
+// The looks of films.md's "Look at a film", by the npm run seeds strip that
+// draws each; shots only for a film whose report carries a shot list, contacts
+// only for a piece whose built state keeps a contact list, sound only for one
+// with a soundtrack.
+const LOOKS = ['seeds', 'frames', 'at', 'shots', 'contacts', 'loupe', 'sound'];
 
 /**
  * The dotted names of the lists in `target`'s state, built at the film's seed,
@@ -390,9 +386,9 @@ function contactKeys(target) {
   walk(solved.state, '', 0);
   return keys;
 }
-const FILMS_MD = path.join(__dirname, '..', 'skills', 'artifex', 'reference', 'films.md');
 // A strip's file name as npm run seeds writes it (contact-sheet's sheetStem), after the piece's stem:
 // the look, a contact list with its case hash, then the seed, sound and box suffixes.
+const FILMS_MD = path.join(__dirname, '..', 'skills', 'artifex', 'reference', 'films.md');
 const STRIP_NAME = /^-(seeds|frames|at|shots|contacts-[\w$.]+(?:-[0-9a-f]{6})?)(?:-loupe)?(-seed\d+)?(-sound)?(-reframe|-\d+x\d+)?(?:-reference)?\.html$/;
 
 /**
@@ -424,11 +420,21 @@ function filmLooks(target, report) {
   const looks = { source, fresh: [], stale: [], missing: [] };
   const contacts = contactKeys(target);
   if (contacts.length) looks.contacts = contacts;
-  for (const look of Object.keys(LOOKS)) {
+  for (const look of LOOKS) {
     if ((look === 'shots' && !report.shots) || (look === 'contacts' && !contacts.length) || (look === 'sound' && !report.sound)) continue;
     looks[newest[look] === undefined ? 'missing' : newest[look] >= changed ? 'fresh' : 'stale'].push(look);
   }
   return looks;
+}
+
+/**
+ * The film's looks as one state line: how many are missing, stale (older than
+ * the module named) and fresh, each count with its looks' names, then where
+ * films.md defines them.
+ */
+function looksLine({ source, fresh, stale, missing }) {
+  const count = (list, word) => list.length + ' ' + word + (list.length ? ' (' + list.join(', ') + ')' : '');
+  return 'film: looks: ' + count(missing, 'missing') + ', ' + count(stale, 'stale') + (stale.length && source ? ' older than ' + shown(source) : '') + ', ' + count(fresh, 'fresh') + `. Looks: ${shown(FILMS_MD)}#look-at-a-film`;
 }
 
 async function main(args = process.argv.slice(2), run = exportFilm, cwd = callerDirectory()) {
@@ -451,9 +457,11 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   // The decoded soundtrack's picture; an earlier run's is removed, so a film without sound leaves none.
   const soundFile = target.file + '.sound.png';
   fs.rmSync(soundFile, { force: true });
-  if (sound && sound.png) fs.writeFileSync(soundFile, Buffer.from(sound.png, 'base64'));
-  const decoded = sound && (sound.png ? {
-    file: soundFile, seconds: sound.seconds,
+  const picture = sound && sound.png ? Buffer.from(sound.png, 'base64') : null;
+  if (picture) fs.writeFileSync(soundFile, picture);
+  // Its size, from the PNG's IHDR, is what reading the picture costs the caller.
+  const decoded = sound && (picture ? {
+    file: soundFile, width: picture.readUInt32BE(16), height: picture.readUInt32BE(20), seconds: sound.seconds,
     ...(sound.driftMs !== undefined && { driftMs: sound.driftMs }),
     ...(sound.lufs !== undefined && { lufs: sound.lufs, dbtp: sound.dbtp }),
     peakDb: sound.peakDb, rmsDb: sound.rmsDb,
@@ -485,24 +493,13 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
       ...sidecar, seed: report.manifest ? report.manifest.seed : null,
       outputs: [
         { path: target.file, bytes: bytes.length, width: report.width, height: report.height, frames: report.frames, seconds: report.seconds },
-        sized(reportFile), ...(decoded && decoded.file ? [sized(soundFile)] : []), ...(writtenCaptions || []).map((c) => sized(c.file)),
+        sized(reportFile), ...(decoded && decoded.file ? [{ ...sized(soundFile), width: decoded.width, height: decoded.height }] : []), ...(writtenCaptions || []).map((c) => sized(c.file)),
       ],
       ms: { total: report.totalMs, draw: report.drawMs, convert: report.convertMs, encodeWait: report.encodeWaitMs, flash: report.flashMs, sound: report.soundMs },
     }));
   }
-  // filmLooks does not track session strips (which npm run seeds draws with --session), so a session's film is shown no looks to draw.
-  if (target.session) return console.error(`film: a fresh-eyes review by a subagent without this work's context finds what the plan's author cannot see: ${shown(FILMS_MD)}#fresh-eyes-review`);
-  // The film is saved either way; the looks not drawn since the piece changed go to stderr, one per line,
-  // each command at the film's seed and box timeline. A contact sheet sweeps seeds, so it takes no --seed.
-  const reframe = options.reframe ? '--reframe ' + options.reframe.map((k) => `${k.t}:${k.w}x${k.h}`).join(',') : '';
-  const seed = options.seed !== undefined ? '--seed ' + options.seed : '';
-  const lists = looks.contacts || [];
-  for (const look of [...looks.missing, ...looks.stale]) {
-    // The contact list by name, or the lists to pick from, quoted as one placeholder, when the state keeps several.
-    const flags = look !== 'contacts' ? LOOKS[look] : LOOKS[look] + ' ' + quoteWord(lists.length === 1 ? lists[0] : `<${lists.join(' or ')}>`);
-    console.error(`film: look ${looks.missing.includes(look) ? 'not drawn' : 'older than ' + shown(looks.source)}: ${look}; ${hint('seeds', quote(options.piece), flags, look === 'seeds' ? '' : seed, reframe, '--png')}`);
-  }
-  console.error(`film: a fresh-eyes review by a subagent without this work's context finds what the plan's author cannot see, such as a place left unshown, a cause off screen or a beat that reads only to someone who knows it: ${shown(FILMS_MD)}#fresh-eyes-review`);
+  // filmLooks does not track session strips (which npm run seeds draws with --session), so a session's film states no looks.
+  if (!target.session) console.error(looksLine(looks));
 }
 
 if (require.main === module) cli(main);

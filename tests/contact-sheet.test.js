@@ -5717,7 +5717,7 @@ test('contact sheet: applyInspectDefaults and buildInspect report coreModules, b
     ],
     sound: { peakDb: -2.0, rmsDb: { min: -28.5, max: -12.1 }, level: { gain: 24.77, measured: { lufs: -32.4, dbtp: -14.8 } }, error: null },
   };
-  const rigInspect = buildInspect(validate(EXAMPLES['rig-probe']), null, rigSheet, [{ file: path.join(__dirname, '..', 'out', 'rig-probe-inspect.png') }]);
+  const rigInspect = buildInspect(validate(EXAMPLES['rig-probe']), null, rigSheet, [{ file: path.join(__dirname, '..', 'out', 'rig-probe-inspect.png'), width: 480, height: 600 }]);
   assert.deepEqual(Object.keys(rigInspect).sort(), ['audio', 'bounds', 'contrast', 'coreModules', 'png', 'targets']);
   for (const mod of ['core/armature.js', 'core/camera.js', 'core/captions.js', 'core/deform.js', 'core/instruments.js', 'core/particles.js', 'core/raster3d.js', 'core/score.js', 'core/solid.js']) {
     assert.ok(rigInspect.coreModules.includes(mod), `expected ${mod} in rig-probe coreModules`);
@@ -5731,7 +5731,7 @@ test('contact sheet: applyInspectDefaults and buildInspect report coreModules, b
   assert.deepEqual(rigInspect.audio, { peakDb: -2.0, rawTruePeakDb: -14.8, rmsDb: { min: -28.5, max: -12.1 }, level: { gain: 24.77, measured: { lufs: -32.4, dbtp: -14.8 } }, error: null });
   const noMeasured = buildInspect(validate(EXAMPLES['rig-probe']), null, { cells: rigSheet.cells, sound: { peakDb: -2.0, rmsDb: { min: -28.5, max: -12.1 }, level: null, error: null } }, []);
   assert.equal(noMeasured.audio.rawTruePeakDb, null);
-  assert.deepEqual(rigInspect.png, ['out/rig-probe-inspect.png']);
+  assert.deepEqual(rigInspect.png, [{ path: 'out/rig-probe-inspect.png', width: 480, height: 600 }]);
 
   const latInspect = buildInspect(validate(EXAMPLES['lattice-probe']), null, { cells: [{ frame: 0, seconds: 0, seed: 2, bbox: null, coverage: 1, rasterSize: { w: 560, h: 340 }, lightness: null, error: null }] }, []);
   assert.deepEqual(latInspect.targets, { count: 3, minPx: 48, minTargetPx: 24, small: [] });
@@ -5799,7 +5799,8 @@ test('contact sheet: main() with --inspect attaches sheet.inspect to stdout JSON
   assert.deepEqual(emitted.inspect.targets, { count: 1, minPx: 32, minTargetPx: 24, small: [] });
   assert.equal(emitted.inspect.audio, null);
   assert.equal(emitted.inspect.png.length, 1);
-  assert.match(emitted.inspect.png[0], /probe-inspect\.png$/);
+  assert.match(emitted.inspect.png[0].path, /probe-inspect\.png$/);
+  assert.deepEqual([emitted.inspect.png[0].width, emitted.inspect.png[0].height], [1280, 600]);
   assert.ok(stderr.length > 0, 'human summary goes to stderr');
 
   // Registered sounding timeline through main() with fake capture verifies frames=3, auto sound, and rawTruePeakDb.
@@ -5930,7 +5931,7 @@ test('contact sheet: --style-reference and contourStats are translation/mirror i
   const pngBytes = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
   const pngFile = path.join(dir, 'ref.png');
   fs.writeFileSync(pngFile, pngBytes);
-  const measured = await measureStyleReference(pngFile, 5000, async () => { throw new Error('plain PNG must not launch Edge'); });
+  const measured = await measureStyleReference(pngFile, { timeoutMs: 5000 }, async () => { throw new Error('plain PNG must not launch Edge'); });
   assert.equal(measured.width, W);
   assert.equal(measured.height, H);
   assert.ok(measured.stats.contour.share > 0);

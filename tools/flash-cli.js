@@ -497,7 +497,8 @@ async function main(args = process.argv.slice(2), run = countFlashes, cwd = call
       presses: target.session.presses,
       ...(target.session.unreachable && target.session.unreachable.length && { unreachable: target.session.unreachable }),
     }),
-    ...(target.markFile && markPng && { mark: target.markFile }),
+    // The marked picture with its size, from its PNG's IHDR.
+    ...(target.markFile && markPng && { mark: { path: target.markFile, width: Buffer.from(markPng, 'base64').readUInt32BE(16), height: Buffer.from(markPng, 'base64').readUInt32BE(20) } }),
   };
   if (options.json) {
     console.log(success('flashes', output));

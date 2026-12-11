@@ -90,7 +90,7 @@ test('artifex --help --json prints the index as one record: name, summary and us
     const own = run(CLI, c.name, '--help').stdout.split('\n').find((l) => l.startsWith('usage: ')).slice('usage: '.length);
     if (c.name === 'inspect') {
       // inspect is seeds --inspect: the --inspect form of seeds' usage, named as artifex inspect.
-      assert.match(c.usage, /^artifex inspect <piece> \[--frames N \| --at s,s,\.\.\. \| .*\[--timeout-ms N\]$/);
+      assert.match(c.usage, /^artifex inspect <piece> \[--frames N \| --at s,s,\.\.\. \| .*\[--timeout-ms N\] \[--edge PATH\] \[--browser-arg ARG\]$/);
       assert.ok((' | ' + own + ' | ').includes(' | ' + c.usage.replace('artifex inspect <piece>', 'artifex seeds <piece> --inspect') + ' | '), c.usage);
     } else {
       assert.equal(c.usage, own, c.name);

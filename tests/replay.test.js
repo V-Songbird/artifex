@@ -403,6 +403,8 @@ test('with --dump the page leaves the decoded soundtrack and the levelled render
 
 /** The stand-in page's WAV named `name`: its name, then more bytes than one reply may carry. */
 const standInWav = (name) => Buffer.concat([Buffer.from('RIFF ' + name), Buffer.alloc(PIECE_CHARS)]);
+// A decoded frame: a PNG's signature and IHDR, 32 x 18, then its name, long enough to cross in pieces.
+const standInFrame = (seconds) => Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 32, 0, 0, 0, 18]), Buffer.from('frame ' + seconds), Buffer.alloc(PIECE_CHARS)]);
 
 /**
  * A stand-in for withEdge whose page answers each evaluation by its kind: every
@@ -411,7 +413,7 @@ const standInWav = (name) => Buffer.concat([Buffer.from('RIFF ' + name), Buffer.
  * value read in pieces is handed back by slices, and a reply past PIECE_CHARS
  * characters is refused, as Node's WebSocket refuses one past 4 MiB. `calls`
  * records the compareSound calls, the WAVs asked for, the seconds each decoded
- * frame was sought at, each answered as standInWav('frame <seconds>'), and
+ * frame was sought at, each answered as standInFrame(<seconds>), and
  * the pages opened.
  * `sound` replaces the soundtrack's blocks, or with `error` makes it fail to decode.
  */
@@ -421,7 +423,7 @@ function standInEdge(file, calls = { sound: [], wav: [], frames: [], pages: 0 },
     const frame = /function decodedFrame[\s\S]*\)\(window\.__replayBytes, ([\d.]+)\)$/.exec(expression);
     if (frame) {
       calls.frames.push(Number(frame[1]));
-      return standInWav('frame ' + frame[1]).toString('base64');
+      return standInFrame(frame[1]).toString('base64');
     }
     if (expression.startsWith('fetch("/file")')) return fs.statSync(file).size;
     if (expression.includes('function scanFilm')) {
@@ -561,9 +563,9 @@ test('replay --save-frames writes the decoded frames it names, by number or seco
   const result = await replay(file, { piece, withEdge: edge.withEdge, browser, saveFrames: '0,11,0.5s,6' });
   assert.deepEqual(edge.calls.frames, [0.5 / 12, 11.5 / 12, 6.5 / 12], 'each frame sought once, at its middle; 0.5 s is frame 6');
   const folder = path.join(dir, 'film.mp4-frames');
-  assert.deepEqual(result.frameFiles, ['frame-00.png', 'frame-11.png', 'frame-06.png'].map((f) => path.join(folder, f)));
+  assert.deepEqual(result.frameFiles, ['frame-00.png', 'frame-11.png', 'frame-06.png'].map((f) => ({ path: path.join(folder, f), width: 32, height: 18 })));
   // Each picture is longer than one reply may carry, so it crossed in pieces.
-  for (const [i, f] of result.frameFiles.entries()) assert.ok(fs.readFileSync(f).equals(standInWav('frame ' + edge.calls.frames[i])), f + ' whole');
+  for (const [i, { path: f }] of result.frameFiles.entries()) assert.ok(fs.readFileSync(f).equals(standInFrame(edge.calls.frames[i])), f + ' whole');
   assert.deepEqual({ ...result, frameFiles: undefined }, { ...plain, frameFiles: undefined }, 'the verdict is unchanged');
   assert.equal(edge.calls.pages, 1, 'decoded on the replay\'s own page');
   // Refused before any page opens: a frame past the film, a bare decimal, a file that is no MP4 film.
@@ -595,7 +597,7 @@ test('replay --dump on a joined film writes each scene\'s files under its number
   const result = await replay(file, { piece: pieces, withEdge: edge.withEdge, browser, dump: out, saveFrames: '13' });
   assert.equal(edge.calls.pages, 2);
   // --save-frames numbers the joined film's frames and decodes them once, on the first page.
-  assert.deepEqual([edge.calls.frames, result.frameFiles], [[13.5 / 12], [path.join(dir, 'joined.mp4-frames', 'frame-13.png')]]);
+  assert.deepEqual([edge.calls.frames, result.frameFiles], [[13.5 / 12], [{ path: path.join(dir, 'joined.mp4-frames', 'frame-13.png'), width: 32, height: 18 }]]);
   // One decoded.wav for the whole joined soundtrack, with the first scene's files.
   assert.deepEqual(result.scenes.map((s) => s.dump), [['decoded.wav', 'scene-1-rendered.wav', 'scene-1-blocks.json'], ['scene-2-rendered.wav', 'scene-2-blocks.json']].map((l) => l.map((f) => path.join(out, f))));
   assert.deepEqual(edge.calls.wav, ['decoded', 'rendered', 'rendered']);

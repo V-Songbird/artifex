@@ -254,8 +254,8 @@ test('film: --crash-gpu is saved in the report and said in the summary line, whe
     await main(['drift', '--out', 'c.mp4'], async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('a') }), dir);
     assert.equal('gpuCrash' in saved(), false, 'a film without --crash-gpu names no crash');
   } finally { console.log = log; console.error = error; }
-  // The closing stderr line offers the review by what it finds and links it; it orders nothing.
-  assert.match(errors.at(-1), /^film: a fresh-eyes review by a subagent without this work's context finds what the plan's author cannot see, such as a place left unshown, a cause off screen or a beat that reads only to someone who knows it: .*films\.md#fresh-eyes-review$/);
+  // The closing stderr line states the looks; it orders nothing.
+  assert.match(errors.at(-1), /^film: looks: \d+ missing/);
   assert.match(lines[0], / GPU process crashed 1500 ms into the export\. Report: /);
   assert.match(lines[1], / The export ended before 1500 ms, so the GPU process was not crashed\. Report: /);
   assert.doesNotMatch(lines[2], /GPU process/);

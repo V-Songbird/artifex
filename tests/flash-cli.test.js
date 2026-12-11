@@ -375,7 +375,8 @@ test('flashes: main prints human summary, compact --json, and writes --mark PNG'
       { second: 0, kind: 'general', start: 0.125, flashes: 4, x: 80, y: 40, w: 320, h: 240 },
       { second: 1, kind: 'red', start: 1.042, flashes: 5, x: 400, y: 120, w: 320, h: 240 },
     ],
-    markPng: Buffer.from('FAKEPNG').toString('base64'),
+    // A PNG's signature and IHDR, 640 x 360, as the page's heatmap starts.
+    markPng: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 2, 128, 0, 0, 1, 104]).toString('base64'),
   };
   const lines = [];
   t.mock.method(console, 'log', (line) => lines.push(line));
@@ -386,11 +387,20 @@ test('flashes: main prints human summary, compact --json, and writes --mark PNG'
     async () => ({ browser: 'Edge/1', result: sampleResult }),
     dir,
   );
-  assert.equal(fs.readFileSync(path.join(dir, 'proof.png'), 'utf8'), 'FAKEPNG');
+  assert.equal(fs.readFileSync(path.join(dir, 'proof.png')).toString('base64'), sampleResult.markPng);
   assert.match(lines[0], /flashes: flash-film .* 4 general, 5 red; 2 over the 3\/s WCAG 2\.3\.1 limit/);
   assert.match(lines[1], /second 0 \(from 0\.125 s\): 4\/s brightness/);
   assert.match(lines[2], /second 1 \(from 1\.042 s\): 5\/s saturated red/);
   assert.match(lines[3], /mark: .*proof\.png/);
+
+  // JSON output with --out names the heatmap with its size in pixels.
+  lines.length = 0;
+  await main(
+    [path.join(ROOT, 'tools/fixtures/flash-film.cjs'), '--out', 'proof.png', '--json'],
+    async () => ({ browser: 'Edge/1', result: sampleResult }),
+    dir,
+  );
+  assert.deepEqual(JSON.parse(lines.at(-1)).mark, { path: path.join(dir, 'proof.png'), width: 640, height: 360 });
 
   // JSON output without --mark writes no PNG and prints one parseable JSON line.
   lines.length = 0;

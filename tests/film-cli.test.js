@@ -13,6 +13,8 @@ const path = require('node:path');
 const { parseArgs, filmTarget, exportFilm, exportInPage, filmSlice, readFilmBytes, soundInPage, filmLooks, main, TIMEOUT_MS, TRANSFER_SLICE } = require('../tools/film-cli.js');
 
 const ROOT = path.join(__dirname, '..');
+// The looks line without the films.md path it ends on.
+const withoutDoc = (line) => line.replace(/\. Looks: .*films\.md#look-at-a-film$/, '');
 const EXAMPLES = require('../examples/index.js');
 
 test('film: --help names the default scale, the long edge drawn at 1920 px', () => {
@@ -258,7 +260,7 @@ test('film: the command writes the film and its report and prints one line; a fi
   } finally { console.log = log; }
 });
 
-test('film: the save names each look npm run seeds has not drawn since the piece changed, and the fresh-eyes review, in its report and on stderr', async (t) => {
+test('film: the save lists each look npm run seeds has not drawn since the piece changed in its report, and states them in one stderr line', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-looks-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const piece = path.join(dir, 'looks-film.cjs');
@@ -274,8 +276,6 @@ test('film: the save names each look npm run seeds has not drawn since the piece
     sound: { codec: 'mp4a' }, shots: [{ name: 'a', start: 0, end: 24 }] };
   const out = [], errors = [];
   const { log, error } = console;
-  // The hint names the tool's file in the library, so it runs as printed from the caller's folder in any shell.
-  const seeds = `node "${path.join(ROOT, 'tools', 'contact-sheet.js').split(path.sep).join('/')}"`;
   console.log = (line) => out.push(line);
   console.error = (line) => errors.push(line);
   const film = async (rep, flags = [], name = 'looks-film') => {
@@ -291,18 +291,12 @@ test('film: the save names each look npm run seeds has not drawn since the piece
     assert.deepEqual(looks, { source: piece, fresh: ['frames', 'at', 'loupe'], stale: [], missing: ['seeds', 'shots', 'sound'] });
     assert.ok(fs.existsSync(path.join(dir, 'looks-film.mp4')), 'the film is saved whatever the looks');
     assert.equal(out.length, 1, 'stdout keeps its one summary line');
-    assert.deepEqual(errors.slice(0, -1), [
-      `film: look not drawn: seeds; ${seeds} "./looks-film.cjs" --png`,
-      `film: look not drawn: shots; ${seeds} "./looks-film.cjs" --shots --png`,
-      `film: look not drawn: sound; ${seeds} "./looks-film.cjs" --frames 9 --sound --png`,
-    ]);
-    assert.match(errors.at(-1), /fresh-eyes review .*films\.md#fresh-eyes-review$/);
-    // Each command repeats the film's seed and box timeline; the contact sheet, which sweeps seeds, only the box timeline.
+    // One state line, no command and no advice, ending on where films.md defines the looks.
+    assert.match(errors[0], /\. Looks: .*skills\/artifex\/reference\/films\.md#look-at-a-film$/);
+    assert.deepEqual(errors.map(withoutDoc), ['film: looks: 3 missing (seeds, shots, sound), 0 stale, 3 fresh (frames, at, loupe)']);
+    // Strips at the piece's own seed and box do not count for a film at seed 7 along a box timeline.
     await film(report, ['--seed', '7', '--reframe', '0:320x180, 1:180x180']);
-    assert.deepEqual(errors.filter((line) => / (seeds|shots);/.test(line)), [
-      `film: look not drawn: seeds; ${seeds} "./looks-film.cjs" --reframe 0:320x180,1:180x180 --png`,
-      `film: look not drawn: shots; ${seeds} "./looks-film.cjs" --shots --seed 7 --reframe 0:320x180,1:180x180 --png`,
-    ]);
+    assert.deepEqual(errors.map(withoutDoc), ['film: looks: 6 missing (seeds, frames, at, shots, loupe, sound), 0 stale, 0 fresh']);
     // The same piece keeping a contact list at seed 7 only asks for its strip, by the list's name, in a film at that seed.
     fs.writeFileSync(path.join(dir, 'looks-kept.cjs'), fs.readFileSync(piece, 'utf8').replace("name: 'looks-film',", "name: 'looks-kept',"
       + " build: [['plan', (s) => { if (s.seed === 7) s.cues = { contacts: [{ seconds: 1 }], shots: [] }; }]],"));
@@ -310,12 +304,11 @@ test('film: the save names each look npm run seeds has not drawn since the piece
     assert.deepEqual([looks.contacts, looks.missing], [undefined, ['seeds', 'frames', 'at', 'shots', 'loupe', 'sound']]);
     looks = await film(report, ['--seed', '7'], 'looks-kept');
     assert.deepEqual([looks.contacts, looks.missing], [['cues.contacts'], ['seeds', 'frames', 'at', 'shots', 'contacts', 'loupe', 'sound']]);
-    assert.ok(errors.includes(`film: look not drawn: contacts; ${seeds} "./looks-kept.cjs" --contacts "cues.contacts" --seed 7 --png`), errors.join('\n'));
+    assert.deepEqual(errors.map(withoutDoc), ['film: looks: 7 missing (seeds, frames, at, shots, contacts, loupe, sound), 0 stale, 0 fresh']);
     // A contact list named with a $ is single-quoted, so the pasted command reads it literally.
     fs.writeFileSync(path.join(dir, 'looks-dollar.cjs'), fs.readFileSync(piece, 'utf8').replace("name: 'looks-film',", "name: 'looks-dollar',"
       + " build: [['plan', (s) => { s.cues$ = { contacts: [{ seconds: 1 }] }; }]],"));
-    await film(report, [], 'looks-dollar');
-    assert.ok(errors.includes(`film: look not drawn: contacts; ${seeds} "./looks-dollar.cjs" --contacts 'cues$.contacts' --png`), errors.join('\n'));
+    assert.deepEqual((await film(report, [], 'looks-dollar')).contacts, ['cues$.contacts']);
     // A piece keeping its contact list only at its own size names none in a film along a box timeline,
     // since npm run seeds --reframe would refuse the list.
     fs.writeFileSync(path.join(dir, 'looks-boxed.cjs'), fs.readFileSync(piece, 'utf8').replace("name: 'looks-film',", "name: 'looks-boxed',"
@@ -326,7 +319,7 @@ test('film: the save names each look npm run seeds has not drawn since the piece
     for (const name of ['looks-film-shots.html', 'looks-film-frames-sound.html']) fs.writeFileSync(path.join(dir, name), 'x');
     looks = await film(report);
     assert.deepEqual([looks.fresh, looks.stale, looks.missing], [['frames', 'at', 'shots', 'loupe', 'sound'], [], ['seeds']]);
-    assert.deepEqual(errors.slice(0, -1), [`film: look not drawn: seeds; ${seeds} "./looks-film.cjs" --png`]);
+    assert.deepEqual(errors.map(withoutDoc), ['film: looks: 1 missing (seeds), 0 stale, 5 fresh (frames, at, shots, loupe, sound)']);
     // Only strips at the film's seed and box timeline count: none drawn so far is for a film at seed 7,
     // a strip at seed 7 is, and a contact sheet along the box timeline counts for a film along it at any seed.
     looks = await film(report, ['--seed', '7']);
@@ -340,26 +333,13 @@ test('film: the save names each look npm run seeds has not drawn since the piece
     assert.deepEqual([looks.fresh, looks.stale, looks.missing], [[], ['frames', 'at', 'shots', 'loupe', 'sound'], ['seeds']]);
     looks = await film({ ...report, sound: null, shots: null });
     assert.deepEqual([looks.fresh, looks.stale, looks.missing], [[], ['frames', 'at', 'loupe'], ['seeds']]);
-    assert.equal(errors.find((line) => / loupe;/.test(line)).replace(/^film: look older than .*looks-film\.cjs: /, ''), `loupe; ${seeds} "./looks-film.cjs" --at "<s,s,...>" --loupe --png`);
-    // A state keeping several contact lists offers them as one quoted placeholder, and the at look's placeholder is quoted too;
-    // a path typed with the caller's separators prints with forward slashes. A piece with no strip drawn is missing every look.
+    assert.equal(errors.length, 1, errors.join('\n'));
+    assert.match(errors[0], /^film: looks: 1 missing \(seeds\), 3 stale \(frames, at, loupe\) older than .*looks-film\.cjs, 0 fresh\. Looks: /);
+    // A state keeping several contact lists names them all in the report; the line counts the look once.
     fs.writeFileSync(path.join(dir, 'looks-many.cjs'), fs.readFileSync(piece, 'utf8').replace("name: 'looks-film',", "name: 'looks-many',"
       + " build: [['plan', (s) => { s.cues = { contacts: [{ seconds: 1 }], more: [{ seconds: 0.5 }] }; }]],"));
-    errors.length = 0;
-    await main(['.' + path.sep + 'looks-many.cjs'], async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('a') }), dir);
-    assert.ok(errors.includes(`film: look not drawn: contacts; ${seeds} "./looks-many.cjs" --contacts "<cues.contacts or cues.more>" --png`), errors.join('\n'));
-    assert.ok(errors.includes(`film: look not drawn: at; ${seeds} "./looks-many.cjs" --at "<each cut, beat and contact, in s>" --png`), errors.join('\n'));
-    assert.ok(errors.includes(`film: look not drawn: loupe; ${seeds} "./looks-many.cjs" --at "<s,s,...>" --loupe --png`), errors.join('\n'));
-    // A placeholder naming a list with a $ is single-quoted too, or a pasted command would expand the $.
-    fs.writeFileSync(path.join(dir, 'looks-many-dollar.cjs'), fs.readFileSync(piece, 'utf8').replace("name: 'looks-film',", "name: 'looks-many-dollar',"
-      + " build: [['plan', (s) => { s.cues$ = { contacts: [{ seconds: 1 }], more: [{ seconds: 0.5 }] }; }]],"));
-    errors.length = 0;
-    await main(['.' + path.sep + 'looks-many-dollar.cjs'], async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('a') }), dir);
-    assert.ok(errors.includes(`film: look not drawn: contacts; ${seeds} "./looks-many-dollar.cjs" --contacts '<cues$.contacts or cues$.more>' --png`), errors.join('\n'));
-    // A piece path holding a space stays one quoted argument, so the hint pastes whole.
-    fs.copyFileSync(piece, path.join(dir, 'looks spaced.cjs'));
-    await film(report, [], 'looks spaced');
-    assert.ok(errors.includes(`film: look not drawn: seeds; ${seeds} "./looks spaced.cjs" --png`), errors.join('\n'));
+    assert.deepEqual((await film(report, [], 'looks-many')).contacts, ['cues.contacts', 'cues.more']);
+    assert.deepEqual(errors.map(withoutDoc), ['film: looks: 7 missing (seeds, frames, at, shots, contacts, loupe, sound), 0 stale, 0 fresh']);
   } finally { Object.assign(console, { log, error }); }
 });
 
@@ -391,7 +371,7 @@ test('film: an edit to a local module the piece requires, even through another, 
     fs.utimesSync(tone, new Date(), new Date(Date.now() + 60e3));
     const looks = await film();
     assert.deepEqual([looks.source, looks.fresh, looks.stale], [tone, [], ['frames']]);
-    assert.match(errors.find((line) => / frames;/.test(line)) ?? '', /^film: look older than .*tone\.js: frames; /);
+    assert.match(errors.at(-1) ?? '', /, 1 stale \(frames\) older than .*tone\.js, /);
   } finally { Object.assign(console, { log, error }); }
 });
 
@@ -635,7 +615,8 @@ test('film: a film with sound writes its decoded soundtrack\'s picture beside th
     assert.equal((await exportInPage('drift', {}, null, () => assert.fail('a silent film is not drawn'))).sound, null);
   } finally { delete globalThis.window; }
   const report = { frames: 24, width: 1920, height: 1080, seconds: 1, bytes: 1, conversion: 'encoder', convertMs: 1, drawMs: 2, totalMs: 3, realtime: 0.33, sound: { codec: 'mp4a' } };
-  const png = Buffer.from([137, 80, 78, 71]);
+  // A PNG's signature and IHDR: 1280 x 320, enough for the report to read its size.
+  const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]), Buffer.from([0, 0, 5, 0, 0, 0, 1, 64, 8, 6, 0, 0, 0])]);
   const lines = [];
   const log = console.log;
   console.log = (line) => lines.push(line);
@@ -644,13 +625,13 @@ test('film: a film with sound writes its decoded soundtrack\'s picture beside th
     await main(['readout', '--out', 'f.mp4'], async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('a'), sound }), dir);
     const file = path.join(dir, 'f.mp4.sound.png');
     assert.deepEqual(fs.readFileSync(file), png);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'f.mp4.json'), 'utf8')).decoded, { file, seconds: 1, peakDb: -1.5, rmsDb: { min: -60, max: -12 } });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'f.mp4.json'), 'utf8')).decoded, { file, width: 1280, height: 320, seconds: 1, peakDb: -1.5, rmsDb: { min: -60, max: -12 } });
     assert.match(lines[0], /with an AAC soundtrack\..* Decoded soundtrack: .*f\.mp4\.sound\.png\. Report: /);
     // When the page supplies loudness and true peak on the decoded track, the report carries driftMs, lufs and dbtp too.
     const measured = { ...sound, driftMs: 0, lufs: -14.02, dbtp: -1.38 };
     await main(['readout', '--out', 'm.mp4'], async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('a'), sound: measured }), dir);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'm.mp4.json'), 'utf8')).decoded,
-      { file: path.join(dir, 'm.mp4.sound.png'), seconds: 1, driftMs: 0, lufs: -14.02, dbtp: -1.38, peakDb: -1.5, rmsDb: { min: -60, max: -12 } });
+      { file: path.join(dir, 'm.mp4.sound.png'), width: 1280, height: 320, seconds: 1, driftMs: 0, lufs: -14.02, dbtp: -1.38, peakDb: -1.5, rmsDb: { min: -60, max: -12 } });
     // A decode the browser refuses is named; an earlier picture never stands in for it.
     await main(['readout', '--out', 'f.mp4'], async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('a'), sound: { error: 'Unable to decode audio data' } }), dir);
     assert.equal(fs.existsSync(file), false);

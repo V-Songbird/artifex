@@ -1326,7 +1326,9 @@ async function replay(file, options = {}) {
   // Beside the report: <film name>-frames beside a film outside the library, else under out/.
   const grab = options.saveFrames ? framesPlan(bytes, manifest, options.saveFrames, path.join(reportDirectory(file, cwd) ?? outRoot(cwd), path.basename(file) + '-frames')) : null;
   // The scan follows the replay, in pages of its own, and never changes its verdict.
-  const saved = async (result) => ({ ...result, ...(grab && { frameFiles: grab.frames.map((f) => f.file) }), ...(scan && await scanned(scan, bytes, options)) });
+  // Each saved frame with its size, from its PNG's IHDR: what reading it costs the caller.
+  const sized = (file) => { const { w, h } = pngSize(fs.readFileSync(file)); return { path: file, width: w, height: h }; };
+  const saved = async (result) => ({ ...result, ...(grab && { frameFiles: grab.frames.map((f) => sized(f.file)) }), ...(scan && await scanned(scan, bytes, options)) });
   // A joined film takes a --piece for each external scene.
   const joined = type === 'mp4' && manifest.scenes;
   if (!joined && Array.isArray(options.piece)) throw new Error(`replay: ${file} was drawn by one piece; pass one --piece`);
