@@ -75,6 +75,53 @@ const FORCED = {
 // withEdge's time limit when a tool gives none.
 const TIMEOUT_MS = 60000;
 
+// --raster's Chromium switches: `gpu`, the default, adds none, so a warm Edge
+// still serves it; `software` draws Canvas2D, and reads it back, in memory,
+// and leaves WebGL2 (the film's colour conversion) where the browser puts it.
+const RASTER = { gpu: [], software: ['--disable-accelerated-2d-canvas'] };
+
+// A --raster value, refused by `refuse` unless it is gpu or software.
+function rasterArg(text, refuse) {
+  if (!Object.hasOwn(RASTER, text)) throw refuse('--raster takes gpu or software, got ' + text);
+  return text;
+}
+
+// A browser option set with `raster` applied: software's switches go first in
+// browserArgs, and the option is kept so withEdge confirms it in the page.
+function withRaster(browser, raster) {
+  if (raster !== 'software') return browser;
+  return { ...browser, raster, browserArgs: [...RASTER.software, ...(browser.browserArgs ?? [])] };
+}
+
+// Whether a default canvas and one asked to be read often draw a translucent
+// pattern alike, in the page: they part only while Canvas2D draws on the GPU.
+const SAME_RASTER = `(() => {
+  const read = (options) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 16;
+    const c = canvas.getContext('2d', options);
+    c.fillStyle = 'rgba(20, 180, 240, 0.61)'; c.fillRect(0, 0, 16, 16);
+    c.fillStyle = 'rgba(200, 100, 50, 0.37)'; c.fillRect(0, 0, 8, 8);
+    c.fillStyle = 'rgba(90, 30, 220, 0.45)'; c.beginPath(); c.arc(8.32, 7.68, 6.4, 0, 2 * Math.PI); c.fill();
+    return c.getImageData(0, 0, 16, 16).data;
+  };
+  const a = read(), b = read({ willReadFrequently: true });
+  return a.every((v, i) => v === b[i]);
+})()`;
+
+// --raster software confirmed on the blank page, before the piece loads:
+// refused when Canvas2D still draws on the GPU, else context.rasterizer is
+// 'memory'. Any other raster asks nothing of the page.
+async function confirmRaster(client, options, context) {
+  if (options.raster !== 'software') return;
+  context.phase = 'raster check';
+  if (!(await evaluate(client, SAME_RASTER))) {
+    throw Object.assign(new Error((options.command ?? 'browser') + ': --raster software launched ' + (context.version?.Browser ?? 'the browser') + ' with ' + RASTER.software.join(' ')
+      + ', and it still draws Canvas2D on the GPU: a default canvas and one read often drew a test pattern apart; nothing was written'), { pageRefusal: true });
+  }
+  context.rasterizer = 'memory';
+}
+
 // A --timeout-ms value as whole milliseconds from min to max; `refuse` makes the
 // tool's own error, told the default it keeps and, after "milliseconds", any `per`.
 // max is clamped to 2147483647, setTimeout's limit: past it Node waits 1 ms instead.
@@ -1067,6 +1114,7 @@ async function withEdge(page, options, work) {
     // A forced condition (`options.force`, a FORCED key) is in place before the
     // page's first script runs, since the page asks its encoders as it loads.
     if (options.force) await client.send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + FORCED[options.force].install + ')();' });
+    await confirmRaster(client, options, context);
     context.phase = 'page navigation';
     const navigation = await client.send('Page.navigate', { url: server.url });
     if (navigation.errorText) throw new Error('browser: navigation failed: ' + navigation.errorText);
@@ -2432,7 +2480,7 @@ async function main(args = process.argv.slice(2), run = runAll, dir = OUT) {
 if (require.main === module) main().catch((error) => { console.error(error.message); process.exitCode = 1; });
 
 module.exports = {
-  parseArgs, findEdge, browserCandidates, browserArgs, connectCDP, evaluate, exceptionText, servePage, inspectPiece, inspectStill, pagePng, stillVerdict, filmsToExport, inspectFilm, runBrowserCheck, checkPage, replayFilms, requireReplays,
+  parseArgs, findEdge, browserCandidates, browserArgs, RASTER, rasterArg, withRaster, SAME_RASTER, confirmRaster, connectCDP, evaluate, exceptionText, servePage, inspectPiece, inspectStill, pagePng, stillVerdict, filmsToExport, inspectFilm, runBrowserCheck, checkPage, replayFilms, requireReplays,
   stopBrowser, stopRelaunched, removeProfile, main, saveReport, FORCED, retryBehindSchedule, crashPartway, sheetReady, sheetData, captureSheet, frameMatch, soundMatch, loudnessMatch, PAGE_LOUDNESS_MATCH, withEdge, waitFor, pageErrors, routeVerdict, redrawPhrase,
   evaluateInPieces, PIECE_CHARS, SHOT_BYTES, bandRows, sheetPieces, sheetCuts, writePieces, removeGoneSections, sheetParts, sheetClip, checkFlashFixture, checkImageFixture, checkPlayFixture, imageMiss, TIMEOUT_MS, timeoutArg, SHEET_PROGRESS,
   exportBytes, poolSource, poolVerdict, POOL_PIECES, POOL_SCRATCH, POOL_WORKERS,

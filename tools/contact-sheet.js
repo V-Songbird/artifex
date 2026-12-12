@@ -50,7 +50,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { bundle, checkParses, reach } = require('./build-page.js');
-const { captureSheet, writePieces, removeGoneSections, timeoutArg, withEdge, evaluate, evaluateInPieces, waitFor, pageErrors, SHEET_PROGRESS } = require('./check-browser.js');
+const { captureSheet, writePieces, removeGoneSections, timeoutArg, rasterArg, withRaster, withEdge, evaluate, evaluateInPieces, waitFor, pageErrors, SHEET_PROGRESS } = require('./check-browser.js');
 const EXAMPLES = require('../examples/index.js');
 const { validate, atBox, parseReframe, solve } = require('../core/piece.js');
 const { playheads, drawFrame } = require('../core/render.js');
@@ -5330,8 +5330,8 @@ function buildsInWorkers(source, jobs, count) {
   });
 }
 
-const USAGE = 'usage: artifex seeds [piece] [count] [playhead] [--param a[,b] [--seed n | --seeds n,n,...]] [--box WxH | --reframe t:WxH,...] [--style-reference photo] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--png] [--json] [--timeout-ms N] [--edge PATH] [--browser-arg ARG]'
-  + ' | artifex seeds <piece> (--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>) [--seed n | --session file.session.json] [--events rows.json --ticks N] [--scale k] [--loupe [x,y] [--reference photo[@x,y] [--reference-scale k]]] [--style-reference photo] [--sound [--sound-reference sound-file]] [--motion] [--box WxH | --reframe t:WxH,...] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--part name=colour[+colour...]]... [--figure name=colour[+colour...]]... [--armature] [--slip] [--onion] [--loop] [--sample x,y]... [--two-values dark,light] [--png] [--json] [--timeout-ms N] [--edge PATH] [--browser-arg ARG]'
+const USAGE = 'usage: artifex seeds [piece] [count] [playhead] [--param a[,b] [--seed n | --seeds n,n,...]] [--box WxH | --reframe t:WxH,...] [--style-reference photo] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--png] [--json] [--timeout-ms N] [--edge PATH] [--browser-arg ARG] [--raster gpu|software]'
+  + ' | artifex seeds <piece> (--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>) [--seed n | --session file.session.json] [--events rows.json --ticks N] [--scale k] [--loupe [x,y] [--reference photo[@x,y] [--reference-scale k]]] [--style-reference photo] [--sound [--sound-reference sound-file]] [--motion] [--box WxH | --reframe t:WxH,...] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--part name=colour[+colour...]]... [--figure name=colour[+colour...]]... [--armature] [--slip] [--onion] [--loop] [--sample x,y]... [--two-values dark,light] [--png] [--json] [--timeout-ms N] [--edge PATH] [--browser-arg ARG] [--raster gpu|software]'
   + ' | artifex seeds <piece> --inspect [--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>] [--seed n | --session file.session.json] [--events rows.json --ticks N] [--scale k] [--sound] [--box WxH | --reframe t:WxH,...] [--light-page] [--timeout-ms N] [--edge PATH] [--browser-arg ARG]'
   + ' | artifex seeds --compare <render.png> <reference.png> [--threshold n] [--json]'
   + ' | artifex seeds <piece> --plan [--seed n] [--json]';
@@ -5496,7 +5496,7 @@ function parseArgs(args) {
   if (args.includes('--plan')) return parsePlan(args);
   const positional = [];
   let paramNames = [];
-  let seenParam = false, png = false, json = false, inspect = false, box = null, edge = null;
+  let seenParam = false, png = false, json = false, inspect = false, box = null, edge = null, raster = null;
   const browserArgs = [];
   // A time strip: --frames or --at, and the --scale and --loupe it takes.
   let frames = null, times = null, scale = null, loupe = null, shots = false, cuts = false, sound = false, motion = false, timeoutMs = null, reference = null, referenceScale = null, styleReference = null, seed = null, contacts = null, seeds = null, soundReference = null, session = null;
@@ -5664,6 +5664,11 @@ function parseArgs(args) {
       if (args[i + 1] === undefined) throw refuse('--browser-arg needs the argument to pass to the browser');
       browserArgs.push(args[++i]);
     }
+    else if (arg === '--raster') {
+      once(raster, arg);
+      if (!args[i + 1] || args[i + 1].startsWith('--')) throw refuse('--raster needs gpu or software');
+      raster = rasterArg(args[++i], refuse);
+    }
     else if (arg === '--box') {
       if (box) throw refuse('use --box or --reframe only once');
       const m = /^(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)$/.exec(args[++i] || '');
@@ -5703,7 +5708,8 @@ function parseArgs(args) {
   }
   if (timeoutMs !== null && !png && !json) throw refuse('--timeout-ms limits the browser that --png or --json starts; add one');
   if ((edge !== null || browserArgs.length) && !png && !json) throw refuse('--edge and --browser-arg choose the browser that --png or --json starts; add one');
-  const browser = { ...(timeoutMs !== null && { timeoutMs }), ...(edge !== null && { edge }), ...(browserArgs.length && { browserArgs }), ...(lightPage && { lightPage }) };
+  if (raster !== null && !png && !json) throw refuse('--raster chooses where the browser that --png or --json starts draws; add one');
+  const browser = { ...(timeoutMs !== null && { timeoutMs }), ...withRaster({ ...(edge !== null && { edge }), ...(browserArgs.length && { browserArgs }) }, raster), ...(raster !== null && { raster }), ...(lightPage && { lightPage }) };
   const views = values || grey || colourVision || gamut ? { values, grey, colourVision, gamut, ...(readout && { readout }) } : null;
   const strip = frames !== null || times !== null || shots || contacts !== null || inspect
     ? { frames, at: times, scale, loupe, shots, sound, ...(inspect && { inspect: true }), ...(motion && { motion }), ...(cuts && { cuts }), ...(contacts !== null && { contacts }), ...(seed !== null && { seed }), ...(parts.length && { parts }), ...(figures.length && { figures }), ...(armature && { armature }), ...(slip && { slip }), ...(onion && { onion }), ...(loop && { loop }), ...(samples.length && { samples }), ...(twoValues && { twoValues }), ...(session !== null && { session: { path: session } }), ...((script.events != null || script.ticks != null) && { script }) } : null;
@@ -5991,8 +5997,8 @@ async function main(capture = captureSheet, argv = process.argv.slice(2), print 
     console.error(`warning: --at ${at.join(' and ')} fall in frame ${frame}, from ${+(frame / layout.hz).toFixed(d)} to ${+((frame + 1) / layout.hz).toFixed(d)} s at ${layout.hz} fps, so their cells are the same picture`
       + (layout.frames < 2 ? '' : `; for consecutive frames give each frame's centre, (frame + 0.5) / ${layout.hz} s, such as ${centre(first)},${centre(first + 1)}`));
   }
-  // The browser every Edge run of this call starts: its deadline, and --edge and --browser-arg.
-  const launch = { ...(args.timeoutMs !== undefined && { timeoutMs: args.timeoutMs }), ...(args.edge && { edge: args.edge }), ...(args.browserArgs && { browserArgs: args.browserArgs }) };
+  // The browser every Edge run of this call starts: its deadline, --edge, --browser-arg and --raster.
+  const launch = { ...(args.timeoutMs !== undefined && { timeoutMs: args.timeoutMs }), ...(args.edge && { edge: args.edge }), ...(args.browserArgs && { browserArgs: args.browserArgs }), ...(args.raster && { raster: args.raster }) };
   // The photo is found from the caller's directory, as an external piece is.
   const reference = args.reference
     && await cropReference(path.resolve(callerDirectory(), args.reference.file), layout.loupe, args.reference, launch);
@@ -6059,6 +6065,8 @@ async function main(capture = captureSheet, argv = process.argv.slice(2), print 
     for (const axis of sheet.sensitivity || []) say(sensitivityText(axis));
     if (sheet.sound && sheet.sound.level) say(`soundtrack levelled as the film's AAC: ${levelText(sheet.sound.level)}`);
     if (args.inspect) sheet.inspect = buildInspect(ownPiece, external, sheet, shots);
+    // --raster software was confirmed in the page to draw in memory.
+    if (args.raster) Object.assign(sheet, { raster: args.raster }, args.raster === 'software' && { rasterizer: 'memory' });
     if (args.json) print(JSON.stringify(sheet));
     if (failures > 0) process.exitCode = 1;
     // The sheet's data as printed, returned to a caller that drives main itself (tools/run.js).

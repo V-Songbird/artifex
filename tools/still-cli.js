@@ -27,13 +27,13 @@ const EXAMPLES = require('../examples/index.js');
 const { validate, atBox, solve } = require('../core/piece.js');
 const { renderVector, playheads } = require('../core/render.js');
 const { targetsAt, smallTargets } = require('../core/play.js');
-const { timeoutArg, TIMEOUT_MS } = require('./check-browser.js');
+const { timeoutArg, rasterArg, withRaster, TIMEOUT_MS } = require('./check-browser.js');
 const { callerDirectory, shown, quote, hint, resolvePiece, sessionInput, autoSessionInput, scriptArg, scriptedSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
 const { parseCheck, stillChecks, checkLine } = require('./check-run.js');
 
 const USAGE = 'usage: artifex still <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--at s[,s...]] [--scale k] [--box WxH]'
-  + ' [--session file.session.json | --events rows.json --ticks N] [--check[=strip,replay]] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
+  + ' [--session file.session.json | --events rows.json --ticks N] [--check[=strip,replay]] [--edge PATH] [--raster gpu|software] [--timeout-ms N] [--headed] [--json]';
 /** A refused argument: its cause, then the usage line. */
 const refuse = (cause) => new Error('still: ' + cause + '\n' + USAGE);
 
@@ -81,6 +81,10 @@ function parseArgs(args) {
     // A session scripted from log rows; stillTarget plays it.
     else if (a === '--events' || a === '--ticks') i += scriptArg(args, i, out, refuse) - 1;
     else if (a === '--edge') out.browser.edge = value(i++);
+    else if (a === '--raster') {
+      if (out.raster) throw refuse('give --raster only once');
+      out.raster = rasterArg(value(i++), refuse);
+    }
     else if (a === '--timeout-ms') out.browser.timeoutMs = timeoutArg(value(i++), refuse, { max: 3600000 });
     else if (a === '--headed') out.browser.headed = true;
     else if (a === '--json') out.json = true;
@@ -99,6 +103,8 @@ function parseArgs(args) {
   if (out.out !== null && !/\.(png|svg)$/i.test(out.out)) throw refuse('--out must name a .png or .svg file, got ' + out.out);
   out.svg = out.out !== null && /\.svg$/i.test(out.out);
   if (out.svg && out.scale !== null) throw refuse('--scale sets a PNG\'s pixels; an SVG is drawn at the design box');
+  if (out.svg && out.raster) throw refuse('--raster chooses where Edge draws a PNG, and an SVG is drawn in Node');
+  out.browser = withRaster(out.browser, out.raster);
   if (out.check && out.svg) throw refuse('--check draws and replays a PNG in Edge, and an SVG is drawn in Node; check the SVG with artifex replay');
   const scripted = out.events != null || out.ticks != null;
   if (out.check && scripted) throw refuse('give --check only without --events and --ticks: a session\'s frame is checked by artifex replay beside its session');
@@ -214,7 +220,8 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   // Replay finds a registered example itself, and needs to be told an external piece.
   // Replay resolves both paths from the caller's directory, so the hint does too.
   const here = (file) => shown(file, cwd);
-  const from = target.external ? ['--piece', quote(here(target.external.entry))] : [];
+  // A file drawn in memory replays in memory; on the GPU it can fall under replay's floor.
+  const from = [...(target.external ? ['--piece', quote(here(target.external.entry))] : []), ...(options.raster === 'software' ? ['--raster', 'software'] : [])];
   // Under --json stdout holds only the record, so the prose goes to stderr.
   const say = options.json ? console.error : console.log;
   // Write one frame's file and say what it holds: a film's frame says which one it is and where the whole film comes from.
@@ -225,6 +232,8 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
     say(`still: ${shown(file)}: ${manifest.piece} seed ${manifest.seed}${options.box ? ` at box ${manifest.size.w}x${manifest.size.h}` : ''}${manifest.scale ? ' at scale ' + manifest.scale : ''}${frame}. Check it with ${hint('replay', quote(here(file)), ...from)}`);
     for (const line of monotonyLines(monotony)) say(line);
   };
+  // --raster in the record: software was confirmed in the page to draw in memory.
+  const rastered = options.raster ? { raster: options.raster, ...(options.raster === 'software' && { rasterizer: 'memory' }) } : {};
   const scale = options.svg ? 1 : options.scale ?? 1;
   const size = { width: target.piece.size.w * scale, height: target.piece.size.h * scale };
   // Several seconds: a file each, listed with its second and 0-based frame.
@@ -235,7 +244,7 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
       return { path: f.file, at: f.at, frame: f.frame, bytes: drawn[i].bytes.length, ...size, ...(monotony && monotony.length && { monotony }) };
     });
     if (!options.json) return undefined;
-    const record = success('still', { piece: drawn[0].manifest.piece, seed: drawn[0].manifest.seed, at: options.at, outputs, ms: { total: Date.now() - started } });
+    const record = success('still', { piece: drawn[0].manifest.piece, seed: drawn[0].manifest.seed, at: options.at, ...rastered, outputs, ms: { total: Date.now() - started } });
     print(record);
     return JSON.parse(record);
   }
@@ -261,7 +270,7 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   if (!options.json) return undefined;
   // The record as printed, returned to a caller that drives main itself (tools/run.js).
   const record = success('still', {
-    piece: manifest.piece, seed: manifest.seed, at: options.at,
+    piece: manifest.piece, seed: manifest.seed, at: options.at, ...rastered,
     outputs: [{ path: target.file, bytes: bytes.length, ...size },
       ...(strip ? [{ path: stripFile, bytes: fs.statSync(stripFile).size, width: strip.width, height: strip.height }] : [])],
     ms: { total: Date.now() - started },

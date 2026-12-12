@@ -210,6 +210,23 @@ Films of one recipe that differ in their bytes for these reasons still match on 
 
 A pooled or one-thread film that normally repeats can differ from its own earlier export in a single frame now and then, on the GPU conversion and occasionally on the CPU conversion. Such a one-off changes the drawn frame, and the video differs from that frame on when the change is large enough for the encoder to keep. Most one-offs change a single drawn frame and the encoder rounds it away, leaving the film bytes unchanged. `drift` differs most often, and a long unclipped zoom can too. The cause is the GPU drawing, as in [films that do not repeat](#films-that-do-not-repeat); a rare one-off cannot be ruled out in any film drawn on a GPU-backed canvas.
 
+### Drawing without the GPU
+
+`--raster software` on `npm run still`, `npm run film`, `npm run seeds` and `npm run replay` draws Canvas2D in memory ([command-line tools](command-line-tools.md#which-browser-the-tools-drive)). On one Windows machine with Edge 158 and a discrete GPU, measured with `tools/parity.js` over every example and the Canvas2D call corpus (63 frames):
+
+| Comparison | Result |
+| --- | --- |
+| `software`, 5 launches | Every frame the same bytes in all 5 |
+| `gpu`, 2 launches | Within 1 level; 3 frames differ |
+| `software` against `gpu` | Up to 255 levels, mean 0.69; lowest PSNR 29.15 dB (`drift`), 20 of 63 frames under 40 dB |
+| `software` with and without `--disable-gpu` as well | Identical |
+
+Two `software` exports of `settle` gave the same MP4 bytes, and so did two of `stride`, where two `gpu` exports of each differed. It costs time, almost all of it in the flash count: `settle` (6 s, 1788 x 1920) exported at 1.4 times real time against 2.6, and `stride` (8 s, 1920 x 1080) at 0.67 against 3.1, its flash count taking 8 to 9 s against 0.06.
+
+Software and GPU frames are not interchangeable under replay. A `drift` PNG drawn with `software` replays identical with `--raster software` and fails on the GPU at 29.26 dB, under the 40 dB PNG floor. A `drift` film drawn with `software` replays within 48.6 dB with `--raster software` and fails on the GPU at 27.9 dB, under the 30 dB film floor; a `stride` film passes either way. So `npm run still` and `npm run film` with `--raster software` suggest the replay with `--raster software`.
+
+These are measurements on one machine. Whether `software` gives the same bytes on a second machine with the same Edge was not measured: draw the same still with `npm run still -- <piece> --raster software` on each machine and compare the PNG files' hashes, or replay one machine's PNG on the other with `--raster software`, which says "identical to the redraw" when every pixel matches.
+
 ### The film's replay manifest
 
 Every film carries its replay manifest, so a saved film names the piece, seed and parameters that made it. The manifest is the solve's, as an SVG carries it, with `film: { frames, hz, loop, scale }` where an SVG has the playhead `t`: the number of frames drawn, the frame rate, whether the timeline loops, which puts frame `i` at playhead `i / frames` rather than `i / (frames - 1)`, and the export scale, because a piece may draw finer detail at a higher scale. It is stored in `moov/udta`, the user-data box, as a `uuid` box with extended type `8b2fd966-e923-4330-a28e-6d82587d1ec9`: the box header, the 16-byte extended type, then the manifest as JSON to the end of the box. The JSON is ASCII; any other character is written as a `\uXXXX` escape, so the bytes are also valid UTF-8. ISO/IEC 14496-12 reserves `uuid` for private box types and requires readers to skip box types they do not know, so a player ignores it; installed Edge decodes films that carry it. The box sits in `moov`, before the media data: it moves the chunk offsets and leaves every sample byte unchanged. The readout example's film spends 209 bytes on it. Tag editors and remuxing tools may drop it. `readMp4` returns it as `manifest`, or `null` for a file without one.

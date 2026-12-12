@@ -31,8 +31,8 @@ const EXAMPLES = require('../examples/index.js');
 const { bundle, html } = require('./build-page.js');
 const { filmNote, captionSidecar } = require('../core/export.js');
 const { validate, atBox, parseReframe, solve } = require('../core/piece.js');
-const { withEdge, waitFor, evaluate, evaluateInPieces, pageErrors, FORCED, timeoutArg } = require('./check-browser.js');
-const { callerDirectory, shown, resolvePiece, outputDirectory, sessionInput, autoSessionInput, scriptArg, scriptedSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
+const { withEdge, waitFor, evaluate, evaluateInPieces, pageErrors, FORCED, timeoutArg, rasterArg, withRaster } = require('./check-browser.js');
+const { callerDirectory, shown, quote, hint, resolvePiece, outputDirectory, sessionInput, autoSessionInput, scriptArg, scriptedSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
 const { SOUND_HELPERS, soundPicture, soundSummary, drawSound, silentSpans, contactList, SOUND_WAVE, SOUND_ROWS } = require('./contact-sheet.js');
 // soundInPage runs in Node too (in tests); contact-sheet keeps soundSquares only in the helpers it serializes.
@@ -40,7 +40,7 @@ const soundSquares = new Function(SOUND_HELPERS + '\nreturn soundSquares;')();
 const { parseCheck, cueFrames, filmChecks, checkLine } = require('./check-run.js');
 
 const USAGE = 'usage: artifex film <piece | ./piece.cjs> [--out file.mp4] [--seed n] [--scale n, default 1920 / long edge, at least 1] [--bitrate bit/s] [--shutter n] [--reframe t:WxH,t:WxH,...]'
-  + ' [--session file.session.json | --events rows.json --ticks N] [--fps n] [--captions vtt|srt|both] [--force no-aac|no-webgl2] [--crash-gpu ms] [--check[=strip,replay]] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
+  + ' [--session file.session.json | --events rows.json --ticks N] [--fps n] [--captions vtt|srt|both] [--force no-aac|no-webgl2] [--crash-gpu ms] [--check[=strip,replay]] [--edge PATH] [--raster gpu|software] [--timeout-ms N] [--headed] [--json]';
 // A long film takes minutes to draw and encode; the deadline still ends a hung export.
 const TIMEOUT_MS = 600000, MAX_TIMEOUT_MS = 3600000;
 // Bytes carried out of the page per base64 reply: a multiple of 3 (2,359,296 bytes -> 3 MiB base64),
@@ -110,6 +110,10 @@ function parseArgs(args) {
       out.captions = format;
     }
     else if (a === '--edge') out.browser.edge = value(i++);
+    else if (a === '--raster') {
+      if (out.raster) throw refuse('give --raster only once');
+      out.raster = rasterArg(value(i++), refuse);
+    }
     else if (a === '--timeout-ms') {
       out.browser.timeoutMs = timeoutArg(value(i++), refuse, { max: MAX_TIMEOUT_MS, fallback: TIMEOUT_MS });
     }
@@ -148,6 +152,7 @@ function parseArgs(args) {
   // Only an .mp4 is written, so a slip of the option never replaces a piece or its data.
   if (out.out !== null && !/\.mp4$/i.test(out.out)) throw refuse('--out must name an .mp4 file, got ' + out.out);
   if (out.check && out.crashGpu !== undefined) throw refuse('give --check or --crash-gpu, not both: a crashed export is a probe, not a film to check');
+  out.browser = withRaster(out.browser, out.raster);
   return out;
 }
 
@@ -480,6 +485,8 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   // A warm Edge from npm run edge -- start, when one runs; crashing a GPU process takes a cold one.
   const edge = options.crashGpu === undefined ? require('./warm-edge.js').freshEdge : undefined;
   const { browser, report, bytes, sound = null, crashed, checked = null } = await run(target, options.film, options.browser, options.crashGpu, edge);
+  // --raster software was confirmed in the page to draw in memory, where the film's own probe, finding no GPU to tell apart, reads null.
+  if (options.raster) Object.assign(report, { raster: options.raster }, options.raster === 'software' && report.rasterizer == null && { rasterizer: 'memory' });
   // A film cut short in transfer is never written.
   if (bytes.length !== report.bytes) throw new Error(`film: ${bytes.length} of the film's ${report.bytes} bytes arrived; nothing was written`);
   fs.mkdirSync(path.dirname(target.file), { recursive: true });
@@ -522,11 +529,13 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   const captionsNote = !writtenCaptions ? '' : ' Captions: ' + writtenCaptions.map((c) => shown(c.file)).join(', ') + '.';
   // Where the frames were drawn, in the browser check's words, when the export could tell.
   const drawn = report.rasterizer ? ' Film made from frames drawn ' + (report.rasterizer === 'gpu' ? 'on the GPU' : 'in memory') + '.' : '';
+  // Frames drawn in memory can fall under replay's floor when redrawn on the GPU.
+  const replayNote = options.raster === 'software' ? ' Check it with ' + hint('replay', quote(shown(target.file, cwd)), ...(target.external ? ['--piece', quote(shown(target.external.entry, cwd))] : []), '--raster', 'software') + '.' : '';
   // A forced film says so first, as a forced browser check does.
   const sessionNote = target.session ? ' Played from ' + shown(target.session.beside) + ', which replay reads beside it.' : '';
   // Under --json stdout holds only the record, so the prose goes to stderr.
   const say = options.json ? console.error : console.log;
-  say('film' + (forced ? ' with ' + FORCED[forced].means : '') + ': ' + shown(target.file) + ': ' + filmNote(report) + drawn + crashNote + soundNote + captionsNote + sessionNote + ' Report: ' + shown(reportFile));
+  say('film' + (forced ? ' with ' + FORCED[forced].means : '') + ': ' + shown(target.file) + ': ' + filmNote(report) + drawn + replayNote + crashNote + soundNote + captionsNote + sessionNote + ' Report: ' + shown(reportFile));
   const smallLine = autoReport && smallTargetsLine(autoReport.smallTargets);
   if (smallLine) say(smallLine);
   if (checked) say(checkLine('film', checked.checks, strip && { ...strip, path: shown(stripFile) }));

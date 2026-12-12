@@ -38,13 +38,13 @@ const EXAMPLES = require('../examples/index.js');
 const { loadExternal, callerDirectory, inLibrary, slash, outRoot } = require('./piece-input.js');
 const { bundle, html } = require('./build-page.js');
 const { pngManifest, webmManifest, webmBlockTimes, ebmlHead } = require('../core/export.js');
-const { waitFor, evaluate, evaluateInPieces, pageErrors, saveReport, TIMEOUT_MS, timeoutArg } = require('./check-browser.js');
+const { waitFor, evaluate, evaluateInPieces, pageErrors, saveReport, TIMEOUT_MS, timeoutArg, rasterArg, withRaster } = require('./check-browser.js');
 // A warm Edge from npm run edge -- start, when one runs, loading the page each call; else a cold one.
 const freshEdge = (page, options, work) => require('./warm-edge.js').freshEdge(page, options, work);
 const { frameGap, FRAME_THRESHOLD, FRAME_GRID } = require('./contact-sheet.js');
 const { success, cli } = require('./record.js');
 
-const USAGE = 'usage: artifex replay <file> [--piece ./piece.cjs ...] [--edge PATH] [--timeout-ms N] [--headed] [--json] [--seed N] [--dump DIR] [--save-frames 0,24,2.5s] [--lag other.mp4 --at 2.5s] [--region x,y,w,h]';
+const USAGE = 'usage: artifex replay <file> [--piece ./piece.cjs ...] [--edge PATH] [--raster gpu|software] [--timeout-ms N] [--headed] [--json] [--seed N] [--dump DIR] [--save-frames 0,24,2.5s] [--lag other.mp4 --at 2.5s] [--region x,y,w,h]';
 // Matches npm run film's ceiling so any film exported up to an hour can be replayed.
 const MAX_TIMEOUT_MS = 3600000;
 
@@ -1529,6 +1529,11 @@ function parseArgs(args) {
       out.style = value(a, 'a style name; artifex styles lists them');
     }
     else if (a === '--edge') out.browser.edge = value(a, 'the path to msedge');
+    // Where the redraw draws Canvas2D: a file drawn with --raster software replays with it.
+    else if (a === '--raster') {
+      if (out.raster) throw refuse('give --raster only once');
+      out.raster = rasterArg(value(a, 'gpu or software'), refuse);
+    }
     else if (a === '--timeout-ms') {
       const ms = value(a, 'a number of milliseconds');
       // Per film: a joined MP4 gives each page this times the films it compares.
@@ -1554,6 +1559,7 @@ function parseArgs(args) {
   if (out.lag && out.at === undefined) throw refuse('--lag needs --at, the frame or seconds of the beat to align');
   if (out.at !== undefined && !out.lag) throw refuse('--at goes with --lag, the film to align with');
   if (out.region !== undefined && !out.lag) throw refuse('--region goes with --lag');
+  out.browser = withRaster(out.browser, out.raster);
   return out;
 }
 
