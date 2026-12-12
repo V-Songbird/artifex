@@ -70,8 +70,8 @@ The engine (`core/` and `skills/artifex/styles/kit.js`) is published on npm as `
 ```html
 <canvas id="art" width="400" height="300"></canvas>
 <script type="module">
-  import { validate, solve } from 'https://esm.sh/artifex-engine@0.3.0/core/piece.js';
-  import { drawFrame } from 'https://esm.sh/artifex-engine@0.3.0/core/render.js';
+  import { validate, solve } from 'https://esm.sh/artifex-engine@0.4.0/core/piece.js';
+  import { drawFrame } from 'https://esm.sh/artifex-engine@0.4.0/core/render.js';
 
   const piece = validate({
     name: 'first',
@@ -95,7 +95,7 @@ To install the engine in a Node.js 22 or later project:
 npm install artifex-engine
 ```
 
-Import modules as `artifex-engine/core/<file>.js` or `artifex-engine/styles/kit.js`. The package built from this repository also carries the command-line tools, the registered examples and the agent skill behind one command. In a project that installed it, `npx --no-install artifex --help` lists every command in one line each, and `npx --no-install artifex still automaton --out automaton.svg` saves an example's frame in the current folder; `--no-install` keeps npx from fetching another package named `artifex`. The 0.3.0 release on npm carries only the engine: until a release carries the tools, run them from this Git repository or the agent plugin.
+Import modules as `artifex-engine/core/<file>.js` or `artifex-engine/styles/kit.js`. The package built from this repository also carries the command-line tools, the registered examples and the agent skill behind one command. In a project that installed it, `npx --no-install artifex --help` lists every command in one line each, and `npx --no-install artifex still automaton --out automaton.svg` saves an example's frame in the current folder; `--no-install` keeps npx from fetching another package named `artifex`.
 
 ## Render and compare
 
