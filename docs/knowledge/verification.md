@@ -63,6 +63,8 @@ A change that claims an agent needs fewer calls or lookups is measured on the ag
 
 Frame timing read in a browser measures rasterization only when the work is forced first, for example by copying one pixel with `drawImage` into a small memory canvas and reading that; a `getImageData` on the timed canvas forces it too, but moves a GPU-backed canvas to memory for good, so its later frames no longer rasterize as the film's do. A clock read after the drawing calls return measures their submission.
 
+A change to `tools/parity.js` or to the call corpus in `tests/fixtures/parity/`, or one that makes `core/` or `examples/` call a Canvas2D method the corpus does not draw yet, is checked by `node --test tests/parity.test.js`; [comparing raster backends](#comparing-raster-backends) says what the tool measures.
+
 ## What verification establishes
 
 The Node suite checks selected contract, geometry, replay, frame-grid, SVG, and example properties. Its browser-facing tests use controlled surfaces and script inspection. They do not launch a browser or establish visual quality; [verification limits](verification-culture.md) says which evidence supports which claim.
@@ -169,6 +171,16 @@ Each checked frame is compared at 240 pixels wide with references drawn on the k
 Each decoded frame is read through a `VideoFrame` made from the video element and closed once read, here and in `npm run replay`'s film comparison. Drawing the element itself can convert a software-decoded frame's colours away from the pixels it carries (see [WebM](output-formats.md#webm)). A decoded frame matches when it scores at least 30 dB PSNR against its own drawn frame and no neighbour scores higher. The report lists each checked frame's `psnrDb` and its closest neighbour's `neighbourDb`. When the browser does not finish seeking a film to a frame within 10 seconds, `npm run replay` stops comparing there and names that frame in its verdict as a difference: `frame <n> cannot be sought`.
 
 `npm run replay -- <film> --lag <other.mp4> --at <frame or s>`, optionally over `--region x,y,w,h`, decodes every frame of both films and measures how many frames a beat moved between two renders of one piece, from the correlation of their frame-to-frame change. It is a check beside the verdict, never part of it: it changes neither the verdict nor the exit code. [Command-line tools](command-line-tools.md#replaying-a-saved-file) gives the rules and thresholds.
+
+### Comparing raster backends
+
+`node "<library root>/tools/parity.js" --a <backend> --b <backend> [--pieces a,b] [--timeout-ms N] [--json]` (`npm run parity`) measures how far one raster backend draws from another. A backend is `edge`, `edge:<arg>,<arg>` (installed Edge launched with extra arguments), or the path of a module exporting `async draw(piece, { seed, at, scale })` that resolves to `{ width, height, rgba }`, `rgba` holding `width * height * 4` bytes row by row, or throws `{ code: 'unsupported', call }` for a call it cannot draw.
+
+Each piece is drawn by both at its declared size and seed, at the playheads 0, 0.5 and 1 when it is timed and at 1 when it is not. For each pair of frames the record gives the largest and the mean level difference, the share of pixels more than 2, 8 and 32 levels apart, and PSNR. A pixel's difference is the largest of its red, green, blue and alpha differences, unpremultiplied; "more than" is strict. The mean and the squared error behind PSNR are over every channel value, and identical frames have an infinite PSNR, written `null` under `--json`. The totals give the frames compared, the largest difference, the mean of the frames' means, each share over every compared pixel, the lowest PSNR, the unsupported calls counted by backend, and the run's time.
+
+`--a edge --b edge` is the control: Edge is launched afresh for each piece and backend, and its GPU raster can differ between launches, so read a second backend's distance against the control's, measured on the same machine. A frame a backend cannot draw stays in the record with the call it named and no distance; any other throw stops the run, and frames of different sizes are refused, never resampled.
+
+The pieces are every example and, in a clone, the Canvas2D call corpus in `tests/fixtures/parity/`: one small raster piece per family (paths and arcs; joins, caps and dashes; linear, radial and conic gradients; clips and transforms; each compositing mode in use; shadows; filter blur; text; `drawImage` and patterns; `getImageData` and `putImageData`; `Path2D`). `node --test tests/parity.test.js` checks the measure on frames worked out by hand and on module backends, and fails when `core/` or `examples/` call a Canvas2D method, set a compositing mode, a filter or a shadow, or make a `Path2D` that no corpus piece draws.
 
 ### Forced fallbacks
 

@@ -77,7 +77,8 @@
     "bench": "node tools/bench.js",
     "bench:sim": "node tools/bench-sim.js",
     "gallery": "node tools/gallery.js",
-    "ax": "node tools/ax.js"
+    "ax": "node tools/ax.js",
+    "parity": "node tools/parity.js"
   },
   "engines": {
     "node": ">=22"
