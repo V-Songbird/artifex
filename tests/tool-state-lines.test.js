@@ -63,10 +63,13 @@ test('film: a saved film prints one looks line, missing, stale and fresh with co
   // A strip drawn before the piece last changed is stale, and the line names the module it is older than.
   const strip = path.join(dir, 'looks-film-shots.html');
   fs.writeFileSync(strip, 'x');
-  const old = new Date(Date.now() - 3600e3), now = new Date();
+  // Every stamp is set here, a minute apart: a file the kernel stamps on write can trail Date.now() on Linux.
+  const old = new Date(Date.now() - 3600e3), changed = new Date(Date.now() - 60e3), now = new Date();
   fs.utimesSync(strip, old, old);
-  fs.utimesSync(path.join(dir, 'looks-film.cjs'), now, now);
-  fs.writeFileSync(path.join(dir, 'looks-film-frames-sound.html'), 'x');
+  fs.utimesSync(path.join(dir, 'looks-film.cjs'), changed, changed);
+  const fresh = path.join(dir, 'looks-film-frames-sound.html');
+  fs.writeFileSync(fresh, 'x');
+  fs.utimesSync(fresh, now, now);
   ({ errors } = await captured(() => film.main(['./looks-film.cjs'], run, dir)));
   assert.equal(errors.length, 1, errors.join('\n'));
   assert.match(errors[0], /^film: looks: 3 missing \(seeds, at, loupe\), 1 stale \(shots\) older than .*looks-film\.cjs, 2 fresh \(frames, sound\)\. Looks: .*films\.md#look-at-a-film$/);

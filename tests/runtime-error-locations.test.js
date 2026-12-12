@@ -13,7 +13,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { loadExternal, mapBundleStack, errorAt } = require('../tools/piece-input.js');
 const { bundle, html } = require('../tools/build-page.js');
-const { evaluate, pageErrors } = require('../tools/check-browser.js');
+const { evaluate, pageErrors, findEdge } = require('../tools/check-browser.js');
 const { failure } = require('../tools/record.js');
 const { locateErrors } = require('../tools/contact-sheet.js');
 
@@ -98,8 +98,13 @@ test('a sheet\'s failed cells and soundtrack trade the page stack for errorAt', 
   assert.deepEqual(sheet.sound, { error: 'y', errorAt: { file: DRAW, line: 11, column: 24 } });
 });
 
+// Why the command-line tests below cannot run here: no browser the tools find, as on a runner without one.
+const NO_BROWSER = findEdge().then(() => false, (error) => error.message);
+
 // The command line in installed Edge, on copies of the fixtures, as an agent runs it.
-function cli(t, tool, args) {
+async function cli(t, tool, args) {
+  const why = await NO_BROWSER;
+  if (why) return t.skip(why), null;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-error-at-cli-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   for (const name of fs.readdirSync(FIXTURES)) fs.copyFileSync(path.join(FIXTURES, name), path.join(dir, name));
@@ -109,18 +114,27 @@ function cli(t, tool, args) {
   });
 }
 
+// The last JSON line a run printed, which must hold `key`; a failure shows everything the tool printed.
+function record(r, key) {
+  const parsed = JSON.parse(r.stdout.trim().split('\n').at(-1));
+  assert.ok(parsed[key] !== undefined && (key !== 'error' || parsed.error.file), `no ${key} in the record:\n${r.stdout}\n${r.stderr}`);
+  return parsed[key];
+}
+
 test('still --json in Edge: a helper\'s throw is its file and line in the record', async (t) => {
   const r = await cli(t, 'still-cli.js', ['./throw-draw.cjs', '--at', '0.3', '--json']);
+  if (!r) return;
   assert.equal(r.status, 1, r.stderr);
-  const { error } = JSON.parse(r.stdout);
+  const error = record(r, 'error');
   assert.deepEqual([path.basename(error.file), error.line, error.column], ['throw-helper.cjs', 6, 21]);
   assert.ok(error.message.includes(path.join(r.dir, 'throw-draw.cjs') + ':12:12'), 'the stack names the piece call too');
 });
 
 test('seeds --json in Edge: a failed cell names the piece file and line it threw at', async (t) => {
   const r = await cli(t, 'contact-sheet.js', ['./throw-draw.cjs', '1', '0.5', '--json']);
+  if (!r) return;
   assert.equal(r.status, 1, r.stderr);
-  const [cell] = JSON.parse(r.stdout.trim().split('\n').at(-1)).cells;
+  const [cell] = record(r, 'cells');
   assert.equal(cell.error, 'draw line 11');
   assert.equal(cell.stack, undefined, 'the page stack stays out of the JSON');
   assert.deepEqual(cell.errorAt, { file: path.join(r.dir, 'throw-draw.cjs'), line: 11, column: 24 });
@@ -129,10 +143,11 @@ test('seeds --json in Edge: a failed cell names the piece file and line it threw
 
 test('seeds --inspect and film --json in Edge: a sound() throw names its line', async (t) => {
   const sheet = await cli(t, 'contact-sheet.js', ['./throw-sound.cjs', '--frames', '2', '--inspect']);
-  const { inspect } = JSON.parse(sheet.stdout.trim().split('\n').at(-1));
+  if (!sheet) return;
+  const inspect = record(sheet, 'inspect');
   assert.deepEqual([path.basename(inspect.audio.errorAt.file), inspect.audio.errorAt.line, inspect.audio.errorAt.column], ['throw-sound.cjs', 11, 7]);
   const film = await cli(t, 'film-cli.js', ['./throw-sound.cjs', '--json']);
   assert.equal(film.status, 1, film.stderr);
-  const { error } = JSON.parse(film.stdout);
+  const error = record(film, 'error');
   assert.deepEqual([path.basename(error.file), error.line, error.column], ['throw-sound.cjs', 11, 7]);
 });
