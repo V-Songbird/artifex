@@ -14,6 +14,7 @@
 //   npm run still -- readout --at 0,0.5,1            three frames on one loaded page: out/readout-at0.png, -at0.5.png, -at1.png
 //   npm run still -- refit --box 405x720             at another box the piece declares
 //   npm run still -- ./game.cjs --session game-1.session.json --at 2   a saved session's frame at 2 s
+//   npm run still -- ./game.cjs --events taps.json --ticks 120 --at 1  a frame of a session scripted from log rows
 //
 // Prints one line naming the file and its recipe. A PNG of a piece that paints
 // on a medium sheet adds one line per sheet: its stroke log's monotony report
@@ -27,12 +28,12 @@ const { validate, atBox, solve } = require('../core/piece.js');
 const { renderVector, playheads } = require('../core/render.js');
 const { targetsAt, smallTargets } = require('../core/play.js');
 const { timeoutArg, TIMEOUT_MS } = require('./check-browser.js');
-const { callerDirectory, shown, quote, hint, resolvePiece, sessionInput, autoSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
+const { callerDirectory, shown, quote, hint, resolvePiece, sessionInput, autoSessionInput, scriptArg, scriptedSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
 const { parseCheck, stillChecks, checkLine } = require('./check-run.js');
 
 const USAGE = 'usage: artifex still <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--at s[,s...]] [--scale k] [--box WxH]'
-  + ' [--session file.session.json] [--check[=strip,replay]] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
+  + ' [--session file.session.json | --events rows.json --ticks N] [--check[=strip,replay]] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
 /** A refused argument: its cause, then the usage line. */
 const refuse = (cause) => new Error('still: ' + cause + '\n' + USAGE);
 
@@ -77,6 +78,8 @@ function parseArgs(args) {
       if (out.session) throw refuse('give --session only once');
       out.session = value(i++);
     }
+    // A session scripted from log rows; stillTarget plays it.
+    else if (a === '--events' || a === '--ticks') i += scriptArg(args, i, out, refuse) - 1;
     else if (a === '--edge') out.browser.edge = value(i++);
     else if (a === '--timeout-ms') out.browser.timeoutMs = timeoutArg(value(i++), refuse, { max: 3600000 });
     else if (a === '--headed') out.browser.headed = true;
@@ -97,6 +100,9 @@ function parseArgs(args) {
   out.svg = out.out !== null && /\.svg$/i.test(out.out);
   if (out.svg && out.scale !== null) throw refuse('--scale sets a PNG\'s pixels; an SVG is drawn at the design box');
   if (out.check && out.svg) throw refuse('--check draws and replays a PNG in Edge, and an SVG is drawn in Node; check the SVG with artifex replay');
+  const scripted = out.events != null || out.ticks != null;
+  if (out.check && scripted) throw refuse('give --check only without --events and --ticks: a session\'s frame is checked by artifex replay beside its session');
+  if (Array.isArray(out.at) && scripted) throw refuse('give one --at with --events and --ticks: a session\'s frames are drawn one at a time');
   if (out.check && out.session) throw refuse('give --check only without --session: a session\'s frame is checked by artifex replay beside its session');
   if (Array.isArray(out.at) && out.check) throw refuse('give --check with one --at: it strips and replays one PNG');
   if (Array.isArray(out.at) && out.session) throw refuse('give one --at with --session: a session\'s frames are drawn one at a time');
@@ -115,14 +121,21 @@ function stillTarget(options, cwd = callerDirectory()) {
   let piece = validate(external ? external.piece : EXAMPLES[name]), file = resolved.file, session = null;
   if (Array.isArray(options.at) && piece.play) throw refuse(`${name} is interactive, so its frames come from a session one --at at a time`);
   // A saved session's frame is a frame of its film, one a tick, named after the session.
-  if (options.session) {
+  if (options.session && options.events == null && options.ticks == null) {
     if (options.box) throw refuse('give --box or --session, not both: a session plays at the box it was played at');
     session = sessionInput(options, cwd, refuse, piece, file);
     piece = session.film;
     file = session.output;
+  } else if (options.events != null || options.ticks != null) {
+    // scriptedSessionInput refuses --session beside them.
+    // A session scripted from log rows, played here, kept beside the frame as <stem>-auto.session.json.
+    if (options.box) throw refuse('give --box or --events and --ticks, not both: a session plays at the box it was played at');
+    session = scriptedSessionInput(piece, options, cwd, file, refuse);
+    piece = session.film;
+    file = session.output;
   } else if (piece.play && options.at !== 0) {
     if (!piece.play.targets) {
-      throw refuse(`${name} is interactive, so --at reads a saved session's time; pass --session <file> as the page's save session wrote it`);
+      throw refuse(`${name} is interactive, so --at reads a session's time; pass --session <file> as the page's save session wrote it, or script one with --events <rows> and --ticks N`);
     }
     if (options.box) throw refuse('give --box or --session, not both: a session plays at the box it was played at');
     session = autoSessionInput(piece, options, file, refuse);

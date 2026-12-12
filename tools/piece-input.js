@@ -464,32 +464,98 @@ function keepSessionBeside(session) {
  * `keepSessionBeside` writes `<stem>-auto.session.json` beside `output`.
  */
 function autoSessionInput(piece, options, file, refuse, ext = path.extname(file)) {
-  const playMod = require('../core/play.js');
   let auto;
   try {
-    auto = playMod.autoSession(piece, { ...(options.seed != null && { seed: options.seed }) });
+    auto = require('../core/play.js').autoSession(piece, { ...(options.seed != null && { seed: options.seed }) });
   } catch (e) {
     if (e.name !== 'PieceError') throw e;
     throw refuse(e.message);
   }
+  return {
+    ...synthesizedInput(piece, auto.session, options, file, refuse, ext),
+    auto: true, presses: auto.presses, unreachable: auto.unreachable, smallTargets: auto.smallTargets,
+  };
+}
+
+/** The sessionInput shape for a session made here, not read from a file: named `<stem>-auto.session.json`, beside `file`. */
+function synthesizedInput(piece, session, options, file, refuse, ext) {
   const stem = ext && file.toLowerCase().endsWith(ext.toLowerCase())
     ? path.basename(file.slice(0, -ext.length))
     : path.basename(file, path.extname(file));
   const name = stem + '-auto.session.json';
   const filmOpt = options.fps !== undefined ? { fps: options.fps } : undefined;
   let film;
-  try { film = playMod.film(piece, auto.session, name, filmOpt); } catch (e) {
+  try { film = require('../core/play.js').film(piece, session, name, filmOpt); } catch (e) {
     if (e.name !== 'PieceError') throw e;
     throw refuse(e.message);
   }
-  const text = JSON.stringify(auto.session);
-  const output = file;
-  const beside = path.join(path.dirname(output), name);
   return {
-    file: auto.session, name, film, text, path: null, beside, output,
+    file: session, name, film, text: JSON.stringify(session), path: null, beside: path.join(path.dirname(file), name), output: file,
     ...(options.fps !== undefined && { fps: options.fps }),
-    auto: true, presses: auto.presses, unreachable: auto.unreachable, smallTargets: auto.smallTargets,
   };
+}
+
+/**
+ * Reads `--events` and `--ticks` at `args[i]` into `out` and returns how many
+ * arguments it took, 0 when `args[i]` is neither. `--events` is a file of log
+ * rows or the rows themselves as JSON text starting with `[`; `--ticks` is the
+ * session's length in ticks.
+ */
+function scriptArg(args, i, out, refuse) {
+  const flag = args[i], text = args[i + 1];
+  if (flag !== '--events' && flag !== '--ticks') return 0;
+  if (out[flag.slice(2)] != null) throw refuse(`give ${flag} only once`);
+  if (flag === '--events') {
+    if (text === undefined || text.startsWith('--')) throw refuse('--events needs a file of [tick, kind, ...values] rows, or the rows as JSON, such as [[1,"down",40,30],[2,"up",40,30]]');
+    out.events = text;
+  } else {
+    const { MAX_TICKS } = require('../core/play.js');
+    if (!/^\d+$/.test(text || '') || Number(text) > MAX_TICKS) throw refuse(`--ticks takes a whole number of ticks from 0 to ${MAX_TICKS}, got ${text === undefined ? 'nothing' : text}`);
+    out.ticks = Number(text);
+  }
+  return 2;
+}
+
+/**
+ * The session of interactive `piece` that `options.events` (log rows, a file
+ * read from `cwd` or JSON text) and `options.ticks` script, played tick by
+ * tick in Node from `options.seed` (the piece's own when null). It lasts
+ * `options.ticks`, or to the latest row's tick without it. Rows are checked as a
+ * saved session's are, and the session returned is the one the play recorded,
+ * so its digest is the one replay computes. Refused through `refuse(cause)`.
+ */
+function scriptedSession(piece, options, cwd, refuse) {
+  if (options.session) throw refuse('give --session or --events and --ticks, not both: a saved session already holds its inputs');
+  if (!piece.play) throw refuse(`${piece.name} declares no play, so --events and --ticks have no session to drive`);
+  let log = [];
+  if (options.events != null) {
+    let text = options.events, from = '--events';
+    if (!text.trimStart().startsWith('[')) {
+      const where = path.resolve(cwd, text);
+      try { text = fs.readFileSync(where, 'utf8'); } catch (e) {
+        if (e.code === 'ENOENT') throw refuse(`--events: no events file at ${slash(where)}; give a file of [tick, kind, ...values] rows, or the rows as JSON`);
+        throw e;
+      }
+      from = '--events: ' + shown(where);
+    }
+    try { log = JSON.parse(text); } catch (e) { throw refuse(`${from} is not JSON: ${e.message}`); }
+    if (!Array.isArray(log)) throw refuse(`${from} must be a list of [tick, kind, ...values] rows, as a saved session's log holds them`);
+  }
+  // Without --ticks the session ends at the latest row, so rows out of order are refused for their order.
+  const ticks = options.ticks != null ? options.ticks : log.reduce((most, row) => (Array.isArray(row) && Number.isInteger(row[0]) ? Math.max(most, row[0]) : most), 0);
+  const play = require('../core/play.js');
+  try {
+    const start = play.session(piece, options.seed != null ? options.seed : undefined).save();
+    return play.rerun(piece, { ...start, ticks, log }).save();
+  } catch (e) {
+    if (e.name !== 'PieceError') throw e;
+    throw refuse('--events: ' + e.message.replace(/^play: /, ''));
+  }
+}
+
+/** autoSessionInput's shape, with `scripted: true` for `auto`, for the session `--events` and `--ticks` script: it presses nothing, so it has no presses or targets. */
+function scriptedSessionInput(piece, options, cwd, file, refuse, ext = path.extname(file)) {
+  return { ...synthesizedInput(piece, scriptedSession(piece, options, cwd, refuse), options, file, refuse, ext), scripted: true };
 }
 
 /** One compact informative line naming targets smaller than MIN_TARGET_PX, or null when none. */
@@ -844,4 +910,4 @@ function errorAt(text) {
   return null;
 }
 
-module.exports = { mapBundleStack, errorAt, closest, callerDirectory, isPiecePath, outputStem, imports, loadExternal, inLibrary, realPath, slash, quote, quoteWord, hint, shown, outRoot, outputDirectory, resolvePiece, sessionInput, autoSessionInput, smallTargetsLine, keepSessionBeside, PATH2D_OPS, isPath2D, installPath2D };
+module.exports = { mapBundleStack, errorAt, closest, callerDirectory, isPiecePath, outputStem, imports, loadExternal, inLibrary, realPath, slash, quote, quoteWord, hint, shown, outRoot, outputDirectory, resolvePiece, sessionInput, autoSessionInput, scriptArg, scriptedSession, scriptedSessionInput, smallTargetsLine, keepSessionBeside, PATH2D_OPS, isPath2D, installPath2D };

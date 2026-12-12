@@ -17,6 +17,7 @@
 //   npm run flashes -- ./my-piece.cjs --from 1 --to 3 --json
 //   npm run flashes -- ./my-piece.cjs --mark --out flashes.png
 //   npm run flashes -- ./game.cjs --session game-1.session.json --json
+//   npm run flashes -- ./game.cjs --events taps.json --ticks 240   a session scripted from log rows
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -26,11 +27,11 @@ const { bundle } = require('./build-page.js');
 const { validate, atBox, parseReframe } = require('../core/piece.js');
 const { playheads } = require('../core/render.js');
 const { withEdge, waitFor, evaluateInPieces, pageErrors, timeoutArg } = require('./check-browser.js');
-const { callerDirectory, shown, slash, resolvePiece, autoSessionInput, smallTargetsLine } = require('./piece-input.js');
+const { callerDirectory, shown, slash, resolvePiece, autoSessionInput, scriptArg, scriptedSessionInput, smallTargetsLine } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
 
 const USAGE = 'usage: artifex flashes <piece | ./piece.cjs> [--from s] [--to s] [--seed n] [--scale n] [--shutter n]'
-  + ' [--box WxH] [--reframe t:WxH,...] [--session file.session.json] [--mark] [--out file.png] [--json]'
+  + ' [--box WxH] [--reframe t:WxH,...] [--session file.session.json | --events rows.json --ticks N] [--mark] [--out file.png] [--json]'
   + ' [--edge PATH] [--timeout-ms N] [--headed]';
 const TIMEOUT_MS = 600000, MAX_TIMEOUT_MS = 3600000;
 /** A refused argument: its cause, then the usage line. */
@@ -93,6 +94,7 @@ function parseArgs(args) {
       const text = value(i++);
       try { out.reframe = parseReframe(text); } catch (e) { throw refuse('--' + e.message); }
     }
+    else if (a === '--events' || a === '--ticks') i += scriptArg(args, i, out, refuse) - 1;
     else if (a === '--session') {
       if (out.session) throw refuse('give --session only once');
       out.session = value(i++);
@@ -151,9 +153,16 @@ function flashTarget(options, cwd = callerDirectory()) {
   let piece = validate(external ? external.piece : EXAMPLES[name]);
   let file = resolved.file;
   let session = null;
-  if (!options.session && piece.play) {
+  if (options.events != null || options.ticks != null) {
+    if (options.box || options.reframe) {
+      throw refuse(`give --${options.box ? 'box' : 'reframe'} or --events and --ticks, not both: a session plays at the box it was played at`);
+    }
+    session = scriptedSessionInput(piece, options, cwd, file, refuse, '-flashes.png');
+    piece = session.film;
+    file = session.output;
+  } else if (!options.session && piece.play) {
     if (!piece.play.targets) {
-      throw refuse(`${name} is interactive, so its frames come from a saved session; pass --session <file> as the page's save session wrote it`);
+      throw refuse(`${name} is interactive, so its frames come from a session; pass --session <file> as the page's save session wrote it, or script one with --events <rows> and --ticks N`);
     }
     if (options.box || options.reframe) {
       throw refuse(`give --${options.box ? 'box' : 'reframe'} or --session, not both: a session plays at the box it was played at`);

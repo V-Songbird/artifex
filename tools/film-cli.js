@@ -16,6 +16,7 @@
 //   npm run film -- refit --reframe 0:720x720,1:405x720   along another box timeline
 //   npm run film -- cues --crash-gpu 1500            with Edge's GPU process crashed 1.5 s into the export
 //   npm run film -- ./game.cjs --session game-1.session.json   an interactive piece's saved session, one frame a tick
+//   npm run film -- ./game.cjs --events taps.json --ticks 240  a session scripted from log rows, played headless
 //
 // Writes the MP4 and its report, the MP4's name with .json added, and prints
 // one summary line. Exits 1 with the page's own message when the export fails.
@@ -31,7 +32,7 @@ const { bundle, html } = require('./build-page.js');
 const { filmNote, captionSidecar } = require('../core/export.js');
 const { validate, atBox, parseReframe, solve } = require('../core/piece.js');
 const { withEdge, waitFor, evaluate, evaluateInPieces, pageErrors, FORCED, timeoutArg } = require('./check-browser.js');
-const { callerDirectory, shown, resolvePiece, outputDirectory, sessionInput, autoSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
+const { callerDirectory, shown, resolvePiece, outputDirectory, sessionInput, autoSessionInput, scriptArg, scriptedSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
 const { SOUND_HELPERS, soundPicture, soundSummary, drawSound, silentSpans, contactList, SOUND_WAVE, SOUND_ROWS } = require('./contact-sheet.js');
 // soundInPage runs in Node too (in tests); contact-sheet keeps soundSquares only in the helpers it serializes.
@@ -39,7 +40,7 @@ const soundSquares = new Function(SOUND_HELPERS + '\nreturn soundSquares;')();
 const { parseCheck, cueFrames, filmChecks, checkLine } = require('./check-run.js');
 
 const USAGE = 'usage: artifex film <piece | ./piece.cjs> [--out file.mp4] [--seed n] [--scale n, default 1920 / long edge, at least 1] [--bitrate bit/s] [--shutter n] [--reframe t:WxH,t:WxH,...]'
-  + ' [--session file.session.json] [--fps n] [--captions vtt|srt|both] [--force no-aac|no-webgl2] [--crash-gpu ms] [--check[=strip,replay]] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
+  + ' [--session file.session.json | --events rows.json --ticks N] [--fps n] [--captions vtt|srt|both] [--force no-aac|no-webgl2] [--crash-gpu ms] [--check[=strip,replay]] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
 // A long film takes minutes to draw and encode; the deadline still ends a hung export.
 const TIMEOUT_MS = 600000, MAX_TIMEOUT_MS = 3600000;
 // Bytes carried out of the page per base64 reply: a multiple of 3 (2,359,296 bytes -> 3 MiB base64),
@@ -90,6 +91,8 @@ function parseArgs(args) {
       if (out.session) throw refuse('give --session only once');
       out.session = value(i++);
     }
+    // A session scripted from log rows; filmTarget plays it.
+    else if (a === '--events' || a === '--ticks') i += scriptArg(args, i, out, refuse) - 1;
     // Frame rate for a session film; filmTarget refuses it on a non-interactive piece.
     else if (a === '--fps') {
       if (out.fps !== undefined) throw refuse('give --fps only once');
@@ -191,10 +194,17 @@ function filmTarget(options, cwd = callerDirectory()) {
   const { name, external, file } = resolvePiece(options, cwd, refuse, '.mp4');
   const target = { name, external, file, ...(options.seed !== undefined && { seed: options.seed }) };
   const own = validate(external ? external.piece : EXAMPLES[name]);
-  // An interactive piece without play.targets needs a saved session; one with play.targets synthesizes an automatic session.
+  // A session scripted from log rows is played here and kept beside the film as <stem>-auto.session.json.
+  if (options.events != null || options.ticks != null) {
+    if (options.reframe) throw refuse('give --reframe or --events and --ticks, not both: a session plays at the box it was played at');
+    if (options.captions) throw refuse('give --captions only for a timed piece, not with --events and --ticks');
+    const session = scriptedSessionInput(own, options, cwd, file, refuse, '.mp4');
+    return { ...target, file: session.output, session };
+  }
+  // An interactive piece without play.targets needs a session; one with play.targets synthesizes an automatic session.
   if (!options.session && own.play) {
     if (!own.play.targets) {
-      throw refuse(`${name} is interactive, so its film comes from a saved session; pass --session <file> as the page's save session wrote it`);
+      throw refuse(`${name} is interactive, so its film comes from a session; pass --session <file> as the page's save session wrote it, or script one with --events <rows> and --ticks N`);
     }
     if (options.reframe) throw refuse('give --reframe or --session, not both: a session plays at the box it was played at');
     if (options.captions) throw refuse('give --captions only for a timed piece, not with --session');

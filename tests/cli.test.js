@@ -473,11 +473,11 @@ test('film and still: --session plays a saved session, checked before Edge start
   for (const [run, args, cause] of [
     [() => film.parseArgs([PIECE, '--session', file, '--session', file]), [], 'film: give --session only once'],
     [() => still.parseArgs([PIECE, '--session', file, '--session', file]), [], 'still: give --session only once'],
-    [filmOf, [], 'film: play-piece is interactive, so its film comes from a saved session; pass --session <file> as the page\'s save session wrote it'],
+    [filmOf, [], 'film: play-piece is interactive, so its film comes from a session; pass --session <file> as the page\'s save session wrote it, or script one with --events <rows> and --ticks N'],
     [filmOf, ['--session', file, '--seed', '3'],'film: give --seed or --session, not both: a session plays at the seed it was played at'],
     [filmOf, ['--session', file, '--reframe', '0:160x120,1:160x120'], 'film: give --reframe or --session, not both: a session plays at the box it was played at'],
     [stillOf, ['--session', file, '--box', '80x60'], 'still: give --box or --session, not both: a session plays at the box it was played at'],
-    [stillOf, ['--at', '1'], 'still: play-piece is interactive, so --at reads a saved session\'s time; pass --session <file> as the page\'s save session wrote it'],
+    [stillOf, ['--at', '1'], 'still: play-piece is interactive, so --at reads a session\'s time; pass --session <file> as the page\'s save session wrote it, or script one with --events <rows> and --ticks N'],
     [filmOf, ['--session', path.join(dir, 'none.json')], 'film: --session: no session file at ' + slash(path.join(dir, 'none.json')) + '; name the file the page\'s save session wrote'],
     [filmOf, ['--session', path.join(dir, 'other.session.json')], 'film: --session: session: the session is of piece "other", not play-piece'],
     [stillOf, ['--session', file, '--at', '1'], 'still: --at 1 is outside play-piece\'s 0.05 s'],

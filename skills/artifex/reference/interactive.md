@@ -36,4 +36,4 @@ Build the standalone player page with `node "<library root>/tools/build-page.js"
 node "<library root>/tools/film-cli.js" "./my-piece.cjs" --session "./run.session.json" --fps 60
 ```
 
-`still-cli.js` (with `--at`), `contact-sheet.js` and `flash-cli.js` take the same `--session`; `replay.js "./my-piece-run.mp4" --piece "./my-piece.cjs"` checks the film.
+`still-cli.js` (with `--at`), `contact-sheet.js` and `flash-cli.js` take the same `--session`; `replay.js "./my-piece-run.mp4" --piece "./my-piece.cjs"` checks the film. Without a saved session, `--events <rows>` (a JSON file or inline text of log rows `[tick, kind, ...values]`, as a session's `log` holds them) and `--ticks N` script one headless in Node for any interactive piece, `play.targets` or not; still and film write it beside the output as `<stem>-auto.session.json` for `replay.js`.

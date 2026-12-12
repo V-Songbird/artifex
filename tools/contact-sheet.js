@@ -57,7 +57,7 @@ const { playheads, drawFrame } = require('../core/render.js');
 const { VectorSurface } = require('../core/surface-vector.js');
 const { filmScale } = require('../core/film.js');
 const { project } = require('../core/armature.js');
-const { callerDirectory, isPiecePath, loadExternal, shown, outputDirectory, hint, slash, smallTargetsLine, PATH2D_OPS, isPath2D, installPath2D, mapBundleStack, errorAt } = require('./piece-input.js');
+const { callerDirectory, isPiecePath, loadExternal, shown, outputDirectory, hint, slash, smallTargetsLine, scriptArg, scriptedSession, PATH2D_OPS, isPath2D, installPath2D, mapBundleStack, errorAt } = require('./piece-input.js');
 const { pieceHint, styleCause } = require('./styles.js');
 const { decodePng } = require('./measure-reference.js');
 const { decode: decodeImage } = require('./image.js');
@@ -3843,7 +3843,7 @@ function drawSound(g, pic, layout) {
  */
 function planStrip(p, strip, inPage = false) {
   if (p.play) {
-    if (!p.play.targets) {
+    if (!p.play.targets && !strip.script) {
       throw refuse(`${p.name} is interactive, so its frames come from a session somebody played; save one in the page and add --session <file>`);
     }
     const auto = autoStripSession(p, strip);
@@ -4039,13 +4039,20 @@ function readSession(strip, name, external, cwd) {
   return Object.defineProperty({ path: strip.session.path, file, name: base }, 'film', { value: film });
 }
 
-/** Synthesize a deterministic strip session for an interactive piece declaring play.targets. */
+/**
+ * Synthesize a deterministic strip session for an interactive piece: the one
+ * `strip.script` (--events and --ticks) scripts, or else, for a piece
+ * declaring play.targets, one pressing each target.
+ */
 function autoStripSession(piece, strip) {
   const playMod = require('../core/play.js');
   let auto;
-  try { auto = playMod.autoSession(piece, { ...(strip.seed != null && { seed: strip.seed }) }); } catch (e) {
-    if (e.name !== 'PieceError') throw e;
-    throw refuse(e.message);
+  if (strip.script) auto = { session: scriptedSession(piece, { ...strip.script, seed: strip.seed }, callerDirectory(), refuse) };
+  else {
+    try { auto = playMod.autoSession(piece, { ...(strip.seed != null && { seed: strip.seed }) }); } catch (e) {
+      if (e.name !== 'PieceError') throw e;
+      throw refuse(e.message);
+    }
   }
   const name = `${piece.name}-auto.session.json`;
   let film;
@@ -4053,17 +4060,19 @@ function autoStripSession(piece, strip) {
     if (e.name !== 'PieceError') throw e;
     throw refuse(e.message);
   }
-  return Object.defineProperty(
-    { path: null, file: auto.session, name, auto: true, presses: auto.presses, unreachable: auto.unreachable, smallTargets: auto.smallTargets },
-    'film',
-    { value: film },
-  );
+  const how = strip.script ? { scripted: true } : { auto: true, presses: auto.presses, unreachable: auto.unreachable, smallTargets: auto.smallTargets };
+  return Object.defineProperty({ path: null, file: auto.session, name, ...how }, 'film', { value: film });
 }
 
-/** Attach an auto-session to `strip` when `names` is one interactive piece declaring play.targets. */
+/** Attach an auto-session to `strip` when `names` is one interactive piece declaring play.targets, or `strip.script` scripts one. */
 function resolveAutoStrip(names, external, box, strip) {
+  if (strip && strip.script && names.length !== 1) throw refuse('--events and --ticks script one piece\'s session; name one interactive piece');
   if (!strip || strip.session || names.length !== 1) return strip;
   const own = pieceOf(names[0], external);
+  if (strip.script) {
+    if (box) throw refuse(`a session plays at the box it was played at; drop ${Array.isArray(box) ? '--reframe' : '--box'}`);
+    return { ...strip, session: autoStripSession(own, strip) };
+  }
   if (!own.play || !own.play.targets) return strip;
   if (box) throw refuse(`a session plays at the box it was played at; drop ${Array.isArray(box) ? '--reframe' : '--box'}`);
   return { ...strip, session: autoStripSession(own, strip) };
@@ -5322,8 +5331,8 @@ function buildsInWorkers(source, jobs, count) {
 }
 
 const USAGE = 'usage: artifex seeds [piece] [count] [playhead] [--param a[,b] [--seed n | --seeds n,n,...]] [--box WxH | --reframe t:WxH,...] [--style-reference photo] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--png] [--json] [--timeout-ms N] [--edge PATH] [--browser-arg ARG]'
-  + ' | artifex seeds <piece> (--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>) [--seed n | --session file.session.json] [--scale k] [--loupe [x,y] [--reference photo[@x,y] [--reference-scale k]]] [--style-reference photo] [--sound [--sound-reference sound-file]] [--motion] [--box WxH | --reframe t:WxH,...] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--part name=colour[+colour...]]... [--figure name=colour[+colour...]]... [--armature] [--slip] [--onion] [--loop] [--sample x,y]... [--two-values dark,light] [--png] [--json] [--timeout-ms N] [--edge PATH] [--browser-arg ARG]'
-  + ' | artifex seeds <piece> --inspect [--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>] [--seed n | --session file.session.json] [--scale k] [--sound] [--box WxH | --reframe t:WxH,...] [--light-page] [--timeout-ms N] [--edge PATH] [--browser-arg ARG]'
+  + ' | artifex seeds <piece> (--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>) [--seed n | --session file.session.json] [--events rows.json --ticks N] [--scale k] [--loupe [x,y] [--reference photo[@x,y] [--reference-scale k]]] [--style-reference photo] [--sound [--sound-reference sound-file]] [--motion] [--box WxH | --reframe t:WxH,...] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--part name=colour[+colour...]]... [--figure name=colour[+colour...]]... [--armature] [--slip] [--onion] [--loop] [--sample x,y]... [--two-values dark,light] [--png] [--json] [--timeout-ms N] [--edge PATH] [--browser-arg ARG]'
+  + ' | artifex seeds <piece> --inspect [--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>] [--seed n | --session file.session.json] [--events rows.json --ticks N] [--scale k] [--sound] [--box WxH | --reframe t:WxH,...] [--light-page] [--timeout-ms N] [--edge PATH] [--browser-arg ARG]'
   + ' | artifex seeds --compare <render.png> <reference.png> [--threshold n] [--json]'
   + ' | artifex seeds <piece> --plan [--seed n] [--json]';
 /** A refused argument: its cause, then the usage line. */
@@ -5495,6 +5504,8 @@ function parseArgs(args) {
   let values = false, readout = false, grey = false, colourVision = false, gamut = false, lightPage = false, armature = false, slip = false, onion = false, loop = false;
   // Each --part, and each --figure: a name and the colours its marks are painted with.
   const parts = [], figures = [];
+  // --events and --ticks: an interactive piece's session scripted from log rows.
+  const script = {};
   const named = (option, text, list, need) => {
     const m = /^([\w-]+)=(.+)$/.exec(text || '');
     if (!m || m[2].split('+').some((s) => !s.trim())) throw refuse(`${option} needs a name and ${need}, several colours joined by +, got ${text || 'nothing'}`);
@@ -5608,6 +5619,7 @@ function parseArgs(args) {
       soundReference = args[++i];
       if (!/\.(wav|mp3|m4a|aac|ogg|opus|flac)$/i.test(soundReference || '')) throw refuse('--sound-reference needs a sound file: .wav, .mp3, .m4a, .aac, .ogg, .opus or .flac, got ' + (soundReference || 'nothing'));
     }
+    else if (arg === '--events' || arg === '--ticks') i += scriptArg(args, i, script, refuse) - 1;
     else if (arg === '--session') {
       once(session, arg);
       session = args[++i];
@@ -5694,8 +5706,10 @@ function parseArgs(args) {
   const browser = { ...(timeoutMs !== null && { timeoutMs }), ...(edge !== null && { edge }), ...(browserArgs.length && { browserArgs }), ...(lightPage && { lightPage }) };
   const views = values || grey || colourVision || gamut ? { values, grey, colourVision, gamut, ...(readout && { readout }) } : null;
   const strip = frames !== null || times !== null || shots || contacts !== null || inspect
-    ? { frames, at: times, scale, loupe, shots, sound, ...(inspect && { inspect: true }), ...(motion && { motion }), ...(cuts && { cuts }), ...(contacts !== null && { contacts }), ...(seed !== null && { seed }), ...(parts.length && { parts }), ...(figures.length && { figures }), ...(armature && { armature }), ...(slip && { slip }), ...(onion && { onion }), ...(loop && { loop }), ...(samples.length && { samples }), ...(twoValues && { twoValues }), ...(session !== null && { session: { path: session } }) } : null;
+    ? { frames, at: times, scale, loupe, shots, sound, ...(inspect && { inspect: true }), ...(motion && { motion }), ...(cuts && { cuts }), ...(contacts !== null && { contacts }), ...(seed !== null && { seed }), ...(parts.length && { parts }), ...(figures.length && { figures }), ...(armature && { armature }), ...(slip && { slip }), ...(onion && { onion }), ...(loop && { loop }), ...(samples.length && { samples }), ...(twoValues && { twoValues }), ...(session !== null && { session: { path: session } }), ...((script.events != null || script.ticks != null) && { script }) } : null;
+  if ((script.events != null || script.ticks != null) && !strip) throw refuse('--events and --ticks script a session drawn as a time strip; add --frames, --at, --shots or --contacts');
   if (session !== null && !strip) throw refuse('--session draws a saved session as a time strip; add --frames, --at, --shots or --contacts');
+  if (session !== null && strip && strip.script) throw refuse('give --session or --events and --ticks, not both: a saved session already holds its inputs');
   if (session !== null && seed !== null) throw refuse('give --seed or --session, not both: a session plays at the seed it was played at');
   if (session !== null && box) throw refuse(`a session plays at the box it was played at; drop ${Array.isArray(box) ? '--reframe' : '--box'}`);
   if (armature && !strip) throw refuse('--armature reads the frames of a time strip; add --frames, --at, --shots or --contacts');
