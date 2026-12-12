@@ -187,4 +187,4 @@ async function draw(piece, { seed, at, scale = 1 } = {}) {
   });
 }
 
-module.exports = { draw, find, open, missing, PACKAGES };
+module.exports = { draw, find, open, missing, versionOf, PACKAGES };
