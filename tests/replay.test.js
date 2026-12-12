@@ -476,6 +476,22 @@ function voicedPiece(dir, name, sound = true) {
   return file;
 }
 
+test('replay compares in a warm Edge when one runs: without a stand-in it opens the film through warm-edge\'s freshEdge', async (t) => {
+  const dir = scratch(t);
+  const piece = voicedPiece(dir, 'warm', false);
+  const file = path.join(dir, 'warm.mp4');
+  fs.writeFileSync(file, await filmOf(loadExternal(piece, dir).piece));
+  const warm = require('../tools/warm-edge.js');
+  const stand = standInEdge(file);
+  const opened = [];
+  const fresh = warm.freshEdge;
+  warm.freshEdge = (page, options, work) => { opened.push(options.file.length); return stand.withEdge(page, options, work); };
+  t.after(() => { warm.freshEdge = fresh; });
+  const result = await replay(file, { piece, browser: {} });
+  assert.deepEqual(opened, [fs.statSync(file).size], 'one page, served the film');
+  assert.equal(result.browser, 'Stand-in/1');
+});
+
 test('replay --dump writes a film\'s decoded soundtrack, its render and the per-block figures into a folder, and refuses by name what it cannot dump', async (t) => {
   const dir = scratch(t);
   const piece = voicedPiece(dir, 'voiced');

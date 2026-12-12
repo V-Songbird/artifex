@@ -11,6 +11,7 @@
 //   npm run still -- specimen                        out/specimen.png
 //   npm run still -- drift --out drift.svg           an SVG, beside the caller
 //   npm run still -- readout --at 2 --seed 7         the frame holding 2 s of a film, at seed 7
+//   npm run still -- readout --at 0,0.5,1            three frames on one loaded page: out/readout-at0.png, -at0.5.png, -at1.png
 //   npm run still -- refit --box 405x720             at another box the piece declares
 //   npm run still -- ./game.cjs --session game-1.session.json --at 2   a saved session's frame at 2 s
 //
@@ -25,12 +26,12 @@ const EXAMPLES = require('../examples/index.js');
 const { validate, atBox, solve } = require('../core/piece.js');
 const { renderVector, playheads } = require('../core/render.js');
 const { targetsAt, smallTargets } = require('../core/play.js');
-const { timeoutArg } = require('./check-browser.js');
+const { timeoutArg, TIMEOUT_MS } = require('./check-browser.js');
 const { callerDirectory, shown, quote, hint, resolvePiece, sessionInput, autoSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
 const { parseCheck, stillChecks, checkLine } = require('./check-run.js');
 
-const USAGE = 'usage: artifex still <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--at s] [--scale k] [--box WxH]'
+const USAGE = 'usage: artifex still <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--at s[,s...]] [--scale k] [--box WxH]'
   + ' [--session file.session.json] [--check[=strip,replay]] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
 /** A refused argument: its cause, then the usage line. */
 const refuse = (cause) => new Error('still: ' + cause + '\n' + USAGE);
@@ -51,6 +52,14 @@ function parseArgs(args) {
       out.seed = n;
     }
     else if (a === '--at' || a === '--scale') {
+      // --at takes several seconds separated by commas, each drawn on one loaded page.
+      const list = value(i).split(',').map((v) => (v.trim() ? Number(v) : NaN));
+      if (a === '--at' && list.length > 1) {
+        if (!list.every((n) => Number.isFinite(n) && n >= 0)) throw refuse('--at takes seconds, 0 or more, separated by commas, such as 0,0.5,1, got ' + args[i + 1]);
+        out.at = list;
+        i++;
+        continue;
+      }
       const n = Number(value(i));
       if (!(Number.isFinite(n) && (a === '--at' ? n >= 0 : n > 0))) throw refuse(a + ' must be a ' + (a === '--at' ? 'number of seconds, 0 or more' : 'positive number') + ', got ' + args[i + 1]);
       out[a.slice(2)] = n;
@@ -89,6 +98,8 @@ function parseArgs(args) {
   if (out.svg && out.scale !== null) throw refuse('--scale sets a PNG\'s pixels; an SVG is drawn at the design box');
   if (out.check && out.svg) throw refuse('--check draws and replays a PNG in Edge, and an SVG is drawn in Node; check the SVG with artifex replay');
   if (out.check && out.session) throw refuse('give --check only without --session: a session\'s frame is checked by artifex replay beside its session');
+  if (Array.isArray(out.at) && out.check) throw refuse('give --check with one --at: it strips and replays one PNG');
+  if (Array.isArray(out.at) && out.session) throw refuse('give one --at with --session: a session\'s frames are drawn one at a time');
   return out;
 }
 
@@ -102,6 +113,7 @@ function stillTarget(options, cwd = callerDirectory()) {
   const resolved = resolvePiece(options, cwd, refuse, '.png');
   const { name, external } = resolved;
   let piece = validate(external ? external.piece : EXAMPLES[name]), file = resolved.file, session = null;
+  if (Array.isArray(options.at) && piece.play) throw refuse(`${name} is interactive, so its frames come from a session one --at at a time`);
   // A saved session's frame is a frame of its film, one a tick, named after the session.
   if (options.session) {
     if (options.box) throw refuse('give --box or --session, not both: a session plays at the box it was played at');
@@ -122,20 +134,38 @@ function stillTarget(options, cwd = callerDirectory()) {
     try { piece = atBox(piece, options.box); } catch (e) { throw refuse(e.message.replace(/^atBox: /, '')); }
   }
   if (options.svg && !piece.outputs.includes('vector')) throw refuse(`${name} declares raster only, so it has no SVG; save a PNG`);
+  const heads = playheads(piece);
   // A second belongs to the frame it falls in, as in a time strip's --at.
-  const heads = playheads(piece), frame = Math.floor(options.at * (piece.time ? piece.time.hz : 0) + 1e-6);
-  if (!piece.time && options.at !== 0) throw refuse(`${name} is a still; --at 0 is its one frame`);
-  if (frame >= heads.length) throw refuse(`--at ${options.at} is outside ${name}'s ${heads.length / piece.time.hz} s`);
-  return { name, external, piece, file, t: heads[frame], ...(session && { session }) };
+  const frameOf = (at) => {
+    const frame = Math.floor(at * (piece.time ? piece.time.hz : 0) + 1e-6);
+    if (!piece.time && at !== 0) throw refuse(`${name} is a still; --at 0 is its one frame`);
+    if (frame >= heads.length) throw refuse(`--at ${at} is outside ${name}'s ${heads.length / piece.time.hz} s`);
+    return frame;
+  };
+  if (!Array.isArray(options.at)) return { name, external, piece, file, t: heads[frameOf(options.at)], ...(session && { session }) };
+  // Several seconds: every one checked before Edge starts, each frame once, each
+  // in a file named by its second beside the one a single --at writes.
+  const ext = path.extname(file), stem = file.slice(0, -ext.length);
+  const frames = options.at.map((at) => ({ at, frame: frameOf(at) }));
+  frames.forEach((f, i) => {
+    const first = frames.findIndex((o) => o.frame === f.frame);
+    if (first < i) throw refuse(`--at ${frames[first].at} and ${f.at} fall in the same frame ${f.frame} of ${name}; give each frame once`);
+  });
+  return { name, external, piece, file, t: frames.map((f) => heads[f.frame]), frames: frames.map((f) => ({ ...f, file: stem + '-at' + f.at + ext })) };
 }
 
-/** Draw `target`'s frame: resolves to { bytes, manifest }. `edge` stands in for withEdge in tests. */
+/**
+ * Draw `target`'s frame: resolves to { bytes, manifest }, or one such record a
+ * frame when `target.t` holds several. `edge` stands in for withEdge in tests.
+ */
 async function drawStill(target, options, edge) {
   const seed = options.seed ?? target.piece.seed;
   if (options.svg) {
-    const r = renderVector(target.piece, { seed, t: target.t });
-    return { bytes: Buffer.from(r.svg, 'utf8'), manifest: r.manifest };
+    const vector = (t) => { const r = renderVector(target.piece, { seed, t }); return { bytes: Buffer.from(r.svg, 'utf8'), manifest: r.manifest }; };
+    return Array.isArray(target.t) ? target.t.map(vector) : vector(target.t);
   }
+  // Several frames on one page: the browser's time limit for each, up to the longest timer Node keeps.
+  const browser = Array.isArray(target.t) ? { ...options.browser, timeoutMs: Math.min((options.browser.timeoutMs ?? TIMEOUT_MS) * target.t.length, 2147483647) } : options.browser;
   const width = target.piece.size.w * (options.scale ?? 1);
   const session = target.session ? { file: target.session.file, name: target.session.name } : null;
   // A warm Edge from npm run edge -- start, when one runs; a session changes the page, so it goes cold.
@@ -151,7 +181,7 @@ async function drawStill(target, options, edge) {
     const out = await require('./styles.js').pngInEdge(target.external, target.name, seed, target.t, width, options.browser, options.box, open, 'still', null, true);
     return { ...out, checked };
   }
-  return require('./styles.js').pngInEdge(target.external, target.name, seed, target.t, width, options.browser, options.box, inEdge, 'still', session, true);
+  return require('./styles.js').pngInEdge(target.external, target.name, seed, target.t, width, browser, options.box, inEdge, 'still', session, true);
 }
 
 // One line per painting-medium sheet: how alike its marks are, as numbers.
@@ -167,21 +197,39 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   const options = parseArgs(args);
   const target = stillTarget(options, cwd);
   if (options.check && target.session) throw refuse('give --check only for a frame drawn without a session: a session\'s frame is checked by artifex replay beside its session');
-  const { bytes, manifest, monotony, checked = null } = await draw(target, options);
-  fs.mkdirSync(path.dirname(target.file), { recursive: true });
-  fs.writeFileSync(target.file, bytes);
-  // Replay reads a session's frame beside the session it was played from.
-  if (target.session) keepSessionBeside(target.session);
-  // A film's frame says which one it is and where the whole film comes from.
-  const frame = target.piece.time ? `, the frame at ${options.at} s; artifex film saves the whole film` : '';
+  const drawn = await draw(target, options);
   // Replay finds a registered example itself, and needs to be told an external piece.
   // Replay resolves both paths from the caller's directory, so the hint does too.
   const here = (file) => shown(file, cwd);
   const from = target.external ? ['--piece', quote(here(target.external.entry))] : [];
   // Under --json stdout holds only the record, so the prose goes to stderr.
   const say = options.json ? console.error : console.log;
-  say(`still: ${shown(target.file)}: ${manifest.piece} seed ${manifest.seed}${options.box ? ` at box ${manifest.size.w}x${manifest.size.h}` : ''}${manifest.scale ? ' at scale ' + manifest.scale : ''}${frame}. Check it with ${hint('replay', quote(here(target.file)), ...from)}`);
-  for (const line of monotonyLines(monotony)) say(line);
+  // Write one frame's file and say what it holds: a film's frame says which one it is and where the whole film comes from.
+  const keep = (file, { bytes, manifest, monotony }, at) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, bytes);
+    const frame = target.piece.time ? `, the frame at ${at} s; artifex film saves the whole film` : '';
+    say(`still: ${shown(file)}: ${manifest.piece} seed ${manifest.seed}${options.box ? ` at box ${manifest.size.w}x${manifest.size.h}` : ''}${manifest.scale ? ' at scale ' + manifest.scale : ''}${frame}. Check it with ${hint('replay', quote(here(file)), ...from)}`);
+    for (const line of monotonyLines(monotony)) say(line);
+  };
+  const scale = options.svg ? 1 : options.scale ?? 1;
+  const size = { width: target.piece.size.w * scale, height: target.piece.size.h * scale };
+  // Several seconds: a file each, listed with its second and 0-based frame.
+  if (target.frames) {
+    const outputs = target.frames.map((f, i) => {
+      keep(f.file, drawn[i], f.at);
+      const monotony = drawn[i].monotony;
+      return { path: f.file, at: f.at, frame: f.frame, bytes: drawn[i].bytes.length, ...size, ...(monotony && monotony.length && { monotony }) };
+    });
+    if (!options.json) return undefined;
+    const record = success('still', { piece: drawn[0].manifest.piece, seed: drawn[0].manifest.seed, at: options.at, outputs, ms: { total: Date.now() - started } });
+    print(record);
+    return JSON.parse(record);
+  }
+  const { bytes, manifest, monotony, checked = null } = drawn;
+  keep(target.file, drawn, options.at);
+  // Replay reads a session's frame beside the session it was played from.
+  if (target.session) keepSessionBeside(target.session);
   let small = target.session && target.session.smallTargets ? target.session.smallTargets : null;
   if (!small && target.piece.play && target.piece.play.targets) {
     const solved = solve(target.piece, options.seed ?? target.piece.seed);
@@ -198,11 +246,10 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   // Exit 1 on a fact the checks measured; the PNG is written first.
   if (checked && checked.checks.failed.length) process.exitCode = 1;
   if (!options.json) return undefined;
-  const scale = options.svg ? 1 : options.scale ?? 1;
   // The record as printed, returned to a caller that drives main itself (tools/run.js).
   const record = success('still', {
     piece: manifest.piece, seed: manifest.seed, at: options.at,
-    outputs: [{ path: target.file, bytes: bytes.length, width: target.piece.size.w * scale, height: target.piece.size.h * scale },
+    outputs: [{ path: target.file, bytes: bytes.length, ...size },
       ...(strip ? [{ path: stripFile, bytes: fs.statSync(stripFile).size, width: strip.width, height: strip.height }] : [])],
     ms: { total: Date.now() - started },
     ...(monotony && monotony.length && { monotony }),

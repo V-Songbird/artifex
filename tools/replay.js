@@ -38,7 +38,9 @@ const EXAMPLES = require('../examples/index.js');
 const { loadExternal, callerDirectory, inLibrary, slash, outRoot } = require('./piece-input.js');
 const { bundle, html } = require('./build-page.js');
 const { pngManifest, webmManifest, webmBlockTimes, ebmlHead } = require('../core/export.js');
-const { withEdge, waitFor, evaluate, evaluateInPieces, pageErrors, saveReport, TIMEOUT_MS, timeoutArg } = require('./check-browser.js');
+const { waitFor, evaluate, evaluateInPieces, pageErrors, saveReport, TIMEOUT_MS, timeoutArg } = require('./check-browser.js');
+// A warm Edge from npm run edge -- start, when one runs, loading the page each call; else a cold one.
+const freshEdge = (page, options, work) => require('./warm-edge.js').freshEdge(page, options, work);
 const { frameGap, FRAME_THRESHOLD, FRAME_GRID } = require('./contact-sheet.js');
 const { success, cli } = require('./record.js');
 
@@ -853,7 +855,7 @@ function scanPlan(bytes, manifest, region = null, name = 'the film') {
  * none, so 0), from every frame of a film decoded and compared in installed
  * Edge, as scanFilm returns it for `plan`, a scanPlan.
  */
-async function scanInEdge(bytes, plan, browser = {}, open = withEdge) {
+async function scanInEdge(bytes, plan, browser = {}, open = freshEdge) {
   const page = '<!doctype html><meta charset="utf-8"><title>replay scan</title>';
   const limit = { ...browser, command: 'replay', file: bytes, timeoutMs: (browser.timeoutMs ?? TIMEOUT_MS) + plan.count * 250 };
   return open(page, limit, async (client, context) => {
@@ -919,7 +921,7 @@ function scanSetup(bytes, manifest, options, cwd) {
 
 /** What the scan scanSetup planned adds to replay's result: `lag`. */
 async function scanned(scan, bytes, options) {
-  const open = options.withEdge || withEdge;
+  const open = options.withEdge || freshEdge;
   const ours = await scanInEdge(bytes, scan.own, options.browser, open);
   const theirs = await scanInEdge(scan.other.bytes, scan.other.plan, options.browser, open);
   const lag = activityLag(ours, theirs, scan.at);
@@ -1277,13 +1279,13 @@ async function sendBytes(client, bytes, run = evaluate) {
 }
 
 /** A PNG or WebM compared in installed Edge; resolves to what replay() adds for it. */
-async function replayInEdge(type, bytes, manifest, piece, external, browser, session = null) {
+async function replayInEdge(type, bytes, manifest, piece, external, browser, session = null, open = freshEdge) {
   const plan = type === 'png' ? pngPlan(bytes, manifest, piece) : webmPlan(bytes, manifest, piece);
   const call = type === 'png'
     ? '(' + comparePng.toString() + ')(window.__replayBytes, ' + [manifest, plan.heads, plan.frames].map((v) => JSON.stringify(v)).join(', ') + ')'
     : '(' + compareWebm.toString() + ')(window.__replayBytes, ' + [manifest, plan.frames, plan.seeks].map((v) => JSON.stringify(v)).join(', ') + ')';
   const page = html(bundle(external), external ? { count: 1 } : {});
-  const report = await withEdge(page, { ...browser, file: bytes, command: 'replay' }, async (client, context) => {
+  const report = await open(page, { ...browser, file: bytes, command: 'replay' }, async (client, context) => {
     await waitFor(client, context, 'document.readyState === "complete" && !!window.__artifex');
     context.phase = type + ' replay';
     await sendBytes(client, bytes);
@@ -1337,7 +1339,7 @@ async function replay(file, options = {}) {
   // A file drawn from a saved session is drawn again from the session beside it.
   if (manifest.session !== undefined) ({ piece, session } = sessionFor(where, manifest, piece));
   if (type === 'svg') return { file, type, manifest, ...replaySvg(bytes, manifest, piece) };
-  if (type === 'png' || type === 'webm') return { file, type, manifest, ...await replayInEdge(type, bytes, manifest, piece, external, options.browser, session) };
+  if (type === 'png' || type === 'webm') return { file, type, manifest, ...await replayInEdge(type, bytes, manifest, piece, external, options.browser, session, options.withEdge) };
   const dump = options.dump ? dumpFolder(bytes, [piece], path.resolve(cwd, options.dump), '') : null;
   const [result] = await replayMp4(bytes, [{ manifest, piece, dump, session }], external, options.browser, options.withEdge, grab);
   return saved({ file, type, manifest, ...result });
@@ -1351,7 +1353,7 @@ async function replay(file, options = {}) {
  * page has the browser's time limit for each film it compares. `grab`, a
  * framesPlan, has the page decode those frames too, written as PNG files.
  */
-async function replayMp4(bytes, films, external, browser = {}, open = withEdge, grab = null) {
+async function replayMp4(bytes, films, external, browser = {}, open = freshEdge, grab = null) {
   const jobs = films.map(({ manifest, piece, scene = null, dump = null, session = null }) => ({
     recipe: JSON.stringify(manifest), first: scene ? scene.frames[0] : 0, session,
     frames: filmPlan(bytes, manifest, piece, scene && scene.frames),

@@ -6,8 +6,12 @@
 // HTML is the same. Opt-in: nothing changes until `npm run edge -- start`.
 //
 //   npm run edge -- start     launch it for this checkout
+//   npm run edge -- start --idle-ms 60000   stop it after a minute without a call
 //   npm run edge -- status    say whether it runs
 //   npm run edge -- stop      close it and remove its profile
+//
+// A warm Edge stops itself after --idle-ms (default 10 minutes) without a call,
+// so a session that ends without stop leaves no browser running.
 //
 // Each call draws on a fresh CDP connection with its own page errors. A call
 // that could change the page for later ones (a forced condition, a session,
@@ -23,11 +27,14 @@ const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const B = require('./check-browser.js');
 
-const USAGE = 'usage: node tools/warm-edge.js start | status | stop';
+const USAGE = 'usage: node tools/warm-edge.js start [--idle-ms N] | status | stop';
 const ROOT = path.resolve(__dirname, '..');
 // One warm Edge per checkout, found by this file in the temporary directory.
 const STATE = path.join(os.tmpdir(), 'artifex-warm-edge-' + crypto.createHash('sha256').update(ROOT.toLowerCase()).digest('hex').slice(0, 12) + '.json');
 const LOCK = 'artifex-tab.lock';
+// Touched as each call takes and leaves the tab: the idle watcher reads its time.
+const USED = 'artifex-last-use';
+const IDLE_MS = 600000;
 
 const running = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
 
@@ -44,7 +51,8 @@ function takeLock(profile) {
   for (let i = 0; i < 2; i++) {
     try {
       fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
-      return () => fs.rmSync(lock, { force: true });
+      touch(profile);
+      return () => { touch(profile); fs.rmSync(lock, { force: true }); };
     } catch (error) {
       if (error.code !== 'EEXIST') return null;
       let holder = 0;
@@ -56,15 +64,49 @@ function takeLock(profile) {
   return null;
 }
 
+/** Mark `profile`'s warm Edge as used now. */
+function touch(profile) {
+  try { fs.writeFileSync(path.join(profile, USED), ''); } catch { /* profile removed meanwhile */ }
+}
+
+/** How long, in ms at `now`, `state`'s warm Edge has had no call: 0 while a live process holds its tab. */
+function idleFor(state, now = Date.now()) {
+  let holder = 0;
+  try { holder = Number(fs.readFileSync(path.join(state.profile, LOCK), 'utf8')); } catch { /* no call holds it */ }
+  if (holder && running(holder)) return 0;
+  try { return Math.max(0, now - fs.statSync(path.join(state.profile, USED)).mtimeMs); } catch { return 0; }
+}
+
+/**
+ * Close the warm Edge `file` names once it has had no call for `idleMs`, then
+ * resolve. Resolves without closing it when it stops or another Edge replaces
+ * it. Holds the tab while it closes, so no call starts in a closing browser.
+ */
+async function watchIdle(idleMs, { file = STATE, now = Date.now, wait = delay, close = closeEdge } = {}) {
+  const pid = warmState(file)?.pid;
+  for (;;) {
+    const state = warmState(file);
+    if (!state || state.pid !== pid) return 'gone';
+    const idle = idleFor(state, now());
+    if (idle >= idleMs && takeLock(state.profile)) {
+      await close(state);
+      fs.rmSync(file, { force: true });
+      return 'stopped';
+    }
+    await wait(Math.min(Math.max(idleMs - idle, 1000), 60000));
+  }
+}
+
 /**
  * withEdge's `(page, options, work)`, on the warm Edge when it runs and the call
  * leaves the page as it found it; otherwise `cold`, withEdge itself. The tab is
  * navigated only when it does not already hold exactly `page`.
  */
 async function warmEdge(page, options, work, { cold = B.withEdge, state = warmState() } = {}) {
-  const unsafe = options.force || options.headed || options.phaseDeadline || options.file || options.spawn || options.edge || options.browserArgs?.length;
   // Listeners hear the page from its start, so their call loads it again, as a fresh one does.
   const fresh = options.fresh || options.listen;
+  // A file served at /file goes with its page: only a fresh call, which never leaves its page for the next, takes one.
+  const unsafe = options.force || options.headed || options.phaseDeadline || (options.file && !fresh) || options.spawn || options.edge || options.browserArgs?.length;
   const release = !unsafe && state && takeLock(state.profile);
   if (!release) return cold(page, options, work);
   const signal = AbortSignal.timeout(options.timeoutMs ?? B.TIMEOUT_MS);
@@ -91,7 +133,7 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
       if (fresh || await B.evaluate(client, 'globalThis.__artifexWarmKey || null') !== key) {
         options.listen?.(client, context);
         context.phase = 'page navigation';
-        server = await B.servePage(page);
+        server = await B.servePage(page, options.file);
         const navigation = await client.send('Page.navigate', { url: server.url });
         if (navigation.errorText) throw new Error('browser: navigation failed: ' + navigation.errorText);
         // A fresh call's work, a film or a sheet, changes the page: it is never reused.
@@ -151,13 +193,16 @@ async function launchEdge({ edge, browserArgs } = {}) {
   return { pid, port, profile, version };
 }
 
-async function start() {
+async function start(idleMs = IDLE_MS) {
   const old = warmState();
   if (old) return 'edge: already running for this checkout, process ' + old.pid;
   await stopOld();
-  const state = await launchEdge();
+  const state = { ...await launchEdge(), idleMs };
+  touch(state.profile);
   fs.writeFileSync(STATE, JSON.stringify(state));
-  return 'edge: running, process ' + state.pid + '; npm run still reuses it until npm run edge -- stop';
+  // The watcher outlives this command, as the browser does, and stops it when idle.
+  spawn(process.execPath, [__filename, 'watch', String(idleMs)], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  return 'edge: running, process ' + state.pid + '; npm run still reuses it until npm run edge -- stop, or ' + idleMs + ' ms without a call';
 }
 
 /** Close a state file's Edge, if it runs, and remove its profile and the file. */
@@ -189,11 +234,27 @@ async function stop(profile) {
   return await stopOld() ? 'edge: stopped, profile removed' : 'edge: not running';
 }
 
+/** `--idle-ms`'s value: a whole number of milliseconds, at least a second. */
+function idleArg(text) {
+  if (!/^\d+$/.test(text ?? '') || Number(text) < 1000 || Number(text) > 2147483647) {
+    throw new Error('edge: --idle-ms takes a whole number of milliseconds from 1000 to 2147483647 (default ' + IDLE_MS + '), got ' + (text ?? 'nothing') + '\n' + USAGE);
+  }
+  return Number(text);
+}
+
 async function main(args = process.argv.slice(2)) {
-  const verbs = { start, stop: () => stop(), status: async () => { const s = warmState(); return s ? 'edge: running, process ' + s.pid : 'edge: not running'; } };
+  const verbs = {
+    start: () => start(args.length > 1 ? idleArg(args[2]) : IDLE_MS),
+    stop: () => stop(),
+    status: async () => { const s = warmState(); return s ? 'edge: running, process ' + s.pid + (s.idleMs ? '; stops after ' + s.idleMs + ' ms without a call' : '') : 'edge: not running'; },
+    // Started by start, detached: not a command to type.
+    watch: () => watchIdle(idleArg(args[1])),
+  };
   if (args.includes('--help')) return console.log(USAGE);
-  if (args.length !== 1 || !Object.hasOwn(verbs, args[0])) throw new Error('edge: ' + (args.length ? 'unknown command ' + args.join(' ') : 'name a command') + '\n' + USAGE);
-  console.log(await verbs[args[0]]());
+  const shape = args[0] === 'start' ? args.length === 1 || (args.length === 3 && args[1] === '--idle-ms') : args.length === (args[0] === 'watch' ? 2 : 1);
+  if (!shape || !Object.hasOwn(verbs, args[0])) throw new Error('edge: ' + (args.length ? 'unknown command ' + args.join(' ') : 'name a command') + '\n' + USAGE);
+  const said = await verbs[args[0]]();
+  if (args[0] !== 'watch') console.log(said);
 }
 
 if (require.main === module) main().catch((error) => { console.error(error.message); process.exitCode = 1; });
@@ -201,4 +262,4 @@ if (require.main === module) main().catch((error) => { console.error(error.messa
 /** warmEdge for a call whose work changes the page, such as a film: it always loads the page. */
 const freshEdge = (page, options, work) => warmEdge(page, { ...options, fresh: true }, work);
 
-module.exports = { warmEdge, freshEdge, warmState, launchEdge, closeEdge, main };
+module.exports = { warmEdge, freshEdge, warmState, launchEdge, closeEdge, idleFor, watchIdle, main, IDLE_MS };

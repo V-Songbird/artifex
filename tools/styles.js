@@ -710,7 +710,9 @@ const STROKE_LOG = `(function () {
  * manifest, and the manifest. A `box` ({ w, h }) draws the piece's copy at
  * that box; `edge` stands in for withEdge in tests; `tool` opens its refusals;
  * a `session` ({ file, name }) draws a frame of that saved session's film;
- * `strokeLog` adds `monotony`, one report per painting-medium sheet.
+ * `strokeLog` adds `monotony`, one report per painting-medium sheet. An
+ * array `t` draws each playhead on the one loaded page and resolves to one
+ * such record each.
  */
 async function pngInEdge(external, name, seed, t, width, browser = {}, box = null, edge = withEdge, tool = 'styles', session = null, strokeLog = false) {
   const code = bundle(external) + (strokeLog ? '\n' + STROKE_LOG : '');
@@ -718,12 +720,15 @@ async function pngInEdge(external, name, seed, t, width, browser = {}, box = nul
     await waitFor(client, context, 'document.readyState === "complete" && !!window.__artifex');
     context.phase = 'drawing ' + name;
     if (session) await evaluate(client, 'window.__artifex.session(' + JSON.stringify(session.file) + ', ' + JSON.stringify(session.name) + '), true');
+    // An array of playheads draws each, in order, on the one loaded page.
+    const values = [];
     // evaluate() shows a page refusal of `tool` ("still: ...") as its message alone.
-    const value = await evaluateInPieces(client, '(' + drawPng.toString() + ')(' + [name, seed, t, width, box, tool].map((v) => JSON.stringify(v)).join(', ') + ')');
+    for (const head of [].concat(t)) values.push(await evaluateInPieces(client, '(' + drawPng.toString() + ')(' + [name, seed, head, width, box, tool].map((v) => JSON.stringify(v)).join(', ') + ')'));
     pageErrors(client, context);
-    return value;
+    return Array.isArray(t) ? values : values[0];
   });
-  return { bytes: Buffer.from(pngWithManifest(new Uint8Array(Buffer.from(drawn.png, 'base64')), drawn.manifest)), manifest: drawn.manifest, ...(strokeLog && { monotony: drawn.monotony || [] }) };
+  const shot = (d) => ({ bytes: Buffer.from(pngWithManifest(new Uint8Array(Buffer.from(d.png, 'base64')), d.manifest)), manifest: d.manifest, ...(strokeLog && { monotony: d.monotony || [] }) });
+  return Array.isArray(t) ? drawn.map(shot) : shot(drawn);
 }
 
 const PACK_USAGE = 'usage: artifex styles pack <marks.js> --proof <proof.js> --name <name> --guide <guide.md> --summary <text> '
