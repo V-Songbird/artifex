@@ -399,6 +399,10 @@ test('external piece requires the shared style kit as artifex/styles/kit.js from
   const calls = [];
   piece.draw(new Proxy({}, { get: (o, k) => (k in o ? o[k] : (...args) => calls.push(k)), set: () => true }), { seed: 3 });
   assert.ok(calls.includes('fill'), 'the ellipse is filled');
+  // A module the library lacks is looked up among installed style packs: here an empty ARTIFEX_HOME, never the real one.
+  const home = process.env.ARTIFEX_HOME;
+  process.env.ARTIFEX_HOME = dir;
+  t.after(() => { if (home === undefined) delete process.env.ARTIFEX_HOME; else process.env.ARTIFEX_HOME = home; });
   for (const spec of ['artifex/styles/nope.js', 'artifex/styles/catalog.md']) {
     fs.writeFileSync(path.join(dir, 'bad.cjs'), 'require(' + JSON.stringify(spec) + ");module.exports={name:'bad',size:{w:1,h:1},draw(){}};");
     assert.throws(() => loadExternal('./bad.cjs', dir), new RegExp('cannot resolve ' + escape(spec) + '.*skills/artifex/styles/ has no module'), spec);

@@ -37,8 +37,8 @@ Styles come as [style packs](#installed-style-packs), and
    direction.
 3. Direct your piece from the creative direction, for your idea: framing,
    scale, value, motion and timing.
-4. Copy the pack's module into your project, require it from the piece, and
-   call its functions with your own geometry.
+4. Require the pack's module from the piece as `artifex/styles/<name>.js`,
+   and call its functions with your own geometry.
 5. Check the marks in 100% crops (`--loupe`) against the guide's signature.
 
 ## Shared helpers

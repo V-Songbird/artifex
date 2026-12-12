@@ -13,7 +13,9 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { VERSION } = require('../core/piece.js');
-const { imports } = require('../tools/piece-input.js');
+const vm = require('node:vm');
+const { imports, loadExternal } = require('../tools/piece-input.js');
+const { bundle } = require('../tools/build-page.js');
 const styles = require('../tools/styles.js');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -324,6 +326,66 @@ test('check loads a pack confined to its own files and refuses marks style.json 
   rewrite(thin, 'guide.md', '# Thin\n\n## Recipe\n');
   styles.trust('thin', env, quiet);
   await assert.rejects(styles.check('thin', env, quiet), /^Error: style: thin's guide guide\.md has no "## What makes it read as" heading$/);
+});
+
+/** Point the process's ARTIFEX_HOME at `dir` for one test, as loadExternal reads it. */
+function useHome(t, dir) {
+  const before = process.env.ARTIFEX_HOME;
+  process.env.ARTIFEX_HOME = dir;
+  t.after(() => { if (before === undefined) delete process.env.ARTIFEX_HOME; else process.env.ARTIFEX_HOME = before; });
+}
+
+/** A folder of its own holding styled.cjs, a piece that draws the dots of the module it requires as `spec`. */
+function styledPiece(t, spec = 'artifex/styles/pointillism.js') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-styled-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'styled.cjs'), 'const marks = require(' + JSON.stringify(spec) + ");\n"
+    + "module.exports = { name: 'styled', size: { w: 60, h: 40 }, seed: 3, draw(g, s) { marks.dots(g, s.seed, 0, 0, 60, 40); } };\n");
+  return dir;
+}
+
+test('an external piece requires a trusted installed pack as artifex/styles/<name>.js, bundled with the pack\'s listed files', (t) => {
+  const { dir, env } = tempHome(t);
+  makePack(dir);
+  styles.trust('pointillism', env, quiet);
+  useHome(t, dir);
+  const external = loadExternal('./styled.cjs', styledPiece(t));
+  assert.equal(external.moduleCount, 3, 'the piece, marks.cjs and lib/ink.js');
+  assert.deepEqual(external.library, ['core/rand.js']);
+  const piece = vm.runInNewContext(bundle(external) + "\n__require('')('examples/index.js').styled");
+  const fills = [];
+  piece.draw(new Proxy({}, { get: (o, k) => (k in o ? o[k] : () => {}), set: (o, k, v) => { if (k === 'fillStyle') fills.push(v); return true; } }), { seed: 3 });
+  assert.deepEqual(fills, ['#295c7b'], 'the page draws with the pack\'s own ink');
+  // The library's own module comes first, so a pack cannot replace it.
+  makePack(dir, 'kit');
+  styles.trust('kit', env, quiet);
+  assert.match(loadExternal('./styled.cjs', styledPiece(t, 'artifex/styles/kit.js')).source, /function bristles\(/);
+});
+
+test('an external piece is refused an installed pack that is not trusted, differs from style.json or requires outside its files', (t) => {
+  const { dir, env } = tempHome(t);
+  useHome(t, dir);
+  const project = styledPiece(t);
+  const load = (options) => loadExternal('./styled.cjs', project, options);
+  const at = escape('piece: cannot resolve artifex/styles/pointillism.js from ' + path.join(project, 'styled.cjs') + ': ');
+  assert.throws(() => load(), new RegExp('^Error: ' + at + 'skills/artifex/styles/ has no module pointillism\\.js, and no style named "pointillism"\\. Available: none installed\\. Packs are installed in '));
+  const pack = makePack(dir);
+  rewrite(pack, 'marks.cjs', "globalThis.packRan = true;\n" + MARKS);
+  assert.throws(() => load(), new RegExp('^Error: ' + at + 'the style pack pointillism is not trusted as it is now, so it was not loaded\\. Read its files in ' + escape(pack.folder) + ', then run: node "[^"]+/tools/styles\\.js" trust pointillism$'));
+  assert.equal(globalThis.packRan, undefined, 'no code of an untrusted pack runs');
+  styles.trust('pointillism', env, quiet);
+  rewrite(pack, 'lib/ink.js', INK + '// changed\n');
+  assert.throws(() => load(), /the style pack pointillism is not trusted as it is now/, 'a pack changed since it was trusted');
+  styles.trust('pointillism', env, quiet);
+  fs.writeFileSync(path.join(pack.folder, 'lib', 'ink.js'), INK);
+  assert.throws(() => load(), new RegExp('^Error: ' + at + 'the style pack pointillism: lib/ink\\.js differs from its hash in style\\.json$'));
+  for (const spec of ['../../outside.js', 'some-package', './ink', 'artifex/styles/kit.js']) {
+    rewrite(pack, 'lib/ink.js', 'require(' + JSON.stringify(spec) + ');\n' + INK);
+    styles.trust('pointillism', env, quiet);
+    assert.throws(() => load(), { message: 'piece: the style pack pointillism: lib/ink.js requires ' + spec + ', which is not a listed file of the pack or artifex/core/<file>.js' }, spec);
+  }
+  assert.equal(globalThis.packRan, undefined);
+  assert.throws(() => load({ confine: { root: project, files: ['styled.cjs'] } }), /requires artifex\/styles\/pointillism\.js, which is not a listed file of /, 'a confined piece reaches no pack');
 });
 
 test('a mark proof runs each function twice and refuses a drawing that differs, paints nothing or leaves its box', () => {

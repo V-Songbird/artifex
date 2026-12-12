@@ -597,8 +597,9 @@ function imports(source, file) {
 // library modules the pieces require, all together and each piece's own
 // (`library`), so a caller can bundle only those.
 // `require('artifex/core/<file>.js')` names a library core module from any folder,
-// and `require('artifex/styles/<file>.js')` a built-in style's marks, bundled
-// as the piece's own module.
+// and `require('artifex/styles/<file>.js')` a built-in style's marks, or else an
+// installed style pack's module when the pack matches its style.json and is
+// trusted, bundled with its listed files as the piece's own modules.
 // `confine: { root, files }` refuses every piece and require other than those
 // files (paths relative to root, forward slashes) and artifex/core modules.
 // `aliases: { <spec>: <file> }` resolves a require of `<spec>` to that file,
@@ -621,6 +622,23 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
   // Aliased files and what they reach, which confine leaves alone.
   const vouched = new Set();
   const outside = (file, spec) => new Error('piece: ' + file + ' requires ' + spec + ', which is not a listed file of ' + root + ' or artifex/core/<file>.js');
+  // Installed style packs this call reached, by real folder: a pack's own files require only its listed files and artifex/core.
+  const packs = [];
+  const packOf = (real) => packs.find((pack) => { const within = path.relative(pack.real, real); return within && !within.startsWith('..') && !path.isAbsolute(within); });
+  // The module of the installed pack `module` (`<name>.js`) names, once its files match its style.json and it is
+  // trusted as it is now, before any of its code is read; refused after `where` otherwise.
+  function installedPack(module, where) {
+    const missing = where + 'skills/artifex/styles/ has no module ' + module;
+    let pack = null;
+    try { pack = module.endsWith('.js') ? require('./styles.js').resolve(module.slice(0, -3)) : null; }
+    catch (error) { throw new Error(missing + ', and ' + error.message.replace(/^style: /, '')); }
+    if (!pack || pack.source !== 'installed') throw new Error(missing);
+    try { require('./styles.js').verify(pack); } catch (error) { throw new Error(where + error.message.replace(/^style: /, 'the style pack ')); }
+    if (!pack.trusted) throw new Error(where + 'the style pack ' + pack.name + ' is not trusted as it is now, so it was not loaded. Read its files in ' + pack.folder + ', then run: ' + hint('styles', 'trust', pack.name));
+    const real = realPath(pack.folder);
+    if (!packs.some((one) => one.real === real)) packs.push({ name: pack.name, real, files: pack.manifest.files });
+    return path.join(real, pack.manifest.module);
+  }
   function visit(file) {
     // The file's on-disk spelling, so a miscased path to core still names the library module,
     // and one module reached under two spellings (another case, a link) gets one id.
@@ -648,12 +666,18 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
       const localRequire = createRequire(file);
       const dependencies = imports(source, file);
       const bound = confine && !vouched.has(real);
+      const pack = packOf(real), own = pack && slash(path.relative(pack.real, real));
       for (const dependency of dependencies) {
         if (isBuiltin(dependency.spec)) throw new Error('piece: Node builtin ' + dependency.spec + ' cannot run in the browser (' + file + ')');
         const core = /^artifex\/core\/([^/\\]+)$/.exec(dependency.spec);
         const style = !confine && /^artifex\/styles\/([^/\\]+)$/.exec(dependency.spec);
         let resolved;
-        if (Object.hasOwn(aliases, dependency.spec)) {
+        if (pack && !core) {
+          const target = /^\.\.?\//.test(dependency.spec) && path.posix.join(path.posix.dirname(own), dependency.spec);
+          if (!target || !Object.hasOwn(pack.files, target)) throw new Error('piece: the style pack ' + pack.name + ': ' + own + ' requires ' + dependency.spec + ', which is not a listed file of the pack or artifex/core/<file>.js');
+          resolved = path.join(pack.real, target);
+        }
+        else if (Object.hasOwn(aliases, dependency.spec)) {
           resolved = path.resolve(aliases[dependency.spec]);
           vouched.add(realPath(resolved));
         }
@@ -666,7 +690,7 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
         }
         else if (style) {
           resolved = path.join(ROOT, 'skills', 'artifex', 'styles', style[1]);
-          if (!style[1].endsWith('.js') || !fs.existsSync(resolved)) throw new Error('piece: cannot resolve ' + dependency.spec + ' from ' + file + ': skills/artifex/styles/ has no module ' + style[1]);
+          if (!style[1].endsWith('.js') || !fs.existsSync(resolved)) resolved = installedPack(style[1], 'piece: cannot resolve ' + dependency.spec + ' from ' + file + ': ');
         }
         else {
           if (bound && dependency.spec[0] !== '.') throw outside(file, dependency.spec);
