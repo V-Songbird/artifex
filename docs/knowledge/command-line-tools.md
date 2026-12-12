@@ -79,7 +79,7 @@ Where these pages say "installed Edge", a machine without Edge uses Chrome or Ch
 `node "<library root>/tools/doctor.js"` (`npm run doctor`) prints one JSON line, without drawing a piece, in about 2.5 s on Windows with Edge:
 
 ```json
-{"ok":true,"artifex":"0.3.0","node":"v22.23.5","platform":"win32","arch":"x64","user":{"root":false},"libraryRoot":"C:\\...\\artifex","browser":{"path":"C:\\...\\msedge.exe","source":"EDGE_PATH","version":"Edg/158.0.4370.61"},"outputs":{"svg":{"ok":true},"page":{"ok":true},"png":{"ok":true},"mp4":{"ok":true,"h264":true,"aac":true}},"optional":{"nodeRaster":{"ok":false,"why":"none of skia-canvas, @napi-rs/canvas, canvaskit-wasm is installed"},"nodeAudio":{"ok":false,"why":"node-web-audio-api is not installed"},"ffmpeg":{"ok":true,"version":"9.1"}},"ms":2350}
+{"ok":true,"artifex":"0.4.0","node":"v22.23.5","platform":"win32","arch":"x64","user":{"root":false},"libraryRoot":"C:\\...\\artifex","browser":{"path":"C:\\...\\msedge.exe","source":"EDGE_PATH","version":"Edg/158.0.4370.61"},"outputs":{"svg":{"ok":true},"page":{"ok":true},"png":{"ok":true},"mp4":{"ok":true,"h264":true,"aac":true}},"optional":{"nodeRaster":{"ok":false,"why":"none of skia-canvas, @napi-rs/canvas, canvaskit-wasm is installed"},"nodeAudio":{"ok":false,"why":"node-web-audio-api is not installed"},"ffmpeg":{"ok":true,"version":"9.1"}},"ms":2350}
 ```
 
 - `svg` and `page` need Node alone and are always `ok`.

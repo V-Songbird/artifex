@@ -5,7 +5,7 @@ argument-hint: "<the style's name and the files that draw its marks>"
 license: FSL-1.1-ALv2
 compatibility: Requires Node 22 or later and the whole Artifex plugin, not this skill folder alone; without core/piece.js above this file, install the plugin from https://github.com/V-Songbird/artifex. Nothing is drawn in a browser.
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 # Package a style as a pack
