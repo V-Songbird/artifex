@@ -10,7 +10,7 @@ The [Check workflow](../../.github/workflows/check.yml) runs on Linux only, with
 
 ## On every push and pull request
 
-Each push to `main` and each push to a pull request runs one job, `Check (ubuntu-latest)`. It rejects tracked ignored files, lets the browser start its sandbox (the runner refuses unprivileged user namespaces, and Edge aborts at startup without them), runs `npm run check` and builds the standalone page. It has a 30-minute cap. It does not run the mutation suite or anything on Windows.
+Each push to `main` and each push to a pull request runs one job, `Check (ubuntu-latest)`. It rejects tracked ignored files, lets Edge start its sandbox (on the runner it aborts at startup until its sandbox helper is setuid root and unprivileged user namespaces are allowed), runs `npm run check` and builds the standalone page. It has a 30-minute cap. It does not run the mutation suite or anything on Windows.
 
 One run takes a few minutes, most of them `npm run check`. A pull request merged after one push runs the job twice, once for the pull request and once for the push to `main`.
 
