@@ -5,7 +5,8 @@
 // drawing anything: SVG and the page need Node alone; PNG and MP4 need a
 // Chromium-family browser, which is started once to ask its canvas and its
 // encoders the export's own questions (filmConfig and soundConfig) for a
-// 1920x1080 film at 30 frames a second.
+// 1920x1080 film at 30 frames a second. optional.nodeRaster names the Canvas2D
+// package tools/backends/canvas.js would draw with, found without loading it.
 //
 //   node tools/doctor.js                  the record; exit 0
 //   node tools/doctor.js --need png,mp4   exit 1 when a named output is not possible
@@ -69,6 +70,13 @@ function probeFfmpeg(env = process.env, run = execFile) {
   });
 }
 
+/** The Canvas2D package tools/backends/canvas.js would use, looked for from the caller's directory and the library's: `{ ok: true, package, version }` or `{ ok: false, why }`. */
+function probeNodeRaster(env = process.env) {
+  const { find, PACKAGES } = require('./backends/canvas.js');
+  const found = find([callerDirectory(process.cwd(), env), path.resolve(__dirname, '..')]);
+  return found ? { ok: true, package: found.name, version: found.version } : { ok: false, why: 'none of ' + PACKAGES.join(', ') + ' is installed' };
+}
+
 // A failure's first line and the hints withEdge adds for this tool, without the browser's log.
 const brief = (error) => error.message.split('\n').filter((line, i) => i === 0 || line.startsWith('doctor: ')).join('; ');
 
@@ -96,8 +104,8 @@ async function ask(client, context) {
   };
 }
 
-/** The record. `deps` stands in for the browser lookup, the launch, the ffmpeg probe, the environment and the platform in tests. */
-async function doctor(options, { find = findEdge, edge = withEdge, ffmpeg = probeFfmpeg, env = process.env, platform = process.platform } = {}) {
+/** The record. `deps` stands in for the browser lookup, the launch, the ffmpeg and Node raster probes, the environment and the platform in tests. */
+async function doctor(options, { find = findEdge, edge = withEdge, ffmpeg = probeFfmpeg, raster = probeNodeRaster, env = process.env, platform = process.platform } = {}) {
   const started = performance.now();
   // Asked while the browser starts, so its wait overlaps the browser's.
   const ffmpegAnswer = ffmpeg(env);
@@ -123,7 +131,7 @@ async function doctor(options, { find = findEdge, edge = withEdge, ffmpeg = prob
     libraryRoot: path.resolve(__dirname, '..'),
     browser,
     outputs,
-    optional: { nodeRaster: null, nodeAudio: null, ffmpeg: await ffmpegAnswer },
+    optional: { nodeRaster: raster(env), nodeAudio: null, ffmpeg: await ffmpegAnswer },
     ms: Math.round(performance.now() - started),
   };
 }
@@ -140,4 +148,4 @@ async function main(args = process.argv.slice(2), { print = console.log, printEr
 
 if (require.main === module) main().then((code) => { process.exitCode = code; }, (error) => { console.error(error.message); process.exitCode = 1; });
 
-module.exports = { parseArgs, doctor, main, browserSource, probeFfmpeg, USAGE };
+module.exports = { parseArgs, doctor, main, browserSource, probeFfmpeg, probeNodeRaster, USAGE };

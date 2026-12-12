@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const { parseArgs, doctor, main, probeFfmpeg, USAGE } = require('../tools/doctor.js');
+const { parseArgs, doctor, main, probeFfmpeg, probeNodeRaster, USAGE } = require('../tools/doctor.js');
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -68,7 +68,7 @@ test('doctor: parseArgs takes --need, --timeout-ms and --edge, and refuses anyth
 test('doctor: a machine where every output works gives one record with each field the entry names', async () => {
   const seen = {};
   const record = await doctor(parseArgs([]), { find: found, edge: fakeEdge(everything, seen), env: {}, platform: 'linux',
-    ffmpeg: async () => ({ ok: true, version: '9.1' }) });
+    ffmpeg: async () => ({ ok: true, version: '9.1' }), raster: () => ({ ok: true, package: 'skia-canvas', version: '4.0.2' }) });
   assert.deepEqual(Object.keys(record), ['ok', 'artifex', 'node', 'platform', 'arch', 'user', 'libraryRoot', 'browser', 'outputs', 'optional', 'ms']);
   assert.equal(record.ok, true);
   assert.equal(record.artifex, require('../core/piece.js').VERSION);
@@ -78,7 +78,7 @@ test('doctor: a machine where every output works gives one record with each fiel
   assert.equal(record.libraryRoot, ROOT);
   assert.deepEqual(record.browser, { path: EDGE, source: 'install', version: 'HeadlessEdg/154.0.0.0' });
   assert.deepEqual(record.outputs, { svg: { ok: true }, page: { ok: true }, png: { ok: true }, mp4: { ok: true, h264: true, aac: true } });
-  assert.deepEqual(record.optional, { nodeRaster: null, nodeAudio: null, ffmpeg: { ok: true, version: '9.1' } });
+  assert.deepEqual(record.optional, { nodeRaster: { ok: true, package: 'skia-canvas', version: '4.0.2' }, nodeAudio: null, ffmpeg: { ok: true, version: '9.1' } });
   assert.ok(Number.isInteger(record.ms) && record.ms >= 0);
   assert.equal(seen.options.edge, record.browser.path, 'the browser found is the one launched');
   assert.equal(seen.options.command, 'doctor');
@@ -225,8 +225,23 @@ test('doctor: optional.ffmpeg is the version ffmpeg -version prints from PATH, o
     { ok: false, why: 'ffmpeg -version printed no version' }));
   await t.test('doctor reports the probe it ran with its own environment', async () => {
     const asked = [];
-    const r = await doctor(parseArgs([]), { find: missing, env, platform: 'linux', ffmpeg: async (given) => { asked.push(given); return { ok: false, why: 'no ffmpeg on PATH' }; } });
-    assert.deepEqual(asked, [env]);
-    assert.deepEqual(r.optional, { nodeRaster: null, nodeAudio: null, ffmpeg: { ok: false, why: 'no ffmpeg on PATH' } });
+    const r = await doctor(parseArgs([]), { find: missing, env, platform: 'linux', ffmpeg: async (given) => { asked.push(given); return { ok: false, why: 'no ffmpeg on PATH' }; },
+      raster: (given) => { asked.push(given); return { ok: false, why: 'none' }; } });
+    assert.deepEqual(asked, [env, env]);
+    assert.deepEqual(r.optional, { nodeRaster: { ok: false, why: 'none' }, nodeAudio: null, ffmpeg: { ok: false, why: 'no ffmpeg on PATH' } });
   });
+});
+
+test('doctor: optional.nodeRaster names the Canvas2D package found from the caller\'s directory, with its version, or says none is', async (t) => {
+  const dir = await tempDir(t);
+  // The caller's directory is INIT_CWD under npm run doctor, so the package is looked for there.
+  const env = { npm_lifecycle_event: 'doctor', npm_package_json: path.join(ROOT, 'package.json'), INIT_CWD: dir };
+  const none = probeNodeRaster(env);
+  assert.equal(none.ok, false);
+  assert.equal(none.why, 'none of skia-canvas, @napi-rs/canvas, canvaskit-wasm is installed');
+  const pkg = path.join(dir, 'node_modules', '@napi-rs', 'canvas');
+  await fs.mkdir(pkg, { recursive: true });
+  await fs.writeFile(path.join(pkg, 'package.json'), JSON.stringify({ name: '@napi-rs/canvas', version: '1.2.1', main: 'index.js' }));
+  await touch(path.join(pkg, 'index.js'));
+  assert.deepEqual(probeNodeRaster(env), { ok: true, package: '@napi-rs/canvas', version: '1.2.1' });
 });
