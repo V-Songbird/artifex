@@ -146,8 +146,15 @@ async function acquire() {
       if (error.code !== 'EEXIST') throw error;
     }
     const [pid, where] = (fs.existsSync(LOCK) ? fs.readFileSync(LOCK, 'utf8') : '').split('\n');
-    // A lock with no pid yet is being written; wait for it like a live one.
-    if (pid && !alive(Number(pid))) { fs.rmSync(LOCK, { force: true }); continue; }
+    // A lock with no pid yet is being written; clear it only if abandoned past 5 s (catching ENOENT if released meanwhile).
+    let ageMs = 0;
+    if (!pid) {
+      try { ageMs = Date.now() - fs.statSync(LOCK).mtimeMs; } catch { continue; }
+    }
+    if (pid ? !alive(Number(pid)) : ageMs > 5000) {
+      fs.rmSync(LOCK, { force: true });
+      continue;
+    }
     if (!told) { console.error(`run-tests: waiting for the test run in ${where || 'another worktree'} (pid ${pid || '?'}) to finish`); told = true; }
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
@@ -195,8 +202,9 @@ if (require.main === module) {
       console.error('run-tests: ' + e.message + '\n' + USAGE);
       process.exitCode = 1;
     }
-    // Ctrl+C ends the run through process.exit, so the lock is released.
+    // Ctrl+C or SIGTERM ends the run through process.exit, so the lock is released.
     process.on('SIGINT', () => process.exit(130));
+    process.on('SIGTERM', () => process.exit(143));
     if (opts) main(opts).catch((error) => { console.error('run-tests: ' + error.message); process.exitCode = 1; });
   }
 }

@@ -4945,3 +4945,32 @@ test('spatial preserves off-grid and step distance knots, deduplicates 1e-9 floa
     assert.match(errSingleNull.message, /^sound 0's foley cue 0 has an impact that is not an object, got null$/);
   });
 });
+
+test('sound bend envelopes reject extreme cents outside [-12000, 12000] instead of overflowing exponential pitch curves', () => {
+  const { struck: struckVoice, bowed: bowedVoice, subtractive: subVoice } = require('../core/sound.js');
+  const { Context } = fakeAudio();
+  const ctx = new Context(2, 48000, 48000);
+  const R = rng(7);
+  assert.throws(
+    () => voice(ctx, R, 'extreme-voice', 0, {
+      pitch: 220,
+      partials: [[1, 1]],
+      strike: { level: 0.5, attack: 0.002, decay: 0.2 },
+      tail: { level: 0.2, attack: 0.01, decay: 0.4 },
+      bend: [[0, 2e6]],
+    }),
+    /RangeError: .*cents from -12000 to 12000/,
+  );
+  assert.throws(
+    () => struckVoice(ctx, R, 'extreme-struck', 0, { pitch: 220, bend: [[0, -15000]] }),
+    /RangeError: .*cents from -12000 to 12000/,
+  );
+  assert.throws(
+    () => bowedVoice(ctx, R, 'extreme-bowed', 0, { pitch: 220, bend: [[0, 12001]] }),
+    /RangeError: .*cents from -12000 to 12000/,
+  );
+  assert.throws(
+    () => subVoice(ctx, R, 'extreme-sub', 0, { pitch: 220, bend: [[0, 50000]] }),
+    /RangeError: .*cents from -12000 to 12000/,
+  );
+});

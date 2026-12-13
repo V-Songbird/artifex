@@ -32,6 +32,7 @@
     "core/",
     "examples/",
     "skills/artifex/",
+    "!skills/**/evals/",
     "tools/",
     "!tools/run-tests.js",
     "!tools/lint-unread.js",

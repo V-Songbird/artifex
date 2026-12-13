@@ -23,7 +23,7 @@ const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const B = require('./check-browser.js');
 
@@ -55,9 +55,12 @@ function takeLock(profile) {
       return () => { touch(profile); fs.rmSync(lock, { force: true }); };
     } catch (error) {
       if (error.code !== 'EEXIST') return null;
-      let holder = 0;
-      try { holder = Number(fs.readFileSync(lock, 'utf8')); } catch { /* released meanwhile */ }
-      if (holder && running(holder)) return null;
+      let holder = 0, ageMs = 0;
+      try {
+        holder = Number(fs.readFileSync(lock, 'utf8'));
+        ageMs = Date.now() - fs.statSync(lock).mtimeMs;
+      } catch { /* released meanwhile */ }
+      if (holder ? running(holder) : ageMs < 5000) return null;
       fs.rmSync(lock, { force: true });
     }
   }
@@ -199,7 +202,9 @@ async function start(idleMs = IDLE_MS) {
   await stopOld();
   const state = { ...await launchEdge(), idleMs };
   touch(state.profile);
-  fs.writeFileSync(STATE, JSON.stringify(state));
+  const tmp = STATE + '.' + process.pid + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(state));
+  fs.renameSync(tmp, STATE);
   // The watcher outlives this command, as the browser does, and stops it when idle.
   spawn(process.execPath, [__filename, 'watch', String(idleMs)], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
   return 'edge: running, process ' + state.pid + '; npm run still reuses it until npm run edge -- stop, or ' + idleMs + ' ms without a call';
@@ -214,19 +219,57 @@ async function stopOld() {
   return true;
 }
 
-/** Close launchEdge's browser, if it runs, and remove its profile. */
-async function closeEdge(state) {
-  if (running(state.pid)) {
-    try {
-      const browser = await B.connectCDP(state.version.webSocketDebuggerUrl, AbortSignal.timeout(3000));
-      await Promise.race([browser.send('Browser.close').catch(() => {}), delay(1500)]);
-      browser.close();
-    } catch { /* stopped below */ }
-    for (const until = performance.now() + 10000; running(state.pid) && performance.now() < until;) await delay(100);
-    // Only this profile's browser: the id came from its own endpoint at start.
-    if (running(state.pid)) await B.stopRelaunched(state.pid);
+/** Whether a live browser process at `state.pid` still holds `state.profile` (SingletonLock on POSIX, locked lockfile + browser image on Windows). */
+function ownsProfile(state) {
+  if (!state || !state.profile || !fs.existsSync(state.profile)) return false;
+  if (process.platform !== 'win32') {
+    try { return fs.readlinkSync(path.join(state.profile, 'SingletonLock')).endsWith('-' + state.pid); } catch { return false; }
   }
-  await B.removeProfile(state.profile);
+  const lockfile = path.join(state.profile, 'lockfile');
+  if (!fs.existsSync(lockfile)) return false;
+  let locked = false;
+  try {
+    const fd = fs.openSync(lockfile, 'r+');
+    fs.closeSync(fd);
+  } catch (error) {
+    locked = error.code === 'EBUSY' || error.code === 'EPERM';
+  }
+  if (!locked) return false;
+  try {
+    const out = execFileSync('tasklist', ['/FI', 'PID eq ' + state.pid, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true, timeout: 2000 });
+    return /^"(?:msedge|chrome|chromium)(?:\.exe)?"/i.test(out.trim());
+  } catch { return false; }
+}
+
+/** Close launchEdge's browser, if it runs, and remove its profile once no browser holds it. */
+async function closeEdge(state, { cdp = B.connectCDP, kill = B.stopRelaunched, remove = B.removeProfile, owns = ownsProfile, alive = running, waitMs = 10000 } = {}) {
+  let profileBusy = false;
+  if (state && alive(state.pid)) {
+    let confirmed = false, mismatch = false;
+    try {
+      const browser = await cdp(state.version.webSocketDebuggerUrl, AbortSignal.timeout(3000));
+      try {
+        const info = await browser.send('SystemInfo.getProcessInfo');
+        const browserProc = info && Array.isArray(info.processInfo) ? info.processInfo.find((item) => item.type === 'browser') : null;
+        if (browserProc) {
+          confirmed = browserProc.id === state.pid;
+          mismatch = !confirmed;
+        }
+      } catch { /* endpoint closing */ }
+      if (confirmed) await Promise.race([browser.send('Browser.close').catch(() => {}), delay(1500)]);
+      browser.close();
+    } catch { /* endpoint unreachable or hung */ }
+    if (!confirmed && !mismatch && owns(state)) confirmed = true;
+    if (confirmed) {
+      for (const until = performance.now() + waitMs; alive(state.pid) && performance.now() < until;) await delay(50);
+      if (alive(state.pid)) await kill(state.pid);
+      profileBusy = alive(state.pid);
+    } else {
+      profileBusy = Boolean(owns(state));
+    }
+  }
+  if (profileBusy) throw new Error('edge: process ' + state.pid + ' is still running and holds ' + state.profile + '; leaving profile intact');
+  if (state && state.profile) await remove(state.profile);
 }
 
 async function stop(profile) {

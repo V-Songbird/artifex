@@ -192,7 +192,7 @@ function voice(ctx, R, name, at, spec) {
   group(who, 'tail', tail);
   need(who, 'distance', distance, (v) => v >= 0 && v <= 1, 'from 0 to 1');
   const nyquist = ctx.sampleRate / 2;
-  if (bend !== undefined) points(who, 'bend', bend, () => true, 'cents');
+  if (bend !== undefined) points(who, 'bend', bend, (v) => Math.abs(v) <= 12000, 'cents from -12000 to 12000');
   if (sweep !== undefined) points(who, 'sweep', sweep, (v) => v > 0 && v < nyquist, 'a frequency in hertz under half the sample rate');
   let fmRatio = 1, index = 0;
   if (fm !== undefined) {
@@ -690,7 +690,15 @@ const TAU = 2 * PI, F64 = Float64Array, F32 = Float32Array;
 const span = (w, k, v, a, b, u = '') => need(w, k, v, (x) => x >= a && x <= b, `${u ? u + ' ' : ''}from ${a} to ${b}`);
 const posMax = (w, k, v, b, u = 'seconds') => need(w, k, v, (x) => x > 0 && x <= b, `${u ? u + ' ' : ''}above 0, at most ${b}`);
 const boolReq = (w, k, v) => { if (typeof v !== 'boolean') throw new RangeError(`${w}: ${k} must be true or false, got ${String(v)}`); };
-const peakAbs = (a, len = a.length) => { let p = 0; for (let i = 0; i < len; i++) { const v = abs(a[i]); if (v > p) p = v; } return p; };
+const peakAbs = (a, len = a.length) => {
+  let p = 0;
+  for (let i = 0; i < len; i++) {
+    const v = abs(a[i]);
+    if (v > p) p = v;
+    else if (v !== v) return NaN;
+  }
+  return p;
+};
 const cosPulse = (len, pLen) => {
   const x = new F64(len);
   for (let i = 0; i < min(len, pLen); i++) x[i] = 0.5 - 0.5 * cos((TAU * i) / pLen);
@@ -737,7 +745,9 @@ const mixRing = (dst, ex, sr, mList, gain, refLen = 0) => {
 };
 function renderedChannels(ctx, l, r, at, pkTgt, fadeSec = FADE) {
   const sr = ctx.sampleRate, n = l.length, fN = min(n, max(1, ceil(fadeSec * sr)));
-  const pk = max(peakAbs(l), r ? peakAbs(r) : 0), buf = ctx.createBuffer(r ? 2 : 1, n, sr);
+  const pk = max(peakAbs(l), r ? peakAbs(r) : 0);
+  if (!Number.isFinite(pk)) throw new RangeError('sound: rendered sample is not finite');
+  const buf = ctx.createBuffer(r ? 2 : 1, n, sr);
   const oL = buf.getChannelData(0), oR = r ? buf.getChannelData(1) : null;
   if (pk > 0 && pkTgt > 0) {
     const g = pkTgt / pk;
@@ -820,6 +830,7 @@ function ringing(x, sr, modes) {
 
 function rendered(ctx, y, at, level) {
   const sr = ctx.sampleRate, n = y.length, fadeN = min(n, ceil(FADE * sr)), peak = peakAbs(y);
+  if (!Number.isFinite(peak)) throw new RangeError('sound: rendered sample is not finite');
   const buf = ctx.createBuffer(1, n, sr), data = buf.getChannelData(0);
   if (peak > 0) for (let i = 0; i < n; i++) data[i] = ((y[i] * level) / peak) * min(1, (n - 1 - i) / fadeN);
   const src = ctx.createBufferSource(); src.buffer = buf; src.start(at); return src;
@@ -1013,7 +1024,7 @@ function sustained(who, R, name, at, sr, spec, defs) {
   posMax(who, 'attack', attack, 10); span(who, 'hold', hold, 0, 600, 'seconds'); posMax(who, 'decay', decay, 30);
   need(who, 'level', level, (v) => v >= 0, 'a linear level, 0 or more');
   span(who, 'velocity', velocity, 0, 1); span(who, 'vary', vary, 0, 1);
-  if (bend !== undefined) points(who, 'bend', bend, () => true, 'cents');
+  if (bend !== undefined) points(who, 'bend', bend, (v) => Math.abs(v) <= 12000, 'cents from -12000 to 12000');
   let vibDepth = 0, vibRate = 5, vibDelay = 0, vibRise = 0.3;
   if (vibrato !== undefined) {
     group(who, 'vibrato', vibrato); ({ depth: vibDepth, rate: vibRate = 5, delay: vibDelay = 0, rise: vibRise = 0.3 } = vibrato);
@@ -2050,7 +2061,7 @@ function struck(ctx, R, name, at, spec) {
   boolReq(w, 'body', body); boolReq(w, 'stereo', stereo);
   if (length !== undefined) posMax(w, 'length', length, 60);
   need(w, 'release', release, (v) => v > 0.005 && v <= 10, 'seconds from 0.005 to 10');
-  if (bend !== undefined) points(w, 'bend', bend, () => true, 'cents');
+  if (bend !== undefined) points(w, 'bend', bend, (v) => Math.abs(v) <= 12000, 'cents from -12000 to 12000');
   need(w, 'level', level, (v) => v >= 0, 'a linear level, 0 or more');
   let tD = 0, tR = 4.5, tS = true;
   if (tremolo !== undefined) {
@@ -2161,7 +2172,7 @@ function subtractive(ctx, R, name, at, spec) {
   for (const [k, v] of [['spread', spread], ['sub', sub], ['keyTrack', keyTrack], ['velTrack', velTrack], ['filterEnv.sustain', fS], ['drive', drive], ['sustain', sustain], ['velocity', velocity], ['vary', vary]]) span(w, k, v, 0, 1);
   span(w, 'hold', hold, 0, 600, 'seconds');
   if (length !== undefined) posMax(w, 'length', length, 600);
-  if (bend !== undefined) points(w, 'bend', bend, () => true, 'cents');
+  if (bend !== undefined) points(w, 'bend', bend, (v) => Math.abs(v) <= 12000, 'cents from -12000 to 12000');
   let vD = 0, vR = 5, vDl = 0, vRs = 0.25;
   if (vibrato !== undefined) {
     group(w, 'vibrato', vibrato); ({ depth: vD, rate: vR = 5, delay: vDl = 0, rise: vRs = 0.25 } = vibrato);

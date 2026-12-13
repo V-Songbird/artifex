@@ -365,6 +365,12 @@ test('refusals name the function and what was given', async (t) => {
   await t.test('sphere radius', () => assert.throws(() => sphereMesh([0, 0, 0], 0), /^RangeError: sphereMesh: radius must be over 0, got 0$/));
   await t.test('meshes', () => assert.throws(() => createRenderer(8, 6).render([box([1, 1, 1])], cam), /^TypeError: render: meshes must be a list of meshes from solidToMesh or sphereMesh$/));
   await t.test('camera', () => assert.throws(() => createRenderer(8, 6).render([], { eye: [0, 0, 0] }), /^TypeError: render: takes a camera made by camera\(\) of core\/solid\.js$/));
+  await t.test('camera NaN eye', () => assert.throws(() => createRenderer(8, 6).render([], { eye: [NaN, -5, 3], matrix: cam.matrix }), /^TypeError: render: takes a camera made by camera\(\) of core\/solid\.js$/));
+  await t.test('camera singular matrix', () => assert.throws(() => createRenderer(8, 6).render([], { eye: [5, -5, 3], matrix: [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]] }), /^TypeError: render: takes a camera made by camera\(\) of core\/solid\.js$/));
   await t.test('fog', () => assert.throws(() => createRenderer(8, 6).render([], cam, { fog: { color: '#ffffff', start: 5, end: 2 } }), /^RangeError: render: fog must be/));
-  await t.test('fog: false', () => assert.doesNotThrow(() => createRenderer(8, 6).render([], cam, { fog: false })));
+  await t.test('fog: false', () => {
+    const mesh = solidToMesh(box([2, 2, 2], [-1, -1, -1]), { color: '#ff4020' });
+    const fbNoFog = createRenderer(16, 16).render([mesh], camera({ eye: [4, -4, 3], target: [0, 0, 0], frame: [0, 0, 16, 16] }), { fog: false });
+    assert.ok(fbNoFog.data.some((v, i) => i % 4 === 3 && v === 255), 'fog: false renders opaque geometry');
+  });
 });

@@ -43,6 +43,9 @@ function rgb(hex) {
 
 /** [r, g, b] or [r, g, b, a] in [0,1] back to a hex string. */
 function hex(c) {
+  if (!Array.isArray(c) || c.length < 3 || !Number.isFinite(c[0] + c[1] + c[2]) || (c.length > 3 && !Number.isFinite(c[3]))) {
+    throw new TypeError('colour.hex: channels must be finite numbers');
+  }
   const byte = (v) => Math.round(clamp01(v) * 255).toString(16).padStart(2, '0');
   const a = c.length > 3 && c[3] < 1 ? byte(c[3]) : '';
   return `#${byte(c[0])}${byte(c[1])}${byte(c[2])}${a}`;
@@ -413,6 +416,7 @@ function contrast(a, b) {
  * cannot know in advance which way the field went.
  */
 function readableOn(ground, options) {
+  if (!Array.isArray(options) || options.length === 0) throw new RangeError('colour.readableOn: options must be a non-empty array');
   let best = options[0];
   let score = -1;
   for (const o of options) {

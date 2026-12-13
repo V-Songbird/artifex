@@ -181,12 +181,12 @@ function initialState() {
 
 class VectorSurface {
   /**
-   * @param {{w:number,h:number}} size  the design box
+   * @param {{w:number,h:number}} size  positive finite design box (`w > 0, h > 0`)
    * @param {{background?:string, precision?:number}} [opt]
    */
   constructor(size, opt = {}) {
-    if (!size || !Number.isFinite(size.w) || !Number.isFinite(size.h)) {
-      throw new Error('VectorSurface: size must be { w, h }');
+    if (!size || !(size.w > 0) || !(size.h > 0) || !Number.isFinite(size.w) || !Number.isFinite(size.h)) {
+      throw new Error('VectorSurface: size must be { w, h } with positive finite dimensions');
     }
     this.kind = 'vector';
     this.width = size.w;
@@ -336,7 +336,10 @@ class VectorSurface {
     return this.ellipse(cx, cy, r, r, 0, a0, a1, ccw);
   }
 
+  // As on HTML Canvas2D: non-finite geometry arguments are ignored; negative radii throw RangeError.
   ellipse(cx, cy, rx, ry, rot, a0, a1, ccw = false) {
+    if (![cx, cy, rx, ry, rot, a0, a1].every(Number.isFinite)) return this;
+    if (rx < 0 || ry < 0) throw new RangeError('ellipse: radii must be non-negative');
     // Similarities need only transformed radii, axis rotation and sweep. Other
     // affine transforms retain user-space cubics; the approximation transforms
     // exactly, although the cubic itself is not an exact ellipse.
@@ -469,18 +472,19 @@ class VectorSurface {
   set fillStyle(v) { this._st.fillStyle = v; }
   get strokeStyle() { return this._st.strokeStyle; }
   set strokeStyle(v) { this._st.strokeStyle = v; }
+  // As on HTML Canvas2D: non-finite or out-of-range style assignments are ignored, keeping the current state.
   get lineWidth() { return this._st.lineWidth; }
-  set lineWidth(v) { this._st.lineWidth = v; }
+  set lineWidth(v) { if (Number.isFinite(v) && v > 0) this._st.lineWidth = v; }
   get lineCap() { return this._st.lineCap; }
   set lineCap(v) { this._st.lineCap = v; }
   get lineJoin() { return this._st.lineJoin; }
   set lineJoin(v) { this._st.lineJoin = v; }
   get miterLimit() { return this._st.miterLimit; }
-  set miterLimit(v) { this._st.miterLimit = v; }
+  set miterLimit(v) { if (Number.isFinite(v) && v > 0) this._st.miterLimit = v; }
   get globalAlpha() { return this._st.globalAlpha; }
-  set globalAlpha(v) { this._st.globalAlpha = v; }
+  set globalAlpha(v) { if (Number.isFinite(v) && v >= 0 && v <= 1) this._st.globalAlpha = v; }
   get lineDashOffset() { return this._st.lineDashOffset; }
-  set lineDashOffset(v) { this._st.lineDashOffset = v; }
+  set lineDashOffset(v) { if (Number.isFinite(v)) this._st.lineDashOffset = v; }
   get shadowColor() { return this._st.shadowColor; }
   set shadowColor(v) { this._st.shadowColor = v; }
 

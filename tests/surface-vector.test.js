@@ -982,3 +982,22 @@ test('plotSVG loses no visible stroke and invents none on registered pieces', ()
     assert.equal(invented, 0, `${name}: samples off every original stroke`);
   }
 });
+
+test('VectorSurface enforces positive dimensions, ignores out-of-range style or non-finite arc values, and refuses negative ellipse radii', () => {
+  assert.throws(() => new VectorSurface({ w: 0, h: 100 }), /VectorSurface: size must be \{ w, h \}/);
+  assert.throws(() => new VectorSurface({ w: 100, h: -10 }), /VectorSurface: size must be \{ w, h \}/);
+  const vs = new VectorSurface({ w: 100, h: 100 });
+  vs.globalAlpha = 0.5;
+  vs.globalAlpha = NaN;
+  vs.globalAlpha = -0.5;
+  assert.equal(vs.globalAlpha, 0.5);
+  vs.lineWidth = 2;
+  vs.lineWidth = -5;
+  vs.lineWidth = 0;
+  assert.equal(vs.lineWidth, 2);
+  vs.beginPath();
+  vs.arc(50, 50, 10, 0, Infinity);
+  vs.stroke();
+  assert.equal(vs.markCount, 0, 'non-finite arc sweep is ignored like Canvas2D');
+  assert.throws(() => vs.ellipse(50, 50, -10, 10, 0, 0, Math.PI), /ellipse: radii must be non-negative/);
+});

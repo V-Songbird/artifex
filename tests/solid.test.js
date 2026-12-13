@@ -975,3 +975,13 @@ test('sdfOutlines with regions extracts depth-ordered closed 2D polygons with to
   assert.throws(() => sdfOutlines(torus, topCam, { regions: { light: [0, 0, 0] } }), /RangeError: sdfOutlines: regions\.light/);
   assert.throws(() => sdfOutlines(torus, topCam, { regions: 'yes' }), /TypeError: sdfOutlines: regions/);
 });
+
+test('concave 4-vertex faces triangulate with earcut while convex quads keep the fast fan', () => {
+  const dart = prism([[0, 0], [4, 0], [1, 1], [0, 4]], 2);
+  const tree = bvh([dart]);
+  assert.equal(tree.intersect([2, 2, 5], [0, 0, -1]), null, 'ray through concave notch misses');
+  const hit = tree.intersect([0.5, 0.5, 5], [0, 0, -1]);
+  assert.ok(hit && hit.t > 0, 'ray inside solid dart hits');
+  const cubeHit = bvh([box([2, 2, 2], [-1, -1, -1])]).intersect([0, 0, 5], [0, 0, -1]);
+  assert.ok(cubeHit && Math.abs(cubeHit.t - 4) < 1e-9, 'convex 4-vertex quad fan hits top face at t = 4');
+});

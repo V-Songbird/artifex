@@ -19,8 +19,12 @@ function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-/** Straight line from a to b. `lerp(2, 9, u)` is a range, so there is no `range`. */
+/** Straight line from a to b (preserving finite endpoints at `u === 0` or `u === 1`). `lerp(2, 9, u)` is a range, so there is no `range`. */
 function lerp(a, b, u) {
+  if (!Number.isFinite(a) || !Number.isFinite(b)) {
+    if (u === 0 && Number.isFinite(a)) return a;
+    if (u === 1 && Number.isFinite(b)) return b;
+  }
   return a + (b - a) * u;
 }
 
@@ -57,9 +61,10 @@ function turn(from, to, period = Math.PI * 2) {
   return d;
 }
 
-/** Pick from a list with a value in [0, 1). Never returns undefined. */
+/** Pick from a list with a finite value `u` in [0, 1); throws RangeError if `u` is non-finite. Never returns undefined. */
 function pick(list, u) {
   if (!Array.isArray(list) || list.length === 0) throw new Error('pick: needs a non-empty array');
+  if (!Number.isFinite(u)) throw new RangeError('pick: u must be a finite number');
   return list[Math.min(list.length - 1, Math.floor(clamp01(u) * list.length))];
 }
 

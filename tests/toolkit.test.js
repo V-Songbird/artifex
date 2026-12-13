@@ -781,4 +781,10 @@ test('clipPolygon cuts a ring to a box as an area to fill, where clipPolyline gi
   assert.equal(area(clipPolygon([[-5, -5], [15, -5], [15, 15], [-5, 15]], box)[0]), 100);
   assert.notEqual(clipPolygon(within, box)[0][0], within[0], 'the points are copies');
   assert.throws(() => clipPolygon(within, [0, 0, 1]), /clipPolygon: box must be \[x0, y0, x1, y1\]/);
+  assert.throws(() => clipPolygon(within, [10, 10, 0, 0]), /clipPolygon: box must be \[x0, y0, x1, y1\]/);
+  assert.equal(clipSegment([NaN, 0], [1, 1], box), null);
+  assert.equal(clipSegment([1, 1], [5, 5], [10, 10, 0, 0]), null);
+  const { pick, lerp } = require('../core/num.js');
+  assert.throws(() => pick(['a', 'b'], NaN), /pick: u must be a finite number/);
+  assert.equal(lerp(3, Infinity, 0), 3);
 });

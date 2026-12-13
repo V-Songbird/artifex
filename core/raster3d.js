@@ -150,7 +150,7 @@ function sampleTexture(tex, u, v, lod, out) {
 // core/solid.js, read back from its 3 x 4 matrix.
 function unpackCamera(cam) {
   const m = cam && cam.matrix;
-  if (!(Array.isArray(cam && cam.eye) && Array.isArray(m) && m.length === 3 && m.every((r) => Array.isArray(r) && r.length === 4 && r.every(Number.isFinite)))) {
+  if (!(Array.isArray(cam && cam.eye) && cam.eye.length === 3 && cam.eye.every(Number.isFinite) && Array.isArray(m) && m.length === 3 && m.every((r) => Array.isArray(r) && r.length === 4 && r.every(Number.isFinite)))) {
     throw new TypeError('render: takes a camera made by camera() of core/solid.js');
   }
   const eye = cam.eye, fLen = Math.hypot(m[2][0], m[2][1], m[2][2]);
@@ -159,9 +159,11 @@ function unpackCamera(cam) {
     const along = (r) => r[0] * fwd[0] + r[1] * fwd[1] + r[2] * fwd[2];
     const cx = along(m[0]), cy = along(m[1]);
     const rx = [0, 1, 2].map((i) => m[0][i] - cx * fwd[i]), focal = Math.hypot(...rx);
+    if (!(focal > 0)) throw new TypeError('render: takes a camera made by camera() of core/solid.js');
     return { eye, fwd, right: rx.map((v) => v / focal), up: unit3([0, 1, 2].map((i) => cy * fwd[i] - m[1][i])), focal, ortho: false, cx, cy };
   }
   const scale = Math.hypot(m[0][0], m[0][1], m[0][2]);
+  if (!(scale > 0)) throw new TypeError('render: takes a camera made by camera() of core/solid.js');
   const right = [m[0][0] / scale, m[0][1] / scale, m[0][2] / scale], up = unit3([-m[1][0], -m[1][1], -m[1][2]]);
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   return { eye, fwd: unit3(cross3(up, right)), right, up, focal: scale, ortho: true, cx: m[0][3] + scale * dot(right, eye), cy: m[1][3] - scale * dot(up, eye) };

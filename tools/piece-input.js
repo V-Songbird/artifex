@@ -298,11 +298,21 @@ function outputStem(file) {
 // would match a miscased path wrongly); elsewhere paths compare exactly. `platform` is a parameter for tests.
 const fold = (text, platform = process.platform) => platform === 'win32' || platform === 'darwin' ? text.toLowerCase() : text;
 
+function splitPathSegments(p, sep = path.sep) {
+  const parts = p.split(sep);
+  while (parts.length > 1 && parts[parts.length - 1] === '') parts.pop();
+  return parts;
+}
+
 /** `target`'s path relative to the library root in the target's own spelling, or null when it lies outside the library. */
-function inLibrary(target, platform) {
-  const full = path.resolve(target);
-  const within = path.relative(fold(ROOT, platform), fold(full, platform));
-  return path.isAbsolute(within) || within === '..' || within.startsWith('..' + path.sep) ? null : full.slice(full.length - within.length);
+function inLibrary(target, platform, rootDir = ROOT) {
+  const full = path.resolve(target), root = path.resolve(rootDir);
+  const rParts = splitPathSegments(root), fParts = splitPathSegments(full);
+  if (fParts.length < rParts.length) return null;
+  for (let i = 0; i < rParts.length; i++) {
+    if (fold(fParts[i], platform) !== fold(rParts[i], platform)) return null;
+  }
+  return fParts.slice(rParts.length).join(path.sep);
 }
 
 /** `file`'s real path on disk (its own case, links followed), or `file` itself when it cannot be resolved, such as a missing file. */

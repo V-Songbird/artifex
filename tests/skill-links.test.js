@@ -630,7 +630,9 @@ test('a broken anchor between two docs is caught, a good one is not', () => {
 
 test('every relative link and anchor in the public docs resolves', (t) => {
   if (!fs.existsSync(path.join(ROOT, 'docs'))) return t.skip('no docs/ in this copy');
-  const problems = docsProblems('docs').concat(fs.existsSync(path.join(ROOT, 'README.md')) ? brokenLinks('README.md') : []);
+  const problems = docsProblems('docs')
+    .concat(fs.existsSync(path.join(ROOT, 'README.md')) ? brokenLinks('README.md') : [])
+    .concat(fs.existsSync(path.join(ROOT, 'AGENTS.md')) ? brokenLinks('AGENTS.md') : []);
   assert.strictEqual(problems.length, 0, `broken links in docs/ or README.md:\n${problems.slice(0, 20).join('\n')}`);
 });
 
@@ -640,6 +642,7 @@ const HYGIENE_PATTERNS = [
   [/\/home\/(?!you\/)[A-Za-z0-9._-]+\//, 'Linux home path'],
   [/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/, 'GitHub token'],
   [/-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----/, 'private key block'],
+  [/\bbook-proposals\.md\b/i, 'private research file reference'],
 ];
 
 function hygieneProblems(text) {

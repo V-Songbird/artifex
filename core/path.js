@@ -40,7 +40,9 @@ function fill(g, pts) {
  * Returns the surviving segment, or null.
  */
 function clipSegment(a, b, box) {
+  if (!Array.isArray(a) || !Array.isArray(b) || !Array.isArray(box) || box.length < 4) return null;
   const [x0, y0, x1, y1] = box;
+  if (!Number.isFinite(a[0] + a[1] + b[0] + b[1] + x0 + y0 + x1 + y1) || x1 < x0 || y1 < y0) return null;
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
   let t0 = 0;
@@ -1237,7 +1239,9 @@ function same(a, b) {
  * the box's side, which fills as the parts do.
  */
 function clipPolygon(pts, box) {
-  if (!Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite)) throw new TypeError('clipPolygon: box must be [x0, y0, x1, y1]');
+  if (!Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite) || box[2] < box[0] || box[3] < box[1]) {
+    throw new TypeError('clipPolygon: box must be [x0, y0, x1, y1] with x1 >= x0 and y1 >= y0');
+  }
   const [x0, y0, x1, y1] = box;
   let ring = pts.map((p) => [p[0], p[1]]);
   // Each side: [axis, limit, keep when the coordinate is over it].

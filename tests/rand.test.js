@@ -567,3 +567,15 @@ test('blue2 samples blueTile toroidally across negative and fractional coordinat
   assert.match(grab(() => blue2(R, NaN, 0)).message, /blue2: x and y must be finite numbers/);
   assert.match(grab(() => blue2(R, 0, Infinity)).message, /blue2: x and y must be finite numbers/);
 });
+
+test('noise2, gradient2, fbm and turbulence refuse non-finite coordinates and out-of-range octave counts', () => {
+  const R = rng(19);
+  assert.match(grab(() => noise2(R, NaN, 0)).message, /noise2: coordinates must be finite/);
+  assert.match(grab(() => noise2(R, 0, Infinity)).message, /noise2: coordinates must be finite/);
+  assert.match(grab(() => gradient2(R, NaN, 0)).message, /gradient2: coordinates must be finite/);
+  assert.match(grab(() => gradient2(R, 0, -Infinity)).message, /gradient2: coordinates must be finite/);
+  assert.match(grab(() => fbm(R, 0, 0, 0)).message, /fbm: octaves must be an integer in \[1, 32\]/);
+  assert.match(grab(() => fbm(R, 0, 0, 33)).message, /fbm: octaves must be an integer in \[1, 32\]/);
+  assert.match(grab(() => turbulence(R, 0, 0, 0)).message, /turbulence: octaves must be an integer in \[1, 32\]/);
+  assert.match(grab(() => turbulence(R, 0, 0, 1.5)).message, /turbulence: octaves must be an integer in \[1, 32\]/);
+});

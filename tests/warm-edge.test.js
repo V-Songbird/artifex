@@ -93,3 +93,59 @@ test('a warm Edge stops itself after idleMs without a call, never while a call h
     assert.deepEqual([replaced, closed.length], ['gone', 1]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('closeEdge spares a recycled PID, kills a hung Edge that still owns its profile, and never removes a profile held by a live browser', async () => {
+  const { closeEdge } = require('../tools/warm-edge.js');
+  const killed = [], removed = [];
+  const state = { pid: process.pid, profile: 'mock-profile', version: { webSocketDebuggerUrl: 'ws://127.0.0.1:1/devtools/browser/gone' } };
+
+  // 1. Unreachable CDP + non-owning recycled PID: do not kill, clean up unowned profile.
+  await closeEdge(state, {
+    cdp: async () => { throw new Error('ECONNREFUSED'); },
+    owns: () => false,
+    kill: async (pid) => { killed.push(pid); },
+    remove: async (p) => { removed.push(p); },
+  });
+  assert.deepEqual(killed, [], 'unreachable CDP endpoint must not taskkill an unrelated recycled PID');
+  assert.deepEqual(removed, ['mock-profile']);
+
+  // 2. Mismatched browser PID on CDP port: do not kill state.pid.
+  await closeEdge(state, {
+    cdp: async () => ({
+      async send(method) { return method === 'SystemInfo.getProcessInfo' ? { processInfo: [{ type: 'browser', id: process.pid + 99999 }] } : {}; },
+      close() {},
+    }),
+    owns: () => false,
+    kill: async (pid) => { killed.push(pid); },
+    remove: async (p) => { removed.push(p); },
+  });
+  assert.deepEqual(killed, [], 'mismatched browser PID must not kill state.pid');
+
+  // 3. Hung Edge (CDP unreachable, but owns(state) is true): kills hung browser, then removes profile once stopped.
+  let hungAlive = true;
+  await closeEdge(state, {
+    cdp: async () => { throw new Error('TimeoutError'); },
+    owns: () => true,
+    alive: () => hungAlive,
+    waitMs: 10,
+    kill: async (pid) => { killed.push(pid); hungAlive = false; },
+    remove: async (p) => { removed.push(p + ':after-kill'); },
+  });
+  assert.deepEqual(killed, [process.pid], 'hung Edge owning profile is terminated');
+  assert.ok(removed.includes('mock-profile:after-kill'), 'profile is removed once hung Edge stops');
+
+  // 4. If browser refuses to die and still holds profile, closeEdge throws and leaves profile intact.
+  const keptRemoved = [];
+  await assert.rejects(
+    () => closeEdge(state, {
+      cdp: async () => { throw new Error('TimeoutError'); },
+      owns: () => true,
+      alive: () => true,
+      waitMs: 10,
+      kill: async () => {},
+      remove: async (p) => { keptRemoved.push(p); },
+    }),
+    /still running and holds mock-profile/,
+  );
+  assert.deepEqual(keptRemoved, [], 'profile must not be deleted while browser still holds it');
+});

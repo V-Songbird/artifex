@@ -139,6 +139,7 @@ function cell(i, j) {
  * the five causes in skills/artifex/reference/stills.md.
  */
 function noise2(R, x, y, name = 'field') {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) throw new RangeError('noise2: coordinates must be finite');
   const xi = Math.floor(x);
   const yi = Math.floor(y);
   const fx = x - xi;
@@ -195,6 +196,7 @@ function gradDot(R, name, i, j, dx, dy) {
  * not true.
  */
 function gradient2(R, x, y, name = 'field') {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) throw new RangeError('gradient2: coordinates must be finite');
   const xi = Math.floor(x);
   const yi = Math.floor(y);
   return perlin(R, name, xi, xi + 1, yi, yi + 1, x - xi, y - yi);
@@ -277,6 +279,7 @@ const LACUNARITY = 2.17;
  * under it instead -- see the note there.
  */
 function fbm(R, x, y, octaves = 4, name = 'field') {
+  if (!Number.isInteger(octaves) || octaves < 1 || octaves > 32) throw new RangeError('fbm: octaves must be an integer in [1, 32]');
   const ns = octaveNames(name, octaves);
   let sum = 0;
   let amp = 1;
@@ -303,6 +306,7 @@ function fbm(R, x, y, octaves = 4, name = 'field') {
  * range.
  */
 function turbulence(R, x, y, octaves = 4, name = 'field') {
+  if (!Number.isInteger(octaves) || octaves < 1 || octaves > 32) throw new RangeError('turbulence: octaves must be an integer in [1, 32]');
   const ns = octaveNames(name, octaves);
   let sum = 0;
   let amp = 1;

@@ -801,12 +801,24 @@ function faceNormal(pts) {
   return n;
 }
 
-// A face as triangles: a fan for a face of four points or fewer, an ear cut for a larger one, laid flat on its own plane.
+// A face as triangles: a fan for a triangle or convex quad, an ear cut for a concave quad or larger face, laid flat on its own plane.
 function faceTriangles(pts, normal) {
-  if (pts.length <= 4) return pts.slice(2).map((p, i) => [pts[0], pts[i + 1], p]);
+  if (pts.length <= 3) return pts.length === 3 ? [[pts[0], pts[1], pts[2]]] : [];
+  if (pts.length === 4) {
+    let convex = true;
+    for (let i = 0; i < 4; i++) {
+      const a = pts[i], b = pts[(i + 1) & 3], c = pts[(i + 2) & 3];
+      if (dot(cross(sub(b, a), sub(c, b)), normal) < -1e-12) { convex = false; break; }
+    }
+    if (convex) return [[pts[0], pts[1], pts[2]], [pts[0], pts[2], pts[3]]];
+  }
   const u = unit(Math.abs(normal[2]) < 0.9 ? cross(normal, [0, 0, 1]) : cross(normal, [1, 0, 0])), v = cross(normal, u);
-  const flat = pts.map((p) => [dot(p, u), dot(p, v)]), index = new Map(flat.map((p, i) => [p, pts[i]]));
-  return triangulate(flat).map((t) => t.map((p) => index.get(flat.find((q) => q[0] === p[0] && q[1] === p[1]))));
+  const flat = pts.map((p) => [dot(p, u), dot(p, v)]), byKey = new Map();
+  for (let i = 0; i < flat.length; i++) {
+    const k = flat[i][0] + ',' + flat[i][1];
+    if (!byKey.has(k)) byKey.set(k, pts[i]);
+  }
+  return triangulate(flat).map((t) => t.map((p) => byKey.get(p[0] + ',' + p[1]) || pts[flat.findIndex((q) => q[0] === p[0] && q[1] === p[1])]));
 }
 
 /**
