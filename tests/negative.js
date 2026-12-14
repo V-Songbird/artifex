@@ -12369,7 +12369,7 @@ const MUTATIONS = [
   {
     why: 'seeds accepts unknown single-hyphen flags as piece names instead of refusing them',
     file: 'tools/contact-sheet.js',
-    from: "    else if (arg.startsWith('-')) throw new Error(`seeds: unknown option ${arg}\\n${USAGE}`);",
+    from: "    else if (arg.startsWith('-') && !/^-(?:\\d+\\.?\\d*|\\.\\d+)$/.test(arg)) throw new Error(`seeds: unknown option ${arg}\\n${USAGE}`);",
     to: "    else if (arg.startsWith('--')) throw new Error(`seeds: unknown option ${arg}\\n${USAGE}`);",
     expect: 'contact sheet: unknown short flags are refused instead of read as piece names',
   },

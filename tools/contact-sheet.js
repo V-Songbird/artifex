@@ -5224,7 +5224,7 @@ function parseArgs(args) {
       }
     } else if (arg === '--threshold') throw refuse('--threshold belongs to --compare; add --compare <render.png> <reference.png>');
     else if (arg === '--out' || arg.startsWith('--out=')) throw refuse('--out belongs to film, still, image, stitch and measure; seeds names its own files, under out/ for a registered piece or beside an external piece, and prints each path; drop --out');
-    else if (arg.startsWith('-')) throw new Error(`seeds: unknown option ${arg}\n${USAGE}`);
+    else if (arg.startsWith('-') && !/^-(?:\d+\.?\d*|\.\d+)$/.test(arg)) throw new Error(`seeds: unknown option ${arg}\n${USAGE}`);
     else positional.push(arg);
   }
   if (positional.length > 3) throw new Error(`seeds: unexpected argument "${positional[3]}"\n${USAGE}`);

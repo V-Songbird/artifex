@@ -270,7 +270,7 @@ function fakeCanvas(canvas, surface, { webgl = false, onContext = () => {} } = {
   // own save stack; only what it lacks is kept here.
   const STATE = ['imageSmoothingEnabled'];
   const flat = (attributes) => {
-    const g = surface({ w: canvas.width, h: canvas.height });
+    const g = surface({ w: canvas.width || 1, h: canvas.height || 1 });
     const base = { save: g.save, restore: g.restore, reset: g.reset, clearRect: g.clearRect, fillRect: g.fillRect, drawImage: g.drawImage };
     const kept = [];
     return Object.assign(g, {

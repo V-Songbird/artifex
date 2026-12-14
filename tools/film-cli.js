@@ -54,18 +54,23 @@ function parseArgs(args) {
   const out = { piece: null, style: null, out: null, film: {}, browser: { timeoutMs: TIMEOUT_MS } };
   let sawTimeout = false;
   const value = (i) => {
-    if (args[i + 1] === undefined || !args[i + 1] || args[i + 1].startsWith('--')) throw refuse(args[i] + ' needs a value');
+    if (args[i + 1] === undefined || args[i + 1].startsWith('--')) throw refuse(args[i] + ' needs a value');
     return args[i + 1];
+  };
+  const nonempty = (i) => {
+    const flag = args[i], v = value(i);
+    if (!v) throw refuse(`${flag} needs a value`);
+    return v;
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--out') {
       if (out.out !== null) throw refuse('give --out only once');
-      out.out = value(i++);
+      out.out = nonempty(i++);
     }
     else if (a === '--style') {
       if (out.style !== null) throw refuse('give --style only once');
-      out.style = value(i++);
+      out.style = nonempty(i++);
     }
     // Checked as npm run still checks it; absent, the film is at the piece's own seed.
     else if (a === '--seed') {
@@ -121,7 +126,7 @@ function parseArgs(args) {
     }
     else if (a === '--edge') {
       if (out.browser.edge !== undefined) throw refuse('give --edge only once');
-      out.browser.edge = value(i++);
+      out.browser.edge = nonempty(i++);
     }
     else if (a === '--raster') {
       if (out.raster) throw refuse('give --raster only once');

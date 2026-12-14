@@ -842,7 +842,7 @@ test('a sprite refuses a bake past MAX_BAKE pixels by name, before making its ca
   at(16384, 16384);
   assert.throws(() => at(16384, 16385), (e) => e instanceof RangeError
     && e.message === 'sprite "sheet": a bake of 16384 x 16385 pixels is more than the 268435456 pixels a canvas holds');
-  g.setTransform(Infinity, 0, 0, Infinity, 0, 0);
+  g.setTransform(1e200, 0, 0, 1e200, 0, 0);
   assert.throws(() => at(1, 1), /sprite "sheet": a bake of Infinity x Infinity pixels/);
   assert.deepEqual(made, [[16384, 16384]], 'only the bake within the limit was painted');
 });
