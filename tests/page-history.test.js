@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { fakePage } = require('./fake-media.js');
+const { fakePage } = require('./fake-page.js');
 
 // Execute the emitted application, including startup and event handlers, in
 // the shared page sandbox, whose elements are the shared stand-in canvas and

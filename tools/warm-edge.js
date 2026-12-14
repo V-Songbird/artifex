@@ -25,7 +25,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
-const B = require('./check-browser.js');
+const B = require('./lib/edge-cdp.js');
 const { success, cli } = require('./record.js');
 
 const USAGE = 'usage: node tools/warm-edge.js start [--idle-ms N] [--json] | status [--json] | stop [--json]';

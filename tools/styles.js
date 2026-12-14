@@ -22,7 +22,7 @@ const { callerDirectory, imports, hint } = require('./piece-input.js');
 const { bundle, html } = require('./build-page.js');
 const { pngWithManifest } = require('../core/export.js');
 const { VectorSurface } = require('../core/surface-vector.js');
-const { withEdge, waitFor, evaluate, evaluateInPieces, pageErrors } = require('./check-browser.js');
+const { withEdge, waitFor, evaluate, evaluateInPieces, pageErrors } = require('./lib/edge-cdp.js');
 const { success, cli } = require('./record.js');
 
 const ROOT = path.resolve(__dirname, '..');

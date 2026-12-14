@@ -4,7 +4,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const zlib = require('node:zlib');
 const { pngWithManifest, pngManifest } = require('../core/export.js');
-const { fakeAudio, fakeCodecs, fakePage } = require('./fake-media.js');
+const { fakeAudio, fakeCodecs } = require('./fake-media.js');
+const { fakePage } = require('./fake-page.js');
 const { measureLoudness, normalizeLoudness } = require('../core/film.js');
 
 // A real PNG, one opaque pixel, built with Node's own zlib and CRC-32 so the
@@ -1141,4 +1142,62 @@ test('bundle metadata replaces Map side-channels across >20 bundles, concatenate
   // External core/medium.js piece keeps core/webgpu-preview.js while plain still omits it.
   assert.equal(pageModules(mediumExt).includes('core/webgpu-preview.js'), true);
   assert.equal(pageModules(stillExt).includes('core/webgpu-preview.js'), false);
+});
+
+test('build-page memoizes wrap() by (id, strip, mtimeMs, size) with byte-identical output and < 30 ms repeated bundle()', (t) => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { performance } = require('node:perf_hooks');
+  const { bundle, wrap, MODULES } = require('../tools/build-page.js');
+
+  const first = bundle();
+  const times = [];
+  let repeated = first;
+  for (let i = 0; i < 5; i++) {
+    const start = performance.now();
+    repeated = bundle();
+    times.push(performance.now() - start);
+  }
+  times.sort((a, b) => a - b);
+  const medianMs = times[times.length >> 1];
+  assert.equal(repeated, first, 'repeated stripped bundle() must be byte-identical');
+  assert.ok(medianMs < 30, `repeated bundle() median ${medianMs.toFixed(2)} ms must stay under 30 ms`);
+
+  const unstripped1 = bundle(null, MODULES, { strip: false });
+  const unstripped2 = bundle(null, MODULES, { strip: false });
+  assert.equal(unstripped2, unstripped1, 'repeated unstripped bundle() must be byte-identical');
+  assert.notEqual(unstripped1, first, 'strip: false and strip: true must keep distinct cache entries');
+
+  // Verify cache invalidation on size change, same-size mtime change, and sibling .LICENSE addition/removal.
+  const root = path.join(__dirname, '..');
+  const outDir = path.join(root, 'out');
+  fs.mkdirSync(outDir, { recursive: true });
+  const stem = `wrap-cache-test-${process.pid}-${Date.now()}`;
+  const rel = `out/${stem}.js`;
+  const abs = path.join(root, rel);
+  const lic = path.join(root, `out/${stem}.LICENSE`);
+  t.after(() => {
+    fs.rmSync(abs, { force: true });
+    fs.rmSync(lic, { force: true });
+  });
+
+  fs.writeFileSync(abs, '// banner comment\nmodule.exports = 1;\n');
+  const strippedV1 = wrap(rel, { strip: true });
+  const rawV1 = wrap(rel, { strip: false });
+  assert.equal(strippedV1.includes('banner comment'), false);
+  assert.equal(rawV1.includes('banner comment'), true);
+  assert.equal(wrap(rel, { strip: true }), strippedV1);
+
+  fs.writeFileSync(abs, '// banner comment\nmodule.exports = 222;\n');
+  assert.ok(wrap(rel, { strip: true }).includes('222'), 'size change invalidates wrap() cache');
+
+  fs.writeFileSync(abs, '// banner comment\nmodule.exports = 333;\n');
+  const bumped = new Date(fs.statSync(abs).mtimeMs + 2000);
+  fs.utimesSync(abs, bumped, bumped);
+  assert.ok(wrap(rel, { strip: true }).includes('333'), 'same-size mtime change invalidates wrap() cache');
+
+  fs.writeFileSync(lic, 'MIT Test Licence\n');
+  assert.ok(wrap(rel, { strip: true }).includes('MIT Test Licence'), 'added .LICENSE invalidates wrap() cache');
+  fs.rmSync(lic, { force: true });
+  assert.equal(wrap(rel, { strip: true }).includes('MIT Test Licence'), false, 'removed .LICENSE invalidates wrap() cache');
 });

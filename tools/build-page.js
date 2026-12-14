@@ -13,10 +13,13 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { loadExternal, shown, outputDirectory } = require('./piece-input.js');
+const { loadExternal, shown, outputDirectory, errorAt } = require('./piece-input.js');
 const { blank, stripComments } = require('./js-comments.js');
+require('./record.js').setErrorAt(errorAt);
 
 const ROOT = path.join(__dirname, '..');
+const requiresCache = new Map();
+const wrapCache = new Map();
 /**
  * The modules to bundle, DISCOVERED rather than listed.
  *
@@ -177,6 +180,10 @@ function checkResolvable(ids, omit = null) {
 
 /** Each require in a library module, as [spec, id], resolved as the page's own __resolve does. */
 function requires(id) {
+  const file = path.join(ROOT, id);
+  const stat = fs.statSync(file);
+  const cached = requiresCache.get(id);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.deps;
   const resolve = (from, spec) => {
     if (spec[0] !== '.') return spec;
     const base = from.split('/').slice(0, -1);
@@ -187,7 +194,9 @@ function requires(id) {
     }
     return base.join('/');
   };
-  return extractRequires(fs.readFileSync(path.join(ROOT, id), 'utf8')).map((spec) => [spec, resolve(id, spec)]);
+  const deps = extractRequires(fs.readFileSync(file, 'utf8')).map((spec) => [spec, resolve(id, spec)]);
+  requiresCache.set(id, { mtimeMs: stat.mtimeMs, size: stat.size, deps });
+  return deps;
 }
 
 /**
@@ -218,20 +227,38 @@ function reach(ids, omit = null) {
   return MODULES.filter((id) => found.has(id)).concat([...found].filter((id) => !MODULES.includes(id)));
 }
 
+function licencePath(rel) {
+  return path.join(ROOT, rel.replace(/\.[cm]?js$/, '.LICENSE'));
+}
+
 function wrap(rel, options = {}) {
-  const raw = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  const file = path.join(ROOT, rel);
+  const strip = Boolean(options.strip);
+  const stat = fs.statSync(file);
+  const licStat = fs.statSync(licencePath(rel), { throwIfNoEntry: false });
+  const licMtimeMs = licStat ? licStat.mtimeMs : -1;
+  const licSize = licStat ? licStat.size : -1;
+  const key = `${rel}\0${strip ? 1 : 0}`;
+  const cached = wrapCache.get(key);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size
+    && cached.licMtimeMs === licMtimeMs && cached.licSize === licSize) {
+    return cached.out;
+  }
+  const raw = fs.readFileSync(file, 'utf8');
   // A module containing a literal </script would end the tag early and the page
   // would be silently truncated. Refuse rather than ship half a file.
   if (/<\/script/i.test(raw)) throw new Error(`build: ${rel} contains a literal </script`);
-  const src = options.strip ? stripComments(raw, { trimIndent: true }) : raw;
+  const src = strip ? stripComments(raw, { trimIndent: true }) : raw;
   // A module with a licence beside it carries that notice in every copy it is bundled into.
   const notice = licence(rel);
-  return `__def(${JSON.stringify(rel)}, function (module, exports, require) {\n${notice ? `/* ${rel}: ${notice.trim()}\n*/\n` : ''}${src}\n});`;
+  const out = `__def(${JSON.stringify(rel)}, function (module, exports, require) {\n${notice ? `/* ${rel}: ${notice.trim()}\n*/\n` : ''}${src}\n});`;
+  wrapCache.set(key, { mtimeMs: stat.mtimeMs, size: stat.size, licMtimeMs, licSize, out });
+  return out;
 }
 
 /** The licence a module keeps beside it, `<name>.LICENSE`, or null; one that would end a block comment is refused. */
 function licence(rel) {
-  const file = path.join(ROOT, rel.replace(/\.[cm]?js$/, '.LICENSE'));
+  const file = licencePath(rel);
   if (!fs.existsSync(file)) return null;
   const text = fs.readFileSync(file, 'utf8');
   if (text.includes('*/')) throw new Error(`build: ${rel.replace(/\.[cm]?js$/, '.LICENSE')} contains */, which would end its comment in the bundle`);

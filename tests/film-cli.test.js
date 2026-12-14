@@ -718,7 +718,8 @@ test('film: exportFilm never builds the piece in Node; the sound picture takes i
 });
 
 test('film: the page\'s film report carries plain copies of the exported solve\'s shots, or null when they do not lie within the film', async () => {
-  const { fakeCodecs, fakeAudio, fakePage } = require('./fake-media.js');
+  const { fakeCodecs, fakeAudio } = require('./fake-media.js');
+  const { fakePage } = require('./fake-page.js');
   // Serialised into the page, so it builds its pieces from nothing outside itself.
   const registry = (module) => {
     const open = () => ({ name: 'open', start: 0, end: 2 }), close = () => ({ name: 'close', start: 2, end: 4 });

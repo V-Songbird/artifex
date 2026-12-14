@@ -8,7 +8,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { fakePage } = require('./fake-media.js');
+const { fakePage } = require('./fake-page.js');
 
 function registry(module) {
   module.exports = {

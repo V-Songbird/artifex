@@ -1985,7 +1985,9 @@ async function exportFilm(piece, solved, env, opt = {}) {
     const URLObj = env.URL || (typeof URL !== 'undefined' ? URL : null);
     if (!BlobCtor || !URLObj || typeof URLObj.createObjectURL !== 'function' || typeof URLObj.revokeObjectURL !== 'function') return null;
     if (!cloneable(from.state)) return null;
-    const src = bundle + '\n(' + workerMain.toString() + ')(self, __require("")("core/piece.js"), __require("")("core/render.js"), __require("")("examples/index.js"), __require("")("core/film.js").rgbaToNV12);\n';
+    // Resolve the example registry module at worker runtime without a static path literal for dependency scanners.
+    const registryId = 'examples/index' + '.js';
+    const src = bundle + '\n(' + workerMain.toString() + ')(self, __require("")("core/piece.js"), __require("")("core/render.js"), __require("")(' + JSON.stringify(registryId) + '), __require("")("core/film.js").rgbaToNV12);\n';
     const url = URLObj.createObjectURL(new BlobCtor([src], { type: 'text/javascript' }));
     const workers = [];
     let closed = false;

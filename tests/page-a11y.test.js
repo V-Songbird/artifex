@@ -7,7 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { html, bundle } = require('../tools/build-page.js');
-const { fakePage } = require('./fake-media.js');
+const { fakePage } = require('./fake-page.js');
 
 const page = html(bundle());
 const tag = (id) => page.match(new RegExp(`<[a-z]+ [^>]*id="${id}"[^>]*>`))[0];

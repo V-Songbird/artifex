@@ -19,6 +19,13 @@ function distance(a, b) {
   return row[b.length];
 }
 
+let errorAtHook = null;
+
+/** Register a stack-to-location resolver without coupling record.js to piece-input.js. */
+function setErrorAt(fn) {
+  errorAtHook = typeof fn === 'function' ? fn : null;
+}
+
 /**
  * A thrown error as a refusal record. A refusal's last line is its tool's
  * usage line, which names the flags an unknown option's hint is chosen from;
@@ -26,9 +33,9 @@ function distance(a, b) {
  * error its own code (ENOENT), and any other refusal is code refused. An
  * error thrown in an external piece's or helper's own code names that file and
  * its line and column: as the browser tools found it (`errorAt`), or from the
- * first frame of its stack in a module loadExternal read.
+ * registered stack-location hook.
  */
-function failure(error) {
+function failure(error, { errorAt = errorAtHook } = {}) {
   const lines = String(error && error.message !== undefined ? error.message : error).split('\n');
   const usage = /^usage: /.test(lines.at(-1)) && lines.length > 1 ? lines.pop() : null;
   const message = lines.join('\n');
@@ -36,9 +43,7 @@ function failure(error) {
   const d = (error && error.diagnostic) || {};
   const out = { code: unknown ? 'unknown-option' : d.code || (error && typeof error.code === 'string' && error.code) || 'refused', message };
   for (const k of ['path', 'got', 'expected']) if (d[k] !== undefined) out[k] = d[k];
-  // No piece was loaded while piece-input.js is unloaded, so its stack names none.
-  const input = require.cache[require.resolve('./piece-input.js')];
-  const at = (error && error.errorAt) || (input && error && input.exports.errorAt(error.stack));
+  const at = (error && error.errorAt) || (errorAt && error && errorAt(error.stack));
   if (at) Object.assign(out, { file: at.file, line: at.line, column: at.column });
   if (unknown) {
     const flags = [...new Set((usage || '').match(/--[a-z][\w-]*/g) || [])];
@@ -61,4 +66,4 @@ function cli(main, args = process.argv.slice(2), write = console.log) {
   try { return Promise.resolve(main(args)).catch(fail); } catch (error) { return fail(error); }
 }
 
-module.exports = { success, failure, cli, distance };
+module.exports = { success, failure, cli, distance, setErrorAt };

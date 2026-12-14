@@ -38,10 +38,10 @@ const EXAMPLES = require('../examples/index.js');
 const { loadExternal, callerDirectory, inLibrary, slash, outRoot } = require('./piece-input.js');
 const { bundle, html } = require('./build-page.js');
 const { pngManifest, webmManifest, webmBlockTimes, ebmlHead } = require('../core/export.js');
-const { waitFor, evaluate, evaluateInPieces, pageErrors, saveReport, TIMEOUT_MS, timeoutArg, rasterArg, withRaster } = require('./check-browser.js');
+const { waitFor, evaluate, evaluateInPieces, pageErrors, saveReport, TIMEOUT_MS, timeoutArg, rasterArg, withRaster } = require('./lib/edge-cdp.js');
 // A warm Edge from npm run edge -- start, when one runs, loading the page each call; else a cold one.
 const freshEdge = (page, options, work) => require('./warm-edge.js').freshEdge(page, options, work);
-const { frameGap, FRAME_THRESHOLD, FRAME_GRID } = require('./contact-sheet.js');
+const { frameGap, FRAME_THRESHOLD, FRAME_GRID } = require('./lib/frame-gap.js');
 const { success, cli } = require('./record.js');
 
 const USAGE = 'usage: artifex replay <file> [--piece ./piece.cjs ...] [--edge PATH] [--raster gpu|software] [--timeout-ms N] [--headed] [--json] [--seed N] [--dump DIR] [--save-frames 0,24,2.5s] [--lag other.mp4 --at 2.5s] [--region x,y,w,h]';

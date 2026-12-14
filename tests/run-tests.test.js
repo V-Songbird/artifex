@@ -472,5 +472,61 @@ test('nullSurface lives in tools/lib/null-surface.js and fake-media.js does not 
     "  buildPage: keys.some((k) => k.endsWith('/tools/build-page.js')),",
     '}));',
   ].join('\n')], { cwd: path.join(__dirname, '..'), encoding: 'utf8' }));
-  assert.deepEqual(loaded, { nullSurface: true, bench: false, examplesIndex: false, buildPage: false });
+  assert.deepEqual(loaded, { nullSurface: false, bench: false, examplesIndex: false, buildPage: false });
+});
+
+test('tool dependency cycle, record.js hook, fakePage split, and core/film.js static edge are decoupled', () => {
+  const root = path.join(__dirname, '..');
+  const { execFileSync } = require('node:child_process');
+  const repoFiles = [...new Set([
+    ...execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean),
+    ...execFileSync('git', ['ls-files', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean),
+  ])];
+  const repoDeps = edges(repoFiles, (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8'); } catch { return ''; } });
+
+  // tools/record.js is a pure leaf with no edge to tools/piece-input.js; errorAt is injected via hook.
+  assert.deepEqual([...repoDeps.get('tools/record.js')], []);
+  const recordCheck = JSON.parse(execFileSync(process.execPath, ['-e', [
+    "const rec = require('./tools/record.js');",
+    "const keys = Object.keys(require.cache).map((p) => p.replace(/\\\\/g, '/'));",
+    "const plain = rec.failure(new Error('plain'));",
+    "rec.setErrorAt(() => ({ file: 'x.cjs', line: 9, column: 3 }));",
+    "const hooked = rec.failure(new Error('boom'));",
+    "const override = rec.failure(new Error('boom'), { errorAt: () => ({ file: 'y.cjs', line: 2, column: 4 }) });",
+    "rec.setErrorAt(null);",
+    "const cleared = rec.failure(new Error('boom'));",
+    "console.log(JSON.stringify({ pieceInputLoaded: keys.some((k) => k.endsWith('/tools/piece-input.js')), plain, hooked, override, cleared }));",
+  ].join('\n')], { cwd: root, encoding: 'utf8' }));
+  assert.equal(recordCheck.pieceInputLoaded, false);
+  assert.equal(recordCheck.plain.file, undefined);
+  assert.deepEqual([recordCheck.hooked.file, recordCheck.hooked.line, recordCheck.hooked.column], ['x.cjs', 9, 3]);
+  assert.deepEqual([recordCheck.override.file, recordCheck.override.line, recordCheck.override.column], ['y.cjs', 2, 4]);
+  assert.equal(recordCheck.cleared.file, undefined);
+
+  // fakePage lives in tests/fake-page.js, keeping tests/fake-media.js free of build-page.js.
+  assert.equal(repoDeps.get('tests/fake-media.js').has('tools/build-page.js'), false);
+  assert.equal(typeof require('./fake-media.js').fakePage, 'undefined');
+  assert.equal(typeof require('./fake-page.js').fakePage, 'function');
+
+  // replay.js, styles.js, and warm-edge.js consume tools/lib/{edge-cdp,frame-gap}.js instead of cycling through check-browser.js or contact-sheet.js.
+  assert.equal(repoDeps.get('tools/replay.js').has('tools/check-browser.js'), false);
+  assert.equal(repoDeps.get('tools/replay.js').has('tools/contact-sheet.js'), false);
+  assert.equal(repoDeps.get('tools/styles.js').has('tools/check-browser.js'), false);
+  assert.equal(repoDeps.get('tools/warm-edge.js').has('tools/check-browser.js'), false);
+  assert.equal(repoDeps.get('tools/lib/frame-gap.js').size, 0);
+
+  const edgeCdp = require('../tools/lib/edge-cdp.js');
+  const checkBrowser = require('../tools/check-browser.js');
+  for (const key of ['withEdge', 'evaluate', 'evaluateInPieces', 'waitFor', 'pageErrors', 'saveReport', 'timeoutArg', 'rasterArg', 'withRaster']) {
+    assert.equal(checkBrowser[key], edgeCdp[key], `check-browser.js re-exports ${key} from tools/lib/edge-cdp.js`);
+  }
+  const frameGapMod = require('../tools/lib/frame-gap.js');
+  const contactSheet = require('../tools/contact-sheet.js');
+  for (const key of ['frameGap', 'frameText', 'FRAME_THRESHOLD', 'FRAME_GRID']) {
+    assert.equal(contactSheet[key], frameGapMod[key], `contact-sheet.js re-exports ${key} from tools/lib/frame-gap.js`);
+  }
+
+  // core/film.js has no static examples/index.js string edge.
+  const filmSrc = fs.readFileSync(path.join(root, 'core/film.js'), 'utf8');
+  assert.equal(filmSrc.includes('examples/index.js'), false);
 });
