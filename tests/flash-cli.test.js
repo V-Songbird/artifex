@@ -366,6 +366,8 @@ test('flashes: countFlashes uses a minimal bundled page and forwards target opti
 test('flashes: main prints human summary, compact --json, and writes --mark PNG', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-flashes-main-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const savedExit = process.exitCode;
+  t.after(() => { process.exitCode = savedExit; });
   const sampleResult = {
     piece: 'flash-film', seed: 1, width: 1920, height: 1080, scale: 2, hz: 24,
     frames: 72, totalFrames: 72, from: 0, to: 3, drawMs: 80, flashMs: 20, totalMs: 100,
@@ -381,29 +383,37 @@ test('flashes: main prints human summary, compact --json, and writes --mark PNG'
   const lines = [];
   t.mock.method(console, 'log', (line) => lines.push(line));
 
-  // Human output with --out PNG.
+  // Human output with --out PNG fails closed with exit code 1 when over.length > 0.
+  process.exitCode = undefined;
   await main(
     [path.join(ROOT, 'tools/fixtures/flash-film.cjs'), '--out', 'proof.png'],
     async () => ({ browser: 'Edge/1', result: sampleResult }),
     dir,
   );
+  assert.equal(process.exitCode, 1);
   assert.equal(fs.readFileSync(path.join(dir, 'proof.png')).toString('base64'), sampleResult.markPng);
   assert.match(lines[0], /flashes: flash-film .* 4 general, 5 red; 2 over the 3\/s WCAG 2\.3\.1 limit/);
   assert.match(lines[1], /second 0 \(from 0\.125 s\): 4\/s brightness/);
   assert.match(lines[2], /second 1 \(from 1\.042 s\): 5\/s saturated red/);
   assert.match(lines[3], /mark: .*proof\.png/);
 
-  // JSON output with --out names the heatmap with its size in pixels.
+  // JSON output with --out names the heatmap with its size in pixels and emits ok: false + exit code 1 when over.length > 0.
   lines.length = 0;
+  process.exitCode = undefined;
   await main(
     [path.join(ROOT, 'tools/fixtures/flash-film.cjs'), '--out', 'proof.png', '--json'],
     async () => ({ browser: 'Edge/1', result: sampleResult }),
     dir,
   );
-  assert.deepEqual(JSON.parse(lines.at(-1)).mark, { path: path.join(dir, 'proof.png'), width: 640, height: 360 });
+  assert.equal(process.exitCode, 1);
+  const overRecord = JSON.parse(lines.at(-1));
+  assert.equal(overRecord.ok, false);
+  assert.equal(overRecord.tool, 'flashes');
+  assert.deepEqual(overRecord.mark, { path: path.join(dir, 'proof.png'), width: 640, height: 360 });
 
-  // JSON output without --mark writes no PNG and prints one parseable JSON line.
+  // JSON output without --mark writes no PNG, prints one parseable JSON line with ok: true, and leaves exitCode unset when over is empty.
   lines.length = 0;
+  process.exitCode = undefined;
   const calmResult = { ...sampleResult, general: 0, red: 0, worst: null, over: [] };
   delete calmResult.markPng;
   await main(
@@ -411,12 +421,25 @@ test('flashes: main prints human summary, compact --json, and writes --mark PNG'
     async () => ({ browser: 'Edge/1', result: calmResult }),
     dir,
   );
+  assert.equal(process.exitCode, undefined);
   assert.equal(lines.length, 1);
   const parsed = JSON.parse(lines[0]);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.tool, 'flashes');
   assert.equal(parsed.browser, 'Edge/1');
   assert.deepEqual(parsed.over, []);
   assert.equal('mark' in parsed, false);
   assert.equal('markPng' in parsed, false);
+
+  // Human output for calm film leaves exitCode unset.
+  lines.length = 0;
+  process.exitCode = undefined;
+  await main(
+    ['readout'],
+    async () => ({ browser: 'Edge/1', result: calmResult }),
+    dir,
+  );
+  assert.equal(process.exitCode, undefined);
 
   // formatSummary for calm film.
   const calmLines = formatSummary(parsed);

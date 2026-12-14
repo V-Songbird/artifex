@@ -1566,3 +1566,36 @@ test('still and film: --check --json emits ok: false on failed checks while pres
     assert.equal(good.record.ok, true);
   });
 });
+
+test('artifex bin: inspect --help prints inspect usage, duplicate --inspect is not injected twice, and tools/cli.js is executable in git', async (t) => {
+  await t.test('inspect --help and -h print artifex inspect usage', async () => {
+    for (const flag of ['--help', '-h']) {
+      const r = await run('tools/cli.js', 'inspect', flag);
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /^usage: artifex inspect <piece> \[--frames N \|[^\n]+\n$/);
+      assert.doesNotMatch(r.stdout, /artifex seeds /);
+    }
+  });
+  await t.test('inspect with explicit --inspect does not append a duplicate --inspect', async () => {
+    const r = await run('tools/cli.js', 'inspect', 'drift', '--inspect', '--bogus');
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /^seeds: unknown option --bogus\nusage: /);
+    assert.doesNotMatch(r.stderr, /use --inspect only once/);
+    const rec = JSON.parse(r.stdout.trim());
+    assert.equal(rec.ok, false);
+    assert.equal(rec.error.code, 'unknown-option');
+    assert.equal(rec.error.got, '--bogus');
+  });
+  await t.test('inspect with two caller --inspect flags still refuses the duplicate', async () => {
+    const r = await run('tools/cli.js', 'inspect', 'drift', '--inspect', '--inspect');
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /^seeds: use --inspect only once\nusage: /);
+  });
+  if (fs.existsSync(path.join(ROOT, '.git'))) {
+    await t.test('tools/cli.js carries executable git mode 100755', () => {
+      const { execFileSync } = require('node:child_process');
+      const stage = execFileSync('git', ['ls-files', '--stage', 'tools/cli.js'], { cwd: ROOT, encoding: 'utf8' }).trim();
+      assert.match(stage, /^100755 /);
+    });
+  }
+});

@@ -2438,6 +2438,8 @@ async function main(args = process.argv.slice(2), run = runAll, dir = OUT) {
   try { report = await run(options); } catch (error) { failure = error; report = error.report; }
   if (report) {
     if (options.json) console.log(JSON.stringify(report, null, 2));
+    // Under --json stdout holds only the report, so the summary prose goes to stderr.
+    const say = options.json ? console.error : console.log;
     const films = report.films.length
       ? report.films.map((f) => '; film ' + f.name + (f.offered === 'webm'
         ? ' offered as WebM with MP4 hidden, recorded ' + f.frames + ' frames lasting ' + f.seconds + ' s'
@@ -2459,7 +2461,7 @@ async function main(args = process.argv.slice(2), run = runAll, dir = OUT) {
     const image = report.imageFixture, play = report.playFixture;
     // A forced run's verdict is about its fallback, and must never read as the
     // default run's; nor may a run that accepted any colour route.
-    console.log('browser' + (report.forced ? ' with ' + FORCED[report.forced].means : '')
+    say('browser' + (report.forced ? ' with ' + FORCED[report.forced].means : '')
       + (report.allowFallback ? (report.forced ? ',' : '') + ' accepting a fallback colour route' : '')
       + ': ' + report.pieces.length + ' examples passed' + films
       + (report.poolComparison || []).map(poolPhrase).join('')
@@ -2477,7 +2479,15 @@ async function main(args = process.argv.slice(2), run = runAll, dir = OUT) {
   if (failure) throw failure;
 }
 
-if (require.main === module) main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+if (require.main === module) {
+  let wroteJson = false;
+  require('./record.js').cli(async (args) => {
+    try { await main(args); } catch (error) {
+      if (args.includes('--json') && error && error.report) wroteJson = true;
+      throw error;
+    }
+  }, process.argv.slice(2), (line) => { if (!wroteJson) console.log(line); });
+}
 
 module.exports = {
   parseArgs, findEdge, browserCandidates, browserArgs, RASTER, rasterArg, withRaster, SAME_RASTER, confirmRaster, connectCDP, evaluate, exceptionText, servePage, inspectPiece, inspectStill, pagePng, stillVerdict, filmsToExport, inspectFilm, runBrowserCheck, checkPage, replayFilms, requireReplays,

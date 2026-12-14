@@ -72,7 +72,12 @@ function main(args = process.argv.slice(2)) {
     const closest = COMMANDS.reduce((a, b) => (distance(name, b.name) < distance(name, a.name) ? b : a)).name;
     return refuse(args, `unknown command "${name}"; did you mean ${closest}? artifex --help lists the commands`, { code: 'unknown-command', got: name, hint: closest });
   }
-  const r = spawnSync(process.execPath, [path.join(__dirname, command.file), ...rest, ...command.extra], { stdio: 'inherit' });
+  if (command.extra.length && (rest.includes('--help') || rest.includes('-h'))) {
+    console.log('usage: ' + usageOf(command));
+    return 0;
+  }
+  const extra = command.extra.filter((a) => !rest.includes(a));
+  const r = spawnSync(process.execPath, [path.join(__dirname, command.file), ...rest, ...extra], { stdio: 'inherit' });
   if (r.error) return refuse(args, `${name}: cannot start node: ${r.error.message}`);
   return r.status ?? 1;
 }

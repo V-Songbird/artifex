@@ -499,27 +499,34 @@ test('browser profile removal retries a busy owned profile and refuses anything 
 });
 
 test('a run whose checks passed prints its report before a cleanup-only failure', async (t) => {
-  const logged = [];
+  const logged = [], errors = [];
   t.mock.method(console, 'log', (line) => logged.push(line));
+  t.mock.method(console, 'error', (line) => errors.push(line));
   const report = { browser: 'Edge/1', mode: 'headless', pieces: [{ name: 'a' }, { name: 'b' }], films: [], errors: [] };
   const failure = Object.assign(new Error('browser: cleanup failed: stuck'), { report });
   await assert.rejects(main(['--json'], async () => { throw failure; }), /cleanup failed: stuck/);
-  assert.deepEqual(JSON.parse(logged[0]), report);
-  assert.match(logged[1], /^browser: 2 examples passed; no example has a timeline, so no film was exported; cleanup failed$/);
+  assert.equal(logged.length, 1, 'under --json stdout holds only the JSON report');
+  assert.deepEqual(JSON.parse(logged.join('\n')), report);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /^browser: 2 examples passed; no example has a timeline, so no film was exported; cleanup failed$/);
   logged.length = 0;
+  errors.length = 0;
   await assert.rejects(main([], async () => { throw new Error('browser: page errors'); }), /page errors/);
   assert.deepEqual(logged, [], 'a failed check prints no report');
+  assert.deepEqual(errors, []);
 });
 
 test('by default the browser check prints its summary and the path of its full report, and --json prints the report instead', async (t) => {
-  const logged = [];
+  const logged = [], errors = [];
   t.mock.method(console, 'log', (line) => logged.push(line));
+  t.mock.method(console, 'error', (line) => errors.push(line));
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-report-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const report = { browser: 'Edge/1', mode: 'headless', pieces: [{ name: 'a' }], films: [], errors: [] };
   const file = path.join(dir, 'out', 'browser.json');
   await main([], async () => report, path.join(dir, 'out'));
   assert.deepEqual(logged, ['browser: 1 examples passed; no example has a timeline, so no film was exported; owned browser, server and profile cleaned up', 'report: ' + file.split(path.sep).join('/')]);
+  assert.deepEqual(errors, []);
   assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')), report);
   logged.length = 0;
   const failure = Object.assign(new Error('browser: cleanup failed: stuck'), { report });
@@ -527,9 +534,12 @@ test('by default the browser check prints its summary and the path of its full r
   assert.match(logged[0], /; cleanup failed$/);
   assert.equal(logged[1], 'report: ' + file.split(path.sep).join('/'),'a cleanup-only failure still writes its report');
   logged.length = 0;
+  errors.length = 0;
   await main(['--json'], async () => report, path.join(dir, 'json'));
-  assert.deepEqual(JSON.parse(logged[0]), report);
-  assert.equal(logged.length, 2);
+  assert.equal(logged.length, 1, 'under --json stdout holds only the JSON report');
+  assert.deepEqual(JSON.parse(logged.join('\n')), report);
+  assert.equal(errors.length, 1, 'under --json summary prose goes to stderr');
+  assert.match(errors[0], /^browser: 1 examples passed; /);
   await assert.rejects(fs.stat(path.join(dir, 'json')), { code: 'ENOENT' }, '--json writes no file');
 });
 
@@ -663,26 +673,31 @@ test('a GPU-crash run passes only a film that reports its canvas lost after the 
   assert.equal(passed.crashed, 1);
   await assert.rejects(checkPage(page(false), context(), { force: 'gpu-crash' }), { message: /^browser: readout: the GPU process crashed at frame 16 of 48 and the film does not report its canvas lost/ });
   // The summary names the condition, the crash and the redraw.
-  const logged = [];
+  const logged = [], errors = [];
   t.mock.method(console, 'log', (line) => logged.push(line));
+  t.mock.method(console, 'error', (line) => errors.push(line));
   await main(['--force', 'gpu-crash', '--json'], async () => ({ browser: 'Edge/1', mode: 'headless', forced: 'gpu-crash', pieces: [{ name: 'a' }], films: [film()], errors: [] }));
-  assert.match(logged[1], /^browser with the GPU process crashed mid-export: 1 examples passed; film a .* colour converted on the CPU, the GPU process crashed at frame 16, drawn again in memory after frames first drawn on the GPU, decoded,/);
+  assert.equal(JSON.parse(logged.join('\n')).forced, 'gpu-crash');
+  assert.match(errors[0], /^browser with the GPU process crashed mid-export: 1 examples passed; film a .* colour converted on the CPU, the GPU process crashed at frame 16, drawn again in memory after frames first drawn on the GPU, decoded,/);
 });
 
 test('a forced run names its condition in its summary and report, and the default summary is unchanged', async (t) => {
-  const logged = [];
+  const logged = [], errors = [];
   t.mock.method(console, 'log', (line) => logged.push(line));
+  t.mock.method(console, 'error', (line) => errors.push(line));
   const run = (films) => async (options) => ({
     browser: 'Edge/1', mode: 'headless', ...(options.force && { forced: options.force }), pieces: [{ name: 'a' }], films, errors: [],
   });
   const mp4 = (soundCodec, conversion) => ({ name: 'a', offered: 'mp4', frames: 48, sound: {}, soundCodec, conversion });
   await main(['--json'], run([mp4('mp4a', 'gpu')]));
-  assert.equal(JSON.parse(logged[0]).forced, undefined);
-  assert.equal(logged[1], 'browser: 1 examples passed; film a offered as MP4 with WebM hidden, exported 48 frames with an AAC soundtrack,'
+  assert.equal(JSON.parse(logged.join('\n')).forced, undefined);
+  assert.equal(errors[0], 'browser: 1 examples passed; film a offered as MP4 with WebM hidden, exported 48 frames with an AAC soundtrack,'
     + ' colour converted on the GPU, decoded, and named the page\'s recipe; owned browser, server and profile cleaned up');
   logged.length = 0;
+  errors.length = 0;
   await main(['--json'], run([mp4('mp4a', 'encoder')]));
-  assert.match(logged[1], /exported 48 frames with an AAC soundtrack, colour converted by the encoder, decoded,/, 'the encoder route reads as itself');
+  assert.equal(JSON.parse(logged.join('\n')).forced, undefined);
+  assert.match(errors[0], /exported 48 frames with an AAC soundtrack, colour converted by the encoder, decoded,/, 'the encoder route reads as itself');
   for (const [force, films, summary] of [
     ['no-aac', [mp4('Opus', 'gpu')], /^browser with AAC refused: 1 examples passed; film a .* with an Opus soundtrack, colour converted on the GPU,/],
     ['no-webgl2', [mp4('mp4a', 'cpu')], /^browser with WebGL2 hidden: .* colour converted on the CPU,/],
@@ -692,9 +707,10 @@ test('a forced run names its condition in its summary and report, and the defaul
       /^browser with H\.264 refused: .* recorded 96 frames lasting 4 s after 2 refused recordings \(93 of 96 frames, recorder late; 95 of 96 frames, drawing late\), decoded,/],
   ]) {
     logged.length = 0;
+    errors.length = 0;
     await main(['--force', force, '--json'], run(films));
-    assert.equal(JSON.parse(logged[0]).forced, force, 'the report names the condition');
-    assert.match(logged[1], summary);
+    assert.equal(JSON.parse(logged.join('\n')).forced, force, 'the report names the condition');
+    assert.match(errors[0], summary);
   }
 });
 
@@ -954,9 +970,10 @@ test('a browser run compares its pool pieces from one thread and from a pool, re
   };
   const pool = (n, workers) => workers > 1, second = (n) => n === 3, every = () => true;
   const B = { sha: 'b'.repeat(64) };
-  const logged = [];
+  const logged = [], errors = [];
   t.mock.method(console, 'log', (line) => logged.push(line));
-  const summary = async (report, ...args) => { logged.length = 0; await main([...args, '--json'], async () => report); return logged[1]; };
+  t.mock.method(console, 'error', (line) => errors.push(line));
+  const summary = async (report, ...args) => { logged.length = 0; errors.length = 0; await main([...args, '--json'], async () => report); JSON.parse(logged.join('\n')); return errors[0]; };
   const four = (names) => names.flatMap((name) => [1, 8, 1, 8].map((workers) => [name, workers]));
   const film = { conversion: 'encoder', bytes: 9, sha: 'a'.repeat(64) };
 
@@ -2096,13 +2113,16 @@ test('with WebGL2 hidden a film drawn again in memory fails when the pass it rep
 });
 
 test('the summary names where a film drawn again in memory was first drawn, and says nothing of a film drawn once', async (t) => {
-  const logged = [];
+  const logged = [], errors = [];
   t.mock.method(console, 'log', (line) => logged.push(line));
+  t.mock.method(console, 'error', (line) => errors.push(line));
   const summary = async (args, extra) => {
     logged.length = 0;
+    errors.length = 0;
     const run = async () => ({ browser: 'Edge/1', mode: 'headless', pieces: [{ name: 'a' }], films: [{ name: 'a', offered: 'mp4', frames: 48, conversion: 'cpu', rasterizer: null, ...extra }], errors: [] });
     await main([...args, '--json'], run);
-    return logged[1];
+    JSON.parse(logged.join('\n'));
+    return errors[0];
   };
   const forced = ['--force', 'no-webgl2'];
   const redrawn = { contextLost: true };
@@ -2119,18 +2139,21 @@ test('the summary names where a film drawn again in memory was first drawn, and 
 });
 
 test('a run that accepts a fallback colour route says so in its summary', async (t) => {
-  const logged = [];
+  const logged = [], errors = [];
   t.mock.method(console, 'log', (line) => logged.push(line));
+  t.mock.method(console, 'error', (line) => errors.push(line));
   const run = async (options) => ({
     browser: 'Edge/1', mode: 'headless', ...(options.force && { forced: options.force }), ...(options.allowFallback && { allowFallback: true }),
     pieces: [{ name: 'a' }], films: [{ name: 'a', offered: 'mp4', frames: 48, sound: {}, soundCodec: 'mp4a', conversion: 'cpu' }], errors: [],
   });
   await main(['--allow-fallback', '--json'], run);
-  assert.equal(JSON.parse(logged[0]).allowFallback, true);
-  assert.match(logged[1], /^browser accepting a fallback colour route: 1 examples passed; film a .* colour converted on the CPU,/);
+  assert.equal(JSON.parse(logged.join('\n')).allowFallback, true);
+  assert.match(errors[0], /^browser accepting a fallback colour route: 1 examples passed; film a .* colour converted on the CPU,/);
   logged.length = 0;
+  errors.length = 0;
   await main(['--force', 'no-aac', '--allow-fallback', '--json'], run);
-  assert.match(logged[1], /^browser with AAC refused, accepting a fallback colour route: 1 examples passed;/);
+  assert.equal(JSON.parse(logged.join('\n')).forced, 'no-aac');
+  assert.match(errors[0], /^browser with AAC refused, accepting a fallback colour route: 1 examples passed;/);
 });
 
 test('a sheet image waits until every planned cell has rendered or failed', (t) => {
@@ -2368,10 +2391,12 @@ test('the browser check exports the flash fixture at its design size and require
       { message: /^browser: the flash fixture's film counted .*, not a warning of more than 3 general and 3 red flashes$/ }, JSON.stringify(flashes));
   }
   // The summary says what the fixture's count found.
-  const logged = [];
+  const logged = [], errors = [];
   t.mock.method(console, 'log', (line) => logged.push(line));
+  t.mock.method(console, 'error', (line) => errors.push(line));
   await main(['--json'], async () => ({ browser: 'Edge/1', mode: 'headless', pieces: [{ name: 'a' }], films: [], errors: [], flashFixture: warns }));
-  assert.match(logged[1], /; no film flashed past WCAG 2\.3\.1, and the flash fixture's film warned of 4 general and 5 red flashes; owned browser/);
+  assert.deepEqual(JSON.parse(logged.join('\n')).flashFixture, warns);
+  assert.match(errors[0], /; no film flashed past WCAG 2\.3\.1, and the flash fixture's film warned of 4 general and 5 red flashes; owned browser/);
 });
 
 test('replay scores each decoded film frame by the pixels its VideoFrame holds, and closes every frame', async () => {
@@ -2644,12 +2669,14 @@ test('the browser check replays every film it exported, records its margins, and
 });
 
 test('the summary says each film replayed as matching, with its worst frame and sound block over the floor', async (t) => {
-  const logged = [];
+  const logged = [], errors = [];
   t.mock.method(console, 'log', (line) => logged.push(line));
+  t.mock.method(console, 'error', (line) => errors.push(line));
   const film = (replay) => ({ name: 'a', offered: 'mp4', frames: 48, conversion: 'encoder', replay });
   await main(['--json'], async () => ({ browser: 'Edge/1', mode: 'headless', pieces: [{ name: 'a' }], errors: [],
     films: [film({ match: true, pictureMarginDb: 15.53, soundMarginDb: 0.4 }), film({ match: true, pictureMarginDb: 11.2, soundMarginDb: null })] }));
-  assert.match(logged[1], /named the page's recipe, and replayed as matching, its worst frame 15\.53 dB over the floor and its worst sound block at or over the floor 0\.4 dB over it; film a .* and replayed as matching, its worst frame 11\.2 dB over the floor;/);
+  assert.equal(JSON.parse(logged.join('\n')).films.length, 2);
+  assert.match(errors[0], /named the page's recipe, and replayed as matching, its worst frame 15\.53 dB over the floor and its worst sound block at or over the floor 0\.4 dB over it; film a .* and replayed as matching, its worst frame 11\.2 dB over the floor;/);
 });
 
 test('a run whose film DIFFERS on replay still writes its report, and its summary names the film as differing', async (t) => {
@@ -2701,11 +2728,13 @@ test('a run replays every film it exported and the flash fixture\'s, with the fi
   assert.throws(() => requireReplays({ films: [{ name: 'stride', replay: { match: true } }], flashFixture: { general: 4, red: 5 } }),
     { message: 'browser: the flash fixture: its film was exported but never replayed' });
   // The summary gives the fixture's replay too.
-  const logged = [];
+  const logged = [], errors = [];
   t.mock.method(console, 'log', (line) => logged.push(line));
+  t.mock.method(console, 'error', (line) => errors.push(line));
   await main(['--json'], async () => ({ browser: 'Edge/1', mode: 'headless', pieces: [{ name: 'a' }], films: [], errors: [],
     flashFixture: { general: 4, red: 5, replay: { match: true, pictureMarginDb: 10, soundMarginDb: null } } }));
-  assert.match(logged[1], /warned of 4 general and 5 red flashes, and replayed as matching, its worst frame 10 dB over the floor; owned browser/);
+  assert.equal(JSON.parse(logged.join('\n')).flashFixture.replay.pictureMarginDb, 10);
+  assert.match(errors[0], /warned of 4 general and 5 red flashes, and replayed as matching, its worst frame 10 dB over the floor; owned browser/);
 });
 
 test('a run whose page or fixture Edge failed only to clean up still replays every film, then fails with the cleanup', async (t) => {
@@ -2869,4 +2898,22 @@ test('checkPlayFixture records parameter-slider session preservation and fails w
     checkPlayFixture({}, { timeoutMs: 60000 }, deps(makePlayed({ newDigest: 999 }))),
     /parameter slider move did not keep the session/,
   );
+});
+
+test('check-browser CLI under --json emits a structured refusal record on stdout via record.js cli()', () => {
+  const { spawnSync } = require('node:child_process');
+  const cliPath = path.resolve(__dirname, '..', 'tools', 'check-browser.js');
+  const bad = spawnSync(process.execPath, [cliPath, '--bogus', '--json'], { encoding: 'utf8', input: '' });
+  assert.equal(bad.status, 1);
+  const record = JSON.parse(bad.stdout);
+  assert.equal(record.ok, false);
+  assert.equal(record.error.code, 'unknown-option');
+  assert.equal(record.error.got, '--bogus');
+  assert.match(record.error.hint, /^--/);
+  assert.match(bad.stderr, /^browser: unknown option --bogus\nusage: /);
+
+  const plainBad = spawnSync(process.execPath, [cliPath, '--bogus'], { encoding: 'utf8', input: '' });
+  assert.equal(plainBad.status, 1);
+  assert.equal(plainBad.stdout, '');
+  assert.match(plainBad.stderr, /^browser: unknown option --bogus\nusage: /);
 });

@@ -62,7 +62,8 @@ test('doctor: parseArgs takes --need, --timeout-ms and --edge, and refuses anyth
   await t.test('an empty name', () => assert.throws(() => parseArgs(['--need', 'png,']), { message: 'doctor: --need takes svg, page, png or mp4, comma-separated, got ""\n' + USAGE }));
   await t.test('--need with nothing',() => assert.throws(() => parseArgs(['--need']), { message: 'doctor: --need takes svg, page, png or mp4, comma-separated, got nothing\n' + USAGE }));
   await t.test('a bad wait', () => assert.throws(() => parseArgs(['--timeout-ms', 'soon']), { message: /^doctor: --timeout-ms takes an integer .* got soon\n/ }));
-  await t.test('an unknown argument', () => assert.throws(() => parseArgs(['--png']), { message: 'doctor: unknown argument --png\n' + USAGE }));
+  await t.test('an unknown option', () => assert.throws(() => parseArgs(['--png']), { message: 'doctor: unknown option --png\n' + USAGE }));
+  await t.test('an unexpected positional argument', () => assert.throws(() => parseArgs(['extra']), { message: 'doctor: unexpected argument "extra"\n' + USAGE }));
 });
 
 test('doctor: a machine where every output works gives one record with each field the entry names', async () => {
@@ -70,8 +71,9 @@ test('doctor: a machine where every output works gives one record with each fiel
   const record = await doctor(parseArgs([]), { find: found, edge: fakeEdge(everything, seen), env: {}, platform: 'linux',
     ffmpeg: async () => ({ ok: true, version: '9.1' }), raster: () => ({ ok: true, package: 'skia-canvas', version: '4.0.2' }),
     audio: () => ({ ok: true, package: 'node-web-audio-api', version: '2.3.0' }) });
-  assert.deepEqual(Object.keys(record), ['ok', 'artifex', 'node', 'platform', 'arch', 'user', 'libraryRoot', 'browser', 'outputs', 'optional', 'ms']);
+  assert.deepEqual(Object.keys(record), ['ok', 'tool', 'artifex', 'node', 'platform', 'arch', 'user', 'libraryRoot', 'browser', 'outputs', 'optional', 'ms']);
   assert.equal(record.ok, true);
+  assert.equal(record.tool, 'doctor');
   assert.equal(record.artifex, require('../core/piece.js').VERSION);
   assert.equal(record.node, process.version);
   assert.equal(record.platform, 'linux');
@@ -168,16 +170,47 @@ test('doctor: --need exits 1 and ok is false exactly when a named output is not 
     const { code } = await run(['--need', 'svg,page,png,mp4'], found);
     assert.equal(code, 0);
   });
-  await t.test('a refused argument prints the refusal and no record', async () => {
+  await t.test('a refused argument prints prose on stderr and a JSON refusal record on stdout by default', async () => {
     const { code, lines, errors } = await run(['--need', 'webm']);
+    assert.equal(code, 1);
+    assert.equal(lines.length, 1);
+    const errRec = JSON.parse(lines[0]);
+    assert.equal(errRec.ok, false);
+    assert.equal(errRec.error.code, 'refused');
+    assert.match(errRec.error.message, /^doctor: --need takes svg, page, png or mp4/);
+    assert.match(errors[0], /^doctor: --need takes svg, page, png or mp4/);
+  });
+  await t.test('an unknown option emits unknown-option with got and hint by default', async () => {
+    const { code, lines, errors } = await run(['--ned']);
+    assert.equal(code, 1);
+    assert.equal(lines.length, 1);
+    const errRec = JSON.parse(lines[0]);
+    assert.equal(errRec.ok, false);
+    assert.equal(errRec.error.code, 'unknown-option');
+    assert.equal(errRec.error.got, '--ned');
+    assert.equal(errRec.error.hint, '--need');
+    assert.match(errors[0], /^doctor: unknown option --ned\n/);
+  });
+  await t.test('under --human a refused argument prints prose on stderr and nothing on stdout', async () => {
+    const { code, lines, errors } = await run(['--human', '--need', 'webm']);
     assert.equal(code, 1);
     assert.deepEqual(lines, []);
     assert.match(errors[0], /^doctor: --need takes svg, page, png or mp4/);
   });
-  await t.test('--help prints the usage line and nothing else', async () => {
+  await t.test('--help prints the usage line and --help --json prints a JSON usage record', async () => {
     const { code, lines } = await run(['--help']);
     assert.equal(code, 0);
     assert.deepEqual(lines, [USAGE]);
+    const jsonHelp = await run(['--help', '--json']);
+    assert.equal(jsonHelp.code, 0);
+    assert.equal(jsonHelp.lines.length, 1);
+    assert.deepEqual(JSON.parse(jsonHelp.lines[0]), { ok: true, tool: 'doctor', usage: USAGE });
+    const shortJsonHelp = await run(['-h', '--json']);
+    assert.equal(shortJsonHelp.code, 0);
+    assert.deepEqual(JSON.parse(shortJsonHelp.lines[0]), { ok: true, tool: 'doctor', usage: USAGE });
+    const humanHelp = await run(['--help', '--human']);
+    assert.equal(humanHelp.code, 0);
+    assert.deepEqual(humanHelp.lines, [USAGE]);
   });
 });
 
@@ -280,7 +313,7 @@ test('doctor: --json is idempotent with default JSON and --human prints a plain-
     assert.equal(parseArgs(['--human']).human, true);
     assert.throws(() => parseArgs(['--json', '--human']), { message: 'doctor: give --json or --human, not both\n' + USAGE });
     assert.throws(() => parseArgs(['--human', '--json']), { message: 'doctor: give --json or --human, not both\n' + USAGE });
-    assert.throws(() => parseArgs(['-x']), { message: 'doctor: unknown argument -x\n' + USAGE });
+    assert.throws(() => parseArgs(['-x']), { message: 'doctor: unknown option -x\n' + USAGE });
     assert.equal(parseArgs(['--json', '--human', '--help']).help, true);
   });
 
@@ -290,6 +323,7 @@ test('doctor: --json is idempotent with default JSON and --human prints a plain-
     assert.equal(plain.code, 0);
     assert.equal(explicit.code, 0);
     const a = JSON.parse(plain.lines[0]), b = JSON.parse(explicit.lines[0]);
+    assert.equal(a.tool, 'doctor');
     delete a.ms; delete b.ms;
     assert.deepEqual(b, a);
     const refused = await run(['--json', '--need', 'gif']);

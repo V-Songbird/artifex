@@ -509,8 +509,10 @@ async function main(args = process.argv.slice(2), run = countFlashes, cwd = call
     // The marked picture with its size, from its PNG's IHDR.
     ...(target.markFile && markPng && { mark: { path: target.markFile, width: Buffer.from(markPng, 'base64').readUInt32BE(16), height: Buffer.from(markPng, 'base64').readUInt32BE(20) } }),
   };
+  const failed = Array.isArray(output.over) && output.over.length > 0;
+  if (failed) process.exitCode = 1;
   if (options.json) {
-    console.log(success('flashes', output));
+    console.log(success('flashes', { ...output, ok: !failed }));
     return;
   }
   for (const line of formatSummary(output, target.markFile && markPng ? target.markFile : null)) console.log(line);

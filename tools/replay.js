@@ -1579,7 +1579,7 @@ async function main(args = process.argv.slice(2), run = replay, dir) {
   const result = await run(options.file, options);
   // A --dump folder that failed a write after the comparison, once per folder.
   const unwritten = new Set([result, ...(result.scenes || [])].map((r) => r.dumpError).filter(Boolean));
-  const failed = options.seed === undefined && (!result.match || unwritten.size > 0);
+  const failed = unwritten.size > 0 || (options.seed === undefined && !result.match);
   // ok is false whenever the replay fails (a mismatch or an unwritten --dump) and exit code is 1.
   if (options.json) console.log(success('replay', { ...result, ok: !failed }));
   // Under --json stdout holds only the report, so the verdict and scene lines go to stderr.
@@ -1591,7 +1591,9 @@ async function main(args = process.argv.slice(2), run = replay, dir) {
     // A comparison, not a verdict: another seed is meant to differ.
     const was = result.manifest.savedSeed;
     say(`replay: ${result.file} (${result.type}, ${result.manifest.piece}) against its recipe at seed ${options.seed}${was === undefined ? ', the seed it was made at' : ` instead of its own seed ${was}`}: ${result.match ? 'the same picture' : 'differs'}; ${result.detail}`);
+    for (const cause of unwritten) console.error(cause);
     if (!options.json) console.log('report: ' + slash(await saveReport('replay-' + path.basename(result.file) + '-seed' + options.seed, result, dir ?? reportDirectory(result.file))));
+    if (unwritten.size) process.exitCode = 1;
     return;
   }
   const differs = `DIFFERS: the file is not what its recipe draws on Artifex ${VERSION}, so it was changed after export, made by another version${result.type === 'svg' ? '' : ' or browser'}, or its piece has changed since`;

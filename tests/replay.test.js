@@ -2362,4 +2362,28 @@ test('replay --json emits ok: false on mismatch or dumpError while keeping ok: t
     assert.equal(r.record.ok, true);
     assert.equal(r.record.match, false);
   });
+
+  await t.test('--seed --dump fails closed (ok: false, exit code 1, error on stderr) when dumpError is present', async () => {
+    const dir = scratch(t);
+    const dumpErr = 'replay: --dump cannot write into the folder /nope: EACCES';
+    const seedDump = {
+      file: path.join(dir, 'a.mp4'), type: 'mp4', manifest: { piece: 'a', seed: 4, savedSeed: 1 },
+      match: false, detail: 'differs', dumpError: dumpErr,
+    };
+    const jsonRes = await runJson([seedDump.file, '--seed', '4', '--dump', 'd', '--json'], seedDump);
+    assert.equal(jsonRes.code, 1);
+    assert.equal(jsonRes.record.ok, false);
+    assert.equal(jsonRes.record.dumpError, dumpErr);
+    assert.ok(jsonRes.err.includes(dumpErr), 'dumpError is printed to stderr under --json');
+
+    const plainOut = [], plainErr = [];
+    t.mock.method(console, 'log', (line) => plainOut.push(String(line)));
+    t.mock.method(console, 'error', (line) => plainErr.push(String(line)));
+    process.exitCode = undefined;
+    try { await main([seedDump.file, '--seed', '4', '--dump', 'd'], async () => seedDump, dir); } finally { t.mock.restoreAll(); }
+    assert.equal(process.exitCode, 1);
+    process.exitCode = undefined;
+    assert.deepEqual(plainErr, [dumpErr]);
+    assert.match(plainOut[0], /against its recipe at seed 4 instead of its own seed 1: differs;/);
+  });
 });

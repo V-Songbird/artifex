@@ -91,10 +91,8 @@ test('artifex --help --json prints the index as one record: name, summary and us
     if (c.name === 'inspect') {
       // inspect is seeds --inspect: the --inspect form of seeds' usage, named as artifex inspect.
       assert.match(c.usage, /^artifex inspect <piece> \[--frames N \| --at s,s,\.\.\. \| .*\[--timeout-ms N\] \[--edge PATH\] \[--browser-arg ARG\]$/);
-      assert.ok((' | ' + own + ' | ').includes(' | ' + c.usage.replace('artifex inspect <piece>', 'artifex seeds <piece> --inspect') + ' | '), c.usage);
-    } else {
-      assert.equal(c.usage, own, c.name);
     }
+    assert.equal(c.usage, own, c.name);
   }
 });
 
@@ -104,10 +102,7 @@ test('every indexed command answers --help with exit 0 and a usage line naming a
     assert.equal(r.status, 0, `${name}: ${r.stderr}`);
     const usage = r.stdout.split('\n').find((l) => l.startsWith('usage: '));
     assert.ok(usage, `${name} --help prints no usage line: ${r.stdout}`);
-    // inspect is seeds --inspect, so its help is seeds' own.
-    const own = name === 'inspect' ? 'seeds' : name;
-    assert.ok(usage.startsWith(`usage: artifex ${own} `), `${name}: ${usage.slice(0, 120)}`);
-    if (name === 'inspect') assert.ok(usage.includes(`artifex seeds <piece> --inspect`), 'seeds usage names --inspect');
+    assert.ok(usage.startsWith(`usage: artifex ${name} `), `${name}: ${usage.slice(0, 120)}`);
   }
 });
 

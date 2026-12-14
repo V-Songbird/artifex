@@ -20,7 +20,7 @@ const { VERSION } = require('../core/piece.js');
 const { filmConfig, soundConfig } = require('../core/film.js');
 const { findEdge, browserCandidates, withEdge, evaluate, waitFor, timeoutArg } = require('./check-browser.js');
 const { callerDirectory } = require('./piece-input.js');
-const { failure } = require('./record.js');
+const { success, failure } = require('./record.js');
 
 const OUTPUTS = ['svg', 'page', 'png', 'mp4'];
 const TIMEOUT_MS = 4000;
@@ -46,7 +46,8 @@ function parseArgs(args) {
       if (!args[i + 1] || args[i + 1].startsWith('--')) throw refuse('--edge needs the path to the browser');
       options.edge = args[++i];
     } else if (arg === '--timeout-ms') options.timeoutMs = timeoutArg(args[++i] ?? 'nothing', refuse, { fallback: TIMEOUT_MS });
-    else throw refuse('unknown argument ' + arg);
+    else if (arg.startsWith('-')) throw refuse('unknown option ' + arg);
+    else throw refuse('unexpected argument "' + arg + '"');
   }
   if (!options.help && options.json && options.human) throw refuse('give --json or --human, not both');
   return options;
@@ -136,6 +137,7 @@ async function doctor(options, { find = findEdge, edge = withEdge, ffmpeg = prob
   const outputs = { svg: { ok: true }, page: { ok: true }, png, mp4 };
   return {
     ok: options.need.every((name) => outputs[name].ok),
+    tool: 'doctor',
     artifex: VERSION,
     node: process.version,
     platform,
@@ -183,15 +185,21 @@ async function main(args = process.argv.slice(2), { print = console.log, printEr
   let options;
   try { options = parseArgs(args); } catch (error) {
     printError(error.message);
-    if (args.includes('--json') && !args.includes('--human')) print(JSON.stringify({ ok: false, error: failure(error) }));
+    if (!args.includes('--human')) print(JSON.stringify({ ok: false, error: failure(error) }));
     return 1;
   }
-  if (options.help) { print(USAGE); return 0; }
+  if (options.help) { print(options.json && !options.human ? success('doctor', { usage: USAGE }) : USAGE); return 0; }
   const record = await doctor(options, deps);
   print(options.human ? formatHuman(record) : JSON.stringify(record));
   return record.ok ? 0 : 1;
 }
 
-if (require.main === module) main().then((code) => { process.exitCode = code; }, (error) => { console.error(error.message); process.exitCode = 1; });
+if (require.main === module) {
+  main().then((code) => { process.exitCode = code; }, (error) => {
+    console.error(error.message);
+    if (!process.argv.slice(2).includes('--human')) console.log(JSON.stringify({ ok: false, error: failure(error) }));
+    process.exitCode = 1;
+  });
+}
 
 module.exports = { parseArgs, doctor, formatHuman, main, browserSource, probeFfmpeg, probeNodeRaster, probeNodeAudio, USAGE };
