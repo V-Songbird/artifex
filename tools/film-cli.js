@@ -34,9 +34,8 @@ const { validate, atBox, parseReframe, solve } = require('../core/piece.js');
 const { withEdge, waitFor, evaluate, evaluateInPieces, pageErrors, FORCED, timeoutArg, rasterArg, withRaster } = require('./check-browser.js');
 const { callerDirectory, shown, quote, hint, resolvePiece, outputDirectory, sessionInput, autoSessionInput, scriptArg, scriptedSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
-const { SOUND_HELPERS, soundPicture, soundSummary, drawSound, silentSpans, contactList, SOUND_WAVE, SOUND_ROWS } = require('./contact-sheet.js');
-// soundInPage runs in Node too (in tests); contact-sheet keeps soundSquares only in the helpers it serializes.
-const soundSquares = new Function(SOUND_HELPERS + '\nreturn soundSquares;')();
+const { contactList } = require('./contact-sheet.js');
+const { SOUND_HELPERS, soundSquares, soundPicture, soundSummary, drawSound, silentSpans, SOUND_WAVE, SOUND_ROWS } = require('./lib/sound-metrics.js');
 const { parseCheck, cueFrames, filmChecks, checkLine } = require('./check-run.js');
 
 const USAGE = 'usage: artifex film <piece | ./piece.cjs> [--out file.mp4] [--seed n] [--scale n, default 1920 / long edge, at least 1] [--bitrate bit/s] [--shutter n] [--reframe t:WxH,t:WxH,...]'
@@ -300,7 +299,7 @@ async function readFilmBytes(client, length, slice = TRANSFER_SLICE) {
   return written === length ? bytes : bytes.subarray(0, written);
 }
 
-// Serialized into the page beside contact-sheet's SOUND_HELPERS, soundPicture,
+// Serialized into the page beside sound-metrics's SOUND_HELPERS, soundPicture,
 // soundSummary, drawSound and silentSpans. The saved film's soundtrack as the browser decodes it from
 // the file's `bytes`, AAC or Opus, drawn as a time strip's --sound picture
 // `width` pixels wide with the frames a nine-frame strip shows marked, a

@@ -12359,6 +12359,34 @@ const MUTATIONS = [
     to: '',
     expect: 'doctor: --json is idempotent with default JSON and --human prints a plain-text summary with the same exit code',
   },
+  {
+    why: 'seeds --json emits ok: true even when drawn cells fail',
+    file: 'tools/contact-sheet.js',
+    from: "      record = success('seeds', { ...sheet, ok: failures === 0 });",
+    to: "      record = success('seeds', sheet);",
+    expect: 'contact sheet: main() sets exit code 1 when a drawn sheet has failed cells, keeping its JSON on stdout',
+  },
+  {
+    why: 'seeds accepts unknown single-hyphen flags as piece names instead of refusing them',
+    file: 'tools/contact-sheet.js',
+    from: "    else if (arg.startsWith('-')) throw new Error(`seeds: unknown option ${arg}\\n${USAGE}`);",
+    to: "    else if (arg.startsWith('--')) throw new Error(`seeds: unknown option ${arg}\\n${USAGE}`);",
+    expect: 'contact sheet: unknown short flags are refused instead of read as piece names',
+  },
+  {
+    why: 'seeds --plan accepts unknown single-hyphen flags as piece names instead of refusing them',
+    file: 'tools/contact-sheet.js',
+    from: "    } else if (arg.startsWith('-')) throw refuse(`--plan takes one piece, --seed and --json, got ${arg}`);",
+    to: "    } else if (arg.startsWith('--')) throw refuse(`--plan takes one piece, --seed and --json, got ${arg}`);",
+    expect: 'contact sheet: unknown short flags are refused instead of read as piece names',
+  },
+  {
+    why: 'seeds --help --all hides specialist inspection flags',
+    file: 'tools/contact-sheet.js',
+    from: "  if (argv.includes('--help') || argv.includes('-h')) return print(argv.includes('--all') ? HELP_ALL : USAGE);",
+    to: "  if (argv.includes('--help') || argv.includes('-h')) return print(USAGE);",
+    expect: 'contact sheet: --help prints compact usage and --help --all groups specialist inspection flags',
+  },
 
 ];
 

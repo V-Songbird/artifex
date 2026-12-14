@@ -939,3 +939,9 @@ test('film: --fps sets a session film frame rate, validates arguments and target
   await exportFilm({ name: 'smooth', external: { piece: EXAMPLES.readout, source: '' }, session: { file: { piece: 'smooth', ticks: 2 }, name: 'run.session.json', fps: 60 } }, {}, {}, undefined, edge);
   assert.ok(sent.some((e) => e.includes('"fps":60')), 'exportFilm forwards session.fps to exportInPage');
 });
+
+test('film: imports shared sound metrics directly without new Function(SOUND_HELPERS)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'tools', 'film-cli.js'), 'utf8');
+  assert.doesNotMatch(src, /new Function\s*\(/, 'film-cli.js must not eval SOUND_HELPERS with new Function');
+  assert.match(src, /require\(['"]\.\/lib\/sound-metrics\.js['"]\)/, 'film-cli.js imports tools/lib/sound-metrics.js');
+});

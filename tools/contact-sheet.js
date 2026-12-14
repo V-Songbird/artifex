@@ -49,7 +49,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { bundle, checkParses, reach } = require('./build-page.js');
+const { bundle, checkParses, reach, MODULES } = require('./build-page.js');
 const { captureSheet, writePieces, removeGoneSections, timeoutArg, rasterArg, withRaster, withEdge, evaluate, evaluateInPieces, waitFor, pageErrors, SHEET_PROGRESS } = require('./check-browser.js');
 const EXAMPLES = require('../examples/index.js');
 const { validate, atBox, parseReframe, solve } = require('../core/piece.js');
@@ -61,6 +61,8 @@ const { callerDirectory, isPiecePath, loadExternal, shown, outputDirectory, hint
 const { pieceHint, styleCause } = require('./styles.js');
 const { decodePng } = require('./measure-reference.js');
 const { decode: decodeImage } = require('./image.js');
+const { success } = require('./record.js');
+const { SOUND_WAVE, SOUND_ROWS, SOUND_HELPERS, soundPicture, soundSummary, soundStems, shotGaps, silentSpans, soundProfile, drawSound } = require('./lib/sound-metrics.js');
 
 function planSheet(p, count, paramNames = [], seeds = null) {
   if (seeds && paramNames.length !== 1) throw refuse(SEEDS_NEED_ONE_PARAM);
@@ -1359,120 +1361,6 @@ function measureFrame(ctx, draw, read, scale) {
 // and as many columns as fit this many CSS pixels share a row.
 const STRIP_CELL = 640, STRIP_WIDTH = 2048;
 
-// A --sound strip's soundtrack picture: the waveform's height and the
-// spectrogram's rows, in canvas pixels.
-const SOUND_WAVE = 128, SOUND_ROWS = 192;
-
-/**
- * The running sum of the channels' mean power per sample, `n + 1` long: the mean
- * power over samples a to b is (squares[b] - squares[a]) / (b - a). soundPicture
- * and soundProfile take it as an optional last argument, so a page builds it
- * once for both. Serialized with them.
- */
-function soundSquares(channels) {
-  const n = channels.length ? channels[0].length : 0, C = channels.length;
-  const squares = new Float64Array(n + 1);
-  for (let i = 0; i < n; i++) {
-    let sum = 0;
-    for (const ch of channels) sum += ch[i] * ch[i];
-    squares[i + 1] = squares[i] + sum / C;
-  }
-  return squares;
-}
-
-/**
- * An in-place radix-2 transform of `N` points (a power of two), as a function of
- * the real and imaginary arrays: the bit-reversal swaps are listed once here,
- * not rebuilt per call. Serialized with soundPicture and soundProfile.
- */
-function soundFft(N) {
-  const swaps = [];
-  for (let i = 1, j = 0; i < N; i++) {
-    let bit = N >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) swaps.push(i, j);
-  }
-  return (re, im) => {
-    for (let s = 0; s < swaps.length; s += 2) {
-      const i = swaps[s], j = swaps[s + 1];
-      [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]];
-    }
-    for (let len = 2; len <= N; len <<= 1) {
-      const wr = Math.cos((-2 * Math.PI) / len), wi = Math.sin((-2 * Math.PI) / len);
-      for (let i = 0; i < N; i += len) {
-        for (let k = 0, cr = 1, ci = 0; k < len / 2; k++) {
-          const p = i + k, q = p + len / 2, tr = re[q] * cr - im[q] * ci, ti = re[q] * ci + im[q] * cr;
-          re[q] = re[p] - tr; im[q] = im[p] - ti; re[p] += tr; im[p] += ti;
-          const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
-        }
-      }
-    }
-  };
-}
-
-/**
- * A soundtrack's picture, `columns` wide across its whole length, from its
- * channels' Float32Arrays at `rate` samples a second. Each column holds the
- * lowest and highest sample of any channel (`low`, `high`); `rms`, the RMS
- * over 50 ms around the column's middle in dBFS, the loudness envelope; and a
- * spectrogram column of `rows` bands spaced evenly in log frequency from
- * `from` to `to` Hz, bottom row first, each band its loudest bin of a
- * 4096-point Hann-windowed transform around the column's middle, in dB where
- * a full-scale sine reads 0. Levels are the channels' mean power, so a sound
- * panned to one side is not halved and one in antiphase does not vanish.
- * Serialized into the strip page, so beyond its arguments it reads only
- * soundSquares and soundFft, so a page puts SOUND_HELPERS before it. `squares` is optional, the prefix soundSquares builds, so
- * a caller that also runs soundProfile builds it once. A
- * soundtrack with no samples has no time axis to draw, so it is refused by name.
- */
-function soundPicture(channels, rate, columns, rows, squares) {
-  const n = channels.length ? channels[0].length : 0, C = channels.length;
-  if (!n) throw new Error('the soundtrack holds no samples, so there is nothing to draw');
-  if (!squares) squares = soundSquares(channels);
-  const N = 4096, fft = soundFft(N), from = 40, to = Math.min(16000, rate / 2), half = Math.round(rate * 0.025);
-  const hann = Float64Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N));
-  // Each row's bins: those nearest its band's edges, at least one.
-  const bins = Array.from({ length: rows }, (_, r) => {
-    const k0 = Math.round((from * (to / from) ** (r / rows) * N) / rate);
-    return [k0, Math.max(k0, Math.round((from * (to / from) ** ((r + 1) / rows) * N) / rate) - 1)];
-  });
-  const low = new Float32Array(columns), high = new Float32Array(columns), rms = new Float32Array(columns);
-  const spectrum = new Float32Array(columns * rows), re = new Float64Array(N), im = new Float64Array(N), power = new Float64Array(N / 2 + 1);
-  for (let c = 0; c < columns; c++) {
-    const a = Math.floor((c * n) / columns), b = Math.max(a + 1, Math.floor(((c + 1) * n) / columns)), mid = (a + b) >> 1;
-    let lo = Infinity, hi = -Infinity;
-    for (const ch of channels) for (let i = a; i < Math.min(b, n); i++) { lo = Math.min(lo, ch[i]); hi = Math.max(hi, ch[i]); }
-    low[c] = lo; high[c] = hi;
-    const w0 = Math.max(0, mid - half), w1 = Math.min(n, mid + half);
-    rms[c] = 10 * Math.log10(Math.max(1e-12, (squares[w1] - squares[w0]) / Math.max(1, w1 - w0)));
-    power.fill(0);
-    for (const ch of channels) {
-      for (let i = 0, s = mid - N / 2; i < N; i++, s++) { re[i] = s >= 0 && s < n ? ch[s] * hann[i] : 0; im[i] = 0; }
-      fft(re, im);
-      for (let k = 0; k <= N / 2; k++) power[k] += (re[k] * re[k] + im[k] * im[k]) / C;
-    }
-    // A full-scale sine centred on a bin peaks at N / 4 through the window.
-    for (let r = 0; r < rows; r++) {
-      let top = 0;
-      for (let k = bins[r][0]; k <= bins[r][1]; k++) top = Math.max(top, power[k]);
-      spectrum[c * rows + r] = 10 * Math.log10(Math.max(1e-12, (top * 16) / (N * N)));
-    }
-  }
-  return { columns, rows, from, to, seconds: n / rate, low, high, rms, spectrum };
-}
-
-// Serialized beside soundPicture: its `pic`'s peak sample in dBFS and the
-// lowest and highest of its envelope, { peakDb, rmsDb: { min, max } }.
-function soundSummary(pic) {
-  let peak = 0, min = Infinity, max = -Infinity;
-  for (let c = 0; c < pic.columns; c++) {
-    peak = Math.max(peak, -pic.low[c], pic.high[c]);
-    min = Math.min(min, pic.rms[c]); max = Math.max(max, pic.rms[c]);
-  }
-  return { peakDb: 20 * Math.log10(Math.max(1e-12, peak)), rmsDb: { min, max } };
-}
-
 /**
  * Each beat of a film's beat sheet, `list` (the built state's `cues.beats`),
  * against a time strip's `cells` ({ frame, change, error }) and their
@@ -1543,277 +1431,6 @@ function beatSummary(list, frames, hz, cells, lumas, sound) {
     }
     return beat;
   });
-}
-
-/**
- * The film scaffold's sound rows, `rows` (the built state's `cues.sounds`),
- * split into three stems the --sound strip renders apart: `events`, every
- * other voice; `bed`, the voices that swell in, with an attack of 0.5 s or
- * more, as the guide's bed does; and `ambience`, the rows with an `ambience`. Rows marked with a `role`
- * (music, sting) go in no stem. Null unless `rows` is a non-empty list of
- * objects, each with a `voice` or an `ambience` object. Serialized into the
- * --sound strip page, so it reads nothing beyond its argument.
- */
-function soundStems(rows) {
-  const object = (o) => o !== null && typeof o === 'object';
-  const kinds = ['voice', 'ambience', 'pluck', 'struck', 'subtractive', 'formant', 'bowed', 'reed', 'impact', 'drum', 'shaker', 'friction', 'bubble', 'wind', 'texture', 'chip', 'foley', 'instrument', 'custom'];
-  if (!Array.isArray(rows) || !rows.length || !rows.every((r) => object(r) && kinds.some((k) => (k === 'foley' ? Array.isArray(r.foley) : object(r[k]))))) return null;
-  // A voice or texture that takes this long to swell in is a bed; a caused event starts faster than that.
-  const SWELL = 0.5;
-  const stems = { events: [], bed: [], ambience: [] };
-  for (const r of rows) {
-    if (r.role) continue;
-    if (object(r.ambience)) stems.ambience.push(r);
-    else {
-      const attack = r.voice?.attack ?? r.struck?.attack ?? r.subtractive?.attack ?? r.formant?.attack ?? r.bowed?.attack ?? r.reed?.attack ?? r.wind?.fade ?? r.texture?.fade ?? r.custom?.swell ?? 0;
-      stems[attack >= SWELL ? 'bed' : 'events'].push(r);
-    }
-  }
-  return stems;
-}
-
-/**
- * Each shot's loudest events, bed and ambience, and how far the bed and the
- * ambience sit under the events, against the guide's minimums. `spans` are
- * { shot, start, end } in frames at `hz`; `stems` is { rate, events, bed,
- * ambience }, each of the three soundSquares' prefix of that stem rendered
- * alone. A stem's level in a span is its loudest 50 ms mean power there (in
- * 10 ms steps, the whole span when shorter), in dB to 0.1, null under -90 dB.
- * `bedGapDb` and `ambienceGapDb` are the events' level minus the bed's and the
- * ambience's, null when either is; `short` names 'bed' under 10 dB and
- * 'ambience' under 20 dB. Serialized into the --sound strip page.
- */
-function shotGaps(spans, hz, stems) {
-  // The guide's minimums: a bed 10 to 20 dB under the events, an ambience 20 dB or more.
-  const BED = 10, AMBIENCE = 20;
-  const rate = stems.rate, w = Math.round(0.05 * rate), step = Math.max(1, Math.round(0.01 * rate));
-  const db = (x) => (x === null ? null : +x.toFixed(1));
-  const loudest = (squares, a, b) => {
-    b = Math.min(b, squares.length - 1);
-    if (b <= a) return null;
-    const n = Math.min(w, b - a);
-    let top = 0;
-    for (let s = a; ; s = Math.min(s + step, b - n)) {
-      top = Math.max(top, (squares[s + n] - squares[s]) / n);
-      if (s === b - n) break;
-    }
-    const level = 10 * Math.log10(Math.max(1e-12, top));
-    return level < -90 ? null : db(level);
-  };
-  return spans.map((s) => {
-    const a = Math.round((s.start / hz) * rate), b = Math.round((s.end / hz) * rate);
-    const eventsDb = loudest(stems.events, a, b), bedDb = loudest(stems.bed, a, b), ambienceDb = loudest(stems.ambience, a, b);
-    const gap = (x) => (eventsDb === null || x === null ? null : db(eventsDb - x));
-    const bedGapDb = gap(bedDb), ambienceGapDb = gap(ambienceDb);
-    const short = [...(bedGapDb !== null && bedGapDb < BED ? ['bed'] : []), ...(ambienceGapDb !== null && ambienceGapDb < AMBIENCE ? ['ambience'] : [])];
-    return { shot: s.shot, start: s.start, end: s.end, eventsDb, bedDb, ambienceDb, bedGapDb, ambienceGapDb, short };
-  });
-}
-
-/**
- * The silent stretches of a soundtrack: where the channels' mean power over
- * consecutive 50 ms blocks (from 0, the last block cut at the track's end)
- * stays under -60 dBFS, the floor of the strip's RMS line, for 0.5 s or more.
- * `squares` is soundSquares' prefix at `rate` samples a second. Each stretch
- * is { from, to } in seconds to 0.001; a silent track is one stretch from 0 to
- * its length, and a track with no samples has none. Serialized into the
- * --sound strip page.
- */
-function silentSpans(squares, rate) {
-  const FLOOR = -60, LEAST = 0.5;
-  const n = squares.length - 1, w = Math.max(1, Math.round(0.05 * rate)), spans = [];
-  let start = null;
-  for (let a = 0; a < n; a += w) {
-    const b = Math.min(n, a + w), quiet = 10 * Math.log10(Math.max(1e-12, (squares[b] - squares[a]) / (b - a))) < FLOOR;
-    if (quiet && start === null) start = a;
-    if ((!quiet || b === n) && start !== null) {
-      const end = quiet ? b : a;
-      if ((end - start) / rate >= LEAST) spans.push({ from: +(start / rate).toFixed(3), to: +(end / rate).toFixed(3) });
-      start = null;
-    }
-  }
-  return spans;
-}
-
-/**
- * The sound events in `channels` at `rate` Hz and the shape of each, so a
- * soundtrack can be compared with a reference by numbers. The envelope is the
- * channels' mean power over 5 ms around each millisecond, in dB, silence at
- * -120 after the track; 5 ms holds half a period of 100 Hz, and a lower tone
- * ripples in it, by about 15 dB at 20 Hz. An event is an envelope peak within
- * 50 dB of the loudest point, the first point within 1 dB of the highest in
- * 50 ms either side (so a held sound peaks where its rise ends), that highest
- * point at least 12 dB above the lowest point in the track's 50 ms before of
- * the power over 25 ms, half a period of 20 Hz, so a steady low tone's ripple
- * is no event and neither is sound that holds its level from the track's start
- * (a peak found the same way in the track's first difference, 0 at the first
- * sample and tilted 6 dB per octave toward the highs, also counts where the
- * whole signal has none within 50 ms, unless one sample's difference holds
- * over half of its 5 ms window's and the first difference's power over the
- * 5 ms after that sample stays under 12 dB over the 5 ms before it, so a
- * bright hit under a loud low bed's ripple, or over a low sound's decaying
- * tail, is one at any phase of that ripple and of its own onset, while a
- * sound cut, stepped or flipped mid-waveform is none, its
- * seconds, attack, decay and span measured on that envelope and its peakDb
- * on the plain one);
- * one there is an event when the level it falls back to is 12 dB under that
- * point: the lowest 25 ms mean while, in 50 ms steps from the peak, one of
- * every two steps ends lower than any before, however slowly. Each
- * event gives `seconds`, that first point, and `peakDb`, the highest point in
- * the 50 ms from it; `attackMs`, from its onset, the last point before
- * `seconds` within 3 dB of the lowest level in the 50 ms before it, or 20 dB
- * under the peak when that is later; `decayMs`, from `seconds` to the first
- * point 20 dB under the peak before the next event; `octaves`, each octave
- * band's share of the power from 31 Hz to 16 kHz over the event's span, from
- * the onset to where the envelope first comes back to either level, at most
- * 8192 samples, weighted fully from its start so an onset keeps its share and
- * faded over its last quarter; and `centroidHz`, that power's mean frequency.
- * An event at the track's start that counts only because it falls takes that
- * level as the level under it, so a bed under it stays out of its attack, span
- * and octaves, short decay or long, as it does for the same hit later in the
- * track, though its attack can read 1 ms shorter, its rise cut by the track's
- * first sample. `median` is each value's median over the events that have it. Serialized
- * into the --sound strip page and the --sound-reference page, each of which
- * must define SOUND_HELPERS (soundSquares and soundFft) beside it.
- * `squares` is optional, as in soundPicture.
- */
-function soundProfile(channels, rate, squares) {
-  const C = channels.length, n = C ? channels[0].length : 0;
-  const B = Math.max(1, Math.round(rate / 1000)), K = Math.floor(n / B), half = Math.round(2.5 * B);
-  if (!squares) squares = soundSquares(channels);
-  // `bright` sums the mean square of each channel's first difference, which
-  // tilts the spectrum 6 dB per octave toward the highs, so a bright hit
-  // rises out of a loud low bed there. The difference is 0 at the first
-  // sample, so a track that starts mid-waveform gains no step there.
-  const bright = new Float64Array(n + 1);
-  for (let i = 1; i < n; i++) {
-    let sum = 0;
-    for (const ch of channels) { const d = ch[i] - ch[i - 1]; sum += d * d; }
-    bright[i + 1] = bright[i] + sum / C;
-  }
-  // `env` over 5 ms; `mean` over 25 ms, half a period of 20 Hz, where a low tone's ripple in `env` evens out.
-  const env = new Float64Array(K), mean = new Float64Array(K), brightEnv = new Float64Array(K), brightMean = new Float64Array(K);
-  const level = (sums, mid, h) => 10 * Math.log10(Math.max(1e-12, (sums[Math.min(n, mid + h)] - sums[Math.max(0, mid - h)]) / (2 * h)));
-  for (let k = 0; k < K; k++) {
-    const mid = k * B + (B >> 1);
-    env[k] = level(squares, mid, half); mean[k] = level(squares, mid, 5 * half);
-    brightEnv[k] = level(bright, mid, half); brightMean[k] = level(bright, mid, 5 * half);
-  }
-  let loudest = -Infinity;
-  for (let k = 0; k < K; k++) loudest = Math.max(loudest, env[k]);
-  // The peaks of envelope `E` with its 25 ms mean `M`, each to be measured on `E`.
-  const peaksOf = (E, M) => {
-    const found = [];
-    for (let k = 0; k < K; k++) {
-      if (env[k] < loudest - 50) continue;
-      // The first point within 1 dB of the highest in 50 ms either side, so a
-      // sound that rises and holds its level peaks where its rise ends, not at
-      // whichever ripple of its sustain stands highest.
-      let top = -Infinity, low = Infinity;
-      for (let j = Math.max(0, k - 50); j <= Math.min(K - 1, k + 50); j++) top = Math.max(top, E[j]);
-      let first = E[k] >= top - 1;
-      for (let j = Math.max(0, k - 50); first && j < k; j++) first = E[j] < top - 1;
-      for (let j = Math.max(0, k - 50); j < k; j++) low = Math.min(low, M[j]);
-      // A sound in the track's first 50 ms has no 50 ms before it. Walk its 25 ms
-      // mean forward in 50 ms steps for as long as one of every two steps ends
-      // lower than any step before, so the walk crosses a quick next hit but not
-      // a level that holds: the lowest point on the way, until the walk stops or
-      // the track ends, is the level it falls back to. It is an event when that level is 12 dB
-      // under its peak, so a hit at the first sample is one, short or long, also
-      // when more hits follow; sound that holds its level from the start, a bed
-      // or room tone, is no event, nor one that holds and then fades. The walk
-      // also stops 23 dB under the peak: from there the event's rest level is
-      // 20 dB under its peak however much lower it goes, so a long fade from
-      // the first sample costs no more than its first 23 dB.
-      let start = false, under = low;
-      if (first && k < 50 && low > top - 12) {
-        under = Infinity;
-        for (let j = k, lowest = top, miss = 0; j < K - 1 && miss < 2 && under > top - 23; ) {
-          const to = Math.min(K - 1, j + 50);
-          while (j < to) under = Math.min(under, M[++j]);
-          if (M[j] < lowest) { lowest = M[j]; miss = 0; } else miss++;
-        }
-        start = under <= top - 12;
-      }
-      if (first && (low <= top - 12 || start)) found.push({ k, top, start, under, E });
-    }
-    return found;
-  };
-  // A peak of the first difference counts where the whole signal has none
-  // within 50 ms: a bright hit that does not rise 12 dB over a loud low bed,
-  // also over a low sound's decaying tail. Not where one sample's difference
-  // holds over half of the 5 ms window's and nothing new sounds after it: a
-  // sound cut, gated, spliced or flipped mid-waveform, to silence or to any
-  // level, steps once in its first difference and brings no new sound. A hit
-  // that starts abruptly on a sample away from zero steps once too, whatever
-  // its phase, and then sounds: the first difference's mean power over the
-  // 5 ms after that sample stands 12 dB or more over the 5 ms before it.
-  const step = ({ k }) => {
-    const mid = k * B + (B >> 1), from = Math.max(1, mid - half), to = Math.min(n, mid + half);
-    let most = 0, at = from;
-    for (let i = from; i < to; i++) {
-      let sum = 0;
-      for (const ch of channels) { const d = ch[i] - ch[i - 1]; sum += d * d; }
-      if (sum / C > most) { most = sum / C; at = i; }
-    }
-    if (most <= (bright[to] - bright[from]) / 2) return false;
-    // bright[i + 1] - bright[i] is sample i's difference, so both sums leave `at` out.
-    const before = bright[at] - bright[Math.max(0, at - 2 * half)], after = bright[Math.min(n, at + 1 + 2 * half)] - bright[at + 1];
-    return after < 16 * before;
-  };
-  const plain = peaksOf(env, mean);
-  const peaks = plain.concat(peaksOf(brightEnv, brightMean).filter((p) => plain.every((q) => Math.abs(q.k - p.k) > 50) && !step(p))).sort((a, b) => a.k - b.k);
-  const N = 8192, fft = soundFft(N), re = new Float64Array(N), im = new Float64Array(N), power = new Float64Array(N / 2 + 1);
-  const keys = [31, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
-  const ms = (blocks) => +((blocks * B * 1000) / rate).toFixed(1);
-  const events = peaks.map(({ k, top, start, under, E }, e) => {
-    const next = e + 1 < peaks.length ? peaks[e + 1].k : K, floor = top - 20;
-    // In dBFS whichever envelope found it: the highest point of the whole
-    // signal in the 50 ms from the peak, which is `top` for a peak of `env`.
-    let peakDb = -Infinity;
-    for (let i = k; i <= Math.min(K - 1, k + 50); i++) peakDb = Math.max(peakDb, env[i]);
-    // The level under the event: the lowest point of the 50 ms before its peak,
-    // silence, a bed or an earlier sound's tail; for an event at the track's
-    // start, the level it falls back to, found by the walk above. The onset is
-    // the last point before the peak within 3 dB of it, or 20 dB under the peak
-    // when that is later; the span ends where the envelope first comes back to either.
-    let low = start ? under : Infinity, j = k - 1, d = k + 1, s = k + 1;
-    if (!start) for (let i = Math.max(0, k - 50); i < k; i++) low = Math.min(low, E[i]);
-    const rest = Math.max(floor, low + 3);
-    while (E[j] > rest) j--;
-    while (d < next && E[d] > floor) d++;
-    while (s < next && E[s] > rest) s++;
-    const end = d < next ? d : null;
-    const s0 = (j + 1) * B, s1 = Math.min(n, (s < next ? s : Math.min(next, k + 500)) * B, s0 + N), L = s1 - s0, F = L >> 2;
-    power.fill(0);
-    for (const ch of channels) {
-      // Flat from the attack, so an onset transient keeps its weight, then a half-Hann fall over the last quarter.
-      for (let i = 0; i < N; i++) { re[i] = i < L ? ch[s0 + i] * (i < L - F ? 1 : 0.5 + 0.5 * Math.cos((Math.PI * (i - (L - F))) / F)) : 0; im[i] = 0; }
-      fft(re, im);
-      for (let i = 0; i <= N / 2; i++) power[i] += (re[i] * re[i] + im[i] * im[i]) / C;
-    }
-    // Octave band b, centred on 1000 * 2^b Hz for b from -5 to 4, holds the bins from its centre / sqrt 2 to under its centre * sqrt 2.
-    const bands = new Float64Array(keys.length);
-    let total = 0, moment = 0;
-    for (let i = 1; i <= N / 2; i++) {
-      const f = (i * rate) / N, b = Math.floor(Math.log2(f / 1000) + 0.5);
-      if (b < -5 || b > 4) continue;
-      bands[b + 5] += power[i]; total += power[i]; moment += f * power[i];
-    }
-    const octaves = {};
-    keys.forEach((key, b) => { octaves[key] = total > 0 ? +(bands[b] / total).toFixed(3) : 0; });
-    return { seconds: +((k * B + (B >> 1)) / rate).toFixed(3), peakDb: +peakDb.toFixed(1), attackMs: ms(k - j), decayMs: end === null ? null : ms(end - k), centroidHz: total > 0 ? Math.round(moment / total) : null, octaves };
-  });
-  const median = (values, digits) => {
-    const v = values.filter((x) => x !== null).sort((a, b) => a - b), m = v.length >> 1;
-    return v.length ? +(v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2).toFixed(digits) : null;
-  };
-  let octaves = null;
-  if (events.length) {
-    octaves = {};
-    for (const key of keys) octaves[key] = median(events.map((e) => e.octaves[key]), 3);
-  }
-  return { events, median: { attackMs: median(events.map((e) => e.attackMs), 1), decayMs: median(events.map((e) => e.decayMs), 1), centroidHz: median(events.map((e) => e.centroidHz), 0), octaves } };
 }
 
 // A --motion strip: every frame is drawn MOTION.width pixels wide and compared
@@ -1936,10 +1553,6 @@ function drawMotion(g, sum, layout) {
   for (const s of sum.still) g.fillText('still ' + (s.to - s.from).toFixed(1) + ' s', x(s.from * hz) + 3, top + 8);
   for (const m of layout.marks) g.fillText(String(m.frame), Math.min(W - 30, m.x + 3), H + 8);
 }
-
-// The source a page needs to run soundPicture or soundProfile: their two helpers.
-// Every page that serializes either one puts this before it.
-const SOUND_HELPERS = `${soundSquares.toString()}\n${soundFft.toString()}\n`;
 
 /**
  * Piece `p`'s shot list where the film scaffold keeps it: the built state's
@@ -3763,68 +3376,6 @@ function drawLoopSeam(g, lastCanvas, firstCanvas, seam) {
   }
 }
 
-// Serialized into a --sound strip page: draws soundPicture's `pic` on `g`, the
-// waveform over the spectrogram, a frame's line and number at each frame the
-// strip shows, and each shot cut as a brighter line with the next shot's name.
-// `layout.silences`, when given, are silentSpans' stretches, shaded and
-// labelled with their length in the waveform's panel.
-function drawSound(g, pic, layout) {
-  const W = pic.columns, top = 16, wave = layout.wave, gap = 6, spec = top + wave + gap, H = spec + pic.rows + 18;
-  g.fillStyle = '#0c0d10'; g.fillRect(0, 0, W, H);
-  const silences = (layout.silences || []).map((s) => {
-    const x0 = Math.round((s.from / pic.seconds) * W);
-    return { x0, x1: Math.max(x0 + 1, Math.round((s.to / pic.seconds) * W)), seconds: s.to - s.from };
-  });
-  g.fillStyle = 'rgba(120,190,255,0.18)';
-  for (const s of silences) g.fillRect(s.x0, top, s.x1 - s.x0, wave);
-  const mid = top + wave / 2;
-  g.fillStyle = '#6f89b8';
-  for (let c = 0; c < W; c++) {
-    const y0 = mid - (pic.high[c] * wave) / 2, y1 = mid - (pic.low[c] * wave) / 2;
-    g.fillRect(c, y0, 1, Math.max(1, y1 - y0));
-  }
-  // The envelope on its own scale, -60 dBFS at the bottom to 0 at the top.
-  const level = (db) => top + wave * Math.min(1, Math.max(0, -db / 60));
-  g.strokeStyle = 'rgba(255,255,255,0.18)'; g.lineWidth = 1;
-  for (const db of [-12, -24, -36, -48]) { g.beginPath(); g.moveTo(0, level(db) + 0.5); g.lineTo(W, level(db) + 0.5); g.stroke(); }
-  g.strokeStyle = '#f2c14e'; g.lineWidth = 1.5; g.beginPath();
-  for (let c = 0; c < W; c++) g[c ? 'lineTo' : 'moveTo'](c + 0.5, level(pic.rms[c]));
-  g.stroke();
-  g.fillStyle = '#e7e4dc'; g.font = '11px ui-monospace, Consolas, monospace'; g.textBaseline = 'middle'; g.textAlign = 'left';
-  for (const s of silences) g.fillText('silent ' + s.seconds.toFixed(1) + ' s', s.x0 + 3, top + 10);
-  // The spectrogram, -96 dB black to 0 dB pale yellow.
-  const image = g.createImageData(W, pic.rows), stops = [[0, 0, 0], [60, 20, 110], [190, 50, 90], [245, 140, 40], [255, 245, 190]];
-  for (let c = 0; c < W; c++) {
-    for (let r = 0; r < pic.rows; r++) {
-      const v = Math.min(1, Math.max(0, 1 + pic.spectrum[c * pic.rows + r] / 96)) * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(v)), f = v - i;
-      const o = ((pic.rows - 1 - r) * W + c) * 4;
-      for (let k = 0; k < 3; k++) image.data[o + k] = stops[i][k] + (stops[i + 1][k] - stops[i][k]) * f;
-      image.data[o + 3] = 255;
-    }
-  }
-  g.putImageData(image, 0, spec);
-  g.font = '11px ui-monospace, Consolas, monospace'; g.textBaseline = 'middle';
-  for (const hz of [100, 1000, 10000]) {
-    if (hz < pic.from || hz > pic.to) continue;
-    const y = spec + pic.rows * (1 - Math.log(hz / pic.from) / Math.log(pic.to / pic.from));
-    g.fillStyle = 'rgba(255,255,255,0.45)'; g.fillRect(0, Math.round(y), 8, 1);
-    g.fillStyle = '#e7e4dc'; g.fillText(hz >= 1000 ? hz / 1000 + ' kHz' : hz + ' Hz', 11, y);
-  }
-  // A frame number too close to the last one drawn is left out; its line stays.
-  let labelled = -Infinity;
-  for (const m of layout.marks) {
-    g.fillStyle = 'rgba(231,228,220,0.55)'; g.fillRect(m.x, top, 1, H - top - 18);
-    if (m.x - labelled < 34) continue;
-    labelled = m.x;
-    g.fillStyle = '#e7e4dc'; g.textAlign = m.x > W - 30 ? 'right' : 'left'; g.fillText(String(m.frame), m.x + (m.x > W - 30 ? -3 : 3), 8);
-  }
-  for (const cut of layout.cuts) {
-    g.fillStyle = '#e8705a'; g.fillRect(cut.x - 1, top, 2, H - top - 16);
-    g.textAlign = cut.x > W - 120 ? 'right' : 'left'; g.fillText(cut.shot, cut.x + (cut.x > W - 120 ? -4 : 4), H - 8);
-  }
-  g.textAlign = 'left';
-}
-
 /**
  * A time strip of piece `p` at `strip.seed`, or its own seed when that is
  * undefined or null: `strip.frames` frames spread
@@ -4193,6 +3744,38 @@ async function measureStyleReference(file, browser = {}, edge = withEdge) {
   return { file: base, width: decoded.w, height: decoded.h, bytes: bytes.length, stats };
 }
 
+function sheetBundle(names, external, strip, sound) {
+  const coreRoots = [
+    'core/piece.js',
+    'core/render.js',
+    ...(strip && strip.session ? ['core/play.js'] : []),
+    ...(sound ? ['core/film.js'] : []),
+  ];
+  if (external && Array.isArray(external.library)) {
+    const pieceReached = new Set(reach(external.library));
+    const pieces = Array.isArray(external.pieces) ? external.pieces.map((e) => e && e.piece).filter(Boolean) : (external.piece ? [external.piece] : []);
+    const omit = new Set();
+    if (!pieceReached.has('core/surface-vector.js')) omit.add('core/surface-vector.js');
+    if (!pieceReached.has('core/stroke-font.js') && !pieceReached.has('core/captions.js')) omit.add('core/stroke-font.js');
+    if (!pieceReached.has('core/image.js') && !(strip && strip.session) && pieces.length && !pieces.some((p) => Boolean(p.images || p.play))) omit.add('core/image.js');
+    if (!pieceReached.has('core/finish.js') && pieces.length && !pieces.some((p) => Boolean(p.finish))) omit.add('core/finish.js');
+    return bundle(external, reach([...coreRoots, ...external.library], omit), { omit });
+  }
+  const exampleIds = Array.isArray(names) ? names.map((n) => 'examples/' + n + '.js') : [];
+  if (exampleIds.length > 0 && exampleIds.length < Object.keys(EXAMPLES).length && exampleIds.every((id) => MODULES.includes(id))) {
+    const pieceReached = new Set(reach(exampleIds));
+    const omit = new Set();
+    if (!pieceReached.has('core/surface-vector.js')) omit.add('core/surface-vector.js');
+    if (!pieceReached.has('core/stroke-font.js') && !pieceReached.has('core/captions.js')) omit.add('core/stroke-font.js');
+    if (!pieceReached.has('core/image.js') && !(strip && strip.session) && !names.some((n) => Boolean(EXAMPLES[n] && (EXAMPLES[n].images || EXAMPLES[n].play)))) omit.add('core/image.js');
+    if (!pieceReached.has('core/finish.js') && !names.some((n) => Boolean(EXAMPLES[n] && EXAMPLES[n].finish))) omit.add('core/finish.js');
+    const ids = reach([...coreRoots, ...exampleIds], omit);
+    const reg = `__def("examples/index.js", function (module, exports, require) {\nmodule.exports = { ${names.map((n) => `${JSON.stringify(n)}: require(${JSON.stringify('./' + n + '.js')})`).join(', ')} };\n});`;
+    return bundle(null, ids, { omit }) + '\n' + reg;
+  }
+  return bundle(external);
+}
+
 function page(names, count, t, paramNames = [], external = null, box = null, strip = null, reference = null, seeds = null, views = null, soundReference = null, lightPage = false, planned = null, styleReference = null) {
   if (!Number.isFinite(t)) throw refuse('playhead must be a finite number');
   strip = resolveAutoStrip(names, external, box, strip);
@@ -4415,7 +3998,7 @@ Colour-vision views simulate dichromacy with the Machado 2009 matrices.
 The print-gamut view paints magenta every pixel more than 0.02 in OKLab from an approximate gamut of offset printing
 on coated paper (the tints, two-ink patches and solids with black of the characterization data given to --gamut), every other pixel in its grey; a real printer needs its own profile.</p>
 ` : ''}<script>
-${bundle(external)}
+${sheetBundle(names, external, strip, sound)}
 /*sheet-modules-end*/
 ${clonesWhole.toString()}
 ${buildInWorker.toString()}
@@ -5330,11 +4913,20 @@ function buildsInWorkers(source, jobs, count) {
   });
 }
 
-const USAGE = 'usage: artifex seeds [piece] [count] [playhead] [--param a[,b] [--seed n | --seeds n,n,...]] [--box WxH | --reframe t:WxH,...] [--style-reference photo] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--png] [--json] [--timeout-ms N] [--edge PATH] [--browser-arg ARG] [--raster gpu|software]'
-  + ' | artifex seeds <piece> (--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>) [--seed n | --session file.session.json] [--events rows.json --ticks N] [--scale k] [--loupe [x,y] [--reference photo[@x,y] [--reference-scale k]]] [--style-reference photo] [--sound [--sound-reference sound-file]] [--motion] [--box WxH | --reframe t:WxH,...] [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page] [--part name=colour[+colour...]]... [--figure name=colour[+colour...]]... [--armature] [--slip] [--onion] [--loop] [--sample x,y]... [--two-values dark,light] [--png] [--json] [--timeout-ms N] [--edge PATH] [--browser-arg ARG] [--raster gpu|software]'
+const USAGE = 'usage: artifex seeds [piece] [count] [playhead] [--param a[,b] [--seed n | --seeds n,n,...]] [--box WxH | --reframe t:WxH,...] [--gamut FOGRA39L.txt] [--png] [--json] [--timeout-ms N] [--edge PATH] [--browser-arg ARG] [--raster gpu|software]'
+  + ' | artifex seeds <piece> (--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>) [--seed n | --session file.session.json] [--events rows.json --ticks N] [--scale k] [--loupe [x,y] [--reference photo[@x,y] [--reference-scale k]]] [--sound] [--box WxH | --reframe t:WxH,...] [--gamut FOGRA39L.txt] [--figure name=colour[+colour...]]... [--png] [--json] [--timeout-ms N] [--edge PATH] [--browser-arg ARG] [--raster gpu|software]'
   + ' | artifex seeds <piece> --inspect [--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>] [--seed n | --session file.session.json] [--events rows.json --ticks N] [--scale k] [--sound] [--box WxH | --reframe t:WxH,...] [--light-page] [--timeout-ms N] [--edge PATH] [--browser-arg ARG]'
   + ' | artifex seeds --compare <render.png> <reference.png> [--threshold n] [--json]'
-  + ' | artifex seeds <piece> --plan [--seed n] [--json]';
+  + ' | artifex seeds <piece> --plan [--seed n] [--json]'
+  + ' | artifex seeds --help [--all]';
+const HELP_ALL = [
+  USAGE,
+  '',
+  'Specialist inspection flags:',
+  '  views:      [--values] [--readout] [--grey] [--colour-vision] [--gamut FOGRA39L.txt] [--light-page]',
+  '  references: [--loupe [x,y] [--reference photo[@x,y] [--reference-scale k]]] [--style-reference photo] [--sound-reference sound-file]',
+  '  analysis:   [--motion] [--part name=colour[+colour...]]... [--figure name=colour[+colour...]]... [--armature] [--slip] [--onion] [--loop] [--sample x,y]... [--two-values dark,light]',
+].join('\n');
 /** A refused argument: its cause, then the usage line. */
 const refuse = (cause) => new Error('seeds: ' + cause + '\n' + USAGE);
 // Said by parseArgs and by planSheet alike, so a caller of either reads the same refusal.
@@ -5471,7 +5063,7 @@ function parsePlan(args) {
       const text = String(args[++i] ?? '');
       seed = Number(text);
       if (!/^\d+$/.test(text) || seed > 0xffffffff) throw refuse('--seed takes a whole number from 0 to 4294967295, got ' + (text || 'nothing'));
-    } else if (arg.startsWith('--')) throw refuse(`--plan takes one piece, --seed and --json, got ${arg}`);
+    } else if (arg.startsWith('-')) throw refuse(`--plan takes one piece, --seed and --json, got ${arg}`);
     else if (names.length) throw refuse(`--plan takes one piece, got "${names[0]}" and "${arg}"`);
     else names.push(arg);
   }
@@ -5693,7 +5285,7 @@ function parseArgs(args) {
       }
     } else if (arg === '--threshold') throw refuse('--threshold belongs to --compare; add --compare <render.png> <reference.png>');
     else if (arg === '--out' || arg.startsWith('--out=')) throw refuse('--out belongs to film, still, image, stitch and measure; seeds names its own files, under out/ for a registered piece or beside an external piece, and prints each path; drop --out');
-    else if (arg.startsWith('--')) throw new Error(`seeds: unknown option ${arg}\n${USAGE}`);
+    else if (arg.startsWith('-')) throw new Error(`seeds: unknown option ${arg}\n${USAGE}`);
     else positional.push(arg);
   }
   if (positional.length > 3) throw new Error(`seeds: unexpected argument "${positional[3]}"\n${USAGE}`);
@@ -5807,7 +5399,7 @@ function sheetWidth(count, paramNames, layout = null) {
 }
 
 // --compare: decode both PNG files, found from the caller's directory, and print their frameGap.
-function compareFiles({ compare, threshold, json }) {
+function compareFiles({ compare, threshold, json }, print = console.log) {
   // `role` names the file in decodePng's advice, which is worded for a reference.
   const read = (file, role) => {
     let bytes, png;
@@ -5823,11 +5415,16 @@ function compareFiles({ compare, threshold, json }) {
   }
   const lines = frameText(gap);
   lines[0] = `${compare.render} against ${compare.reference}, ${lines[0]}`;
-  console.log(json ? JSON.stringify(gap) : lines.join('\n'));
+  if (json) {
+    const record = success('seeds', gap);
+    print(record);
+    return JSON.parse(record);
+  }
+  console.log(lines.join('\n'));
 }
 
 // --plan: write viewPlan's page beside the piece and print its lines; --json prints the plan without its views.
-function writePlan(args) {
+function writePlan(args, print = console.log) {
   const say = args.json ? console.error : console.log;
   const external = isPiecePath(args.names[0]) ? loadExternal(args.names[0]) : null;
   const name = external ? external.names[0] : args.names[0];
@@ -5839,7 +5436,11 @@ function writePlan(args) {
   fs.writeFileSync(file, html);
   say(`${shown(file)}  ${(Buffer.byteLength(html) / 1024).toFixed(1)} kB`);
   for (const line of planText(plan)) say(line);
-  if (args.json) console.log(JSON.stringify({ ...plan, views: undefined }));
+  if (args.json) {
+    const record = success('seeds', { ...plan, views: undefined });
+    print(record);
+    return JSON.parse(record);
+  }
 }
 
 /** Fill compact single-shot defaults for --inspect on validated piece or session film `p`. */
@@ -5946,10 +5547,10 @@ function refuseSheet(sheet) {
 
 // `capture` stands in for captureSheet in a test; tools/run.js passes its own `argv` and `print`.
 async function main(capture = captureSheet, argv = process.argv.slice(2), print = console.log) {
-  if (argv.includes('--help') || argv.includes('-h')) return console.log(USAGE);
+  if (argv.includes('--help') || argv.includes('-h')) return print(argv.includes('--all') ? HELP_ALL : USAGE);
   const args = parseArgs(argv);
-  if (args.compare) return compareFiles(args);
-  if (args.plan) return writePlan(args);
+  if (args.compare) return compareFiles(args, print);
+  if (args.plan) return writePlan(args, print);
   const { count, at, paramNames, box, strip = null, seeds = null, views = null } = args;
   // With --json only the sheet's data goes to stdout; the summary goes to stderr.
   const say = args.json ? console.error : console.log;
@@ -6000,13 +5601,14 @@ async function main(capture = captureSheet, argv = process.argv.slice(2), print 
   // The browser every Edge run of this call starts: its deadline, --edge, --browser-arg and --raster.
   const launch = { ...(args.timeoutMs !== undefined && { timeoutMs: args.timeoutMs }), ...(args.edge && { edge: args.edge }), ...(args.browserArgs && { browserArgs: args.browserArgs }), ...(args.raster && { raster: args.raster }) };
   // The photo is found from the caller's directory, as an external piece is.
+  const edgeRunner = require('./warm-edge.js').warmEdge;
   const reference = args.reference
-    && await cropReference(path.resolve(callerDirectory(), args.reference.file), layout.loupe, args.reference, launch);
+    && await cropReference(path.resolve(callerDirectory(), args.reference.file), layout.loupe, args.reference, launch, edgeRunner);
   const styleReference = args.styleReference
-    && await measureStyleReference(path.resolve(callerDirectory(), args.styleReference), launch);
+    && await measureStyleReference(path.resolve(callerDirectory(), args.styleReference), launch, edgeRunner);
   if (styleReference) say(`style reference ${styleReference.file}: ${styleReference.width} x ${styleReference.height} px, ${(styleReference.bytes / 1024).toFixed(1)} kB (full-frame OKLab + contour stats)`);
   // A reference sound is found from the caller's directory too, and only its numbers are kept.
-  const soundReference = args.soundReference && await measureSound(path.resolve(callerDirectory(), args.soundReference.file), launch);
+  const soundReference = args.soundReference && await measureSound(path.resolve(callerDirectory(), args.soundReference.file), launch, edgeRunner);
   if (soundReference) say(`sound reference ${soundReference.file}: ${soundReference.seconds.toFixed(3)} s, ${soundReference.profile.events.length} events`);
   const html = page(names, count, at, paramNames, external, box, strip, reference, seeds, views, soundReference || null, !!args.lightPage, layout, styleReference || null);
   checkParses(html);
@@ -6067,10 +5669,14 @@ async function main(capture = captureSheet, argv = process.argv.slice(2), print 
     if (args.inspect) sheet.inspect = buildInspect(ownPiece, external, sheet, shots);
     // --raster software was confirmed in the page to draw in memory.
     if (args.raster) Object.assign(sheet, { raster: args.raster }, args.raster === 'software' && { rasterizer: 'memory' });
-    if (args.json) print(JSON.stringify(sheet));
+    let record;
+    if (args.json) {
+      record = success('seeds', { ...sheet, ok: failures === 0 });
+      print(record);
+    }
     if (failures > 0) process.exitCode = 1;
     // The sheet's data as printed, returned to a caller that drives main itself (tools/run.js).
-    return args.json ? JSON.parse(JSON.stringify(sheet)) : undefined;
+    return record ? JSON.parse(record) : undefined;
   });
 }
 
@@ -6080,7 +5686,7 @@ if (require.main === module) require('./record.js').cli(() => main(), ARGV.inclu
 
 module.exports = {
   page, parseArgs, printData, photoCrop, cropReference, measureStyleReference, measureSound, soundProfile, soundStems, shotGaps, silentSpans, SOUND_HELPERS, cellViews, contourStats, styleStats, styleGap, styleText, frameGap, frameText, FRAME_THRESHOLD, FRAME_GRID, planSheet, sweepLabels, planStrip, pixelBounds, measureFrame, frameDetail, gridChange, stripFlags, trustedCell, STRIP_RULES,
-  main, sheetPlans, sheetStem, sheetWidth, drawsInPage, refuseSheet, soundPicture, soundSummary, beatSummary, shotList, drawSound, SOUND_WAVE, SOUND_ROWS, USAGE, motionSummary, drawMotion, MOTION,
+  main, sheetPlans, sheetStem, sheetWidth, drawsInPage, refuseSheet, soundPicture, soundSummary, beatSummary, shotList, drawSound, SOUND_WAVE, SOUND_ROWS, USAGE, HELP_ALL, motionSummary, drawMotion, MOTION,
   SENSITIVITY, sweepAxes, sweepSensitivity, sensitivityText,
   contactList, CONTACT_WINDOW, MAX_CONTACTS, recordMarks, paintOrder, layerSwaps, partCover, figureFill, silhouette, silhouetteCollisions, summarizeCollisions, SLIP_RULES, plantedSlip, figureBaseSlip, slipText, onionSummary, drawOnion, measureLoopSeam, drawLoopSeam, PAINT, armatureList, jointFaults, armatureText, ARMATURE_RULES,
   viewPlan, planText, planPage, parsePlan, cutPlan, cutOverlay, strayEdge, massShare, litArea, CUT_RULES, joinCut, JOIN_RULES, declaredValues, levelText, failureText, locateErrors, locateSilent, silentSummary, readSession, clonesWhole, applyInspectDefaults, buildInspect,

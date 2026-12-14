@@ -11,7 +11,7 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const {
   page, parseArgs, printData, photoCrop, cropReference, measureSound, soundProfile, soundStems, shotGaps, silentSpans, SOUND_HELPERS, cellViews, styleStats, styleGap, styleText, frameGap, frameText, FRAME_THRESHOLD, FRAME_GRID, planSheet, sweepLabels, planStrip, pixelBounds, measureFrame, frameDetail, gridChange, stripFlags, trustedCell, STRIP_RULES,
-  main, sheetPlans, sheetStem, sheetWidth, drawsInPage, refuseSheet, soundPicture, soundSummary, beatSummary, shotList, USAGE,
+  main, sheetPlans, sheetStem, sheetWidth, drawsInPage, refuseSheet, soundPicture, soundSummary, beatSummary, shotList, USAGE, HELP_ALL,
   contactList, CONTACT_WINDOW, MAX_CONTACTS, recordMarks, paintOrder, layerSwaps, partCover, figureFill, silhouette, PAINT, armatureList, jointFaults, armatureText, ARMATURE_RULES,
   viewPlan, planText, planPage, cutPlan, cutOverlay, strayEdge, massShare, litArea, CUT_RULES, joinCut, JOIN_RULES, declaredValues, levelText, failureText,
   SENSITIVITY, sweepAxes, sweepSensitivity, sensitivityText, applyInspectDefaults, buildInspect, locateSilent,
@@ -1020,7 +1020,7 @@ test('contact sheet: --compare prints the frame gap of two PNG files and refuses
     const gap = frameGap(discFrame(60), discFrame(80));
     assert.equal(text.stdout, [`${render} against ${ref}, ${frameText(gap)[0]}`, ...frameText(gap).slice(1)].join('\n') + '\n');
     const json = run(render, ref, '--threshold', '100', '--json');
-    assert.deepEqual(JSON.parse(json.stdout), frameGap(discFrame(60), discFrame(80), 100));
+    assert.deepEqual(JSON.parse(json.stdout), { ok: true, tool: 'seeds', ...frameGap(discFrame(60), discFrame(80), 100) });
     const mismatch = run(small, ref);
     assert.equal(mismatch.status, 1);
     assert.match(mismatch.stderr, /^seeds: the render is 8 x 8 px and the reference 160 x 80 px; .*, such as with node "[^"]+\/tools\/still-cli\.js" "<piece>" --scale "<k>", or crop the reference to the render's\n/);
@@ -3898,7 +3898,7 @@ test('contact sheet: --armature takes no value on any time strip and is refused 
   assert.throws(() => parseArgs(['readout', '--at', '2', '--armature', '--armature']), { message: `seeds: use --armature only once\n${USAGE}` });
   assert.throws(() => parseArgs(['readout', '--armature']), { message: `seeds: --armature reads the frames of a time strip; add --frames, --at, --shots or --contacts\n${USAGE}` });
   assert.match(sheetStem(['readout'], [], null, null, { at: [0], armature: true }), /-at\+armature$/);
-  assert.ok(USAGE.includes('[--figure name=colour[+colour...]]... [--armature] '));
+  assert.ok(HELP_ALL.includes('[--figure name=colour[+colour...]]... [--armature] '));
 });
 
 // One chain posed down the picture from `root`; `bends[i]` bends and twists segment i's joint.
@@ -5090,6 +5090,8 @@ test('contact sheet: seeds --plan --seed --json writes <piece>-plan-seed<n>.html
   assert.ok(fs.existsSync(written), `wrote ${written}`);
   assert.match(fs.readFileSync(written, 'utf8'), /<svg[^>]+role="img"/);
   const plan = JSON.parse(run.stdout);
+  assert.equal(plan.ok, true);
+  assert.equal(plan.tool, 'seeds');
   assert.deepEqual([plan.seed, plan.views, plan.moves], [3, undefined, [{ from: 4, to: 9, peak: 1 }]]);
   assert.match(run.stderr, /cli-film-plan-seed3\.html {2}[\d.]+ kB/);
   assert.match(run.stderr, /^beat 2 at 0\.70 s \(e: turns\): 1\.00 frame widths\/s, 100% of the peak of move 1$/m);
@@ -5862,6 +5864,8 @@ test('contact sheet: main() with --inspect attaches sheet.inspect to stdout JSON
   assert.match(seenStem, /probe-inspect$/);
   assert.equal(stdout.length, 1);
   const emitted = JSON.parse(stdout[0]);
+  assert.equal(emitted.ok, true);
+  assert.equal(emitted.tool, 'seeds');
   assert.ok(emitted.inspect, 'stdout JSON carries sheet.inspect');
   assert.ok(emitted.inspect.coreModules.includes('core/rand.js'));
   assert.ok(emitted.inspect.coreModules.includes('core/spatial.js'));
@@ -5912,6 +5916,8 @@ test('contact sheet: main() with --inspect attaches sheet.inspect to stdout JSON
   }
   assert.equal(timelineCells, 3);
   const rigEmitted = JSON.parse(timelineOut[0]);
+  assert.equal(rigEmitted.ok, true);
+  assert.equal(rigEmitted.tool, 'seeds');
   assert.equal(rigEmitted.inspect.audio.peakDb, -2.0);
   assert.equal(rigEmitted.inspect.audio.rawTruePeakDb, -14.77);
   assert.ok(rigEmitted.inspect.coreModules.includes('core/captions.js'));
@@ -5929,11 +5935,11 @@ test('contact sheet: main() sets exit code 1 when a drawn sheet has failed cells
     console.log = (line) => stdout.push(line);
     console.error = () => {};
     try {
-      await main(async (_html, s) => {
+      const returned = await main(async (_html, s) => {
         stem = s;
         return { shots: [], failures, sheet: { names: ['drift'], cells: [cell(failures ? 'drift.missing is not a function' : null)] } };
       });
-      return { code: process.exitCode, stdout };
+      return { code: process.exitCode, stdout, returned };
     } finally {
       process.argv = origArgv;
       console.log = origLog;
@@ -5945,8 +5951,22 @@ test('contact sheet: main() sets exit code 1 when a drawn sheet has failed cells
   for (const flags of [['--json'], ['--inspect'], ['--png']]) {
     const failed = await run(flags, 1);
     assert.equal(failed.code, 1, `${flags} with a failed cell`);
-    if (flags[0] !== '--png') assert.equal(JSON.parse(failed.stdout[0]).cells[0].error, 'drift.missing is not a function', `${flags} keeps the sheet on stdout`);
-    assert.equal((await run(flags, 0)).code, undefined, `${flags} with no failed cell`);
+    if (flags[0] !== '--png') {
+      const failedRecord = JSON.parse(failed.stdout[0]);
+      assert.equal(failedRecord.ok, false, `${flags} emits fail-closed ok: false on failed cells`);
+      assert.equal(failedRecord.tool, 'seeds');
+      assert.equal(failedRecord.cells[0].error, 'drift.missing is not a function', `${flags} keeps the sheet on stdout`);
+      assert.equal(failed.returned.ok, false, `${flags} returns ok: false`);
+      assert.equal(failed.returned.tool, 'seeds');
+    }
+    const passed = await run(flags, 0);
+    assert.equal(passed.code, undefined, `${flags} with no failed cell`);
+    if (flags[0] !== '--png') {
+      const passedRecord = JSON.parse(passed.stdout[0]);
+      assert.equal(passedRecord.ok, true, `${flags} emits ok: true when failures === 0`);
+      assert.equal(passedRecord.tool, 'seeds');
+      assert.equal(passed.returned.ok, true);
+    }
   }
 });
 
@@ -6119,4 +6139,69 @@ test('contact sheet: inter-part silhouette collisions, --slip, --onion spacing j
     assert.throws(() => parseArgs(['readout', '--frames', '3', flag, flag]), new RegExp(`use ${flag} only once`));
   }
   assert.throws(() => planStrip(validate(EXAMPLES.specimen), { at: [0], loop: true }), /--loop measures the seam from a film's last frame back to frame 0/);
+});
+
+test('contact sheet: single-example sheet bundles only reached core modules and the requested example', () => {
+  const html = page(['specimen'], 2, 0, [], null, null, null, null, null, null);
+  const defined = [...html.matchAll(/^__def\("([^"]+)"/gm)].map((m) => m[1]);
+  assert.equal(defined.includes('examples/specimen.js'), true);
+  assert.equal(defined.includes('examples/index.js'), true);
+  assert.equal(defined.includes('examples/quince-and-shadow.js'), false, 'unrelated examples are omitted from single-example sheets');
+  assert.equal(defined.includes('core/planck.js'), false, 'unreached physics engine is omitted');
+  assert.equal(defined.includes('core/medium.js'), false, 'unreached paint engine is omitted');
+});
+
+test('contact sheet: unknown short flags are refused instead of read as piece names', () => {
+  for (const args of [['-x'], ['drift', '-x'], ['drift', '-'], ['drift', '-f', '3']]) {
+    const bad = args.find((a) => a.startsWith('-'));
+    assert.throws(() => parseArgs(args), { message: `seeds: unknown option ${bad}\n${USAGE}` }, args.join(' '));
+  }
+  for (const args of [['--plan', '-x'], ['drift', '--plan', '-x']]) {
+    assert.throws(() => parseArgs(args), { message: `seeds: --plan takes one piece, --seed and --json, got -x\n${USAGE}` }, args.join(' '));
+  }
+  const run = spawnSync(process.execPath, [path.join(__dirname, '..', 'tools', 'contact-sheet.js'), 'drift', '-x', '--json'], { encoding: 'utf8', input: '' });
+  assert.equal(run.status, 1);
+  const record = JSON.parse(run.stdout.trim());
+  assert.equal(record.ok, false);
+  assert.equal(record.error.code, 'unknown-option');
+  assert.equal(record.error.got, '-x');
+});
+
+test('contact sheet: --help prints compact usage and --help --all groups specialist inspection flags', () => {
+  const cliPath = path.join(__dirname, '..', 'tools', 'contact-sheet.js');
+  const plain = spawnSync(process.execPath, [cliPath, '--help'], { encoding: 'utf8', input: '' });
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.equal(plain.stdout, USAGE + '\n');
+  assert.ok(USAGE.includes('--help [--all]'));
+  for (const specialist of ['--armature', '--slip', '--onion', '--loop', '--two-values', '--style-reference', '--sound-reference', '--values', '--readout', '--grey', '--colour-vision', '--motion', '--part', '--sample']) {
+    assert.ok(!USAGE.includes(specialist), `compact USAGE omits specialist flag ${specialist}`);
+    assert.ok(HELP_ALL.includes(specialist), `HELP_ALL lists specialist flag ${specialist}`);
+  }
+  for (const flags of [['--help', '--all'], ['-h', '--all']]) {
+    const full = spawnSync(process.execPath, [cliPath, ...flags], { encoding: 'utf8', input: '' });
+    assert.equal(full.status, 0, full.stderr);
+    assert.equal(full.stdout, HELP_ALL + '\n');
+    assert.match(full.stdout, /Specialist inspection flags:/);
+    assert.match(full.stdout, /views:/);
+    assert.match(full.stdout, /references:/);
+    assert.match(full.stdout, /analysis:/);
+  }
+  assert.throws(() => parseArgs(['drift', '--all']), { message: `seeds: unknown option --all\n${USAGE}` });
+});
+
+test('contact sheet: sound-metrics module exports pure audio helpers shared with film-cli', () => {
+  const metrics = require('../tools/lib/sound-metrics.js');
+  assert.equal(typeof metrics.soundSquares, 'function');
+  assert.equal(typeof metrics.soundFft, 'function');
+  assert.equal(metrics.SOUND_HELPERS, SOUND_HELPERS);
+  assert.equal(metrics.soundPicture, soundPicture);
+  assert.equal(metrics.soundSummary, soundSummary);
+  assert.equal(metrics.soundStems, soundStems);
+  assert.equal(metrics.shotGaps, shotGaps);
+  assert.equal(metrics.silentSpans, silentSpans);
+  assert.equal(metrics.soundProfile, soundProfile);
+  const tone = [Float32Array.from({ length: 4800 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / 48000))];
+  const sq = metrics.soundSquares(tone);
+  assert.equal(sq.length, 4801);
+  assert.ok(Math.abs(sq[4800] / 4800 - 0.125) < 1e-3);
 });
