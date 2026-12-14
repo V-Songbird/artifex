@@ -142,3 +142,29 @@ test('gallery: parseArgs hardens --base, supports --json and --help --json, and 
   assert.equal(bad.error.got, '--bs');
   assert.equal(bad.error.hint, '--base');
 });
+
+test('gallery: lexical comment scanning blocks string-comment bypasses and gallery root refuses symlinks', async (t) => {
+  const refused = async (name, change, pattern) => t.test(name, () => assert.throws(() => gallery.readGallery(copy(t, change)), pattern));
+  await refused('block-comment tokens in strings cannot hide fetch', (item) => {
+    fs.appendFileSync(path.join(item, 'demo.cjs'), '\nconst a = "/*"; if (globalThis.go) fetch("x"); const b = "*/";\n');
+  }, /dots\/demo\.cjs has "fetch", which would load something/);
+  await refused('line-comment tokens in strings cannot hide fetch', (item) => {
+    fs.appendFileSync(path.join(item, 'demo.cjs'), '\nconst a = " //"; if (globalThis.go) fetch("x");\n');
+  }, /dots\/demo\.cjs has "fetch", which would load something/);
+  await refused('block-comment tokens in template literals cannot hide dynamic import', (item) => {
+    repack(item, 'marks.cjs', fs.readFileSync(path.join(item, 'dots', 'marks.cjs'), 'utf8') + '\nconst a = `/*`; if (globalThis.go) import("./x.js"); const b = `*/`;\n');
+  }, /dots\/dots\/marks\.cjs has "import\(", which would load something/);
+  await refused('JSON files do not strip comment-like strings', (item) => {
+    repack(item, 'data.json', JSON.stringify({ open: '/*', url: 'https://example.com/data.json', close: '*/' }));
+  }, /dots\/dots\/data\.json has "https:\/\/", which would load something/);
+  await t.test('a credit URL in a block comment is still allowed', () => {
+    gallery.readGallery(copy(t, (item) => fs.appendFileSync(path.join(item, 'demo.cjs'), '\n/* Inspired by https://example.com/dots */\n')));
+  });
+  await t.test('a symlinked folder at the gallery root is refused instead of skipped', () => {
+    const dir = copy(t);
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-gallery-outside-'));
+    t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+    fs.symlinkSync(outside, path.join(dir, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
+    assert.throws(() => gallery.readGallery(dir), /gallery: linked is a link; a gallery holds only its own files/);
+  });
+});

@@ -13,6 +13,9 @@ const image = require('./image.js');
 const { clamp01 } = require('./num.js');
 const { ease } = require('./time.js');
 
+const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const isProtoKey = (k) => PROTO_KEYS.has(k) || Object.hasOwn(Object.prototype, k);
+
 /**
  * A piece is a plain object. `draw` is a pure function of (state, t); `build`
  * stages are pure in the seed. Those two properties are the whole of what makes
@@ -150,7 +153,8 @@ const FIELDS = {
       }
       const KNOWN = ['min', 'max', 'value', 'meaning'];
       for (const [k, p] of Object.entries(v)) {
-        if (!p || typeof p !== 'object') return `params.${k} must be { min, max, value, meaning }`;
+        if (isProtoKey(k)) return `params.${k} is a reserved prototype key`;
+        if (!p || typeof p !== 'object' || Array.isArray(p)) return `params.${k} must be { min, max, value, meaning }`;
         const extra = Object.keys(p).filter((f) => !KNOWN.includes(f));
         if (extra.length) return `unknown key(s) in params.${k}: ${extra.join(', ')}; known: ${KNOWN.join(', ')}`;
         for (const f of ['min', 'max', 'value']) {
@@ -766,7 +770,7 @@ function solve(piece, seed, params, opt) {
   state.params = {};
   for (const [k, p] of Object.entries(piece.params)) state.params[k] = p.value;
   for (const [k, v] of Object.entries(params || {})) {
-    if (!Object.hasOwn(piece.params, k)) {
+    if (isProtoKey(k) || !Object.hasOwn(piece.params, k)) {
       throw new PieceError(`unknown param: ${k}. Declared: ${Object.keys(piece.params).join(', ') || '(none)'}`);
     }
     const d = piece.params[k];
@@ -907,7 +911,10 @@ function shape(v) {
  */
 function summarise(state) {
   const out = {};
-  for (const [k, v] of Object.entries(state)) out[k] = shape(v);
+  for (const [k, v] of Object.entries(state)) {
+    if (k === '__proto__') Object.defineProperty(out, k, { value: shape(v), enumerable: true, writable: true, configurable: true });
+    else out[k] = shape(v);
+  }
   return out;
 }
 

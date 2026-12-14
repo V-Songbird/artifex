@@ -297,6 +297,17 @@ function webmWithManifest(bytes, manifest) {
   throw new Error('the recorded WebM has no Cluster, so its recipe has nowhere to go');
 }
 
+const TEXT_CHUNK = 32768;
+
+/** Decode ASCII bytes in 32 KiB chunks so large manifests never overflow the call stack. */
+function decodeAscii(bytes, from, to) {
+  let out = '';
+  for (let i = from; i < to; i += TEXT_CHUNK) {
+    out += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(to, i + TEXT_CHUNK)));
+  }
+  return out;
+}
+
 /**
  * The replay manifest a WebM's ARTIFEX_MANIFEST tag holds, or null for a WebM
  * without one. Every read stays inside its element: a Tags element the file
@@ -304,7 +315,7 @@ function webmWithManifest(bytes, manifest) {
  */
 function webmManifest(bytes) {
   const SEGMENT = 0x18538067, TAGS = 0x1254C367, TAG = 0x7373, SIMPLE = 0x67C8, NAME = 0x45A3, STRING = 0x4487;
-  const text = (from, to) => String.fromCharCode(...bytes.subarray(from, to));
+  const text = (from, to) => decodeAscii(bytes, from, to);
   const children = (from, to) => {
     const out = [];
     for (let p = from; p < to;) {
@@ -477,7 +488,7 @@ function pngWithManifest(bytes, manifest) {
  */
 function pngManifest(bytes) {
   const u32 = (at) => ((bytes[at] << 24) | (bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3]) >>> 0;
-  const text = (from, to) => String.fromCharCode(...bytes.subarray(from, to));
+  const text = (from, to) => decodeAscii(bytes, from, to);
   const KEY = 'artifex-manifest';
   for (let p = 8; p + 12 <= bytes.length; p += 12 + u32(p)) {
     const data = p + 8, end = data + u32(p);

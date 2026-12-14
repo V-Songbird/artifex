@@ -216,3 +216,28 @@ test('captionSidecar formats WebVTT and SRT sidecars, fileName names them, and m
   await assert.rejects(mp4(timed, { seed: 1, state: {} }, 'c', { captions: 'ass' }), /^Error: export: caption format must be vtt, srt or both, got ass; nothing was written$/);
   await assert.rejects(mp4(timed, { seed: 1, state: {} }, 'c', { captions: 'vtt' }), /^Error: export: captions requested \(vtt\), but state\.cues\.captions holds no cues; nothing was written$/);
 });
+
+test('pngManifest and webmManifest decode manifests over 200 KiB across 32 KiB chunks without call-stack overflow', () => {
+  const { pngWithManifest, pngManifest, muxWebm, webmManifest } = require('../core/export.js');
+  // Minimal valid PNG shell (signature + IEND) for chunk round-tripping.
+  const basePng = Uint8Array.of(
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+    0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+  );
+  // Span multiple 32 KiB boundaries with distinct seam markers and non-ASCII escapes.
+  const payload = Array.from({ length: 7 }, (_, i) => `${i}:${'x'.repeat(32766)}`).join('|') + ':café';
+  const manifest = { piece: 'large', seed: 42, note: payload };
+
+  const pngBytes = pngWithManifest(basePng, manifest);
+  assert.deepEqual(pngManifest(pngBytes), manifest);
+  // Also verify non-zero byteOffset subarrays decode identically.
+  const paddedPng = new Uint8Array(pngBytes.length + 17);
+  paddedPng.set(pngBytes, 9);
+  assert.deepEqual(pngManifest(paddedPng.subarray(9, 9 + pngBytes.length)), manifest);
+
+  const webmBytes = muxWebm({ codec: 'vp8', width: 8, height: 8, hz: 30, frames: webmFrames(3, 3), seed: 1, manifest });
+  assert.deepEqual(webmManifest(webmBytes), manifest);
+  const paddedWebm = new Uint8Array(webmBytes.length + 19);
+  paddedWebm.set(webmBytes, 11);
+  assert.deepEqual(webmManifest(paddedWebm.subarray(11, 11 + webmBytes.length)), manifest);
+});

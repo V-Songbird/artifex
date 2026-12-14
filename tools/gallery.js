@@ -18,6 +18,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { loadExternal } = require('./piece-input.js');
+const { uncomment } = require('./js-comments.js');
 const { success, cli } = require('./record.js');
 const styles = require('./styles.js');
 
@@ -83,7 +84,10 @@ function readGallery(dir) {
   const root = path.resolve(dir);
   if (!fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error('gallery: ' + root + ' is not a folder');
   const builtin = new Set(styles.builtins().map((s) => s.name));
-  return fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name).sort().map((name) => {
+  const entries = fs.readdirSync(root, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const link = entries.find((e) => e.isSymbolicLink());
+  if (link) throw new Error('gallery: ' + link.name + ' is a link; a gallery holds only its own files');
+  return entries.filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name).map((name) => {
     const folder = path.join(root, name);
     if (!NAME.test(name) || name.length > 40) throw new Error('gallery: ' + name + ' is not a pack name: lowercase kebab-case, at most 40 characters');
     if (builtin.has(name)) throw new Error('gallery: ' + name + ' is a built-in style\'s name; pick another name for the pack');
@@ -97,8 +101,9 @@ function readGallery(dir) {
       const text = fs.readFileSync(path.join(folder, file), 'utf8');
       const named = PRIVATE.exec(text);
       if (named) throw new Error('gallery: ' + name + '/' + file + ' names the private path ' + named[1] + '; nothing in the gallery may name a private working record');
-      // Comments aside, so a credit's address in one is not a load.
-      const load = file !== 'card.json' && /\.(?:c?js|mjs|json)$/i.test(file) && LOADS.exec(text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1'));
+      // Comments aside in JS, so a credit's address in one is not a load.
+      const scanned = /\.(?:c?js|mjs)$/i.test(file) ? uncomment(text) : text;
+      const load = file !== 'card.json' && /\.(?:c?js|mjs|json)$/i.test(file) && LOADS.exec(scanned);
       if (load) throw new Error('gallery: ' + name + '/' + file + ' has "' + load[0] + '", which would load something; a pack and its demo draw only from their own files');
     }
     const pack = path.join(folder, name);

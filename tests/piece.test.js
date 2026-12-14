@@ -808,3 +808,28 @@ test('Object.prototype keys cannot bypass unknown-key validation or unknown-para
     assert.match(eProto.message, /^unknown param: __proto__\./);
   }
 });
+
+test('declared params reject reserved prototype keys and summarise keeps own __proto__ safely', () => {
+  for (const key of ['constructor', 'prototype', 'toString', 'valueOf', 'hasOwnProperty']) {
+    const e = grab(() => validate({ ...minimal(), params: { [key]: knob() } }));
+    assert.ok(e instanceof PieceError, `validate refuses param ${key}`);
+    assert.match(e.message, new RegExp(`params\\.${key} is a reserved prototype key`));
+    assert.deepEqual([e.diagnostic.code, e.diagnostic.path], ['invalid-field', 'params']);
+  }
+  const protoParams = JSON.parse('{"__proto__": {"min": 0, "max": 1, "value": 0.5, "meaning": "bad"}}');
+  const protoErr = grab(() => validate({ ...minimal(), params: protoParams }));
+  assert.ok(protoErr instanceof PieceError);
+  assert.match(protoErr.message, /params\.__proto__ is a reserved prototype key/);
+  assert.deepEqual([protoErr.diagnostic.code, protoErr.diagnostic.path], ['invalid-field', 'params']);
+
+  // Even an unvalidated piece with a prototype key in params cannot accept it in solve.
+  const unvalidated = { ...validate(minimal()), params: protoParams };
+  const solveErr = grab(() => solve(unvalidated, 1, JSON.parse('{"__proto__": 0.5}')));
+  assert.ok(solveErr instanceof PieceError);
+  assert.match(solveErr.message, /^unknown param: __proto__\./);
+
+  const summary = summarise(JSON.parse('{"__proto__": {"x": 1}, "ok": 2}'));
+  assert.equal(Object.getPrototypeOf(summary), Object.prototype);
+  assert.equal(Object.hasOwn(summary, '__proto__'), true);
+  assert.deepEqual(summary.ok, 2);
+});

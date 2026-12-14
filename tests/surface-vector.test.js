@@ -1135,3 +1135,52 @@ test('VectorSurface supports recorded Path2D in fill, stroke and clip with CTM, 
   assert.throws(() => S().fill(rounded, 'bad-rule'), TypeError);
   assert.throws(() => S().clip('bad-rule'), TypeError);
 });
+
+test('VectorSurface and nullSurface setTransform accept matrix objects, DOMMatrix2DInit fields and identity defaults', () => {
+  for (const g of [S(), nullSurface({ w: 100, h: 100 })]) {
+    g.translate(7, 11);
+    g.scale(2, 3);
+    const saved = g.getTransform();
+    g.translate(50, -30);
+    g.setTransform(saved);
+    assert.deepEqual(g.getTransform(), saved);
+
+    // Partial 2D dictionary defaults missing entries to identity.
+    g.setTransform({ a: 2, d: 4, e: 10, f: 20 });
+    assert.deepEqual(g.getTransform(), { a: 2, b: 0, c: 0, d: 4, e: 10, f: 20 });
+
+    // DOMMatrix 4x4 field names and agreeing pairs.
+    g.setTransform({ m11: 3, m12: 1, m21: -1, m22: 2, m41: 5, m42: 6 });
+    assert.deepEqual(g.getTransform(), { a: 3, b: 1, c: -1, d: 2, e: 5, f: 6 });
+    g.setTransform({ a: 2, m11: 2, b: 0, m12: -0, d: 5, m22: 5 });
+    assert.deepEqual(g.getTransform(), { a: 2, b: 0, c: 0, d: 5, e: 0, f: 0 });
+
+    // 0 args, undefined, null and {} reset to identity.
+    for (const call of [() => g.setTransform(), () => g.setTransform(undefined), () => g.setTransform(null), () => g.setTransform({})]) {
+      g.setTransform(4, 0, 0, 4, 8, 9);
+      call();
+      assert.deepEqual(g.getTransform(), { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 });
+    }
+
+    // Non-finite entries are ignored like Canvas2D, leaving the current transform untouched.
+    g.setTransform(2, 0, 0, 2, 5, 6);
+    g.setTransform({ a: NaN, d: 1 });
+    g.setTransform({ m41: Infinity });
+    g.setTransform(1, 0, 0, Infinity, 0, 0);
+    assert.deepEqual(g.getTransform(), { a: 2, b: 0, c: 0, d: 2, e: 5, f: 6 });
+
+    // Conflicting 2D/4D fields and invalid argument shapes throw TypeError.
+    assert.throws(() => g.setTransform({ a: 2, m11: 3 }), TypeError);
+    assert.throws(() => g.setTransform({ f: 1, m42: 2 }), TypeError);
+    assert.throws(() => g.setTransform(1), TypeError);
+    assert.throws(() => g.setTransform('identity'), TypeError);
+    assert.throws(() => g.setTransform([1, 0, 0, 1, 0, 0]), TypeError);
+    assert.throws(() => g.setTransform(1, 0, 0, 1), TypeError);
+  }
+
+  // Baked SVG coordinates reflect the matrix object set via setTransform.
+  const svg = S();
+  svg.setTransform({ a: 2, d: 3, e: 10, f: 20 });
+  svg.beginPath(); svg.moveTo(1, 1); svg.lineTo(2, 2); svg.stroke();
+  assert.equal(firstPathD(svg.toSVG()), 'M12 23L14 26');
+});

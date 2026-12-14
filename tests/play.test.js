@@ -996,3 +996,46 @@ test('play.panel validates cards, logs deterministic [tick, action, target, acti
   const curved = play.pointerParallax([150, 60], { w: 200, h: 120 }, { curve: 2 });
   assert.equal(curved.x, 4, 'default maxShift=16 with curve=2 maps normX=0.5 to 0.25 * 16 = 4');
 });
+
+test('checkSession, film, rerun and sound cues reject prototype keys and inherited properties', () => {
+  const p = validate(FIXTURE);
+  const saved = JSON.parse(JSON.stringify(playGame().s.save()));
+  for (const key of ['toString', 'valueOf', 'constructor', 'hasOwnProperty', 'prototype']) {
+    assert.throws(
+      () => play.checkSession(p, { ...saved, params: { [key]: 1 } }),
+      (e) => e instanceof PieceError && new RegExp(`^session: unknown param: ${key}\\.`).test(e.message),
+      `checkSession refuses ${key} as unknown param`,
+    );
+    assert.throws(
+      () => play.rerun(FIXTURE, saved, null, { params: { [key]: 1 } }),
+      (e) => e instanceof PieceError && new RegExp(`^unknown param: ${key}\\.`).test(e.message),
+      `rerun refuses ${key} as unknown param`,
+    );
+  }
+  assert.throws(
+    () => play.checkSession(p, { ...saved, params: JSON.parse('{"__proto__": 1}') }),
+    (e) => e instanceof PieceError && /^session: unknown param: __proto__\./.test(e.message),
+  );
+  assert.throws(
+    () => play.rerun(FIXTURE, saved, null, { params: JSON.parse('{"__proto__": 1}') }),
+    (e) => e instanceof PieceError && /^unknown param: __proto__\./.test(e.message),
+  );
+
+  // Inherited keys on file.params are never read by play.film.
+  const inheritedParams = Object.create({ reach: 19 });
+  const f = play.film(FIXTURE, { ...saved, params: inheritedParams });
+  assert.equal(f.params.reach.value, FIXTURE.params.reach.value);
+
+  // Inherited cue kinds on a sound cue object are ignored rather than accepted.
+  const inheritedCue = Object.assign(Object.create({ impact: { modes: [[440, 0.2, 1]] } }), { tick: 1, name: 'spoof' });
+  assert.throws(() => play.cueEstimate(inheritedCue), PieceError);
+  const s = play.session({
+    ...FIXTURE,
+    state: () => ({ cues: { sounds: [] } }),
+    play: { step(st) { st.cues.sounds.push(inheritedCue); } },
+  }, 1);
+  assert.throws(
+    () => s.advance([]),
+    (e) => e instanceof PieceError && /got none/.test(e.message),
+  );
+});

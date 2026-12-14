@@ -26,6 +26,8 @@ const MAX_LIVE_CUES = 24;
 const POINTER = ['down', 'move', 'up'];
 const TARGET_KEYS = ['name', 'label', 'x', 'y', 'w', 'h', 'cx', 'cy', 'r', 'points'];
 const PANEL_KEYS = ['title', 'body', 'rows', 'actions'];
+const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const isProtoKey = (k) => PROTO_KEYS.has(k) || Object.hasOwn(Object.prototype, k);
 
 const refuse = (cause) => new PieceError('play: ' + cause);
 
@@ -435,7 +437,7 @@ const CUE_MATERIAL_TD = Object.freeze({ rubber: 10 ** 0.46, wood: 10 ** 0.5, gla
  */
 function cueEstimate(row) {
   if (!row || typeof row !== 'object' || Array.isArray(row)) throw refuse('cueEstimate: expected a sound cue object');
-  const kind = Object.keys(CUE_KINDS).find((k) => row[k] !== undefined);
+  const kind = Object.keys(CUE_KINDS).find((k) => Object.hasOwn(row, k) && row[k] !== undefined);
   if (!kind || !row[kind] || typeof row[kind] !== 'object' || Array.isArray(row[kind])) {
     throw refuse(`cueEstimate: cue must hold one of ${Object.keys(CUE_KINDS).join(', ')}`);
   }
@@ -495,7 +497,8 @@ function cueEstimate(row) {
       for (const m of spec.modes) if (Array.isArray(m) && Number.isFinite(m[1]) && m[1] > maxDecay) maxDecay = m[1];
       if (!(maxDecay > 0)) maxDecay = 0.2;
     } else if (Number.isFinite(spec.pitch) && spec.pitch > 0) {
-      const td = pos(spec.td, CUE_MATERIAL_TD[spec.material || 'wood'] ?? CUE_MATERIAL_TD.wood);
+      const mat = spec.material || 'wood';
+      const td = pos(spec.td, Object.hasOwn(CUE_MATERIAL_TD, mat) ? CUE_MATERIAL_TD[mat] : CUE_MATERIAL_TD.wood);
       const minRatio = Array.isArray(spec.ratios) && spec.ratios.length
         ? Math.min(...spec.ratios.filter((r) => Number.isFinite(r) && r > 0))
         : 1;
@@ -535,7 +538,7 @@ function cueShape(row, tick) {
   if (extra.length) return `unknown key(s): ${extra.join(', ')}; known: tick, name, wet, pan, and one of ${Object.keys(CUE_KINDS).join(', ')}`;
   if (!(Number.isInteger(row.tick) && row.tick >= tick && row.tick <= MAX_TICKS)) return `its tick must be a whole number from the tick it was pushed in, ${tick}, to ${MAX_TICKS}, got ${row.tick}`;
   if (!(typeof row.name === 'string' && row.name.length >= 1 && row.name.length <= 64)) return 'its name must be 1 to 64 characters, the address of its seeded noise';
-  const kinds = Object.keys(CUE_KINDS).filter((k) => row[k] !== undefined);
+  const kinds = Object.keys(CUE_KINDS).filter((k) => Object.hasOwn(row, k) && row[k] !== undefined);
   if (kinds.length !== 1) return `it must hold exactly one of ${Object.keys(CUE_KINDS).join(', ')}, got ${kinds.length ? kinds.join(' and ') : 'none'}`;
   const spec = row[kinds[0]];
   if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return `its ${kinds[0]} must be the object ${kinds[0]}() takes`;
@@ -546,7 +549,7 @@ function cueShape(row, tick) {
 
 /** The cue's sound started at `at` seconds on `ctx`: its kind's function, its noise from `R` under its name, panned when `row.pan` is non-zero. */
 function cueNode(ctx, R, row, at) {
-  const kind = Object.keys(CUE_KINDS).find((k) => row[k] !== undefined);
+  const kind = Object.keys(CUE_KINDS).find((k) => Object.hasOwn(row, k) && row[k] !== undefined);
   if (row.pan !== undefined && !(Number.isFinite(row.pan) && row.pan >= -1 && row.pan <= 1)) {
     throw refuse(`cue ${row.name}: pan must be from -1 to 1, got ${row.pan}`);
   }
@@ -672,8 +675,8 @@ function checkSession(p, file) {
   if (!(Number.isInteger(file.seed) && file.seed >= 0 && file.seed <= 0xffffffff)) throw no('seed must be an integer in [0, 2^32-1]');
   if (!file.params || typeof file.params !== 'object' || Array.isArray(file.params)) throw no('params must be an object of declared parameters');
   for (const [k, v] of Object.entries(file.params)) {
+    if (isProtoKey(k) || !Object.hasOwn(p.params, k)) throw no(`unknown param: ${k}. Declared: ${Object.keys(p.params).join(', ') || '(none)'}`);
     const d = p.params[k];
-    if (!d) throw no(`unknown param: ${k}. Declared: ${Object.keys(p.params).join(', ') || '(none)'}`);
     if (!(Number.isFinite(v) && v >= d.min && v <= d.max)) throw no(`params.${k} must be a finite number in [${d.min}, ${d.max}], got ${v}`);
   }
   if (!(Number.isInteger(file.ticks) && file.ticks >= 0 && file.ticks <= MAX_TICKS)) throw no(`ticks must be a whole number from 0 to ${MAX_TICKS}`);
@@ -809,7 +812,7 @@ function film(piece, file, name = null, opt = {}) {
     ...(reducedMotion && { reducedMotion }),
   };
   const params = {};
-  for (const [k, d] of Object.entries(p.params)) params[k] = { ...d, value: k in file.params ? file.params[k] : d.value };
+  for (const [k, d] of Object.entries(p.params)) params[k] = { ...d, value: Object.hasOwn(file.params, k) ? file.params[k] : d.value };
   const cursors = new WeakMap();
   // The cues are the session's: played once to its end, here, to find them.
   const cues = rerun(p, file).sounds;

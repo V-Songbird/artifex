@@ -1626,8 +1626,8 @@ const MUTATIONS = [
   {
     why: 'setTransform composes instead of replacing, so a piece cannot escape an outer transform',
     file: 'core/surface-vector.js',
-    from: 'setTransform(a, b, c, d, e, f) { this._st.m = [a, b, c, d, e, f]; return this; }',
-    to: 'setTransform(a, b, c, d, e, f) { this._st.m = mul(this._st.m, [a, b, c, d, e, f]); return this; }',
+    from: 'if (next.every(Number.isFinite)) this._st.m = next;',
+    to: 'if (next.every(Number.isFinite)) this._st.m = mul(this._st.m, next);',
     expect: 'setTransform REPLACES the transform where transform() multiplies it',
   },
 

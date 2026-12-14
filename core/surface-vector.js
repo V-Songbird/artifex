@@ -157,6 +157,19 @@ function apply(m, x, y) {
   return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
 }
 
+/** Parse a DOMMatrix2DInit / { a..f, m11..m42 } object into a 2x3 affine matrix. */
+function matrix2D(m) {
+  const axis = (k2, k4, fallback) => {
+    const has2 = m[k2] !== undefined, has4 = m[k4] !== undefined;
+    const v2 = has2 ? Number(m[k2]) : fallback, v4 = has4 ? Number(m[k4]) : fallback;
+    if (has2 && has4 && !Object.is(v2, v4) && !(v2 === 0 && v4 === 0)) {
+      throw new TypeError(`vector surface: setTransform: conflicting ${k2} and ${k4} in matrix`);
+    }
+    return has2 ? v2 : v4;
+  };
+  return [axis('a', 'm11', 1), axis('b', 'm12', 0), axis('c', 'm21', 0), axis('d', 'm22', 1), axis('e', 'm41', 0), axis('f', 'm42', 0)];
+}
+
 /** Uniform scale factor of a matrix, for stroke width and dash lengths. */
 function scaleOf(m) {
   return Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
@@ -267,7 +280,23 @@ class VectorSurface {
   // ---- transform ---------------------------------------------------------
 
   transform(a, b, c, d, e, f) { this._st.m = mul(this._st.m, [a, b, c, d, e, f]); return this; }
-  setTransform(a, b, c, d, e, f) { this._st.m = [a, b, c, d, e, f]; return this; }
+  setTransform(a, b, c, d, e, f) {
+    let next;
+    if (arguments.length === 0 || (arguments.length === 1 && a == null)) {
+      next = [1, 0, 0, 1, 0, 0];
+    } else if (arguments.length === 1) {
+      if (typeof a !== 'object' || Array.isArray(a)) {
+        throw new TypeError('vector surface: setTransform: expected a matrix object or 6 numbers');
+      }
+      next = matrix2D(a);
+    } else if (arguments.length >= 6) {
+      next = [Number(a), Number(b), Number(c), Number(d), Number(e), Number(f)];
+    } else {
+      throw new TypeError('vector surface: setTransform: expected a matrix object or 6 numbers');
+    }
+    if (next.every(Number.isFinite)) this._st.m = next;
+    return this;
+  }
   resetTransform() { this._st.m = [1, 0, 0, 1, 0, 0]; return this; }
   translate(x, y) { return this.transform(1, 0, 0, 1, x, y); }
   scale(x, y) { return this.transform(x, 0, 0, y === undefined ? x : y, 0, 0); }
