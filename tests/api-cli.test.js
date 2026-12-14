@@ -6,11 +6,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
+const { lookup, run } = require('../tools/api.js');
+
 const ROOT = path.resolve(__dirname, '..');
 const API = path.join(ROOT, 'tools', 'api.js');
 const KIT = 'skills/artifex/styles/kit.js';
 
-const api = (...args) => spawnSync(process.execPath, [API, ...args], { encoding: 'utf8', cwd: ROOT });
+const api = (...args) => run(args);
+const apiSubprocess = (...args) => spawnSync(process.execPath, [API, ...args], { encoding: 'utf8', cwd: ROOT, input: '' });
 const lineOf = (file, text) => fs.readFileSync(path.join(ROOT, file), 'utf8').split(/\r?\n/).findIndex((line) => line.includes(text)) + 1;
 
 test('api: an export with a doc block prints its place, doc block, parameter line and options destructure', async (t) => {
@@ -100,7 +103,6 @@ test('api: a module prints one line per export, in export order', () => {
 
 test('api: every function the library exports is found at a declaration', () => {
   const missing = [];
-  const { lookup } = require('../tools/api.js');
   for (const file of fs.readdirSync(path.join(ROOT, 'core')).filter((f) => f.endsWith('.js'))) {
     const lib = require(path.join(ROOT, 'core', file));
     for (const name of Object.keys(lib)) if (typeof lib[name] === 'function' && !/^[A-Z]/.test(name) && !lookup(file, name).line) missing.push(file + ' ' + name);
@@ -247,4 +249,37 @@ test('api: --help prints the usage line and exits 0', () => {
   const r = api('--help');
   assert.equal(r.status, 0);
   assert.match(r.stdout, /^usage: artifex api \[<module> \[<export>\] /);
+});
+
+test('api: run(args, io) forwards output to custom stdout and stderr writers', () => {
+  let out = '';
+  let err = '';
+  const ok = run(['--help'], { stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } } });
+  assert.equal(ok.status, 0);
+  assert.equal(out, ok.stdout);
+  assert.equal(err, '');
+
+  out = '';
+  err = '';
+  const bad = run(['feild', '--json'], { stdout: (s) => { out += s; }, stderr: (s) => { err += s; } });
+  assert.equal(bad.status, 1);
+  assert.equal(out, bad.stdout);
+  assert.equal(err, bad.stderr);
+  assert.equal(JSON.parse(out).ok, false);
+});
+
+test('api: subprocess smoke test for successful JSON lookup', () => {
+  const direct = api('field', 'evenStreamlines', '--json');
+  const sub = apiSubprocess('field', 'evenStreamlines', '--json');
+  assert.equal(sub.status, 0, sub.stderr);
+  assert.equal(sub.stdout, direct.stdout);
+  assert.equal(sub.stderr, direct.stderr);
+});
+
+test('api: subprocess smoke test for JSON refusal', () => {
+  const direct = api('feild', '--json');
+  const sub = apiSubprocess('feild', '--json');
+  assert.equal(sub.status, 1);
+  assert.equal(sub.stdout, direct.stdout);
+  assert.equal(sub.stderr, direct.stderr);
 });

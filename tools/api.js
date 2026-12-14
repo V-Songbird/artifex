@@ -24,7 +24,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { blank } = require('./js-comments.js');
 const { closest, hint } = require('./piece-input.js');
-const { success, cli } = require('./record.js');
+const { success, failure } = require('./record.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const DOCS = path.join(ROOT, 'docs', 'apis');
@@ -416,6 +416,32 @@ function main(args) {
   return records.map((record) => text(record, records.length > 1).join('\n')).join('\n\n') + '\n';
 }
 
-if (require.main === module) cli((args) => process.stdout.write(main(args)));
+/**
+ * Run the api command with `args`, forwarding output to `io.stdout` / `io.stderr`
+ * (writable streams or functions) when supplied and returning `{ status, stdout, stderr }`.
+ */
+function run(args = process.argv.slice(2), io = {}) {
+  let stdout = '';
+  let stderr = '';
+  const emit = (target, chunk) => {
+    if (typeof target === 'function') target(chunk);
+    else if (target && typeof target.write === 'function') target.write(chunk);
+  };
+  const writeOut = (chunk) => { stdout += chunk; emit(io.stdout, chunk); };
+  const writeErr = (chunk) => { stderr += chunk; emit(io.stderr, chunk); };
+  try {
+    writeOut(main(args));
+    return { status: 0, stdout, stderr };
+  } catch (error) {
+    const message = error && error.message !== undefined ? error.message : String(error);
+    writeErr(message + '\n');
+    if (args.includes('--json')) writeOut(JSON.stringify({ ok: false, error: failure(error) }) + '\n');
+    return { status: 1, stdout, stderr };
+  }
+}
 
-module.exports = { lookup, main, USAGE };
+if (require.main === module) {
+  process.exitCode = run(process.argv.slice(2), { stdout: process.stdout, stderr: process.stderr }).status;
+}
+
+module.exports = { lookup, main, run, USAGE };
