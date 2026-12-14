@@ -62,8 +62,16 @@ const SHELL_MODULES = [
 // exports, so an external page with no vector piece may omit it safely.
 const OPTIONAL_CALLERS = {
   'core/surface-vector.js': new Set(['core/render.js', 'core/export.js']),
+  'core/webgpu-preview.js': new Set(['core/medium.js']),
   'core/stroke-font.js': new Set(['core/captions.js']),
   'core/captions.js': new Set(['core/export.js']),
+  'core/film.js': new Set(['core/export.js']),
+  'core/flash.js': new Set(['core/export.js']),
+  'core/image.js': new Set(['core/piece.js']),
+  'core/finish.js': new Set(['core/piece.js', 'core/render.js', 'core/film.js', 'core/webgpu-preview.js']),
+  'core/time.js': new Set(['core/piece.js']),
+  'core/colour.js': new Set(['core/render.js']),
+  'core/layer.js': new Set(['core/render.js']),
 };
 
 function externalPieces(external) {
@@ -78,17 +86,62 @@ function omittedOptional(external) {
   if (!external || !Array.isArray(external.library)) return omit;
   const pieces = externalPieces(external);
   if (!pieces.length) return omit;
-  if (!external.library.includes('core/surface-vector.js') && !pieces.some((p) => Array.isArray(p.outputs) && p.outputs.includes('vector'))) {
+  const preOmit = new Set(!external.library.includes('core/webgpu-preview.js') && !pieces.some((p) => Boolean(p.preview))
+    ? ['core/webgpu-preview.js']
+    : []);
+  const pieceReached = new Set(reach(external.library, preOmit));
+  const hasVector = pieces.some((p) => Array.isArray(p.outputs) && p.outputs.includes('vector'));
+  const hasDynamic = pieces.some((p) => Boolean(p.time || p.play));
+  const hasFinish = pieces.some((p) => Boolean(p.finish));
+  if (!pieceReached.has('core/surface-vector.js') && !hasVector) {
     omit.add('core/surface-vector.js');
   }
-  if (!external.library.includes('core/webgpu-preview.js') && !pieces.some((p) => Boolean(p.preview))) {
+  if (!pieceReached.has('core/webgpu-preview.js') && !pieces.some((p) => Boolean(p.preview))) {
     omit.add('core/webgpu-preview.js');
   }
-  if (!external.library.includes('core/stroke-font.js') && !external.library.includes('core/captions.js')) {
+  if (!pieceReached.has('core/stroke-font.js') && !pieceReached.has('core/captions.js')) {
     omit.add('core/stroke-font.js');
   }
-  if (!external.library.includes('core/captions.js') && pieces.every((p) => Boolean(p.play))) {
+  if (!pieceReached.has('core/captions.js') && !pieces.some((p) => Boolean(p.time))) {
     omit.add('core/captions.js');
+  }
+  if (!hasDynamic) {
+    if (!pieceReached.has('core/film.js')) omit.add('core/film.js');
+    if (!pieceReached.has('core/flash.js')) omit.add('core/flash.js');
+  }
+  if (!pieceReached.has('core/image.js') && !pieces.some((p) => Boolean(p.images || p.play))) {
+    omit.add('core/image.js');
+  }
+  if (!pieceReached.has('core/finish.js') && !hasFinish) {
+    omit.add('core/finish.js');
+  }
+  if (!pieceReached.has('core/time.js') && !hasDynamic) {
+    omit.add('core/time.js');
+  }
+  if (!pieceReached.has('core/colour.js') && !hasFinish) {
+    omit.add('core/colour.js');
+  }
+  if (!pieceReached.has('core/layer.js') && !hasFinish) {
+    omit.add('core/layer.js');
+  }
+  if (!pieceReached.has('core/export.js') && !hasDynamic && !hasVector) {
+    omit.add('core/export.js');
+  }
+  const hasPlay = pieces.some((p) => Boolean(p.play));
+  let settled = false;
+  while (!settled && omit.size) {
+    settled = true;
+    const roots = SHELL_MODULES.filter((id) => !omit.has(id)
+      && (hasPlay || (id !== 'core/play.js' && id !== 'core/sound.js' && id !== 'core/rand.js')));
+    for (const id of reach([...roots, ...external.library], omit)) {
+      if (!MODULES.includes(id)) continue;
+      for (const [, target] of requires(id)) {
+        if (omit.has(target) && !OPTIONAL_CALLERS[target]?.has(id)) {
+          omit.delete(target);
+          settled = false;
+        }
+      }
+    }
   }
   return omit;
 }
@@ -96,7 +149,11 @@ function omittedOptional(external) {
 function pageModules(external = null) {
   if (!external || !Array.isArray(external.library)) return MODULES;
   const omit = omittedOptional(external);
-  return reach([...SHELL_MODULES.filter((id) => !omit.has(id)), ...external.library], omit);
+  const pieces = externalPieces(external);
+  const hasPlay = !pieces.length || pieces.some((p) => Boolean(p.play));
+  const shellRoots = SHELL_MODULES.filter((id) => !omit.has(id)
+    && (hasPlay || (id !== 'core/play.js' && id !== 'core/sound.js' && id !== 'core/rand.js')));
+  return reach([...shellRoots, ...external.library], omit);
 }
 
 /**
@@ -208,11 +265,139 @@ function __require(from) {
       if (id === 'core/surface-vector.js' && (from === 'core/render.js' || from === 'core/export.js')) {
         return { VectorSurface: unbundled };
       }
+      if (id === 'core/webgpu-preview.js' && (from === 'core/render.js' || from === 'core/film.js' || from === 'core/medium.js')) {
+        return { createHeadlessGpu: unbundled };
+      }
+      if (id === 'core/time.js' && from === 'core/piece.js') {
+        return { ease: { smooth: function (t) { return t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t); } } };
+      }
+      if (id === 'core/colour.js' && from === 'core/render.js') {
+        return { toLinear: function (c) { return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); } };
+      }
+      if (id === 'core/layer.js' && from === 'core/render.js') {
+        return {
+          sibling: function (canvas, w, h) {
+            if (canvas && canvas.ownerDocument && typeof canvas.ownerDocument.createElement === 'function') {
+              var el = canvas.ownerDocument.createElement('canvas'); el.width = w; el.height = h; return el;
+            }
+            return typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(w, h) : null;
+          },
+        };
+      }
       if (id === 'core/stroke-font.js' && from === 'core/captions.js') {
         return { metrics: unbundled, width: unbundled };
       }
       if (id === 'core/captions.js' && from === 'core/export.js') {
         return { toVtt: unbundled, toSrt: unbundled };
+      }
+      if (id === 'core/film.js' && from === 'core/export.js') {
+        var stillRefusal = function (p) {
+          var svg = !!p && Array.isArray(p.outputs) && p.outputs.includes('vector');
+          return 'this piece is a still: it declares no timeline, so it has no film. Export PNG' + (svg ? ' or SVG' : '') + ', or give the piece a time field to make it a film.';
+        };
+        return { stillFilmRefusal: stillRefusal, exportFilm: unbundled, filmConfig: unbundled, filmScale: unbundled, soundConfig: unbundled };
+      }
+      if (id === 'core/flash.js' && from === 'core/export.js') {
+        return { flashReader: unbundled, flashNote: function () { return ''; } };
+      }
+      if (id === 'core/image.js' && from === 'core/piece.js') {
+        return { check: function (v) { return v === null ? null : unbundled(); }, solved: unbundled, manifest: unbundled };
+      }
+      if (id === 'core/finish.js' && (from === 'core/piece.js' || from === 'core/render.js' || from === 'core/film.js' || from === 'core/webgpu-preview.js')) {
+        var checkSh = function (v, where, allowOne) {
+          var min = allowOne ? 1 : 2, w = where === undefined ? 'finish.shutter' : where;
+          if (typeof v === 'number' || v === null || v === undefined || typeof v !== 'object' || Array.isArray(v)) {
+            return Number.isInteger(v) && v >= min && v <= 16 ? null : w + ' must be a whole number of sub-frames from ' + min + ' to 16, or { samples, angle, jitter }, got ' + v;
+          }
+          var extra = Object.keys(v).filter(function (k) { return k !== 'samples' && k !== 'angle' && k !== 'jitter'; });
+          if (extra.length) return 'unknown key(s) in ' + w + ': ' + extra.join(', ');
+          if (!(Number.isInteger(v.samples) && v.samples >= min && v.samples <= 16)) return w + '.samples must be a whole number of sub-frames from ' + min + ' to 16, got ' + v.samples;
+          if ('angle' in v && !(Number.isFinite(v.angle) && v.angle >= 0 && v.angle <= 360)) return w + '.angle must be a shutter angle in degrees from 0 to 360, got ' + v.angle;
+          if ('jitter' in v && typeof v.jitter !== 'boolean' && !(Number.isFinite(v.jitter) && v.jitter >= 0 && v.jitter <= 1)) return w + '.jitter must be true, false or a number in [0, 1], got ' + v.jitter;
+          return null;
+        };
+        var shSpec = function (v, where, allowOne) {
+          var why = checkSh(v, where === undefined ? 'shutter' : where, allowOne);
+          if (why) throw new Error(why);
+          if (typeof v === 'number') return v === 1 ? null : { samples: v, angle: 180, jitter: 0, legacy: true };
+          if (v.samples === 1) return null;
+          return { samples: v.samples, angle: 'angle' in v ? v.angle : 180, jitter: !('jitter' in v) ? 1 : typeof v.jitter === 'boolean' ? Number(v.jitter) : v.jitter, legacy: false };
+        };
+        var shVal = function (spec) {
+          if (!spec) return undefined;
+          if (spec.legacy) return spec.samples;
+          return spec.jitter === 1 ? { samples: spec.samples, angle: spec.angle } : { samples: spec.samples, angle: spec.angle, jitter: spec.jitter };
+        };
+        return { check: function (v) { return v === null ? null : unbundled(); }, weave: unbundled, develop: unbundled, developLinear: unbundled, shutterSpec: shSpec, shutterValue: shVal };
+      }
+      if (id === 'core/export.js') {
+        var savedUrl = null;
+        var revokeUrl = function () { if (savedUrl) URL.revokeObjectURL(savedUrl); savedUrl = null; };
+        var crc = function (b) {
+          var c = ~0;
+          for (var i = 0; i < b.length; i++) { c ^= b[i]; for (var k = 0; k < 8; k++) c = (c >>> 1) ^ (0xEDB88320 & -(c & 1)); }
+          return ~c >>> 0;
+        };
+        var pngWithManifest = function (bytes, manifest) {
+          var asc = function (s) { return Array.from(s, function (ch) { return ch.charCodeAt(0); }); };
+          var json = JSON.stringify(manifest).replace(/[^\\x00-\\x7f]/g, function (ch) { return '\\\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'); });
+          var body = Uint8Array.from(asc('iTXtartifex-manifest').concat([0, 0, 0, 0, 0], asc(json)));
+          var chunk = new Uint8Array(body.length + 8), vw = new DataView(chunk.buffer);
+          vw.setUint32(0, body.length - 4); chunk.set(body, 4); vw.setUint32(chunk.length - 4, crc(body));
+          var u32 = function (at) { return ((bytes[at] << 24) | (bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3]) >>> 0; };
+          for (var p = 8; p + 12 <= bytes.length; p += 12 + u32(p)) {
+            if (String.fromCharCode(bytes[p + 4], bytes[p + 5], bytes[p + 6], bytes[p + 7]) !== 'IEND') continue;
+            var out = new Uint8Array(bytes.length + chunk.length);
+            out.set(bytes.subarray(0, p)); out.set(chunk, p); out.set(bytes.subarray(p), p + chunk.length);
+            return out;
+          }
+          throw new Error('the PNG has no IEND chunk, so its recipe has nowhere to go');
+        };
+        var recipeFn = function (p, s, at) {
+          var pc = __require('')('core/piece.js');
+          return s ? Object.assign({}, s.manifest, { t: pc.frameT(p, at) }) : null;
+        };
+        var fileNameFn = function (kind, nm, sd, ex) {
+          var st = nm + '-' + sd;
+          return kind === 'png' ? st + '@' + ex + 'x.png' : kind === 'session' ? st + '.session.json' : kind === 'mp4' ? st + '-' + ex + '.mp4' : st + '.' + kind;
+        };
+        var noFilm = function (p) {
+          var svgOk = !!p && Array.isArray(p.outputs) && p.outputs.includes('vector');
+          return Promise.reject(new Error('this piece is a still: it declares no timeline, so it has no film. Export PNG' + (svgOk ? ' or SVG' : '') + ', or give the piece a time field to make it a film.'));
+        };
+        return __cache[id] = { exports: {
+          pngWithManifest: pngWithManifest,
+          recipe: recipeFn,
+          fileName: fileNameFn,
+          filmOffer: function () { return Promise.resolve({ format: null, reason: 'still' }); },
+          flashNote: function () { return ''; },
+          webmNote: function () { return ''; },
+          filmSaved: function () { return ''; },
+          filmFigures: function () { return ''; },
+          png: function (p, s, at, k, opts) {
+            var rd = __require('')('core/render.js');
+            var mf = Object.assign(recipeFn(p, s, at), { scale: k });
+            var sh = rd.exportShutter(p, opts && opts.shutter);
+            if (sh) mf.shutter = sh;
+            var o = document.createElement('canvas');
+            o.width = Math.round(p.size.w * k); o.height = Math.round(p.size.h * k);
+            rd.drawFrame(o.getContext('2d'), p, s, at, { scale: k, shutter: sh === undefined ? null : sh, export: true });
+            return new Promise(function (res, rej) {
+              o.toBlob(function (b) { if (b) res(b); else rej(new Error('the browser could not encode a ' + o.width + ' x ' + o.height + ' PNG')); });
+            }).then(function (b) { return b.arrayBuffer(); }).then(function (buf) {
+              return new Blob([pngWithManifest(new Uint8Array(buf), mf)], { type: 'image/png' });
+            });
+          },
+          svg: function (p) { throw new Error('export: piece "' + p.name + '" declares raster only, so it has no SVG'); },
+          mp4: noFilm,
+          webm: noFilm,
+          save: function (blob, nm) {
+            if (typeof addEventListener === 'function') addEventListener('pagehide', revokeUrl);
+            revokeUrl();
+            var a = document.createElement('a');
+            a.href = savedUrl = URL.createObjectURL(blob); a.download = nm; a.click();
+          },
+        } }, __cache[id].exports;
       }
       unbundled();
     }
@@ -223,7 +408,16 @@ function __require(from) {
 }
 `;
 
+/** Tagged template marking an optional browser-JS fragment so lint scans it as code. */
+function optionalScript(strings, ...values) {
+  let out = strings[0];
+  for (let i = 0; i < values.length; i++) out += values[i] + strings[i + 1];
+  return out;
+}
+
 const externalPanelByBundle = new Map();
+const externalPlayByBundle = new Map();
+const externalFilmByBundle = new Map();
 
 function html(bundle, options = {}) {
   // Counted, never written out: the word "Five" shipped in the delivered page
@@ -237,7 +431,17 @@ function html(bundle, options = {}) {
   // and a screen reader can spell "SEED" letter by letter. The visible copy is
   // hidden from assistive technology, which reads the untransformed one.
   const caps = (text) => `<span aria-hidden="true">${text}</span><span class="sr">${text}</span>`;
-  const stripShell = options.strip ?? options.count !== undefined;
+  const stripShell = options.strip ?? true;
+  const rawScript = options.script;
+  if (rawScript !== undefined && rawScript !== null && typeof rawScript !== 'string') {
+    throw new TypeError('build: options.script must be a string');
+  }
+  const extraScript = rawScript || '';
+  if (extraScript && /<\/script/i.test(extraScript)) {
+    throw new Error('build: options.script contains a literal </script');
+  }
+  const withPlay = options.count === undefined || externalPlayByBundle.get(bundle) !== false;
+  const withFilm = options.count === undefined || withPlay || externalFilmByBundle.get(bundle) !== false;
   const withPanel = options.panel !== undefined
     ? Boolean(options.panel)
     : (options.count === undefined || externalPanelByBundle.get(bundle) === true);
@@ -257,7 +461,7 @@ function html(bundle, options = {}) {
   const panelMarkup = withPanel
     ? '<div id="playPanel" class="play-panel" popover="manual" role="dialog" aria-labelledby="playPanelTitle" hidden></div>'
     : '';
-  const panelDefs = withPanel ? `
+  const panelDefs = withPanel ? optionalScript`
 var openPanelTarget = null, openPanelCard = null, openPanelSource = null, openPanelStruct = '';
 function closePanel(restoreFocus) {
   var el = document.getElementById('playPanel');
@@ -445,28 +649,28 @@ function renderPanel(targetName, sourceKind, moveFocus) {
     if (firstBtn && firstBtn.focus) firstBtn.focus();
   }
 }` : '';
-  const panelOnActivate = withPanel ? '\n  if (current.play.panel) renderPanel(name, ' + "'target'" + ', true);' : '';
-  const panelOnSyncOff = withPanel ? '\n    if (openPanelTarget !== null) closePanel(false);' : '';
+  const panelOnActivate = withPanel ? optionalScript`\n  if (current.play.panel) renderPanel(name, 'target', true);` : '';
+  const panelOnSyncOff = withPanel ? optionalScript`\n    if (openPanelTarget !== null) closePanel(false);` : '';
   const panelOnSyncPrune = withPanel
-    ? '\n  if (openPanelTarget !== null && !list.some(function (t) { return t.name === openPanelTarget; })) closePanel(false);'
+    ? optionalScript`\n  if (openPanelTarget !== null && !list.some(function (t) { return t.name === openPanelTarget; })) closePanel(false);`
     : '';
-  const panelOnSyncSame = withPanel ? '\n    syncPanelExpanded();' : '';
-  const panelOnSyncEnd = withPanel ? '\n  syncPanelExpanded();' : '';
-  const panelOnStart = withPanel ? '\n    closePanel(false);' : '';
-  const panelOnDraw = withPanel ? '\n    if (current.play.panel && openPanelTarget !== null) renderPanel(openPanelTarget, null, false);' : '';
-  const panelOnPointerDown = withPanel ? `
+  const panelOnSyncSame = withPanel ? optionalScript`\n    syncPanelExpanded();` : '';
+  const panelOnSyncEnd = withPanel ? optionalScript`\n  syncPanelExpanded();` : '';
+  const panelOnStart = withPanel ? optionalScript`\n    closePanel(false);` : '';
+  const panelOnDraw = withPanel ? optionalScript`\n    if (current.play.panel && openPanelTarget !== null) renderPanel(openPanelTarget, null, false);` : '';
+  const panelOnPointerDown = withPanel ? optionalScript`
       if (current.play.panel && current.play.targets) {
         var hitName = playMod.hitTarget(lastTargets, px, py);
         if (hitName) renderPanel(hitName, 'pointer', false);
         else if (openPanelTarget !== null) closePanel(false);
       }` : '';
-  const panelOnKeyInput = withPanel ? `
+  const panelOnKeyInput = withPanel ? optionalScript`
     if (down && e.key === 'Escape' && openPanelTarget !== null) {
       if (e.preventDefault) e.preventDefault();
       closePanel(true);
       return;
     }` : '';
-  const panelOnWinKey = withPanel ? `
+  const panelOnWinKey = withPanel ? optionalScript`
   if (document.querySelector) {
     var asideHost = document.querySelector('aside');
     if (asideHost) asideHost.onpointerdown = function () { if (openPanelTarget !== null) closePanel(false); };
@@ -478,12 +682,583 @@ function renderPanel(targetName, sourceKind, moveFocus) {
     }
   });` : '';
   const panelOnRead = withPanel
-    ? ', current.play.panel ? { panel: openPanelCard ? { target: openPanelTarget, card: openPanelCard } : null } : {}'
+    ? optionalScript`, current.play.panel ? { panel: openPanelCard ? { target: openPanelTarget, card: openPanelCard } : null } : {}`
     : '';
-  let placeholder = '';
+  const playDefs = withPlay ? optionalScript`
+// THE PLAY LOOP. An interactive piece is stepped on fixed ticks, play.hz a
+// second: each animation frame advances as many ticks as real time asks, at
+// most MAX_CATCHUP, so a stall drops time instead of replaying it as a burst,
+// and a hidden page advances none. Real time only decides how fast ticks pass;
+// the tick count is the truth, and the log is all a session keeps. The inputs
+// that arrived since the last tick go to the next one. Then the piece is drawn
+// once, at its session time: the tick plus the part of one already passed.
+var MAX_CATCHUP = 4;
+var playSession = null, playOrigin = 0, playQueue = [], playRaf = 0, playRunning = false, pointerDown = false, exportPauses = 0, exportResumeSession = null, tickHook = null, described = null;
+// Declared targets: live list, focused target name (passed as clock.focus), hover coordinates, and re-entry guard.
+var focusedTarget = null, lastTargets = [], hoverPoint = null, syncingTargets = false;${panelDefs}
+// The live sound of a session: all live cues and the shared room route through
+// one -6 dB headroom bus and a 4x-oversampled soft-ceiling WaveShaper limiter
+// pre-scaled by 1/16 across [-16, +16] post-headroom (exact linear gain 0.5 up
+// to 0 dBFS raw cue sum so a single quiet cue stays uncoloured, smooth tanh
+// ceiling toward -2 dBFS above without hard endpoint clamping), with at most
+// MAX_LIVE_CUES sounding at once.
+var LIVE_BUS_HEADROOM = 0.5;
+var LIVE_LIMITER_SCALE = 16;
+var LIVE_LIMITER_KNEE = 0.5;
+var LIVE_LIMITER_CEILING = 0.7943282347242815;
+var LIVE_STEAL_FADE = 0.008;
+var LIVE_PRUNE_PAD = 0.02;
+var heardCues = 0, liveSource = null, liveRoom = null;
+var liveBus = null, liveLimiter = null, liveCurve = null;
+var liveCues = [], fadingCues = [], droppedCues = 0, capNoted = false, liveSeq = 0, liveGeneration = 0;
+
+function updateCursor() {
+  if (!c.style) return;
+  if (!playSession || !current || !current.play || !current.play.targets || !listens('pointer')) { c.style.cursor = ''; return; }
+  var hit = hoverPoint ? playMod.hitTarget(lastTargets, hoverPoint.x, hoverPoint.y) : null;
+  c.style.cursor = hit ? 'pointer' : 'default';
+}
+
+function activateTarget(name) {
+  if (!playSession || exportPauses || !listens('pointer')) return;
+  var list = lastTargets;
+  try { list = playSession.targets((playSession.tick + 1) / current.play.hz); } catch (e) { /* fall back to lastTargets */ }
+  var pt = playMod.hitPoint(list, name);
+  if (!pt) return;
+  wakeSound();
+  playQueue.push({ kind: 'down', x: pt.x, y: pt.y });
+  playQueue.push({ kind: 'up', x: pt.x, y: pt.y });${panelOnActivate}
+}
+
+// Reconcile visually-hidden buttons in place so browser focus survives moving targets.
+function syncTargets(list) {
+  var host = document.getElementById('targets');
+  if (!host) return;
+  if (!playSession || !current || !current.play || !current.play.targets || !listens('pointer')) {
+    host.hidden = true;
+    if (host.children.length || host.innerHTML) host.innerHTML = '';
+    focusedTarget = null;${panelOnSyncOff}
+    return;
+  }
+  host.hidden = false;
+  if (focusedTarget !== null && !list.some(function (t) { return t.name === focusedTarget; })) focusedTarget = null;${panelOnSyncPrune}
+  var same = host.children.length === list.length && list.every(function (t, i) {
+    return host.children[i].dataset && host.children[i].dataset.target === t.name;
+  });
+  if (same) {
+    for (var i = 0; i < list.length; i++) {
+      if (host.children[i].textContent !== list[i].label) host.children[i].textContent = list[i].label;
+      if (document.activeElement && document.activeElement === host.children[i]) focusedTarget = list[i].name;
+    }${panelOnSyncSame}
+    return;
+  }
+  var keepFocus = focusedTarget;
+  syncingTargets = true;
+  try {
+    host.innerHTML = '';
+    list.forEach(function (item) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.target = item.name;
+      b.textContent = item.label;
+      b.onfocus = function () {
+        focusedTarget = item.name;
+        if (!syncingTargets && playSession) drawPlay(performance.now());
+      };
+      b.onblur = function () {
+        if (focusedTarget === item.name) {
+          focusedTarget = null;
+          if (!syncingTargets && playSession) drawPlay(performance.now());
+        }
+      };
+      b.onclick = function () { activateTarget(item.name); };
+      host.appendChild(b);
+      if (keepFocus === item.name && b.focus) b.focus();
+    });
+  } finally {
+    syncingTargets = false;
+  }${panelOnSyncEnd}
+}
+
+// Asked once per session, so the saved session says how it was played.
+function reducedMotion() { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+
+// A browser starts audio only inside a user gesture, so the first press or key makes the context.
+function wakeSound() {
+  if (typeof AudioContext !== 'function') return;
+  if (!listener) listener = new AudioContext();
+  if (listener.state === 'suspended') listener.resume();
+}
+
+// Soft-ceiling limiter curve over u in [-1, 1] representing x = 16 * u in
+// [-16, +16] post-headroom ([-32, +32] raw cue sum): exact linear y = x for
+// |x| <= 0.5 (|u| <= 1/32, landing on exact grid index 1024/32768) and smooth
+// tanh compression toward LIVE_LIMITER_CEILING (-2 dBFS) above it.
+function liveLimiterCurve() {
+  if (liveCurve) return liveCurve;
+  var n = 65537, half = (n - 1) / 2, span = LIVE_LIMITER_CEILING - LIVE_LIMITER_KNEE;
+  var curve = new Float32Array(n);
+  for (var i = 0; i < n; i++) {
+    var x = ((i - half) / half) * LIVE_LIMITER_SCALE, a = Math.abs(x);
+    curve[i] = a <= LIVE_LIMITER_KNEE
+      ? x
+      : (x < 0 ? -1 : 1) * (LIVE_LIMITER_KNEE + span * Math.tanh((a - LIVE_LIMITER_KNEE) / span));
+  }
+  return (liveCurve = curve);
+}
+
+// Single shared live bus: headroom + 1/16 pre-scale GainNode -> 4x-oversampled
+// soft-ceiling WaveShaperNode -> destination.
+function ensureLiveBus() {
+  if (liveBus && liveBus._ctx === listener) return liveBus;
+  liveBus = listener.createGain();
+  liveBus.gain.value = LIVE_BUS_HEADROOM / LIVE_LIMITER_SCALE;
+  liveBus._ctx = listener;
+  liveLimiter = listener.createWaveShaper();
+  liveLimiter.curve = liveLimiterCurve();
+  liveLimiter.oversample = '4x';
+  liveBus.connect(liveLimiter);
+  liveLimiter.connect(listener.destination);
+  return liveBus;
+}
+
+function disconnectCue(entry) {
+  if (entry.timer && typeof clearTimeout === 'function') { clearTimeout(entry.timer); entry.timer = 0; }
+  var fi = fadingCues.indexOf(entry);
+  if (fi >= 0) fadingCues.splice(fi, 1);
+  if (entry.disconnected) return;
+  entry.disconnected = true;
+  try { if (entry.node && entry.node.stop) entry.node.stop(); } catch (e) { /* already stopped or non-source */ }
+  try { if (entry.node && entry.node.disconnect) entry.node.disconnect(); } catch (e) { /* ignore */ }
+  try { if (entry.send && entry.send.disconnect) entry.send.disconnect(); } catch (e) { /* ignore */ }
+  try { if (entry.gate && entry.gate.disconnect) entry.gate.disconnect(); } catch (e) { /* ignore */ }
+}
+
+function releaseCue(entry, at) {
+  if (entry.released) return;
+  entry.released = true;
+  if (at !== undefined && entry.gate && entry.gate.gain) {
+    var g = entry.gate.gain;
+    if (g.cancelScheduledValues) g.cancelScheduledValues(at);
+    if (g.setValueAtTime) g.setValueAtTime(g.value, at);
+    if (g.linearRampToValueAtTime) g.linearRampToValueAtTime(0, at + LIVE_STEAL_FADE);
+    fadingCues.push(entry);
+    var gen = liveGeneration;
+    entry.timer = setTimeout(function () {
+      if (gen !== liveGeneration) return;
+      disconnectCue(entry);
+    }, Math.ceil(LIVE_STEAL_FADE * 1000) + 12);
+  } else {
+    disconnectCue(entry);
+  }
+}
+
+function resetLiveSound() {
+  liveGeneration++;
+  for (var i = 0; i < liveCues.length; i++) disconnectCue(liveCues[i]);
+  liveCues = [];
+  while (fadingCues.length) disconnectCue(fadingCues[0]);
+  droppedCues = 0;
+  capNoted = false;
+  if (liveRoom) {
+    try { liveRoom.disconnect(); } catch (e) { /* ignore */ }
+    liveRoom = null;
+  }
+  var sn = document.getElementById('soundnote');
+  if (sn) sn.textContent = '';
+}
+
+function remainingLevel(entry, now) {
+  var held = entry.startAt + (entry.hold || 0);
+  if (now <= held) return entry.level;
+  var tail = Math.max(0.001, entry.duration - (entry.hold || 0));
+  var frac = Math.min(1, (now - held) / tail);
+  return entry.level * Math.pow(1e-3, frac);
+}
+
+function pickVictim(now) {
+  var best = 0, bestLevel = remainingLevel(liveCues[0], now);
+  for (var i = 1; i < liveCues.length; i++) {
+    var lvl = remainingLevel(liveCues[i], now);
+    if (lvl < bestLevel - 1e-12
+      || (Math.abs(lvl - bestLevel) <= 1e-12
+        && (liveCues[i].startAt < liveCues[best].startAt
+          || (liveCues[i].startAt === liveCues[best].startAt && liveCues[i].seq < liveCues[best].seq)))) {
+      best = i;
+      bestLevel = lvl;
+    }
+  }
+  return best;
+}
+
+function playCues(s) {
+  if (!listener || listener.state !== 'running') { heardCues = s.sounds.length; return; }
+  var hz = current.play.hz, cur = listener.currentTime, now = cur + (listener.outputLatency || listener.baseLatency || 0);
+  for (var p = liveCues.length - 1; p >= 0; p--) {
+    if (liveCues[p].endAt <= cur) {
+      disconnectCue(liveCues[p]);
+      liveCues.splice(p, 1);
+    }
+  }
+  for (; heardCues < s.sounds.length; heardCues++) {
+    var row = s.sounds[heardCues];
+    try {
+      var at = now + Math.max(0, row.tick - s.tick) / hz;
+      var est = playMod.cueEstimate(row);
+      var v = playMod.cueNode(listener, liveSource, row, at);
+      var bus = ensureLiveBus();
+      while (liveCues.length >= playMod.MAX_LIVE_CUES) {
+        var idx = pickVictim(now);
+        var victim = liveCues.splice(idx, 1)[0];
+        releaseCue(victim, now);
+        droppedCues++;
+        if (!capNoted) {
+          capNoted = true;
+          var sn = document.getElementById('soundnote');
+          if (sn) sn.textContent = 'Live sound is capped at ' + playMod.MAX_LIVE_CUES + ' sounding cues; older quiet cues are dropped live, while exported films render every cue.';
+        }
+      }
+      var gate = listener.createGain();
+      gate.gain.value = 1;
+      v.connect(gate);
+      gate.connect(bus);
+      var send = null;
+      if (row.wet) {
+        if (!liveRoom) (liveRoom = sound.room(listener, liveSource, 'room')).connect(bus);
+        send = listener.createGain();
+        send.gain.value = row.wet;
+        gate.connect(send);
+        send.connect(liveRoom);
+      }
+      liveCues.push({
+        node: v, gate: gate, send: send, startAt: at, endAt: at + est.duration + LIVE_PRUNE_PAD,
+        duration: est.duration, hold: est.hold || 0, level: est.level, seq: ++liveSeq,
+        released: false, disconnected: false, timer: 0,
+      });
+    } catch (e) { err.textContent = 'Sound cue ' + heardCues + ' (' + row.name + ') could not play: ' + String(e.message || e); }
+  }
+}
+
+function startPlay(keepLive) {
+  cancelAnimationFrame(playRaf);
+  playRaf = 0;
+  playRunning = false;
+  exportResumeSession = null;
+  if (!keepLive) {
+    resetLiveSound();
+    playQueue = [];
+    keysDown = {};
+    pointerDown = false;
+    described = null;
+    focusedTarget = null;
+    lastTargets = [];
+    hoverPoint = null;${panelOnStart}
+    document.getElementById('describe').textContent = '';
+  }
+  heardCues = playSession.sounds.length;
+  if (!keepLive || !liveSource) liveSource = rand.rng(solved.seed);
+  var now = performance.now();
+  holdTick(now);
+  if (!player) c.setAttribute('aria-label', currentName + ', seed ' + solved.seed + ': an interactive piece; press on it, or focus it and use the keys');
+  facts.innerHTML = [
+    'declared <b>' + current.outputs.join(' + ') + '</b>',
+    'design box <b>' + current.size.w + ' \\u00d7 ' + current.size.h + '</b>',
+    'seed <b>' + solved.seed + '</b>',
+    'build <b>' + solved.__ms.toFixed(1) + ' ms</b> in <b>' + solved.stages.of + '</b> stage(s)',
+    'ticks <b>' + current.play.hz + '</b> a second',
+  ].join('<br>');
+  toUrl();
+  if (drawPlay(now)) {
+    if (exportPauses > 0) {
+      exportResumeSession = playSession;
+    } else {
+      playRunning = true;
+      playRaf = requestAnimationFrame(playStep);
+    }
+  }
+}
+
+function playStep(now) {
+  playRaf = 0;
+  var s = playSession;
+  if (!s || !playRunning) return;
+  var hz = current.play.hz;
+  if (document.hidden) holdTick(now);
+  var due = Math.floor(((now - playOrigin) * hz) / 1000) - s.tick;
+  if (due > MAX_CATCHUP) { playOrigin += ((due - MAX_CATCHUP) * 1000) / hz; due = MAX_CATCHUP; }
+  for (var i = 0; i < due; i++) {
+    try { s.advance(playQueue.splice(0)); } catch (e) {
+      err.textContent = 'Play stopped at tick ' + s.tick + ': ' + String(e.message || e) + '. Save session keeps the ticks played so far.';
+      playRunning = false;
+      cancelAnimationFrame(playRaf);
+      playRaf = 0;
+      return;
+    }
+    if (tickHook) tickHook(s);
+  }
+  playCues(s);
+  if (!drawPlay(now)) return;
+  if (playRunning) playRaf = requestAnimationFrame(playStep);
+}
+
+function pausePlayForExport() {
+  if (!playSession) return null;
+  if (exportPauses === 0 && playRunning) {
+    exportResumeSession = playSession;
+    playRunning = false;
+    cancelAnimationFrame(playRaf);
+    playRaf = 0;
+  }
+  exportPauses++;
+  buildControls(!!solved);
+  return true;
+}
+
+function resumePlayAfterExport(token) {
+  if (!token) return;
+  exportPauses = Math.max(0, exportPauses - 1);
+  if (exportPauses === 0) {
+    buildControls(!!solved);
+    var target = exportResumeSession;
+    exportResumeSession = null;
+    if (target && playSession === target && !playRunning) {
+      holdTick(performance.now());
+      playRunning = true;
+      playRaf = requestAnimationFrame(playStep);
+    }
+  }
+}
+
+var savedCompanion = null;
+function revokeCompanion() {
+  if (savedCompanion) URL.revokeObjectURL(savedCompanion);
+  savedCompanion = null;
+}
+function saveCompanion(file, name) {
+  if (window.addEventListener) window.addEventListener('pagehide', revokeCompanion);
+  revokeCompanion();
+  var a = document.createElement('a');
+  a.href = savedCompanion = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: 'application/json' }));
+  a.download = name;
+  a.click();
+}
+
+function sessionTarget() {
+  var file = sessionFile();
+  if (!file) return null;
+  var stem = file.seed + '-t' + file.ticks;
+  var sessionName = exporter.fileName('session', currentName, stem);
+  var p = playMod.film(current, file, sessionName);
+  var s = piece.solve(p, file.seed, file.params);
+  if (s.stages.error) {
+    var e = s.stages.error;
+    throw new Error('build stage "' + e.stage + '" (' + (e.at + 1) + ' of ' + e.of + ') threw: ' + e.message);
+  }
+  return { piece: p, solved: s, file: file, stem: stem, sessionName: sessionName };
+}
+
+function holdTick(now) { if (playSession) playOrigin = now - (playSession.tick * 1000) / current.play.hz; }
+document.onvisibilitychange = function () { holdTick(performance.now()); };
+
+function drawPlay(now) {
+  var s = playSession, hz = current.play.hz;
+  var part = Math.min(1, Math.max(0, ((now - playOrigin) * hz) / 1000 - s.tick));
+  var at = (s.tick + part) / hz;
+  if (current.play.targets) {
+    try { lastTargets = s.targets(at); } catch (e) {
+      err.textContent = 'play.targets threw at tick ' + s.tick + ': ' + String(e.message || e);
+      stop();
+      return false;
+    }
+    syncTargets(lastTargets);
+    updateCursor();${panelOnDraw}
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, c.width, c.height);
+  var drawOpts = current.play.targets
+    ? { scale: view, reducedMotion: s.reducedMotion, focus: focusedTarget }
+    : { scale: view, reducedMotion: s.reducedMotion };
+  try { render.drawFrame(ctx, current, solved, at, drawOpts); } catch (e) {
+    err.textContent = String(e.message);
+    if (!player) c.setAttribute('aria-label', currentName + ': no picture, the frame could not be drawn');
+    stop();
+    return false;
+  }
+  document.getElementById('tickread').textContent = 'tick ' + s.tick + ', ' + s.log.length + ' inputs';
+  var said;
+  try { said = s.describe(); } catch (e) {
+    err.textContent = 'play.describe threw at tick ' + s.tick + ': ' + String(e.message || e);
+    stop();
+    return false;
+  }
+  if (said !== null && said !== described) document.getElementById('describe').textContent = described = said;
+  return true;
+}
+
+var PLAY_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', ' ', 'Escape'], keysDown = {};
+function listens(kind) { return !!playSession && current.play.inputs.indexOf(kind) >= 0; }
+function pointerInput(kind) {
+  var isRelease = kind === 'up' || kind === 'cancel';
+  return function (e) {
+    if (!listens('pointer') || e.isPrimary === false) return;
+    if (kind === 'cancel' && !pointerDown) return;
+    if (exportPauses && (!isRelease || !pointerDown)) return;
+    var r = c.getBoundingClientRect();
+    var px, py;
+    if (r.width > 0 && r.height > 0 && typeof e.clientX === 'number' && typeof e.clientY === 'number') {
+      px = ((e.clientX - r.left) / r.width) * current.size.w;
+      py = ((e.clientY - r.top) / r.height) * current.size.h;
+    } else if (isRelease && hoverPoint) {
+      px = hoverPoint.x;
+      py = hoverPoint.y;
+    } else return;
+    hoverPoint = { x: px, y: py };
+    if (kind === 'down') {
+      pointerDown = true;
+      focusedTarget = null;
+      wakeSound();
+      if (c.focus) c.focus();
+      if (c.setPointerCapture && e.pointerId !== undefined) { try { c.setPointerCapture(e.pointerId); } catch (x) { /* a released pointer cannot be captured */ } }${panelOnPointerDown}
+    } else if (isRelease) {
+      pointerDown = false;
+    }
+    if (current.play.targets) updateCursor();
+    var last = playQueue[playQueue.length - 1];
+    if (kind === 'move' && last && last.kind === 'move') playQueue.pop();
+    playQueue.push({ kind: isRelease ? 'up' : kind, x: px, y: py });
+    if (e.preventDefault) e.preventDefault();
+  };
+}
+function keyInput(down) {
+  return function (e) {${panelOnKeyInput}
+    if (!listens('key')) return;
+    if (down && (exportPauses || e.repeat || e.ctrlKey || e.metaKey || e.altKey)) return;
+    if (PLAY_KEYS.indexOf(e.key) < 0 && String(e.key).length !== 1) return;
+    if (!down && !keysDown[e.key]) return;
+    if (down) keysDown[e.key] = true;
+    else delete keysDown[e.key];
+    if (e.preventDefault) e.preventDefault();
+    if (down) wakeSound();
+    playQueue.push({ kind: 'key', key: e.key, down: down });
+  };
+}
+c.onpointerdown = pointerInput('down');
+c.onpointermove = pointerInput('move');
+c.onpointerup = pointerInput('up');
+c.onpointercancel = pointerInput('cancel');
+c.onpointerleave = function () { hoverPoint = null; updateCursor(); };
+c.onkeydown = keyInput(true);
+c.onkeyup = keyInput(false);
+if (window.addEventListener) {${panelOnWinKey}
+  window.addEventListener('keyup', function (e) { if (e.target !== c) keyInput(false)(e); });
+  window.addEventListener('pointerup', function (e) { if (e.target !== c && pointerDown) pointerInput('up')(e); });
+  window.addEventListener('pointercancel', function (e) { if (e.target !== c && pointerDown) pointerInput('cancel')(e); });
+}
+
+function sessionFile() { return playSession ? playSession.save() : null; }
+
+document.getElementById('restart').onclick = function () { if (playSession && !exportPauses) resolve(); };
+document.getElementById('saveSession').onclick = function () {
+  if (exportPauses) return;
+  var file = sessionFile();
+  if (file) save(new Blob([JSON.stringify(file)], { type: 'application/json' }), exporter.fileName('session', currentName, file.seed));
+};
+` : optionalScript`
+var playSession = null, playRaf = 0, playRunning = false, exportPauses = 0, exportResumeSession = null, tickHook = null, described = null;
+var focusedTarget = null, lastTargets = [], hoverPoint = null, heardCues = 0, liveCues = [], droppedCues = 0;
+function syncTargets() {}
+function reducedMotion() { return false; }
+function resetLiveSound() {}
+function startPlay() {}
+function drawPlay() { return false; }
+function pausePlayForExport() { return null; }
+function resumePlayAfterExport() {}
+function saveCompanion() {}
+function sessionTarget() { return null; }
+function sessionFile() { return null; }
+function keyInput() { return null; }
+`;
+  const filmUiDefs = withFilm ? optionalScript`
+filmButtons.forEach(function (button) {
+  button.onclick = function () {
+    if (!solved || filmBusy || exportPauses) return;
+    var request = solved;
+    var note = document.getElementById('filmnote');
+    var figures = document.getElementById('filmfigures');
+    var total = playSession ? playSession.tick + 1 : render.playheads(current).length;
+    filmBusy = true;
+    filmButtons.forEach(function (b) { b.disabled = true; });
+    err.textContent = '';
+    figures.textContent = '';
+    note.setAttribute('aria-busy', 'true');
+    note.textContent = 'drawing and encoding ' + total + ' frames...';
+    var lastNote = note.textContent;
+    exportFilm({
+      scale: button.dataset.film ? Number(button.dataset.film) : undefined,
+      onProgress: function (done, _total, restart) {
+        if (solved === request && note.textContent === lastNote) {
+          note.textContent = 'frame ' + done + ' of ' + total + (restart ? ', ' + restart : '');
+          lastNote = note.textContent;
+        }
+      },
+    }).then(function (r) {
+      save(r.blob, r.name);
+      if (r.sessionFile && r.sessionName) saveCompanion(r.sessionFile, r.sessionName);
+      if (solved !== request) return;
+      note.textContent = exporter.filmSaved(r);
+      figures.textContent = exporter.filmFigures(r);
+    }).catch(function (e) {
+      if (solved !== request) return;
+      note.textContent = '';
+      err.textContent = String(e.message || e);
+    }).finally(function () {
+      filmBusy = false;
+      note.setAttribute('aria-busy', 'false');
+      buildControls(!!solved);
+      if (solved !== request && note.textContent === lastNote) note.textContent = '';
+    });
+  };
+});
+
+document.getElementById('video').onclick = function () {
+  if (!solved || videoBusy || exportPauses) return;
+  var b = this;
+  var request = solved;
+  var note = document.getElementById('videonote');
+  var figures = document.getElementById('videofigures');
+  b.disabled = true;
+  videoBusy = true;
+  err.textContent = '';
+  figures.textContent = '';
+  var pendingNote = 'encoding ' + (playSession ? playSession.tick + 1 : render.playheads(current).length) + ' frames...';
+  note.textContent = pendingNote;
+  exportVideo().then(function (r) {
+    save(r.blob, r.name);
+    if (r.sessionFile && r.sessionName) saveCompanion(r.sessionFile, r.sessionName);
+    if (solved !== request) return;
+    note.textContent = 'Saved the WebM film: ' + r.frames + ' frames, ' + r.seconds.toFixed(2) + ' s, '
+      + Math.round(r.bytes / 1024) + ' kB.' + exporter.flashNote(r.flashes);
+    figures.textContent = 'Gap between frames: median ' + r.medianGapMs.toFixed(1)
+      + ' ms, p95 ' + r.p95GapMs.toFixed(1) + ' ms, max ' + r.maxGapMs.toFixed(1) + ' ms. Render '
+      + r.renderMs.toFixed(0) + ' ms, encode ' + r.encodeMs.toFixed(0) + ' ms.';
+  }).catch(function (e) {
+    if (solved !== request) return;
+    note.textContent = '';
+    err.textContent = String(e.message || e);
+  }).finally(function () {
+    videoBusy = false;
+    buildControls(!!solved);
+    if (solved !== request && note.textContent === pendingNote) note.textContent = '';
+  });
+};` : '';
+  let placeholder = '', scriptSlot = '';
   if (stripShell) {
     placeholder = '__ARTIFEX_BUNDLE_SLOT__';
-    while (bundle.includes(placeholder)) placeholder += '_';
+    while (bundle.includes(placeholder) || extraScript.includes(placeholder)) placeholder += '_';
+    if (extraScript) {
+      scriptSlot = '__ARTIFEX_SCRIPT_SLOT__';
+      while (bundle.includes(scriptSlot) || extraScript.includes(scriptSlot) || scriptSlot === placeholder) scriptSlot += '_';
+    }
   }
   const page = `<!doctype html>
 <html lang="en">
@@ -662,10 +1437,10 @@ var piece = __req('core/piece.js');
 var render = __req('core/render.js');
 var vector = __mods['core/surface-vector.js'] ? __req('core/surface-vector.js') : null;
 var gpuPreview = __mods['core/webgpu-preview.js'] ? __req('core/webgpu-preview.js') : null;
-var film = __req('core/film.js');
+var film = __mods['core/film.js'] ? __req('core/film.js') : null;
 var exporter = __req('core/export.js'), save = exporter.save;
-var playMod = __req('core/play.js');
-var sound = __req('core/sound.js'), rand = __req('core/rand.js');
+var playMod = __mods['core/play.js'] ? __req('core/play.js') : null;
+var sound = __mods['core/sound.js'] ? __req('core/sound.js') : null, rand = __mods['core/rand.js'] ? __req('core/rand.js') : null;
 var EXAMPLES = __req('examples/index.js');
 var bundledExamples = Object.assign({}, EXAMPLES), workerBundle = null;
 function bundleSource() {
@@ -814,7 +1589,7 @@ function select(name) {
       + (current.sound ? ', with the soundtrack the piece declares.' : '.')
     : current.play
     ? 'Exports the session played so far at ' + current.play.hz + ' frames a second, with any sound cues pushed so far and its matching .session.json companion. Live play pauses during export and resumes afterward.'
-    : film.stillFilmRefusal(current).replace(/^./, function (c) { return c.toUpperCase(); });
+    : (film ? film.stillFilmRefusal(current) : ('this piece is a still: it declares no timeline, so it has no film. Export PNG' + (current && Array.isArray(current.outputs) && current.outputs.includes('vector') ? ' or SVG' : '') + ', or give the piece a time field to make it a film.')).replace(/^./, function (c) { return c.toUpperCase(); });
   offerFilm();
   Array.prototype.forEach.call(box.children, function (b) { b.classList.toggle('on', b.dataset.name === name); });
   buildParams();
@@ -1100,513 +1875,7 @@ function resolve(keepSession) {
   // does too, from the new solve.
   if (playing) playSound(transportRevision);
 }
-
-// THE PLAY LOOP. An interactive piece is stepped on fixed ticks, play.hz a
-// second: each animation frame advances as many ticks as real time asks, at
-// most MAX_CATCHUP, so a stall drops time instead of replaying it as a burst,
-// and a hidden page advances none. Real time only decides how fast ticks pass;
-// the tick count is the truth, and the log is all a session keeps. The inputs
-// that arrived since the last tick go to the next one. Then the piece is drawn
-// once, at its session time: the tick plus the part of one already passed.
-var MAX_CATCHUP = 4;
-var playSession = null, playOrigin = 0, playQueue = [], playRaf = 0, playRunning = false, pointerDown = false, exportPauses = 0, exportResumeSession = null, tickHook = null, described = null;
-// Declared targets: live list, focused target name (passed as clock.focus), hover coordinates, and re-entry guard.
-var focusedTarget = null, lastTargets = [], hoverPoint = null, syncingTargets = false;${panelDefs}
-// The live sound of a session: all live cues and the shared room route through
-// one -6 dB headroom bus and a 4x-oversampled soft-ceiling WaveShaper limiter
-// pre-scaled by 1/16 across [-16, +16] post-headroom (exact linear gain 0.5 up
-// to 0 dBFS raw cue sum so a single quiet cue stays uncoloured, smooth tanh
-// ceiling toward -2 dBFS above without hard endpoint clamping), with at most
-// MAX_LIVE_CUES sounding at once.
-var LIVE_BUS_HEADROOM = 0.5;
-var LIVE_LIMITER_SCALE = 16;
-var LIVE_LIMITER_KNEE = 0.5;
-var LIVE_LIMITER_CEILING = 0.7943282347242815;
-var LIVE_STEAL_FADE = 0.008;
-var LIVE_PRUNE_PAD = 0.02;
-var heardCues = 0, liveSource = null, liveRoom = null;
-var liveBus = null, liveLimiter = null, liveCurve = null;
-var liveCues = [], fadingCues = [], droppedCues = 0, capNoted = false, liveSeq = 0, liveGeneration = 0;
-
-function updateCursor() {
-  if (!c.style) return;
-  if (!playSession || !current || !current.play || !current.play.targets || !listens('pointer')) { c.style.cursor = ''; return; }
-  var hit = hoverPoint ? playMod.hitTarget(lastTargets, hoverPoint.x, hoverPoint.y) : null;
-  c.style.cursor = hit ? 'pointer' : 'default';
-}
-
-function activateTarget(name) {
-  if (!playSession || exportPauses || !listens('pointer')) return;
-  var list = lastTargets;
-  try { list = playSession.targets((playSession.tick + 1) / current.play.hz); } catch (e) { /* fall back to lastTargets */ }
-  var pt = playMod.hitPoint(list, name);
-  if (!pt) return;
-  wakeSound();
-  playQueue.push({ kind: 'down', x: pt.x, y: pt.y });
-  playQueue.push({ kind: 'up', x: pt.x, y: pt.y });${panelOnActivate}
-}
-
-// Reconcile visually-hidden buttons in place so browser focus survives moving targets.
-function syncTargets(list) {
-  var host = document.getElementById('targets');
-  if (!host) return;
-  if (!playSession || !current || !current.play || !current.play.targets || !listens('pointer')) {
-    host.hidden = true;
-    if (host.children.length || host.innerHTML) host.innerHTML = '';
-    focusedTarget = null;${panelOnSyncOff}
-    return;
-  }
-  host.hidden = false;
-  if (focusedTarget !== null && !list.some(function (t) { return t.name === focusedTarget; })) focusedTarget = null;${panelOnSyncPrune}
-  var same = host.children.length === list.length && list.every(function (t, i) {
-    return host.children[i].dataset && host.children[i].dataset.target === t.name;
-  });
-  if (same) {
-    for (var i = 0; i < list.length; i++) {
-      if (host.children[i].textContent !== list[i].label) host.children[i].textContent = list[i].label;
-      if (document.activeElement && document.activeElement === host.children[i]) focusedTarget = list[i].name;
-    }${panelOnSyncSame}
-    return;
-  }
-  var keepFocus = focusedTarget;
-  syncingTargets = true;
-  try {
-    host.innerHTML = '';
-    list.forEach(function (item) {
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.dataset.target = item.name;
-      b.textContent = item.label;
-      b.onfocus = function () {
-        focusedTarget = item.name;
-        if (!syncingTargets && playSession) drawPlay(performance.now());
-      };
-      b.onblur = function () {
-        if (focusedTarget === item.name) {
-          focusedTarget = null;
-          if (!syncingTargets && playSession) drawPlay(performance.now());
-        }
-      };
-      b.onclick = function () { activateTarget(item.name); };
-      host.appendChild(b);
-      if (keepFocus === item.name && b.focus) b.focus();
-    });
-  } finally {
-    syncingTargets = false;
-  }${panelOnSyncEnd}
-}
-
-// Asked once per session, so the saved session says how it was played.
-function reducedMotion() { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
-
-// A browser starts audio only inside a user gesture, so the first press or key makes the context.
-function wakeSound() {
-  if (typeof AudioContext !== 'function') return;
-  if (!listener) listener = new AudioContext();
-  if (listener.state === 'suspended') listener.resume();
-}
-
-// Soft-ceiling limiter curve over u in [-1, 1] representing x = 16 * u in
-// [-16, +16] post-headroom ([-32, +32] raw cue sum): exact linear y = x for
-// |x| <= 0.5 (|u| <= 1/32, landing on exact grid index 1024/32768) and smooth
-// tanh compression toward LIVE_LIMITER_CEILING (-2 dBFS) above it.
-function liveLimiterCurve() {
-  if (liveCurve) return liveCurve;
-  var n = 65537, half = (n - 1) / 2, span = LIVE_LIMITER_CEILING - LIVE_LIMITER_KNEE;
-  var curve = new Float32Array(n);
-  for (var i = 0; i < n; i++) {
-    var x = ((i - half) / half) * LIVE_LIMITER_SCALE, a = Math.abs(x);
-    curve[i] = a <= LIVE_LIMITER_KNEE
-      ? x
-      : (x < 0 ? -1 : 1) * (LIVE_LIMITER_KNEE + span * Math.tanh((a - LIVE_LIMITER_KNEE) / span));
-  }
-  return (liveCurve = curve);
-}
-
-// Single shared live bus: headroom + 1/16 pre-scale GainNode -> 4x-oversampled
-// soft-ceiling WaveShaperNode -> destination.
-function ensureLiveBus() {
-  if (liveBus && liveBus._ctx === listener) return liveBus;
-  liveBus = listener.createGain();
-  liveBus.gain.value = LIVE_BUS_HEADROOM / LIVE_LIMITER_SCALE;
-  liveBus._ctx = listener;
-  liveLimiter = listener.createWaveShaper();
-  liveLimiter.curve = liveLimiterCurve();
-  liveLimiter.oversample = '4x';
-  liveBus.connect(liveLimiter);
-  liveLimiter.connect(listener.destination);
-  return liveBus;
-}
-
-function disconnectCue(entry) {
-  if (entry.timer && typeof clearTimeout === 'function') { clearTimeout(entry.timer); entry.timer = 0; }
-  var fi = fadingCues.indexOf(entry);
-  if (fi >= 0) fadingCues.splice(fi, 1);
-  if (entry.disconnected) return;
-  entry.disconnected = true;
-  try { if (entry.node && entry.node.stop) entry.node.stop(); } catch (e) { /* already stopped or non-source */ }
-  try { if (entry.node && entry.node.disconnect) entry.node.disconnect(); } catch (e) { /* ignore */ }
-  try { if (entry.send && entry.send.disconnect) entry.send.disconnect(); } catch (e) { /* ignore */ }
-  try { if (entry.gate && entry.gate.disconnect) entry.gate.disconnect(); } catch (e) { /* ignore */ }
-}
-
-function releaseCue(entry, at) {
-  if (entry.released) return;
-  entry.released = true;
-  if (at !== undefined && entry.gate && entry.gate.gain) {
-    var g = entry.gate.gain;
-    if (g.cancelScheduledValues) g.cancelScheduledValues(at);
-    if (g.setValueAtTime) g.setValueAtTime(g.value, at);
-    if (g.linearRampToValueAtTime) g.linearRampToValueAtTime(0, at + LIVE_STEAL_FADE);
-    fadingCues.push(entry);
-    var gen = liveGeneration;
-    entry.timer = setTimeout(function () {
-      if (gen !== liveGeneration) return;
-      disconnectCue(entry);
-    }, Math.ceil(LIVE_STEAL_FADE * 1000) + 12);
-  } else {
-    disconnectCue(entry);
-  }
-}
-
-function resetLiveSound() {
-  liveGeneration++;
-  for (var i = 0; i < liveCues.length; i++) disconnectCue(liveCues[i]);
-  liveCues = [];
-  while (fadingCues.length) disconnectCue(fadingCues[0]);
-  droppedCues = 0;
-  capNoted = false;
-  if (liveRoom) {
-    try { liveRoom.disconnect(); } catch (e) { /* ignore */ }
-    liveRoom = null;
-  }
-  var sn = document.getElementById('soundnote');
-  if (sn) sn.textContent = '';
-}
-
-function remainingLevel(entry, now) {
-  var held = entry.startAt + (entry.hold || 0);
-  if (now <= held) return entry.level;
-  var tail = Math.max(0.001, entry.duration - (entry.hold || 0));
-  var frac = Math.min(1, (now - held) / tail);
-  return entry.level * Math.pow(1e-3, frac);
-}
-
-function pickVictim(now) {
-  var best = 0, bestLevel = remainingLevel(liveCues[0], now);
-  for (var i = 1; i < liveCues.length; i++) {
-    var lvl = remainingLevel(liveCues[i], now);
-    if (lvl < bestLevel - 1e-12
-      || (Math.abs(lvl - bestLevel) <= 1e-12
-        && (liveCues[i].startAt < liveCues[best].startAt
-          || (liveCues[i].startAt === liveCues[best].startAt && liveCues[i].seq < liveCues[best].seq)))) {
-      best = i;
-      bestLevel = lvl;
-    }
-  }
-  return best;
-}
-
-// Plays each cue the session has pushed since the last tick, on the page's
-// context, through the shared live bus (-6 dB headroom + soft-ceiling limiter)
-// with a cap on sounding cues. Before the first gesture there is no context,
-// and the cues of that time pass unheard.
-function playCues(s) {
-  if (!listener || listener.state !== 'running') { heardCues = s.sounds.length; return; }
-  var hz = current.play.hz, cur = listener.currentTime, now = cur + (listener.outputLatency || listener.baseLatency || 0);
-  for (var p = liveCues.length - 1; p >= 0; p--) {
-    if (liveCues[p].endAt <= cur) {
-      disconnectCue(liveCues[p]);
-      liveCues.splice(p, 1);
-    }
-  }
-  for (; heardCues < s.sounds.length; heardCues++) {
-    var row = s.sounds[heardCues];
-    try {
-      var at = now + Math.max(0, row.tick - s.tick) / hz;
-      var est = playMod.cueEstimate(row);
-      var v = playMod.cueNode(listener, liveSource, row, at);
-      var bus = ensureLiveBus();
-      while (liveCues.length >= playMod.MAX_LIVE_CUES) {
-        var idx = pickVictim(now);
-        var victim = liveCues.splice(idx, 1)[0];
-        releaseCue(victim, now);
-        droppedCues++;
-        if (!capNoted) {
-          capNoted = true;
-          var sn = document.getElementById('soundnote');
-          if (sn) sn.textContent = 'Live sound is capped at ' + playMod.MAX_LIVE_CUES + ' sounding cues; older quiet cues are dropped live, while exported films render every cue.';
-        }
-      }
-      var gate = listener.createGain();
-      gate.gain.value = 1;
-      v.connect(gate);
-      gate.connect(bus);
-      var send = null;
-      if (row.wet) {
-        if (!liveRoom) (liveRoom = sound.room(listener, liveSource, 'room')).connect(bus);
-        send = listener.createGain();
-        send.gain.value = row.wet;
-        gate.connect(send);
-        send.connect(liveRoom);
-      }
-      liveCues.push({
-        node: v, gate: gate, send: send, startAt: at, endAt: at + est.duration + LIVE_PRUNE_PAD,
-        duration: est.duration, hold: est.hold || 0, level: est.level, seq: ++liveSeq,
-        released: false, disconnected: false, timer: 0,
-      });
-    } catch (e) { err.textContent = 'Sound cue ' + heardCues + ' (' + row.name + ') could not play: ' + String(e.message || e); }
-  }
-}
-
-function startPlay(keepLive) {
-  cancelAnimationFrame(playRaf);
-  playRaf = 0;
-  playRunning = false;
-  exportResumeSession = null;
-  if (!keepLive) {
-    resetLiveSound();
-    playQueue = [];
-    keysDown = {};
-    pointerDown = false;
-    described = null;
-    focusedTarget = null;
-    lastTargets = [];
-    hoverPoint = null;${panelOnStart}
-    document.getElementById('describe').textContent = '';
-  }
-  heardCues = playSession.sounds.length;
-  if (!keepLive || !liveSource) liveSource = rand.rng(solved.seed);
-  var now = performance.now();
-  holdTick(now);
-  if (!player) c.setAttribute('aria-label', currentName + ', seed ' + solved.seed + ': an interactive piece; press on it, or focus it and use the keys');
-  facts.innerHTML = [
-    'declared <b>' + current.outputs.join(' + ') + '</b>',
-    'design box <b>' + current.size.w + ' \\u00d7 ' + current.size.h + '</b>',
-    'seed <b>' + solved.seed + '</b>',
-    'build <b>' + solved.__ms.toFixed(1) + ' ms</b> in <b>' + solved.stages.of + '</b> stage(s)',
-    'ticks <b>' + current.play.hz + '</b> a second',
-  ].join('<br>');
-  toUrl();
-  if (drawPlay(now)) {
-    if (exportPauses > 0) {
-      exportResumeSession = playSession;
-    } else {
-      playRunning = true;
-      playRaf = requestAnimationFrame(playStep);
-    }
-  }
-}
-
-function playStep(now) {
-  playRaf = 0;
-  var s = playSession;
-  if (!s || !playRunning) return;
-  var hz = current.play.hz;
-  // Hidden, the page holds its tick: the time it was hidden never reaches the session.
-  if (document.hidden) holdTick(now);
-  var due = Math.floor(((now - playOrigin) * hz) / 1000) - s.tick;
-  if (due > MAX_CATCHUP) { playOrigin += ((due - MAX_CATCHUP) * 1000) / hz; due = MAX_CATCHUP; }
-  for (var i = 0; i < due; i++) {
-    // A step that throws, or a session at its cap, stops play; the ticks played so far stay saveable.
-    try { s.advance(playQueue.splice(0)); } catch (e) {
-      err.textContent = 'Play stopped at tick ' + s.tick + ': ' + String(e.message || e) + '. Save session keeps the ticks played so far.';
-      playRunning = false;
-      cancelAnimationFrame(playRaf);
-      playRaf = 0;
-      return;
-    }
-    if (tickHook) tickHook(s);
-  }
-  playCues(s);
-  if (!drawPlay(now)) return;
-  if (playRunning) playRaf = requestAnimationFrame(playStep);
-}
-
-// Pause live RAF stepping and lock session-mutating controls during an active
-// export so ticks do not advance or compete with encoding/audio, then restore
-// controls and resume from the exact same tick afterward unless play was
-// already stopped or the session changed.
-function pausePlayForExport() {
-  if (!playSession) return null;
-  if (exportPauses === 0 && playRunning) {
-    exportResumeSession = playSession;
-    playRunning = false;
-    cancelAnimationFrame(playRaf);
-    playRaf = 0;
-  }
-  exportPauses++;
-  buildControls(!!solved);
-  return true;
-}
-
-function resumePlayAfterExport(token) {
-  if (!token) return;
-  exportPauses = Math.max(0, exportPauses - 1);
-  if (exportPauses === 0) {
-    buildControls(!!solved);
-    var target = exportResumeSession;
-    exportResumeSession = null;
-    if (target && playSession === target && !playRunning) {
-      holdTick(performance.now());
-      playRunning = true;
-      playRaf = requestAnimationFrame(playStep);
-    }
-  }
-}
-
-// Companion .session.json download uses its own object URL slot so it never
-// revokes the media blob URL held by core/export.js save() mid-download.
-var savedCompanion = null;
-function revokeCompanion() {
-  if (savedCompanion) URL.revokeObjectURL(savedCompanion);
-  savedCompanion = null;
-}
-function saveCompanion(file, name) {
-  if (window.addEventListener) window.addEventListener('pagehide', revokeCompanion);
-  revokeCompanion();
-  var a = document.createElement('a');
-  a.href = savedCompanion = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: 'application/json' }));
-  a.download = name;
-  a.click();
-}
-
-// Build the session film and solve for exporting the live session played so far.
-function sessionTarget() {
-  var file = sessionFile();
-  if (!file) return null;
-  var stem = file.seed + '-t' + file.ticks;
-  var sessionName = exporter.fileName('session', currentName, stem);
-  var p = playMod.film(current, file, sessionName);
-  var s = piece.solve(p, file.seed, file.params);
-  if (s.stages.error) {
-    var e = s.stages.error;
-    throw new Error('build stage "' + e.stage + '" (' + (e.at + 1) + ' of ' + e.of + ') threw: ' + e.message);
-  }
-  return { piece: p, solved: s, file: file, stem: stem, sessionName: sessionName };
-}
-
-// Holds the session at its tick as of now: time from here on starts after it.
-function holdTick(now) { if (playSession) playOrigin = now - (playSession.tick * 1000) / current.play.hz; }
-// A browser runs no animation frame while the page is hidden, so the hold is
-// also set as it hides and as it shows again: the hidden time never reaches the session.
-document.onvisibilitychange = function () { holdTick(performance.now()); };
-
-// Draws the session where it stands at the time now; false when the frame cannot be drawn.
-function drawPlay(now) {
-  var s = playSession, hz = current.play.hz;
-  var part = Math.min(1, Math.max(0, ((now - playOrigin) * hz) / 1000 - s.tick));
-  var at = (s.tick + part) / hz;
-  if (current.play.targets) {
-    try { lastTargets = s.targets(at); } catch (e) {
-      err.textContent = 'play.targets threw at tick ' + s.tick + ': ' + String(e.message || e);
-      stop();
-      return false;
-    }
-    syncTargets(lastTargets);
-    updateCursor();${panelOnDraw}
-  }
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, c.width, c.height);
-  var drawOpts = current.play.targets
-    ? { scale: view, reducedMotion: s.reducedMotion, focus: focusedTarget }
-    : { scale: view, reducedMotion: s.reducedMotion };
-  try { render.drawFrame(ctx, current, solved, at, drawOpts); } catch (e) {
-    err.textContent = String(e.message);
-    if (!player) c.setAttribute('aria-label', currentName + ': no picture, the frame could not be drawn');
-    stop();
-    return false;
-  }
-  document.getElementById('tickread').textContent = 'tick ' + s.tick + ', ' + s.log.length + ' inputs';
-  var said;
-  try { said = s.describe(); } catch (e) {
-    err.textContent = 'play.describe threw at tick ' + s.tick + ': ' + String(e.message || e);
-    stop();
-    return false;
-  }
-  // Announced when it changes, and only then.
-  if (said !== null && said !== described) document.getElementById('describe').textContent = described = said;
-  return true;
-}
-
-// Input, normalised before the piece sees it: a pointer in design units through
-// the box and scale the page draws at, mouse, pen and first touch as one
-// pointer, moves within one tick folded to the last; a key by its
-// KeyboardEvent.key, arrows, Enter, Space, Escape and single characters,
-// without repeats. Tab and shortcuts stay with the page.
-var PLAY_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', ' ', 'Escape'], keysDown = {};
-function listens(kind) { return !!playSession && current.play.inputs.indexOf(kind) >= 0; }
-function pointerInput(kind) {
-  var isRelease = kind === 'up' || kind === 'cancel';
-  return function (e) {
-    if (!listens('pointer') || e.isPrimary === false) return;
-    if (kind === 'cancel' && !pointerDown) return;
-    if (exportPauses && (!isRelease || !pointerDown)) return;
-    var r = c.getBoundingClientRect();
-    var px, py;
-    if (r.width > 0 && r.height > 0 && typeof e.clientX === 'number' && typeof e.clientY === 'number') {
-      px = ((e.clientX - r.left) / r.width) * current.size.w;
-      py = ((e.clientY - r.top) / r.height) * current.size.h;
-    } else if (isRelease && hoverPoint) {
-      px = hoverPoint.x;
-      py = hoverPoint.y;
-    } else return;
-    hoverPoint = { x: px, y: py };
-    if (kind === 'down') {
-      pointerDown = true;
-      focusedTarget = null;
-      wakeSound();
-      if (c.focus) c.focus();
-      if (c.setPointerCapture && e.pointerId !== undefined) { try { c.setPointerCapture(e.pointerId); } catch (x) { /* a released pointer cannot be captured */ } }${panelOnPointerDown}
-    } else if (isRelease) {
-      pointerDown = false;
-    }
-    if (current.play.targets) updateCursor();
-    var last = playQueue[playQueue.length - 1];
-    if (kind === 'move' && last && last.kind === 'move') playQueue.pop();
-    playQueue.push({ kind: isRelease ? 'up' : kind, x: px, y: py });
-    if (e.preventDefault) e.preventDefault();
-  };
-}
-function keyInput(down) {
-  return function (e) {${panelOnKeyInput}
-    if (!listens('key')) return;
-    if (down && (exportPauses || e.repeat || e.ctrlKey || e.metaKey || e.altKey)) return;
-    if (PLAY_KEYS.indexOf(e.key) < 0 && String(e.key).length !== 1) return;
-    if (!down && !keysDown[e.key]) return;
-    if (down) keysDown[e.key] = true;
-    else delete keysDown[e.key];
-    if (e.preventDefault) e.preventDefault();
-    if (down) wakeSound();
-    playQueue.push({ kind: 'key', key: e.key, down: down });
-  };
-}
-c.onpointerdown = pointerInput('down');
-c.onpointermove = pointerInput('move');
-c.onpointerup = pointerInput('up');
-c.onpointercancel = pointerInput('cancel');
-c.onpointerleave = function () { hoverPoint = null; updateCursor(); };
-c.onkeydown = keyInput(true);
-c.onkeyup = keyInput(false);
-// Catch releases that land after focus moves off the canvas (for example when
-// clicking an export button while holding a key or dragging) so held inputs
-// drain cleanly on the next tick instead of sticking.
-if (window.addEventListener) {${panelOnWinKey}
-  window.addEventListener('keyup', function (e) { if (e.target !== c) keyInput(false)(e); });
-  window.addEventListener('pointerup', function (e) { if (e.target !== c && pointerDown) pointerInput('up')(e); });
-  window.addEventListener('pointercancel', function (e) { if (e.target !== c && pointerDown) pointerInput('cancel')(e); });
-}
-
-// The session as save session writes it, or null for a piece without play.
-function sessionFile() { return playSession ? playSession.save() : null; }
-
-document.getElementById('restart').onclick = function () { if (playSession && !exportPauses) resolve(); };
-document.getElementById('saveSession').onclick = function () {
-  if (exportPauses) return;
-  var file = sessionFile();
-  if (file) save(new Blob([JSON.stringify(file)], { type: 'application/json' }), exporter.fileName('session', currentName, file.seed));
-};
-
+${playDefs}
 // Each piece's own declaration while the film of one of its sessions stands in for it.
 var declared = {};
 
@@ -1981,82 +2250,7 @@ async function exportFilm(opts) {
     resumePlayAfterExport(pauseToken);
   }
 }
-
-filmButtons.forEach(function (button) {
-  button.onclick = function () {
-    if (!solved || filmBusy || exportPauses) return;
-    var request = solved;
-    var note = document.getElementById('filmnote');
-    var figures = document.getElementById('filmfigures');
-    var total = playSession ? playSession.tick + 1 : render.playheads(current).length;
-    filmBusy = true;
-    filmButtons.forEach(function (b) { b.disabled = true; });
-    err.textContent = '';
-    figures.textContent = '';
-    // Busy while the count runs, so a screen reader reads the note once, when it is done.
-    note.setAttribute('aria-busy', 'true');
-    note.textContent = 'drawing and encoding ' + total + ' frames...';
-    var lastNote = note.textContent;
-    exportFilm({
-      scale: button.dataset.film ? Number(button.dataset.film) : undefined,
-      onProgress: function (done, _total, restart) {
-        if (solved === request && note.textContent === lastNote) {
-          note.textContent = 'frame ' + done + ' of ' + total + (restart ? ', ' + restart : '');
-          lastNote = note.textContent;
-        }
-      },
-    }).then(function (r) {
-      save(r.blob, r.name);
-      if (r.sessionFile && r.sessionName) saveCompanion(r.sessionFile, r.sessionName);
-      if (solved !== request) return;
-      // The live note says what was saved; the route and timings stay on screen, outside it, unannounced.
-      note.textContent = exporter.filmSaved(r);
-      figures.textContent = exporter.filmFigures(r);
-    }).catch(function (e) {
-      if (solved !== request) return;
-      note.textContent = '';
-      err.textContent = String(e.message || e);
-    }).finally(function () {
-      filmBusy = false;
-      note.setAttribute('aria-busy', 'false');
-      buildControls(!!solved);
-      if (solved !== request && note.textContent === lastNote) note.textContent = '';
-    });
-  };
-});
-
-document.getElementById('video').onclick = function () {
-  if (!solved || videoBusy || exportPauses) return;
-  var b = this;
-  var request = solved;
-  var note = document.getElementById('videonote');
-  var figures = document.getElementById('videofigures');
-  b.disabled = true;
-  videoBusy = true;
-  err.textContent = '';
-  figures.textContent = '';
-  var pendingNote = 'encoding ' + (playSession ? playSession.tick + 1 : render.playheads(current).length) + ' frames...';
-  note.textContent = pendingNote;
-  exportVideo().then(function (r) {
-    save(r.blob, r.name);
-    if (r.sessionFile && r.sessionName) saveCompanion(r.sessionFile, r.sessionName);
-    if (solved !== request) return;
-    // The live note says what was saved; the timings stay on screen, outside it, unannounced.
-    note.textContent = 'Saved the WebM film: ' + r.frames + ' frames, ' + r.seconds.toFixed(2) + ' s, '
-      + Math.round(r.bytes / 1024) + ' kB.' + exporter.flashNote(r.flashes);
-    figures.textContent = 'Gap between frames: median ' + r.medianGapMs.toFixed(1)
-      + ' ms, p95 ' + r.p95GapMs.toFixed(1) + ' ms, max ' + r.maxGapMs.toFixed(1) + ' ms. Render '
-      + r.renderMs.toFixed(0) + ' ms, encode ' + r.encodeMs.toFixed(0) + ' ms.';
-  }).catch(function (e) {
-    if (solved !== request) return;
-    note.textContent = '';
-    err.textContent = String(e.message || e);
-  }).finally(function () {
-    videoBusy = false;
-    buildControls(!!solved);
-    if (solved !== request && note.textContent === pendingNote) note.textContent = '';
-  });
-};
+${filmUiDefs}
 
 // Published so a headless check can drive the page without screenshot diffing.
 // The modules go with it: a raster check must render into its OWN canvas with
@@ -2078,8 +2272,8 @@ window.__artifex = {
   // export levels its soundtrack with, so a decoded film can be measured, and
   // the levelling itself, gain and limiter, applied in place for a codec's
   // sample entry, so a fresh render can be levelled as the export levelled it.
-  loudness: film.measureLoudness,
-  level: film.normalizeLoudness,
+  loudness: film ? film.measureLoudness : null,
+  level: film ? film.normalizeLoudness : null,
   // The film export the page offers for the selected piece, once the encoders
   // have answered: 'mp4', 'webm' where H.264 cannot encode it or no codec can
   // encode its declared soundtrack, or null for a still. filmOffer() says why,
@@ -2124,6 +2318,7 @@ window.__artifex = {
   session: function (file, name, opt) {
     var n = file && file.piece;
     if (!Object.prototype.hasOwnProperty.call(EXAMPLES, n)) throw new Error('session: this page has no piece named ' + JSON.stringify(n));
+    if (!playMod) throw new Error('play: ' + JSON.stringify(n) + ' declares no play');
     var own = declared[n] || EXAMPLES[n];
     var f = playMod.film(own, file, name || null, opt);
     EXAMPLES[n] = f;
@@ -2274,7 +2469,7 @@ if (player) {
   // waits for the first click; a silent one plays at once.
   if (current.time && !current.sound) togglePlay();
 }
-})();
+})();${extraScript ? '\n' + (stripShell ? scriptSlot : extraScript) : ''}
 </script>
 </body>
 </html>
@@ -2283,7 +2478,9 @@ if (player) {
   const open = page.indexOf('<script>');
   const close = page.lastIndexOf('</script>');
   const script = stripComments(page.slice(open + 8, close), { trimIndent: true });
-  return page.slice(0, open + 8) + '\n' + script.replace(placeholder, () => bundle) + '\n' + page.slice(close);
+  let outScript = script.replace(placeholder, () => bundle);
+  if (scriptSlot) outScript = outScript.replace(scriptSlot, () => extraScript);
+  return page.slice(0, open + 8) + '\n' + outScript + '\n' + page.slice(close);
 }
 
 /**
@@ -2360,19 +2557,24 @@ function main(argv = process.argv.slice(2)) {
  * null`), every module in `MODULES`. A list that leaves out a module one of
  * its own requires is refused by name here, before anything is written.
  */
-function bundle(external = null, ids = pageModules(external)) {
-  const omit = omittedOptional(external);
+function bundle(external = null, ids = pageModules(external), options = {}) {
+  const omit = options.omit || omittedOptional(external);
   checkResolvable(ids, omit);
-  const strip = Boolean(external && Array.isArray(external.library));
+  const strip = options.strip ?? true;
   const out = [RUNTIME].concat(ids.map((id) => wrap(id, { strip })), external ? [external.source] : []).join(String.fromCharCode(10));
   if (external) {
     if (externalPanelByBundle.size >= 16) externalPanelByBundle.delete(externalPanelByBundle.keys().next().value);
-    externalPanelByBundle.set(out, externalPieces(external).some((p) => Boolean(p && p.play && p.play.panel)));
+    if (externalPlayByBundle.size >= 16) externalPlayByBundle.delete(externalPlayByBundle.keys().next().value);
+    if (externalFilmByBundle.size >= 16) externalFilmByBundle.delete(externalFilmByBundle.keys().next().value);
+    const extPieces = externalPieces(external);
+    externalPanelByBundle.set(out, extPieces.some((p) => Boolean(p && p.play && p.play.panel)));
+    externalPlayByBundle.set(out, extPieces.some((p) => Boolean(p && p.play)));
+    externalFilmByBundle.set(out, extPieces.some((p) => Boolean(p && (p.time || p.play))));
   }
   return out;
 }
 
-module.exports = { modules, checkResolvable, reach, pageModules, SHELL_MODULES, checkParses, bundle, html, wrap, pageFile, extractRequires, MODULES, USAGE };
+module.exports = { modules, checkResolvable, reach, pageModules, SHELL_MODULES, checkParses, bundle, html, wrap, pageFile, extractRequires, optionalScript, MODULES, USAGE };
 
 // Requirable, so the resolution check can be tested. Without this the only
 // check the delivery tool has would itself be unchecked. It runs after the

@@ -3115,3 +3115,201 @@ test('a frame worker sets __artifexFrameWorkerGpu only for GPU-backed page-DOM p
   assert.deepEqual(events[syncIdx].copied, ['f:bg@1:0,0,32,24:32x24'], 'sync carries the role-tagged layer id copied on the lead frames');
   assert.equal(events[syncIdx].shutterGpu, false);
 });
+
+test('normalizeLoudness, renderSound and exportFilm enforce maxBoostDb upward cap while keeping hot-mix limiting bit-exact', async () => {
+  const { soundMarks, LOUDNESS } = require('../core/film.js');
+  const { renderSound } = require('../core/render.js');
+  const { validate, solve } = require('../core/piece.js');
+
+  // 1. Quiet dry foley (~ -35 LUFS): uncapped boosts +21 dB, maxBoostDb: 6 caps boost to +6 dB
+  const n = RATE * 2;
+  const makeQuietFoley = () => {
+    const ch = new Float32Array(n);
+    for (const start of [0.2, 0.8, 1.4]) {
+      const i0 = Math.floor(start * RATE);
+      for (let k = 0; k < 2400 && i0 + k < n; k++) {
+        ch[i0 + k] += 0.045 * Math.exp(-k / 420) * Math.sin((2 * Math.PI * 165 * k) / RATE);
+      }
+    }
+    return [ch, new Float32Array(ch)];
+  };
+  const uncappedCh = makeQuietFoley();
+  const uncappedRep = normalizeLoudness(planar(uncappedCh), 'mp4a');
+  const cappedCh = makeQuietFoley();
+  const cappedRep = normalizeLoudness(planar(cappedCh), 'mp4a', { maxBoostDb: 6 });
+  assert.ok(uncappedRep.gain > 18, `uncapped quiet foley receives ${uncappedRep.gain} dB makeup gain`);
+  assert.equal(cappedRep.gain, 6, 'maxBoostDb: 6 caps upward gain at +6 dB');
+  assert.equal(cappedRep.maxBoostDb, 6);
+  assert.ok(cappedRep.dbtp <= -18, `capped quiet foley peak ${cappedRep.dbtp} dBTP stays <= -18 dBTP`);
+  assert.ok(cappedRep.short > LOUDNESS.short, 'capped quiet foley reports shortfall under -14 LUFS');
+
+  // 2. Quiet integrated loudness with an over-ceiling spike (+2 dBTP) and maxBoostDb: 0 still limits peak <= -2 dBTP without boosting
+  const spikeCh = makeQuietFoley();
+  for (let k = 0; k < 48; k++) {
+    spikeCh[0][12000 + k] = 1.26 * Math.sin((2 * Math.PI * 500 * k) / RATE);
+    spikeCh[1][12000 + k] = spikeCh[0][12000 + k];
+  }
+  const spikeRep = normalizeLoudness(planar(spikeCh), 'mp4a', { maxBoostDb: 0 });
+  assert.ok(spikeRep.gain <= 0, `maxBoostDb: 0 never applies positive boost (got ${spikeRep.gain})`);
+  assert.ok(spikeRep.dbtp <= LOUDNESS.ceiling.mp4a + 0.01, `over-ceiling spike limited to ${spikeRep.dbtp} dBTP`);
+
+  // 3. Hot mix (-7 LUFS, >0 dBTP): maxBoostDb: 6 and maxBoostDb: 0 produce bit-exact samples matching default normalizeLoudness
+  const makeHot = () => {
+    const l = new Float32Array(n), r = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const s = 0.55 * Math.sin((2 * Math.PI * 220 * i) / RATE) + ((i % 12000 < 200) ? 0.65 * Math.sin((2 * Math.PI * 880 * i) / RATE) : 0);
+      l[i] = s; r[i] = s * 0.95;
+    }
+    return [l, r];
+  };
+  const hotRef = makeHot();
+  normalizeLoudness(planar(hotRef), 'mp4a');
+  for (const capVal of [6, 0]) {
+    const hotTry = makeHot();
+    const rep = normalizeLoudness(planar(hotTry), 'mp4a', { maxBoostDb: capVal });
+    assert.ok(rep.gain < 0 && rep.dbtp <= LOUDNESS.ceiling.mp4a + 0.01);
+    assert.deepEqual(hotTry[0], hotRef[0], `hot mix L bit-identical under maxBoostDb: ${capVal}`);
+    assert.deepEqual(hotTry[1], hotRef[1], `hot mix R bit-identical under maxBoostDb: ${capVal}`);
+  }
+
+  // 4. renderSound propagates state.cues.maxBoostDb onto rendered buffer so api.level(rendered, codec) matches soundMarks levelling
+  const quietPiece = validate({
+    name: 'quiet-foley-cap',
+    size: { w: 64, h: 64 },
+    time: { duration: 1, hz: 10 },
+    state: () => ({ cues: { beats: [], sounds: [], maxBoostDb: 4.5 } }),
+    draw() {},
+    sound(ctx) {
+      const buf = ctx.createBuffer(2, ctx.length, ctx.sampleRate);
+      for (let c = 0; c < 2; c++) {
+        const d = buf.getChannelData(c);
+        for (let i = 2000; i < 4000; i++) d[i] = 0.04 * Math.exp(-(i - 2000) / 350) * Math.sin((2 * Math.PI * 180 * i) / ctx.sampleRate);
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+    },
+  });
+  const solvedQuiet = solve(quietPiece, 1);
+  assert.equal(soundMarks(solvedQuiet.state, 10).maxBoostDb, 4.5);
+  class SimpleOfflineCtx {
+    constructor(ch, len, sr) {
+      this.numberOfChannels = ch; this.length = len; this.sampleRate = sr;
+      this._src = null; this.destination = {};
+    }
+    createBuffer(ch, len, sr) {
+      const arrs = Array.from({ length: ch }, () => new Float32Array(len));
+      return { numberOfChannels: ch, length: len, sampleRate: sr, getChannelData: (c) => arrs[c] };
+    }
+    createBufferSource() {
+      const node = { buffer: null, connect: () => {}, start: () => { this._src = node.buffer; } };
+      return node;
+    }
+    async startRendering() {
+      return this._src || this.createBuffer(this.numberOfChannels, this.length, this.sampleRate);
+    }
+  }
+  const renderedBuf = await renderSound(quietPiece, solvedQuiet, { OfflineAudioContext: SimpleOfflineCtx });
+  assert.equal(renderedBuf.maxBoostDb, 4.5);
+  const replayStyleRep = normalizeLoudness(renderedBuf, 'mp4a');
+  assert.equal(replayStyleRep.gain, 4.5, 'normalizeLoudness(renderedBuf, codec) honors buffer.maxBoostDb automatically');
+
+  // 5. Fail-closed refusals
+  assert.throws(() => normalizeLoudness(planar(makeQuietFoley()), 'mp4a', { maxBoostDb: -1 }), /RangeError: film: maxBoostDb must be 0 or more, got -1/);
+  assert.throws(() => normalizeLoudness(planar(makeQuietFoley()), 'mp4a', { maxBoostDb: NaN }), /RangeError: film: maxBoostDb must be 0 or more, got NaN/);
+  assert.throws(() => normalizeLoudness(planar(makeQuietFoley()), 'mp4a', { maxBoostDb: '6' }), /RangeError: film: maxBoostDb must be 0 or more, got 6/);
+});
+
+test('core/film.js defaults to CPU export and lazy-loads core/webgpu-preview.js only when opt.gpu requests a WebGPU adapter', async () => {
+  const filmPath = require.resolve('../core/film.js');
+  const renderPath = require.resolve('../core/render.js');
+  const previewPath = require.resolve('../core/webgpu-preview.js');
+  const savedFilm = require.cache[filmPath];
+  const savedRender = require.cache[renderPath];
+  const savedPreview = require.cache[previewPath];
+  const gpuPiece = validate({
+    name: 'gpu-film',
+    size: { w: 32, h: 16 },
+    time: { duration: 0.25, hz: 8 },
+    preview: {
+      kind: 'webgpu-pixels',
+      wgsl: 'fn artifexPixel(p: vec2f) -> vec3f { return vec3f(0.4, 0.5, 0.6); }',
+      uniforms: () => [],
+    },
+    draw(g) { g.fillRect(0, 0, 32, 16); },
+  });
+  const solvedGpu = solve(gpuPiece, 2);
+
+  try {
+    delete require.cache[filmPath];
+    delete require.cache[renderPath];
+    delete require.cache[previewPath];
+    const freshFilm = require(filmPath);
+    assert.equal(previewPath in require.cache, false, 'requiring core/film.js does not eagerly load core/webgpu-preview.js');
+
+    // Default export runs on CPU without loading core/webgpu-preview.js, even if env.webgpu is present.
+    const envWithWebgpu = { ...env().env, webgpu: { requestAdapter: async () => { throw new Error('must not be called without opt.gpu'); } } };
+    const cpuOut = await freshFilm.exportFilm(gpuPiece, solvedGpu, envWithWebgpu);
+    assert.notEqual(cpuOut.report.rasterizer, 'webgpu-rgba16float');
+    assert.equal(previewPath in require.cache, false, 'CPU-default exportFilm does not load core/webgpu-preview.js');
+
+    // Invalid opt.gpu fails closed unless gpuFallback: 'cpu'.
+    await assert.rejects(
+      freshFilm.exportFilm(gpuPiece, solvedGpu, env().env, { gpu: {} }),
+      /TypeError: film: opt\.gpu must be a createHeadlessGpu session or WebGPU navigator\.gpu/,
+    );
+    const fbOut = await freshFilm.exportFilm(gpuPiece, solvedGpu, env().env, { gpu: {}, gpuFallback: 'cpu' });
+    assert.notEqual(fbOut.report.rasterizer, 'webgpu-rgba16float');
+    assert.equal(previewPath in require.cache, false);
+
+    // Explicit opt.gpu adapter lazily loads core/webgpu-preview.js and disposes the owned device.
+    let destroyed = 0;
+    const limits = { maxTextureDimension2D: 8192, maxBufferSize: 268435456, maxUniformBufferBindingSize: 65536 };
+    const makeBuf = ({ size, usage }) => {
+      const ab = new ArrayBuffer(size);
+      if ((usage & 0x01) !== 0) new Uint8Array(ab).fill(128);
+      return {
+        size,
+        mapAsync: async () => {},
+        getMappedRange: (off = 0, len = size - off) => ab.slice(off, off + len),
+        unmap() {},
+        destroy() {},
+      };
+    };
+    const fakeDevice = {
+      limits,
+      lost: new Promise(() => {}),
+      addEventListener() {},
+      destroy() { destroyed++; },
+      pushErrorScope() {},
+      popErrorScope: async () => null,
+      createShaderModule: () => ({ getCompilationInfo: async () => ({ messages: [] }) }),
+      createBindGroupLayout: () => ({}),
+      createPipelineLayout: () => ({}),
+      createRenderPipelineAsync: async () => ({ getBindGroupLayout: () => ({}) }),
+      createComputePipelineAsync: async () => ({ getBindGroupLayout: () => ({}) }),
+      createTexture: () => ({ createView: () => ({}), destroy() {} }),
+      createBuffer: makeBuf,
+      createBindGroup: () => ({}),
+      createCommandEncoder: () => ({
+        beginRenderPass: () => ({ setPipeline() {}, setBindGroup() {}, draw() {}, end() {} }),
+        beginComputePass: () => ({ setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} }),
+        copyBufferToBuffer() {},
+        finish: () => ({}),
+      }),
+      queue: { writeBuffer() {}, submit() {} },
+    };
+    const fakeGpu = {
+      requestAdapter: async () => ({ limits, info: { isFallbackAdapter: false }, requestDevice: async () => fakeDevice }),
+    };
+    const gpuOut = await freshFilm.exportFilm(gpuPiece, solvedGpu, env().env, { gpu: fakeGpu });
+    assert.equal(previewPath in require.cache, true, 'opt.gpu adapter lazily loads core/webgpu-preview.js');
+    assert.equal(gpuOut.report.rasterizer, 'webgpu-rgba16float');
+    assert.equal(destroyed, 1, 'owned headless GPU session is disposed after export');
+  } finally {
+    if (savedFilm) require.cache[filmPath] = savedFilm; else delete require.cache[filmPath];
+    if (savedRender) require.cache[renderPath] = savedRender; else delete require.cache[renderPath];
+    if (savedPreview) require.cache[previewPath] = savedPreview; else delete require.cache[previewPath];
+  }
+});

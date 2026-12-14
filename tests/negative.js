@@ -7668,14 +7668,14 @@ const MUTATIONS = [
   {
     why: 'the page stops exposing the loudness meter, so replay can no longer measure a decoded film and only Edge would notice',
     file: 'tools/build-page.js',
-    from: '  loudness: film.measureLoudness,\n',
+    from: '  loudness: film ? film.measureLoudness : null,\n',
     to: '',
     expect: 'the page exposes the film loudness meter and levelling that replay reads, as core/film.js gives them',
   },
   {
     why: 'the page stops exposing the levelling, so replay can no longer level a soundtrack as the export did and only Edge would notice',
     file: 'tools/build-page.js',
-    from: '  level: film.normalizeLoudness,\n',
+    from: '  level: film ? film.normalizeLoudness : null,\n',
     to: '',
     expect: 'the page exposes the film loudness meter and levelling that replay reads, as core/film.js gives them',
   },
@@ -8715,7 +8715,7 @@ const MUTATIONS = [
   {
     why: 'npm run lint passes an unread destructured import because its name is read in the module it came from',
     file: 'tools/lint-unread.js',
-    from: "const seen = kind === 'destructured' ? local.filter((t) => t === name).length - (members.get(name) || 0) : counts.get(name) || 0;",
+    from: "const seen = kind === 'destructured' ? (local.get(name) || 0) - (members.get(name) || 0) : counts.get(name) || 0;",
     to: 'const seen = counts.get(name) || 0;',
     expect: 'lint: a destructured name its file never reads is reported, a read one is not',
   },
@@ -10535,7 +10535,7 @@ const MUTATIONS = [
   {
     why: 'an array or typed array with a symbol key counts as copyable, so a reused solve starts from a copy that lost the key',
     file: 'core/piece.js',
-    from: '    if ((Array.isArray(v) || ArrayBuffer.isView(v)) && Object.getOwnPropertySymbols(v).length) throw no;\n',
+    from: '    if (!stored && (Array.isArray(v) || ArrayBuffer.isView(v)) && Object.getOwnPropertySymbols(v).length) throw no;\n',
     to: '',
     expect: 'state that cannot be copied falls back to a full solve',
   },
@@ -10836,15 +10836,15 @@ const MUTATIONS = [
   {
     why: 'a dying excess travels the mean of a step\'s two ends, so a strong drag goes too far',
     file: 'core/particles.js',
-    from: 'mean = held(middle, middle, [vx, vy], half, some, less);',
-    to: 'mean = [(vx + end[0]) / 2, (vy + end[1]) / 2];',
+    from: 'const mean = held(middle, middle, vx, vy, halfX, halfY, some, less);',
+    to: 'const mean = [(vx + end[0]) / 2, (vy + end[1]) / 2];',
     expect: 'the speed limit caps own speed, and drag lets an excess die away',
   },
   {
     why: 'what gravity adds in a step wears away as if it were there from its start',
     file: 'core/particles.js',
-    from: 'all, Math.exp(-fall), some);',
-    to: 'all, Math.exp(-fall), Math.exp(-fall));',
+    from: 'allX, allY, Math.exp(-fall), some);',
+    to: 'allX, allY, Math.exp(-fall), Math.exp(-fall));',
     expect: 'the speed limit caps own speed, and drag lets an excess die away',
   },
   {
@@ -10941,8 +10941,8 @@ const MUTATIONS = [
   {
     why: 'birth children all leave from where their parent was born',
     file: 'core/particles.js',
-    from: '? (births) => walk(R, level, p, births).map(lend)',
-    to: '? (births) => walk(R, level, p, births.map(() => 0)).map(lend)',
+    from: '? (births) => walk(R, level, p, births, ckptFor(level)).map(lend)',
+    to: '? (births) => walk(R, level, p, births.map(() => 0), ckptFor(level)).map(lend)',
     expect: 'birth children follow their parent and stop with it',
   },
   {
@@ -10962,8 +10962,8 @@ const MUTATIONS = [
   {
     why: 'death children leave from where their parent was born',
     file: 'core/particles.js',
-    from: 'end = end || lend(walk(R, level, p, [p.life])[0]);',
-    to: 'end = end || lend(walk(R, level, p, [0])[0]);',
+    from: 'end = end || lend(walk(R, level, p, [p.life], ckptFor(level))[0]);',
+    to: 'end = end || lend(walk(R, level, p, [0], ckptFor(level))[0]);',
     expect: 'death children start where and when their parent dies',
   },
   {
@@ -11865,7 +11865,7 @@ const MUTATIONS = [
   {
     why: 'bundle skips comment stripping for external library modules',
     file: 'tools/build-page.js',
-    from: '  const strip = Boolean(external && Array.isArray(external.library));',
+    from: '  const strip = options.strip ?? true;',
     to: '  const strip = false;',
     expect: 'external piece pages strip non-licence comments while preserving licence notices and play-piece size targets',
   },
@@ -12260,6 +12260,34 @@ const MUTATIONS = [
     from: 'state: summarise(solved.state)',
     to: 'state: solved.state',
     expect: 'solve gives the solved state\'s shape at a seed and params, and a failed stage rejects by name',
+  },
+  {
+    why: 'core/render.js statically requires core/webgpu-preview.js so default reach() bundles it',
+    file: 'core/render.js',
+    from: "  const mod = './webgpu-preview.js';\n  return require(mod).createHeadlessGpu;",
+    to: "  return require('./webgpu-preview.js').createHeadlessGpu;",
+    expect: 'default reach() omits core/webgpu-preview.js for render, film and export bundles without manual omit',
+  },
+  {
+    why: 'core/film.js statically requires core/webgpu-preview.js so default reach() bundles it',
+    file: 'core/film.js',
+    from: "  const mod = './webgpu-preview.js';\n  return require(mod).createHeadlessGpu;",
+    to: "  return require('./webgpu-preview.js').createHeadlessGpu;",
+    expect: 'default reach() omits core/webgpu-preview.js for render, film and export bundles without manual omit',
+  },
+  {
+    why: 'html accepts a literal </script inside options.script',
+    file: 'tools/build-page.js',
+    from: '  if (extraScript && /<\\/script/i.test(extraScript)) {',
+    to: '  if (false && extraScript && /<\\/script/i.test(extraScript)) {',
+    expect: 'html options.script seam injects validated optional scripts and lint-unread scans optionalScript templates as source',
+  },
+  {
+    why: 'lint-unread skips optionalScript templates in tools/build-page.js',
+    file: 'tools/lint-unread.js',
+    from: "  ['tools/build-page.js', 'optionalScript'],\n",
+    to: '',
+    expect: 'html options.script seam injects validated optional scripts and lint-unread scans optionalScript templates as source',
   },
 
 ];

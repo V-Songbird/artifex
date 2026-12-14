@@ -34,6 +34,11 @@ const { drawFrame, playheads, renderSound } = require('./render.js');
 const { solve } = require('./piece.js');
 const { shutterSpec, shutterValue } = require('./finish.js');
 const { flashCounter, flashReader } = require('./flash.js');
+// Lazy-loaded on GPU film export paths so default reach() callers omit it automatically.
+function loadHeadlessGpu() {
+  const mod = './webgpu-preview.js';
+  return require(mod).createHeadlessGpu;
+}
 
 // ---------------------------------------------------------------------------
 // Writing ISO base media (MP4)
@@ -1335,7 +1340,11 @@ function eventProminence(channels, rate, times) {
 function soundMarks(state, hz) {
   const cues = state && state.cues;
   const at = (rows) => (Array.isArray(rows) ? rows.filter((r) => r && Number.isFinite(r.frame) && r.frame >= 0).map((r) => r.frame / hz).sort((a, b) => a - b) : []);
-  return { beats: at(cues && cues.beats), events: at(cues && cues.sounds) };
+  return {
+    beats: at(cues && cues.beats),
+    events: at(cues && cues.sounds),
+    ...(cues && cues.maxBoostDb !== undefined && { maxBoostDb: cues.maxBoostDb }),
+  };
 }
 
 /**
@@ -1364,6 +1373,16 @@ function soundMarks(state, hz) {
 function normalizeLoudness(buffer, codec, marks = { beats: [], events: [] }) {
   const ceiling = LOUDNESS.ceiling[codec];
   if (typeof ceiling !== 'number') throw new Error(`film: a soundtrack is levelled for AAC ('mp4a') or 'Opus', not ${JSON.stringify(codec)}`);
+  if (marks === null || typeof marks !== 'object' || Array.isArray(marks)) {
+    throw new RangeError(`film: loudness marks must be an object, got ${Array.isArray(marks) ? 'a list' : String(marks)}`);
+  }
+  const beats = Array.isArray(marks.beats) ? marks.beats : [];
+  const markEvents = Array.isArray(marks.events) ? marks.events : [];
+  const rawMaxBoost = marks.maxBoostDb !== undefined ? marks.maxBoostDb : (buffer && buffer.maxBoostDb !== undefined ? buffer.maxBoostDb : undefined);
+  if (rawMaxBoost !== undefined && !(typeof rawMaxBoost === 'number' && !Number.isNaN(rawMaxBoost) && rawMaxBoost >= 0)) {
+    throw new RangeError(`film: maxBoostDb must be 0 or more, got ${String(rawMaxBoost)}`);
+  }
+  const maxBoostDb = rawMaxBoost === undefined ? Infinity : rawMaxBoost;
   // Checked before measuring: an infinite sample becomes NaN in the K-weighting
   // filter, which the -70 LUFS gate drops, so the meter alone would pass it.
   for (let c = 0; c < buffer.numberOfChannels; c++) {
@@ -1373,8 +1392,17 @@ function normalizeLoudness(buffer, codec, marks = { beats: [], events: [] }) {
   }
   const gate = {}, channels = Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c));
   const measured = { lufs: integratedLoudness(channels, buffer.sampleRate, gate), dbtp: truePeak(channels) };
-  if (measured.lufs === -Infinity) return { measured: { lufs: null, dbtp: round2(measured.dbtp) }, gain: 0, lufs: null, dbtp: round2(measured.dbtp) };
-  const want = LOUDNESS.target - measured.lufs, room = ceiling - measured.dbtp;
+  if (measured.lufs === -Infinity) {
+    return {
+      measured: { lufs: null, dbtp: round2(measured.dbtp) },
+      gain: 0,
+      ...(Number.isFinite(maxBoostDb) && { maxBoostDb: round2(maxBoostDb) }),
+      lufs: null,
+      dbtp: round2(measured.dbtp),
+    };
+  }
+  const targetLufs = Math.min(LOUDNESS.target, measured.lufs + maxBoostDb);
+  const want = targetLufs - measured.lufs, room = ceiling - measured.dbtp;
   let gain = Math.min(want, room), limited = 0, cuts = null;
   if (want > room) {
     const n = channels[0].length, rate = buffer.sampleRate, envelope = new Float64Array(n + 11), line = 10 ** (ceiling / 20);
@@ -1391,12 +1419,13 @@ function normalizeLoudness(buffer, codec, marks = { beats: [], events: [] }) {
       return integratedLoudness(out, rate);
     };
     const { depth, from, to } = LOUDNESS.sparse;
-    const cap = room + depth + (LOUDNESS.depth - depth) * Math.min(1, Math.max(0, (gate.share - from) / (to - from)));
+    const rawCap = room + depth + (LOUDNESS.depth - depth) * Math.min(1, Math.max(0, (gate.share - from) / (to - from)));
+    const cap = Math.max(room, Math.min(maxBoostDb, rawCap));
     let [g0, l0] = [room, measured.lufs + room];
     gain = Math.min(want, cap);
     let l1 = level(gain);
     for (let k = 0; k < 8; k++) {
-      const miss = LOUDNESS.target - l1;
+      const miss = targetLufs - l1;
       if (Math.abs(miss) <= 0.005 || (gain === cap && miss > 0) || l1 === l0) break;
       const g = Math.min(cap, Math.max(room, gain + (miss * (gain - g0)) / (l1 - l0)));
       [g0, l0] = [gain, l1];
@@ -1405,7 +1434,7 @@ function normalizeLoudness(buffer, codec, marks = { beats: [], events: [] }) {
     }
     channels.forEach((x, c) => x.set(out[c]));
     // Each beat's deepest cut, from its start to the next beat's or the end, or each block's.
-    const seconds = n / rate, starts = marks.beats.length ? marks.beats : Array.from({ length: Math.ceil(seconds / LOUDNESS.block) }, (_, k) => k * LOUDNESS.block);
+    const seconds = n / rate, starts = beats.length ? beats : Array.from({ length: Math.ceil(seconds / LOUDNESS.block) }, (_, k) => k * LOUDNESS.block);
     cuts = starts.filter((t) => t < seconds).map((t, k, all) => {
       const end = k + 1 < all.length ? all[k + 1] : seconds;
       let g = 1;
@@ -1423,10 +1452,12 @@ function normalizeLoudness(buffer, codec, marks = { beats: [], events: [] }) {
   const short = LOUDNESS.target - result.lufs;
   return {
     measured: { lufs: round2(measured.lufs), dbtp: round2(measured.dbtp) },
-    gain: round2(gain), ...(limited > 0 && { limited: round2(limited) }), lufs: round2(result.lufs), dbtp: round2(result.dbtp),
+    gain: round2(gain), ...(limited > 0 && { limited: round2(limited) }),
+    ...(Number.isFinite(maxBoostDb) && { maxBoostDb: round2(maxBoostDb) }),
+    lufs: round2(result.lufs), dbtp: round2(result.dbtp),
     ...(short > LOUDNESS.short && { short: round2(short) }),
-    ...(limited > 0 && cuts && { [marks.beats.length ? 'beats' : 'blocks']: cuts }),
-    ...(marks.events.length && eventProminence(channels, buffer.sampleRate, marks.events)),
+    ...(limited > 0 && cuts && { [beats.length ? 'beats' : 'blocks']: cuts }),
+    ...(markEvents.length && eventProminence(channels, buffer.sampleRate, markEvents)),
   };
 }
 
@@ -1904,6 +1935,9 @@ async function exportFilm(piece, solved, env, opt = {}) {
   // soundtrack that fails stops the frames at the next one and fails the export
   // with its own message, so a long export does not run on after its sound is
   // lost.
+  if (opt.maxBoostDb !== undefined && !(typeof opt.maxBoostDb === 'number' && !Number.isNaN(opt.maxBoostDb) && opt.maxBoostDb >= 0)) {
+    throw new RangeError(`film: maxBoostDb must be 0 or more, got ${String(opt.maxBoostDb)}`);
+  }
   const soundCodec = piece.sound ? await soundConfig(env.AudioEncoder, { bitrate: opt.audioBitrate }) : null;
   if (piece.sound && !soundCodec) throw new Error('film: this browser encodes neither AAC nor Opus, and a film without its soundtrack is not written');
   let soundMs = 0;
@@ -1925,7 +1959,9 @@ async function exportFilm(piece, solved, env, opt = {}) {
   const soundtrack = piece.sound ? (async () => {
     const s0 = now();
     const buffer = await renderSound(piece, solved, { OfflineAudioContext: env.OfflineAudioContext, sampleRate: SOUND.sampleRate, channels: SOUND.channels });
-    const level = normalizeLoudness(buffer, soundCodec.codec === 'opus' ? 'Opus' : 'mp4a', soundMarks(solved.state, hz));
+    const marks = soundMarks(solved.state, hz);
+    if (opt.maxBoostDb !== undefined) marks.maxBoostDb = opt.maxBoostDb;
+    const level = normalizeLoudness(buffer, soundCodec.codec === 'opus' ? 'Opus' : 'mp4a', marks);
     // A GPU process crash can kill the audio encoder too: the same soundtrack
     // is encoded once more on a fresh one.
     let sound = await encodeSound(env, buffer, soundCodec);
@@ -1941,6 +1977,8 @@ async function exportFilm(piece, solved, env, opt = {}) {
 
   const gop = Math.max(1, Math.round(hz * (opt.keySeconds || 2)));
   const stamp = (i) => Math.round((i * 1e6) / hz);
+
+  let gpuPieceSession = null, ownedGpuPieceSession = false;
 
   async function startPool(count, route, memory, drawnOn, pageDom, from, onMessage, onFail) {
     const BlobCtor = env.Blob || (typeof Blob === 'function' ? Blob : null);
@@ -2122,7 +2160,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
       encoder.configure(encoding);
       if (copy && !await probe(0)) return null;
       const poolTarget = Math.min(requestedWorkers, heads.length - POOL_LEAD);
-      const canPool = poolTarget >= 2 && !!bundle && !piece.play
+      const canPool = !gpuPieceSession && poolTarget >= 2 && !!bundle && !piece.play
         && typeof env.Worker === 'function' && typeof env.OffscreenCanvas === 'function'
         && (route === 'cpu' || typeof env.createImageBitmap === 'function');
       let nextDispatch = POOL_LEAD;
@@ -2234,7 +2272,17 @@ async function exportFilm(piece, solved, env, opt = {}) {
         if (soundFailure) throw soundFailure;
         if (copy && !spaces.every(limited709)) return { dropped: UNLIMITED };
         const a = item ? item.a : now();
-        if (!item && !redrawn) {
+        if (gpuPieceSession && !memory) {
+          const gpuRes = await gpuPieceSession.renderPiece(piece, from, heads[i], width, height, {
+            shutter,
+            finish: Boolean(piece.finish),
+          });
+          const gpuPixels = gpuRes.data;
+          const img = typeof g.createImageData === 'function' ? g.createImageData(width, height) : { width, height, data: gpuPixels };
+          if (img.data !== gpuPixels) img.data.set(gpuPixels);
+          g.putImageData(img, 0, 0);
+          drawnOn = 'webgpu-rgba16float';
+        } else if (!item && !redrawn) {
           g.clearRect(0, 0, width, height);
           const leading = !!(pool && i < POOL_LEAD);
           if (leading) {
@@ -2346,6 +2394,30 @@ async function exportFilm(piece, solved, env, opt = {}) {
   // named as the probe's, which drew nothing of the film.
   let conversion = 'encoder';
   let film = null;
+  let contextLost = false;
+  let replaced = null;
+  try {
+  const gpuOpt = opt.gpu;
+  if (gpuOpt && piece.preview && !piece.reframe && !piece.play) {
+    if (typeof gpuOpt.renderPiece === 'function') {
+      gpuPieceSession = gpuOpt;
+    } else if (typeof gpuOpt.requestAdapter === 'function') {
+      try {
+        const createHeadlessGpu = loadHeadlessGpu();
+        gpuPieceSession = await createHeadlessGpu({
+          gpu: gpuOpt,
+          now,
+          timeoutMs: opt.gpuTimeoutMs,
+          allowFallback: Boolean(opt.allowFallback),
+        });
+        ownedGpuPieceSession = true;
+      } catch (err) {
+        if (opt.gpuFallback !== 'cpu') throw err;
+      }
+    } else if (opt.gpuFallback !== 'cpu') {
+      throw new TypeError('film: opt.gpu must be a createHeadlessGpu session or WebGPU navigator.gpu');
+    }
+  }
   if (env.VideoDecoder && env.EncodedVideoChunk) {
     try { film = await pass('encoder'); } catch (e) { film = { dropped: String(e) }; }
     const why = film && reported && (film.failed || film.dropped);
@@ -2367,9 +2439,8 @@ async function exportFilm(piece, solved, env, opt = {}) {
   // The GPU process crash that loses the canvas can kill a hardware encoder as
   // well. Either way the film is drawn once more, in memory, on a fresh
   // encoder; an encoder that fails that pass too fails the export.
-  const contextLost = !!film.lost;
+  contextLost = !!film.lost;
   if (film.failed) restarts.push('video: ' + film.failed);
-  let replaced = null;
   if (film.lost || film.failed) {
     replaced = watchedOn;
     conversion = 'cpu';
@@ -2380,6 +2451,9 @@ async function exportFilm(piece, solved, env, opt = {}) {
     film = await pass('cpu', null, true, solve(piece, solved.seed, solved.manifest.params));
   }
   if (film.failed) throw film.failed;
+  } finally {
+    if (ownedGpuPieceSession && gpuPieceSession) gpuPieceSession.dispose();
+  }
   // The report times only the pass that made the film.
   const { avcC, chunks, drawMs, convertMs, waitMs, flashMs, flashes, rasterizer: drawnOn, workers, workerRedraws } = film;
   if (!avcC) throw new Error('film: the encoder described no decoder configuration, so no player could open the film');

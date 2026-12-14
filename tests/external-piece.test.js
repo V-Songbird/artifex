@@ -8,7 +8,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const { loadExternal, callerDirectory, outputStem, outRoot, outputDirectory, resolvePiece } = require('../tools/piece-input.js');
-const { bundle, html, wrap, checkParses, pageFile, pageModules, SHELL_MODULES, MODULES } = require('../tools/build-page.js');
+const { bundle, html, wrap, checkParses, pageFile, pageModules, reach, optionalScript, SHELL_MODULES, MODULES } = require('../tools/build-page.js');
 const { stripComments } = require('../tools/js-comments.js');
 const { page } = require('../tools/contact-sheet.js');
 
@@ -680,4 +680,115 @@ test('inLibrary preserves relative segment boundaries across UTF-16 case-fold le
   const pkg = require('../package.json');
   assert.ok(pkg.files.every((entry) => !/[*?[]/.test(entry)), 'package.json files uses concrete literal paths without globs');
   assert.equal(fs.existsSync(path.join(root, 'skills', 'artifex', 'evals')), false, 'skills/artifex/evals/ is absent from the public tree');
+});
+
+test('minimal external still omits film, sound, play, captions, flash, image, time, colour, layer and export modules and stays <= 25 KiB Brotli', async (t) => {
+  const zlib = require('node:zlib');
+  const { pngManifest } = require('../core/export.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-min-still-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'min-still.cjs');
+  fs.writeFileSync(file, "'use strict';\nmodule.exports = { name: 'min-still', size: { w: 640, h: 360 }, outputs: ['raster'], draw(g) { g.fillStyle = '#14161d'; g.fillRect(0, 0, 640, 360); } };\n");
+  const ext = loadExternal(file);
+  const ids = pageModules(ext);
+  for (const omitted of [
+    'core/film.js', 'core/flash.js', 'core/captions.js', 'core/stroke-font.js',
+    'core/play.js', 'core/sound.js', 'core/image.js', 'core/maps.js', 'core/rand.js',
+    'core/time.js', 'core/colour.js', 'core/layer.js', 'core/export.js',
+  ]) {
+    assert.equal(ids.includes(omitted), false, `minimal still omits ${omitted}`);
+  }
+  const bundled = bundle(ext, ids);
+  const playerHtml = html(bundled, { count: 1, player: true });
+  assert.equal(checkParses(playerHtml), true);
+  const brBytes = zlib.brotliCompressSync(Buffer.from(playerHtml, 'utf8'), {
+    params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 },
+  }).length;
+  assert.ok(brBytes <= 25600, `expected minimal still --player page (${brBytes} B Brotli) <= 25600 B (25 KiB)`);
+
+  // Verify the runtime core/export.js raster-still shim writes a valid iTXt artifex-manifest and refuses MP4/SVG cleanly
+  const shimCheck = vm.runInNewContext(bundled + `\n(function () {
+    var req = __require('');
+    var ex = req('core/export.js'), pMod = req('core/piece.js');
+    var p = pMod.validate(req('examples/index.js')['min-still']);
+    var s = pMod.solve(p, 9);
+    var minimalPng = Uint8Array.from([137,80,78,71,13,10,26,10, 0,0,0,0,73,69,78,68,174,66,96,130]);
+    var tagged = ex.pngWithManifest(minimalPng, Object.assign(ex.recipe(p, s, 0), { scale: 2 }));
+    return {
+      tagged: Array.from(tagged),
+      file: ex.fileName('png', 'min-still', 9, 2),
+      callMp4: function () { return ex.mp4(p); },
+      callOffer: function () { return ex.filmOffer(p, {}); },
+    };
+  })()`);
+  assert.equal(shimCheck.file, 'min-still-9@2x.png');
+  const parsed = pngManifest(Uint8Array.from(shimCheck.tagged));
+  assert.equal(parsed.piece, 'min-still');
+  assert.equal(parsed.seed, 9);
+  assert.equal(parsed.scale, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(await shimCheck.callOffer())), { format: null, reason: 'still' });
+  await assert.rejects(() => shimCheck.callMp4(), /this piece is a still/);
+
+  const fullHtml = html(bundle());
+  const fullBrotli = zlib.brotliCompressSync(Buffer.from(fullHtml, 'utf8'), {
+    params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 },
+  }).length;
+  assert.ok(fullBrotli < 520 * 1024, `expected comment-stripped library out/index.html (${fullBrotli} B Brotli) < 520 kB`);
+});
+
+test('default reach() omits core/webgpu-preview.js for render, film and export bundles without manual omit', () => {
+  for (const roots of [['core/render.js'], ['core/film.js'], ['core/piece.js', 'core/render.js', 'core/export.js']]) {
+    const ids = reach(roots);
+    assert.equal(ids.includes('core/webgpu-preview.js'), false, `reach(${JSON.stringify(roots)}) omits core/webgpu-preview.js`);
+    assert.doesNotThrow(() => bundle(null, ids), `bundle(null, reach(${JSON.stringify(roots)})) resolves cleanly without omit`);
+  }
+  assert.equal(reach(['core/webgpu-preview.js']).includes('core/webgpu-preview.js'), true);
+});
+
+test('html options.script seam injects validated optional scripts and lint-unread scans optionalScript templates as source', (t) => {
+  const { unreadNames } = require('../tools/lint-unread.js');
+  const { project } = fixture(t);
+  const ext = loadExternal('./My piece.cjs', project);
+  const b = bundle(ext);
+
+  // Omitted, null, or empty options.script emits identical zero-overhead HTML.
+  const baseHtml = html(b, { count: 1 });
+  assert.equal(html(b, { count: 1, script: '' }), baseHtml);
+  assert.equal(html(b, { count: 1, script: null }), baseHtml);
+
+  // Valid options.script stays inside the single script block, preserves its comments, and parses cleanly.
+  const hook = '/* keep optional hook comment */\nwindow.__optionalHook = typeof window.__artifex;';
+  const withHook = html(b, { count: 1, script: hook });
+  assert.equal((withHook.match(/<\/script/gi) || []).length, 1);
+  assert.equal(checkParses(withHook), true);
+  assert.ok(withHook.includes('/* keep optional hook comment */'), 'optional script comments survive stripShell');
+  assert.ok(withHook.includes('window.__optionalHook = typeof window.__artifex;'));
+
+  // Fail closed on non-string or literal </script.
+  assert.throws(() => html(b, { count: 1, script: 42 }), /TypeError: build: options\.script must be a string/);
+  assert.throws(() => html(b, { count: 1, script: 'const s = "</ScRiPt>";' }), /options\.script contains a literal <\/script/);
+
+  // optionalScript tagged template evaluates interpolations and is scanned as source by lint-unread.js.
+  assert.equal(optionalScript`a=${1} b=${2}`, 'a=1 b=2');
+  const { hits } = unreadNames([
+    ['lib.js', 'function usedInOpt() {}\nfunction ghostInComment() {}\nfunction ignoredInCommentTag() {}\nmodule.exports = { usedInOpt, ghostInComment, ignoredInCommentTag };\n'],
+    ['tools/build-page.js', [
+      "const { usedInOpt, ghostInComment, ignoredInCommentTag } = require('./lib.js');",
+      'const RUNTIME = `function __def(id, fn) { return fn(id); }`;',
+      'const wrap = (src) => `__def(1, function () {\\n${src}\\n});`;',
+      'const optionalScript = (s) => s[0];',
+      '// optionalScript`ignoredInCommentTag();`',
+      'const opt = optionalScript`usedInOpt(); // ghostInComment()`;',
+      'const page = () => `<p>x</p>\n<script>\n${RUNTIME}\n${opt}\n</script>`;',
+      'module.exports = { page, wrap };',
+      '',
+    ].join('\n')],
+  ]);
+  assert.deepEqual(
+    hits.map((h) => `${h.file} ${h.name} ${h.kind}`),
+    [
+      'tools/build-page.js ghostInComment destructured',
+      'tools/build-page.js ignoredInCommentTag destructured',
+    ],
+  );
 });

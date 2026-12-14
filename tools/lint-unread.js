@@ -23,7 +23,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { scan, uncomment, blank } = require('./js-comments.js');
+const { scan, uncomment, blank, templateEnd } = require('./js-comments.js');
 
 const ROOT = path.join(__dirname, '..');
 const DIRS = ['core', 'examples', 'tests', 'tools'];
@@ -167,16 +167,32 @@ const CODE_TEMPLATES = [
   ['tools/build-page.js', /<script>\n([^`]*)<\/script>/],
 ];
 
+// Tagged templates that mark optional browser-JS fragments in a file (zero or
+// more matches; matched against blanked source so comments and strings never count).
+const OPTIONAL_SCRIPT_TAGS = [
+  ['tools/build-page.js', 'optionalScript'],
+];
+
 // `src` blanked (a name in prose is not a reader), with each listed template's
 // text scanned as source.
 function readable(file, src) {
-  let out = blank(src);
+  const blanked = blank(src);
+  let out = blanked;
   for (const [f, re] of CODE_TEMPLATES) {
     if (f !== file) continue;
     const m = re.exec(src);
     if (!m) throw new Error(`lint: cannot find the code template ${re} in ${file}`);
     const a = m.index + m[0].indexOf(m[1]), b = a + m[1].length;
     out = out.slice(0, a) + blank(src.slice(a, b)) + out.slice(b);
+  }
+  for (const [f, tag] of OPTIONAL_SCRIPT_TAGS) {
+    if (f !== file) continue;
+    const re = new RegExp(`(?<![\\w$.])${tag}\``, 'g');
+    for (const m of blanked.matchAll(re)) {
+      const open = m.index + m[0].length - 1, close = templateEnd(src, open);
+      const a = open + 1, b = close;
+      out = out.slice(0, a) + blank(src.slice(a, b)) + out.slice(b);
+    }
   }
   return out;
 }
@@ -217,9 +233,18 @@ function unreadNames(files) {
     // A destructured binding is read only in its own file, however often
     // the name it copies occurs elsewhere, and never by a property access
     // (`.name`) or a member declaration of the same name.
-    const local = [...src.matchAll(/(\.*)\s*([A-Za-z_$][\w$]*)/g)].filter((m) => m[1].length !== 1).map((m) => m[2]);
+    let local = null;
+    for (const [, kind] of names) {
+      if (kind === 'destructured') {
+        local = new Map();
+        for (const m of src.matchAll(/(\.*)\s*([A-Za-z_$][\w$]*)/g)) {
+          if (m[1].length !== 1) local.set(m[2], (local.get(m[2]) || 0) + 1);
+        }
+        break;
+      }
+    }
     for (const [name, kind] of names) {
-      const seen = kind === 'destructured' ? local.filter((t) => t === name).length - (members.get(name) || 0) : counts.get(name) || 0;
+      const seen = kind === 'destructured' ? (local.get(name) || 0) - (members.get(name) || 0) : counts.get(name) || 0;
       if (seen <= 1) hits.push({ file, name, kind });
     }
   }

@@ -17,6 +17,11 @@ const { VectorSurface } = require('./surface-vector.js');
 const { weave, develop, shutterSpec, shutterValue } = require('./finish.js');
 const { toLinear } = require('./colour.js');
 const { sibling } = require('./layer.js');
+// Lazy-loaded on GPU render paths so default reach() callers omit it automatically.
+function loadHeadlessGpu() {
+  const mod = './webgpu-preview.js';
+  return require(mod).createHeadlessGpu;
+}
 
 // An 8-bit sRGB level in linear light, and the first level to try for a linear
 // value, so an average encodes to its nearest level without a power per pixel.
@@ -176,6 +181,72 @@ function drawFrame(surface, piece, solved, t, opt = {}) {
   return tt;
 }
 
+drawFrame.gpu = async function drawFrameGpu(surface, piece, solved, t, opt = {}) {
+  const renderScale = opt.scale ?? 1;
+  if (!Number.isFinite(renderScale) || renderScale <= 0) throw new Error('render: scale must be a positive finite number');
+  const dims = () => {
+    const width = surface && surface.canvas && Number.isInteger(surface.canvas.width) && surface.canvas.width > 0
+      ? surface.canvas.width
+      : Math.max(1, Math.round(piece.size.w * renderScale));
+    const height = surface && surface.canvas && Number.isInteger(surface.canvas.height) && surface.canvas.height > 0
+      ? surface.canvas.height
+      : Math.max(1, Math.round(piece.size.h * renderScale));
+    return { width, height };
+  };
+  const cpuFrame = () => {
+    const { width, height } = dims();
+    const qt = drawFrame(surface, piece, solved, t, opt);
+    const data = surface && typeof surface.getImageData === 'function'
+      ? surface.getImageData(0, 0, width, height).data
+      : null;
+    return { width, height, t: qt, format: 'canvas2d', data };
+  };
+  if (!piece || !piece.preview) {
+    if (opt.requireGpu) throw new Error('render: piece has no GPU preview');
+    return cpuFrame();
+  }
+  const { width, height } = dims();
+  const gpuArg = opt.gpuSession || opt.gpu;
+  let session = null, owned = false;
+  if (gpuArg && typeof gpuArg.renderPiece === 'function') {
+    session = gpuArg;
+  } else if (gpuArg && typeof gpuArg.requestAdapter === 'function') {
+    try {
+      const createHeadlessGpu = loadHeadlessGpu();
+      session = await createHeadlessGpu({ gpu: gpuArg, timeoutMs: opt.timeoutMs, allowFallback: Boolean(opt.allowFallback) });
+      owned = true;
+    } catch (err) {
+      if (opt.fallback === 'cpu') return cpuFrame();
+      throw err;
+    }
+  } else if (opt.fallback === 'cpu') {
+    return cpuFrame();
+  } else {
+    throw new TypeError('render: drawFrame.gpu requires opt.gpu (createHeadlessGpu session or navigator.gpu)');
+  }
+  try {
+    const useFinish = Boolean(piece.finish && (!piece.play || opt.export));
+    const rawShutter = opt.shutter !== undefined ? opt.shutter : (opt.export && piece.finish ? piece.finish.shutter : null);
+    const res = await session.renderPiece(piece, solved, t, width, height, {
+      finish: useFinish,
+      shutter: rawShutter,
+      readLinear: Boolean(opt.readLinear),
+      reducedMotion: opt.reducedMotion,
+      focus: opt.focus,
+    });
+    if (surface && typeof surface.putImageData === 'function') {
+      const img = typeof surface.createImageData === 'function'
+        ? surface.createImageData(width, height)
+        : new ImageData(width, height);
+      img.data.set(res.data);
+      surface.putImageData(img, 0, 0);
+    }
+    return res;
+  } finally {
+    if (owned && session) session.dispose();
+  }
+};
+
 /**
  * Render one frame as an SVG document.
  *
@@ -252,8 +323,15 @@ async function renderSound(piece, solved, opt = {}) {
   const over = loop ? Math.min(length, Math.round(LOOP_TAIL * rate)) : 0;
   const ctx = new Context(opt.channels || 2, length + over, rate);
   await piece.sound(ctx, solved.state, { duration, frames, hz: piece.time.hz, loop });
+  const maxBoostDb = solved && solved.state && solved.state.cues && solved.state.cues.maxBoostDb !== undefined
+    ? solved.state.cues.maxBoostDb
+    : undefined;
+  const tag = (b) => {
+    if (b && maxBoostDb !== undefined) b.maxBoostDb = maxBoostDb;
+    return b;
+  };
   const rendered = await ctx.startRendering();
-  if (over === 0) return rendered;
+  if (over === 0) return tag(rendered);
   const channels = rendered.numberOfChannels, folded = [];
   for (let c = 0; c < channels; c++) {
     const all = rendered.getChannelData(c), data = new Float32Array(length);
@@ -264,9 +342,9 @@ async function renderSound(piece, solved, opt = {}) {
   if (typeof ctx.createBuffer === 'function') {
     const buffer = ctx.createBuffer(channels, length, rate);
     folded.forEach((data, c) => buffer.getChannelData(c).set(data));
-    return buffer;
+    return tag(buffer);
   }
-  return { length, duration: length / rate, sampleRate: rate, numberOfChannels: channels, getChannelData: (c) => folded[c] };
+  return tag({ length, duration: length / rate, sampleRate: rate, numberOfChannels: channels, getChannelData: (c) => folded[c] });
 }
 
 // How much of a looping film's ring past its end is kept and laid over its
