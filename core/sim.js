@@ -1865,6 +1865,7 @@ function contactCues(source, opts = {}) {
   if (!fromRun && opts.hz === undefined) {
     throw new RangeError('contactCues: hz must be the frames a second of the run the events came from, got undefined; pass { hz: run.hz }, or the run itself');
   }
+  const hasExplicitWet = opts.wet !== undefined;
   const {
     hz = source.hz, frameSync = false, width, bounds, panRange = 0.8,
     impulseScale = 200, slipScale = 200, pressureScale: rawPressScale,
@@ -1872,6 +1873,7 @@ function contactCues(source, opts = {}) {
     friction: frictionOpt = { stiffness: 220, rough: 0.25 },
     spring: springOpt = { stiffness: 220, damping: 0.35 },
     wet = 0, name = 'contact',
+    listener = null, distanceScale: rawDistanceScale, distance: distOpt, mass: massOpt,
   } = opts;
   check('hz', hz, (v) => finite(v) && v > 0, 'frames a second above 0');
   if (width !== undefined) check('width', width, (v) => finite(v) && v > 0, 'a finite width above 0');
@@ -1886,6 +1888,23 @@ function contactCues(source, opts = {}) {
   const pressureScale = rawPressScale ?? Math.max(1e-6, impulseScale / hz);
   check('pressureScale', pressureScale, (v) => finite(v) && v > 0, 'above 0');
   check('wet', wet, (v) => finite(v) && v >= 0 && v <= 1, 'from 0 to 1');
+  const distanceScale = rawDistanceScale ?? (width !== undefined ? width * 0.35 : 300);
+  check('distanceScale', distanceScale, (v) => finite(v) && v > 0, 'above 0');
+  const checkListenerPoint = (pt, what) => {
+    if (!Array.isArray(pt) || (pt.length !== 2 && pt.length !== 3) || !pt.every(finite)) {
+      throw new RangeError(`contactCues: ${what} must be a finite [x, y] or [x, y, z], got ${shown(pt)}`);
+    }
+    return pt;
+  };
+  if (listener !== null) {
+    if (typeof listener !== 'function') checkListenerPoint(listener, 'listener');
+  }
+  if (distOpt !== undefined && typeof distOpt !== 'function') {
+    check('distance', distOpt, (v) => finite(v) && v >= 0, '0 or more, or a function');
+  }
+  if (massOpt !== undefined && typeof massOpt !== 'function') {
+    check('mass', massOpt, (v) => finite(v) && v > 0, 'above 0, or a function');
+  }
   if (typeof name !== 'string' || name.length === 0) throw new RangeError(`contactCues: name must be a non-empty string, got ${shown(name)}`);
   if (springOpt === null || typeof springOpt !== 'object' || Array.isArray(springOpt)) {
     throw new RangeError(`contactCues: spring must be { stiffness, damping, delay, scale }, got ${shown(springOpt)}`);
@@ -1913,6 +1932,37 @@ function contactCues(source, opts = {}) {
     return 0;
   };
   const timeOf = (e) => (frameSync ? e.frame / hz : e.t);
+  const distOf = (e, at) => {
+    if (typeof distOpt === 'function') {
+      const d = distOpt(e);
+      if (!(typeof d === 'number' && finite(d) && d >= 0)) {
+        throw new RangeError(`contactCues: distance(event) must return a finite distance 0 or more, got ${String(d)}`);
+      }
+      return d;
+    }
+    if (typeof distOpt === 'number') return distOpt;
+    if (e.distance !== undefined) return e.distance;
+    if (listener !== null && Array.isArray(e.point) && finite(e.point[0]) && finite(e.point[1])) {
+      const L = typeof listener === 'function' ? checkListenerPoint(listener(at, e), 'listener(t, event)') : listener;
+      const dx = e.point[0] - L[0];
+      const dy = e.point[1] - L[1];
+      const dz = (finite(e.point[2]) ? e.point[2] : 0) - (L.length === 3 ? L[2] : 0);
+      return Math.hypot(dx, dy, dz) / distanceScale;
+    }
+    return undefined;
+  };
+  const massOf = (e) => {
+    if (typeof massOpt === 'function') {
+      const m = massOpt(e);
+      if (!(typeof m === 'number' && finite(m) && m > 0)) {
+        throw new RangeError(`contactCues: mass(event) must return a finite mass above 0, got ${String(m)}`);
+      }
+      return m;
+    }
+    if (typeof massOpt === 'number') return massOpt;
+    if (e.mass !== undefined) return e.mass;
+    return undefined;
+  };
 
   const cues = [];
   const hitsByKey = new Map([['all', []]]);
@@ -1935,26 +1985,42 @@ function contactCues(source, opts = {}) {
     const speedPts = [];
     const pressPts = [];
     const panPts = [];
+    const distPts = [];
     let lastRel = -1;
     for (const ev of spanEvents) {
-      let rel = Math.max(0, timeOf(ev) - t0);
+      const evAt = timeOf(ev);
+      let rel = Math.max(0, evAt - t0);
       if (rel <= lastRel) rel = lastRel + 1e-4;
       lastRel = rel;
       speedPts.push([rel, clamp(ev.slipSpeed / slipScale, 0, 1)]);
       const pScale = ev.kind === 'impact' ? impulseScale : pressureScale;
       pressPts.push([rel, clamp(ev.normalImpulse / pScale, 0.05, 1)]);
       panPts.push([rel, panOf(ev.point)]);
+      const d = distOf(ev, evAt);
+      if (d !== undefined) distPts.push([rel, d]);
     }
     const length = Math.max(0.08, lastRel + dtFrame);
     speedPts.push([length, 0]);
     pressPts.push([length, 0]);
     const minPan = Math.min(...panPts.map((p) => p[1])), maxPan = Math.max(...panPts.map((p) => p[1]));
     const pan = maxPan - minPan > 1e-3 ? [[0, panPts[0][1]], ...panPts.slice(1)] : panPts[0][1];
+    let distance;
+    if (distPts.length > 0) {
+      const minD = Math.min(...distPts.map((p) => p[1])), maxD = Math.max(...distPts.map((p) => p[1]));
+      distance = maxD - minD > 1e-6
+        ? [[0, distPts[0][1]], ...distPts.slice(1), ...(distPts[distPts.length - 1][0] < length ? [[length, distPts[distPts.length - 1][1]]] : [])]
+        : distPts[0][1];
+    }
+    const mass = massOf(spanEvents[0]);
+    const hasSpatial = distance !== undefined || mass !== undefined;
     const idx = slipCount++;
     const [a, b] = pairKey.split('|');
     cues.push(Object.freeze({
       kind: 'friction', name: `${name}-slip-${idx}`, at: t0, frame: spanEvents[0].frame, tick: spanEvents[0].frame,
-      a, b, point: spanEvents[0].point, pan, wet,
+      a, b, point: spanEvents[0].point, pan,
+      ...(hasExplicitWet || !hasSpatial ? { wet } : {}),
+      ...(distance !== undefined ? { distance } : {}),
+      ...(mass !== undefined ? { mass } : {}),
       friction: Object.freeze({ ...baseSpec, length, speed: speedPts, pressure: pressPts }),
     }));
   };
@@ -1973,6 +2039,12 @@ function contactCues(source, opts = {}) {
     }
     if (e.slipSpeed !== undefined && !(finite(e.slipSpeed) && e.slipSpeed >= 0)) {
       throw new RangeError(`contactCues: event ${i} slipSpeed must be a finite speed, 0 or more, got ${String(e.slipSpeed)}`);
+    }
+    if (e.distance !== undefined && !(finite(e.distance) && e.distance >= 0)) {
+      throw new RangeError(`contactCues: event ${i} distance must be a finite distance, 0 or more, got ${String(e.distance)}`);
+    }
+    if (e.mass !== undefined && !(finite(e.mass) && e.mass > 0)) {
+      throw new RangeError(`contactCues: event ${i} mass must be a finite mass above 0, got ${String(e.mass)}`);
     }
     if (timeOf(e) < before) {
       throw new RangeError(`contactCues: event ${i} at ${timeOf(e)} s comes before event ${i - 1} at ${before} s; pass the events in time order, as simulate lists them`);
@@ -1993,10 +2065,16 @@ function contactCues(source, opts = {}) {
         const baseSpec = typeof impactOpt === 'function' ? impactOpt(e, hitCount) : impactOpt;
         if (baseSpec) {
           const velocity = clamp((baseSpec.velocity ?? 1) * clamp(e.normalImpulse / impulseScale, 0.05, 1), 0.05, 1);
+          const distance = distOf(e, at);
+          const mass = massOf(e);
+          const hasSpatial = distance !== undefined || mass !== undefined;
           const idx = hitCount++;
           cues.push(Object.freeze({
             kind: 'impact', name: `${name}-hit-${idx}`, at, frame: e.frame, tick: e.frame,
-            a: e.a, b: e.b, point: e.point, pan: panOf(e.point), wet,
+            a: e.a, b: e.b, point: e.point, pan: panOf(e.point),
+            ...(hasExplicitWet || !hasSpatial ? { wet } : {}),
+            ...(distance !== undefined ? { distance } : {}),
+            ...(mass !== undefined ? { mass } : {}),
             impact: Object.freeze({ ...baseSpec, velocity }),
           }));
         }

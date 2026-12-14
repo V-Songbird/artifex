@@ -1197,4 +1197,23 @@ test('an instance key gives each runtime event its own seeded particles and ribb
   const l2 = looped.at(0.25, 'b');
   assert.notEqual(firstDifference(l1, l2), null, 'looped emitter diverges across keys');
   assert.equal(firstDifference(looped.at(1.25, 'a'), l1), null, 'looped keyed emitter repeats each cycle');
+
+  // Monotonic forward checkpointing matches fresh backward/random evaluation bit-for-bit.
+  const spec = {
+    length: 2, rate: 24, life: [0.6, 1.8], speed: [30, 90], gravity: [12, 85],
+    limitSpeedOverLife: { speed: 110, drag: 1.4 }, curl: { scale: 45, strength: 35 },
+    ribbon: { seconds: 0.35, samples: 5 },
+  };
+  const fwd = make(spec), rev = make(spec);
+  const times = [0.1, 0.25, 0.5, 0.85, 1.2, 1.6];
+  const fwdAt = times.map((t) => fwd.at(t));
+  const revAt = [...times].reverse().map((t) => rev.at(t)).reverse();
+  for (let i = 0; i < times.length; i++) {
+    assert.equal(firstDifference(fwdAt[i], revAt[i]), null, `checkpointed at(${times[i]}) matches fresh walk`);
+  }
+  const fwdRib = times.map((t) => fwd.ribbons(t));
+  const revRib = [...times].reverse().map((t) => rev.ribbons(t)).reverse();
+  for (let i = 0; i < times.length; i++) {
+    assert.equal(firstDifference(fwdRib[i], revRib[i]), null, `checkpointed ribbons(${times[i]}) matches fresh walk`);
+  }
 });

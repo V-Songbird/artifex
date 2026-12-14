@@ -859,7 +859,12 @@ function outlines(solids, cam, opt = {}) {
       for (const t of faceTriangles(pts, normal)) {
         const q = t.map(cam.project);
         if (q.some((p) => p[2] <= NEAR)) continue;
-        tris.push({ a: t[0], ab: sub(t[1], t[0]), ac: sub(t[2], t[0]), face: info.id, x0: Math.min(q[0][0], q[1][0], q[2][0]), x1: Math.max(q[0][0], q[1][0], q[2][0]), y0: Math.min(q[0][1], q[1][1], q[2][1]), y1: Math.max(q[0][1], q[1][1], q[2][1]) });
+        tris.push({
+          a: t[0], ab: sub(t[1], t[0]), ac: sub(t[2], t[0]), face: info.id,
+          x0: Math.min(q[0][0], q[1][0], q[2][0]), x1: Math.max(q[0][0], q[1][0], q[2][0]),
+          y0: Math.min(q[0][1], q[1][1], q[2][1]), y1: Math.max(q[0][1], q[1][1], q[2][1]),
+          z0: Math.min(q[0][2], q[1][2], q[2][2]),
+        });
       }
       face.ring.forEach((a, i) => {
         const b = face.ring[(i + 1) % face.ring.length], key = a < b ? `${a},${b}` : `${b},${a}`;
@@ -877,12 +882,46 @@ function outlines(solids, cam, opt = {}) {
     }
   });
 
+  // Spatial 2D screen-space bins + minimum depth bound so seen() only tests triangles at (x, y) nearer than depth.
+  const GRID = 32;
+  let gx0 = Infinity, gx1 = -Infinity, gy0 = Infinity, gy1 = -Infinity;
+  for (let i = 0; i < tris.length; i++) {
+    const t = tris[i];
+    if (t.x0 < gx0) gx0 = t.x0;
+    if (t.x1 > gx1) gx1 = t.x1;
+    if (t.y0 < gy0) gy0 = t.y0;
+    if (t.y1 > gy1) gy1 = t.y1;
+  }
+  let bins = null, invW = 0, invH = 0;
+  if (tris.length > 16 && Number.isFinite(gx0)) {
+    invW = gx1 > gx0 ? GRID / (gx1 - gx0) : 0;
+    invH = gy1 > gy0 ? GRID / (gy1 - gy0) : 0;
+    bins = Array.from({ length: GRID * GRID }, () => []);
+    for (let i = 0; i < tris.length; i++) {
+      const t = tris[i];
+      const c0 = Math.max(0, Math.min(GRID - 1, Math.floor((t.x0 - gx0) * invW)));
+      const c1 = Math.max(0, Math.min(GRID - 1, Math.floor((t.x1 - gx0) * invW)));
+      const r0 = Math.max(0, Math.min(GRID - 1, Math.floor((t.y0 - gy0) * invH)));
+      const r1 = Math.max(0, Math.min(GRID - 1, Math.floor((t.y1 - gy0) * invH)));
+      for (let r = r0; r <= r1; r++) {
+        const rowOff = r * GRID;
+        for (let c = c0; c <= c1; c++) bins[rowOff + c].push(t);
+      }
+    }
+  }
+
   // A point is hidden when a triangle of another face crosses the line from the eye to it.
   const seen = (p, x, y, own, depth) => {
+    if (tris.length === 0 || x < gx0 || x > gx1 || y < gy0 || y > gy1) return true;
+    const list = bins
+      ? bins[Math.max(0, Math.min(GRID - 1, Math.floor((y - gy0) * invH))) * GRID + Math.max(0, Math.min(GRID - 1, Math.floor((x - gx0) * invW)))]
+      : tris;
+    if (list.length === 0) return true;
     const ray = ortho ? backRay : sub(p, eye);
     const origin = ortho ? p : eye;
-    for (const t of tris) {
-      if (x < t.x0 || x > t.x1 || y < t.y0 || y > t.y1 || own.includes(t.face)) continue;
+    for (let i = 0; i < list.length; i++) {
+      const t = list[i];
+      if (t.z0 >= depth || x < t.x0 || x > t.x1 || y < t.y0 || y > t.y1 || own.includes(t.face)) continue;
       const h = cross(ray, t.ac), det = dot(t.ab, h);
       if (Math.abs(det) < 1e-12) continue;
       const s = sub(origin, t.a), u = dot(s, h) / det;

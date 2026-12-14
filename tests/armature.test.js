@@ -2131,3 +2131,32 @@ test('chainOutline leaves inputs alone and returns unshared cloneable arrays', (
   for (const r of rads) assert.ok(!seen.has(r), 'input radius shared with result');
   structuredClone(a);
 });
+
+test('stance.contacts extracts deterministic touchdown impacts and planted slides, and refuses bad inputs', () => {
+  const { stance } = require('../core/armature.js');
+  const frames = [
+    [{ id: 'left', point: [10, -12, 0], planted: false, mass: 1.2 }],
+    [{ id: 'left', point: [12, 0, 0], planted: true, mass: 1.2, distance: 0.5 }],
+    [{ id: 'left', point: [22, 0, 0], planted: true, mass: 1.2, distance: 0.8 }],
+    [{ id: 'left', point: [22.1, 0, 0], planted: true, mass: 1.2, distance: 0.8 }],
+  ];
+  const run = stance.contacts(frames, { hz: 20, surface: 'stone', slipFloor: 50 });
+  assert.strictEqual(run.hz, 20);
+  assert.strictEqual(run.events.length, 2);
+  assert.strictEqual(run.events[0].kind, 'impact');
+  assert.strictEqual(run.events[0].frame, 1);
+  assert.strictEqual(run.events[0].a, 'left');
+  assert.strictEqual(run.events[0].b, 'stone');
+  assert.strictEqual(run.events[0].mass, 1.2);
+  assert.strictEqual(run.events[0].distance, 0.5);
+  assert.ok(run.events[0].normalImpulse > 240, `touchdown approach speed scales impulse: ${run.events[0].normalImpulse}`);
+  assert.strictEqual(run.events[1].kind, 'slip');
+  assert.strictEqual(run.events[1].frame, 2);
+  assert.ok(Math.abs(run.events[1].slipSpeed - 200) < 1e-9);
+
+  assert.throws(() => stance.contacts('bad', { hz: 24 }), /TypeError: stanceContacts: frames must be a list/);
+  assert.throws(() => stance.contacts([], { hz: 0 }), /RangeError: stanceContacts: hz must be a positive finite frame rate/);
+  assert.throws(() => stance.contacts([], { hz: 24, extra: 1 }), /RangeError: stanceContacts: unknown key\(s\) in opts: extra/);
+  assert.throws(() => stance.contacts([[{ point: [0, 0], planted: 'yes' }]], { hz: 24 }), /TypeError: stanceContacts: frame 0 contact 0 planted must be true or false/);
+  assert.throws(() => stance.contacts([[{ point: [0, NaN], planted: true }]], { hz: 24 }), /TypeError: stanceContacts: frame 0 contact 0 point must be a finite/);
+});

@@ -443,11 +443,11 @@ function instanceBase(who, key) {
  * `last`. What was above the limit keeps `old` of itself, along the way it was
  * going; what is added above it or taken from that keeps `fresh`.
  */
-function held(first, last, [vx, vy], [gx, gy], old, fresh) {
+function held(first, last, vx, vy, gx, gy, old, fresh) {
   const before = Math.hypot(vx, vy);
   const left = Math.max(0, before - first) * old;
   const k = before > first ? (first + left) / before : 1;
-  const [x, y] = [vx * k + gx, vy * k + gy];
+  const x = vx * k + gx, y = vy * k + gy;
   const speed = Math.hypot(x, y);
   const over = speed - last;
   if (!(over > 0)) return [x, y];
@@ -461,13 +461,15 @@ function held(first, last, [vx, vy], [gx, gy], old, fresh) {
  * at the start, middle and end of the whole step however little of it dt takes,
  * so a curve that jumps never makes the path jump.
  */
-function advance(level, life, [x, y, vx, vy, angle], age, dt) {
+function advance(level, life, state, age, dt) {
+  const x = state[0], y = state[1], vx = state[2], vy = state[3], angle = state[4];
   const step = Math.min(STEP, life - age);
   const at = (since) => Math.min(1, (age + since) / life);
-  const [gx, gy] = level.gravity;
-  const [all, half] = [[gx * dt, gy * dt], [(gx * dt) / 2, (gy * dt) / 2]];
-  let end = [vx + all[0], vy + all[1]];
-  let mean = [vx + half[0], vy + half[1]];
+  const gx = level.gravity[0], gy = level.gravity[1];
+  const allX = gx * dt, allY = gy * dt;
+  const halfX = allX / 2, halfY = allY / 2;
+  let endX = vx + allX, endY = vy + allY;
+  let mx = vx + halfX, my = vy + halfY;
   if (level.limit) {
     // What is above the limit falls as e^(-drag t) while gravity adds to it
     // evenly, so each has its own share left at the end and on average. All
@@ -478,11 +480,12 @@ function advance(level, life, [x, y, vx, vy, angle], age, dt) {
     const some = fall > 0 ? -Math.expm1(-fall) / fall : 1;
     const less = fall > 1e-4 ? (2 * (1 - some)) / fall : 1 - fall / 3;
     const middle = cap(at(step / 2));
-    end = held(cap(at(0)), cap(at(dt)), [vx, vy], all, Math.exp(-fall), some);
-    mean = held(middle, middle, [vx, vy], half, some, less);
+    const end = held(cap(at(0)), cap(at(dt)), vx, vy, allX, allY, Math.exp(-fall), some);
+    const mean = held(middle, middle, vx, vy, halfX, halfY, some, less);
+    endX = end[0]; endY = end[1];
+    mx = mean[0]; my = mean[1];
   }
-  const [mx, my] = mean;
-  let [dx, dy] = [mx * dt, my * dt];
+  let dx = mx * dt, dy = my * dt;
   if (level.curl) {
     const a = level.curl(x, y, at(0));
     const b = level.curl(x + ((mx + a[0]) * dt) / 2, y + ((my + a[1]) * dt) / 2, at(step / 2));
@@ -491,22 +494,31 @@ function advance(level, life, [x, y, vx, vy, angle], age, dt) {
   }
   let turned = 0;
   if (level.orbit) {
-    const [from, to] = [level.orbit(at(0)), level.orbit(at(step))];
+    const from = level.orbit(at(0)), to = level.orbit(at(step));
     turned = (from + ((to - from) * dt) / (2 * step)) * dt;
   }
-  return [x + dx, y + dy, ...end, angle + turned];
+  return [x + dx, y + dy, endX, endY, angle + turned];
 }
 
 /**
  * A particle's place and velocity at each of `ages`, which must not fall and
- * lie in [0, life]. One pass from its birth: a partial step to an age between
+ * lie in [0, life]. One pass from its birth (or from the last full-step
+ * checkpoint when advancing monotonically): a partial step to an age between
  * full steps never moves the state the next full step starts from, so a moment
  * is the same whoever asks and whatever was asked before it.
  */
-function walk(R, level, p, ages) {
+function walk(R, level, p, ages, ckptMap) {
   const { id, life, pivot } = p;
   let state = p.start;
   let k = 0;
+  if (ckptMap && level.stepped && ages.length > 0) {
+    const saved = ckptMap.get(id);
+    if (saved && saved.k * STEP <= ages[0] && saved.life === life
+      && saved.s0 === state[0] && saved.s1 === state[1] && saved.s2 === state[2] && saved.s3 === state[3]) {
+      state = saved.state;
+      k = saved.k;
+    }
+  }
   // A particle reads its own pair of lattice rows from its own column, both
   // from its id, at its own height between them: the lattice repeats every
   // 65,536 cells, so rows and columns alone cannot tell every id apart.
@@ -518,7 +530,7 @@ function walk(R, level, p, ages) {
     // gradient2 stays within half of sqrt(1/2) of its middle, so this stays within the amplitude.
     return fade === 0 ? 0 : amplitude * fade * Math.SQRT2 * (2 * gradient2(R, column + age * frequency, row, fields[axis]) - 1);
   };
-  return ages.map((age) => {
+  const out = ages.map((age) => {
     if (level.stepped) {
       while ((k + 1) * STEP <= age) {
         state = advance(level, life, state, k * STEP, STEP);
@@ -554,6 +566,11 @@ function walk(R, level, p, ages) {
     }
     return { x, y, vx, vy };
   });
+  if (ckptMap && level.stepped && k > 0) {
+    if (!ckptMap.has(id) && ckptMap.size >= 4096) ckptMap.delete(ckptMap.keys().next().value);
+    ckptMap.set(id, { k, state, life, s0: p.start[0], s1: p.start[1], s2: p.start[2], s3: p.start[3] });
+  }
+  return out;
 }
 
 /** The particle born at b in one stream, from a source at (x, y) lending it (vx, vy). */
@@ -564,7 +581,7 @@ function born(R, level, id, b, source) {
   const life = draw('life', level.life);
   const speed = draw('speed', level.speed);
   let [vx, vy] = [Math.cos(heading) * speed + source.vx, Math.sin(heading) * speed + source.vy];
-  if (level.limit && level.limit.drag === Infinity) [vx, vy] = held(Infinity, level.limit.cap(0), [vx, vy], [0, 0], 0, 0);
+  if (level.limit && level.limit.drag === Infinity) [vx, vy] = held(Infinity, level.limit.cap(0), vx, vy, 0, 0, 0, 0);
   return { id, life, size: draw('size', level.size), pivot: [source.x, source.y], start: [source.x + ox, source.y + oy, vx, vy, 0] };
 }
 
@@ -615,6 +632,13 @@ function particles(R, spec) {
   const top = compile(R, spec, '', null, 0, shift);
   if (top.loop && top.total > 0) capped(top.total * (Math.ceil(top.keepTrails / top.length) + 1));
   fill(top);
+  const ckptsByLevel = new WeakMap();
+  const ckptFor = (level) => {
+    if (!level.stepped) return null;
+    let m = ckptsByLevel.get(level);
+    if (!m) { m = new Map(); ckptsByLevel.set(level, m); }
+    return m;
+  };
 
   // Shows every particle of a level born in reach of `now`, and all that came
   // from each. `zero` is the level's second 0 on its cycle's clock, `base` is
@@ -641,9 +665,9 @@ function particles(R, spec) {
           const lend = (s) => ({ x: s.x, y: s.y, vx: s.vx * sub.inherit, vy: s.vy * sub.inherit });
           let end = null;
           const follow = sub.on === 'birth'
-            ? (births) => walk(R, level, p, births).map(lend)
+            ? (births) => walk(R, level, p, births, ckptFor(level)).map(lend)
             : (births) => {
-              end = end || lend(walk(R, level, p, [p.life])[0]);
+              end = end || lend(walk(R, level, p, [p.life], ckptFor(level))[0]);
               return births.map(() => end);
             };
           const stop = sub.on === 'birth' ? p.life : Infinity;
@@ -716,7 +740,7 @@ function particles(R, spec) {
       const u = age / p.life;
       const size = p.size * level.sizeAt(u);
       if (!Number.isFinite(size)) throw new RangeError(`particles: the size of ${shown(level.name)} times its sizeOverLife must be finite, got ${size} at ${u}`);
-      return { emitter: level.name, id: p.id, ...walk(R, level, p, [age])[0], age, life: p.life, u, size, ...look(level, u) };
+      return { emitter: level.name, id: p.id, ...walk(R, level, p, [age], ckptFor(level))[0], age, life: p.life, u, size, ...look(level, u) };
     }),
     ribbons: (seconds, key) => collect('ribbons', seconds, key, true, (level, p, age) => {
       const { ribbon } = level;
@@ -732,7 +756,7 @@ function particles(R, spec) {
       }
       ages.push(head);
       const points = [];
-      for (const { x, y } of walk(R, level, p, ages).reverse()) {
+      for (const { x, y } of walk(R, level, p, ages, ckptFor(level)).reverse()) {
         const q = points[points.length - 1];
         if (!q || Math.hypot(x - q[0], y - q[1]) > 1e-9 * Math.max(1, Math.abs(x), Math.abs(y))) points.push([x, y]);
       }

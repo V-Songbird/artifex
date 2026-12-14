@@ -4,3 +4,6 @@ interface:
   default_prompt: "Use $style-pack to package this style as an installable style pack."
   icon_small: "./assets/icon.png"
   icon_large: "./assets/icon.png"
+
+policy:
+  allow_implicit_invocation: true

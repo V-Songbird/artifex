@@ -1028,4 +1028,220 @@ function shutterValue(spec) {
     : { samples: spec.samples, angle: spec.angle, jitter: spec.jitter };
 }
 
-module.exports = { check, weave, develop, gate, glow, halo, curve, dither, dof, shutterSpec, shutterValue, FLICKER };
+/**
+ * Develop an unclipped linear-light float RGBA buffer (`Float32Array` or `Float64Array`,
+ * length `w * h * 4`, where HDR highlights may exceed `1.0`) through `finish` (`dispersion`,
+ * `bloom`, `halation`, `grade`, `grain`, `flicker`, `vignette`, `dither`) in one fused
+ * linear-to-sRGB pipeline without intermediate 8-bit clipping.
+ */
+function developLinear(src, w, h, f, solved, frame = 0, opt = {}) {
+  if (!(Number.isInteger(w) && w >= 1 && Number.isInteger(h) && h >= 1)) {
+    throw new RangeError(`developLinear: w and h must be whole numbers of pixels, 1 or more, got ${w} x ${h}`);
+  }
+  if (!(src instanceof Float32Array || src instanceof Float64Array) || src.length !== w * h * 4) {
+    throw new TypeError(`developLinear: src must be a Float32Array or Float64Array of length ${w * h * 4}`);
+  }
+  if (!Number.isInteger(frame)) throw new RangeError(`developLinear: frame must be an integer, got ${frame}`);
+  const why = check(f);
+  if (why) throw new RangeError(`developLinear: finish ${why}`);
+  const { out } = opt;
+  if (out !== undefined) outBuffer('developLinear', out, w * h * 4);
+  const dst = out || new Uint8ClampedArray(w * h * 4);
+  const n = w * h;
+  const seed = solved && Number.isInteger(solved.seed) ? solved.seed : 0;
+  const R = rng(seed);
+  if (!f) {
+    for (let i = 0; i < n * 4; i += 4) {
+      dst[i] = Math.round(255 * toSRGB(Math.min(1, Math.max(0, src[i]))));
+      dst[i + 1] = Math.round(255 * toSRGB(Math.min(1, Math.max(0, src[i + 1]))));
+      dst[i + 2] = Math.round(255 * toSRGB(Math.min(1, Math.max(0, src[i + 2]))));
+      dst[i + 3] = Math.round(255 * Math.min(1, Math.max(0, src[i + 3])));
+    }
+    return dst;
+  }
+
+  // Copy linear RGB + alpha working plane (keeping HDR values > 1.0 unclipped!)
+  let buf = new Float32Array(src.length);
+  for (let i = 0; i < src.length; i += 4) {
+    buf[i] = Math.max(0, src[i]);
+    buf[i + 1] = Math.max(0, src[i + 1]);
+    buf[i + 2] = Math.max(0, src[i + 2]);
+    buf[i + 3] = Math.min(1, Math.max(0, src[i + 3]));
+  }
+
+  // 1. Chromatic lateral dispersion directly in linear float space
+  if (f.dispersion > 0) {
+    const next = new Float32Array(buf);
+    const cx = (w - 1) * 0.5, cy = (h - 1) * 0.5;
+    for (const [ch, factor] of [[0, 1 - f.dispersion], [2, 1 + f.dispersion]]) {
+      for (let y = 0; y < h; y++) {
+        const sy = Math.min(h - 1, Math.max(0, cy + (y - cy) * factor));
+        const y0 = Math.floor(sy), y1 = Math.min(h - 1, y0 + 1), fy = sy - y0;
+        for (let x = 0; x < w; x++) {
+          const sx = Math.min(w - 1, Math.max(0, cx + (x - cx) * factor));
+          const x0 = Math.floor(sx), x1 = Math.min(w - 1, x0 + 1), fx = sx - x0;
+          const a = (y0 * w + x0) * 4, b = (y0 * w + x1) * 4, c = (y1 * w + x0) * 4, d = (y1 * w + x1) * 4;
+          const top = buf[a + ch] * (1 - fx) + buf[b + ch] * fx;
+          const bot = buf[c + ch] * (1 - fx) + buf[d + ch] * fx;
+          next[(y * w + x) * 4 + ch] = top * (1 - fy) + bot * fy;
+        }
+      }
+    }
+    buf = next;
+  }
+
+  // 2. Unclipped HDR linear bloom & halation (preserving highlights > 1.0 above knee)
+  if (f.bloom > 0 || f.halation > 0) {
+    const k = Math.min(1, GLOW / Math.min(w, h));
+    const cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
+    const lit = new Float64Array(cw * ch * 3);
+    const kneeLin = toLinear(KNEE / 255);
+    for (let cy = 0; cy < ch; cy++) {
+      const y0 = Math.floor((cy * h) / ch), y1 = Math.max(y0 + 1, Math.floor(((cy + 1) * h) / ch));
+      for (let cx = 0; cx < cw; cx++) {
+        const x0 = Math.floor((cx * w) / cw), x1 = Math.max(x0 + 1, Math.floor(((cx + 1) * w) / cw));
+        let sr = 0, sg = 0, sb = 0;
+        for (let yy = y0; yy < y1; yy++) {
+          for (let xx = x0; xx < x1; xx++) {
+            const o = (yy * w + xx) * 4;
+            const lum = 0.2126 * buf[o] + 0.7152 * buf[o + 1] + 0.0722 * buf[o + 2];
+            if (lum > kneeLin) {
+              const wgt = (lum - kneeLin) / (lum + 0.25);
+              sr += buf[o] * wgt; sg += buf[o + 1] * wgt; sb += buf[o + 2] * wgt;
+            }
+          }
+        }
+        const cnt = (y1 - y0) * (x1 - x0), p = (cy * cw + cx) * 3;
+        lit[p] = sr / cnt; lit[p + 1] = sg / cnt; lit[p + 2] = sb / cnt;
+      }
+    }
+    const spreadTot = SPREAD.reduce((a, v) => a + v) ** 2;
+    const haloTot = HALO.reduce((a, v) => a + v) ** 2;
+    const glowMap = f.bloom > 0 ? blur(blur(lit, cw, ch, true, SPREAD), cw, ch, false, SPREAD) : null;
+    const haloBlur = f.halation > 0 ? blur(blur(lit, cw, ch, true, HALO), cw, ch, false, HALO) : null;
+    const bGain = (f.bloom || 0) * LINEAR_GAIN;
+    const hGain = (f.halation || 0) * LINEAR_GAIN;
+    const haloTint = HALATION.map(toLinear);
+
+    const sampleGrid = (grid, norm, u, v, cIdx) => {
+      const gx = Math.min(cw - 1, Math.max(0, u * cw - 0.5));
+      const gy = Math.min(ch - 1, Math.max(0, v * ch - 0.5));
+      const x0 = Math.floor(gx), x1 = Math.min(cw - 1, x0 + 1), fx = gx - x0;
+      const y0 = Math.floor(gy), y1 = Math.min(ch - 1, y0 + 1), fy = gy - y0;
+      const v00 = grid[(y0 * cw + x0) * 3 + cIdx], v10 = grid[(y0 * cw + x1) * 3 + cIdx];
+      const v01 = grid[(y1 * cw + x0) * 3 + cIdx], v11 = grid[(y1 * cw + x1) * 3 + cIdx];
+      return ((v00 * (1 - fx) + v10 * fx) * (1 - fy) + (v01 * (1 - fx) + v11 * fx) * fy) / norm;
+    };
+
+    for (let y = 0; y < h; y++) {
+      const v = (y + 0.5) / h;
+      for (let x = 0; x < w; x++) {
+        const u = (x + 0.5) / w, o = (y * w + x) * 4;
+        let ar = 0, ag = 0, ab = 0;
+        if (glowMap) {
+          ar += bGain * sampleGrid(glowMap, spreadTot, u, v, 0);
+          ag += bGain * sampleGrid(glowMap, spreadTot, u, v, 1);
+          ab += bGain * sampleGrid(glowMap, spreadTot, u, v, 2);
+        }
+        if (haloBlur) {
+          const bY = 0.2126 * sampleGrid(haloBlur, haloTot, u, v, 0) + 0.7152 * sampleGrid(haloBlur, haloTot, u, v, 1) + 0.0722 * sampleGrid(haloBlur, haloTot, u, v, 2);
+          const lY = 0.2126 * sampleGrid(lit, 1, u, v, 0) + 0.7152 * sampleGrid(lit, 1, u, v, 1) + 0.0722 * sampleGrid(lit, 1, u, v, 2);
+          const rise = Math.max(0, bY - lY) * hGain;
+          ar += rise * haloTint[0]; ag += rise * haloTint[1]; ab += rise * haloTint[2];
+        }
+        buf[o] += ar; buf[o + 1] += ag; buf[o + 2] += ab;
+      }
+    }
+  }
+
+  // 3. White balance, soft HDR shoulder compression (> 1.0 -> [0, 1]), flicker, vignette, grade, grain & dither
+  const tbl = f.grade ? tables(f.grade) : null;
+  const blk = f.grade && f.grade.black !== undefined ? f.grade.black : 0;
+  const wht = f.grade && f.grade.white !== undefined ? f.grade.white : 1;
+  const flick = f.flicker ? 1 - f.flicker * FLICKER * R('finish flicker', 'dip', frame) : 1;
+  const vig = f.vignette || 0;
+  const grAmt = f.grain || 0;
+  const grScale = (Math.min(w, h) / STOCK) * (f.grainSize || 1);
+  const grOx = Math.floor(R('finish grain', 'x', frame) * TILE);
+  const grOy = Math.floor(R('finish grain', 'y', frame) * TILE);
+  const ditAmt = f.dither || 0;
+  const blue = ditAmt > 0 ? blueTile(R, 'finish dither') : null;
+  const dox = blue ? Math.floor(R('finish dither', 'x', frame) * 64) : 0;
+  const doy = blue ? Math.floor(R('finish dither', 'y', frame) * 64) : 0;
+  const tmpC = [0, 0, 0];
+
+  for (let y = 0; y < h; y++) {
+    const ny = (y + 0.5) / (h * 0.5) - 1;
+    const dRow = blue ? ((y + doy) & 63) << 6 : 0;
+    for (let x = 0; x < w; x++) {
+      const nx = (x + 0.5) / (w * 0.5) - 1;
+      const o = (y * w + x) * 4;
+      let lr = buf[o], lg = buf[o + 1], lb = buf[o + 2];
+      if (tbl && tbl.light) {
+        tbl.light(lr, lg, lb, tmpC);
+        [lr, lg, lb] = tmpC;
+      }
+      // Smooth filmic shoulder rolloff above 0.85 so HDR values > 1.0 compress smoothly without flat clipping
+      const shoulder1 = (v) => (v <= 0.85 ? Math.max(0, v) : 0.85 + 0.15 * (1 - Math.exp(-(v - 0.85) / 0.15)));
+      let vigMul = flick;
+      if (vig > 0) {
+        const rad = Math.hypot(nx, ny);
+        const tV = Math.min(1, Math.max(0, (rad - 0.5) / (Math.SQRT2 - 0.5)));
+        vigMul *= 1 - vig * tV;
+      }
+      let sr = 255 * toSRGB(shoulder1(lr * vigMul));
+      let sg = 255 * toSRGB(shoulder1(lg * vigMul));
+      let sb = 255 * toSRGB(shoulder1(lb * vigMul));
+
+      if (tbl) {
+        if (tbl.vibrance) {
+          const mx = Math.max(sr, sg, sb), mn = Math.min(sr, sg, sb);
+          if (mx > mn) {
+            const l = (54 * sr + 183 * sg + 19 * sb) / 256, sat = (mx - mn) / mx;
+            const k = Math.min(1 + tbl.vibrance * (1 - sat), Math.max(1, Math.min((255 - l) / (mx - l), l / (l - mn))));
+            sr = Math.min(255, Math.max(0, l + k * (sr - l)));
+            sg = Math.min(255, Math.max(0, l + k * (sg - l)));
+            sb = Math.min(255, Math.max(0, l + k * (sb - l)));
+          }
+        }
+        sr = curveAt(tbl.rawCurves[0], sr);
+        sg = curveAt(tbl.rawCurves[1], sg);
+        sb = curveAt(tbl.rawCurves[2], sb);
+        const lIdx = Math.min(255, Math.max(0, Math.round((54 * sr + 183 * sg + 19 * sb) / 256)));
+        sr += tbl.rawOffsets[0][lIdx];
+        sg += tbl.rawOffsets[1][lIdx];
+        sb += tbl.rawOffsets[2][lIdx];
+        if (blk !== 0 || wht !== 1) {
+          const span = wht - blk;
+          sr = 255 * (blk + (sr / 255) * span);
+          sg = 255 * (blk + (sg / 255) * span);
+          sb = 255 * (blk + (sb / 255) * span);
+        }
+      }
+
+      if (grAmt > 0) {
+        const gx = (Math.floor(x / Math.max(0.25, grScale)) + grOx) & (TILE - 1);
+        const gy = (Math.floor(y / Math.max(0.25, grScale)) + grOy) & (TILE - 1);
+        const gi = gy * TILE + gx;
+        const gVal = 0.5 + 0.498 * (R('finish grain', 'a', gi) + R('finish grain', 'b', gi) - 1);
+        const soft = (base255) => {
+          const b = Math.min(1, Math.max(0, base255 / 255));
+          const sl = gVal <= 0.5
+            ? b - (1 - 2 * gVal) * b * (1 - b)
+            : b + (2 * gVal - 1) * (Math.sqrt(b) - b);
+          return 255 * (b + grAmt * (sl - b));
+        };
+        sr = soft(sr); sg = soft(sg); sb = soft(sb);
+      }
+
+      const noise = blue ? ditAmt * (blue[dRow | ((x + dox) & 63)] - 0.5) : 0;
+      dst[o] = Math.min(255, Math.max(0, Math.round(sr + noise)));
+      dst[o + 1] = Math.min(255, Math.max(0, Math.round(sg + noise)));
+      dst[o + 2] = Math.min(255, Math.max(0, Math.round(sb + noise)));
+      dst[o + 3] = Math.min(255, Math.max(0, Math.round(255 * buf[o + 3])));
+    }
+  }
+  return dst;
+}
+
+module.exports = { check, weave, develop, developLinear, gate, glow, halo, curve, dither, dof, shutterSpec, shutterValue, FLICKER };

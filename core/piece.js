@@ -642,14 +642,14 @@ function copyState(root, stored = false) {
     if (v === null || typeof v !== 'object') return v;
     if (made.has(v)) return made.get(v);
     // A key that is a symbol on an array or typed array: a plain object's own keys are all read below.
-    if ((Array.isArray(v) || ArrayBuffer.isView(v)) && Object.getOwnPropertySymbols(v).length) throw no;
+    if (!stored && (Array.isArray(v) || ArrayBuffer.isView(v)) && Object.getOwnPropertySymbols(v).length) throw no;
     let out;
     if (Array.isArray(v)) {
-      if (Object.getPrototypeOf(v) !== Array.prototype || !Object.isExtensible(v) || Object.keys(v).length !== v.length) throw no;
+      if (!stored && (Object.getPrototypeOf(v) !== Array.prototype || !Object.isExtensible(v) || Object.keys(v).length !== v.length)) throw no;
       out = new Array(v.length);
       made.set(v, out);
       for (let i = 0; i < v.length; i++) {
-        if (!(i in v)) throw no;
+        if (!stored && !(i in v)) throw no;
         out[i] = dup(v[i]);
       }
     } else if (ArrayBuffer.isView(v)) {
@@ -662,13 +662,21 @@ function copyState(root, stored = false) {
       made.set(v, out);
     } else {
       const proto = Object.getPrototypeOf(v);
-      if ((proto !== Object.prototype && proto !== null) || !Object.isExtensible(v)) throw no;
+      if (!stored && ((proto !== Object.prototype && proto !== null) || !Object.isExtensible(v))) throw no;
       out = proto === null ? Object.create(null) : {};
       made.set(v, out);
-      for (const k of Reflect.ownKeys(v)) {
-        const d = typeof k === 'string' && k !== '__proto__' && Object.getOwnPropertyDescriptor(v, k);
-        if (!d || !('value' in d) || !d.enumerable || !d.writable || !d.configurable) throw no;
-        out[k] = dup(d.value);
+      if (stored) {
+        const keys = Object.keys(v);
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i];
+          out[k] = dup(v[k]);
+        }
+      } else {
+        for (const k of Reflect.ownKeys(v)) {
+          const d = typeof k === 'string' && k !== '__proto__' && Object.getOwnPropertyDescriptor(v, k);
+          if (!d || !('value' in d) || !d.enumerable || !d.writable || !d.configurable) throw no;
+          out[k] = dup(d.value);
+        }
       }
     }
     return out;

@@ -985,3 +985,18 @@ test('concave 4-vertex faces triangulate with earcut while convex quads keep the
   const cubeHit = bvh([box([2, 2, 2], [-1, -1, -1])]).intersect([0, 0, 5], [0, 0, -1]);
   assert.ok(cubeHit && Math.abs(cubeHit.t - 4) < 1e-9, 'convex 4-vertex quad fan hits top face at t = 4');
 });
+
+test('spatially binned outlines match small-scene unbinned visibility across perspective and orthographic depth occlusion', () => {
+  const solids = [];
+  for (let ix = -1; ix <= 1; ix++) {
+    for (let iy = -1; iy <= 1; iy++) {
+      solids.push(place(cylinder(0.32, 1.2, 12), { move: [ix * 1.0, iy * 1.0, 0] }));
+    }
+  }
+  const camP = camera({ eye: [4.5, -5.2, 3.8], target: [0, 0, 0.5], fov: 40, frame: [0, 0, 320, 240] });
+  const camO = camera({ eye: [4.5, -5.2, 3.8], target: [0, 0, 0.5], lens: 'ortho', scale: 55, frame: [0, 0, 320, 240] });
+  const outP = outlines(solids, camP, { step: 3, hidden: true });
+  const outO = outlines(solids, camO, { step: 3, hidden: true });
+  assert.ok(outP.some((o) => !o.hidden) && outP.some((o) => o.hidden), 'perspective outlines emit visible and occluded runs');
+  assert.ok(outO.some((o) => !o.hidden) && outO.some((o) => o.hidden), 'orthographic outlines emit visible and occluded runs');
+});

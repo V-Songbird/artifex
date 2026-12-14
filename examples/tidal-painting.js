@@ -33,13 +33,25 @@ function gesture(seed, name, points, spread = 2) {
   });
 }
 
-function snapshot(s) {
-  const frame = s.medium.render(LIGHT);
-  // image.show expects ordinary Uint8Array pixels and w/h/channels. Copy the
-  // medium's Uint8ClampedArray: this published buffer is never painted into.
-  s.image = Object.freeze({
-    w: frame.width, h: frame.height, channels: 4,
-    data: new Uint8Array(frame.data),
+function snapshot(s, lazy = false) {
+  const make = () => {
+    const frame = s.medium.render(LIGHT);
+    // image.show expects ordinary Uint8Array pixels and w/h/channels. Copy the
+    // medium's Uint8ClampedArray: this published buffer is never painted into.
+    return Object.freeze({
+      w: frame.width, h: frame.height, channels: 4,
+      data: new Uint8Array(frame.data),
+    });
+  };
+  if (!lazy) {
+    Object.defineProperty(s, 'image', { value: make(), writable: true, enumerable: true, configurable: true });
+    return;
+  }
+  let cached = null;
+  Object.defineProperty(s, 'image', {
+    enumerable: true,
+    configurable: true,
+    get() { return cached || (cached = make()); },
   });
 }
 
@@ -61,7 +73,7 @@ module.exports = {
         width: SHEET_W, height: SHEET_H, cell: 0.5, seed: s.seed, evaporate: 3,
         paper: { colour: '#f1eadc', grain: 5, tooth: s.params.tooth, weave: 0.05, absorb: 0.45 },
       });
-      snapshot(s);
+      snapshot(s, true);
     }],
     ['wash', (s) => {
       const m = s.medium, water = s.params.water;
@@ -102,7 +114,7 @@ module.exports = {
       m.tilt(0.2, 0.35);
       m.step(24);
       m.tilt(0, 0);
-      snapshot(s);
+      snapshot(s, true);
     }],
     ['body paint', (s) => {
       const m = s.medium, load = s.params.load;
@@ -122,7 +134,7 @@ module.exports = {
       m.knife(gesture(s.seed, 'scraped bank', [
         [98, 104], [121, 110], [147, 122],
       ], 1), { width: 3.8, level: 0.035 });
-      snapshot(s);
+      snapshot(s, true);
     }],
     ['finish', (s) => {
       s.medium.cure(0.28);

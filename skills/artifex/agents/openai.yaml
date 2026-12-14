@@ -4,3 +4,6 @@ interface:
   default_prompt: "Use $artifex to make a seeded piece from code and render it to a page and a film"
   icon_small: "./assets/icon.png"
   icon_large: "./assets/icon.png"
+
+policy:
+  allow_implicit_invocation: true

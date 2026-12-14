@@ -32,9 +32,21 @@ function rounded(points) {
   return spline(points, 1.5, { close: true });
 }
 
-function publish(s) {
-  const frame = s.sheet.render(LIGHT);
-  s.image = Object.freeze({ w: frame.width, h: frame.height, channels: 4, data: new Uint8Array(frame.data) });
+function publish(s, lazy = false) {
+  const make = () => {
+    const frame = s.sheet.render(LIGHT);
+    return Object.freeze({ w: frame.width, h: frame.height, channels: 4, data: new Uint8Array(frame.data) });
+  };
+  if (!lazy) {
+    Object.defineProperty(s, 'image', { value: make(), writable: true, enumerable: true, configurable: true });
+    return;
+  }
+  let cached = null;
+  Object.defineProperty(s, 'image', {
+    enumerable: true,
+    configurable: true,
+    get() { return cached || (cached = make()); },
+  });
 }
 
 // Every leaf and vein share an attachment and tip on the rotated branch.
@@ -104,7 +116,7 @@ module.exports = {
       });
       s.sheet = medium({ width: W, height: H, cell: 0.5, seed: s.seed, evaporate: 3,
         paper: { colour: PAPER, grain: 4.5, tooth: 0.28, weave: 0, absorb: 0.5 } });
-      publish(s);
+      publish(s, true);
     }],
     ['cloth and cast shadow', s => {
       const m = s.sheet, water = s.params.water;
@@ -128,7 +140,7 @@ module.exports = {
       for (const shape of difference(shadow, reserve[0])) m.wash(shape,
         { pigment: deep, water: water * 0.4, amount: 0.78, wander: 0.6 });
       m.step(12);
-      publish(s);
+      publish(s, true);
     }],
     ['fruit and leaves', s => {
       const m = s.sheet, water = s.params.water;
@@ -156,7 +168,7 @@ module.exports = {
       m.tilt(0.1, 0.16);
       m.step(24);
       m.tilt(0, 0);
-      publish(s);
+      publish(s, true);
     }],
     ['dry marks and light', s => {
       const m = s.sheet, load = s.params.dryLoad;

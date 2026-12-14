@@ -575,6 +575,10 @@ function smallTargetsLine(list) {
   return `small targets (< ${minPx} px): ${list.map((t) => `${t.name} (${t.w} x ${t.h}, "${t.label}")`).join(', ')}`;
 }
 
+const IMPORT_CALL_RE = /import\s*\(/y;
+const IDENT_WORD_RE = /(?:[$_\p{ID_Start}]|\\u(?:\{[\da-f]+\}|[\da-f]{4}))(?:[$\u200c\u200d\p{ID_Continue}]|\\u(?:\{[\da-f]+\}|[\da-f]{4}))*/iuy;
+const AWAIT_WORD_RE = /await(?![\w$])/y;
+
 // Read direct literal CommonJS imports without treating comments or ordinary
 // strings as imports. Dynamic requires cannot be made self-contained reliably.
 function imports(source, file) {
@@ -591,12 +595,33 @@ function imports(source, file) {
     if (strict || end >= source.length) throw new Error('piece: unterminated string in ' + file);
     return end;
   };
+  let triviaBrokeLine = false;
   const skipTrivia = (start) => {
     let at = start;
+    triviaBrokeLine = false;
     while (at < source.length) {
-      if (/\s/.test(source[at])) { at++; continue; }
-      if (source.startsWith('//', at)) { at = lineEnd(source, at); continue; }
-      if (source.startsWith('/*', at)) { const end = source.indexOf('*/', at + 2); at = end < 0 ? source.length : end + 2; continue; }
+      const ch = source[at];
+      if (/\s/.test(ch)) {
+        if (ch === '\n' || ch === '\r' || ch === '\u2028' || ch === '\u2029') triviaBrokeLine = true;
+        at++;
+        continue;
+      }
+      if (ch === '/' && source[at + 1] === '/') {
+        at = lineEnd(source, at);
+        continue;
+      }
+      if (ch === '/' && source[at + 1] === '*') {
+        const end = source.indexOf('*/', at + 2);
+        const stop = end < 0 ? source.length : end + 2;
+        if (!triviaBrokeLine) {
+          for (let k = at + 2; k < stop; k++) {
+            const c = source[k];
+            if (c === '\n' || c === '\r' || c === '\u2028' || c === '\u2029') { triviaBrokeLine = true; break; }
+          }
+        }
+        at = stop;
+        continue;
+      }
       break;
     }
     return at;
@@ -606,18 +631,21 @@ function imports(source, file) {
   let numberDot = -1; // the `.` that ended the last numeric literal ending in one
   for (let i = 0; i < source.length;) {
     const after = skipTrivia(i);
-    if (after > i) { lineBreak ||= /[\n\r\p{Zl}\p{Zp}]/u.test(source.slice(i, after)); held = i - 1; i = after; continue; }
+    if (after > i) { lineBreak ||= triviaBrokeLine; held = i - 1; i = after; continue; }
     const broken = lineBreak, gap = held ?? i - 1; // the last code character before this token
     lineBreak = false; held = null;
     // A ++ or -- right after an operand on the same line is postfix, so a slash after it divides.
     if (!expressionStart && !broken && (source.startsWith('++', i) || source.startsWith('--', i))) { i += 2; continue; }
     if ('\'"`'.includes(source[i])) {
       const end = pastQuote(i);
-      if (source[i] === '`' && /<\/script/i.test(source.slice(i, end))) {
-        throw new Error('piece: template literals containing script-end text are unsupported in ' + file + '; use an ordinary quoted string or JSON');
-      }
-      if (source[i] === '`' && source.slice(i, end).includes('${') && /\brequire\s*\(/.test(source.slice(i, end))) {
-        throw new Error('piece: move require calls outside template literals in ' + file);
+      if (source[i] === '`') {
+        const lit = source.slice(i, end);
+        if (/<\/script/i.test(lit)) {
+          throw new Error('piece: template literals containing script-end text are unsupported in ' + file + '; use an ordinary quoted string or JSON');
+        }
+        if (lit.includes('${') && /\brequire\s*\(/.test(lit)) {
+          throw new Error('piece: move require calls outside template literals in ' + file);
+        }
       }
       i = end; expressionStart = false; continue;
     }
@@ -628,8 +656,11 @@ function imports(source, file) {
       while (/[a-z]/i.test(source[i] || ' ')) i++;
       expressionStart = false; continue;
     }
-    if (source.startsWith('import', i) && !/[\w$]/.test(source[i - 1] || '') && !memberName(source, gap, numberDot) && /^import\s*\(/.test(source.slice(i))) {
-      throw new Error('piece: dynamic import is not supported in ' + file);
+    if (source.startsWith('import', i) && !/[\w$]/.test(source[i - 1] || '') && !memberName(source, gap, numberDot)) {
+      IMPORT_CALL_RE.lastIndex = i;
+      if (IMPORT_CALL_RE.test(source)) {
+        throw new Error('piece: dynamic import is not supported in ' + file);
+      }
     }
     if (source.startsWith('require', i) && !/[\w$]/.test(source[i - 1] || '') && !memberName(source, gap, numberDot) && !/[\w$]/.test(source[i + 7] || '')) {
       const open = skipTrivia(i + 7);
@@ -646,11 +677,15 @@ function imports(source, file) {
       }
       throw new Error('piece: use direct literal require calls instead of aliases in ' + file);
     }
-    const word = /^(?:[$_\p{ID_Start}]|\\u(?:\{[\da-f]+\}|[\da-f]{4}))(?:[$\u200c\u200d\p{ID_Continue}]|\\u(?:\{[\da-f]+\}|[\da-f]{4}))*/iu.exec(source.slice(i));
+    IDENT_WORD_RE.lastIndex = i;
+    const word = IDENT_WORD_RE.exec(source);
     if (word) {
       const next = skipTrivia(i + word[0].length), member = memberName(source, gap, numberDot);
       if (!member && /^(if|while|for|with|switch|catch)$/.test(word[0]) && source[next] === '(') controlOpenings.add(next);
-      if (!member && word[0] === 'for' &&/^await(?![\w$])/.test(source.slice(next, next + 6))) controlOpenings.add(skipTrivia(next + 5)); // for await (
+      if (!member && word[0] === 'for') {
+        AWAIT_WORD_RE.lastIndex = next;
+        if (AWAIT_WORD_RE.test(source)) controlOpenings.add(skipTrivia(next + 5)); // for await (
+      }
       expressionStart = regexAfter(source, i + word[0].length, parentheses[parentheses.length - 1] === true, keywords, gap, numberDot);
       i += word[0].length; continue;
     }

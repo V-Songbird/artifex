@@ -1374,6 +1374,82 @@ test('contactCues takes the run\'s own frame rate, and refuses what it cannot ma
     [() => contactCues([{ ...e, normalImpulse: undefined }], { hz: 24 }), /^contactCues: event 0 normalImpulse must be a finite impulse, 0 or more, got undefined/],
     [() => contactCues([{ ...e, kind: 'bump' }], { hz: 24 }), /^contactCues: event 0 kind must be impact or slip, got bump/],
     [() => contactCues([e], { hz: 24, bounds: [5, 1] }), /^contactCues: bounds must be \[x0, x1\] or \[x0, y0, x1, y1\] with x1 > x0, got \[5,1\]/],
+    [() => contactCues([e], { hz: 24, distanceScale: 0 }), /^contactCues: distanceScale must be above 0, got 0/],
+    [() => contactCues([e], { hz: 24, listener: [0] }), /^contactCues: listener must be a finite \[x, y\] or \[x, y, z\]/],
+    [() => contactCues([e], { hz: 24, distance: -1 }), /^contactCues: distance must be 0 or more, or a function, got -1/],
+    [() => contactCues([e], { hz: 24, mass: 0 }), /^contactCues: mass must be above 0, or a function, got 0/],
+    [() => contactCues([{ ...e, distance: -0.1 }], { hz: 24 }), /^contactCues: event 0 distance must be a finite distance, 0 or more, got -0.1/],
+    [() => contactCues([{ ...e, mass: 0 }], { hz: 24 }), /^contactCues: event 0 mass must be a finite mass above 0, got 0/],
   ];
   for (const [fn, re] of refusals) assert.throws(fn, (err) => err instanceof RangeError && re.test(err.message), String(re));
+});
+
+test('contactCues couples listener distance, mass and stance.contacts directly into spatial foley()', () => {
+  const { foley, room } = require('../core/sound.js');
+  const { rng } = require('../core/rand.js');
+  const { stance } = require('../core/armature.js');
+  const { gait, gaitAt } = require('../core/time.js');
+  const { fakeAudio } = require('./fake-media.js');
+
+  const events = [
+    { t: 0.1, frame: 2, a: 'cart', b: 'floor', point: [200, 300, 0], normalImpulse: 180, slipSpeed: 240, kind: 'impact', mass: 0.35 },
+    { t: 0.15, frame: 3, a: 'cart', b: 'floor', point: [320, 300, 300], normalImpulse: 80, slipSpeed: 200, kind: 'slip', mass: 0.35 },
+    { t: 0.2, frame: 4, a: 'cart', b: 'floor', point: [460, 300, 600], normalImpulse: 80, slipSpeed: 160, kind: 'slip', mass: 0.35 },
+    { t: 0.5, frame: 12, a: 'cart', b: 'floor', point: [800, 300, 900], normalImpulse: 180, slipSpeed: 0, kind: 'impact', mass: 0.35 },
+  ];
+  const mapped = contactCues(events, {
+    hz: 20,
+    width: 1000,
+    listener: [200, 300, 0],
+    distanceScale: 300,
+    impulseScale: 200,
+    slipScale: 240,
+    impact: { pitch: 320, material: 'wood', contact: 0.003 },
+    friction: { stiffness: 220, rough: 0.3 },
+  });
+  const hits = mapped.cues.filter((c) => c.kind === 'impact');
+  const slips = mapped.cues.filter((c) => c.kind === 'friction');
+  assert.equal(hits.length, 2);
+  assert.equal(slips.length, 1);
+  assert.equal(hits[0].distance, 0);
+  assert.ok(hits[1].distance > 3, `far impact carries spatial distance ${hits[1].distance}`);
+  assert.equal(hits[0].mass, 0.35);
+  assert.equal(hits[0].wet, undefined, 'omitting opts.wet leaves wet undefined so spatial() sets distance-coupled wet');
+  assert.ok(Array.isArray(slips[0].distance) && slips[0].distance.length >= 3, 'moving slip span carries a [[rel, d], ...] distance curve');
+  assert.equal(slips[0].distance[slips[0].distance.length - 1][0], slips[0].friction.length, 'distance curve closes at cue length');
+
+  const dryExplicit = contactCues([events[3]], { hz: 20, listener: [200, 300, 0], distanceScale: 300, wet: 0 });
+  assert.equal(dryExplicit.cues[0].wet, 0, 'explicit wet: 0 is preserved on spatial cues');
+
+  // Verify foley() routes the mapped cues through spatial() (highpass for small mass + lowpass for distance + scaled duck)
+  const { Context, record } = fakeAudio();
+  const ctx = new Context(2, 48000 * 2, 48000);
+  const space = room(ctx, rng(3), 'hall', { size: 1.0 });
+  const out = foley(ctx, rng(3), mapped.cues, { room: space, into: ctx.destination, refMass: 1, refDistance: 1 });
+  assert.ok(out.duck[2].level < out.duck[0].level * 0.35, `distant hit duck ${out.duck[2].level} attenuates below near hit ${out.duck[0].level}`);
+  assert.ok(record.nodes.some((n) => n.kind === 'biquadFilter' && n.type === 'highpass'), 'small mass < refMass engages spatial highpass filter');
+  assert.ok(record.nodes.some((n) => n.kind === 'biquadFilter' && n.type === 'lowpass'), 'positive distance engages spatial air lowpass filter');
+
+  // Verify stance() -> stance.contacts() -> contactCues() pipeline
+  const walk = gait(0.1, [0.3, 0.3, 0.3]);
+  const stances = [];
+  for (let f = 0; f < 24; f++) {
+    const t = f / 24;
+    const g = gaitAt(walk, t, { count: 2, duty: 0.55 });
+    stances.push(stance({
+      root: [100 + t * 80, -60],
+      up: [0, -1],
+      chains: g.contacts.map((contact, idx) => ({
+        joints: [[100, -60], [100, -30], [100, 0]],
+        contact,
+        lift: 18,
+        anchors: (n) => [100 + n * 35 + idx * 14, 0],
+      })),
+    }));
+  }
+  const footRun = stance.contacts(stances, { hz: 24, up: [0, -1], mass: 0.9 });
+  assert.ok(footRun.events.length >= 2, `stance.contacts extracted ${footRun.events.length} gait touchdowns`);
+  const footCues = contactCues(footRun, { listener: [100, -30], distanceScale: 120 });
+  assert.equal(footCues.cues.filter((c) => c.kind === 'impact').length, footRun.events.filter((e) => e.kind === 'impact').length);
+  assert.ok(footCues.cues.every((c) => typeof c.distance === 'number' && c.mass === 0.9));
 });

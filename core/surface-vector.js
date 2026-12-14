@@ -642,8 +642,11 @@ function solidColour(c) {
   return v.length === 3 || (v.length === 4 && (v[3] === '1' || v[3] === '100%'));
 }
 
+const ATTR_RE = new Map();
 function attrOf(tag, key) {
-  const found = new RegExp(` ${key}="([^"]*)"`).exec(tag);
+  let re = ATTR_RE.get(key);
+  if (!re) { re = new RegExp(` ${key}="([^"]*)"`); ATTR_RE.set(key, re); }
+  const found = re.exec(tag);
   return found ? found[1] : null;
 }
 
@@ -855,23 +858,47 @@ function orderRun(run, at) {
   const out = [];
   for (const [pen, left] of pens) {
     let [x, y] = at.get(pen) || [0, 0];
-    while (left.length) {
+    let n = left.length;
+    const ax = new Float64Array(n), ay = new Float64Array(n);
+    const ex = new Float64Array(n), ey = new Float64Array(n);
+    const closed = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const sub = left[i].sub;
+      ax[i] = sub.at[0];
+      ay[i] = sub.at[1];
+      if (sub.closed) {
+        closed[i] = 1;
+      } else {
+        const end = endOf(sub);
+        ex[i] = end[0];
+        ey[i] = end[1];
+      }
+    }
+    while (n > 0) {
       let best = 0, flip = false, nearest = Infinity;
-      for (let i = 0; i < left.length; i++) {
-        const { sub } = left[i];
-        const from = (sub.at[0] - x) ** 2 + (sub.at[1] - y) ** 2;
+      for (let i = 0; i < n; i++) {
+        const dx0 = ax[i] - x, dy0 = ay[i] - y;
+        const from = dx0 * dx0 + dy0 * dy0;
         if (from < nearest) { nearest = from; best = i; flip = false; }
-        if (sub.closed) continue;
-        const [ex, ey] = endOf(sub);
-        const back = (ex - x) ** 2 + (ey - y) ** 2;
+        if (closed[i]) continue;
+        const dx1 = ex[i] - x, dy1 = ey[i] - y;
+        const back = dx1 * dx1 + dy1 * dy1;
         if (back < nearest) { nearest = back; best = i; flip = true; }
       }
       const item = left[best];
-      left[best] = left[left.length - 1];
-      left.pop();
+      const nextX = flip ? ax[best] : (closed[best] ? ax[best] : ex[best]);
+      const nextY = flip ? ay[best] : (closed[best] ? ay[best] : ey[best]);
+      n--;
+      left[best] = left[n];
+      ax[best] = ax[n];
+      ay[best] = ay[n];
+      ex[best] = ex[n];
+      ey[best] = ey[n];
+      closed[best] = closed[n];
       const sub = flip ? reversedSubpath(item.sub) : item.sub;
       out.push({ ...item, sub });
-      [x, y] = sub.closed ? sub.at : endOf(sub);
+      x = nextX;
+      y = nextY;
     }
     at.set(pen, [x, y]);
   }

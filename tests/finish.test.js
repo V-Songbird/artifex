@@ -11,7 +11,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { validate, solve } = require('../core/piece.js');
 const { drawFrame, renderVector } = require('../core/render.js');
-const { check: finishCheck, gate, glow, halo, curve, dither, dof, shutterSpec, shutterValue, FLICKER } = require('../core/finish.js');
+const { check: finishCheck, developLinear, gate, glow, halo, curve, dither, dof, shutterSpec, shutterValue, FLICKER } = require('../core/finish.js');
 const { rgb, toLinear, toSRGB, kelvinLinear } = require('../core/colour.js');
 const { digest } = require('../core/image.js');
 
@@ -1041,4 +1041,51 @@ test('bloom asks for a GPU-backed half-size canvas in a GPU-backed frame worker,
     assert.equal(gpu.opt.willReadFrequently, false, `${JSON.stringify(finish)} GPU worker`);
     if (!finish.linear) assert.ok(glowsOf(one.out)[0].bytes.equals(glowsOf(gpu.out)[0].bytes), `${JSON.stringify(finish)} stand-in bytes match`);
   }
+});
+
+test('developLinear preserves unclipped HDR highlights into bloom/halation/shoulder without 8-bit pre-clipping and fails closed on invalid inputs', () => {
+  const w = 32, h = 24, n = w * h;
+  const hdr = new Float32Array(n * 4);
+  const clipped = new Float32Array(n * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4;
+      const center = x >= 14 && x <= 17 && y >= 10 && y <= 13;
+      const val = center ? 3.5 : 0.04;
+      hdr[o] = val; hdr[o + 1] = val * 0.8; hdr[o + 2] = val * 0.4; hdr[o + 3] = 1;
+      clipped[o] = Math.min(1, hdr[o]);
+      clipped[o + 1] = Math.min(1, hdr[o + 1]);
+      clipped[o + 2] = Math.min(1, hdr[o + 2]);
+      clipped[o + 3] = 1;
+    }
+  }
+  const spec = {
+    dispersion: 0.01,
+    bloom: 0.6,
+    halation: 0.4,
+    vignette: 0.2,
+    flicker: 0.01,
+    grain: 0.08,
+    dither: 1,
+    grade: { kelvin: { tempK: 5200, mix: 0.3 }, vibrance: 0.2, red: { mid: 0.54 } },
+  };
+  const outHdr = developLinear(hdr, w, h, spec, { seed: 42 }, 3);
+  const outClip = developLinear(clipped, w, h, spec, { seed: 42 }, 3);
+  const outHdrRepeat = developLinear(hdr, w, h, spec, { seed: 42 }, 3);
+  assert.deepEqual(outHdr, outHdrRepeat, 'developLinear is bit-deterministic for seed and frame');
+
+  // Neighboring pixel outside the bright HDR core receives visibly stronger bloom energy from unclipped 3.5 linear light than pre-clipped 1.0
+  const haloIdx = (10 * w + 12) * 4;
+  assert.ok(outHdr[haloIdx] > outClip[haloIdx] + 4, `expected HDR bloom (${outHdr[haloIdx]}) > pre-clipped bloom (${outClip[haloIdx]})`);
+
+  // Null finish encodes straight linear -> sRGB
+  const plain = developLinear(clipped, w, h, null, { seed: 1 }, 0);
+  assert.equal(plain[(11 * w + 15) * 4], 255);
+  assert.equal(plain[3], 255);
+
+  // Fail-closed refusals
+  assert.throws(() => developLinear(new Uint8Array(n * 4), w, h, null, { seed: 1 }), /Float32Array or Float64Array/);
+  assert.throws(() => developLinear(hdr, 0, h, null, { seed: 1 }), /whole numbers of pixels/);
+  assert.throws(() => developLinear(hdr, w, h, { bloom: 2 }, { seed: 1 }), /bloom/);
+  assert.throws(() => developLinear(hdr, w, h, null, { seed: 1 }, 0, { out: new Uint8Array(n * 4) }), /Uint8ClampedArray/);
 });

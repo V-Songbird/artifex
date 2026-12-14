@@ -2417,4 +2417,153 @@ function chainOutline(chain, radiiSpec, options) {
   return { outline, creases, frames };
 }
 
+/**
+ * Extracts deterministic touchdown (`impact`) and planted-slide (`slip`)
+ * contact events from per-frame `stance()` snapshots (`{ chains }`) or per-frame
+ * contact lists `[[{ id?, point | target | joints, planted, mass?, distance? }, ...], ...]`,
+ * returning `{ hz, events }` compatible with `core/sim.js` `contactCues`.
+ */
+function stanceContacts(frames, opts = {}) {
+  const plain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  if (!Array.isArray(frames)) {
+    throw new TypeError(`stanceContacts: frames must be a list of per-frame stance snapshots or contact lists, got ${frames}`);
+  }
+  if (!plain(opts)) {
+    throw new TypeError(`stanceContacts: opts must be an options object, got ${Array.isArray(opts) ? '[...]' : opts}`);
+  }
+  const KNOWN = ['hz', 'up', 'surface', 'ids', 'mass', 'impulseScale', 'slipFloor', 'impulseFloor'];
+  const extra = Object.keys(opts).filter((k) => !KNOWN.includes(k));
+  if (extra.length) throw new RangeError(`stanceContacts: unknown key(s) in opts: ${extra.join(', ')}`);
+  const {
+    hz,
+    up: rawUp = [0, -1, 0],
+    surface: surfName = 'surface',
+    ids,
+    mass: defMass,
+    impulseScale = 1,
+    slipFloor = 12,
+    impulseFloor = 20,
+  } = opts;
+  if (!(typeof hz === 'number' && Number.isFinite(hz) && hz > 0)) {
+    throw new RangeError(`stanceContacts: hz must be a positive finite frame rate, got ${String(hz)}`);
+  }
+  if (!Array.isArray(rawUp) || (rawUp.length !== 2 && rawUp.length !== 3) || !rawUp.every(Number.isFinite)) {
+    throw new TypeError(`stanceContacts: up must be a finite [x, y] or [x, y, z], got ${Array.isArray(rawUp) ? `[${rawUp.join(', ')}]` : rawUp}`);
+  }
+  const up3 = rawUp.length === 2 ? [rawUp[0], rawUp[1], 0] : rawUp;
+  const upAxis = unit('stanceContacts', 'up', up3);
+  if (typeof surfName !== 'string' || !surfName.length) {
+    throw new RangeError(`stanceContacts: surface must be a non-empty string, got ${JSON.stringify(surfName)}`);
+  }
+  if (ids !== undefined && (!Array.isArray(ids) || ids.some((s) => typeof s !== 'string' || !s.length))) {
+    throw new TypeError('stanceContacts: ids must be a list of non-empty string identifiers');
+  }
+  if (defMass !== undefined && !(typeof defMass === 'number' && Number.isFinite(defMass) && defMass > 0)) {
+    throw new RangeError(`stanceContacts: mass must be a positive finite number, got ${String(defMass)}`);
+  }
+  if (!(typeof impulseScale === 'number' && Number.isFinite(impulseScale) && impulseScale > 0)) {
+    throw new RangeError(`stanceContacts: impulseScale must be a positive finite number, got ${String(impulseScale)}`);
+  }
+  if (!(typeof slipFloor === 'number' && Number.isFinite(slipFloor) && slipFloor >= 0)) {
+    throw new RangeError(`stanceContacts: slipFloor must be a finite speed 0 or more, got ${String(slipFloor)}`);
+  }
+  if (!(typeof impulseFloor === 'number' && Number.isFinite(impulseFloor) && impulseFloor >= 0)) {
+    throw new RangeError(`stanceContacts: impulseFloor must be a finite impulse 0 or more, got ${String(impulseFloor)}`);
+  }
+
+  const readPoint = (rawPt, where) => {
+    if (!Array.isArray(rawPt) || (rawPt.length !== 2 && rawPt.length !== 3) || !rawPt.every(Number.isFinite)) {
+      throw new TypeError(`stanceContacts: ${where} must be a finite [x, y] or [x, y, z]`);
+    }
+    return rawPt.length === 2 ? [rawPt[0], rawPt[1], 0] : [rawPt[0], rawPt[1], rawPt[2]];
+  };
+
+  const events = [];
+  const prevById = new Map();
+
+  for (let f = 0; f < frames.length; f++) {
+    const snap = frames[f];
+    const rows = Array.isArray(snap) ? snap : (plain(snap) && Array.isArray(snap.chains) ? snap.chains : null);
+    if (!rows) {
+      throw new TypeError(`stanceContacts: frame ${f} must be a stance() result { chains } or a list of contacts`);
+    }
+    const t = f / hz;
+    for (let k = 0; k < rows.length; k++) {
+      const item = rows[k];
+      const where = `frame ${f} contact ${k}`;
+      if (!plain(item)) throw new TypeError(`stanceContacts: ${where} must be an object`);
+      if (typeof item.planted !== 'boolean') {
+        throw new TypeError(`stanceContacts: ${where} planted must be true or false, got ${String(item.planted)}`);
+      }
+      const id = item.id !== undefined ? item.id : (ids && ids[k] !== undefined ? ids[k] : `chain:${k}`);
+      if (typeof id !== 'string' || !id.length) {
+        throw new RangeError(`stanceContacts: ${where} id must be a non-empty string`);
+      }
+      const rawPt = item.point !== undefined
+        ? item.point
+        : (item.target !== undefined
+          ? item.target
+          : (Array.isArray(item.joints) && item.joints.length > 0 ? item.joints[item.joints.length - 1] : null));
+      const pt3 = readPoint(rawPt, `${where} point`);
+      const outPt = Object.freeze(Array.isArray(rawPt) && rawPt.length === 2 ? [pt3[0], pt3[1]] : pt3);
+      const m = item.mass !== undefined ? item.mass : defMass;
+      if (m !== undefined && !(typeof m === 'number' && Number.isFinite(m) && m > 0)) {
+        throw new RangeError(`stanceContacts: ${where} mass must be a positive finite number, got ${String(m)}`);
+      }
+      const dist = item.distance;
+      if (dist !== undefined && !(typeof dist === 'number' && Number.isFinite(dist) && dist >= 0)) {
+        throw new RangeError(`stanceContacts: ${where} distance must be a finite number 0 or more, got ${String(dist)}`);
+      }
+
+      const prev = prevById.get(id);
+      if (prev) {
+        const vx = (pt3[0] - prev.pt3[0]) * hz;
+        const vy = (pt3[1] - prev.pt3[1]) * hz;
+        const vz = (pt3[2] - prev.pt3[2]) * hz;
+        const vUp = vx * upAxis[0] + vy * upAxis[1] + vz * upAxis[2];
+        const tx = vx - vUp * upAxis[0];
+        const ty = vy - vUp * upAxis[1];
+        const tz = vz - vUp * upAxis[2];
+        const vTang = Math.hypot(tx, ty, tz);
+        const weight = (m ?? 1) * impulseScale;
+
+        if (item.planted && !prev.planted) {
+          const vNormal = Math.max(0, -vUp);
+          const normalImpulse = Math.max(impulseFloor, vNormal + 0.35 * vTang) * weight;
+          events.push(Object.freeze({
+            t,
+            frame: f,
+            a: id,
+            b: surfName,
+            point: outPt,
+            normalImpulse,
+            slipSpeed: vTang,
+            kind: 'impact',
+            ...(m !== undefined ? { mass: m } : {}),
+            ...(dist !== undefined ? { distance: dist } : {}),
+          }));
+        } else if (item.planted && prev.planted && vTang >= slipFloor) {
+          events.push(Object.freeze({
+            t,
+            frame: f,
+            a: id,
+            b: surfName,
+            point: outPt,
+            normalImpulse: Math.max(impulseFloor, 60) * weight,
+            slipSpeed: vTang,
+            kind: 'slip',
+            ...(m !== undefined ? { mass: m } : {}),
+            ...(dist !== undefined ? { distance: dist } : {}),
+          }));
+        }
+      }
+      prevById.set(id, { pt3, planted: item.planted });
+    }
+  }
+
+  return Object.freeze({ hz, events: Object.freeze(events) });
+}
+
+stance.contacts = stanceContacts;
+
 module.exports = { pose, reach, project, fabrik, stance, volumeOutline, trace, recess, chainOutline };
