@@ -268,3 +268,23 @@ test('record.js failure strips multi-line usage blocks, handles =values for hint
   assert.deepEqual(errLines, ['raw string failure']);
   assert.deepEqual(only(outLines[0]), { ok: false, error: { code: 'refused', message: 'raw string failure' } });
 });
+
+test('film, styles, stitch and page emit compact JSON usage records for --help --json with empty stderr', async () => {
+  const cases = [
+    ['tools/film-cli.js', ['--help', '--json'], 'film', /^usage: artifex film /],
+    ['tools/styles.js', ['--help', '--json'], 'styles', /^usage: artifex styles /],
+    ['tools/styles.js', ['pack', '--help', '--json'], 'styles', /^usage: artifex styles pack /],
+    ['tools/stitch.js', ['--help', '--json'], 'stitch', /^usage: artifex stitch /],
+    ['tools/build-page.js', ['--help', '--json'], 'page', /^usage: artifex page /],
+  ];
+  const runs = await Promise.all(cases.map(([file, args]) => run(file, args)));
+  cases.forEach(([, , tool, pattern], i) => {
+    const r = runs[i];
+    assert.equal(r.status, 0, `${tool}: ${r.stderr}`);
+    assert.equal(r.stderr, '', `${tool} keeps stderr empty on --help --json`);
+    const rec = only(r.stdout);
+    assert.equal(rec.ok, true, tool);
+    assert.equal(rec.tool, tool, tool);
+    assert.match(rec.usage, pattern, tool);
+  });
+});

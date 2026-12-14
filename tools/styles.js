@@ -296,8 +296,9 @@ function loadConfined(folder, files, entry, cache = new Map()) {
       return module.exports;
     }
     const local = (spec) => {
-      const core = /^artifex\/core\/([^/\\]+)$/.exec(spec);
-      if (core && CORE.includes(core[1])) return require(path.join(ROOT, 'core', core[1]));
+      const coreMatch = /^artifex(?:-engine)?\/core\/([^/\\]+)$/.exec(spec);
+      const coreFile = coreMatch && (spec.startsWith('artifex-engine/') && !coreMatch[1].endsWith('.js') ? coreMatch[1] + '.js' : coreMatch[1]);
+      if (coreFile && CORE.includes(coreFile)) return require(path.join(ROOT, 'core', coreFile));
       const target = /^\.\.?\//.test(spec) && path.posix.join(path.posix.dirname(file), spec);
       if (!target || !files.includes(target)) throw new Error('style: ' + file + ' requires ' + spec + ', which is not a listed file of the pack or artifex/core/<file>.js');
       return run(target);
@@ -627,8 +628,14 @@ function packSources(entries) {
     if (/\.json$/i.test(file)) return;
     for (const dependency of imports(text, file)) {
       let spec = dependency.spec;
+      const engineCore = /^artifex-engine\/core\/([^/\\]+)$/.exec(spec);
+      if (engineCore) {
+        const coreFile = engineCore[1].endsWith('.js') ? engineCore[1] : engineCore[1] + '.js';
+        if (CORE.includes(coreFile)) spec = 'artifex/core/' + coreFile;
+      }
       if (!/^artifex\/core\//.test(spec)) {
-        const style = /^artifex\/styles\/([^/\\]+\.js)$/.exec(spec);
+        const style = /^artifex(?:-engine)?\/styles\/([^/\\]+\.js)$/.exec(spec)
+          || ((spec === 'artifex-engine/styles/kit' || spec === 'artifex-engine/skills/artifex/styles/kit.js') ? [spec, 'kit.js'] : null);
         const target = style ? path.join(STYLES, style[1]) : createRequire(file).resolve(spec);
         const library = path.relative(ROOT, target).split(path.sep).join('/');
         if (/^core\/[^/]+\.js$/.test(library) || library === 'examples/stroke-font.js') spec = 'artifex/core/' + path.basename(library);
@@ -742,6 +749,8 @@ function packArgs(args) {
     if (args[i] === '--replace') options.replace = true;
     else if (Object.hasOwn(flags, args[i])) {
       if (i + 1 === args.length) throw refuse(args[i] + ' needs a value');
+      if (options[flags[args[i]]] !== undefined) throw refuse('give ' + args[i] + ' only once');
+      if (!args[i + 1] || args[i + 1].startsWith('--')) throw refuse(args[i] + ' needs a value');
       options[flags[args[i]]] = args[++i];
     }
     else if (args[i].startsWith('-')) throw refuse('unknown option ' + args[i]);
@@ -869,6 +878,9 @@ const USAGE = 'usage: artifex styles [list] [--json] | artifex styles check <nam
  * and their prose through `warn`; a refusal's record is record.js cli()'s.
  */
 async function main(args = process.argv.slice(2), env = process.env, log = console.log, warn = console.error) {
+  if (args.includes('--json') && (args.includes('--help') || args.includes('-h'))) {
+    return log(success('styles', { usage: args.find((arg) => arg !== '--json') === 'pack' ? PACK_USAGE : USAGE }));
+  }
   if (args.includes('--help') || args.includes('-h')) return log(args[0] === 'pack' ? PACK_USAGE : USAGE);
   const json = args.includes('--json');
   const rest = args.filter((arg) => arg !== '--json');

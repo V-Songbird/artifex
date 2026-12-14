@@ -534,3 +534,24 @@ test('replay judges a joined scene of sparse noise by the same blocks, onsets an
   assert.equal(b.match, false, b.detail);
   assert.equal(/at (\d+\.\d+) s/.exec(b.detail)[1], /at (\d+\.\d+) s/.exec(a.detail)[1], 'named at the scene\'s own second');
 });
+
+test('stitch: parseArgs refuses duplicate or empty -o/--out and main supports --help --json', (t) => {
+  for (const [args, pattern] of [
+    [['a.mp4', 'b.mp4', '-o', ''], /stitch: -o needs the \.mp4 file to write/],
+    [['a.mp4', 'b.mp4', '--out', ''], /stitch: --out needs the \.mp4 file to write/],
+    [['a.mp4', 'b.mp4', '-o', 'x.mp4', '--out', 'y.mp4'], /stitch: give -o only once/],
+    [['a.mp4', 'b.mp4', '-o', 'x.mp4', '-o'], /stitch: give -o only once/],
+    [['a.mp4', 'b.mp4', '-x', '-o', 'x.mp4'], /stitch: unknown option -x/],
+  ]) assert.throws(() => parseArgs(args), pattern, args.join(' '));
+
+  const out = [];
+  t.mock.method(console, 'log', (line) => out.push(String(line)));
+  for (const flag of ['--help', '-h']) {
+    out.length = 0;
+    main([flag, '--json']);
+    const rec = JSON.parse(out[0]);
+    assert.equal(rec.ok, true, flag);
+    assert.equal(rec.tool, 'stitch', flag);
+    assert.match(rec.usage, /^usage: artifex stitch /, flag);
+  }
+});

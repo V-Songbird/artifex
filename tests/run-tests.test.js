@@ -581,3 +581,61 @@ test('run-tests closes directory-scan READS, nested path.join and asset-extensio
     assert.throws(() => parseArgs(bad), /needs|give --.*only once/, JSON.stringify(bad));
   }
 });
+
+test('run-tests acquire() retries cleanly when the lock vanishes with ENOENT before readFileSync and rethrows non-ENOENT', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-lock-race-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const lock = path.join(dir, 'tests.lock');
+  fs.writeFileSync(lock, `${process.pid}\n/other/worktree\n`);
+
+  const realRead = fs.readFileSync;
+  let raced = false;
+  const waited = [];
+  t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+    if (file === lock && !raced) {
+      raced = true;
+      // Simulate the holder releasing the lock right between EEXIST/existsSync and readFileSync.
+      fs.rmSync(lock, { force: true });
+      const err = new Error(`ENOENT: no such file or directory, open '${lock}'`);
+      err.code = 'ENOENT';
+      throw err;
+    }
+    return realRead(file, ...rest);
+  });
+
+  const drop = await acquire({
+    lock,
+    timeoutMs: 500,
+    pollMs: 100,
+    wait: async (ms) => { waited.push(ms); },
+    onExit: false,
+  });
+  assert.equal(raced, true, 'hit the TOCTOU window');
+  assert.deepEqual(waited, [], 'retries immediately without sleeping pollMs');
+  assert.equal(fs.existsSync(lock), true, 'acquired the lock after ENOENT');
+  drop();
+  assert.equal(fs.existsSync(lock), false);
+
+  // Non-ENOENT read errors must propagate instead of looping silently.
+  fs.writeFileSync(lock, `${process.pid}\n/other/worktree\n`);
+  t.mock.restoreAll();
+  t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+    if (file === lock) {
+      const err = new Error('EACCES: permission denied');
+      err.code = 'EACCES';
+      throw err;
+    }
+    return realRead(file, ...rest);
+  });
+  await assert.rejects(acquire({ lock, timeoutMs: 100, onExit: false }), { code: 'EACCES' });
+  t.mock.restoreAll();
+
+  // edges() also follows artifex-engine/* import aliases.
+  const files = {
+    'core/rand.js': '',
+    'skills/artifex/styles/kit.js': '',
+    'tests/ext.test.js': "require('artifex-engine/core/rand'); require('artifex-engine/styles/kit');",
+  };
+  const deps = edges(Object.keys(files), (f) => files[f]);
+  assert.deepEqual([...deps.get('tests/ext.test.js')].sort(), ['core/rand.js', 'skills/artifex/styles/kit.js']);
+});

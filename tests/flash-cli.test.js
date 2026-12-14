@@ -509,3 +509,75 @@ test('flashes: parseArgs refuses single-hyphen flags, whitespace numeric values 
   assert.equal(rec.tool, 'flashes');
   assert.match(rec.usage, /^usage: artifex flashes /);
 });
+
+test('flashes: countFlashes bundles core/finish and conditional core/play so external pieces run in-page without mocks', async (t) => {
+  const vm = require('node:vm');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-flashes-bundle-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const resizableCanvas = () => {
+    const c = new StandInCanvas(1, 1);
+    let w = 1, h = 1;
+    Object.defineProperties(c, {
+      width: { get: () => w, set(v) { w = v; c.px = new Uint8ClampedArray(w * h * 4); } },
+      height: { get: () => h, set(v) { h = v; c.px = new Uint8ClampedArray(w * h * 4); } },
+    });
+    for (const m of ['moveTo', 'lineTo', 'closePath', 'stroke', 'translate', 'rotate']) c[m] = () => {};
+    return c;
+  };
+
+  const evalServedBundle = async (target) => {
+    let servedPage = null;
+    const edge = async (page, _browser, work) => {
+      servedPage = page;
+      const script = page.match(/<script>([\s\S]*)<\/script>/)[1];
+      const ctx = vm.createContext({
+        document: { readyState: 'complete', createElement: resizableCanvas },
+        performance: { now: () => 0 },
+      });
+      vm.runInContext(script, ctx);
+      let kept = '';
+      const client = {
+        send: async (_method, { expression }) => {
+          if (expression.startsWith('document.readyState')) return { result: { value: vm.runInContext(expression, ctx) } };
+          const whole = /^\(async \(\) => \(globalThis\.__artifexValue = JSON\.stringify\(await \(([\s\S]*)\)\)\)\.length\)\(\)$/.exec(expression);
+          if (whole) {
+            kept = JSON.stringify(await vm.runInContext(whole[1], ctx));
+            return { result: { value: kept.length } };
+          }
+          const slice = /^globalThis\.__artifexValue\.slice\((\d+), (\d+)\)$/.exec(expression);
+          if (slice) return { result: { value: kept.slice(Number(slice[1]), Number(slice[2])) } };
+          if (expression === 'delete globalThis.__artifexValue') return { result: { value: true } };
+          return { result: { value: true } };
+        },
+      };
+      return work(client, { errors: [], version: { Browser: 'VM/1' } });
+    };
+    const res = await countFlashes(target, {}, edge);
+    const defs = [...servedPage.matchAll(/^__def\("([^"]+)"/gm)].map((m) => m[1]);
+    return { ...res, defs };
+  };
+
+  // External timed piece without finish or play: bundles core/finish.js, omits core/play.js, and counts accurately.
+  const filmTargetExt = flashTarget(parseArgs(['tools/fixtures/flash-film.cjs', '--scale', String(1 / 15), '--shutter', '2']), ROOT);
+  const filmRun = await evalServedBundle(filmTargetExt);
+  assert.equal(filmRun.defs.includes('core/finish.js'), true, 'external flashes bundle includes core/finish.js');
+  assert.equal(filmRun.defs.includes('core/play.js'), false, 'non-session external flashes bundle omits core/play.js');
+  assert.equal(filmRun.result.piece, 'flash-film');
+  assert.equal(filmRun.result.shutter, 2);
+  assert.equal(filmRun.result.general, 4);
+  assert.equal(filmRun.result.red, 5);
+
+  // External interactive piece with --session: bundles both core/finish.js and core/play.js and counts cleanly.
+  const playPiece = require('../tools/fixtures/play-piece.cjs');
+  const sess = startSession(playPiece, 1);
+  for (let i = 0; i < 6; i++) sess.advance([]);
+  const sessFile = path.join(dir, 'run.session.json');
+  fs.writeFileSync(sessFile, JSON.stringify(sess.save()));
+  const playTargetExt = flashTarget(parseArgs([path.join(ROOT, 'tools/fixtures/play-piece.cjs'), '--session', 'run.session.json', '--scale', '0.5']), dir);
+  const playRun = await evalServedBundle(playTargetExt);
+  assert.equal(playRun.defs.includes('core/finish.js'), true, 'session flashes bundle includes core/finish.js');
+  assert.equal(playRun.defs.includes('core/play.js'), true, 'session flashes bundle includes core/play.js');
+  assert.equal(playRun.result.piece, 'play-piece');
+  assert.equal(playRun.result.frames, 7);
+});

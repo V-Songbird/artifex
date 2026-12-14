@@ -379,8 +379,8 @@ function parseArgs(args) {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '-o' || a === '--out') {
-      if (args[i + 1] === undefined || args[i + 1].startsWith('-')) throw refuse(a + ' needs the .mp4 file to write');
-      if (out.out) throw refuse('give -o only once');
+      if (out.out !== null) throw refuse('give -o only once');
+      if (args[i + 1] === undefined || !args[i + 1] || args[i + 1].startsWith('-')) throw refuse(a + ' needs the .mp4 file to write');
       out.out = args[++i];
     } else if (a === '--joins') out.joins = true;
     else if (a === '--json') out.json = true;
@@ -397,6 +397,7 @@ function parseArgs(args) {
 // replaces one of the films it is made from. With --joins, resolves once each
 // join's line is printed; `open` stands in for withEdge.
 function main(args = process.argv.slice(2), cwd = callerDirectory(), open = null) {
+  if (args.includes('--json') && (args.includes('--help') || args.includes('-h'))) return console.log(success('stitch', { usage: USAGE }));
   if (args.includes('--help') || args.includes('-h')) return console.log(USAGE);
   const started = Date.now();
   const options = parseArgs(args);

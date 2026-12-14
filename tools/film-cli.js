@@ -52,14 +52,21 @@ const refuse = (cause) => new Error('film: ' + cause + '\n' + USAGE);
 
 function parseArgs(args) {
   const out = { piece: null, style: null, out: null, film: {}, browser: { timeoutMs: TIMEOUT_MS } };
+  let sawTimeout = false;
   const value = (i) => {
-    if (args[i + 1] === undefined || args[i + 1].startsWith('--')) throw refuse(args[i] + ' needs a value');
+    if (args[i + 1] === undefined || !args[i + 1] || args[i + 1].startsWith('--')) throw refuse(args[i] + ' needs a value');
     return args[i + 1];
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === '--out') out.out = value(i++);
-    else if (a === '--style') out.style = value(i++);
+    if (a === '--out') {
+      if (out.out !== null) throw refuse('give --out only once');
+      out.out = value(i++);
+    }
+    else if (a === '--style') {
+      if (out.style !== null) throw refuse('give --style only once');
+      out.style = value(i++);
+    }
     // Checked as npm run still checks it; absent, the film is at the piece's own seed.
     else if (a === '--seed') {
       if (out.seed !== undefined) throw refuse('give --seed only once');
@@ -68,12 +75,16 @@ function parseArgs(args) {
       out.seed = n;
     }
     else if (a === '--scale' || a === '--bitrate') {
-      const n = Number(value(i));
-      if (!(Number.isFinite(n) && n > 0)) throw refuse(a + ' must be a positive number, got ' + args[i + 1]);
+      const key = a.slice(2);
+      if (out.film[key] !== undefined) throw refuse('give ' + a + ' only once');
+      const raw = value(i);
+      const n = raw.trim() ? Number(raw) : NaN;
+      if (!(Number.isFinite(n) && n > 0)) throw refuse(a + ' must be a positive number, got ' + raw);
       out.film[a.slice(2)] = n;
       i++;
     }
     else if (a === '--shutter') {
+      if (out.film.shutter !== undefined) throw refuse('give --shutter only once');
       const text = value(i++), n = Number(text);
       // 1 draws one instant, so it also turns a declared finish.shutter off.
       if (!/^\d+$/.test(text) || n < 1 || n > 16) throw refuse('--shutter takes a whole number of sub-frames from 1 to 16, got ' + text);
@@ -95,7 +106,7 @@ function parseArgs(args) {
     // Frame rate for a session film; filmTarget refuses it on a non-interactive piece.
     else if (a === '--fps') {
       if (out.fps !== undefined) throw refuse('give --fps only once');
-      const text = value(i++), n = Number(text);
+      const text = value(i++), n = text.trim() ? Number(text) : NaN;
       if (!(Number.isFinite(n) && n > 0)) throw refuse('--fps must be a positive number, got ' + text);
       out.fps = n;
     }
@@ -108,17 +119,23 @@ function parseArgs(args) {
       }
       out.captions = format;
     }
-    else if (a === '--edge') out.browser.edge = value(i++);
+    else if (a === '--edge') {
+      if (out.browser.edge !== undefined) throw refuse('give --edge only once');
+      out.browser.edge = value(i++);
+    }
     else if (a === '--raster') {
       if (out.raster) throw refuse('give --raster only once');
       out.raster = rasterArg(value(i++), refuse);
     }
     else if (a === '--timeout-ms') {
+      if (sawTimeout) throw refuse('give --timeout-ms only once');
+      sawTimeout = true;
       out.browser.timeoutMs = timeoutArg(value(i++), refuse, { max: MAX_TIMEOUT_MS, fallback: TIMEOUT_MS });
     }
     else if (a === '--headed') out.browser.headed = true;
     // A probe: the owned Edge's GPU process crashed this many milliseconds into the export.
     else if (a === '--crash-gpu') {
+      if (out.crashGpu !== undefined) throw refuse('give --crash-gpu only once');
       const text = value(i++), ms = Number(text);
       if (!/^\d+$/.test(text)) throw refuse('--crash-gpu takes whole milliseconds from 0, got ' + text);
       // Node runs a timer set past 2^31 - 1 ms after 1 ms instead.
@@ -474,6 +491,7 @@ function looksLine({ source, fresh, stale, missing }) {
 }
 
 async function main(args = process.argv.slice(2), run = exportFilm, cwd = callerDirectory(), print = console.log) {
+  if (args.includes('--json') && (args.includes('--help') || args.includes('-h'))) return print(success('film', { usage: USAGE }));
   if (args.includes('--help') || args.includes('-h')) return console.log(USAGE);
   const options = parseArgs(args);
   const target = filmTarget(options, cwd);

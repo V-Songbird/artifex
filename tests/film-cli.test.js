@@ -946,3 +946,31 @@ test('film: imports shared sound metrics directly without new Function(SOUND_HEL
   assert.doesNotMatch(src, /new Function\s*\(/, 'film-cli.js must not eval SOUND_HELPERS with new Function');
   assert.match(src, /require\(['"]\.\/lib\/sound-metrics\.js['"]\)/, 'film-cli.js imports tools/lib/sound-metrics.js');
 });
+
+test('film: parseArgs refuses duplicate options and empty/whitespace values, and main supports --help --json', async () => {
+  for (const [args, pattern] of [
+    [['readout', '--out', 'a.mp4', '--out', 'b.mp4'], /film: give --out only once/],
+    [['--style', 'a', '--style', 'b'], /film: give --style only once/],
+    [['readout', '--scale', '1', '--scale', '2'], /film: give --scale only once/],
+    [['readout', '--bitrate', '1000', '--bitrate', '2000'], /film: give --bitrate only once/],
+    [['readout', '--shutter', '2', '--shutter', '4'], /film: give --shutter only once/],
+    [['readout', '--edge', 'a', '--edge', 'b'], /film: give --edge only once/],
+    [['readout', '--timeout-ms', '100', '--timeout-ms', '200'], /film: give --timeout-ms only once/],
+    [['readout', '--crash-gpu', '10', '--crash-gpu', '20'], /film: give --crash-gpu only once/],
+    [['readout', '--out', ''], /film: --out needs a value/],
+    [['readout', '--scale', '   '], /film: --scale must be a positive number/],
+    [['readout', '--bitrate', '   '], /film: --bitrate must be a positive number/],
+    [['readout', '--fps', '   '], /film: --fps must be a positive number/],
+    [['readout', '-x'], /film: unknown option -x/],
+  ]) assert.throws(() => parseArgs(args), pattern, args.join(' '));
+
+  const out = [];
+  for (const flag of ['--help', '-h']) {
+    out.length = 0;
+    await main([flag, '--json'], undefined, ROOT, (line) => out.push(String(line)));
+    const rec = JSON.parse(out[0]);
+    assert.equal(rec.ok, true, flag);
+    assert.equal(rec.tool, 'film', flag);
+    assert.match(rec.usage, /^usage: artifex film /, flag);
+  }
+});

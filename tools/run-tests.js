@@ -120,6 +120,9 @@ function git(args) {
 /** The repository path a require spec in `from` names, as the skill samples resolve it. */
 function specPath(spec, from) {
   if (spec.startsWith('<library root>/')) return spec.slice('<library root>/'.length);
+  if (spec.startsWith('artifex-engine/skills/artifex/styles/')) return spec.slice('artifex-engine/'.length);
+  if (spec.startsWith('artifex-engine/styles/')) return 'skills/artifex/' + spec.slice('artifex-engine/'.length);
+  if (spec.startsWith('artifex-engine/')) return spec.slice('artifex-engine/'.length);
   if (spec.startsWith('artifex/styles/')) return 'skills/' + spec;
   if (spec.startsWith('artifex/')) return spec.slice('artifex/'.length);
   return path.posix.join(path.posix.dirname(from), spec);
@@ -206,7 +209,7 @@ function edges(files, read) {
       const b = stringEnd.get(a);
       if (b === undefined) continue;
       const spec = text.slice(a, b);
-      if (/^(?:\.\.?|artifex|<library root>)\//.test(spec)) addSpec(f, spec, deps, relative);
+      if (/^(?:\.\.?|artifex(?:-engine)?|<library root>)\//.test(spec)) addSpec(f, spec, deps, relative);
     }
     return { ranges, codeOnly };
   };
@@ -447,11 +450,21 @@ async function acquire({
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
     }
-    const [pid, where] = (fs.existsSync(lock) ? fs.readFileSync(lock, 'utf8') : '').split('\n');
+    let text;
+    try {
+      text = fs.readFileSync(lock, 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') continue;
+      throw error;
+    }
+    const [pid, where] = text.split('\n');
     // A lock with no pid yet is being written; clear it only if abandoned past 5 s (catching ENOENT if released meanwhile).
     let ageMs = 0;
     if (!pid) {
-      try { ageMs = Date.now() - fs.statSync(lock).mtimeMs; } catch { continue; }
+      try { ageMs = Date.now() - fs.statSync(lock).mtimeMs; } catch (error) {
+        if (error.code === 'ENOENT') continue;
+        throw error;
+      }
     }
     if (pid ? !isAlive(Number(pid)) : ageMs > 5000) {
       fs.rmSync(lock, { force: true });

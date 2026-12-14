@@ -88,7 +88,17 @@ function omittedOptional(external) {
   if (!external || !Array.isArray(external.library)) return omit;
   const pieces = externalPieces(external);
   if (!pieces.length) return omit;
-  const pieceReached = new Set(reach(external.library));
+  const pieceReached = new Set();
+  const visitRequired = (id) => {
+    if (pieceReached.has(id)) return;
+    pieceReached.add(id);
+    if (!MODULES.includes(id)) return;
+    for (const [, target] of requires(id)) {
+      if (OPTIONAL_CALLERS[target]?.has(id)) continue;
+      visitRequired(target);
+    }
+  };
+  external.library.forEach(visitRequired);
   const hasVector = pieces.some((p) => Array.isArray(p.outputs) && p.outputs.includes('vector'));
   const hasDynamic = pieces.some((p) => Boolean(p.time || p.play));
   const hasFinish = pieces.some((p) => Boolean(p.finish));
@@ -245,9 +255,10 @@ function wrap(rel, options = {}) {
     return cached.out;
   }
   const raw = fs.readFileSync(file, 'utf8');
-  // A module containing a literal </script would end the tag early and the page
-  // would be silently truncated. Refuse rather than ship half a file.
+  // A module containing a literal </script or HTML5 script opener (<!-- or <script)
+  // would terminate or double-escape the enclosing script tag. Refuse rather than ship broken HTML.
   if (/<\/script/i.test(raw)) throw new Error(`build: ${rel} contains a literal </script`);
+  if (/<!--|<script/i.test(raw)) throw new Error(`build: ${rel} contains a literal <!-- or <script`);
   const src = strip ? stripComments(raw, { trimIndent: true }) : raw;
   // A module with a licence beside it carries that notice in every copy it is bundled into.
   const notice = licence(rel);
@@ -498,6 +509,9 @@ function html(bundleInput, options = {}) {
   const extraScript = rawScript || '';
   if (extraScript && /<\/script/i.test(extraScript)) {
     throw new Error('build: options.script contains a literal </script');
+  }
+  if (extraScript && /<!--|<script/i.test(extraScript)) {
+    throw new Error('build: options.script contains a literal <!-- or <script');
   }
   const withPlay = options.count === undefined || (meta ? meta.play !== false : true);
   const withFilm = options.count === undefined || withPlay || (meta ? meta.film !== false : true);
@@ -2561,6 +2575,9 @@ if (player) {
 function checkParses(page) {
   const m = page.match(/<script>([\s\S]*)<\/script>/);
   if (!m) throw new Error('build-page: the emitted page has no script block');
+  if (/<!--|<\/?script/i.test(m[1])) {
+    throw new Error('build-page: the emitted page script contains an unescaped HTML5 script boundary');
+  }
   try {
     new Function(m[1]);     // eslint-disable-line no-new-func
   } catch (e) {
@@ -2577,6 +2594,9 @@ function pageFile(external, cwd) {
 }
 
 function main(argv = process.argv.slice(2)) {
+  if (argv.includes('--json') && (argv.includes('--help') || argv.includes('-h'))) {
+    return console.log(require('./record.js').success('page', { usage: USAGE }));
+  }
   if (argv.includes('--help') || argv.includes('-h')) return console.log(USAGE);
   const started = Date.now();
   const refuse = (cause) => new Error('page: ' + cause + '\n' + USAGE);

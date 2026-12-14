@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const { createRequire, isBuiltin } = require('node:module');
 const { validate } = require('../core/piece.js');
-const { lineEnd, quotedEnd, templateEnd, regexEnd, regexAfter, keywordsIn, memberDot, memberName, numberEnd } = require('./js-comments.js');
+const { scan, lineEnd, quotedEnd, templateEnd, regexEnd, regexAfter, keywordsIn, memberDot, memberName, numberEnd } = require('./js-comments.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const CORE = fs.readdirSync(path.join(ROOT, 'core')).filter((f) => f.endsWith('.js'));
@@ -651,8 +651,8 @@ function imports(source, file) {
       const end = pastQuote(i);
       if (source[i] === '`') {
         const lit = source.slice(i, end);
-        if (/<\/script/i.test(lit)) {
-          throw new Error('piece: template literals containing script-end text are unsupported in ' + file + '; use an ordinary quoted string or JSON');
+        if (/<!--|<\/?script/i.test(lit)) {
+          throw new Error('piece: template literals containing script-boundary text are unsupported in ' + file + '; use an ordinary quoted string or JSON');
         }
         if (lit.includes('${') && /\brequire\s*\(/.test(lit)) {
           throw new Error('piece: move require calls outside template literals in ' + file);
@@ -711,6 +711,37 @@ function imports(source, file) {
     i++;
   }
   return found;
+}
+
+/**
+ * Escape HTML5 script-data boundaries (`</script`, `<!--`, `<script`) in JS
+ * source without altering runtime string/regex values, JS syntax, or line counts.
+ */
+function escapeScriptData(source) {
+  if (!/<!--|<\/?script/i.test(source)) return source;
+  const escapeLiteral = (text) => text.replace(/(\\*)((?:<!--|<\/?script))/gi, (_, slashes, marker) => (
+    slashes.length % 2 === 1
+      ? slashes.slice(0, -1) + '\\x3c' + marker.slice(1)
+      : slashes + '\\x3c' + marker.slice(1)
+  ));
+  const escapeCode = (text) => text
+    .replace(/<!--/g, '//')
+    .replace(/<\/?script/gi, (marker) => '< ' + marker.slice(1));
+  let out = '', at = 0;
+  for (const [kind, a, b] of scan(source)) {
+    let code = escapeCode(source.slice(at, a));
+    const text = source.slice(a, b);
+    // A `<` in code right before `/script.../` forms `</script` across the regex delimiter.
+    if (kind === 'regex' && code.endsWith('</') && /^script/i.test(text)) {
+      code = code.slice(0, -1) + ' /';
+    }
+    out += code;
+    if (kind === 'string' || kind === 'regex') out += escapeLiteral(text);
+    else if (kind === 'comment') out += text.replace(/<!--|<\/?script/gi, (marker) => '\\x3c' + marker.slice(1));
+    else out += text;
+    at = b;
+  }
+  return out + escapeCode(source.slice(at));
 }
 
 // `input` is one piece path, or a list of them. A list shares one module table,
@@ -791,8 +822,12 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
       const pack = packOf(real), own = pack && slash(path.relative(pack.real, real));
       for (const dependency of dependencies) {
         if (isBuiltin(dependency.spec)) throw new Error('piece: Node builtin ' + dependency.spec + ' cannot run in the browser (' + file + ')');
-        const core = /^artifex\/core\/([^/\\]+)$/.exec(dependency.spec);
-        const style = !confine && /^artifex\/styles\/([^/\\]+)$/.exec(dependency.spec);
+        const coreMatch = /^artifex(?:-engine)?\/core\/([^/\\]+)$/.exec(dependency.spec);
+        const core = coreMatch && (dependency.spec.startsWith('artifex-engine/') && !coreMatch[1].endsWith('.js')
+          ? [coreMatch[0], coreMatch[1] + '.js'] : coreMatch);
+        const styleMatch = !confine && (/^artifex(?:-engine)?\/styles\/([^/\\]+)$/.exec(dependency.spec)
+          || (dependency.spec === 'artifex-engine/skills/artifex/styles/kit.js' ? [dependency.spec, 'kit.js'] : null));
+        const style = styleMatch && (dependency.spec === 'artifex-engine/styles/kit' ? [styleMatch[0], 'kit.js'] : styleMatch);
         let resolved;
         if (pack && !core) {
           const target = /^\.\.?\//.test(dependency.spec) && path.posix.join(path.posix.dirname(own), dependency.spec);
@@ -830,9 +865,10 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
         source = source.slice(0, dependency.start) + 'require(' + json(dependency.id) + ')' + '\n'.repeat(breaks) + source.slice(dependency.end);
       }
     }
-    // A string containing an HTML end tag is legitimate piece data. Escaping
-    // its slash preserves the JS string value without ending the script tag.
-    source = source.replace(/<\/script/gi, (marker) => '<\\/' + marker.slice(2));
+    // Strings, regexes, comments or expressions containing HTML5 script
+    // boundaries (</script, <!--, <script) can terminate or double-escape
+    // the enclosing <script> element. Escape them without altering JS values.
+    source = escapeScriptData(source);
     source = '__def(' + json(id) + ', function (module, exports, require) {\n' + source + '\n});';
     // `file` as first spelled, `real` its real path, so callers judge or key it by the file on disk.
     modules.push({ id, file, real, source });

@@ -1474,3 +1474,42 @@ test('styles usage names every flag pack requires', () => {
   assert.match(styles.USAGE, /^usage: artifex styles \[list\] \[--json\] \| artifex styles check <name> \[--json\] \| artifex styles trust <name> \| artifex styles pack <marks\.js> --proof <proof\.js> --name <name> --guide <guide\.md> --summary <text> /);
   assert.doesNotMatch(styles.USAGE, /\n/, 'one line, so a refusal record takes its flags from it');
 });
+
+test('styles: packArgs refuses duplicate, empty, or flag-as-value options, main supports --help --json, and artifex-engine imports work', async (t) => {
+  const base = ['marks.js', '--proof', 'p.js', '--name', 'dots', '--guide', 'g.md', '--summary', 'Dots.'];
+  for (const [args, pattern] of [
+    [[...base, '--name', 'other'], /styles pack: give --name only once/],
+    [[...base, '--proof', 'p2.js'], /styles pack: give --proof only once/],
+    [[...base, '--guide', 'g2.md'], /styles pack: give --guide only once/],
+    [[...base, '--summary', 'More.'], /styles pack: give --summary only once/],
+    [[...base, '--title', 'A', '--title', 'B'], /styles pack: give --title only once/],
+    [[...base, '--version', '1.0.0', '--version', '2.0.0'], /styles pack: give --version only once/],
+    [['marks.js', '--proof', '--name', 'dots', '--guide', 'g.md', '--summary', 'Dots.'], /styles pack: --proof needs a value/],
+    [['marks.js', '--proof', 'p.js', '--name', '', '--guide', 'g.md', '--summary', 'Dots.'], /styles pack: --name needs a value/],
+  ]) assert.throws(() => styles.packArgs(args), pattern, args.join(' '));
+
+  for (const [args, want] of [
+    [['--help', '--json'], /^usage: artifex styles \[list\]/],
+    [['-h', '--json'], /^usage: artifex styles \[list\]/],
+    [['pack', '--help', '--json'], /^usage: artifex styles pack /],
+    [['pack', '-h', '--json'], /^usage: artifex styles pack /],
+    [['--json', 'pack', '--help'], /^usage: artifex styles pack /],
+  ]) {
+    const out = [];
+    await styles.main(args, process.env, (line) => out.push(String(line)));
+    const rec = JSON.parse(out[0]);
+    assert.equal(rec.ok, true, args.join(' '));
+    assert.equal(rec.tool, 'styles', args.join(' '));
+    assert.match(rec.usage, want, args.join(' '));
+  }
+
+  // packSources normalizes artifex-engine/core and artifex-engine/styles/kit imports cleanly.
+  const dir = project(t, {
+    'marks.js': "const { lerp } = require('artifex-engine/core/num');\nconst K = require('artifex-engine/styles/kit');\nmodule.exports = { dot(g, x, y) { K.path(g, [[lerp(x, x, 0), y], [x + 2, y]], false); g.stroke(); } };\n",
+    'proof.js': 'module.exports = { dot: { box: [0, 0, 10, 10], draw(g, m) { m.dot(g, 1, 1); } } };\n',
+  });
+  const sources = styles.packSources([[path.join(dir, 'marks.js'), 'marks.cjs'], [path.join(dir, 'proof.js'), 'proof.cjs']]);
+  assert.match(sources['marks.cjs'], /require\("artifex\/core\/num\.js"\)/);
+  assert.match(sources['marks.cjs'], /require\("\.\/lib\/kit\.js"\)/);
+  assert.ok('lib/kit.js' in sources);
+});

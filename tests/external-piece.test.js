@@ -826,3 +826,134 @@ test('NodePath2D.roundRect preserves and isolates corner radii across cloning an
   assert.match(svg, /A8 4 0 0 1 50 14/, 'NodePath2D roundRect elliptical radii reach renderVector SVG');
   assert.match(svg, /A5 5 0 0 1 45 30/, 'NodePath2D roundRect circular radii reach renderVector SVG');
 });
+
+test('omittedOptional honors OPTIONAL_CALLERS when external pieces import core/piece, core/render, or core/export', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-opt-callers-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const write = (name, body) => { const f = path.join(dir, name); fs.writeFileSync(f, body); return f; };
+
+  const pieceImp = loadExternal(write('piece-imp.cjs', [
+    "const { frameT } = require('artifex/core/piece.js');",
+    "module.exports = { name: 'piece-imp', size: { w: 40, h: 30 }, draw(g) { g.fillRect(0, 0, frameT ? 10 : 0, 10); } };",
+  ].join('\n')));
+  const pieceIds = pageModules(pieceImp);
+  for (const omitted of ['core/finish.js', 'core/image.js', 'core/time.js', 'core/colour.js', 'core/layer.js', 'core/surface-vector.js', 'core/webgpu-preview.js', 'core/film.js', 'core/flash.js', 'core/export.js']) {
+    assert.equal(pieceIds.includes(omitted), false, `piece importing core/piece.js still omits ${omitted}`);
+  }
+  assert.equal(checkParses(html(bundle(pieceImp), { count: 1 })), true);
+
+  const renderImp = loadExternal(write('render-imp.cjs', [
+    "const { drawFrame } = require('artifex/core/render.js');",
+    "module.exports = { name: 'render-imp', size: { w: 40, h: 30 }, draw(g) { g.fillRect(0, 0, typeof drawFrame === 'function' ? 10 : 0, 10); } };",
+  ].join('\n')));
+  const renderIds = pageModules(renderImp);
+  for (const omitted of ['core/surface-vector.js', 'core/finish.js', 'core/colour.js', 'core/layer.js', 'core/image.js', 'core/time.js', 'core/export.js']) {
+    assert.equal(renderIds.includes(omitted), false, `piece importing core/render.js still omits ${omitted}`);
+  }
+  assert.equal(checkParses(html(bundle(renderImp), { count: 1 })), true);
+
+  const exportImp = loadExternal(write('export-imp.cjs', [
+    "const { fileName } = require('artifex/core/export.js');",
+    "module.exports = { name: 'export-imp', size: { w: 40, h: 30 }, draw(g) { g.fillRect(0, 0, fileName ? 10 : 0, 10); } };",
+  ].join('\n')));
+  const exportIds = pageModules(exportImp);
+  assert.equal(exportIds.includes('core/export.js'), true, 'direct core/export.js require keeps core/export.js');
+  for (const omitted of ['core/surface-vector.js', 'core/captions.js', 'core/stroke-font.js', 'core/film.js', 'core/flash.js', 'core/finish.js']) {
+    assert.equal(exportIds.includes(omitted), false, `piece importing core/export.js still omits ${omitted}`);
+  }
+
+  const finishImp = loadExternal(write('finish-imp.cjs', [
+    "const { shutterSpec } = require('artifex/core/finish.js');",
+    "module.exports = { name: 'finish-imp', size: { w: 40, h: 30 }, draw(g) { g.fillRect(0, 0, shutterSpec ? 10 : 0, 10); } };",
+  ].join('\n')));
+  const finishIds = pageModules(finishImp);
+  assert.equal(finishIds.includes('core/finish.js'), true);
+  assert.equal(finishIds.includes('core/colour.js'), true);
+  assert.equal(finishIds.includes('core/layer.js'), true);
+});
+
+test('HTML5 script openers (<!-- and <script) are escaped in external pieces and rejected in templates and options.script', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-html5-script-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'openers.cjs');
+  fs.writeFileSync(file, [
+    '// <!-- <script> </script> in comment',
+    'const openComment = "<!--";',
+    'const openTag = "<ScRiPt>";',
+    'const oddSlash = "\\<!--";',
+    'const evenSlash = "\\\\<!--";',
+    'const rx = /<!--|<script/i;',
+    'const script = 5, x = 2;',
+    'const cmp = x<script;',
+    'const rxCmp = (0</script/i);',
+    '<!-- Annex B line comment',
+    'module.exports = {',
+    "  name: 'html5-openers', size: { w: 20, h: 20 },",
+    '  draw(g) {',
+    '    g.fillRect(0, 0, [openComment, openTag, oddSlash, evenSlash, rx.test("<!--") && rx.test("<SCRIPT"), cmp, typeof rxCmp].join("|"), 1);',
+    '  },',
+    '};',
+  ].join('\n'));
+  const ext = loadExternal(file);
+  const b = bundle(ext);
+  const generated = html(b, { count: 1 });
+  const inner = generated.slice(generated.indexOf('<script>') + 8, generated.lastIndexOf('</script>'));
+  assert.equal(/<!--|<\/?script/i.test(inner), false, 'emitted script body contains zero unescaped <!--, <script, or </script');
+  assert.equal(checkParses(generated), true);
+
+  const piece = vm.runInNewContext(b + "\n__require('')('examples/index.js')['html5-openers']");
+  let recorded;
+  piece.draw({ fillRect(_x, _y, w) { recorded = w; } });
+  assert.equal(recorded, '<!--|<ScRiPt>|<!--|\\<!--|true|true|boolean', 'escaping preserves exact runtime string, regex, and expression semantics');
+
+  // Template literals with <!-- or <script are refused rather than mutating raw values.
+  for (const [name, expr] of [['comment-tpl', 'String.raw`<!--`'], ['open-tpl', '`<ScRiPt>`']]) {
+    const f = path.join(dir, name + '.cjs');
+    fs.writeFileSync(f, `const v = ${expr}; module.exports = { name: '${name}', size: { w: 10, h: 10 }, draw(g) { g.fillRect(0, 0, v.length, 1); } };`);
+    assert.throws(() => loadExternal(f), /template.*script/i, name);
+  }
+
+  // options.script and checkParses reject literal <!-- and <script.
+  assert.throws(() => html(b, { count: 1, script: 'const s = "<!--";' }), /options\.script contains a literal <!-- or <script/);
+  assert.throws(() => html(b, { count: 1, script: 'const s = "<ScRiPt>";' }), /options\.script contains a literal <!-- or <script/);
+  assert.throws(() => checkParses('<script>const s = "<!--<script>";</script>'), /unescaped HTML5 script boundary/);
+});
+
+test('external pieces resolve artifex-engine core and style kit import aliases identically to artifex', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-engine-alias-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'aliased.cjs');
+  fs.writeFileSync(file, [
+    "const { rng } = require('artifex-engine/core/rand.js');",
+    "const { lerp } = require('artifex-engine/core/num');",
+    "const k1 = require('artifex-engine/styles/kit.js');",
+    "const k2 = require('artifex-engine/styles/kit');",
+    "const k3 = require('artifex-engine/skills/artifex/styles/kit.js');",
+    'module.exports = {',
+    "  name: 'engine-alias', size: { w: 20, h: 20 }, seed: 3,",
+    '  draw(g) { g.fillRect(0, 0, lerp(0, 10, 0.5), [typeof rng, k1 === k2, k2 === k3].join(",")); },',
+    '};',
+  ].join('\n'));
+  const ext = loadExternal(file);
+  assert.ok(ext.library.includes('core/rand.js'), 'artifex-engine/core/rand.js reaches core/rand.js');
+  assert.ok(ext.library.includes('core/num.js'), 'artifex-engine/core/num reaches core/num.js');
+  assert.ok(ext.library.includes('core/geom.js'), 'artifex-engine/styles/kit reaches kit dependencies');
+  assert.match(ext.source, /require\("core\/rand\.js"\)/);
+  assert.match(ext.source, /require\("core\/num\.js"\)/);
+  const piece = vm.runInNewContext(bundle(ext) + "\n__require('')('examples/index.js')['engine-alias']");
+  const marks = [];
+  piece.draw({ fillRect(...args) { marks.push(args); } });
+  assert.deepEqual(marks, [[0, 0, 5, 'function,true,true']]);
+
+  // Confined loads also allow artifex-engine/core/*.
+  const confinedFile = path.join(dir, 'confined.cjs');
+  fs.writeFileSync(confinedFile, "const { lerp } = require('artifex-engine/core/num');\nmodule.exports = { name: 'confined-alias', size: { w: 10, h: 10 }, draw(g) { g.fillRect(0, 0, lerp(1, 3, 0.5), 1); } };");
+  assert.deepEqual(loadExternal('./confined.cjs', dir, { confine: { root: dir, files: ['confined.cjs'] } }).library, ['core/num.js']);
+
+  // Unknown or traversal specs stay refused by name.
+  for (const spec of ['artifex-engine/core/nope', 'artifex-engine/core/../examples/drift.js']) {
+    const bad = path.join(dir, 'bad.cjs');
+    fs.writeFileSync(bad, `require(${JSON.stringify(spec)}); module.exports = { name: 'bad', size: { w: 1, h: 1 }, draw() {} };`);
+    assert.throws(() => loadExternal(bad), new RegExp('cannot resolve ' + escape(spec)), spec);
+  }
+});

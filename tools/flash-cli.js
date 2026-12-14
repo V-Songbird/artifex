@@ -252,7 +252,7 @@ async function countInPage(name, opts = {}, env = null) {
   const filmMod = req('core/film.js');
   const finishMod = req('core/finish.js');
   const flashMod = req('core/flash.js');
-  const playMod = req('core/play.js');
+  const playMod = opts.session ? req('core/play.js') : null;
   const examples = req('examples/index.js');
 
   const fail = (cause) => new Error('flashes: ' + cause);
@@ -446,12 +446,21 @@ async function countInPage(name, opts = {}, env = null) {
   };
 }
 
+function flashBundle(target) {
+  if (!target.external || !Array.isArray(target.external.library)) return bundle(target.external);
+  const extra = ['core/finish.js', ...(target.session ? ['core/play.js'] : [])];
+  const withDeps = Object.create(target.external, {
+    library: { value: [...new Set([...target.external.library, ...extra])], enumerable: true },
+  });
+  return bundle(withDeps);
+}
+
 /**
  * Count `target`'s flashes in installed Edge on a minimal page holding the
  * bundle. `edge` stands in for withEdge/freshEdge in tests.
  */
 async function countFlashes(target, browser = {}, edge = withEdge) {
-  const page = '<!doctype html><meta charset="utf-8"><script>\n' + bundle(target.external) + '\n</script>\n';
+  const page = '<!doctype html><meta charset="utf-8"><script>\n' + flashBundle(target) + '\n</script>\n';
   const opts = {
     seed: target.seed,
     startFrame: target.range.startFrame,

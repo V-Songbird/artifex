@@ -1200,4 +1200,16 @@ test('build-page memoizes wrap() by (id, strip, mtimeMs, size) with byte-identic
   assert.ok(wrap(rel, { strip: true }).includes('MIT Test Licence'), 'added .LICENSE invalidates wrap() cache');
   fs.rmSync(lic, { force: true });
   assert.equal(wrap(rel, { strip: true }).includes('MIT Test Licence'), false, 'removed .LICENSE invalidates wrap() cache');
+
+  // wrap() refuses literal <!-- and <script HTML5 script openers as well as </script.
+  for (const [label, body, pattern] of [
+    ['closing', 'module.exports = "</ScRiPt>";\n', /contains a literal <\/script/],
+    ['html-comment', 'module.exports = "<!--";\n', /contains a literal <!-- or <script/],
+    ['open-script', 'module.exports = "<ScRiPt>";\n', /contains a literal <!-- or <script/],
+  ]) {
+    fs.writeFileSync(abs, body);
+    const t2 = new Date(fs.statSync(abs).mtimeMs + 4000);
+    fs.utimesSync(abs, t2, t2);
+    assert.throws(() => wrap(rel, { strip: true }), pattern, label);
+  }
 });
