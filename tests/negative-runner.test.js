@@ -9,6 +9,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 const {
   runSuite, mutationVerdict, terminateSuite, removeCopy, judgeMutation, selectMutations, main, RUN_PREFIX, SUITE_TEMP, COPIED,
+  defaultJobs,
 } = require('./negative.js');
 
 const PASS_TAP = `TAP version 13
@@ -584,10 +585,18 @@ test('mutation filters choose by mutated file and expected title and refuse what
   assert.deepEqual(selectMutations(['--file', 'core/film.js', '--file', 'examples/readout.js'], list).chosen, list, 'a repeated kind widens');
   const both = selectMutations(['--file', 'examples/readout.js', '--expect', 'pace'], list);
   assert.deepEqual(both, { chosen: [list[0]], filter: '--file examples/readout.js --expect pace' }, 'both kinds must match');
-  for (const args of [['--file'], ['--file', ''], ['--file', '--expect'], ['--other', 'x'], ['examples/readout.js']]) {
+  for (const args of [['--file'], ['--file', ''], ['--file', '--expect'], ['--other', 'x'], ['examples/readout.js'],
+    ['--jobs'], ['--jobs', '0'], ['--jobs', '-1'], ['--jobs', '1.5'], ['--jobs', 'abc'], ['--jobs', '2', '--jobs', '3'], ['--jobs', '--changed'], ['--changed', 'extra']]) {
     assert.throws(() => selectMutations(args, list), /usage: node tests\/negative\.js/, JSON.stringify(args));
   }
   assert.throws(() => selectMutations(['--file', 'core/film.js', '--expect', 'digit'], list), /no mutation matches --file core\/film\.js --expect digit/);
+  assert.deepEqual(selectMutations(['--jobs', '4'], list), { chosen: list, filter: '' }, '--jobs changes concurrency only, not selection');
+  assert.deepEqual(selectMutations(['--changed'], list, { changedFiles: ['core/film.js'] }),
+    { chosen: [list[2]], filter: '--changed' });
+  assert.deepEqual(selectMutations(['--changed', '--expect', 'pace'], list, { changedFiles: ['examples/readout.js'] }),
+    { chosen: [list[0]], filter: '--expect pace --changed' });
+  assert.throws(() => selectMutations(['--changed'], list, { changedFiles: [] }), /no mutation matches --changed/);
+  assert.deepEqual([defaultJobs(1), defaultJobs(2), defaultJobs(4), defaultJobs(16), defaultJobs(32)], [1, 1, 2, 8, 8]);
 });
 
 test('mutation shards hold every mutation exactly once and narrow the other filters', () => {
@@ -667,7 +676,7 @@ test('the runner reuses one worker copy restoring only the mutated file and kept
     { why: 'size floods the report', file: 'tests/size.txt', from: 'small', to: 'big', expect: 'checks the size' },
     { why: 'value goes bad again', file: 'tests/value.txt', from: 'good', to: 'worse', expect: 'checks the value' },
   ];
-  const run = await runMain(t, [], mutations, root);
+  const run = await runMain(t, ['--jobs', '1'], mutations, root);
   assert.equal(run.code, 1, run.output);
   assert.match(run.output, /^INFRA {11}size floods the report$/m);
   assert.match(run.output, /^2 caught {2}0 escaped {2}0 misnamed {2}0 invalid {2}1 infrastructure$/m, 'verdicts are unchanged');
@@ -762,7 +771,7 @@ test('each mutation runs the file of its expected test, and the whole suite when
     { why: 'value goes bad, absent title named', file: 'tests/value.txt', from: 'good', to: 'bad', expect: 'absent title' },
     { why: 'nothing any test reads, waiting test named', file: 'tests/unused.txt', from: 'x', to: 'y', expect: 'needs the other file' },
   ];
-  const run = await runMain(t, [], mutations, root);
+  const run = await runMain(t, ['--jobs', '1'], mutations, root);
   assert.equal(run.code, 1, run.output);
   assert.match(run.output, /^alone {4}tests\/waits\.test\.js does not pass on its own, so its mutations run the whole suite\n +needs the other file\n(?: .*\n)*? +.*ran without the other file/m,
     'the line says why the file fails alone');
@@ -777,14 +786,16 @@ test('each mutation runs the file of its expected test, and the whole suite when
     { copy: 'work', files: ['b'] },
     { copy: 'work', files: ['b'] },
     { copy: 'work', files: ['b'] },
+    { copy: 'work', files: ['b'] },
     { copy: 'work', files: ['a', 'b', 'c'] },
+    { copy: 'work', files: ['a'] },
     { copy: 'work', files: ['a'] },
     { copy: 'work', files: ['a', 'b', 'c'] },
     { copy: 'work', files: ['a', 'b', 'c'] },
     { copy: 'work', files: ['a', 'b', 'c'] },
     { copy: 'work', files: ['a', 'b', 'c'] },
     { copy: 'work', files: ['a', 'b', 'c'] },
-  ], 'the control ran the whole suite and each chosen file alone; each mutation reused work and ran its own file, then the whole suite only on a miss, an infrastructure retry, a title without one file or a file that fails alone');
+  ], 'the control ran the whole suite and each chosen file alone; each mutation reused work, probing its title first, then its whole file and the whole suite on a miss');
   assert.match(run.output, /^ESCAPED {9}nothing any test reads, waiting test named$/m, 'a file that fails alone never lends a mutation its failure');
   assert.match(run.output, /^ok {14}value goes bad$/m);
   assert.match(run.output, /^ok {14}size grows$/m);
@@ -823,4 +834,157 @@ test('every path a mutation run creates stays under the Windows limit with a 120
   assert.ok(path.win32.join(temp, root, copy, longest).length < 260, longest);
   const nestedControl = path.win32.join(temp, root, copy + SUITE_TEMP, FIXTURE_PREFIX + 'XXXXXX', 'temp', root, 'control');
   assert.ok(path.win32.join(nestedControl, 'tests', 'fixture.test.js').length < 260);
+});
+
+test('judgeMutation probes by title within [own] first and escalates to [own] then full suite on escape or misnamed', async (t) => {
+  const m = { why: 'checks regex title', expect: 'checks (a+b) [1] $val.' };
+  const ev = path.join(fixture(t, ''), 'unused');
+  const calls = [];
+  const execSequence = (replies) => (_cmd, args) => {
+    calls.push(args);
+    return replies.shift();
+  };
+
+  // Caught directly on the title probe in 1 run; regex metacharacters are escaped.
+  calls.length = 0;
+  const caughtFast = await judgeMutation('.', m, ev, 1000,
+    execSequence([{ status: 1, signal: null, stdout: FAIL_TAP.replace(/checks the value/g, m.expect), stderr: '' }]),
+    ['tests/own.test.js']);
+  assert.equal(caughtFast.verdict, 'caught');
+  assert.deepEqual(calls, [['--test', '--test-reporter=tap', '--test-name-pattern=^checks \\(a\\+b\\) \\[1\\] \\$val\\.$', 'tests/own.test.js']]);
+
+  // Title probe escapes -> [own] catches m.expect in 2 runs (no full suite).
+  calls.length = 0;
+  const caughtOwn = await judgeMutation('.', { why: 'w', expect: 'checks the value' }, ev, 1000,
+    execSequence([
+      { status: 0, signal: null, stdout: PASS_TAP, stderr: '' },
+      { status: 1, signal: null, stdout: FAIL_TAP, stderr: '' },
+    ]),
+    ['tests/own.test.js']);
+  assert.equal(caughtOwn.verdict, 'caught');
+  assert.deepEqual(calls, [
+    ['--test', '--test-reporter=tap', '--test-name-pattern=^checks the value$', 'tests/own.test.js'],
+    ['--test', '--test-reporter=tap', 'tests/own.test.js'],
+  ]);
+
+  // Title probe misnamed -> [own] misnamed -> full suite reports misnamed in 3 runs.
+  calls.length = 0;
+  const wrong = FAIL_TAP.replace(/checks the value/g, 'other test');
+  const misnamedFull = await judgeMutation('.', { why: 'w', expect: 'checks the value' }, ev, 1000,
+    execSequence([
+      { status: 1, signal: null, stdout: wrong, stderr: '' },
+      { status: 1, signal: null, stdout: wrong, stderr: '' },
+      { status: 1, signal: null, stdout: wrong.replace(/other test/g, 'suite test'), stderr: '' },
+    ]),
+    ['tests/own.test.js']);
+  assert.equal(misnamedFull.verdict, 'misnamed');
+  assert.match(misnamedFull.text, /failed:\n +suite test/);
+  assert.deepEqual(calls, [
+    ['--test', '--test-reporter=tap', '--test-name-pattern=^checks the value$', 'tests/own.test.js'],
+    ['--test', '--test-reporter=tap', 'tests/own.test.js'],
+    ['--test', '--test-reporter=tap', 'tests/*.test.js'],
+  ]);
+
+  // Real nested t.test subtest: title filter outputs 1..0 (zero matched top-level tests) and escalates to [own], not infra.
+  const dir = fixture(t, `const test = require('node:test');
+    test('outer group', async (t) => {
+      await t.test('nested target', () => { throw Error('caught nested'); });
+    });`);
+  const nested = await judgeMutation(dir, { why: 'nested', expect: 'nested target' }, path.join(dir, 'ev'), 10000,
+    undefined, ['tests/fixture.test.js']);
+  assert.equal(nested.verdict, 'caught');
+});
+
+test('alone checks and mutation workers run concurrently across --jobs N isolated copies with deterministic output', async (t) => {
+  const root = fixture(t, '');
+  const markerDir = path.join(root, 'markers');
+  fs.mkdirSync(markerDir);
+  const seen = path.join(root, 'workers.jsonl');
+  for (const name of ['a', 'b']) fs.writeFileSync(path.join(root, 'tests', `${name}.txt`), 'good');
+  // On the 2nd invocation of each file (its alone check, where the other file is not loaded in the same process),
+  // both files rendezvous in markerDir: sequential alone checks would deadlock past the 4s wait.
+  const makeTest = (label, ownMark, peerMark) => `const fs = require('node:fs'), path = require('node:path'), test = require('node:test');
+    const countFile = path.join(${JSON.stringify(markerDir)}, 'count-' + ${JSON.stringify(label)} + '-' + path.basename(process.cwd()));
+    const n = (fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, 'utf8')) : 0) + 1;
+    fs.writeFileSync(countFile, String(n));
+    fs.appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ copy: path.basename(process.cwd()), label: ${JSON.stringify(label)}, n }) + '\\n');
+    test('check ' + ${JSON.stringify(label)}, async () => {
+      if (path.basename(process.cwd()) === 'control' && n === 2) {
+        fs.writeFileSync(path.join(${JSON.stringify(markerDir)}, ${JSON.stringify(ownMark)}), '');
+        for (let w = 0; !fs.existsSync(path.join(${JSON.stringify(markerDir)}, ${JSON.stringify(peerMark)})); w += 25) {
+          if (w > 4000) throw Error('alone checks ran sequentially instead of in parallel');
+          await new Promise((r) => setTimeout(r, 25));
+        }
+      }
+      if (path.basename(process.cwd()) !== 'control') {
+        const idx = fs.readFileSync(path.join(__dirname, ${JSON.stringify(label + '.txt')}), 'utf8');
+        if (idx !== 'good') {
+          if (idx === 'bad-0' || idx === 'bad-1') {
+            const m = idx === 'bad-0' ? 'mut-0' : 'mut-1';
+            const peer = idx === 'bad-0' ? 'mut-1' : 'mut-0';
+            fs.writeFileSync(path.join(${JSON.stringify(markerDir)}, m), '');
+            for (let w = 0; !fs.existsSync(path.join(${JSON.stringify(markerDir)}, peer)); w += 25) {
+              if (w > 4000) throw Error('mutation workers ran sequentially instead of in parallel');
+              await new Promise((r) => setTimeout(r, 25));
+            }
+          }
+          throw Error('caught ' + idx);
+        }
+      }
+    });`;
+  fs.writeFileSync(path.join(root, 'tests', 'a.test.js'), makeTest('a', 'alone-a', 'alone-b'));
+  fs.writeFileSync(path.join(root, 'tests', 'b.test.js'), makeTest('b', 'alone-b', 'alone-a'));
+  const mutations = [
+    { why: 'first parallel', file: 'tests/a.txt', from: 'good', to: 'bad-0', expect: 'check a' },
+    { why: 'second parallel', file: 'tests/b.txt', from: 'good', to: 'bad-1', expect: 'check b' },
+    { why: 'third reused', file: 'tests/a.txt', from: 'good', to: 'bad-2', expect: 'check a' },
+    { why: 'fourth reused', file: 'tests/b.txt', from: 'good', to: 'bad-3', expect: 'check b' },
+  ];
+  const run = await runMain(t, ['--jobs', '2'], mutations, root);
+  assert.equal(run.code, 0, run.output);
+  assert.match(run.output, /^control {2}4 mutations, suite green before any of them; 4 run only their expected test's file across 2 workers$/m);
+  const okLines = run.output.split('\n').filter((line) => line.startsWith('ok '));
+  assert.deepEqual(okLines.map((l) => l.replace(/^ok\s+/, '')), [
+    'first parallel', 'second parallel', 'third reused', 'fourth reused',
+  ], 'output prints in registry order despite parallel execution');
+  assert.match(run.output, /^4 caught {2}0 escaped {2}0 misnamed {2}0 invalid {2}0 infrastructure$/m);
+  const copies = new Set(fs.readFileSync(seen, 'utf8').trim().split('\n').map((l) => JSON.parse(l).copy));
+  assert.deepEqual([...copies].sort(), ['control', 'w0', 'w1'], 'two isolated worker copies w0 and w1 were reused');
+  assert.deepEqual(fs.readdirSync(run.tempRoot), [], 'all isolated copies and temp roots cleaned up');
+});
+
+test('--changed filters mutations to files changed in git against main', async (t) => {
+  const { execFileSync } = require('node:child_process');
+  const root = fixture(t, '');
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: 'pipe' });
+  fs.writeFileSync(path.join(root, 'tests', 'a.txt'), 'good');
+  fs.writeFileSync(path.join(root, 'tests', 'b.txt'), 'good');
+  fs.writeFileSync(path.join(root, 'tests', 'fixture.test.js'), `const fs = require('node:fs'), path = require('node:path'), test = require('node:test');
+    test('check a', () => { if (fs.readFileSync(path.join(__dirname, 'a.txt'), 'utf8') !== 'good') throw Error('bad a'); });
+    test('check b', () => { if (fs.readFileSync(path.join(__dirname, 'b.txt'), 'utf8') !== 'good') throw Error('bad b'); });`);
+  git('init', '-b', 'main');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'user.name', 'Test');
+  git('add', '.');
+  git('commit', '-m', 'base');
+  git('checkout', '-b', 'feat');
+  fs.writeFileSync(path.join(root, 'tests', 'a.txt'), 'changed-a');
+  const mutations = [
+    { why: 'a mut', file: 'tests/a.txt', from: 'changed-a', to: 'broken-a', expect: 'check a' },
+    { why: 'b mut', file: 'tests/b.txt', from: 'good', to: 'broken-b', expect: 'check b' },
+  ];
+  // Commit a.txt change; test --changed matches committed branch diff against main, plus partial summary.
+  git('add', 'tests/a.txt');
+  git('commit', '-m', 'change a');
+  // Restore check a expectation to changed-a on branch so control is green.
+  fs.writeFileSync(path.join(root, 'tests', 'fixture.test.js'), `const fs = require('node:fs'), path = require('node:path'), test = require('node:test');
+    test('check a', () => { if (fs.readFileSync(path.join(__dirname, 'a.txt'), 'utf8') !== 'changed-a') throw Error('bad a'); });
+    test('check b', () => { if (fs.readFileSync(path.join(__dirname, 'b.txt'), 'utf8') !== 'good') throw Error('bad b'); });`);
+  git('add', 'tests/fixture.test.js');
+  git('commit', '-m', 'update test');
+  const run = await runMain(t, ['--changed'], mutations, root);
+  assert.equal(run.code, 0, run.output);
+  assert.match(run.output, /^ok {14}a mut$/m);
+  assert.doesNotMatch(run.output, /b mut/);
+  assert.match(run.output, /^partial run, 1 of 2 mutations by --changed: 1 caught/m);
 });

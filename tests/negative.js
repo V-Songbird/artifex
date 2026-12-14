@@ -23,7 +23,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { pathToFileURL } = require('node:url');
 
@@ -5766,7 +5766,7 @@ const MUTATIONS = [
   {
     why: 'a filtered run skips the patch-text check of the other mutations',
     file: 'tests/negative.js',
-    from: '      if (problem) { console.log(problem); ' + 'invalid++; }',
+    from: '      if (problem) { console.log(problem); ' + 'counts.invalid++; }',
     to: '',
     expect: 'a filtered run judges only its mutations, still checks every patch text and says it was partial',
   },
@@ -5780,8 +5780,8 @@ const MUTATIONS = [
   {
     why: 'replacement strings containing $ patterns are interpreted by String.prototype.replace instead of written literally',
     file: 'tests/negative.js',
-    from: '          fs.writeFileSync(file, src.replace(m.from, () => ' + 'm.to));',
-    to: '          fs.writeFileSync(file, src.replace(m.from, m.to));',
+    from: '        fs.writeFileSync(file, src.replace(m.from, () => ' + 'm.to));',
+    to: '        fs.writeFileSync(file, src.replace(m.from, m.to));',
     expect: 'mutation replacement preserves literal $ patterns without String.replace expansion',
   },
   {
@@ -5822,8 +5822,8 @@ const MUTATIONS = [
   {
     why: 'the report-only retry of an infrastructure result on one file runs the whole suite',
     file: 'tests/negative.js',
-    from: 'const again = await runSuite(dir, execute, timeoutMs, ' + 'files);',
-    to: 'const again = await runSuite(dir, execute, timeoutMs);',
+    from: 'const again = await runSuite(dir, execute, timeoutMs, ' + 'files, [], probedPattern);',
+    to: 'const again = await runSuite(dir, execute, timeoutMs, SUITE, [], probedPattern);',
     expect: 'each mutation runs the file of its expected test, and the whole suite when that file misses',
   },
   {
@@ -12683,7 +12683,7 @@ const SUITE = ['tests/*.test.js'];
 const REPORTER = pathToFileURL(path.join(__dirname, 'negative-reporter.js')).href;
 
 /** Keep process evidence even when no test runner starts or no TAP is emitted. */
-async function runSuite(dir, execute = executeSuite, timeout, files = SUITE, reporters = []) {
+async function runSuite(dir, execute = executeSuite, timeout, files = SUITE, reporters = [], pattern = null) {
   const timeoutMs = suiteDeadline(timeout);
   let result;
   // A runner invoked from a regression test must start an independent suite.
@@ -12695,7 +12695,9 @@ async function runSuite(dir, execute = executeSuite, timeout, files = SUITE, rep
   const temp = dir + SUITE_TEMP;
   if (fs.existsSync(temp)) env.TEMP = env.TMP = env.TMPDIR = temp;
   try {
-    result = await execute(process.execPath, ['--test', '--test-reporter=tap', ...reporters, ...files], {
+    result = await execute(process.execPath, [
+      '--test', '--test-reporter=tap', ...(pattern ? [`--test-name-pattern=${pattern}`] : []), ...reporters, ...files,
+    ], {
       cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, timeout: timeoutMs,
     });
   } catch (error) {
@@ -12711,7 +12713,7 @@ async function runSuite(dir, execute = executeSuite, timeout, files = SUITE, rep
   else if (report.failure) failure = report.failure;
   else if ((status === 0) !== (report.summary.fail === 0)) failure = 'process exit status contradicts TAP failures';
   if (result.terminationError) failure = `${failure || 'process teardown failed'}; ${result.terminationError.message}`;
-  return { ...result, status, signal, error, stdout, stderr, timeoutMs, timedOut: error?.code === 'ETIMEDOUT', files, ...report, failure };
+  return { ...result, status, signal, error, stdout, stderr, timeoutMs, timedOut: error?.code === 'ETIMEDOUT', files, pattern, ...report, failure };
 }
 
 /**
@@ -12763,24 +12765,43 @@ function keepEvidence(dir, result) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'stdout.tap'), result.stdout);
   fs.writeFileSync(path.join(dir, 'stderr.txt'), result.stderr);
-  const { status, signal, error, terminationError, failure, timeoutMs, timedOut, pid, files } = result;
+  const { status, signal, error, terminationError, failure, timeoutMs, timedOut, pid, files, pattern } = result;
   fs.writeFileSync(path.join(dir, 'result.json'), `${JSON.stringify({
-    status, signal, failure, timeoutMs, timedOut, pid, files,
+    status, signal, failure, timeoutMs, timedOut, pid, files, ...(pattern ? { pattern } : {}),
     error: error && { code: error.code, message: error.message }, terminationError: terminationError?.message,
   }, null, 2)}\n`);
   return dir;
 }
 
+/** Exact-title regex for Node's --test-name-pattern, or null when control escapes make TAP attribution ambiguous. */
+function titlePattern(expect) {
+  if (/[\b\f\t\n\r\v]|\\[bfnrtv]/.test(expect)) return null;
+  return `^${expect.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
+}
+
+/** Whether a --test-name-pattern probe matched zero top-level tests (e.g. a nested t.test subtest). */
+function matchedZeroTests(result) {
+  return result.status === 0 && !result.error && !result.signal
+    && /^TAP version 13\r?\n1\.\.0\r?\n/.test(result.stdout || '');
+}
+
 /**
- * Judge one mutated copy on `files`, and on the whole suite when they are
- * narrower and miss, so an escape or a catch by another test reads as a whole
- * run reports it. An infrastructure result keeps its evidence and runs the same
- * files once more for the report only: the verdict stays infrastructure
- * whatever the second attempt shows, so load can never turn a failure into a pass.
+ * Judge one mutated copy: probe `m.expect` by title within `[own]` first,
+ * escalating to all of `[own]` and then the whole suite on an escape or a
+ * misnamed catch (or when a title filter matches zero top-level tests), so a
+ * fast title check never masks a catch by another test. An infrastructure
+ * result keeps its evidence and runs the same scope once more for the report
+ * only, never changing the verdict.
  */
 async function judgeMutation(dir, m, evidence, timeoutMs, execute = executeSuite, files = SUITE) {
-  let result = await runSuite(dir, execute, timeoutMs, files);
+  let probedPattern = files !== SUITE ? titlePattern(m.expect) : null;
+  let result = await runSuite(dir, execute, timeoutMs, files, [], probedPattern);
   let verdict = mutationVerdict(result, m.expect);
+  if (probedPattern && ((verdict === 'infra' && matchedZeroTests(result)) || verdict === 'escaped' || verdict === 'misnamed')) {
+    probedPattern = null;
+    result = await runSuite(dir, execute, timeoutMs, files);
+    verdict = mutationVerdict(result, m.expect);
+  }
   if (files !== SUITE && (verdict === 'escaped' || verdict === 'misnamed')) {
     files = SUITE;
     result = await runSuite(dir, execute, timeoutMs);
@@ -12792,7 +12813,7 @@ async function judgeMutation(dir, m, evidence, timeoutMs, execute = executeSuite
     return { verdict, text: `MISNAMED        ${m.why}\n                expected: ${m.expect}\n                failed:\n${failedDetail(result, '                  ')}` };
   }
   const kept = keepEvidence(evidence, result);
-  const again = await runSuite(dir, execute, timeoutMs, files);
+  const again = await runSuite(dir, execute, timeoutMs, files, [], probedPattern);
   const retry = mutationVerdict(again, m.expect);
   const keptAgain = retry === 'infra' ? `, kept in ${keepEvidence(`${evidence}-retry`, again)}` : '';
   const failed = failedDetail(result, '                ');
@@ -12803,20 +12824,35 @@ async function judgeMutation(dir, m, evidence, timeoutMs, execute = executeSuite
   };
 }
 
-const USAGE = 'usage: node tests/negative.js [--file <mutated file>]... [--expect <text of the expected test title>]... [--shard <k>/<n>]';
+const USAGE = 'usage: node tests/negative.js [--file <mutated file>]... [--expect <text of the expected test title>]... [--shard <k>/<n>] [--jobs <n>] [--changed]';
 
-/**
- * Choose the mutations to run; with no filter, all of them. `--file` matches a
- * mutated file's repository path and `--expect` text within the expected test
- * title. Repeating a kind widens it; giving both kinds requires both.
- * `--shard k/n` keeps every n-th mutation of the whole list from the k-th, so
- * shards 1 to n hold each mutation exactly once; it narrows the other filters.
- */
-function selectMutations(args, mutations = MUTATIONS) {
-  const files = [], expects = [], shards = [];
+function defaultJobs(parallelism = os.availableParallelism()) {
+  return Math.max(1, Math.min(8, parallelism - 2));
+}
+
+function changedRepoFiles(root = ROOT) {
+  const git = (args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], {
+    cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  }).split(/\r?\n/).map((s) => s.trim().replace(/\\/g, '/')).filter(Boolean);
+  let base = null;
+  for (const ref of ['main', 'origin/main']) {
+    try { base = git(['merge-base', ref, 'HEAD'])[0]; if (base) break; } catch { /* try next ref */ }
+  }
+  if (!base) {
+    try { base = git(['rev-parse', '--verify', 'HEAD'])[0]; } catch { base = null; }
+  }
+  const diff = base ? git(['diff', '--name-only', base]) : [];
+  const untracked = git(['ls-files', '--others', '--exclude-standard']);
+  return [...new Set([...diff, ...untracked])];
+}
+
+function parseRunnerArgs(args, defaultJobCount = defaultJobs()) {
+  const files = [], expects = [], shards = [], jobsList = [];
+  let changed = false;
   const refuse = (cause) => new Error('negative: ' + cause + '\n' + USAGE);
   for (let i = 0; i < args.length; i += 2) {
-    const kind = { '--file': files, '--expect': expects, '--shard': shards }[args[i]];
+    if (args[i] === '--changed') { changed = true; i--; continue; }
+    const kind = { '--file': files, '--expect': expects, '--shard': shards, '--jobs': jobsList }[args[i]];
     if (!kind) throw refuse('unknown option ' + args[i]);
     if (!args[i + 1] || args[i + 1].startsWith('--')) throw refuse(args[i] + ' needs a value');
     kind.push(args[i + 1]);
@@ -12824,12 +12860,39 @@ function selectMutations(args, mutations = MUTATIONS) {
   const shard = shards.length && /^([1-9]\d*)\/([1-9]\d*)$/.exec(shards[0]);
   if (shards.length > 1) throw refuse('give --shard only once');
   if (shards.length && !(shard && +shard[1] <= +shard[2])) throw refuse('--shard needs k/n, whole numbers with 1 <= k <= n, got ' + shards[0]);
+  if (jobsList.length > 1) throw refuse('give --jobs only once');
+  const jobs = jobsList.length ? Number(jobsList[0]) : defaultJobCount;
+  if (jobsList.length && (!/^[1-9]\d*$/.test(jobsList[0]) || !Number.isSafeInteger(jobs))) {
+    throw refuse('--jobs needs a whole number of 1 or more, got ' + jobsList[0]);
+  }
+  return { files, expects, shard, shards, changed, jobs, refuse };
+}
+
+/**
+ * Choose the mutations to run; with no filter, all of them. `--file` matches a
+ * mutated file's repository path, `--expect` text within the expected test
+ * title, and `--changed` files changed in git against main. Repeating `--file`
+ * or `--expect` widens it; giving multiple filter kinds requires all.
+ * `--shard k/n` keeps every n-th mutation of the whole list from the k-th, so
+ * shards 1 to n hold each mutation exactly once; it narrows the other filters.
+ */
+function selectMutations(args, mutations = MUTATIONS, { root = ROOT, changedFiles } = {}) {
+  const { files, expects, shard, shards, changed, refuse } = parseRunnerArgs(args);
   const normal = (file) => file.replace(/\\/g, '/').replace(/^\.\//, '');
+  let changedSet = null;
+  if (changed) {
+    try {
+      changedSet = new Set((changedFiles ?? changedRepoFiles(root)).map(normal));
+    } catch (error) {
+      throw refuse('--changed could not read changed files from git: ' + error.message);
+    }
+  }
   const chosen = mutations.filter((m, i) => (!files.length || files.some((file) => normal(file) === m.file))
     && (!expects.length || expects.some((text) => m.expect.includes(text)))
+    && (!changedSet || changedSet.has(m.file))
     && (!shard || i % shard[2] === shard[1] - 1));
   const filter = [...files.map((file) => `--file ${file}`), ...expects.map((text) => `--expect ${text}`),
-    ...shards.map((text) => `--shard ${text}`)].join(' ');
+    ...(changed ? ['--changed'] : []), ...shards.map((text) => `--shard ${text}`)].join(' ');
   if (filter && !chosen.length) throw new Error(`no mutation matches ${filter}`);
   return { chosen, filter };
 }
@@ -12842,16 +12905,62 @@ function patchProblem(src, m) {
   return null;
 }
 
-async function main(args = process.argv.slice(2), { mutations = MUTATIONS, root = ROOT } = {}) {
+async function runWorker(work, { next, fileOf, evidence, timeoutMs, counts, onResult }) {
+  for (;;) {
+    const task = next();
+    if (!task) return;
+    const [i, m] = task;
+    const lines = [];
+    fs.mkdirSync(work + SUITE_TEMP, { recursive: true });
+    const file = path.join(work, m.file);
+    const original = fs.readFileSync(file);
+    const src = original.toString('utf8');
+
+    const problem = patchProblem(src, m);
+    if (problem) {
+      lines.push(problem);
+      counts.invalid++;
+    } else {
+      let mutated = false;
+      try {
+        fs.writeFileSync(file, src.replace(m.from, () => m.to));
+        mutated = true;
+        const own = fileOf.get(m.expect);
+        const { verdict, text } = await judgeMutation(work, m, path.join(evidence, `m${i}`), timeoutMs, undefined, own ? [own] : undefined);
+        lines.push(text);
+        if (verdict === 'infra') counts.infrastructure++;
+        else if (verdict === 'escaped') counts.escaped++;
+        else if (verdict === 'misnamed') counts.misnamed++;
+        else counts.passed++;
+      } finally {
+        if (mutated) {
+          try { fs.writeFileSync(file, original); } catch (error) {
+            lines.push(`INFRA           ${m.file} in ${work} could not be restored\n                ${error.message}`);
+            counts.infrastructure++;
+          }
+        }
+      }
+    }
+    // Clear the mutation's suite temp so one run's leftovers never reach the next.
+    try { await removeCopy(work + SUITE_TEMP); } catch (error) {
+      lines.push(`INFRA           suite temp ${work + SUITE_TEMP} could not be removed\n                ${error.message}`);
+      counts.infrastructure++;
+    }
+    onResult(i, lines.join('\n'));
+  }
+}
+
+async function main(args = process.argv.slice(2), { mutations = MUTATIONS, root = ROOT, changedFiles } = {}) {
   if (args.includes('--help') || args.includes('-h')) { console.log(USAGE); return 0; }
-  // A filter is checked before anything is copied.
-  const { chosen, filter } = selectMutations(args, mutations);
+  // A filter and job count are checked before anything is copied.
+  const { jobs } = parseRunnerArgs(args);
+  const { chosen, filter } = selectMutations(args, mutations, { root, changedFiles });
   const timeoutMs = suiteDeadline();
   await sweepStaleRuns();
   // The runner's pid names the root, so a later run can tell when it was stopped.
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `${RUN_PREFIX}${process.pid}-`));
   const evidence = path.join(tmp, 'infrastructure');
-  let escaped = 0, misnamed = 0, passed = 0, invalid = 0, infrastructure = 0;
+  const counts = { escaped: 0, misnamed: 0, passed: 0, invalid: 0, infrastructure: 0 };
 
   try {
     // The control. If the suite is not green to begin with, nothing below means
@@ -12859,14 +12968,15 @@ async function main(args = process.argv.slice(2), { mutations = MUTATIONS, root 
     const control = path.join(tmp, 'control');
     const bytes = copyDir(root, control, true);
     fs.mkdirSync(control + SUITE_TEMP);
+    const workers = chosen.length ? Math.min(jobs, chosen.length) : 0;
     const per = (bytes / 1048576).toFixed(2);
-    // Report copy volume: control plus one reused worker copy across all chosen mutations.
-    console.log(`copy     ${per} MB per copy, ${((bytes * (chosen.length ? 2 : 1)) / 1048576).toFixed(0)} MB in all`);
+    // Report copy volume: control plus the isolated worker copies reused across chosen mutations.
+    console.log(`copy     ${per} MB per copy, ${((bytes * (1 + workers)) / 1048576).toFixed(0)} MB in all`);
     // A filtered run still checks every patch text, so a stale mutation elsewhere fails loudly.
     for (const m of mutations) {
       if (chosen.includes(m)) continue;
       const problem = patchProblem(fs.readFileSync(path.join(root, m.file), 'utf8'), m);
-      if (problem) { console.log(problem); invalid++; }
+      if (problem) { console.log(problem); counts.invalid++; }
     }
     // Beside its TAP, the control lists each result's file for choosing the mutations' files.
     const listing = path.join(tmp, 'control.jsonl');
@@ -12885,8 +12995,17 @@ async function main(args = process.argv.slice(2), { mutations = MUTATIONS, root 
     const fileOf = testFiles(control, listing);
     // A mutation's file runs alone, so it must pass alone: one that passes only
     // beside the others would make every mutation aimed at it look caught.
-    for (const file of new Set(chosen.map((m) => fileOf.get(m.expect)).filter(Boolean))) {
-      const alone = await runSuite(control, undefined, timeoutMs, [file]);
+    const aloneFiles = [...new Set(chosen.map((m) => fileOf.get(m.expect)).filter(Boolean))];
+    const aloneResults = new Array(aloneFiles.length);
+    let nextAlone = 0;
+    await Promise.all(Array.from({ length: Math.min(jobs, aloneFiles.length) }, async () => {
+      while (nextAlone < aloneFiles.length) {
+        const idx = nextAlone++;
+        aloneResults[idx] = await runSuite(control, undefined, timeoutMs, [aloneFiles[idx]]);
+      }
+    }));
+    for (let idx = 0; idx < aloneFiles.length; idx++) {
+      const file = aloneFiles[idx], alone = aloneResults[idx];
       if (!alone.failure && !alone.failed.length) continue;
       // Why, so a file that timed out under load reads differently from one that needs another file.
       console.log(`alone    ${file} does not pass on its own, so its mutations run the whole suite\n${alone.failure
@@ -12894,64 +13013,50 @@ async function main(args = process.argv.slice(2), { mutations = MUTATIONS, root 
       for (const [name, own] of fileOf) if (own === file) fileOf.set(name, null);
     }
     const narrow = `; ${chosen.filter((m) => fileOf.get(m.expect)).length} run only their expected test's file`;
+    const width = workers > 1 ? ` across ${workers} workers` : '';
     console.log(filter
-      ? `control  ${chosen.length} of ${mutations.length} mutations selected by ${filter}, suite green before any of them${narrow}\n`
-      : `control  ${mutations.length} mutations, suite green before any of them${narrow}\n`);
+      ? `control  ${chosen.length} of ${mutations.length} mutations selected by ${filter}, suite green before any of them${narrow}${width}\n`
+      : `control  ${mutations.length} mutations, suite green before any of them${narrow}${width}\n`);
 
-    // Reuse one worker copy across chosen mutations, restoring only m.file and clearing its suite temp each time.
-    const work = path.join(tmp, 'work');
-    if (chosen.length) copyDir(root, work, true);
+    // Reuse `workers` isolated copies across chosen mutations, restoring only m.file and clearing each suite temp.
+    const workerNames = workers === 1 ? ['work'] : Array.from({ length: workers }, (_, w) => `w${w}`);
+    const workerDirs = workerNames.map((name) => {
+      const work = path.join(tmp, name);
+      copyDir(root, work, true);
+      return work;
+    });
 
-    // Indices stay those of the whole list, so evidence paths match a full run's.
+    // Indices stay those of the whole list, so evidence paths match a full run's; output prints in registry order.
+    const queue = [];
     for (const [i, m] of mutations.entries()) {
       if (!chosen.includes(m)) continue;
-      fs.mkdirSync(work + SUITE_TEMP, { recursive: true });
-      const file = path.join(work, m.file);
-      const original = fs.readFileSync(file);
-      const src = original.toString('utf8');
-
-      const problem = patchProblem(src, m);
-      if (problem) {
-        console.log(problem);
-        invalid++;
-      } else {
-        let mutated = false;
-        try {
-          fs.writeFileSync(file, src.replace(m.from, () => m.to));
-          mutated = true;
-          const own = fileOf.get(m.expect);
-          const { verdict, text } = await judgeMutation(work, m, path.join(evidence, `m${i}`), timeoutMs, undefined, own ? [own] : undefined);
-          console.log(text);
-          if (verdict === 'infra') infrastructure++;
-          else if (verdict === 'escaped') escaped++;
-          else if (verdict === 'misnamed') misnamed++;
-          else passed++;
-        } finally {
-          if (mutated) {
-            try { fs.writeFileSync(file, original); } catch (error) {
-              console.log(`INFRA           ${m.file} in ${work} could not be restored\n                ${error.message}`);
-              infrastructure++;
-            }
-          }
-        }
-      }
-      // Clear the mutation's suite temp so one run's leftovers never reach the next.
-      try { await removeCopy(work + SUITE_TEMP); } catch (error) {
-        console.log(`INFRA           suite temp ${work + SUITE_TEMP} could not be removed\n                ${error.message}`);
-        infrastructure++;
-      }
+      queue.push([i, m]);
     }
+    const outputs = new Map();
+    let nextTask = 0, nextPrint = 0;
+    const onResult = (i, text) => {
+      outputs.set(i, text);
+      while (nextPrint < queue.length && outputs.has(queue[nextPrint][0])) {
+        const idx = queue[nextPrint++][0];
+        console.log(outputs.get(idx));
+        outputs.delete(idx);
+      }
+    };
+    await Promise.all(workerDirs.map((work) => runWorker(work, {
+      next: () => (nextTask < queue.length ? queue[nextTask++] : null),
+      fileOf, evidence, timeoutMs, counts, onResult,
+    })));
   } finally {
     // Remove every copy; the run's temp root stays only to hold kept evidence.
     for (const entry of fs.readdirSync(tmp)) if (entry !== 'infrastructure') await removeCopy(path.join(tmp, entry));
     if (!fs.existsSync(evidence)) await removeCopy(tmp);
   }
 
-  const counts = `${passed} caught  ${escaped} escaped  ${misnamed} misnamed  ${invalid} invalid  ${infrastructure} infrastructure`;
+  const summary = `${counts.passed} caught  ${counts.escaped} escaped  ${counts.misnamed} misnamed  ${counts.invalid} invalid  ${counts.infrastructure} infrastructure`;
   // A partial run never prints the full run's summary.
-  console.log(filter ? `\npartial run, ${chosen.length} of ${mutations.length} mutations by ${filter}: ${counts}` : `\n${counts}`);
+  console.log(filter ? `\npartial run, ${chosen.length} of ${mutations.length} mutations by ${filter}: ${summary}` : `\n${summary}`);
   if (fs.existsSync(evidence)) console.log(`infrastructure evidence kept in ${evidence}`);
-  return escaped + misnamed + invalid + infrastructure === 0 ? 0 : 1;
+  return counts.escaped + counts.misnamed + counts.invalid + counts.infrastructure === 0 ? 0 : 1;
 }
 
 if (require.main === module) main().then((code) => { process.exitCode = code; }, (error) => {
@@ -12960,5 +13065,5 @@ if (require.main === module) main().then((code) => { process.exitCode = code; },
 });
 module.exports = {
   runSuite, mutationVerdict, terminateSuite, removeCopy, judgeMutation, selectMutations, main, RUN_PREFIX, SUITE_TEMP, COPIED,
-  MUTATIONS, patchProblem,
+  MUTATIONS, patchProblem, defaultJobs, changedRepoFiles,
 };

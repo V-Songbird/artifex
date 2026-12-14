@@ -12,7 +12,7 @@ const { EventEmitter } = require('node:events');
 const { spawn, spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const {
-  parseArgs, findEdge, connectCDP, evaluate, servePage, runBrowserCheck, replayFilms, requireReplays, stopBrowser, removeProfile, main, filmsToExport, FORCED, sheetReady,
+  parseArgs, findEdge, connectCDP, evaluate, servePage, runBrowserCheck, runAll, replayFilms, requireReplays, stopBrowser, removeProfile, main, filmsToExport, FORCED, SCOPES, sheetReady,
   retryBehindSchedule, frameMatch, soundMatch, loudnessMatch, PAGE_LOUDNESS_MATCH, checkPage, inspectPiece, inspectStill, pagePng, stillVerdict, inspectFilm, evaluateInPieces, PIECE_CHARS, routeVerdict,
   SHOT_BYTES, bandRows, sheetPieces, sheetCuts, writePieces, removeGoneSections, sheetParts, sheetClip, withEdge, crashPartway,
   exportBytes, poolSource, poolVerdict, POOL_PIECES, POOL_SCRATCH, POOL_WORKERS,
@@ -2916,4 +2916,134 @@ test('check-browser CLI under --json emits a structured refusal record on stdout
   assert.equal(plainBad.status, 1);
   assert.equal(plainBad.stdout, '');
   assert.match(plainBad.stderr, /^browser: unknown option --bogus\nusage: /);
+});
+
+test('browser --only validates scopes and keeps full runs default', () => {
+  assert.equal('only' in parseArgs([]), false);
+  assert.deepEqual(SCOPES, ['page', 'films', 'pool', 'fixtures']);
+  for (const scope of SCOPES) assert.deepEqual(parseArgs(['--only', scope]).only, [scope]);
+  assert.deepEqual(parseArgs(['--only', 'page,films,page']).only, ['page', 'films']);
+  for (const [args, pattern] of [
+    [['--only'], /--only takes page, films, pool or fixtures, comma-separated, got nothing/],
+    [['--only', '--json'], /--only takes page, films, pool or fixtures, comma-separated, got --json/],
+    [['--only', ''], /--only takes page, films, pool or fixtures, comma-separated, got ""/],
+    [['--only', 'bogus'], /--only takes page, films, pool or fixtures, comma-separated, got bogus/],
+    [['--only', 'page,bogus'], /--only takes page, films, pool or fixtures, comma-separated, got bogus/],
+    [['--only', 'page', '--only', 'films'], /give --only only once/],
+    [['--only', 'fixtures', '--force', 'no-aac'], /--only fixtures cannot run with --force/],
+    [['--force', 'no-webgl2', '--only', 'films,fixtures'], /--only fixtures cannot run with --force/],
+  ]) {
+    assert.throws(() => parseArgs(args), pattern, JSON.stringify(args));
+  }
+  const bad = spawnSync(process.execPath, [path.resolve(__dirname, '..', 'tools', 'check-browser.js'), '--only', 'bogus', '--json'], { encoding: 'utf8', input: '' });
+  assert.equal(bad.status, 1);
+  assert.equal(JSON.parse(bad.stdout).ok, false);
+});
+
+test('browser --only scopes checkPage, runBrowserCheck, runAll, and the summary without breaking full runs', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-only-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const pagePath = path.join(dir, 'index.html');
+  await fs.writeFile(pagePath, '<!doctype html>');
+  const mp4 = { offered: 'mp4', frames: 48, conversion: 'encoder', mp4: Buffer.from('film').toString('base64') };
+  const context = () => ({ errors: [], phase: 'page navigation', signal: new AbortController().signal, version: { Browser: 'Edge/1' } });
+  const callCounts = () => ({ piece: 0, still: 0, film: 0, pool: 0, replay: 0, flash: 0 });
+
+  // Track which evaluations run under checkPage for each --only scope.
+  const runScopedPage = async (only) => {
+    const counts = callCounts();
+    const base = pageOf({ readout: mp4 });
+    const client = {
+      async send(method, params) {
+        const expr = params.expression;
+        if (expr.startsWith('(' + inspectPiece + ')(')) counts.piece++;
+        else if (expr.startsWith('(' + inspectStill + ')(')) counts.still++;
+        else if (expr.includes('(' + inspectFilm + ')(')) counts.film++;
+        else if (expr.startsWith('(' + exportBytes + ')(')) counts.pool++;
+        return base.send(method, params);
+      },
+    };
+    const report = await checkPage(client, context(), parseArgs(only ? ['--only', only] : []));
+    return { report, counts };
+  };
+
+  const pageOnly = await runScopedPage('page');
+  assert.deepEqual(pageOnly.counts, { piece: 1, still: 2, film: 0, pool: 0, replay: 0, flash: 0 });
+  assert.deepEqual(pageOnly.report.only, ['page']);
+  assert.equal(pageOnly.report.pieces.length, 1);
+  assert.equal(pageOnly.report.films.length, 0);
+  assert.equal('poolComparison' in pageOnly.report, false);
+
+  const filmsOnly = await runScopedPage('films');
+  assert.deepEqual(filmsOnly.counts, { piece: 0, still: 0, film: 1, pool: 0, replay: 0, flash: 0 });
+  assert.deepEqual(filmsOnly.report.pieces, []);
+  assert.equal(filmsOnly.report.still, null);
+  assert.equal(filmsOnly.report.pagePng, null);
+  assert.equal(filmsOnly.report.films.length, 1);
+
+  const poolOnly = await runScopedPage('pool');
+  assert.deepEqual(poolOnly.counts, { piece: 0, still: 0, film: 0, pool: 8, replay: 0, flash: 0 });
+  assert.equal(poolOnly.report.poolComparison.length, 2);
+
+  // runBrowserCheck with --only fixtures skips opening index.html altogether, yet runs the flash fixture + replay.
+  let edgeOpened = 0, replayed = 0, flashed = 0;
+  const fixtureRun = await runBrowserCheck({ only: ['fixtures'], pagePath: path.join(dir, 'missing.html') }, {
+    edge: async () => { edgeOpened++; return {}; },
+    exportFilm: async () => { flashed++; return { report: { flashes: { general: 4, red: 5, worst: { kind: 'red', start: 1, flashes: 5, x: 0, y: 0, w: 320, h: 240 } } }, bytes: Buffer.from('flash') }; },
+    replay: async () => { replayed++; return { match: true, detail: 'ok', frames: [{ frame: 0, psnr: 50 }] }; },
+    dir,
+  });
+  assert.deepEqual([edgeOpened, flashed, replayed], [0, 1, 1]);
+  assert.deepEqual(fixtureRun.only, ['fixtures']);
+  assert.equal(fixtureRun.flashFixture.replay.match, true);
+
+  // runBrowserCheck with --only page skips replays and flash fixture.
+  replayed = 0; flashed = 0;
+  const pageRun = await runBrowserCheck({ only: ['page'], pagePath }, {
+    edge: async (_html, _opts, work) => work(pageOf({ readout: mp4 }), context()),
+    exportFilm: async () => { flashed++; return {}; },
+    replay: async () => { replayed++; return { match: true }; },
+    dir,
+  });
+  assert.deepEqual([replayed, flashed, 'flashFixture' in pageRun], [0, 0, false]);
+
+  // runAll runs image/play fixtures when fixtures are in scope and skips them when out of scope.
+  const ranFixtures = [];
+  await runAll({ only: ['page'] }, {
+    browserCheck: async () => ({ pieces: [{ name: 'a' }], films: [] }),
+    imageFixture: async () => { ranFixtures.push('image'); },
+    playFixture: async () => { ranFixtures.push('play'); },
+  });
+  assert.deepEqual(ranFixtures, []);
+  await runAll({ only: ['fixtures'] }, {
+    browserCheck: async () => ({ pieces: [], films: [], flashFixture: {} }),
+    imageFixture: async () => { ranFixtures.push('image'); },
+    playFixture: async () => { ranFixtures.push('play'); },
+  });
+  assert.deepEqual(ranFixtures, ['image', 'play']);
+  await runAll({}, {
+    browserCheck: async () => ({ pieces: [{ name: 'a' }], films: [] }),
+    imageFixture: async () => { ranFixtures.push('image2'); },
+    playFixture: async () => { ranFixtures.push('play2'); },
+  });
+  assert.deepEqual(ranFixtures, ['image', 'play', 'image2', 'play2']);
+
+  // Using mock via main() to verify summary wording for each --only scope.
+  const logged = [], errors = [];
+  t.mock.method(console, 'log', (line) => logged.push(line));
+  t.mock.method(console, 'error', (line) => errors.push(line));
+  const checkSummary = async (only, report) => {
+    logged.length = 0; errors.length = 0;
+    await main(['--only', only, '--json'], async () => ({ browser: 'Edge/1', mode: 'headless', only: only.split(','), pieces: [], films: [], errors: [], ...report }));
+    return errors[0];
+  };
+  assert.match(await checkSummary('page', { pieces: [{ name: 'a' }] }), /^browser \(--only page\): 1 examples passed; owned browser/);
+  assert.doesNotMatch(errors[0], /no example has a timeline/);
+  assert.match(await checkSummary('films', { films: [{ name: 'a', offered: 'mp4', frames: 48, conversion: 'encoder' }] }),
+    /^browser \(--only films\): film a offered as MP4/);
+  assert.doesNotMatch(errors[0], /0 examples passed/);
+  assert.match(await checkSummary('pool', { poolComparison: [{ name: 'readout', required: true, workers: 8, result: 'matches' }] }),
+    /^browser \(--only pool\): readout's film held the same bytes/);
+  assert.match(await checkSummary('fixtures', { flashFixture: { general: 4, red: 5 } }),
+    /^browser \(--only fixtures\): no film flashed past WCAG 2\.3\.1/);
 });

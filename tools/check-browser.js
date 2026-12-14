@@ -43,7 +43,9 @@ const IMAGE_LEVELS = 6;
 // light, and those values on the sRGB curve, as npm run image must store them.
 const GAMMA_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAMAAAABCAIAAACUgoPjAAAABGdBTUEAAYagMeiWXwAAABJJREFUeNpjaHD47/C/4X+DAwAaOwU+5g9omwAAAABJRU5ErkJggg==';
 const GAMMA_SRGB = [188, 137, 255, 137, 255, 188, 255, 188, 137];
-const USAGE = 'usage: node tools/check-browser.js [--edge PATH] [--browser-arg ARG] [--timeout-ms 60000] [--headed] [--force no-aac|no-webgl2|no-h264|gpu-crash] [--allow-fallback] [--json]';
+const SCOPES = ['page', 'films', 'pool', 'fixtures'];
+const hasOnly = (options, scope) => !options.only || options.only.includes(scope);
+const USAGE = 'usage: node tools/check-browser.js [--edge PATH] [--browser-arg ARG] [--timeout-ms 60000] [--headed] [--force no-aac|no-webgl2|no-h264|gpu-crash] [--only page|films|pool|fixtures] [--allow-fallback] [--json]';
 
 function parseArgs(args) {
   const options = { timeoutMs: TIMEOUT_MS, headed: false };
@@ -71,11 +73,25 @@ function parseArgs(args) {
       if (!Object.hasOwn(FORCED, args[i + 1] || '')) throw refuse('--force takes no-aac, no-webgl2, no-h264 or gpu-crash, got ' + (args[i + 1] ?? 'nothing'));
       options.force = args[++i];
     }
+    // One scope selection per run, comma-separated from page, films, pool, fixtures.
+    else if (arg === '--only') {
+      if (options.only) throw refuse('give --only only once');
+      const raw = args[i + 1];
+      const names = (raw ?? '').split(',');
+      const wrong = raw === undefined || raw.startsWith('--') ? (raw ?? 'nothing')
+        : names.filter((name) => !SCOPES.includes(name)).map((name) => name || '""').join(', ');
+      if (wrong) throw refuse('--only takes page, films, pool or fixtures, comma-separated, got ' + wrong);
+      options.only = [...new Set(names)];
+      i++;
+    }
     // For a machine without a usable GPU, where the encoder route cannot run.
     else if (arg === '--allow-fallback') options.allowFallback = true;
     // Print the whole report instead of writing it to a file.
     else if (arg === '--json') options.json = true;
     else throw refuse('unknown option ' + arg);
+  }
+  if (options.force && options.only && options.only.includes('fixtures')) {
+    throw refuse('--only fixtures cannot run with --force; forced runs skip the fixtures');
   }
   return options;
 }
@@ -579,20 +595,28 @@ function routeVerdict(options, film) {
  */
 async function runBrowserCheck(options = {}, { edge = withEdge, exportFilm, replay, dir = OUT } = {}) {
   const pagePath = options.pagePath || path.join(OUT, 'index.html');
-  const page = await fs.readFile(pagePath).catch((error) => {
-    throw new Error('browser: cannot read ' + pagePath + '; run npm run page first: ' + error.message);
-  });
+  const needPage = hasOnly(options, 'page') || hasOnly(options, 'films') || hasOnly(options, 'pool');
   // An Edge whose work finished but which failed only to clean up still has its
   // films replayed; the first such failure fails the run once every film has a verdict.
   let cleanup;
-  // Each example and each film export gets the whole deadline: together they
-  // pass a minute on a loaded machine, and the list grows with the examples.
-  const report = await edge(page, { ...options, command: 'browser', phaseDeadline: true }, (client, context) => checkPage(client, context, options))
+  let report = {
+    browser: null, mode: options.headed ? 'headed' : 'headless', ...(options.force && { forced: options.force }),
+    ...(options.allowFallback && { allowFallback: true }), ...(options.only && { only: options.only }),
+    pieces: [], still: null, pagePng: null, films: [], errors: [],
+  };
+  if (needPage) {
+    const page = await fs.readFile(pagePath).catch((error) => {
+      throw new Error('browser: cannot read ' + pagePath + '; run npm run page first: ' + error.message);
+    });
+    // Each example and each film export gets the whole deadline: together they
+    // pass a minute on a loaded machine, and the list grows with the examples.
+    report = await edge(page, { ...options, command: 'browser', phaseDeadline: true }, (client, context) => checkPage(client, context, options))
     .catch((error) => { if (!error.report || error.poolFailed) throw error; cleanup = error; return error.report; });
+  }
   try {
-    await replayFilms(report, options, { dir, replay });
+    if (hasOnly(options, 'films')) await replayFilms(report, options, { dir, replay });
     // A forced run makes no flash fixture film; without H.264 no MP4 film can be made.
-    if (!options.force) {
+    if (!options.force && hasOnly(options, 'fixtures')) {
       report.flashFixture = await checkFlashFixture(options, exportFilm);
       cleanup ??= report.flashFixture.cleanup;
       await replayFilm(report.flashFixture, 'the flash fixture', path.join(dir, 'browser-flash-film.mp4'), report.flashFixture.saved, report, options,
@@ -1132,11 +1156,11 @@ async function playFixtureSteps(report, options, { dir, edge, exportFilm, still,
 }
 
 /** `npm run browser`: runBrowserCheck, then, without --force, the image fixture (checkImageFixture) and the play fixture (checkPlayFixture). */
-async function runAll(options) {
-  const report = await runBrowserCheck(options);
-  if (!options.force) {
-    await checkImageFixture(report, options);
-    await checkPlayFixture(report, options);
+async function runAll(options, { browserCheck = runBrowserCheck, imageFixture = checkImageFixture, playFixture = checkPlayFixture } = {}) {
+  const report = await browserCheck(options);
+  if (!options.force && hasOnly(options, 'fixtures')) {
+    await imageFixture(report, options);
+    await playFixture(report, options);
   }
   return report;
 }
@@ -1358,6 +1382,7 @@ function poolVerdict(options, name, runs) {
  * checkPage still returns them on `error.report`.
  */
 async function checkPool(client, context, named, options) {
+  if (!hasOnly(options, 'pool')) return [];
   const compared = [];
   for (const { name, required } of POOL_PIECES[options.force || ''] || []) {
     const call = '(' + exportBytes.toString() + ')(' + JSON.stringify(name) + ', ';
@@ -1406,22 +1431,26 @@ async function checkPage(client, context, options) {
     throw error.pageRefusal ? Object.assign(new Error('browser: ' + name + ': ' + error.message.slice('browser: '.length)), { pageRefusal: true }) : error;
   });
   const pieces = [];
-  for (const name of names) {
-    context.phase = 'example ' + name;
-    pieces.push(await named(name, evaluate(client, '(' + inspectPiece.toString() + ')(' + JSON.stringify(name) + ')')));
+  let still = null, pagePngStill = null;
+  if (hasOnly(options, 'page')) {
+    for (const name of names) {
+      context.phase = 'example ' + name;
+      pieces.push(await named(name, evaluate(client, '(' + inspectPiece.toString() + ')(' + JSON.stringify(name) + ')')));
+    }
+    context.phase = 'still PNG';
+    // Required here: tools/styles.js requires this module.
+    still = await evaluate(client, '(' + inspectStill.toString() + ')(' + require('./styles.js').drawPng.toString() + ')');
+    const unlike = stillVerdict(still);
+    if (unlike) throw new Error('browser: ' + unlike);
+    // The page's PNG button saves through core/export.js png(), its own copy of that drawing.
+    context.phase = 'page PNG';
+    pagePngStill = await evaluate(client, '(' + inspectStill.toString() + ')(' + pagePng.toString() + ')');
+    const pageUnlike = stillVerdict(pagePngStill);
+    if (pageUnlike) throw new Error('browser: the page\'s PNG 1x button: ' + pageUnlike);
   }
-  context.phase = 'still PNG';
-  // Required here: tools/styles.js requires this module.
-  const still = await evaluate(client, '(' + inspectStill.toString() + ')(' + require('./styles.js').drawPng.toString() + ')');
-  const unlike = stillVerdict(still);
-  if (unlike) throw new Error('browser: ' + unlike);
-  // The page's PNG button saves through core/export.js png(), its own copy of that drawing.
-  context.phase = 'page PNG';
-  const pagePngStill = await evaluate(client, '(' + inspectStill.toString() + ')(' + pagePng.toString() + ')');
-  const pageUnlike = stillVerdict(pagePngStill);
-  if (pageUnlike) throw new Error('browser: the page\'s PNG 1x button: ' + pageUnlike);
   const films = [];
-  const chosen = await evaluate(client, '(' + filmsToExport.toString() + ')((' + exampleTraits.toString() + ')())');
+  const chosen = hasOnly(options, 'films')
+    ? await evaluate(client, '(' + filmsToExport.toString() + ')((' + exampleTraits.toString() + ')())') : [];
   // Before the pool comparison, a forced run checks its one fallback on one film, except that without AAC
   // every film is Opus, so a soundtrack its peaks stop at the Opus ceiling, as
   // settle's do (limited by 2.41 dB in Edge 154, its plucks' attacks at the
@@ -1460,6 +1489,7 @@ async function checkPage(client, context, options) {
   if (!poolError && context.errors.length) throw new Error('browser: page errors:\n' + context.errors.join('\n'));
   const report = {
     browser: context.version.Browser, mode: options.headed ? 'headed' : 'headless', ...(options.force && { forced: options.force }),
+    ...(options.only && { only: options.only }),
     ...(options.allowFallback && { allowFallback: true }), pieces, still, pagePng: pagePngStill, films,
     ...(poolComparison.length && { poolComparison }), errors: context.errors,
   };
@@ -1749,7 +1779,8 @@ async function main(args = process.argv.slice(2), run = runAll, dir = OUT) {
     if (options.json) console.log(JSON.stringify(report, null, 2));
     // Under --json stdout holds only the report, so the summary prose goes to stderr.
     const say = options.json ? console.error : console.log;
-    const films = report.films.length
+    const ran = (scope) => !report.only || report.only.includes(scope);
+    const films = !ran('films') ? '' : report.films.length
       ? report.films.map((f) => '; film ' + f.name + (f.offered === 'webm'
         ? ' offered as WebM with MP4 hidden, recorded ' + f.frames + ' frames lasting ' + f.seconds + ' s'
           + (f.refusals && f.refusals.length ? ' after ' + f.refusals.length + ' refused recording' + (f.refusals.length > 1 ? 's' : '')
@@ -1768,11 +1799,8 @@ async function main(args = process.argv.slice(2), run = runAll, dir = OUT) {
     // Every Edge that failed only to clean up says so in the failure (withEdge's
     // "browser: cleanup failed"); any other failure came after every browser was cleaned up.
     const image = report.imageFixture, play = report.playFixture;
-    // A forced run's verdict is about its fallback, and must never read as the
-    // default run's; nor may a run that accepted any colour route.
-    say('browser' + (report.forced ? ' with ' + FORCED[report.forced].means : '')
-      + (report.allowFallback ? (report.forced ? ',' : '') + ' accepting a fallback colour route' : '')
-      + ': ' + report.pieces.length + ' examples passed' + films
+    const body = ((ran('page') ? report.pieces.length + ' examples passed' : '')
+      + films
       + (report.poolComparison || []).map(poolPhrase).join('')
       + (report.flashFixture ? '; no film flashed past WCAG 2.3.1, and the flash fixture\'s film warned of ' + report.flashFixture.general
         + ' general and ' + report.flashFixture.red + ' red flashes' + replayPhrase(report.flashFixture.replay) : '')
@@ -1781,7 +1809,14 @@ async function main(args = process.argv.slice(2), run = runAll, dir = OUT) {
         + (image.decode && image.decode.converted ? '; npm run image converted a gamma-tagged PNG to sRGB in Edge' : '') : '')
       + (play && play.still && play.still.match ? '; the play fixture was played for ' + play.ticks + ' ticks through ' + play.inputs + ' real inputs'
         + (play.sound ? ', the page played its ' + play.sound.heard + ' sound cues live' : '') + ', its saved session ran again to the same frames'
-        + ', its film was exported' + replayPhrase(play.film.replay) + ', and its still replayed as matching' : '')
+        + ', its film was exported' + replayPhrase(play.film.replay) + ', and its still replayed as matching' : ''))
+      .replace(/^; /, '') || 'no checks in scope';
+    // A forced run's verdict is about its fallback, and must never read as the
+    // default run's; nor may a run that accepted any colour route.
+    say('browser' + (report.forced ? ' with ' + FORCED[report.forced].means : '')
+      + (report.allowFallback ? (report.forced ? ',' : '') + ' accepting a fallback colour route' : '')
+      + (report.only ? ' (--only ' + report.only.join(',') + ')' : '')
+      + ': ' + body
       + (failure && /browser: cleanup failed/.test(failure.message) ? '; cleanup failed' : '; owned browser, server and profile cleaned up'));
     if (!options.json) console.log('report: ' + slash(await saveReport('browser', report, dir)));
   }
@@ -1800,7 +1835,7 @@ if (require.main === module) {
 
 module.exports = {
   parseArgs, findEdge, browserCandidates, browserArgs, RASTER, rasterArg, withRaster, SAME_RASTER, confirmRaster, connectCDP, evaluate, exceptionText, servePage, inspectPiece, inspectStill, pagePng, stillVerdict, filmsToExport, inspectFilm, runBrowserCheck, checkPage, replayFilms, requireReplays,
-  stopBrowser, stopRelaunched, removeProfile, main, saveReport, FORCED, retryBehindSchedule, crashPartway, sheetReady, sheetData, captureSheet, frameMatch, soundMatch, loudnessMatch, PAGE_LOUDNESS_MATCH, withEdge, waitFor, pageErrors, routeVerdict, redrawPhrase,
+  stopBrowser, stopRelaunched, removeProfile, main, saveReport, FORCED, SCOPES, runAll, retryBehindSchedule, crashPartway, sheetReady, sheetData, captureSheet, frameMatch, soundMatch, loudnessMatch, PAGE_LOUDNESS_MATCH, withEdge, waitFor, pageErrors, routeVerdict, redrawPhrase,
   evaluateInPieces, PIECE_CHARS, SHOT_BYTES, bandRows, sheetPieces, sheetCuts, writePieces, removeGoneSections, sheetParts, sheetClip, checkFlashFixture, checkImageFixture, checkPlayFixture, imageMiss, TIMEOUT_MS, timeoutArg, SHEET_PROGRESS,
   exportBytes, poolSource, poolVerdict, POOL_PIECES, POOL_SCRATCH, POOL_WORKERS,
 };
