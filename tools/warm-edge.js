@@ -26,8 +26,9 @@ const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const B = require('./check-browser.js');
+const { success, cli } = require('./record.js');
 
-const USAGE = 'usage: node tools/warm-edge.js start [--idle-ms N] | status | stop';
+const USAGE = 'usage: node tools/warm-edge.js start [--idle-ms N] [--json] | status [--json] | stop [--json]';
 const ROOT = path.resolve(__dirname, '..');
 // One warm Edge per checkout, found by this file in the temporary directory.
 const STATE = path.join(os.tmpdir(), 'artifex-warm-edge-' + crypto.createHash('sha256').update(ROOT.toLowerCase()).digest('hex').slice(0, 12) + '.json');
@@ -91,10 +92,17 @@ async function watchIdle(idleMs, { file = STATE, now = Date.now, wait = delay, c
     const state = warmState(file);
     if (!state || state.pid !== pid) return 'gone';
     const idle = idleFor(state, now());
-    if (idle >= idleMs && takeLock(state.profile)) {
-      await close(state);
-      fs.rmSync(file, { force: true });
-      return 'stopped';
+    if (idle >= idleMs) {
+      const release = takeLock(state.profile);
+      if (release) {
+        try {
+          await close(state);
+          fs.rmSync(file, { force: true });
+        } finally {
+          release();
+        }
+        return 'stopped';
+      }
     }
     await wait(Math.min(Math.max(idleMs - idle, 1000), 60000));
   }
@@ -117,8 +125,11 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
   let client, server, ready = false;
   try {
     try {
-      const targets = await (await fetch('http://127.0.0.1:' + state.port + '/json/list', { signal })).json();
-      const target = targets.find((item) => item.type === 'page');
+      const response = await fetch('http://127.0.0.1:' + state.port + '/json/list', { signal });
+      if (!response.ok) throw new Error('browser: warm Edge target list failed with HTTP ' + response.status);
+      const targets = await response.json();
+      const target = Array.isArray(targets) ? targets.find((item) => item && item.type === 'page' && item.webSocketDebuggerUrl) : null;
+      if (!target) throw new Error('browser: warm Edge has no page target');
       client = await B.connectCDP(target.webSocketDebuggerUrl, signal);
       client.command = options.command ?? null;
       client.page = page;
@@ -174,48 +185,82 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
  * resolves to the state warmEdge takes, { pid, port, profile, version }.
  * `edge` and `browserArgs` choose the browser as withEdge's options do.
  */
-async function launchEdge({ edge, browserArgs } = {}) {
-  const found = await B.findEdge(edge);
+async function launchEdge({
+  edge,
+  browserArgs,
+  timeoutMs = 15000,
+  findEdge = B.findEdge,
+  spawnEdge = spawn,
+  connectCDP = B.connectCDP,
+  stopProcess = B.stopRelaunched,
+  removeProfile = B.removeProfile,
+  wait = delay,
+} = {}) {
+  const found = await findEdge(edge);
   const profile = await fsp.mkdtemp(path.join(await fsp.realpath(os.tmpdir()), 'artifex-browser-warm-'));
-  const child = spawn(found, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--user-data-dir=' + profile,
-    '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--headless=new', ...B.browserArgs({ browserArgs }), 'about:blank'],
-  { detached: true, stdio: 'ignore', windowsHide: true });
-  child.unref();
-  let port, version;
-  for (const until = performance.now() + 15000; !version; await delay(50)) {
-    if (performance.now() > until) { await stop(profile); throw new Error('edge: Edge did not open its debugging port within 15 s'); }
+  let child, port, version, pid;
+  let spawnError = null;
+  try {
+    child = spawnEdge(found, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--user-data-dir=' + profile,
+      '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--headless=new', ...B.browserArgs({ browserArgs }), 'about:blank'],
+    { detached: true, stdio: 'ignore', windowsHide: true });
+    child.once('error', (error) => { spawnError = error; });
+    child.unref?.();
+    for (const until = performance.now() + timeoutMs; !version; await wait(50)) {
+      if (spawnError) throw spawnError;
+      if (performance.now() > until) {
+        throw new Error('edge: Edge did not open its debugging port within ' + (timeoutMs === 15000 ? '15 s' : timeoutMs + ' ms'));
+      }
+      try {
+        port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0].trim();
+        const response = await fetch('http://127.0.0.1:' + port + '/json/version');
+        if (response.ok) version = await response.json();
+      } catch { /* not written yet */ }
+    }
+    const browser = await connectCDP(version.webSocketDebuggerUrl, AbortSignal.timeout(3000));
     try {
-      port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0].trim();
-      const response = await fetch('http://127.0.0.1:' + port + '/json/version');
-      if (response.ok) version = await response.json();
-    } catch { /* not written yet */ }
+      const info = await browser.send('SystemInfo.getProcessInfo');
+      const proc = info && Array.isArray(info.processInfo) ? info.processInfo.find((item) => item.type === 'browser') : null;
+      if (!proc) throw new Error('edge: browser did not report its process id');
+      pid = proc.id;
+    } finally { browser.close(); }
+    return { pid, port, profile, version };
+  } catch (error) {
+    if (pid && pid !== child?.pid) await stopProcess(pid).catch(() => {});
+    if (child?.pid) await stopProcess(child.pid).catch(() => {});
+    await removeProfile(profile).catch(() => {});
+    throw error;
   }
-  const browser = await B.connectCDP(version.webSocketDebuggerUrl, AbortSignal.timeout(3000));
-  let pid;
-  try { pid = (await browser.send('SystemInfo.getProcessInfo')).processInfo.find((item) => item.type === 'browser').id; } finally { browser.close(); }
-  return { pid, port, profile, version };
 }
 
-async function start(idleMs = IDLE_MS) {
-  const old = warmState();
-  if (old) return 'edge: already running for this checkout, process ' + old.pid;
-  await stopOld();
+async function start(idleMs = IDLE_MS, file = STATE) {
+  const old = warmState(file);
+  if (old) {
+    return {
+      text: 'edge: already running for this checkout, process ' + old.pid,
+      record: { running: true, alreadyRunning: true, pid: old.pid, port: Number(old.port) || old.port, profile: old.profile, idleMs: old.idleMs ?? null },
+    };
+  }
+  await stopOld(file);
   const state = { ...await launchEdge(), idleMs };
   touch(state.profile);
-  const tmp = STATE + '.' + process.pid + '.tmp';
+  const tmp = file + '.' + process.pid + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(state));
-  fs.renameSync(tmp, STATE);
+  fs.renameSync(tmp, file);
   // The watcher outlives this command, as the browser does, and stops it when idle.
   spawn(process.execPath, [__filename, 'watch', String(idleMs)], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-  return 'edge: running, process ' + state.pid + '; npm run still reuses it until npm run edge -- stop, or ' + idleMs + ' ms without a call';
+  return {
+    text: 'edge: running, process ' + state.pid + '; npm run still reuses it until npm run edge -- stop, or ' + idleMs + ' ms without a call',
+    record: { running: true, alreadyRunning: false, pid: state.pid, port: Number(state.port) || state.port, profile: state.profile, idleMs: state.idleMs },
+  };
 }
 
 /** Close a state file's Edge, if it runs, and remove its profile and the file. */
-async function stopOld() {
+async function stopOld(file = STATE) {
   let state;
-  try { state = JSON.parse(fs.readFileSync(STATE, 'utf8')); } catch { return false; }
+  try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return false; }
   await closeEdge(state);
-  fs.rmSync(STATE, { force: true });
+  fs.rmSync(file, { force: true });
   return true;
 }
 
@@ -272,9 +317,12 @@ async function closeEdge(state, { cdp = B.connectCDP, kill = B.stopRelaunched, r
   if (state && state.profile) await remove(state.profile);
 }
 
-async function stop(profile) {
-  if (profile) { await B.removeProfile(profile).catch(() => {}); return ''; }
-  return await stopOld() ? 'edge: stopped, profile removed' : 'edge: not running';
+async function stop(file = STATE) {
+  const stopped = await stopOld(file);
+  return {
+    text: stopped ? 'edge: stopped, profile removed' : 'edge: not running',
+    record: { running: false, stopped },
+  };
 }
 
 /** `--idle-ms`'s value: a whole number of milliseconds, at least a second. */
@@ -285,24 +333,53 @@ function idleArg(text) {
   return Number(text);
 }
 
-async function main(args = process.argv.slice(2)) {
+async function main(args = process.argv.slice(2), { file = STATE, log = console.log } = {}) {
+  if (args.includes('--help') || args.includes('-h')) return log(USAGE);
+  if (!args.length) throw new Error('edge: name a command\n' + USAGE);
+  const command = args[0];
+  if (!['start', 'status', 'stop', 'watch'].includes(command)) {
+    throw new Error('edge: unknown command ' + args.join(' ') + '\n' + USAGE);
+  }
+  let json = false, idleMs = IDLE_MS, sawIdle = false;
+  if (command === 'watch') {
+    if (args.length !== 2) throw new Error('edge: unknown command ' + args.join(' ') + '\n' + USAGE);
+    idleMs = idleArg(args[1]);
+  } else {
+    for (let i = 1; i < args.length; i++) {
+      if (args[i] === '--json' && !json) json = true;
+      else if (command === 'start' && args[i] === '--idle-ms' && !sawIdle) {
+        sawIdle = true;
+        idleMs = idleArg(args[++i]);
+      } else {
+        throw new Error('edge: unknown command ' + args.join(' ') + '\n' + USAGE);
+      }
+    }
+  }
   const verbs = {
-    start: () => start(args.length > 1 ? idleArg(args[2]) : IDLE_MS),
-    stop: () => stop(),
-    status: async () => { const s = warmState(); return s ? 'edge: running, process ' + s.pid + (s.idleMs ? '; stops after ' + s.idleMs + ' ms without a call' : '') : 'edge: not running'; },
+    start: () => start(idleMs, file),
+    stop: () => stop(file),
+    status: async () => {
+      const s = warmState(file);
+      return s
+        ? {
+          text: 'edge: running, process ' + s.pid + (s.idleMs ? '; stops after ' + s.idleMs + ' ms without a call' : ''),
+          record: { running: true, pid: s.pid, port: Number(s.port) || s.port, profile: s.profile, idleMs: s.idleMs ?? null },
+        }
+        : {
+          text: 'edge: not running',
+          record: { running: false, pid: null, port: null, profile: null, idleMs: null },
+        };
+    },
     // Started by start, detached: not a command to type.
-    watch: () => watchIdle(idleArg(args[1])),
+    watch: () => watchIdle(idleMs, { file }),
   };
-  if (args.includes('--help')) return console.log(USAGE);
-  const shape = args[0] === 'start' ? args.length === 1 || (args.length === 3 && args[1] === '--idle-ms') : args.length === (args[0] === 'watch' ? 2 : 1);
-  if (!shape || !Object.hasOwn(verbs, args[0])) throw new Error('edge: ' + (args.length ? 'unknown command ' + args.join(' ') : 'name a command') + '\n' + USAGE);
-  const said = await verbs[args[0]]();
-  if (args[0] !== 'watch') console.log(said);
+  const result = await verbs[command]();
+  if (command !== 'watch') log(json ? success('edge', { command, ...result.record }) : result.text);
 }
 
-if (require.main === module) main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+if (require.main === module) cli(main);
 
 /** warmEdge for a call whose work changes the page, such as a film: it always loads the page. */
 const freshEdge = (page, options, work) => warmEdge(page, { ...options, fresh: true }, work);
 
-module.exports = { warmEdge, freshEdge, warmState, launchEdge, closeEdge, idleFor, watchIdle, main, IDLE_MS };
+module.exports = { warmEdge, freshEdge, warmState, launchEdge, closeEdge, idleFor, watchIdle, main, IDLE_MS, USAGE };

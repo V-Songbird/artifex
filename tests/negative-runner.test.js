@@ -655,12 +655,12 @@ test('a filtered run judges only its mutations, still checks every patch text an
   assert.match(run.output, /^partial run, 1 of 3 mutations by --file tests\/value\.txt: 1 caught {2}0 escaped {2}0 misnamed {2}1 invalid {2}0 infrastructure$/m);
   assert.doesNotMatch(run.output, /^\d+ caught/m, 'a partial run never prints the full summary');
   assert.equal(run.code, 1, 'the stale mutation fails the run');
-  assert.deepEqual(observed().map((o) => o.copy), ['control', 'control', 'm0'], 'only the control, its file alone and the chosen mutation ran');
+  assert.deepEqual(observed().map((o) => o.copy), ['control', 'control', 'work'], 'only the control, its file alone and the chosen mutation ran');
   await assert.rejects(runMain(t, ['--file', 'tests/missing.txt'], mutations, root), /no mutation matches --file tests\/missing\.txt/);
-  assert.deepEqual(observed().map((o) => o.copy), ['control', 'control', 'm0'], 'a filter that matches nothing runs nothing');
+  assert.deepEqual(observed().map((o) => o.copy), ['control', 'control', 'work'], 'a filter that matches nothing runs nothing');
 });
 
-test('the runner holds at most one mutated copy at a time and kept evidence survives each removal', async (t) => {
+test('the runner reuses one worker copy restoring only the mutated file and kept evidence survives cleanup', async (t) => {
   const { root, observed } = mutableProject(t);
   const mutations = [
     { why: 'value goes bad', file: 'tests/value.txt', from: 'good', to: 'bad', expect: 'checks the value' },
@@ -672,9 +672,9 @@ test('the runner holds at most one mutated copy at a time and kept evidence surv
   assert.match(run.output, /^INFRA {11}size floods the report$/m);
   assert.match(run.output, /^2 caught {2}0 escaped {2}0 misnamed {2}0 invalid {2}1 infrastructure$/m, 'verdicts are unchanged');
   const seen = observed();
-  assert.deepEqual(seen.map((o) => o.copy), ['control', 'control', 'm0', 'm1', 'm1', 'm2'], 'the control, its file alone, each mutation and one report-only retry ran');
+  assert.deepEqual(seen.map((o) => o.copy), ['control', 'control', 'work', 'work', 'work', 'work'], 'the control, its file alone, each mutation and one report-only retry ran in one reused worker copy');
   for (const { copy, beside } of seen.filter((o) => o.copy !== 'control')) {
-    assert.deepEqual(beside.filter((name) => /^m\d+/.test(name)).sort(), [copy, copy + SUITE_TEMP].sort(), `only ${copy} and its suite temp existed while it ran`);
+    assert.deepEqual(beside.filter((name) => name.startsWith('work') || /^m\d+/.test(name)).sort(), [copy, copy + SUITE_TEMP].sort(), 'only the single reused worker copy and its suite temp existed while it ran');
     assert.ok(beside.includes('control'), 'the control stays until the run ends');
   }
   assert.ok(seen.at(-1).beside.includes('infrastructure'), 'the evidence kept for m1 existed while m2 ran');
@@ -686,6 +686,24 @@ test('the runner holds at most one mutated copy at a time and kept evidence surv
   assert.ok(fs.statSync(path.join(evidence, 'm1', 'stdout.tap')).size > 0);
 });
 
+test('mutation replacement preserves literal $ patterns without String.replace expansion', async (t) => {
+  const root = fixture(t, '');
+  const expectedLiteral = "$& $$ $` $'";
+  fs.writeFileSync(path.join(root, 'tests', 'target.txt'), 'prefix BEFORE suffix');
+  fs.writeFileSync(path.join(root, 'tests', 'fixture.test.js'), `const fs = require('node:fs'), path = require('node:path'), test = require('node:test');
+    test('checks literal replacement', () => {
+      const text = fs.readFileSync(path.join(__dirname, 'target.txt'), 'utf8');
+      if (text === ${JSON.stringify('prefix ' + expectedLiteral + ' suffix')}) throw Error('caught literal dollar pattern');
+    });`);
+  const mutations = [
+    { why: 'literal dollar replacement', file: 'tests/target.txt', from: 'BEFORE', to: expectedLiteral, expect: 'checks literal replacement' },
+  ];
+  const run = await runMain(t, [], mutations, root);
+  assert.equal(run.code, 0, run.output);
+  assert.match(run.output, /^ok {14}literal dollar replacement$/m);
+  assert.match(run.output, /^1 caught {2}0 escaped {2}0 misnamed {2}0 invalid {2}0 infrastructure$/m);
+});
+
 /** A fixture project with three test files, each recording which copy's file ran; the third passes only beside the second. */
 function threeFileProject(t) {
   const root = fixture(t, '');
@@ -695,7 +713,7 @@ function threeFileProject(t) {
   }
   // Each file reads beside itself, so a run of another copy's file would not see the mutation.
   const head = (label) => `const fs = require('node:fs'), path = require('node:path'), test = require('node:test');
-    fs.appendFileSync(${JSON.stringify(seen)}, JSON.stringify([path.basename(path.join(__dirname, '..')), ${JSON.stringify(label)}]) + '\\n');
+    fs.appendFileSync(${JSON.stringify(seen)}, JSON.stringify([path.basename(path.join(__dirname, '..')), process.ppid, ${JSON.stringify(label)}]) + '\\n');
     const read = (name) => fs.readFileSync(path.join(__dirname, name), 'utf8');\n`;
   // The repeated title stays out of the file that fails alone, whose titles all lose their file.
   const shared = "    test('shared title', () => {});\n";
@@ -715,15 +733,19 @@ function threeFileProject(t) {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
     });`);
-  // The files each copy's runs loaded, sorted: ['a', 'b', 'c'] is one whole-suite run.
+  // Each invocation's copy and sorted file labels, in order: ['a', 'b', 'c'] is one whole-suite run.
   const runs = () => {
-    const byCopy = {};
+    const groups = [];
+    const byKey = new Map();
     for (const line of fs.readFileSync(seen, 'utf8').trim().split('\n')) {
-      const [copy, label] = JSON.parse(line);
-      (byCopy[copy] ||= []).push(label);
+      const [copy, ppid, label] = JSON.parse(line);
+      const key = `${copy}:${ppid}`;
+      let entry = byKey.get(key);
+      if (!entry) { entry = { copy, files: [] }; byKey.set(key, entry); groups.push(entry); }
+      entry.files.push(label);
     }
-    for (const copy of Object.keys(byCopy)) byCopy[copy].sort();
-    return byCopy;
+    for (const entry of groups) entry.files.sort();
+    return groups;
   };
   return { root, runs };
 }
@@ -745,17 +767,24 @@ test('each mutation runs the file of its expected test, and the whole suite when
   assert.match(run.output, /^alone {4}tests\/waits\.test\.js does not pass on its own, so its mutations run the whole suite\n +needs the other file\n(?: .*\n)*? +.*ran without the other file/m,
     'the line says why the file fails alone');
   assert.match(run.output, /^control {2}8 mutations, suite green before any of them; 5 run only their expected test's file$/m);
-  assert.deepEqual(runs(), {
-    control: ['a', 'a', 'b', 'b', 'c', 'c'],
-    m0: ['a'],
-    m1: ['b'],
-    m2: ['b', 'b'],
-    m3: ['a', 'b', 'b', 'c'],
-    m4: ['a', 'a', 'b', 'c'],
-    m5: ['a', 'a', 'b', 'b', 'c', 'c'],
-    m6: ['a', 'b', 'c'],
-    m7: ['a', 'b', 'c'],
-  }, 'the control ran the whole suite and each chosen file alone; each mutation its own file, then the whole suite only on a miss, an infrastructure retry, a title without one file or a file that fails alone');
+  assert.deepEqual(runs(), [
+    { copy: 'control', files: ['a', 'b', 'c'] },
+    { copy: 'control', files: ['a'] },
+    { copy: 'control', files: ['b'] },
+    { copy: 'control', files: ['c'] },
+    { copy: 'work', files: ['a'] },
+    { copy: 'work', files: ['b'] },
+    { copy: 'work', files: ['b'] },
+    { copy: 'work', files: ['b'] },
+    { copy: 'work', files: ['b'] },
+    { copy: 'work', files: ['a', 'b', 'c'] },
+    { copy: 'work', files: ['a'] },
+    { copy: 'work', files: ['a', 'b', 'c'] },
+    { copy: 'work', files: ['a', 'b', 'c'] },
+    { copy: 'work', files: ['a', 'b', 'c'] },
+    { copy: 'work', files: ['a', 'b', 'c'] },
+    { copy: 'work', files: ['a', 'b', 'c'] },
+  ], 'the control ran the whole suite and each chosen file alone; each mutation reused work and ran its own file, then the whole suite only on a miss, an infrastructure retry, a title without one file or a file that fails alone');
   assert.match(run.output, /^ESCAPED {9}nothing any test reads, waiting test named$/m, 'a file that fails alone never lends a mutation its failure');
   assert.match(run.output, /^ok {14}value goes bad$/m);
   assert.match(run.output, /^ok {14}size grows$/m);

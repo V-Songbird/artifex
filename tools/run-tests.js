@@ -11,15 +11,17 @@
 //     changed files are those that differ between the working tree and the
 //     merge base with --base (main by default), plus untracked files.
 //   - A test reaches a file it requires, through `./`, `../` or `artifex/`,
-//     or a file whose name it mentions, such as a fixture or a tool it spawns,
-//     and so on through each file it reaches. `artifex/core/`, `artifex/styles/`
-//     and `<library root>/` specs count as requires. package.json is reached by
-//     name but reaches nothing further; a Markdown file reaches only the files its
-//     fenced js samples require by those three names, comments skipped. Mentions select too many tests rather
-//     than too few; a test that lists a directory is not seen, except those
-//     named in READS, so run --all before merging.
+//     or a file it names by qualified repo/relative path, `path.join`/`resolve`
+//     segments, root filename or same-directory sibling, and so on through each
+//     file it reaches. `artifex/core/`, `artifex/styles/` and `<library root>/`
+//     specs count as requires. package.json is reached by name but reaches
+//     nothing further; a Markdown file reaches only the files its fenced js
+//     samples require by those three names, comments skipped. A test that lists
+//     a directory is not seen, except those named in READS, so run --all before
+//     merging.
 //   - A run holds a lock file in the system temp directory. A second run from
-//     any worktree waits for it, and takes over a lock whose process is gone.
+//     any worktree waits for it (bounded by --lock-timeout-ms when given), and
+//     takes over a lock whose process is gone.
 //   - It passes --test-concurrency, half the machine's threads by default.
 //
 // --all runs every test file under the same lock and cap. --list prints the
@@ -37,10 +39,10 @@ const ROOT = path.join(__dirname, '..');
 const LOCK = path.join(os.tmpdir(), 'artifex-tests.lock');
 // Changed files that reach every test.
 const EVERYTHING = new Set(['package.json', '.nvmrc']);
-const USAGE = 'usage: node tools/run-tests.js [--all] [--list] [--base main] [--concurrency N]';
+const USAGE = 'usage: node tools/run-tests.js [--all] [--list] [--base main] [--concurrency N] [--lock-timeout-ms N]';
 
 function parseArgs(args) {
-  const out = { all: false, list: false, base: 'main', concurrency: Math.max(1, Math.floor(os.availableParallelism() / 2)) };
+  const out = { all: false, list: false, base: 'main', concurrency: Math.max(1, Math.floor(os.availableParallelism() / 2)), lockTimeoutMs: null };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--all') out.all = true;
@@ -51,6 +53,12 @@ function parseArgs(args) {
     } else if (a === '--concurrency') {
       out.concurrency = Number(args[++i]);
       if (!Number.isInteger(out.concurrency) || out.concurrency < 1) throw new Error(`--concurrency needs a whole number of 1 or more, got "${args[i]}"`);
+    } else if (a === '--lock-timeout-ms') {
+      const raw = args[++i];
+      out.lockTimeoutMs = Number(raw);
+      if (raw === undefined || !/^\d+$/.test(raw) || out.lockTimeoutMs > 2147483647) {
+        throw new Error(`--lock-timeout-ms needs a whole number of milliseconds from 0 to 2147483647, got "${raw}"`);
+      }
     } else throw new Error(a.startsWith('-') ? `unknown option ${a}` : `unexpected argument "${a}"`);
   }
   return out;
@@ -72,14 +80,13 @@ function specPath(spec, from) {
   return path.posix.join(path.posix.dirname(from), spec);
 }
 
-/** Each file's direct dependencies: the files it requires and the files it names. */
+const QUALIFIED_PATH = /(?<![\w./\\-])(?:<library root>\/|(?:\.\.?\/)+|[\w.-]+\/)(?:[\w.-]+\/)*[\w.-]+\.(?:c?js|json|md)\b/g;
+const PATH_JOIN_CALL = /\bpath\.(?:posix\.|win32\.)?(?:join|resolve)\s*\(([^)]+)\)/g;
+const BARE_FILE = /(?<![\w./\\-])[\w.-]+\.(?:c?js|json|md)\b/g;
+
+/** Each file's direct dependencies: the files it requires and the files it names by qualified or local path. */
 function edges(files, read) {
   const known = new Set(files);
-  const byName = new Map();
-  for (const f of files) {
-    const name = path.posix.basename(f);
-    byName.set(name, [...(byName.get(name) || []), f]);
-  }
   const out = new Map();
   const follow = (f, text, deps, relative) => {
     for (const [, spec] of text.matchAll(REQUIRE)) {
@@ -95,7 +102,36 @@ function edges(files, read) {
     if (/\.(c?js|json)$/.test(f) && !EVERYTHING.has(f)) {
       const text = uncomment(read(f));
       follow(f, text, deps, true);
-      for (const [name] of text.matchAll(/[\w.-]+\.(?:c?js|json|md)\b/g)) for (const g of byName.get(name) || []) deps.add(g);
+      const dir = path.posix.dirname(f);
+      for (const [raw] of text.matchAll(QUALIFIED_PATH)) {
+        if (raw.startsWith('./') || raw.startsWith('../') || raw.startsWith('artifex/') || raw.startsWith('<library root>/')) {
+          const cand = path.posix.normalize(specPath(raw, f));
+          if (known.has(cand)) deps.add(cand);
+        } else {
+          const fromRoot = path.posix.normalize(raw);
+          if (known.has(fromRoot)) deps.add(fromRoot);
+          else {
+            const fromDir = path.posix.normalize(path.posix.join(dir, raw));
+            if (known.has(fromDir)) deps.add(fromDir);
+          }
+        }
+      }
+      for (const [, inner] of text.matchAll(PATH_JOIN_CALL)) {
+        const lits = [...inner.matchAll(/['"]([^'"]+)['"]/g)].map((m) => m[1]);
+        for (let i = 0; i < lits.length; i++) {
+          const joined = lits.slice(i).join('/');
+          if (!/\.(?:c?js|json|md)$/.test(joined)) continue;
+          const fromRoot = path.posix.normalize(joined);
+          if (known.has(fromRoot)) { deps.add(fromRoot); break; }
+          const fromDir = path.posix.normalize(path.posix.join(dir, joined));
+          if (known.has(fromDir)) { deps.add(fromDir); break; }
+        }
+      }
+      for (const [name] of text.matchAll(BARE_FILE)) {
+        if (known.has(name)) deps.add(name);
+        const sib = dir === '.' ? name : `${dir}/${name}`;
+        if (known.has(sib)) deps.add(sib);
+      }
     } else if (f.endsWith('.md')) {
       // A Markdown file reaches only the library files its fenced js samples require by the skill's names.
       for (const { source } of jsSamples(read(f))) follow(f, uncomment(source), deps, false);
@@ -134,29 +170,48 @@ function affected(tests, deps, changed) {
   });
 }
 
-/** Wait until no other test run on this machine holds the lock, then hold it. */
-async function acquire() {
+/** Wait until no other test run on this machine holds the lock (bounded by timeoutMs when set), then hold it. */
+async function acquire({
+  lock = LOCK,
+  timeoutMs = null,
+  pollMs = 2000,
+  now = () => performance.now(),
+  wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  isAlive = alive,
+  onExit = true,
+} = {}) {
   let told = false;
+  const start = now();
   for (;;) {
     try {
-      fs.writeFileSync(LOCK, `${process.pid}\n${ROOT}\n`, { flag: 'wx' });
-      process.on('exit', release);
-      return;
+      fs.writeFileSync(lock, `${process.pid}\n${ROOT}\n`, { flag: 'wx' });
+      const drop = () => release(lock);
+      if (onExit) process.on('exit', drop);
+      return drop;
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
     }
-    const [pid, where] = (fs.existsSync(LOCK) ? fs.readFileSync(LOCK, 'utf8') : '').split('\n');
+    const [pid, where] = (fs.existsSync(lock) ? fs.readFileSync(lock, 'utf8') : '').split('\n');
     // A lock with no pid yet is being written; clear it only if abandoned past 5 s (catching ENOENT if released meanwhile).
     let ageMs = 0;
     if (!pid) {
-      try { ageMs = Date.now() - fs.statSync(LOCK).mtimeMs; } catch { continue; }
+      try { ageMs = Date.now() - fs.statSync(lock).mtimeMs; } catch { continue; }
     }
-    if (pid ? !alive(Number(pid)) : ageMs > 5000) {
-      fs.rmSync(LOCK, { force: true });
+    if (pid ? !isAlive(Number(pid)) : ageMs > 5000) {
+      fs.rmSync(lock, { force: true });
+      continue;
+    }
+    if (timeoutMs !== null) {
+      const remaining = timeoutMs - (now() - start);
+      if (remaining <= 0) {
+        throw new Error(`timed out after ${timeoutMs} ms waiting for the test lock held by ${where || 'another worktree'} (pid ${pid || '?'})`);
+      }
+      if (!told) { console.error(`run-tests: waiting for the test run in ${where || 'another worktree'} (pid ${pid || '?'}) to finish`); told = true; }
+      await wait(Math.min(pollMs, remaining));
       continue;
     }
     if (!told) { console.error(`run-tests: waiting for the test run in ${where || 'another worktree'} (pid ${pid || '?'}) to finish`); told = true; }
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await wait(pollMs);
   }
 }
 
@@ -164,11 +219,11 @@ function alive(pid) {
   try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
 }
 
-function release() {
-  try { if (fs.readFileSync(LOCK, 'utf8').split('\n')[0] === String(process.pid)) fs.rmSync(LOCK, { force: true }); } catch { /* already gone */ }
+function release(lock = LOCK) {
+  try { if (fs.readFileSync(lock, 'utf8').split('\n')[0] === String(process.pid)) fs.rmSync(lock, { force: true }); } catch { /* already gone */ }
 }
 
-async function main({ all, list, base, concurrency }) {
+async function main({ all, list, base, concurrency, lockTimeoutMs }) {
   const files = [...new Set([...git(['ls-files']), ...git(['ls-files', '--others', '--exclude-standard'])])];
   const tests = files.filter((f) => /^tests\/[^/]+\.test\.js$/.test(f)).sort();
   let selected = tests;
@@ -187,7 +242,7 @@ async function main({ all, list, base, concurrency }) {
   }
   if (list) { for (const t of selected) console.log(t); return; }
   if (!selected.length) return;
-  await acquire();
+  await acquire({ timeoutMs: lockTimeoutMs });
   console.error(`run-tests: running ${selected.length} test file(s), at most ${concurrency} at once`);
   const run = spawnSync(process.execPath, ['--test', `--test-concurrency=${concurrency}`, ...selected], { cwd: ROOT, stdio: 'inherit' });
   process.exitCode = run.status ?? 1;
@@ -209,4 +264,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { parseArgs, edges, affected };
+module.exports = { parseArgs, edges, affected, acquire };

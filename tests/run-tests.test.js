@@ -3,8 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
-const { parseArgs, edges, affected } = require('../tools/run-tests');
+const { parseArgs, edges, affected, acquire } = require('../tools/run-tests');
 const { scan } = require('../tools/js-comments');
 
 const FILES = {
@@ -222,4 +223,92 @@ test('run-tests refuses a concurrency that is not a whole number of 1 or more', 
   assert.equal(parseArgs(['--concurrency', '3']).concurrency, 3);
   assert.throws(() => parseArgs(['--concurrency', '0']), /--concurrency needs/);
   assert.throws(() => parseArgs(['--bogus']), /unknown option --bogus/);
+});
+
+test('run-tests matches qualified, relative, root and sibling paths without bare-basename fan-out', () => {
+  const files = {
+    'core/planck.js': '',
+    'core/sim.js': "require('./planck');",
+    'core/image.js': '',
+    'examples/cascade.js': "require('../core/sim');",
+    'examples/index.js': "require('./cascade');",
+    'tools/image.js': "require('../examples/index');",
+    'tools/cli.js': "const cmds = [['still', 'still-cli.js']];",
+    'tools/still-cli.js': '',
+    'plugin.json': '{}',
+    '.claude-plugin/plugin.json': '{}',
+    'tests/fixtures/noise.cjs': '',
+    'tests/stub.test.js': "const pkg = { main: 'index.js' }; const core = 'core/image.js'; const other = 'still-cli.js';",
+    'tests/root-manifest.test.js': "read('plugin.json');",
+    'tests/claude-manifest.test.js': "read('.claude-plugin/plugin.json');",
+    'tests/cli-bin.test.js': "require('../tools/cli.js');",
+    'tests/rel.test.js': "load('fixtures/noise.cjs');",
+  };
+  const names = Object.keys(files);
+  const tests = names.filter((f) => f.endsWith('.test.js'));
+  const deps = edges(names, (f) => files[f]);
+
+  assert.deepEqual(affected(tests, deps, ['core/planck.js']), [], 'bare index.js and core/image.js do not fan out to examples/index.js or tools/image.js');
+  assert.deepEqual(affected(tests, deps, ['tools/image.js']), [], 'qualified core/image.js does not match tools/image.js');
+  assert.deepEqual(affected(tests, deps, ['core/image.js']), ['tests/stub.test.js']);
+  assert.deepEqual(affected(tests, deps, ['plugin.json']), ['tests/root-manifest.test.js']);
+  assert.deepEqual(affected(tests, deps, ['.claude-plugin/plugin.json']), ['tests/claude-manifest.test.js']);
+  assert.deepEqual(affected(tests, deps, ['tools/still-cli.js']), ['tests/cli-bin.test.js'], 'sibling mention in tools/ matches only within tools/');
+  assert.deepEqual(affected(tests, deps, ['tests/fixtures/noise.cjs']), ['tests/rel.test.js'], 'relative fixture path resolves from the test directory');
+
+  // Verify the real repository graph no longer fans out core/planck.js to unrelated unit tests.
+  const root = path.join(__dirname, '..');
+  const { execFileSync } = require('node:child_process');
+  const repoFiles = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
+  const repoTests = repoFiles.filter((f) => /^tests\/[^/]+\.test\.js$/.test(f)).sort();
+  const repoDeps = edges(repoFiles, (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8'); } catch { return ''; } });
+  const planckTests = affected(repoTests, repoDeps, ['core/planck.js']);
+  for (const unrelated of ['tests/piece.test.js', 'tests/geom.test.js', 'tests/plugin-manifests.test.js']) {
+    assert.equal(planckTests.includes(unrelated), false, `${unrelated} must not be triggered by core/planck.js`);
+  }
+});
+
+test('run-tests parses --lock-timeout-ms and bounds acquire() wait time', async (t) => {
+  assert.equal(parseArgs([]).lockTimeoutMs, null);
+  assert.equal(parseArgs(['--lock-timeout-ms', '0']).lockTimeoutMs, 0);
+  assert.equal(parseArgs(['--lock-timeout-ms', '2500']).lockTimeoutMs, 2500);
+  for (const bad of [['--lock-timeout-ms'], ['--lock-timeout-ms', '-1'], ['--lock-timeout-ms', '1.5'], ['--lock-timeout-ms', 'soon']]) {
+    assert.throws(() => parseArgs(bad), /--lock-timeout-ms needs/, JSON.stringify(bad));
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-lock-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const lock = path.join(dir, 'tests.lock');
+  fs.writeFileSync(lock, `${process.pid}\n/other/worktree\n`);
+
+  // Zero timeout fails immediately without sleeping.
+  const zeroWaits = [];
+  await assert.rejects(
+    acquire({ lock, timeoutMs: 0, wait: async (ms) => { zeroWaits.push(ms); }, onExit: false }),
+    new RegExp(`timed out after 0 ms waiting for the test lock held by /other/worktree \\(pid ${process.pid}\\)`),
+  );
+  assert.deepEqual(zeroWaits, []);
+
+  // Finite timeout clamps the last sleep to the remaining budget and fails once elapsed.
+  let clock = 1000;
+  const waits = [];
+  await assert.rejects(
+    acquire({ lock, timeoutMs: 250, pollMs: 100, now: () => clock, wait: async (ms) => { waits.push(ms); clock += ms; }, onExit: false }),
+    /timed out after 250 ms waiting for the test lock/,
+  );
+  assert.deepEqual(waits, [100, 100, 50]);
+
+  // When the holder releases before the deadline, acquire() takes the lock and returns its release hook.
+  let released = false;
+  const drop = await acquire({
+    lock,
+    timeoutMs: 500,
+    pollMs: 100,
+    now: () => clock,
+    wait: async (ms) => { clock += ms; if (!released) { released = true; fs.rmSync(lock, { force: true }); } },
+    onExit: false,
+  });
+  assert.equal(fs.existsSync(lock), true);
+  drop();
+  assert.equal(fs.existsSync(lock), false);
 });

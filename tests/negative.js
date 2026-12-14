@@ -5771,11 +5771,18 @@ const MUTATIONS = [
     expect: 'a filtered run judges only its mutations, still checks every patch text and says it was partial',
   },
   {
-    why: 'every mutated copy stays until the run ends',
+    why: 'a reused worker copy leaves its mutated file altered for the next mutation',
     file: 'tests/negative.js',
-    from: '      try { await removeCopy(dir); await removeCopy(dir + SUITE_TEMP); } ' + 'catch (error) {',
-    to: '      if (false) try { await removeCopy(dir); await removeCopy(dir + SUITE_TEMP); } catch (error) {',
-    expect: 'the runner holds at most one mutated copy at a time and kept evidence survives each removal',
+    from: '          try { fs.writeFileSync(file, ' + 'original); } catch (error) {',
+    to: '          try { void original; } catch (error) {',
+    expect: 'the runner reuses one worker copy restoring only the mutated file and kept evidence survives cleanup',
+  },
+  {
+    why: 'replacement strings containing $ patterns are interpreted by String.prototype.replace instead of written literally',
+    file: 'tests/negative.js',
+    from: '          fs.writeFileSync(file, src.replace(m.from, () => ' + 'm.to));',
+    to: '          fs.writeFileSync(file, src.replace(m.from, m.to));',
+    expect: 'mutation replacement preserves literal $ patterns without String.replace expansion',
   },
   {
     why: 'every mutation runs the whole suite although the control found its expected test\'s file',
@@ -12825,8 +12832,8 @@ async function main(args = process.argv.slice(2), { mutations = MUTATIONS, root 
     const bytes = copyDir(root, control, true);
     fs.mkdirSync(control + SUITE_TEMP);
     const per = (bytes / 1048576).toFixed(2);
-    // Report copy volume because the same source is copied for every mutation.
-    console.log(`copy     ${per} MB per mutation, ${((bytes * (chosen.length + 1)) / 1048576).toFixed(0)} MB in all`);
+    // Report copy volume: control plus one reused worker copy across all chosen mutations.
+    console.log(`copy     ${per} MB per copy, ${((bytes * (chosen.length ? 2 : 1)) / 1048576).toFixed(0)} MB in all`);
     // A filtered run still checks every patch text, so a stale mutation elsewhere fails loudly.
     for (const m of mutations) {
       if (chosen.includes(m)) continue;
@@ -12863,33 +12870,46 @@ async function main(args = process.argv.slice(2), { mutations = MUTATIONS, root 
       ? `control  ${chosen.length} of ${mutations.length} mutations selected by ${filter}, suite green before any of them${narrow}\n`
       : `control  ${mutations.length} mutations, suite green before any of them${narrow}\n`);
 
+    // Reuse one worker copy across chosen mutations, restoring only m.file and clearing its suite temp each time.
+    const work = path.join(tmp, 'work');
+    if (chosen.length) copyDir(root, work, true);
+
     // Indices stay those of the whole list, so evidence paths match a full run's.
     for (const [i, m] of mutations.entries()) {
       if (!chosen.includes(m)) continue;
-      const dir = path.join(tmp, `m${i}`);
-      copyDir(root, dir, true);
-      fs.mkdirSync(dir + SUITE_TEMP);
-      const file = path.join(dir, m.file);
-      const src = fs.readFileSync(file, 'utf8');
+      fs.mkdirSync(work + SUITE_TEMP, { recursive: true });
+      const file = path.join(work, m.file);
+      const original = fs.readFileSync(file);
+      const src = original.toString('utf8');
 
       const problem = patchProblem(src, m);
       if (problem) {
         console.log(problem);
         invalid++;
       } else {
-        fs.writeFileSync(file, src.replace(m.from, m.to));
-        const own = fileOf.get(m.expect);
-        const { verdict, text } = await judgeMutation(dir, m, path.join(evidence, `m${i}`), timeoutMs, undefined, own ? [own] : undefined);
-        console.log(text);
-        if (verdict === 'infra') infrastructure++;
-        else if (verdict === 'escaped') escaped++;
-        else if (verdict === 'misnamed') misnamed++;
-        else passed++;
+        let mutated = false;
+        try {
+          fs.writeFileSync(file, src.replace(m.from, () => m.to));
+          mutated = true;
+          const own = fileOf.get(m.expect);
+          const { verdict, text } = await judgeMutation(work, m, path.join(evidence, `m${i}`), timeoutMs, undefined, own ? [own] : undefined);
+          console.log(text);
+          if (verdict === 'infra') infrastructure++;
+          else if (verdict === 'escaped') escaped++;
+          else if (verdict === 'misnamed') misnamed++;
+          else passed++;
+        } finally {
+          if (mutated) {
+            try { fs.writeFileSync(file, original); } catch (error) {
+              console.log(`INFRA           ${m.file} in ${work} could not be restored\n                ${error.message}`);
+              infrastructure++;
+            }
+          }
+        }
       }
-      // Hold at most one mutated copy: its verdict is printed and any evidence
-      // is kept outside it. A copy that cannot be removed is reported.
-      try { await removeCopy(dir); await removeCopy(dir + SUITE_TEMP); } catch (error) {
-        console.log(`INFRA           copy ${dir} could not be removed\n                ${error.message}`);
+      // Clear the mutation's suite temp so one run's leftovers never reach the next.
+      try { await removeCopy(work + SUITE_TEMP); } catch (error) {
+        console.log(`INFRA           suite temp ${work + SUITE_TEMP} could not be removed\n                ${error.message}`);
         infrastructure++;
       }
     }

@@ -3,9 +3,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { warmEdge, warmState, idleFor, watchIdle, main } = require('../tools/warm-edge.js');
+const { spawn, spawnSync } = require('node:child_process');
+const { warmEdge, warmState, launchEdge, idleFor, watchIdle, main, USAGE } = require('../tools/warm-edge.js');
 
 // A call the warm Edge must not take goes to withEdge with the same arguments.
 test('warmEdge leaves to a cold Edge every call that could change the page, or with no warm Edge', async () => {
@@ -39,12 +41,13 @@ test('warmState is null for a missing file and for an Edge that no longer runs',
 });
 
 test('npm run edge refuses anything but start, status or stop', async () => {
-  await assert.rejects(main([]), /^Error: edge: name a command\nusage: node tools\/warm-edge\.js start \[--idle-ms N\] \| status \| stop$/);
+  await assert.rejects(main([]), /^Error: edge: name a command\nusage: node tools\/warm-edge\.js start \[--idle-ms N\] \[--json\] \| status \[--json\] \| stop \[--json\]$/);
   await assert.rejects(main(['launch']), /^Error: edge: unknown command launch\n/);
   await assert.rejects(main(['start', '--idle', '5']), /^Error: edge: unknown command start --idle 5\n/);
   await assert.rejects(main(['status', '--idle-ms', '5000']), /^Error: edge: unknown command status --idle-ms 5000\n/);
+  await assert.rejects(main(['start', '--idle-ms', '--json']), /--idle-ms takes a whole number/);
   for (const value of ['999', '1.5', 'soon']) {
-    await assert.rejects(main(['start', '--idle-ms', value]), { message: 'edge: --idle-ms takes a whole number of milliseconds from 1000 to 2147483647 (default 600000), got ' + value + '\nusage: node tools/warm-edge.js start [--idle-ms N] | status | stop' });
+    await assert.rejects(main(['start', '--idle-ms', value]), { message: 'edge: --idle-ms takes a whole number of milliseconds from 1000 to 2147483647 (default 600000), got ' + value + '\n' + USAGE });
   }
 });
 
@@ -80,8 +83,10 @@ test('a warm Edge stops itself after idleMs without a call, never while a call h
     const stopped = await watchIdle(1000, { file, now: () => clock, wait: async (ms) => { waits.push(ms); clock += ms; }, close });
     assert.deepEqual([stopped, waits, closed], ['stopped', [1000], [[process.pid, String(process.pid)]]]);
     assert.equal(fs.existsSync(file), false, 'its state file is gone');
+    assert.equal(fs.existsSync(lock), false, 'its tab lock is released after closing');
     // A live process holds the tab: idle 0 however old the last call, and stop removes the state file.
     fs.writeFileSync(file, JSON.stringify(state));
+    fs.writeFileSync(lock, String(process.pid));
     assert.equal(idleFor(state, last + 1e9), 0);
     const busy = [];
     const gone = await watchIdle(1000, { file, now: () => last + 1e9, wait: async (ms) => { busy.push(ms); fs.rmSync(file); }, close });
@@ -148,4 +153,119 @@ test('closeEdge spares a recycled PID, kills a hung Edge that still owns its pro
     /still running and holds mock-profile/,
   );
   assert.deepEqual(keptRemoved, [], 'profile must not be deleted while browser still holds it');
+});
+
+test('watchIdle releases its tab lock in try/finally when close throws', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'state.json'), used = path.join(dir, 'artifex-last-use'), lock = path.join(dir, 'artifex-tab.lock');
+  const state = { pid: process.pid, port: 1, profile: dir, version: {} };
+  fs.writeFileSync(file, JSON.stringify(state));
+  fs.writeFileSync(used, '');
+  const last = fs.statSync(used).mtimeMs;
+  let heldDuringClose = false;
+  await assert.rejects(
+    watchIdle(1000, {
+      file,
+      now: () => last + 2000,
+      wait: async () => {},
+      close: async () => {
+        heldDuringClose = fs.existsSync(lock);
+        throw new Error('close failed');
+      },
+    }),
+    /close failed/,
+  );
+  assert.equal(heldDuringClose, true, 'lock is held during close');
+  assert.equal(fs.existsSync(lock), false, 'lock is released even when close throws');
+  assert.equal(fs.existsSync(file), true, 'state file stays when close fails');
+});
+
+test('warmEdge null-guards empty or non-page /json/list responses and falls back to cold Edge', async (t) => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-'));
+  t.after(() => fs.rmSync(profile, { recursive: true, force: true }));
+  let body = '[]';
+  let statusCode = 200;
+  const server = http.createServer((_req, res) => {
+    res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+    res.end(body);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const state = { pid: process.pid, port: server.address().port, profile, version: {} };
+
+  for (const [code, payload] of [[200, '[]'], [200, JSON.stringify([{ type: 'service_worker', webSocketDebuggerUrl: 'ws://127.0.0.1:1' }])], [500, '{}']]) {
+    statusCode = code;
+    body = payload;
+    let coldCalls = 0;
+    const out = await warmEdge('<p>', {}, async () => 'warm', {
+      cold: async () => { coldCalls++; return 'cold'; },
+      state,
+    });
+    assert.equal(out, 'cold', `${code} ${payload}`);
+    assert.equal(coldCalls, 1);
+    assert.equal(fs.existsSync(path.join(profile, 'artifex-tab.lock')), false, 'tab lock is released after fallback');
+  }
+});
+
+test('launchEdge stops its detached child and removes its profile on launch timeout', async (t) => {
+  let spawnedPid = null;
+  let capturedProfile = null;
+  const childPids = [];
+  t.after(() => {
+    for (const pid of childPids) {
+      try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+    }
+  });
+  await assert.rejects(
+    launchEdge({
+      timeoutMs: 120,
+      findEdge: async () => process.execPath,
+      spawnEdge: (_bin, args, opts) => {
+        const profArg = args.find((a) => a.startsWith('--user-data-dir='));
+        capturedProfile = profArg.slice('--user-data-dir='.length);
+        const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], opts);
+        spawnedPid = child.pid;
+        childPids.push(child.pid);
+        return child;
+      },
+    }),
+    /did not open its debugging port within 120 ms/,
+  );
+  assert.ok(spawnedPid, 'a detached child was spawned');
+  assert.throws(() => process.kill(spawnedPid, 0), { code: 'ESRCH' }, 'timed-out detached child must be terminated');
+  assert.equal(fs.existsSync(capturedProfile), false, 'temporary profile must be removed after timeout');
+});
+
+test('warm-edge CLI supports -h, --help, and --json records on success and refusal', async (t) => {
+  const tool = path.join(__dirname, '..', 'tools', 'warm-edge.js');
+  for (const flag of ['-h', '--help']) {
+    const r = spawnSync(process.execPath, [tool, flag], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    assert.equal(r.status, 0, `${flag}: ${r.stderr}`);
+    assert.equal(r.stdout.trim(), USAGE);
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-cli-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'state.json');
+
+  const lines = [];
+  await main(['status', '--json'], { file, log: (s) => lines.push(s) });
+  assert.deepEqual(JSON.parse(lines.pop()), { ok: true, tool: 'edge', command: 'status', running: false, pid: null, port: null, profile: null, idleMs: null });
+
+  fs.writeFileSync(file, JSON.stringify({ pid: process.pid, port: '9222', profile: dir, idleMs: 60000 }));
+  await main(['status', '--json'], { file, log: (s) => lines.push(s) });
+  assert.deepEqual(JSON.parse(lines.pop()), { ok: true, tool: 'edge', command: 'status', running: true, pid: process.pid, port: 9222, profile: dir, idleMs: 60000 });
+
+  const missingFile = path.join(dir, 'missing.json');
+  await main(['stop', '--json'], { file: missingFile, log: (s) => lines.push(s) });
+  assert.deepEqual(JSON.parse(lines.pop()), { ok: true, tool: 'edge', command: 'stop', running: false, stopped: false });
+
+  const refused = spawnSync(process.execPath, [tool, 'bogus', '--json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /^edge: unknown command bogus --json\nusage: /);
+  const rec = JSON.parse(refused.stdout);
+  assert.equal(rec.ok, false);
+  assert.equal(rec.error.code, 'refused');
+  assert.match(rec.error.message, /unknown command bogus --json/);
 });
