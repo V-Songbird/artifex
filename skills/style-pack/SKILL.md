@@ -5,7 +5,7 @@ argument-hint: "[style name and mark-drawing files]"
 license: FSL-1.1-ALv2
 compatibility: Requires Node 22 or later and the full Artifex plugin (core/piece.js above this folder). Browser not required for packing or mark proofs.
 metadata:
-  version: "0.4.0"
+  version: "0.5.0"
 ---
 
 # Package a style as a pack
