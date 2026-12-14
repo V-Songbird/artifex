@@ -12075,7 +12075,7 @@ const MUTATIONS = [
   {
     why: 'build-page emits playPanel markup and CSS on external pages that omit play.panel',
     file: 'tools/build-page.js',
-    from: '    : (options.count === undefined || externalPanelByBundle.get(bundle) === true);',
+    from: '    : (options.count === undefined || Boolean(meta && meta.panel));',
     to: '    : true;',
     expect: 'play.panel emits zero bytes on external pages without it, and renders an accessible Escape-dismissible popover that queues actions',
   },

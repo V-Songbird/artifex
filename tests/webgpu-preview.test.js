@@ -200,24 +200,31 @@ test('disposing GPU initialization cancels promptly and releases a late device',
 });
 
 function headlessHardware(options = {}) {
-  const events = [], loss = deferred();
+  const events = [], loss = deferred(), buffers = [], dispatches = [], writes = [];
   const limits = { maxTextureDimension2D: 8192, maxBufferSize: 268435456, maxUniformBufferBindingSize: 65536 };
   const makeBuf = ({ size, usage }) => {
     const ab = new ArrayBuffer(size);
-    if ((usage & 0x01) !== 0 && options.fillLinear) {
+    if (!options.realCopy && (usage & 0x01) !== 0 && options.fillLinear) {
       const f = new Float32Array(ab);
       for (let i = 0; i < f.length; i += 4) { f[i] = 1.6; f[i + 1] = 0.25; f[i + 2] = 0.05; f[i + 3] = 1; }
-    } else if ((usage & 0x01) !== 0) {
+    } else if (!options.realCopy && (usage & 0x01) !== 0) {
       const u = new Uint8Array(ab);
       for (let i = 0; i < u.length; i += 4) { u[i] = 180; u[i + 1] = 120; u[i + 2] = 64; u[i + 3] = 255; }
     }
-    return {
+    const buf = {
       size,
-      mapAsync: async () => { events.push('map'); },
+      usage,
+      _ab: ab,
+      mapAsync: async () => {
+        events.push('map');
+        if (options.mapPromise) await options.mapPromise;
+      },
       getMappedRange: (off = 0, len = size - off) => ab.slice(off, off + len),
       unmap() { events.push('unmap'); },
       destroy() { events.push('destroy buffer'); },
     };
+    buffers.push(buf);
+    return buf;
   };
   const device = {
     limits: { ...limits, ...options.deviceLimits },
@@ -227,7 +234,14 @@ function headlessHardware(options = {}) {
     pushErrorScope() {},
     popErrorScope: async () => options.scopeError || null,
     createShaderModule: ({ code }) => {
-      events.push(['shader', code.includes('artifexFragmentLinear') ? 'linear' : 'other']);
+      const kind = code.includes('artifexFragmentLinear')
+        ? 'linear'
+        : code.includes('velocityPass')
+          ? 'medium-solver'
+          : code.includes('opticalPass')
+            ? 'medium-render'
+            : 'other';
+      events.push(['shader', kind]);
       return { getCompilationInfo: async () => ({ messages: options.messages || [] }) };
     },
     createBindGroupLayout: () => ({}),
@@ -238,7 +252,7 @@ function headlessHardware(options = {}) {
     },
     createComputePipelineAsync: async (desc) => {
       events.push(['compute', desc.compute.entryPoint]);
-      return { getBindGroupLayout: () => ({}) };
+      return { entryPoint: desc.compute.entryPoint, getBindGroupLayout: () => ({}) };
     },
     createTexture: (desc) => {
       events.push(['texture', desc.format, desc.size]);
@@ -246,15 +260,58 @@ function headlessHardware(options = {}) {
     },
     createBuffer: makeBuf,
     createBindGroup: () => ({}),
-    createCommandEncoder: () => ({
-      beginRenderPass: () => ({ setPipeline() {}, setBindGroup() {}, draw(n) { events.push('draw ' + n); }, end() {} }),
-      beginComputePass: () => ({ setPipeline() {}, setBindGroup() {}, dispatchWorkgroups(x, y) { events.push(['dispatch', x, y]); }, end() {} }),
-      copyBufferToBuffer() { events.push('copyBuf'); },
-      finish: () => ({}),
-    }),
+    createCommandEncoder: () => {
+      const ops = [];
+      let curPipe = null;
+      return {
+        beginRenderPass: () => ({ setPipeline() {}, setBindGroup() {}, draw(n) { events.push('draw ' + n); }, end() {} }),
+        beginComputePass: () => ({
+          setPipeline(pipe) { curPipe = pipe; },
+          setBindGroup() {},
+          dispatchWorkgroups(x, y) {
+            events.push(['dispatch', x, y]);
+            const ep = curPipe && curPipe.entryPoint ? curPipe.entryPoint : null;
+            dispatches.push([ep, x, y]);
+            ops.push({ kind: 'dispatch', ep, x, y });
+          },
+          end() {},
+        }),
+        copyBufferToBuffer(src, srcOff, dst, dstOff, copySize) {
+          events.push('copyBuf');
+          ops.push({ kind: 'copy', src, srcOff, dst, dstOff, copySize });
+        },
+        finish: () => ({ ops }),
+      };
+    },
     queue: {
-      writeBuffer() { events.push('writeBuf'); },
-      submit() { events.push('submit'); },
+      writeBuffer(buf, offset, data, dataOffset, size) {
+        events.push('writeBuf');
+        if (buf && buf._ab && data) {
+          const isView = ArrayBuffer.isView(data);
+          const bpe = isView ? (data.BYTES_PER_ELEMENT || 1) : 1;
+          const srcBuf = isView ? data.buffer : data;
+          const byteStart = (isView ? data.byteOffset : 0) + (dataOffset || 0) * bpe;
+          const byteLen = size !== undefined ? size * bpe : data.byteLength - (dataOffset || 0) * bpe;
+          const slice = new Uint8Array(srcBuf, byteStart, byteLen);
+          new Uint8Array(buf._ab, offset, byteLen).set(slice);
+          writes.push({ buf, offset, bytes: slice.slice() });
+        }
+      },
+      submit(cmdBufs) {
+        events.push('submit');
+        if (Array.isArray(cmdBufs)) {
+          for (const cb of cmdBufs) {
+            for (const op of (cb && cb.ops) || []) {
+              if (op.kind === 'dispatch' && options.onDispatch) {
+                options.onDispatch(op.ep, op.x, op.y, buffers);
+              } else if (op.kind === 'copy' && options.realCopy && op.src && op.src._ab && op.dst && op.dst._ab) {
+                new Uint8Array(op.dst._ab, op.dstOff, op.copySize)
+                  .set(new Uint8Array(op.src._ab, op.srcOff, op.copySize));
+              }
+            }
+          }
+        }
+      },
     },
   };
   const adapter = {
@@ -266,7 +323,7 @@ function headlessHardware(options = {}) {
   const gpu = {
     requestAdapter: () => Promise.resolve(options.missing ? null : adapter),
   };
-  return { gpu, events, loss };
+  return { gpu, events, loss, buffers, dispatches, writes };
 }
 
 test('createHeadlessGpu renders into linear rgba16float targets, fuses developLinear on finish, and fails closed on missing or software adapters', async () => {
@@ -375,4 +432,230 @@ test('core/render.js lazy-loads core/webgpu-preview.js only on GPU adapter paths
   assert.equal(out.tCpu, 0);
   assert.match(out.errMsg, /module not bundled: core\/webgpu-preview\.js/);
   assert.equal(out.fallbackFormat, 'canvas2d');
+});
+
+function makeMediumSnap({ cols = 20, rows = 18, waterCount = 1, paintCount = 0, wet = true } = {}) {
+  const n = cols * rows;
+  const tcols = Math.ceil(cols / 16), trows = Math.ceil(rows / 16);
+  const h = Float32Array.from({ length: n }, (_, i) => (i % 7) * 0.1);
+  const cap = new Float32Array(n).fill(0.5);
+  const Hw = new Float32Array(n);
+  const Hd = new Float32Array(n);
+  const M = new Uint8Array(n);
+  const u = new Float32Array(n);
+  const v = new Float32Array(n);
+  const p = new Float32Array(n);
+  const sat = new Float32Array(n);
+  const marks = new Uint8Array(tcols * trows);
+  const water = Array.from({ length: waterCount }, (_, k) => ({
+    K: [0.2 + k * 0.1, 0.3, 0.5],
+    S: [0.1, 0.2, 0.3 + k * 0.05],
+    granulation: 0.7,
+    staining: 0.25,
+    density: 0.6,
+  }));
+  const paints = Array.from({ length: paintCount }, (_, k) => ({
+    K: [0.4 + k * 0.1, 0.2, 0.1],
+    S: [0.6, 0.5, 0.3],
+  }));
+  const g = water.map(() => new Float32Array(n));
+  const d = water.map(() => new Float32Array(n));
+  const wetPig = paints.map(() => new Float32Array(n));
+  const dryPig = paints.map(() => new Float32Array(n));
+  if (wet) {
+    const idx = 2 * cols + 3;
+    M[idx] = 1; p[idx] = 0.75; u[idx] = 0.25; v[idx] = -0.15; sat[idx] = 0.4;
+    marks[0] = 1;
+    if (waterCount > 0) { g[0][idx] = 0.9; d[0][idx] = 0.35; }
+  }
+  if (paintCount > 0) {
+    Hw[1] = 0.2; Hd[1] = 0.3; wetPig[0][1] = 0.2; dryPig[0][1] = 0.3;
+  }
+  return {
+    cols, rows, tcols, trows, paperLin: [0.9, 0.85, 0.75], tooth: 0.4,
+    water, paints, h, cap, Hw, Hd, M, u, v, p, sat, g, d, wet: wetPig, dry: dryPig,
+    tilt: [0.1, -0.2], evap: [0.002, 0.0005], marks,
+  };
+}
+
+test('createHeadlessGpu stepMedium uploads bounded subranges, dispatches solver passes, reads back state, and enforces lifecycle guards', async () => {
+  // Empty sheet short-circuits before any compute dispatch or mapAsync.
+  const emptyHw = headlessHardware({ realCopy: true });
+  const emptySession = await createHeadlessGpu({ gpu: emptyHw.gpu, timeoutMs: FAR });
+  const emptySnap = makeMediumSnap({ wet: false });
+  const emptyRes = await emptySession.stepMedium(emptySnap, 2);
+  assert.equal(typeof emptyRes.totalMs, 'number');
+  assert.equal(emptyHw.dispatches.length, 0, 'empty sheet dispatches zero compute passes');
+  assert.equal(emptyHw.events.includes('map'), false, 'empty sheet skips readback');
+  emptySession.dispose();
+
+  // Active sheet with 1 water pigment: verify shader compilation, UBO, dispatches, readback and subrange isolation.
+  const bigSnap = makeMediumSnap({ cols: 20, rows: 40, waterCount: 1, wet: true });
+  const untouched = 39 * 20 + 5;
+  bigSnap.u[untouched] = 7.25;
+  bigSnap.d[0][untouched] = 3.5;
+
+  const hw = headlessHardware({
+    realCopy: true,
+    onDispatch(ep, _x, _y, bufs) {
+      // Buffer order in ensureMediumBuffers: 0:ubo, 1:staticCell, 2:stateA, 3:stateB, 4:maskM, 5:pigGD, 6:pigTmp, 7:stageAll
+      const stateA = new Float32Array(bufs[2]._ab);
+      const stateB = new Float32Array(bufs[3]._ab);
+      const maskM = new Uint32Array(bufs[4]._ab);
+      const pigGD = new Float32Array(bufs[5]._ab);
+      const cells = bigSnap.cols * bigSnap.rows;
+      const idx = 2 * bigSnap.cols + 3;
+      if (ep === 'soakAndEvapPass') {
+        stateA[idx] = 1.5;              // u
+        stateA[cells + idx] = -0.75;    // v
+        stateA[2 * cells + idx] = 0.625;// p
+        stateB[cells + idx] = 0.5;      // nextSat written to stateB[n + i] (no read/write race with stateA[3n + j])
+        maskM[idx] = 1;
+        pigGD[idx] = 0.4;               // g[0]
+        pigGD[8 * cells + idx] = 0.85;  // d[0]
+      } else if (ep === 'copySat') {
+        stateA[3 * cells + idx] = stateB[cells + idx];
+      }
+    },
+  });
+  const session = await createHeadlessGpu({ gpu: hw.gpu, timeoutMs: FAR });
+  const r1 = await session.stepMedium(bigSnap, 2);
+  assert.equal(typeof r1.totalMs, 'number');
+
+  // All 14 compute entry points compiled once (including copySat double-buffer commit).
+  const compiled = hw.events.filter((e) => Array.isArray(e) && e[0] === 'compute').map((e) => e[1]);
+  assert.equal(compiled.length, 14);
+  for (const name of ['velocityPass', 'copyUV', 'relaxDivPass', 'clampAndBlurH', 'blurVAndEdgeLoss',
+    'carryPigPass', 'commitPig', 'spreadPigPass', 'driftPigPass', 'carryPressurePass',
+    'settlePigPass', 'soakPrepPass', 'soakAndEvapPass', 'copySat']) {
+    assert.ok(compiled.includes(name), `compiled ${name}`);
+  }
+  // UBO fields match snap parameters.
+  const uboAb = hw.buffers[0]._ab;
+  const u32 = new Uint32Array(uboAb), f32 = new Float32Array(uboAb);
+  assert.deepEqual([...u32.slice(0, 6)], [20, 40, 1, 0, 0, 20]);
+  assert.equal(f32[8], Math.fround(0.1));
+  assert.equal(f32[9], Math.fround(-0.2));
+  assert.equal(f32[10], Math.fround(0.002));
+  assert.equal(f32[11], Math.fround(0.0005));
+  assert.equal(f32[12], Math.fround(0.7));
+  assert.equal(f32[20], Math.fround(0.003 + 0.02 * 0.6));
+  assert.equal(f32[44], Math.fround(0.25));
+
+  // Verify 2 steps x (2 + 16 relax + 2 blur + 8 pigment + 1 pressure + 1 settle + 3 soak/copySat) = 66 dispatches.
+  assert.equal(hw.dispatches.length, 66);
+  assert.equal(hw.dispatches.filter(([ep]) => ep === 'relaxDivPass').length, 16);
+  assert.equal(hw.dispatches.filter(([ep]) => ep === 'settlePigPass').length, 2);
+  assert.equal(hw.dispatches.filter(([ep]) => ep === 'copySat').length, 2);
+
+  // Verify readback updated active cell and kept out-of-window cells untouched.
+  const activeIdx = 2 * 20 + 3;
+  assert.equal(bigSnap.u[activeIdx], 1.5);
+  assert.equal(bigSnap.v[activeIdx], -0.75);
+  assert.equal(bigSnap.p[activeIdx], 0.625);
+  assert.equal(bigSnap.sat[activeIdx], 0.5);
+  assert.equal(bigSnap.M[activeIdx], 1);
+  assert.equal(bigSnap.g[0][activeIdx], Math.fround(0.4));
+  assert.equal(bigSnap.d[0][activeIdx], Math.fround(0.85));
+  assert.equal(bigSnap.u[untouched], 7.25, 'out-of-window u preserved');
+  assert.equal(bigSnap.d[0][untouched], 3.5, 'out-of-window d preserved');
+
+  // Second call reuses compiled pipelines and staticCell when h reference is unchanged.
+  const staticUploadsBefore = hw.writes.filter((w) => w.buf === hw.buffers[1]).length;
+  const waterOnly = { ...bigSnap, water: [], g: [], d: [], marks: null };
+  hw.dispatches.length = 0;
+  await session.stepMedium(waterOnly, 1);
+  assert.equal(hw.events.filter((e) => Array.isArray(e) && e[0] === 'compute').length, 14, 'pipelines cached');
+  assert.equal(hw.writes.filter((w) => w.buf === hw.buffers[1]).length, staticUploadsBefore, 'staticCell cached for same h');
+  assert.equal(hw.dispatches.some(([ep]) => ep === 'carryPigPass' || ep === 'settlePigPass'), false, 'zero-pigment step skips pigment passes');
+
+  // Single-flight busy rejection and dispose cleanup.
+  const gate = deferred();
+  const busyHw = headlessHardware({ realCopy: true, mapPromise: gate.promise });
+  const busySession = await createHeadlessGpu({ gpu: busyHw.gpu, timeoutMs: FAR });
+  const inflight = busySession.stepMedium(makeMediumSnap({ cols: 20, rows: 18 }), 1);
+  await new Promise(setImmediate);
+  await assert.rejects(busySession.stepMedium(makeMediumSnap({ cols: 20, rows: 18 }), 1), /in flight/);
+  gate.resolve();
+  await inflight;
+  busySession.dispose();
+  await assert.rejects(busySession.stepMedium(makeMediumSnap({ cols: 20, rows: 18 }), 1), /disposed/);
+
+  // Shader compile error fails closed and disposes the session.
+  const badHw = headlessHardware({ messages: [{ type: 'error', message: 'solver wgsl syntax error' }] });
+  const badSession = await createHeadlessGpu({ gpu: badHw.gpu, timeoutMs: FAR });
+  await assert.rejects(badSession.stepMedium(makeMediumSnap({ cols: 20, rows: 18 }), 1), /solver wgsl syntax error/);
+  assert.equal(badSession.disposed, true);
+  session.dispose();
+});
+
+test('createHeadlessGpu renderMedium supports sRGB and linear developLinear paths, reallocates on growth, and fails closed', async () => {
+  const { developLinear } = require('../core/finish.js');
+  const snap = makeMediumSnap({ cols: 8, rows: 6, waterCount: 1, paintCount: 1, wet: true });
+  const n = snap.cols * snap.rows;
+
+  const hw = headlessHardware({
+    realCopy: true,
+    onDispatch(ep, _x, _y, bufs) {
+      if (ep !== 'opticalPass') return;
+      // Buffer order in ensureMediumRenderBuffers: 0:ubo, 1:cellSurf, 2:zBuf, 3:waterSum, 4:dryPig, 5:wetPig, 6:outLin, 7:outRgba, 8:stageLin, 9:stageRgba
+      const base = bufs.length - 10;
+      const outLin = new Float32Array(bufs[base + 6]._ab);
+      const outRgba = new Uint8Array(bufs[base + 7]._ab);
+      for (let i = 0; i < outLin.length; i += 4) {
+        outLin[i] = 0.5; outLin[i + 1] = 0.25; outLin[i + 2] = 0.125; outLin[i + 3] = 1;
+      }
+      for (let i = 0; i < outRgba.length; i += 4) {
+        outRgba[i] = 190; outRgba[i + 1] = 135; outRgba[i + 2] = 95; outRgba[i + 3] = 255;
+      }
+    },
+  });
+  const session = await createHeadlessGpu({ gpu: hw.gpu, timeoutMs: FAR });
+  const opt = { L: [-0.5, -0.5, 0.707], relief: 1.2, gloss: 0.4, shadows: 0.6, sheen: 0.8 };
+
+  // Direct sRGB path (no finish, no readLinear).
+  const srgb = await session.renderMedium(snap, opt);
+  assert.equal(srgb.width, 8);
+  assert.equal(srgb.height, 6);
+  assert.equal(srgb.format, 'rgba16float');
+  assert.equal(srgb.linear, undefined);
+  assert.equal(srgb.data.length, n * 4);
+  assert.deepEqual([...srgb.data.slice(0, 4)], [190, 135, 95, 255]);
+  assert.deepEqual(hw.dispatches.map(([ep]) => ep), ['heightPass', 'opticalPass']);
+
+  // Verify packed cellSurf (wet sheen on active cell) and waterSum (d + g).
+  const cellSurf = new Float32Array(hw.buffers[1]._ab);
+  const idx = 2 * 8 + 3;
+  assert.equal(cellSurf[idx * 4 + 3], Math.fround(Math.min(1, snap.p[idx] * 3) * opt.sheen));
+  const waterSum = new Float32Array(hw.buffers[3]._ab);
+  assert.equal(waterSum[idx], Math.fround(snap.d[0][idx] + snap.g[0][idx]));
+
+  // Linear + finish path with readLinear: true matches developLinear directly.
+  const finish = { vignette: 0.2, dither: 1 };
+  const solved = { seed: 9, params: {} };
+  const hdr = await session.renderMedium(snap, { ...opt, finish, solved, frame: 2, readLinear: true });
+  assert.ok(hdr.linear instanceof Float32Array && hdr.linear.length === n * 4);
+  const expected = developLinear(hdr.linear, 8, 6, finish, solved, 2);
+  assert.deepEqual([...hdr.data], [...expected]);
+
+  // Finish without readLinear omits linear array on result while still developing linear buffer.
+  const hdrNoRead = await session.renderMedium(snap, { ...opt, finish, solved, frame: 2, readLinear: false });
+  assert.equal(hdrNoRead.linear, undefined);
+  assert.deepEqual([...hdrNoRead.data], [...expected]);
+
+  // Reallocation when pigment count grows destroys old render buffers cleanly.
+  const destroysBefore = hw.events.filter((e) => e === 'destroy buffer').length;
+  const bigger = makeMediumSnap({ cols: 8, rows: 6, waterCount: 2, paintCount: 2, wet: true });
+  await session.renderMedium(bigger, opt);
+  assert.equal(hw.events.filter((e) => e === 'destroy buffer').length, destroysBefore + 10);
+
+  // Dispose destroys current buffers and refuses subsequent renderMedium calls.
+  session.dispose();
+  await assert.rejects(session.renderMedium(snap, opt), /disposed/);
+
+  // Scope error on renderer init fails closed and disposes session.
+  const badHw = headlessHardware({ scopeError: { message: 'render init oom' } });
+  const badSession = await createHeadlessGpu({ gpu: badHw.gpu, timeoutMs: FAR });
+  await assert.rejects(badSession.renderMedium(snap, opt), /render init oom/);
+  assert.equal(badSession.disposed, true);
 });

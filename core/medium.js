@@ -45,6 +45,7 @@ const { rng } = require('./rand.js');
 const { rgb, toLinear, toSRGB } = require('./colour.js');
 const { sibling } = require('./layer.js');
 const { closestPointOnSegment } = require('./geom.js');
+const { createHeadlessGpu } = require('./webgpu-preview.js');
 
 // Water. Per step, in cells: DT time step, MU viscosity, DRAG velocity kept,
 // ETA water lost at the wet edge per step, SLOPE how hard the paper's slope
@@ -117,15 +118,16 @@ function pigment(colour, opt = {}) {
   return Object.freeze({ colour, K, S, granulation, staining, density });
 }
 
-/** Reflectance and transmittance of one layer of thickness x (Kubelka-Munk). */
-function layerKM(K, S, x) {
-  if (x <= 0 || K + S <= 0) return [0, 1];
+/** Compose one Kubelka-Munk layer of thickness x over reflectance Rr without tuple allocation. */
+function composeKM(K, S, x, Rr) {
+  if (x <= 0 || K + S <= 0) return Rr;
   const bS = Math.sqrt(K * K + 2 * K * S);
   const q = bS * x;
-  if (q > 30) return [S / (S + K + bS), 0];
+  if (q > 30) return S / (S + K + bS);
   const sh = Math.sinh(q), ch = Math.cosh(q);
   const c = (S + K) * sh + bS * ch;
-  return [S * sh / c, bS / c];
+  const r = S * sh / c, t = bS / c;
+  return r + t * t * Rr / (1 - r * Rr);
 }
 
 /**
@@ -1039,6 +1041,9 @@ function medium(opt = {}) {
 
   // ---- picture -----------------------------------------------------------
 
+  let renderZ = null;
+  const drawScratch = new WeakMap();
+
   /**
    * The sheet as RGBA pixels, one per cell. `light` is the direction light
    * comes from, `relief` scales how tall paint looks, `gloss` its shine (0-1),
@@ -1070,7 +1075,7 @@ function medium(opt = {}) {
     const L = [direction[0] / ll, direction[1] / ll, Math.max(0.05, direction[2] / ll)];
     const paperC = rgb(P.colour).slice(0, 3).map(toLinear);
     const out = new Uint8ClampedArray(n * 4);
-    const z = F();
+    const z = renderZ || (renderZ = F());
     const paintScale = 40 * relief, toothScale = 0.6 * (0.3 + P.tooth);
     for (let i = 0; i < n; i++) {
       const body = Hw[i] + Hd[i];
@@ -1119,15 +1124,19 @@ function medium(opt = {}) {
           if (a > 0) { Kw[c] += a * water[k].K[c]; Sw[c] += a * water[k].S[c]; }
         }
         if (Kw[c] + Sw[c] > 0) {
-          const [r, t] = layerKM(Kw[c] * 2.5, Sw[c] * 2.5, 1);
-          Rr = r + t * t * Rr / (1 - r * Rr);
+          Rr = composeKM(Kw[c] * 2.5, Sw[c] * 2.5, 1, Rr);
         }
-        for (const [A, Hs] of [[dry, Hd], [wet, Hw]]) {
-          if (Hs[i] <= 1e-6) continue;
+        const hd = Hd[i];
+        if (hd > 1e-6) {
           let K = 0, S = 0;
-          for (let k = 0; k < paints.length; k++) { const a = A[k][i] / Hs[i]; K += a * paints[k].K[c]; S += a * paints[k].S[c]; }
-          const [r, t] = layerKM(K, S, Hs[i] * 60);
-          Rr = r + t * t * Rr / (1 - r * Rr);
+          for (let k = 0; k < paints.length; k++) { const a = dry[k][i] / hd; K += a * paints[k].K[c]; S += a * paints[k].S[c]; }
+          Rr = composeKM(K, S, hd * 60, Rr);
+        }
+        const hw = Hw[i];
+        if (hw > 1e-6) {
+          let K = 0, S = 0;
+          for (let k = 0; k < paints.length; k++) { const a = wet[k][i] / hw; K += a * paints[k].K[c]; S += a * paints[k].S[c]; }
+          Rr = composeKM(K, S, hw * 60, Rr);
         }
         Rr *= 1 - 0.12 * wetNow;
         const v = Rr * shade * (back || body > 0.002 ? 1 : 0.92 + 0.08 * shade) + spec * lit + wetNow * 0.03;
@@ -1148,17 +1157,21 @@ function medium(opt = {}) {
       return;
     }
     const img = render(o);
-    const c = sibling(g2.canvas, img.width, img.height);
-    if (!c) throw new Error('medium: this surface\'s canvas has no document and there is no OffscreenCanvas, so the sheet has no canvas to go on');
-    const cg = c.getContext('2d');
-    const data = cg.createImageData(img.width, img.height);
-    data.data.set(img.data);
-    cg.putImageData(data, 0, 0);
+    let scratch = drawScratch.get(g2.canvas);
+    if (!scratch || scratch.c.width !== img.width || scratch.c.height !== img.height) {
+      const c = sibling(g2.canvas, img.width, img.height);
+      if (!c) throw new Error('medium: this surface\'s canvas has no document and there is no OffscreenCanvas, so the sheet has no canvas to go on');
+      const cg = c.getContext('2d');
+      scratch = { c, cg, data: cg.createImageData(img.width, img.height) };
+      drawScratch.set(g2.canvas, scratch);
+    }
+    scratch.data.data.set(img.data);
+    scratch.cg.putImageData(scratch.data, 0, 0);
     g2.save();
     try {
       g2.imageSmoothingEnabled = true;
       g2.imageSmoothingQuality = 'high';
-      g2.drawImage(c, x, y, w, h2);
+      g2.drawImage(scratch.c, x, y, w, h2);
     } finally {
       g2.restore();
     }
@@ -1245,9 +1258,109 @@ function medium(opt = {}) {
     };
   }
 
+  async function withGpuSession(gpuOrSession, opt, fn) {
+    const canFallback = Boolean(opt && opt.fallback === 'cpu');
+    if (gpuOrSession && typeof gpuOrSession.stepMedium === 'function' && typeof gpuOrSession.renderMedium === 'function') {
+      try {
+        return await fn(gpuOrSession);
+      } catch (err) {
+        if (canFallback && !(err && (err.code === 'ARTIFEX_UNBUNDLED' || String(err.message || '').startsWith('module not bundled:')))) return null;
+        throw err;
+      }
+    }
+    if (gpuOrSession && typeof gpuOrSession.requestAdapter === 'function') {
+      let owned = null;
+      try {
+        owned = await createHeadlessGpu({
+          gpu: gpuOrSession,
+          timeoutMs: opt && opt.timeoutMs,
+          allowFallback: Boolean(opt && opt.allowFallback),
+        });
+        return await fn(owned);
+      } catch (err) {
+        if (canFallback && !(err && (err.code === 'ARTIFEX_UNBUNDLED' || String(err.message || '').startsWith('module not bundled:')))) return null;
+        throw err;
+      } finally {
+        if (owned) owned.dispose();
+      }
+    }
+    if (canFallback) return null;
+    throw new TypeError('medium: GPU acceleration requires a createHeadlessGpu session or WebGPU navigator.gpu');
+  }
+
+  function willSpawnDrop() {
+    if (tilt[0] === 0 && tilt[1] === 0) return false;
+    if (Math.hypot(tilt[0], tilt[1]) >= 0.005) return true;
+    const across = Math.abs(tilt[0]) > Math.abs(tilt[1]);
+    const down = across ? Math.sign(tilt[0]) : Math.sign(tilt[1]) * cols;
+    for (let i = 0; i < n; i++) {
+      if (M[i] && p[i] > DRIP + 0.3 * h[i] && !M[i + down]) return true;
+    }
+    return false;
+  }
+
+  async function stepGpu(gpuOrSession, times = 1, opt = {}) {
+    need('times', times, (x) => Number.isInteger(x) && x >= 0 && x <= MAX_STEPS, `an integer from 0 to ${MAX_STEPS}`);
+    const canGpu = times > 0 && live > 0 && drops.length === 0 && paints.length === 0 && !willSpawnDrop();
+    if (!canGpu) {
+      await withGpuSession(gpuOrSession, opt, async () => true);
+      step(times);
+      return;
+    }
+    const used = await withGpuSession(gpuOrSession, opt, async (session) => {
+      await session.stepMedium({ cols, rows, water, h, cap, Hd, M, u, v, p, sat, g, d, tilt, evap, marks, tcols, trows }, times);
+      marks.fill(0);
+      live = 0;
+      for (const m of held) m.fill(0);
+      const wCount = water.length;
+      for (let y = 0; y < rows; y++) {
+        const tyOff = (y >> 4) * tcols, rowOff = y * cols;
+        for (let x = 0; x < cols; x++) {
+          const i = rowOff + x;
+          const mNow = M[i];
+          if (mNow || sat[i] > 0) {
+            const t = tyOff + (x >> 4);
+            if (!marks[t]) { marks[t] = 1; live++; }
+            if (mNow) {
+              for (let k = 0; k < wCount; k++) if (g[k][i] > 0) held[k][t] = 1;
+            }
+          }
+        }
+      }
+      steps += times;
+      for (let s = 0; s < times; s++) cureStep();
+      return true;
+    });
+    if (!used) step(times);
+  }
+
+  async function renderGpu(gpuOrSession, o = {}) {
+    const { light = [-0.5, -0.6, 0.62], relief = 1, gloss = 0.5, shadows = 0.7, sheen = 1, backdrop = null } = o;
+    need('relief', relief, amplitude, `from 0 to ${MAX_CONTROL}`);
+    need('gloss', gloss, unit, 'from 0 to 1');
+    need('shadows', shadows, unit, 'from 0 to 1');
+    need('sheen', sheen, unit, 'from 0 to 1');
+    const direction = (Array.isArray(light) || ArrayBuffer.isView(light)) && light.length === 3
+      ? [light[0], light[1], light[2]] : [];
+    if (direction.length !== 3 || !direction.every(finite)) throw new TypeError('medium: light must contain three finite numbers [x, y, z]');
+    const ll = Math.hypot(...direction);
+    if (!(ll > 0) || !finite(ll)) throw new RangeError('medium: light must have a finite non-zero magnitude');
+    if (backdrop !== null) {
+      await withGpuSession(gpuOrSession, o, async () => true);
+      return render(o);
+    }
+    const L = [direction[0] / ll, direction[1] / ll, Math.max(0.05, direction[2] / ll)];
+    const paperC = rgb(P.colour).slice(0, 3).map(toLinear);
+    const gpuImg = await withGpuSession(gpuOrSession, o, (session) => session.renderMedium(
+      { cols, rows, paperLin: paperC, tooth: P.tooth, water, paints, h, Hw, Hd, M, p, g, d, wet, dry },
+      { L, relief, gloss, shadows, sheen, finish: o.finish || null, solved: o.solved || null, frame: o.frame || 0, readLinear: Boolean(o.readLinear) },
+    ));
+    return gpuImg || render(o);
+  }
+
   return Object.freeze({
-    cols, rows, wash, stroke, lift, tilt: tiltTo, blow, step, dry: dryAll,
-    paint, knife, cure, render, draw, wetCells, total, strokes, monotony,
+    cols, rows, wash, stroke, lift, tilt: tiltTo, blow, step, stepGpu, dry: dryAll,
+    paint, knife, cure, render, renderGpu, draw, wetCells, total, strokes, monotony,
   });
 }
 

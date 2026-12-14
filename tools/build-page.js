@@ -62,7 +62,6 @@ const SHELL_MODULES = [
 // exports, so an external page with no vector piece may omit it safely.
 const OPTIONAL_CALLERS = {
   'core/surface-vector.js': new Set(['core/render.js', 'core/export.js']),
-  'core/webgpu-preview.js': new Set(['core/medium.js']),
   'core/stroke-font.js': new Set(['core/captions.js']),
   'core/captions.js': new Set(['core/export.js']),
   'core/film.js': new Set(['core/export.js']),
@@ -86,10 +85,7 @@ function omittedOptional(external) {
   if (!external || !Array.isArray(external.library)) return omit;
   const pieces = externalPieces(external);
   if (!pieces.length) return omit;
-  const preOmit = new Set(!external.library.includes('core/webgpu-preview.js') && !pieces.some((p) => Boolean(p.preview))
-    ? ['core/webgpu-preview.js']
-    : []);
-  const pieceReached = new Set(reach(external.library, preOmit));
+  const pieceReached = new Set(reach(external.library));
   const hasVector = pieces.some((p) => Array.isArray(p.outputs) && p.outputs.includes('vector'));
   const hasDynamic = pieces.some((p) => Boolean(p.time || p.play));
   const hasFinish = pieces.some((p) => Boolean(p.finish));
@@ -261,7 +257,7 @@ function __require(from) {
     if (__cache[id]) return __cache[id].exports;
     var fn = __mods[id];
     if (!fn) {
-      var unbundled = function () { throw new Error('module not bundled: ' + id + ' (from ' + from + ')'); };
+      var unbundled = function () { var err = new Error('module not bundled: ' + id + ' (from ' + from + ')'); err.code = 'ARTIFEX_UNBUNDLED'; throw err; };
       if (id === 'core/surface-vector.js' && (from === 'core/render.js' || from === 'core/export.js')) {
         return { VectorSurface: unbundled };
       }
@@ -415,11 +411,47 @@ function optionalScript(strings, ...values) {
   return out;
 }
 
-const externalPanelByBundle = new Map();
-const externalPlayByBundle = new Map();
-const externalFilmByBundle = new Map();
+const BUNDLE_META_PREFIX = '/* artifex-bundle:';
+const BUNDLE_META_RE = /^\/\* artifex-bundle:(\{[^\n]*\}) \*\/\n/;
 
-function html(bundle, options = {}) {
+function bundleMeta(external) {
+  if (!external) return null;
+  const extPieces = externalPieces(external);
+  return {
+    play: extPieces.some((p) => Boolean(p && p.play)),
+    film: extPieces.some((p) => Boolean(p && (p.time || p.play))),
+    panel: extPieces.some((p) => Boolean(p && p.play && p.play.panel)),
+  };
+}
+
+function parseBundle(input) {
+  if (input && typeof input === 'object' && typeof input.source === 'string') {
+    const parsed = parseBundle(input.source);
+    return { source: parsed.source, meta: input.meta ?? parsed.meta };
+  }
+  if (typeof input !== 'string') {
+    throw new TypeError('build: bundle must be a string or { source, meta }');
+  }
+  const match = BUNDLE_META_RE.exec(input);
+  if (!match) return { source: input, meta: null };
+  try {
+    const raw = JSON.parse(match[1]);
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      return {
+        source: input.slice(match[0].length),
+        meta: { play: Boolean(raw.play), film: Boolean(raw.film), panel: Boolean(raw.panel) },
+      };
+    }
+  } catch {
+    // Treat a malformed metadata header as plain bundle source.
+  }
+  return { source: input, meta: null };
+}
+
+function html(bundleInput, options = {}) {
+  const parsedBundle = parseBundle(bundleInput);
+  const bundleSource = parsedBundle.source;
+  const meta = options.meta ?? parsedBundle.meta;
   // Counted, never written out: the word "Five" shipped in the delivered page
   // for as long as there were five examples, and stayed there when there were six.
   const count = options.count === undefined ? MODULES.filter((m) => m.startsWith('examples/')
@@ -440,11 +472,11 @@ function html(bundle, options = {}) {
   if (extraScript && /<\/script/i.test(extraScript)) {
     throw new Error('build: options.script contains a literal </script');
   }
-  const withPlay = options.count === undefined || externalPlayByBundle.get(bundle) !== false;
-  const withFilm = options.count === undefined || withPlay || externalFilmByBundle.get(bundle) !== false;
+  const withPlay = options.count === undefined || (meta ? meta.play !== false : true);
+  const withFilm = options.count === undefined || withPlay || (meta ? meta.film !== false : true);
   const withPanel = options.panel !== undefined
     ? Boolean(options.panel)
-    : (options.count === undefined || externalPanelByBundle.get(bundle) === true);
+    : (options.count === undefined || Boolean(meta && meta.panel));
   const panelCss = withPanel ? `
   .play-panel { position: fixed; margin: 0; inset: auto; z-index: 4; max-width: min(300px, calc(100vw - 16px)); min-width: 196px;
                 background: rgba(28, 30, 37, .96); color: var(--fg); border: 1px solid var(--line); border-radius: 5px;
@@ -1254,10 +1286,10 @@ document.getElementById('video').onclick = function () {
   let placeholder = '', scriptSlot = '';
   if (stripShell) {
     placeholder = '__ARTIFEX_BUNDLE_SLOT__';
-    while (bundle.includes(placeholder) || extraScript.includes(placeholder)) placeholder += '_';
+    while (bundleSource.includes(placeholder) || extraScript.includes(placeholder)) placeholder += '_';
     if (extraScript) {
       scriptSlot = '__ARTIFEX_SCRIPT_SLOT__';
-      while (bundle.includes(scriptSlot) || extraScript.includes(scriptSlot) || scriptSlot === placeholder) scriptSlot += '_';
+      while (bundleSource.includes(scriptSlot) || extraScript.includes(scriptSlot) || scriptSlot === placeholder) scriptSlot += '_';
     }
   }
   const page = `<!doctype html>
@@ -1430,7 +1462,7 @@ document.getElementById('video').onclick = function () {
 // clobbered by the first helper of that name. That happened within minutes of
 // the hook existing, and it looked exactly like a library bug.
 (function () {
-${stripShell ? placeholder : bundle}
+${stripShell ? placeholder : bundleSource}
 
 var __req = __require('');
 var piece = __req('core/piece.js');
@@ -2478,7 +2510,7 @@ if (player) {
   const open = page.indexOf('<script>');
   const close = page.lastIndexOf('</script>');
   const script = stripComments(page.slice(open + 8, close), { trimIndent: true });
-  let outScript = script.replace(placeholder, () => bundle);
+  let outScript = script.replace(placeholder, () => bundleSource);
   if (scriptSlot) outScript = outScript.replace(scriptSlot, () => extraScript);
   return page.slice(0, open + 8) + '\n' + outScript + '\n' + page.slice(close);
 }
@@ -2561,20 +2593,12 @@ function bundle(external = null, ids = pageModules(external), options = {}) {
   const omit = options.omit || omittedOptional(external);
   checkResolvable(ids, omit);
   const strip = options.strip ?? true;
-  const out = [RUNTIME].concat(ids.map((id) => wrap(id, { strip })), external ? [external.source] : []).join(String.fromCharCode(10));
-  if (external) {
-    if (externalPanelByBundle.size >= 16) externalPanelByBundle.delete(externalPanelByBundle.keys().next().value);
-    if (externalPlayByBundle.size >= 16) externalPlayByBundle.delete(externalPlayByBundle.keys().next().value);
-    if (externalFilmByBundle.size >= 16) externalFilmByBundle.delete(externalFilmByBundle.keys().next().value);
-    const extPieces = externalPieces(external);
-    externalPanelByBundle.set(out, extPieces.some((p) => Boolean(p && p.play && p.play.panel)));
-    externalPlayByBundle.set(out, extPieces.some((p) => Boolean(p && p.play)));
-    externalFilmByBundle.set(out, extPieces.some((p) => Boolean(p && (p.time || p.play))));
-  }
-  return out;
+  const source = [RUNTIME].concat(ids.map((id) => wrap(id, { strip })), external ? [external.source] : []).join(String.fromCharCode(10));
+  const meta = bundleMeta(external);
+  return meta ? `${BUNDLE_META_PREFIX}${JSON.stringify(meta)} */\n${source}` : source;
 }
 
-module.exports = { modules, checkResolvable, reach, pageModules, SHELL_MODULES, checkParses, bundle, html, wrap, pageFile, extractRequires, optionalScript, MODULES, USAGE };
+module.exports = { modules, checkResolvable, reach, pageModules, SHELL_MODULES, checkParses, bundle, bundleMeta, parseBundle, html, wrap, pageFile, extractRequires, optionalScript, MODULES, USAGE };
 
 // Requirable, so the resolution check can be tested. Without this the only
 // check the delivery tool has would itself be unchecked. It runs after the

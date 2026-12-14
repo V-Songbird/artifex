@@ -774,3 +774,136 @@ test('stroke log: a jittered repeat of one mark scores narrow, varied marks scor
   assert.equal(r.short, 0);
   assert.equal(r.narrowness.water, null, 'no stroke call carries water');
 });
+
+test('stepGpu and renderGpu validate options, fail closed on invalid GPU handles, delegate to session, and match CPU under fallback: cpu', async () => {
+  const a = medium({ width: 48, height: 36, seed: 11 });
+  const b = medium({ width: 48, height: 36, seed: 11 });
+  for (const s of [a, b]) {
+    s.wash([[6, 6], [42, 6], [42, 30], [6, 30]], { pigment: blue, water: 0.9, amount: 1.1 });
+  }
+  await assert.rejects(a.stepGpu(null, 4), /requires a createHeadlessGpu session or WebGPU/);
+  await assert.rejects(a.renderGpu(null), /requires a createHeadlessGpu session or WebGPU/);
+  await assert.rejects(a.stepGpu(null, -1, { fallback: 'cpu' }), /times must be an integer/);
+  await assert.rejects(a.renderGpu(null, { gloss: 2, fallback: 'cpu' }), /gloss must be from 0 to 1/);
+
+  // Deterministic CPU parity & pigment conservation when fallback: 'cpu' and WebGPU is absent
+  const massBefore = a.total(blue);
+  await a.stepGpu(null, 6, { fallback: 'cpu' });
+  b.step(6);
+  assert.ok(Math.abs(a.total(blue) / massBefore - 1) < 1e-6, 'pigment mass conserved under stepGpu fallback');
+  const imgA = await a.renderGpu(null, { fallback: 'cpu', gloss: 0.3, shadows: 0.5 });
+  const imgB = b.render({ gloss: 0.3, shadows: 0.5 });
+  assert.strictEqual(firstDiff(imgA.data, imgB.data), -1);
+
+  // Mock headless GPU session delegation
+  let steppedCalls = 0, renderedCalls = 0;
+  const fakeSession = {
+    async stepMedium(snap, times) {
+      steppedCalls += times;
+      assert.equal(snap.cols, a.cols);
+      assert.equal(snap.rows, a.rows);
+      return { totalMs: 1 };
+    },
+    async renderMedium(snap, opts) {
+      renderedCalls++;
+      assert.equal(opts.gloss, 0.4);
+      const out = new Uint8ClampedArray(snap.cols * snap.rows * 4).fill(255);
+      return { width: snap.cols, height: snap.rows, format: 'rgba16float', data: out, totalMs: 1 };
+    },
+  };
+  await a.stepGpu(fakeSession, 5);
+  assert.equal(steppedCalls, 5);
+  const gpuFrame = await a.renderGpu(fakeSession, { gloss: 0.4 });
+  assert.equal(renderedCalls, 1);
+  assert.equal(gpuFrame.format, 'rgba16float');
+  assert.equal(gpuFrame.data.length, a.cols * a.rows * 4);
+});
+
+test('external core/medium.js bundles include core/webgpu-preview.js for stepGpu/renderGpu and never swallow unbundled errors under fallback: cpu', async (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const { loadExternal } = require('../tools/piece-input.js');
+  const { pageModules, bundle, checkResolvable } = require('../tools/build-page.js');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-medium-gpu-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'medium-gpu.cjs');
+  fs.writeFileSync(file, [
+    "'use strict';",
+    "const { medium, pigment } = require('artifex/core/medium.js');",
+    "const ink = pigment('#2b3a9c');",
+    'module.exports = {',
+    "  name: 'medium-gpu',",
+    '  size: { w: 16, h: 12 },',
+    '  draw(g) { const m = medium({ width: 16, height: 12, seed: 3 }); m.wash([[2, 2], [14, 2], [14, 10], [2, 10]], { pigment: ink, water: 0.8 }); m.draw(g); },',
+    '};',
+    '',
+  ].join('\n'));
+
+  const ext = loadExternal(file);
+  const ids = pageModules(ext);
+  assert.equal(ids.includes('core/medium.js'), true);
+  assert.equal(ids.includes('core/webgpu-preview.js'), true, 'external core/medium.js page bundles core/webgpu-preview.js');
+  assert.throws(
+    () => checkResolvable(ids.filter((id) => id !== 'core/webgpu-preview.js'), new Set(['core/webgpu-preview.js'])),
+    /core\/medium\.js requires \.\/webgpu-preview\.js/,
+    'omitting core/webgpu-preview.js when core/medium.js is bundled fails closed',
+  );
+
+  // In a real external bundle, stepGpu and renderGpu use the bundled createHeadlessGpu and fall back on missing adapter.
+  const src = bundle(ext, ids);
+  const ctx = vm.createContext({ Float32Array, Uint32Array, Uint8Array, Uint8ClampedArray, ArrayBuffer, DataView, setTimeout, clearTimeout, performance });
+  vm.runInContext(src, ctx);
+  const missingGpu = { requestAdapter: async () => null };
+  ctx.__missingGpu = missingGpu;
+  const runBundled = await vm.runInContext(`(async () => {
+    const req = __require('');
+    const { medium, pigment } = req('core/medium.js');
+    const m = medium({ width: 16, height: 12, seed: 5 });
+    const ink = pigment('#2b3a9c');
+    m.wash([[2, 2], [14, 2], [14, 10], [2, 10]], { pigment: ink, water: 0.8 });
+    let strictErr = '';
+    try { await m.stepGpu(__missingGpu, 2); } catch (e) { strictErr = e.message; }
+    await m.stepGpu(__missingGpu, 2, { fallback: 'cpu' });
+    const img = await m.renderGpu(__missingGpu, { fallback: 'cpu' });
+    return { strictErr, len: img.data.length };
+  })()`, ctx);
+  assert.match(runBundled.strictErr, /No usable WebGPU adapter/, 'uses bundled createHeadlessGpu rather than unbundled stub');
+  assert.equal(runBundled.len, 16 * 12 * 4);
+
+  // If core/webgpu-preview.js is missing from __mods, fallback:'cpu' must NOT silently swallow the unbundled error.
+  const brokenCtx = vm.createContext({ Float32Array, Uint32Array, Uint8Array, Uint8ClampedArray, ArrayBuffer, DataView, setTimeout, clearTimeout, performance });
+  vm.runInContext(src, brokenCtx);
+  brokenCtx.__missingGpu = missingGpu;
+  const unbundledRes = await vm.runInContext(`(async () => {
+    delete __mods['core/webgpu-preview.js'];
+    delete __cache['core/webgpu-preview.js'];
+    delete __cache['core/medium.js'];
+    const req = __require('');
+    const { medium, pigment } = req('core/medium.js');
+    const m = medium({ width: 16, height: 12, seed: 5 });
+    m.wash([[2, 2], [14, 2], [14, 10], [2, 10]], { pigment: pigment('#2b3a9c'), water: 0.8 });
+    let stepErr = '', renderErr = '';
+    try { await m.stepGpu(__missingGpu, 2, { fallback: 'cpu' }); } catch (e) { stepErr = e.message; }
+    try { await m.renderGpu(__missingGpu, { fallback: 'cpu' }); } catch (e) { renderErr = e.message; }
+    return { stepErr, renderErr };
+  })()`, brokenCtx);
+  assert.match(unbundledRes.stepErr, /module not bundled: core\/webgpu-preview\.js/);
+  assert.match(unbundledRes.renderErr, /module not bundled: core\/webgpu-preview\.js/);
+
+  // Mid-operation GPU session failures (e.g. device lost / timeout) honor fallback: 'cpu' with intact state.
+  const failingSession = {
+    async stepMedium() { throw new Error('GPU device lost: simulated'); },
+    async renderMedium() { throw new Error('GPU device lost: simulated'); },
+  };
+  const mGpu = medium({ width: 24, height: 16, seed: 9 });
+  const mCpu = medium({ width: 24, height: 16, seed: 9 });
+  for (const s of [mGpu, mCpu]) s.wash([[4, 4], [20, 4], [20, 12], [4, 12]], { pigment: blue, water: 0.8, amount: 0.9 });
+  await assert.rejects(mGpu.stepGpu(failingSession, 3), /GPU device lost/);
+  await mGpu.stepGpu(failingSession, 3, { fallback: 'cpu' });
+  mCpu.step(3);
+  const fbImg = await mGpu.renderGpu(failingSession, { fallback: 'cpu' });
+  assert.strictEqual(firstDiff(fbImg.data, mCpu.render().data), -1);
+});

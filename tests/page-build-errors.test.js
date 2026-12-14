@@ -1085,3 +1085,60 @@ test('the page exposes the film loudness meter and levelling that replay reads, 
   }
   assert.ok(normalizeLoudness(clicks(), 'mp4a').limited > 0, 'the clicks are limited');
 });
+
+test('bundle metadata replaces Map side-channels across >20 bundles, concatenated scripts, explicit meta objects, and medium WebGPU bundling', (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { loadExternal } = require('../tools/piece-input.js');
+  const { bundle, bundleMeta, parseBundle, html, pageModules, checkParses } = require('../tools/build-page.js');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-bundle-meta-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const write = (name, src) => { const f = path.join(dir, name); fs.writeFileSync(f, src); return f; };
+
+  const stillExt = loadExternal(write('still.cjs',
+    "module.exports = { name: 'still-meta', size: { w: 20, h: 20 }, draw(g) { g.fillRect(0, 0, 5, 5); } };"));
+  const playNoPanelExt = loadExternal(write('play-no-panel.cjs',
+    "module.exports = { name: 'play-np', size: { w: 20, h: 20 }, play: { hz: 10, step() {} }, draw(g) { g.fillRect(0, 0, 5, 5); } };"));
+  const playPanelExt = loadExternal(write('play-panel.cjs',
+    "module.exports = { name: 'play-p', size: { w: 20, h: 20 }, play: { hz: 10, targets: () => [{ name: 'a', label: 'A', x: 0, y: 0, w: 24, h: 24 }], panel: () => ({ title: 'A' }), step() {} }, draw(g) { g.fillRect(0, 0, 5, 5); } };"));
+  const mediumExt = loadExternal(write('med.cjs',
+    "const { medium } = require('artifex/core/medium.js');\nmodule.exports = { name: 'med-meta', size: { w: 20, h: 20 }, draw(g) { medium({ width: 20, height: 20 }).draw(g); } };"));
+
+  assert.deepEqual(bundleMeta(stillExt), { play: false, film: false, panel: false });
+  assert.deepEqual(bundleMeta(playNoPanelExt), { play: true, film: true, panel: false });
+  assert.deepEqual(bundleMeta(playPanelExt), { play: true, film: true, panel: true });
+  assert.equal(bundleMeta(null), null);
+
+  // Build >20 distinct external bundles before calling html() to prove zero Map eviction cap.
+  const firstStillBundle = bundle(stillExt);
+  const firstPanelBundle = bundle(playPanelExt);
+  for (let i = 0; i < 20; i++) {
+    const ext = loadExternal(write(`extra-${i}.cjs`,
+      `module.exports = { name: 'extra-${i}', size: { w: 20, h: 20 }, draw(g) { g.fillRect(${i}, 0, 2, 2); } };`));
+    bundle(ext);
+  }
+  const stillHtml = html(firstStillBundle, { count: 1 });
+  const panelHtml = html(firstPanelBundle, { count: 1 });
+  const noPanelHtml = html(bundle(playNoPanelExt) + '\n/* appended hook */', { count: 1 });
+  for (const page of [stillHtml, panelHtml, noPanelHtml]) {
+    assert.equal(checkParses(page), true);
+    assert.equal(page.includes('artifex-bundle:'), false, 'metadata comment never leaks into emitted HTML');
+  }
+  assert.equal(stillHtml.includes('function liveLimiterCurve'), false, 'still bundle keeps play:false past 20 later bundles');
+  assert.equal(stillHtml.includes('filmButtons.forEach'), false, 'still bundle keeps film:false past 20 later bundles');
+  assert.equal(panelHtml.includes('playPanel'), true, 'panel bundle keeps panel:true past 20 later bundles');
+  assert.equal(noPanelHtml.includes('playPanel'), false, 'concatenated bundle retains panel:false metadata');
+  assert.equal(noPanelHtml.includes('function liveLimiterCurve'), true, 'concatenated play bundle retains play:true metadata');
+
+  // Explicit { source, meta } object and options.meta work, and invalid bundle inputs fail closed.
+  const raw = parseBundle(firstStillBundle).source;
+  assert.equal(html({ source: raw, meta: { play: false, film: false, panel: false } }, { count: 1 }).includes('function liveLimiterCurve'), false);
+  assert.equal(html(raw, { count: 1, meta: { play: true, film: true, panel: true } }).includes('playPanel'), true);
+  assert.throws(() => html(42, { count: 1 }), /TypeError: build: bundle must be a string or \{ source, meta \}/);
+
+  // External core/medium.js piece keeps core/webgpu-preview.js while plain still omits it.
+  assert.equal(pageModules(mediumExt).includes('core/webgpu-preview.js'), true);
+  assert.equal(pageModules(stillExt).includes('core/webgpu-preview.js'), false);
+});
