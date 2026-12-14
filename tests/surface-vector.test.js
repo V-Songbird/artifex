@@ -1001,3 +1001,137 @@ test('VectorSurface enforces positive dimensions, ignores out-of-range style or 
   assert.equal(vs.markCount, 0, 'non-finite arc sweep is ignored like Canvas2D');
   assert.throws(() => vs.ellipse(50, 50, -10, 10, 0, 0, Math.PI), /ellipse: radii must be non-negative/);
 });
+
+test('VectorSurface formats large finite coordinates without 32-bit overflow, NaN, or stripped integer zeros', () => {
+  const cases = [
+    [2147483648.5, '2147483648.5'],
+    [-2147483648.5, '-2147483648.5'],
+    [3000000000.25, '3000000000.25'],
+    [1e12 + 0.25, '1000000000000.25'],
+    [-1e12 - 0.5, '-1000000000000.5'],
+    [1e15 + 0.5, '1000000000000000.5'],
+    [1e16, '10000000000000000'],
+    [1e20, '100000000000000000000'],
+    [1e21, '1e+21'],
+    [1e305, '1e+305'],
+    [-1e305, '-1e+305'],
+  ];
+  for (const [value, expected] of cases) {
+    const g = S();
+    g.beginPath(); g.moveTo(value, 0); g.lineTo(0, value); g.stroke();
+    const d = firstPathD(g.toSVG());
+    assert.equal(d, `M${expected} 0L0 ${expected}`, `coordinate ${value}`);
+    assert.ok(!d.includes('NaN') && !d.includes('--'), `valid SVG number for ${value}`);
+  }
+});
+
+test('VectorSurface roundRect supports elliptical radii, proportional scaling, negative dimensions and Canvas2D validation', () => {
+  // Elliptical corner radius object ({ x, y }) and mixed arrays.
+  const ell = S();
+  ell.beginPath(); ell.roundRect(0, 0, 40, 20, [{ x: 12, y: 6 }, 0, 0, 0]); ell.fill();
+  assert.equal(firstPathD(ell.toSVG()), 'M12 0L40 0L40 20L0 20L0 6A12 6 0 0 1 12 0Z');
+
+  // Asymmetric radii keep full size when adjacent corners are zero, and scale proportionally when they collide.
+  const asym = S();
+  asym.beginPath(); asym.roundRect(0, 0, 100, 40, [40, 0, 0, 0]); asym.fill();
+  const asymArcs = parsePath(firstPathD(asym.toSVG())).filter((part) => part.cmd === 'A');
+  assert.equal(asymArcs.length, 1);
+  assert.deepEqual(asymArcs[0].nums, [40, 40, 0, 0, 1, 40, 0], 'single corner keeps full radius 40 instead of clamping to min(w,h)/2');
+  const scaled = S();
+  scaled.beginPath(); scaled.roundRect(0, 0, 100, 40, [30, 90, 0, 0]); scaled.fill();
+  const scaledArcs = parsePath(firstPathD(scaled.toSVG())).filter((part) => part.cmd === 'A');
+  assert.equal(scaledArcs.length, 2);
+  assert.ok(Math.abs(scaledArcs[0].nums[0] - 40) < 1e-4, 'top-right radius scales by 4/9 to 40');
+  assert.ok(Math.abs(scaledArcs[1].nums[0] - 40 / 3) < 1e-3, 'top-left radius scales by 4/9 to 13.3333');
+
+  // Negative width and/or height keep geometry inside the box, round the visual upper-left corner, and flip winding on single reflection.
+  const signedArea = (pts) => {
+    let a = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const [x0, y0] = pts[i], [x1, y1] = pts[(i + 1) % pts.length];
+      a += x0 * y1 - x1 * y0;
+    }
+    return a / 2;
+  };
+  for (const [x, y, w, h, sign] of [
+    [0, 0, 40, 20, 1],
+    [40, 0, -40, 20, -1],
+    [0, 20, 40, -20, -1],
+    [40, 20, -40, -20, 1],
+  ]) {
+    const g = S();
+    g.beginPath(); g.roundRect(x, y, w, h, [10, 0, 0, 0]); g.fill();
+    const d = firstPathD(g.toSVG());
+    const pts = samplePoints(d, 24);
+    const b = bbox(pts);
+    assert.ok(b.x0 >= -1e-6 && b.x1 <= 40 + 1e-6 && b.y0 >= -1e-6 && b.y1 <= 20 + 1e-6, `inside [0,40]x[0,20] for (${x},${y},${w},${h})`);
+    assert.equal(Math.sign(signedArea(pts)), sign, `winding sign for (${x},${y},${w},${h})`);
+    assert.ok(pts.every(([px, py]) => px > 1 || py > 1), `visual upper-left (0,0) is rounded for (${x},${y},${w},${h})`);
+  }
+
+  // Iterable radii, non-finite no-ops, and RangeError refusals.
+  const iter = S();
+  iter.beginPath(); iter.roundRect(0, 0, 20, 10, new Float64Array([4, 2])); iter.stroke();
+  assert.equal(parsePath(firstPathD(iter.toSVG())).filter((part) => part.cmd === 'A').length, 4);
+
+  const ignored = S();
+  ignored.beginPath();
+  ignored.roundRect(NaN, 0, 20, 10, 4);
+  ignored.roundRect(0, 0, 20, 10, Infinity);
+  ignored.roundRect(0, 0, 20, 10, [{ x: NaN, y: 2 }]);
+  ignored.fill();
+  assert.equal(ignored.markCount, 0);
+
+  const bad = S();
+  assert.throws(() => bad.roundRect(0, 0, 20, 10, -1), RangeError);
+  assert.throws(() => bad.roundRect(0, 0, 20, 10, [{ x: 2, y: -1 }]), RangeError);
+  assert.throws(() => bad.roundRect(0, 0, 20, 10, []), RangeError);
+  assert.throws(() => bad.roundRect(0, 0, 20, 10, [1, 2, 3, 4, 5]), RangeError);
+});
+
+test('VectorSurface supports recorded Path2D in fill, stroke and clip with CTM, addPath, active-path isolation and opaque refusal', () => {
+  const { installPath2D } = require('../tools/piece-input.js');
+  const P2D = installPath2D();
+  const rounded = new P2D();
+  rounded.roundRect(0, 0, 20, 10, [4, { x: 6, y: 3 }]);
+  const composed = new P2D('M 0 0 L 10 0 L 10 10 Z');
+  composed.addPath(rounded, { a: 2, d: 2, e: 10, f: 5 });
+
+  const g = S();
+  g.beginPath(); g.moveTo(1, 2); g.lineTo(9, 2);
+  g.save();
+  g.translate(3, 4);
+  g.clip(new P2D('M 0 0 L 60 0 L 60 40 L 0 40 Z'), 'evenodd');
+  g.fillStyle = '#224466';
+  g.fill(composed, 'evenodd');
+  g.strokeStyle = '#aa3311';
+  g.lineWidth = 2;
+  g.stroke(rounded);
+  g.fill(new P2D());
+  g.stroke(new P2D());
+  g.clip(new P2D());
+  g.restore();
+
+  // Active default path survives Path2D fill/stroke/clip untouched.
+  g.lineTo(9, 12);
+  g.fillStyle = '#008800';
+  g.fill();
+
+  const svg = g.toSVG();
+  assert.equal(g.markCount, 3, 'empty Path2D emits nothing; composed fill, rounded stroke, and active path fill emit 3 marks');
+  assert.match(svg, /<clipPath id="c0" clip-rule="evenodd"><path d="M3 4L63 4L63 44L3 44Z"\/><\/clipPath>/);
+  assert.match(svg, /fill="#224466" fill-rule="evenodd"/);
+  assert.match(svg, /A12 6 0 0 1 53 15/, 'addPath matrix scales elliptical roundRect radii inside Path2D');
+  assert.match(svg, /stroke="#aa3311"/);
+  assert.match(svg, /<path d="M1 2L9 2L9 12" fill="#008800"\/>/);
+
+  // Opaque Path2D without recorded operations refuses by name; invalid arguments throw TypeError.
+  const opaque = { [Symbol.toStringTag]: 'Path2D' };
+  for (const method of ['fill', 'stroke', 'clip']) {
+    assert.throws(() => S()[method](opaque), new RegExp(`vector surface: ${method}\\(Path2D\\) cannot inspect an opaque Path2D`));
+    assert.throws(() => S()[method]({}), TypeError);
+  }
+  assert.throws(() => S().fill('bad-rule'), TypeError);
+  assert.throws(() => S().fill(rounded, 'bad-rule'), TypeError);
+  assert.throws(() => S().clip('bad-rule'), TypeError);
+});

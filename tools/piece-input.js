@@ -39,7 +39,13 @@ function isPath2D(value) {
 }
 
 function clonePathOps(ops) {
-  return ops.map((op) => (op[0] === 'addPath' ? ['addPath', op[1] && op[1].slice(), clonePathOps(op[2])] : op.slice()));
+  return ops.map((op) => {
+    if (op[0] === 'addPath') return ['addPath', op[1] && op[1].slice(), clonePathOps(op[2])];
+    if (op[0] === 'roundRect' && Array.isArray(op[5])) {
+      return ['roundRect', op[1], op[2], op[3], op[4], op[5].map((r) => (typeof r === 'object' && r !== null ? { x: r.x, y: r.y } : r))];
+    }
+    return op.slice();
+  });
 }
 
 function parseMatrix2DInit(m) {
@@ -241,20 +247,25 @@ class NodePath2D {
   roundRect(x, y, w, h, radii = 0) {
     const nx = Number(x), ny = Number(y), nw = Number(w), nh = Number(h);
     if (![nx, ny, nw, nh].every(Number.isFinite)) return;
-    const list = Array.isArray(radii) ? radii : [radii];
+    const list = typeof radii === 'object' && radii !== null && typeof radii[Symbol.iterator] === 'function'
+      ? Array.from(radii)
+      : [radii];
     if (list.length < 1 || list.length > 4) throw new RangeError('roundRect: radii list must have 1 to 4 entries');
+    const saved = [];
     for (const entry of list) {
       if (typeof entry === 'object' && entry !== null) {
         const rx = Number(entry.x ?? 0), ry = Number(entry.y ?? 0);
         if (!Number.isFinite(rx) || !Number.isFinite(ry)) return;
         if (rx < 0 || ry < 0) throw new RangeError('roundRect: corner radius must be non-negative');
+        saved.push({ x: rx, y: ry });
       } else {
         const rv = Number(entry);
         if (!Number.isFinite(rv)) return;
         if (rv < 0) throw new RangeError('roundRect: corner radius must be non-negative');
+        saved.push(rv);
       }
     }
-    this[PATH2D_OPS].push(['roundRect', nx, ny, nw, nh]);
+    this[PATH2D_OPS].push(['roundRect', nx, ny, nw, nh, saved]);
   }
   closePath() {
     this[PATH2D_OPS].push(['closePath']);

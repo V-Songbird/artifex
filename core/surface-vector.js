@@ -22,6 +22,20 @@
 
 'use strict';
 
+const PATH2D_OPS = Symbol.for('artifex.path2d.ops');
+function isRecordedPath2D(value) {
+  return Boolean(value) && typeof value === 'object' && Array.isArray(value[PATH2D_OPS]);
+}
+function isOpaquePath2D(value) {
+  if (!value || typeof value !== 'object') return false;
+  return (typeof globalThis.Path2D === 'function' && value instanceof globalThis.Path2D)
+    || Object.prototype.toString.call(value) === '[object Path2D]';
+}
+function checkFillRule(method, rule) {
+  if (rule === undefined || rule === 'nonzero' || rule === 'evenodd') return rule ?? 'nonzero';
+  throw new TypeError(`vector surface: ${method}: invalid fill rule ${JSON.stringify(String(rule))}`);
+}
+
 const RASTER_ONLY = {
   drawImage: 'draw the geometry instead, draw an image under if (g.canvas) so the SVG keeps the marks alone, or declare outputs: ["raster"]',
   putImageData: 'a pixel buffer has no path; declare outputs: ["raster"]',
@@ -105,12 +119,17 @@ const RASTER_STATE = {
  */
 function n(v) {
   if (!Number.isFinite(v)) throw new Error(`vector surface: non-finite coordinate ${v}`);
+  const abs = Math.abs(v);
+  if (abs > 9e11) {
+    if (abs >= 1e21) return String(v);
+    return v.toFixed(4).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1');
+  }
   const i = Math.round(v * 1e4);
   if (i === 0) return '0';                                   // covers -0 without a special case
   if (i % 10000 === 0) return String(i / 10000);             // a whole number, which most are
   const neg = i < 0;
   const a = neg ? -i : i;
-  const whole = (a / 10000) | 0;
+  const whole = Math.floor(a / 10000);
   // Four digits, then the trailing zeros cut. padStart is on a string of at most
   // four characters, so it costs nothing worth measuring.
   let frac = String(a % 10000).padStart(4, '0');
@@ -317,18 +336,58 @@ class VectorSurface {
     // Present because hard-edged graphic work has no other way to make one, and
     // dropping to a raw rectangle costs it every stroke and fill treatment the
     // rest of the surface offers.
-    let r = Array.isArray(radii) ? radii.slice() : [radii, radii, radii, radii];
-    if (r.length === 1) r = [r[0], r[0], r[0], r[0]];
-    if (r.length === 2) r = [r[0], r[1], r[0], r[1]];
-    if (r.length === 3) r = [r[0], r[1], r[2], r[1]];
-    const lim = Math.min(Math.abs(w), Math.abs(h)) / 2;
-    r = r.map((v) => Math.max(0, Math.min(Number(v) || 0, lim)));
-    const [tl, tr, br, bl] = r;
-    this.moveTo(x + tl, y);
-    this.lineTo(x + w - tr, y); if (tr) this.arcTo(x + w, y, x + w, y + tr, tr);
-    this.lineTo(x + w, y + h - br); if (br) this.arcTo(x + w, y + h, x + w - br, y + h, br);
-    this.lineTo(x + bl, y + h); if (bl) this.arcTo(x, y + h, x, y + h - bl, bl);
-    this.lineTo(x, y + tl); if (tl) this.arcTo(x, y, x + tl, y, tl);
+    const nx = Number(x), ny = Number(y), nw = Number(w), nh = Number(h);
+    if (![nx, ny, nw, nh].every(Number.isFinite)) return this;
+    const raw = typeof radii === 'object' && radii !== null && typeof radii[Symbol.iterator] === 'function'
+      ? Array.from(radii)
+      : [radii];
+    if (raw.length < 1 || raw.length > 4) throw new RangeError('roundRect: radii list must have 1 to 4 entries');
+    const parsed = [];
+    for (const entry of raw) {
+      if (typeof entry === 'object' && entry !== null) {
+        const rx = Number(entry.x ?? 0), ry = Number(entry.y ?? 0);
+        if (!Number.isFinite(rx) || !Number.isFinite(ry)) return this;
+        if (rx < 0 || ry < 0) throw new RangeError('roundRect: corner radius must be non-negative');
+        parsed.push({ x: rx, y: ry });
+      } else {
+        const rv = Number(entry);
+        if (!Number.isFinite(rv)) return this;
+        if (rv < 0) throw new RangeError('roundRect: corner radius must be non-negative');
+        parsed.push({ x: rv, y: rv });
+      }
+    }
+    let ul, ur, lr, ll;
+    if (parsed.length === 1) { ul = ur = lr = ll = parsed[0]; }
+    else if (parsed.length === 2) { [ul, ur] = parsed; lr = ul; ll = ur; }
+    else if (parsed.length === 3) { [ul, ur, lr] = parsed; ll = ur; }
+    else { [ul, ur, lr, ll] = parsed; }
+    let r0 = { x: ul.x, y: ul.y }, r1 = { x: ur.x, y: ur.y }, r2 = { x: lr.x, y: lr.y }, r3 = { x: ll.x, y: ll.y };
+    if (nw < 0) [r0, r1, r2, r3] = [r1, r0, r3, r2];
+    if (nh < 0) [r0, r1, r2, r3] = [r3, r2, r1, r0];
+    const aw = Math.abs(nw), ah = Math.abs(nh);
+    let scale = 1;
+    const top = r0.x + r1.x, right = r1.y + r2.y, bottom = r2.x + r3.x, left = r3.y + r0.y;
+    if (top > aw) scale = Math.min(scale, aw / top);
+    if (right > ah) scale = Math.min(scale, ah / right);
+    if (bottom > aw) scale = Math.min(scale, aw / bottom);
+    if (left > ah) scale = Math.min(scale, ah / left);
+    if (scale < 1) {
+      for (const c of [r0, r1, r2, r3]) { c.x *= scale; c.y *= scale; }
+    }
+    const sx = nw < 0 ? -1 : 1, sy = nh < 0 ? -1 : 1;
+    const ccw = sx * sy < 0;
+    const halfPi = Math.PI / 2;
+    const aTop = sy > 0 ? -halfPi : halfPi, aBot = -aTop;
+    const aRight = sx > 0 ? 0 : Math.PI, aLeft = sx > 0 ? Math.PI : 0;
+    const startX = r0.x > 0 && r0.y > 0 ? nx + sx * r0.x : nx;
+    this.moveTo(startX, ny);
+    if (r1.x > 0 && r1.y > 0) this.ellipse(nx + nw - sx * r1.x, ny + sy * r1.y, r1.x, r1.y, 0, aTop, aRight, ccw);
+    else this.lineTo(nx + nw, ny);
+    if (r2.x > 0 && r2.y > 0) this.ellipse(nx + nw - sx * r2.x, ny + nh - sy * r2.y, r2.x, r2.y, 0, aRight, aBot, ccw);
+    else this.lineTo(nx + nw, ny + nh);
+    if (r3.x > 0 && r3.y > 0) this.ellipse(nx + sx * r3.x, ny + nh - sy * r3.y, r3.x, r3.y, 0, aBot, aLeft, ccw);
+    else this.lineTo(nx, ny + nh);
+    if (r0.x > 0 && r0.y > 0) this.ellipse(nx + sx * r0.x, ny + sy * r0.y, r0.x, r0.y, 0, aLeft, aTop, ccw);
     return this.closePath();
   }
 
@@ -498,26 +557,100 @@ class VectorSurface {
   }
   getLineDash() { return this._st.lineDash.slice(); }
 
-  fill(rule) {
-    if (!this._path.length) return this;
-    const a = this._st.globalAlpha;
+  _expectPath(method, value) {
+    if (isRecordedPath2D(value)) return value;
+    if (isOpaquePath2D(value)) {
+      throw new Error(
+        `vector surface: ${method}(Path2D) cannot inspect an opaque Path2D without recorded operations. `
+        + 'Build paths with surface methods (beginPath/moveTo/lineTo/...) or declare outputs: ["raster"].',
+      );
+    }
+    throw new TypeError(`vector surface: ${method}: expected a Path2D`);
+  }
+
+  _pathAndRule(method, a, b) {
+    if (isRecordedPath2D(a)) return [a, checkFillRule(method, b)];
+    if (a === undefined || typeof a === 'string') return [null, checkFillRule(method, a)];
+    if (isOpaquePath2D(a)) this._expectPath(method, a);
+    throw new TypeError(`vector surface: ${method}: expected a Path2D or fill rule`);
+  }
+
+  _replayPathOps(ops) {
+    for (const op of ops) {
+      const kind = op[0];
+      if (kind === 'addPath') {
+        const matrix = op[1], subOps = op[2];
+        const savedM = this._st.m;
+        this._start = null;
+        this._cur = null;
+        try {
+          if (matrix) this._st.m = mul(savedM, matrix);
+          this._replayPathOps(subOps);
+          if (matrix) {
+            if (this._cur) this._cur = apply(matrix, this._cur[0], this._cur[1]);
+            if (this._start) this._start = apply(matrix, this._start[0], this._start[1]);
+          }
+        } finally {
+          this._st.m = savedM;
+        }
+      } else if (kind === 'moveTo') this.moveTo(op[1], op[2]);
+      else if (kind === 'lineTo') this.lineTo(op[1], op[2]);
+      else if (kind === 'quadraticCurveTo') this.quadraticCurveTo(op[1], op[2], op[3], op[4]);
+      else if (kind === 'bezierCurveTo') this.bezierCurveTo(op[1], op[2], op[3], op[4], op[5], op[6]);
+      else if (kind === 'arcTo') this.arcTo(op[1], op[2], op[3], op[4], op[5]);
+      else if (kind === 'arc') this.arc(op[1], op[2], op[3], op[4], op[5], op[6]);
+      else if (kind === 'ellipse') this.ellipse(op[1], op[2], op[3], op[4], op[5], op[6], op[7], op[8]);
+      else if (kind === 'rect') this.rect(op[1], op[2], op[3], op[4]);
+      else if (kind === 'roundRect') this.roundRect(op[1], op[2], op[3], op[4], op[5]);
+      else if (kind === 'closePath') this.closePath();
+      else throw new Error(`vector surface: unsupported Path2D operation ${JSON.stringify(kind)}`);
+    }
+  }
+
+  _pathData(path) {
+    if (!path) return this._path;
+    const savedPath = this._path;
+    const savedStart = this._start;
+    const savedCur = this._cur;
+    const savedM = this._st.m;
+    this._path = [];
+    this._start = null;
+    this._cur = null;
+    try {
+      this._replayPathOps(path[PATH2D_OPS]);
+      return this._path;
+    } finally {
+      this._path = savedPath;
+      this._start = savedStart;
+      this._cur = savedCur;
+      this._st.m = savedM;
+    }
+  }
+
+  fill(a, b) {
+    const [path, rule] = this._pathAndRule('fill', a, b);
+    const data = this._pathData(path);
+    if (!data.length) return this;
+    const alpha = this._st.globalAlpha;
     const attrs = [
-      `d="${this._path.join('')}"`,
+      `d="${data.join('')}"`,
       `fill="${this._paintRef(this._st.fillStyle)}"`,
       rule === 'evenodd' ? 'fill-rule="evenodd"' : null,
-      a < 1 ? `fill-opacity="${n(a)}"` : null,
+      alpha < 1 ? `fill-opacity="${n(alpha)}"` : null,
     ].filter(Boolean);
     this._body.push(`<path ${attrs.join(' ')}/>`);
     return this;
   }
 
-  stroke() {
-    if (!this._path.length) return this;
+  stroke(a) {
+    const path = a === undefined ? null : this._expectPath('stroke', a);
+    const data = this._pathData(path);
+    if (!data.length) return this;
     const st = this._st;
     const k = scaleOf(st.m);
-    const a = st.globalAlpha;
+    const alpha = st.globalAlpha;
     const attrs = [
-      `d="${this._path.join('')}"`,
+      `d="${data.join('')}"`,
       'fill="none"',
       `stroke="${this._paintRef(st.strokeStyle)}"`,
       `stroke-width="${n(st.lineWidth * k)}"`,
@@ -526,17 +659,19 @@ class VectorSurface {
       st.lineJoin === 'miter' && st.miterLimit !== 10 ? `stroke-miterlimit="${n(st.miterLimit)}"` : null,
       st.lineDash.length ? `stroke-dasharray="${st.lineDash.map((v) => n(v * k)).join(' ')}"` : null,
       st.lineDash.length && st.lineDashOffset ? `stroke-dashoffset="${n(st.lineDashOffset * k)}"` : null,
-      a < 1 ? `stroke-opacity="${n(a)}"` : null,
+      alpha < 1 ? `stroke-opacity="${n(alpha)}"` : null,
     ].filter(Boolean);
     this._body.push(`<path ${attrs.join(' ')}/>`);
     return this;
   }
 
-  clip(rule) {
-    if (!this._path.length) return this;
+  clip(a, b) {
+    const [path, rule] = this._pathAndRule('clip', a, b);
+    const data = this._pathData(path);
+    if (!data.length) return this;
     const id = `c${this._defId++}`;
     this._defs.push(
-      `<clipPath id="${id}"${rule === 'evenodd' ? ' clip-rule="evenodd"' : ''}><path d="${this._path.join('')}"/></clipPath>`,
+      `<clipPath id="${id}"${rule === 'evenodd' ? ' clip-rule="evenodd"' : ''}><path d="${data.join('')}"/></clipPath>`,
     );
     this._body.push(`<g clip-path="url(#${id})">`);
     this._open++;

@@ -792,3 +792,37 @@ test('html options.script seam injects validated optional scripts and lint-unrea
     ],
   );
 });
+
+test('NodePath2D.roundRect preserves and isolates corner radii across cloning and external renderVector', (t) => {
+  const { PATH2D_OPS, installPath2D } = require('../tools/piece-input.js');
+  const { renderVector } = require('../core/render.js');
+  const P2D = installPath2D();
+  const corner = { x: 6, y: 3 };
+  const radii = [4, corner];
+  const p = new P2D();
+  p.roundRect(0, 0, 30, 16, radii);
+  // Mutating input array and corner object after roundRect must not change recorded ops.
+  radii[0] = 99;
+  corner.x = 99;
+  const clone = new P2D(p);
+  p[PATH2D_OPS][0][5][1].y = 99;
+  assert.deepEqual(clone[PATH2D_OPS][0], ['roundRect', 0, 0, 30, 16, [4, { x: 6, y: 3 }]]);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-path2d-roundrect-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'rounded-path2d.cjs');
+  fs.writeFileSync(file, `module.exports = {
+  name: 'rounded-path2d', size: { w: 60, h: 40 }, outputs: ['raster', 'vector'],
+  draw(g) {
+    const p = new Path2D();
+    p.roundRect(10, 10, 40, 20, [5, { x: 8, y: 4 }]);
+    g.fillStyle = '#123456';
+    g.fill(p);
+  },
+};`);
+  const { piece } = loadExternal(file);
+  const { svg, marks } = renderVector(piece, { seed: 1 });
+  assert.equal(marks, 1);
+  assert.match(svg, /A8 4 0 0 1 50 14/, 'NodePath2D roundRect elliptical radii reach renderVector SVG');
+  assert.match(svg, /A5 5 0 0 1 45 30/, 'NodePath2D roundRect circular radii reach renderVector SVG');
+});

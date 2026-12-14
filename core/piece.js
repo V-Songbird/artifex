@@ -354,7 +354,7 @@ function validate(piece) {
     throw new PieceError('a piece must be an object', { code: 'not-object', path: '', expected: 'object', got: piece === null ? 'null' : Array.isArray(piece) ? 'array' : typeof piece });
   }
 
-  const unknown = Object.keys(piece).filter((k) => !(k in FIELDS));
+  const unknown = Object.keys(piece).filter((k) => !Object.hasOwn(FIELDS, k));
   if (unknown.length) {
     throw new PieceError(
       `unknown key(s): ${unknown.join(', ')}. Known keys: ${Object.keys(FIELDS).join(', ')}; `
@@ -766,7 +766,7 @@ function solve(piece, seed, params, opt) {
   state.params = {};
   for (const [k, p] of Object.entries(piece.params)) state.params[k] = p.value;
   for (const [k, v] of Object.entries(params || {})) {
-    if (!(k in piece.params)) {
+    if (!Object.hasOwn(piece.params, k)) {
       throw new PieceError(`unknown param: ${k}. Declared: ${Object.keys(piece.params).join(', ') || '(none)'}`);
     }
     const d = piece.params[k];

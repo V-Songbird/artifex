@@ -780,3 +780,31 @@ test('finish validates alongside play while stills still refuse finish', () => {
   assert.match(stillErr.message, /finish: a film finish needs a timeline/);
   assert.deepEqual(stillErr.diagnostic, { code: 'conflict', path: 'finish' });
 });
+
+test('Object.prototype keys cannot bypass unknown-key validation or unknown-param checks', () => {
+  for (const key of ['toString', 'valueOf', 'constructor', 'hasOwnProperty']) {
+    const e = grab(() => validate({ ...minimal(), [key]: 'bad' }));
+    assert.ok(e instanceof PieceError, `validate refuses ${key}`);
+    assert.match(e.message, new RegExp(`unknown key\\(s\\): ${key}`));
+    assert.deepEqual(e.diagnostic.code, 'unknown-key');
+    assert.deepEqual(e.diagnostic.got, [key]);
+  }
+  const protoPiece = { ...JSON.parse('{"__proto__": 1}'), ...minimal() };
+  const protoErr = grab(() => validate(protoPiece));
+  assert.ok(protoErr instanceof PieceError);
+  assert.match(protoErr.message, /unknown key\(s\): __proto__/);
+  assert.deepEqual(protoErr.diagnostic.got, ['__proto__']);
+
+  const bare = validate(minimal());
+  const withParam = validate({ ...minimal(), params: { k: knob() } });
+  for (const piece of [bare, withParam]) {
+    for (const key of ['toString', 'valueOf', 'constructor', 'hasOwnProperty']) {
+      const e = grab(() => solve(piece, 1, { [key]: 1 }));
+      assert.ok(e instanceof PieceError, `solve refuses ${key}`);
+      assert.match(e.message, new RegExp(`^unknown param: ${key}\\.`));
+    }
+    const eProto = grab(() => solve(piece, 1, JSON.parse('{"__proto__": 1}')));
+    assert.ok(eProto instanceof PieceError);
+    assert.match(eProto.message, /^unknown param: __proto__\./);
+  }
+});
