@@ -18,12 +18,13 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { loadExternal } = require('./piece-input.js');
+const { success, cli } = require('./record.js');
 const styles = require('./styles.js');
 
 const ROOT = path.resolve(__dirname, '..');
 // A community pack's licence: MIT, whatever licence the engine itself carries.
 const LICENSE = 'MIT';
-const USAGE = 'usage: npm run gallery -- <gallery folder> [--base <git revision>]';
+const USAGE = 'usage: npm run gallery -- <gallery folder> [--base <git revision>] [--json]';
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const CARD_KEYS = ['name', 'title', 'summary', 'author', 'license'];
 // What a demo may require besides its own files and artifex/core: the gallery's bird and the style library's shared helpers.
@@ -114,6 +115,7 @@ function readGallery(dir) {
 
 /** Refuse a change against `base` that is anything but one new item: a folder of its own, added whole. */
 function oneNewItem(dir, base) {
+  if (!base || String(base).startsWith('-')) throw new Error('gallery: --base needs a git revision');
   const git = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
   const changed = git('diff', '--name-status', '--no-renames', base, 'HEAD').trim().split('\n').filter(Boolean).map((l) => l.split('\t'));
   if (!changed.length) throw new Error('gallery: nothing changed since ' + base);
@@ -148,24 +150,40 @@ async function checkGallery(dir, options = {}) {
   return { items: items.map((i) => i.name) };
 }
 
-async function main(args = process.argv.slice(2), log = console.log) {
-  if (args.includes('--help') || args.includes('-h')) return log(USAGE);
+function parseArgs(args) {
   const refuse = (cause) => new Error('gallery: ' + cause + '\n' + USAGE);
-  const options = {};
-  let dir;
+  const options = { dir: null, json: false };
   for (let i = 0; i < args.length; i++) {
-    const value = () => { if (args[i + 1] === undefined) throw refuse(args[i] + ' needs a value'); return args[++i]; };
-    if (args[i] === '--base') options.base = value();
-    else if (args[i].startsWith('-')) throw refuse('unknown option ' + args[i]);
-    else if (dir) throw refuse('one gallery folder, got "' + dir + '" and "' + args[i] + '"');
-    else dir = args[i];
+    const a = args[i];
+    if (a === '--base') {
+      if (options.base !== undefined) throw refuse('give --base only once');
+      const v = args[i + 1];
+      if (v === undefined || !v || v.startsWith('-')) throw refuse(a + ' needs a value');
+      options.base = args[++i];
+    } else if (a === '--json') options.json = true;
+    else if (a.startsWith('-')) throw refuse('unknown option ' + a);
+    else if (options.dir) throw refuse('one gallery folder, got "' + options.dir + '" and "' + a + '"');
+    else options.dir = a;
   }
-  if (!dir) throw refuse('name the gallery folder');
-  const result = await checkGallery(dir, options);
-  for (const name of result.items) log('gallery: ' + name + ': read and proved');
-  log(result.items.length ? 'gallery: ' + result.items.length + ' item(s) pass' : 'gallery: ' + path.resolve(dir) + ' holds no item yet; nothing to check');
+  if (!options.dir) throw refuse('name the gallery folder');
+  return options;
 }
 
-if (require.main === module) main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+async function main(args = process.argv.slice(2), log = console.log) {
+  if (args.includes('--help') || args.includes('-h')) {
+    return log(args.includes('--json') ? success('gallery', { usage: USAGE }) : USAGE);
+  }
+  const started = Date.now();
+  const options = parseArgs(args);
+  const result = await checkGallery(options.dir, options.base !== undefined ? { base: options.base } : {});
+  const say = options.json ? console.error : log;
+  for (const name of result.items) say('gallery: ' + name + ': read and proved');
+  say(result.items.length ? 'gallery: ' + result.items.length + ' item(s) pass' : 'gallery: ' + path.resolve(options.dir) + ' holds no item yet; nothing to check');
+  if (options.json) {
+    log(success('gallery', { folder: path.resolve(options.dir), items: result.items, count: result.items.length, ms: { total: Date.now() - started } }));
+  }
+}
 
-module.exports = { readGallery, readCard, loadDemo, oneNewItem, provePacks, checkGallery, main, ALIASES, LICENSE };
+if (require.main === module) cli(main);
+
+module.exports = { readGallery, readCard, loadDemo, oneNewItem, provePacks, checkGallery, parseArgs, main, ALIASES, LICENSE, USAGE };

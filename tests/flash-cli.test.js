@@ -486,3 +486,26 @@ test('flashes: interactive piece declaring play.targets runs headlessly without 
   await main(['./flash-targets.cjs'], async () => ({ browser: 'Edge/1', result: stubResult }), dir);
   assert.ok(lines.some((l) => /small targets \(< 24 px\): tiny \(10 x 10, "Tiny dot"\)/.test(l)));
 });
+
+test('flashes: parseArgs refuses single-hyphen flags, whitespace numeric values and duplicates, and supports --help --json', async (t) => {
+  for (const [args, pattern] of [
+    [['readout', '-x'], /flashes: unknown option -x/],
+    [['-p'], /flashes: unknown option -p/],
+    [['readout', '-'], /flashes: unknown option -/],
+    [['readout', '--from', ''], /flashes: --from needs a value/],
+    [['readout', '--from', '   '], /flashes: --from must be a number of seconds/],
+    [['readout', '--to', '   '], /flashes: --to must be a positive number/],
+    [['readout', '--scale', '   '], /flashes: --scale must be a positive number/],
+    [['readout', '--style', 'a', '--style', 'b'], /flashes: give --style only once/],
+    [['readout', '--edge', 'a', '--edge', 'b'], /flashes: give --edge only once/],
+    [['readout', '--timeout-ms', '100', '--timeout-ms', '200'], /flashes: give --timeout-ms only once/],
+  ]) assert.throws(() => parseArgs(args), pattern, args.join(' '));
+
+  const out = [];
+  t.mock.method(console, 'log', (line) => out.push(String(line)));
+  try { await main(['--help', '--json']); } finally { t.mock.restoreAll(); }
+  const rec = JSON.parse(out[0]);
+  assert.equal(rec.ok, true);
+  assert.equal(rec.tool, 'flashes');
+  assert.match(rec.usage, /^usage: artifex flashes /);
+});

@@ -39,30 +39,45 @@ const refuse = (cause) => new Error('still: ' + cause + '\n' + USAGE);
 
 function parseArgs(args) {
   const out = { piece: null, style: null, out: null, seed: null, at: 0, scale: null, box: null, session: null, browser: {} };
+  let sawAt = false, sawTimeout = false;
   const value = (i) => {
-    if (args[i + 1] === undefined || args[i + 1].startsWith('--')) throw refuse(args[i] + ' needs a value');
+    if (args[i + 1] === undefined || !args[i + 1] || args[i + 1].startsWith('--')) throw refuse(args[i] + ' needs a value');
     return args[i + 1];
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === '--out') out.out = value(i++);
-    else if (a === '--style') out.style = value(i++);
+    if (a === '--out') {
+      if (out.out !== null) throw refuse('give --out only once');
+      out.out = value(i++);
+    }
+    else if (a === '--style') {
+      if (out.style !== null) throw refuse('give --style only once');
+      out.style = value(i++);
+    }
     else if (a === '--seed') {
+      if (out.seed !== null) throw refuse('give --seed only once');
       const text = value(i++), n = Number(text);
       if (!/^\d+$/.test(text) || n > 0xffffffff) throw refuse('--seed takes a whole number from 0 to 4294967295, got ' + text);
       out.seed = n;
     }
     else if (a === '--at' || a === '--scale') {
+      if (a === '--at') {
+        if (sawAt) throw refuse('give --at only once');
+        sawAt = true;
+      } else if (out.scale !== null) {
+        throw refuse('give --scale only once');
+      }
       // --at takes several seconds separated by commas, each drawn on one loaded page.
-      const list = value(i).split(',').map((v) => (v.trim() ? Number(v) : NaN));
+      const raw = value(i);
+      const list = raw.split(',').map((v) => (v.trim() ? Number(v) : NaN));
       if (a === '--at' && list.length > 1) {
-        if (!list.every((n) => Number.isFinite(n) && n >= 0)) throw refuse('--at takes seconds, 0 or more, separated by commas, such as 0,0.5,1, got ' + args[i + 1]);
+        if (!list.every((n) => Number.isFinite(n) && n >= 0)) throw refuse('--at takes seconds, 0 or more, separated by commas, such as 0,0.5,1, got ' + raw);
         out.at = list;
         i++;
         continue;
       }
-      const n = Number(value(i));
-      if (!(Number.isFinite(n) && (a === '--at' ? n >= 0 : n > 0))) throw refuse(a + ' must be a ' + (a === '--at' ? 'number of seconds, 0 or more' : 'positive number') + ', got ' + args[i + 1]);
+      const n = raw.trim() ? Number(raw) : NaN;
+      if (!(Number.isFinite(n) && (a === '--at' ? n >= 0 : n > 0))) throw refuse(a + ' must be a ' + (a === '--at' ? 'number of seconds, 0 or more' : 'positive number') + ', got ' + raw);
       out[a.slice(2)] = n;
       i++;
     }
@@ -80,12 +95,19 @@ function parseArgs(args) {
     }
     // A session scripted from log rows; stillTarget plays it.
     else if (a === '--events' || a === '--ticks') i += scriptArg(args, i, out, refuse) - 1;
-    else if (a === '--edge') out.browser.edge = value(i++);
+    else if (a === '--edge') {
+      if (out.browser.edge !== undefined) throw refuse('give --edge only once');
+      out.browser.edge = value(i++);
+    }
     else if (a === '--raster') {
       if (out.raster) throw refuse('give --raster only once');
       out.raster = rasterArg(value(i++), refuse);
     }
-    else if (a === '--timeout-ms') out.browser.timeoutMs = timeoutArg(value(i++), refuse, { max: 3600000 });
+    else if (a === '--timeout-ms') {
+      if (sawTimeout) throw refuse('give --timeout-ms only once');
+      sawTimeout = true;
+      out.browser.timeoutMs = timeoutArg(value(i++), refuse, { max: 3600000 });
+    }
     else if (a === '--headed') out.browser.headed = true;
     else if (a === '--json') out.json = true;
     // Strip and replay in this call's browser; check-run.js reads the facts.
@@ -211,7 +233,9 @@ function monotonyLines(reports = []) {
 }
 
 async function main(args = process.argv.slice(2), draw = drawStill, cwd = callerDirectory(), print = console.log) {
-  if (args.includes('--help') || args.includes('-h')) return console.log(USAGE);
+  if (args.includes('--help') || args.includes('-h')) {
+    return print(args.includes('--json') ? success('still', { usage: USAGE }) : USAGE);
+  }
   const started = Date.now();
   const options = parseArgs(args);
   const target = stillTarget(options, cwd);

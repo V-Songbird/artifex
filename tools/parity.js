@@ -53,19 +53,29 @@ const refuse = (cause) => new Error('parity: ' + cause + '\n' + USAGE);
 function parseArgs(args) {
   const options = { a: null, b: null, pieces: null, timeoutMs: undefined, json: false };
   const value = (i) => {
-    if (i + 1 >= args.length) throw refuse(args[i] + ' needs a value');
+    if (i + 1 >= args.length || !args[i + 1] || args[i + 1].startsWith('--')) throw refuse(args[i] + ' needs a value');
     return args[i + 1];
   };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--json') options.json = true;
-    else if (arg === '--a' || arg === '--b') options[arg.slice(2)] = value(i++);
-    else if (arg === '--pieces') options.pieces = value(i++).split(',').map((s) => s.trim()).filter(Boolean);
+    else if (arg === '--a' || arg === '--b') {
+      const side = arg.slice(2);
+      if (options[side] !== null) throw refuse('give ' + arg + ' only once');
+      options[side] = value(i++);
+    }
+    else if (arg === '--pieces') {
+      if (options.pieces !== null) throw refuse('give --pieces only once');
+      options.pieces = value(i++).split(',').map((s) => s.trim()).filter(Boolean);
+    }
     else if (arg === '--timeout-ms') {
-      const ms = Number(value(i++));
-      if (!Number.isInteger(ms) || ms <= 0) throw refuse('--timeout-ms takes a whole number of milliseconds above 0, not ' + args[i]);
+      if (options.timeoutMs !== undefined) throw refuse('give --timeout-ms only once');
+      const raw = value(i++), ms = Number(raw);
+      if (!/^[1-9]\d*$/.test(raw) || ms > 2147483647) {
+        throw refuse('--timeout-ms takes a whole number of milliseconds from 1 to 2147483647, got ' + raw);
+      }
       options.timeoutMs = ms;
-    } else throw refuse('unknown option ' + arg);
+    } else throw refuse(arg.startsWith('-') ? 'unknown option ' + arg : 'unexpected argument "' + arg + '"');
   }
   for (const side of ['a', 'b']) if (!options[side]) throw refuse('missing --' + side);
   if (options.pieces && !options.pieces.length) throw refuse('--pieces names no piece');
@@ -244,7 +254,9 @@ function lines(result) {
 }
 
 async function main(args = process.argv.slice(2), { cwd = callerDirectory(), print = console.log } = {}) {
-  if (args.includes('--help') || args.includes('-h')) return print(USAGE);
+  if (args.includes('--help') || args.includes('-h')) {
+    return print(args.includes('--json') ? success('parity', { usage: USAGE }) : USAGE);
+  }
   const options = parseArgs(args);
   const result = await compare(options, cwd);
   // Under --json stdout holds only the record, so the prose goes to stderr.

@@ -530,3 +530,54 @@ test('tool dependency cycle, record.js hook, fakePage split, and core/film.js st
   const filmSrc = fs.readFileSync(path.join(root, 'core/film.js'), 'utf8');
   assert.equal(filmSrc.includes('examples/index.js'), false);
 });
+
+test('run-tests closes directory-scan READS, nested path.join and asset-extension blind spots and hardens parseArgs', () => {
+  const root = path.join(__dirname, '..');
+  const { execFileSync } = require('node:child_process');
+  const repoFiles = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
+  const repoTests = repoFiles.filter((f) => /^tests\/[^/]+\.test\.js$/.test(f)).sort();
+  const repoDeps = edges(repoFiles, (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8'); } catch { return ''; } });
+
+  for (const [changed, expectedTest] of [
+    ['tools/score-variety.js', 'tests/cli-help.test.js'],
+    ['tools/lib/edge-cdp.js', 'tests/cli-help.test.js'],
+    ['examples/drift.js', 'tests/examples.test.js'],
+    ['README.md', 'tests/skill-links.test.js'],
+    ['docs/apis/piece-api.md', 'tests/api-cli.test.js'],
+    ['plugin.json', 'tests/plugin-manifests.test.js'],
+    ['core/planck.LICENSE', 'tests/vendored.test.js'],
+    ['skills/artifex/styles/kit.js', 'tests/styles.test.js'],
+    ['tests/fixtures/runtime-errors/throw-draw.cjs', 'tests/runtime-error-locations.test.js'],
+    ['core/piece.js', 'tests/mutation-patches.test.js'],
+  ]) {
+    assert.ok(affected(repoTests, repoDeps, [changed]).includes(expectedTest), `${changed} should trigger ${expectedTest}`);
+  }
+
+  // Nested path.join/resolve calls and non-JS assets still form graph edges.
+  const nestedFiles = {
+    'core/helper.txt': 'data',
+    'tools/worker.js': 'exports.x = 1;',
+    'tests/nested.test.js': [
+      "const path = require('node:path');",
+      "const fs = require('node:fs');",
+      "const data = fs.readFileSync(path.join(path.resolve(__dirname, '..'), 'core', 'helper.txt'), 'utf8');",
+      "const w = path.join(path.dirname(__dirname), 'tools', 'worker.js');",
+    ].join('\n'),
+  };
+  const nestedDeps = edges(Object.keys(nestedFiles), (f) => nestedFiles[f]);
+  assert.deepEqual(affected(['tests/nested.test.js'], nestedDeps, ['core/helper.txt']), ['tests/nested.test.js']);
+  assert.deepEqual(affected(['tests/nested.test.js'], nestedDeps, ['tools/worker.js']), ['tests/nested.test.js']);
+
+  for (const bad of [
+    ['--base'],
+    ['--base', ''],
+    ['--base', '--all'],
+    ['--base', '-x'],
+    ['--base', 'main', '--base', 'dev'],
+    ['--concurrency', '2', '--concurrency', '4'],
+    ['--lock-timeout-ms', '0', '--lock-timeout-ms', '10'],
+    ['--slowest', '5', '--slowest', '10'],
+  ]) {
+    assert.throws(() => parseArgs(bad), /needs|give --.*only once/, JSON.stringify(bad));
+  }
+});

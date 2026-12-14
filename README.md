@@ -27,7 +27,7 @@ npm run page                                                # Node-only HTML gal
 | Format | Command | Runtime required | Limits & exclusions | Replay verification (`artifex replay`) |
 | --- | --- | --- | --- | --- |
 | **HTML page** | `artifex page` / `npm run page` | Node 22+ only | Self-contained bundle; external pieces bundle only reached modules (`reach()`). | N/A (exported files carry replay manifests) |
-| **SVG** | `artifex still <piece> --out out.svg` | Node 22+ only | Piece must declare `outputs: ['vector']`. `VectorSurface` refuses raster calls (`drawImage`, `putImageData`, `getImageData`, `createImageData`, `createPattern`, `createConicGradient`), raster text (`fillText`, `strokeText`, `measureText` — use `core/stroke-font.js`), and non-default pixel state (`globalCompositeOperation !== 'source-over'`, `filter !== 'none'`, nonzero `shadowBlur`/`shadowOffsetX`/`shadowOffsetY`). | Byte-for-byte SVG redraw in Node |
+| **SVG** | `artifex still <piece> --out out.svg` | Node 22+ only | Piece must include `'vector'` in `outputs` (e.g. `['raster', 'vector']`). `VectorSurface` refuses raster calls (`drawImage`, `putImageData`, `getImageData`, `createImageData`, `createPattern`, `createConicGradient`), raster text (`fillText`, `strokeText`, `measureText` — use `core/stroke-font.js`), and non-default pixel state (`globalCompositeOperation !== 'source-over'`, `filter !== 'none'`, nonzero `shadowBlur`/`shadowOffsetX`/`shadowOffsetY`). | Byte-for-byte SVG redraw in Node |
 | **PNG** | `artifex still <piece>` · `artifex seeds ... --png` | Node 22+ & Edge (or Chrome/Chromium) | Full Canvas2D raster surface at any positive finite `--scale`. | Pixel-for-pixel redraw in Edge |
 | **MP4 + audio** | `artifex film <piece>` | Node 22+ & Edge/Chrome with WebCodecs H.264 (+ AAC or Opus for `sound`) | Animated pieces (`time`); WebM video-only real-time fallback in browser UI when H.264 MP4 is unavailable. | Up to **24 evenly spaced frames** (first and last included), decoded and compared at **240 px wide** (30 dB PSNR floor), plus block-by-block soundtrack check for MP4 |
 
@@ -180,7 +180,7 @@ From the repository root:
 npm run check
 ```
 
-This runs lint and the Node test suite. See [contributing](docs/CONTRIBUTING.md) for change guidance and [development](docs/knowledge/development.md) for all commands.
+This runs lint and the Node test suite (`npm run lint` for unread declarations and contract keys; `npm run test:changed` for change-scoped tests). Pass `--json` to supported CLI tools for one compact machine-readable record per run. See [contributing](docs/CONTRIBUTING.md) for change guidance, [command-line tools](docs/knowledge/command-line-tools.md) for CLI flags and JSON schemas, and [development](docs/knowledge/development.md) for all commands.
 
 ## Support
 

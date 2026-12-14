@@ -49,12 +49,14 @@ const USAGE = 'usage: node tools/check-browser.js [--edge PATH] [--browser-arg A
 
 function parseArgs(args) {
   const options = { timeoutMs: TIMEOUT_MS, headed: false };
+  let sawTimeout = false;
   const refuse = (cause) => new Error('browser: ' + cause + '\n' + USAGE);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--help' || arg === '-h') options.help = true;
     else if (arg === '--headed') options.headed = true;
     else if (arg === '--edge') {
+      if (options.edge !== undefined) throw refuse('give --edge only once');
       if (!args[i + 1] || args[i + 1].startsWith('--')) throw refuse('--edge needs the path to msedge');
       options.edge = args[++i];
     }
@@ -64,6 +66,8 @@ function parseArgs(args) {
       (options.browserArgs ??= []).push(args[++i]);
     }
     else if (arg === '--timeout-ms') {
+      if (sawTimeout) throw refuse('give --timeout-ms only once');
+      sawTimeout = true;
       if (!/^\d+$/.test(args[i + 1] || '')) throw refuse('--timeout-ms needs a whole number of milliseconds, got ' + (args[i + 1] ?? 'nothing'));
       options.timeoutMs = timeoutArg(args[++i], refuse);
     }
@@ -88,6 +92,7 @@ function parseArgs(args) {
     else if (arg === '--allow-fallback') options.allowFallback = true;
     // Print the whole report instead of writing it to a file.
     else if (arg === '--json') options.json = true;
+    else if (!arg.startsWith('-')) throw refuse('unexpected argument "' + arg + '"');
     else throw refuse('unknown option ' + arg);
   }
   if (options.force && options.only && options.only.includes('fixtures')) {
@@ -1772,7 +1777,7 @@ function replayPhrase(replay) {
 
 async function main(args = process.argv.slice(2), run = runAll, dir = OUT) {
   const options = parseArgs(args);
-  if (options.help) { console.log(USAGE); return; }
+  if (options.help) { console.log(options.json ? require('./record.js').success('browser', { usage: USAGE }) : USAGE); return; }
   let report, failure;
   try { report = await run(options); } catch (error) { failure = error; report = error.report; }
   if (report) {

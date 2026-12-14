@@ -224,3 +224,24 @@ test('the coverage check goes red when a corpus piece that alone draws a used ca
   assert.ok(!callsIn("const mode = 'xor';").has('globalCompositeOperation=xor'));
   assert.ok(callsIn("g.filter = 'blur(2px)';").has('filter') && !callsIn("if (tex.filter === 'nearest') g.filter = 'none';").has('filter'));
 });
+
+test('parity CLI parser hardens values, bounds, duplicates, positional args and --json errors', async () => {
+  const { spawnSync } = require('node:child_process');
+  const tool = path.join(__dirname, '..', 'tools', 'parity.js');
+  for (const [args, pattern] of [
+    [['--a', '--b', 'edge'], /parity: --a needs a value/],
+    [['--a', '', '--b', 'edge'], /parity: --a needs a value/],
+    [['--a', 'edge', '--a', 'edge', '--b', 'edge'], /parity: give --a only once/],
+    [['--a', 'edge', '--b', 'edge', '--b', 'edge'], /parity: give --b only once/],
+    [['--a', 'edge', '--b', 'edge', '--pieces', 'a', '--pieces', 'b'], /parity: give --pieces only once/],
+    [['--a', 'edge', '--b', 'edge', '--timeout-ms', '100', '--timeout-ms', '200'], /parity: give --timeout-ms only once/],
+    [['--a', 'edge', '--b', 'edge', '--timeout-ms', '1e5'], /parity: --timeout-ms takes a whole number/],
+    [['--a', 'edge', '--b', 'edge', '--timeout-ms', '2147483648'], /parity: --timeout-ms takes a whole number/],
+    [['--a', 'edge', '--b', 'edge', 'extra'], /parity: unexpected argument "extra"/],
+  ]) assert.throws(() => parity.parseArgs(args), pattern, args.join(' '));
+
+  const bad = spawnSync(process.execPath, [tool, '--a', 'edge', '--b', 'edge', '--piec', 'paths', '--json'], { encoding: 'utf8' });
+  assert.equal(bad.status, 1);
+  const rec = JSON.parse(bad.stdout.trim());
+  assert.deepEqual(rec, { ok: false, error: { code: 'unknown-option', message: 'parity: unknown option --piec', got: '--piec', hint: '--pieces' } });
+});

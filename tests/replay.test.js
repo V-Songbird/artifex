@@ -2387,3 +2387,26 @@ test('replay --json emits ok: false on mismatch or dumpError while keeping ok: t
     assert.match(plainOut[0], /against its recipe at seed 4 instead of its own seed 1: differs;/);
   });
 });
+
+test('replay parseArgs refuses duplicate flags and non-integer --seed encodings, and supports --help --json', async (t) => {
+  for (const [args, pattern] of [
+    [['a.mp4', '--edge', 'a', '--edge', 'b'], /replay: give --edge only once/],
+    [['a.mp4', '--timeout-ms', '100', '--timeout-ms', '200'], /replay: give --timeout-ms only once/],
+    [['a.mp4', '--seed', '1', '--seed', '2'], /replay: give --seed only once/],
+    [['a.mp4', '--dump', 'd1', '--dump', 'd2'], /replay: give --dump only once/],
+    [['a.mp4', '--save-frames', '0', '--save-frames', '1'], /replay: give --save-frames only once/],
+    [['a.mp4', '--lag', 'b.mp4', '--lag', 'c.mp4', '--at', '1'], /replay: give --lag only once/],
+    [['a.mp4', '--lag', 'b.mp4', '--at', '1', '--at', '2'], /replay: give --at only once/],
+    [['a.mp4', '--lag', 'b.mp4', '--at', '1', '--region', '0,0,1,1', '--region', '0,0,2,2'], /replay: give --region only once/],
+    [['a.svg', '--seed', '1e2'], /replay: --seed takes a whole number, 0 or more/],
+    [['a.svg', '--seed', '4294967296'], /replay: --seed takes a whole number, 0 or more/],
+  ]) assert.throws(() => parseArgs(args), pattern, args.join(' '));
+
+  const out = [];
+  t.mock.method(console, 'log', (line) => out.push(String(line)));
+  try { await main(['--help', '--json']); } finally { t.mock.restoreAll(); }
+  const rec = JSON.parse(out[0]);
+  assert.equal(rec.ok, true);
+  assert.equal(rec.tool, 'replay');
+  assert.match(rec.usage, /^usage: artifex replay /);
+});

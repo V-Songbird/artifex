@@ -718,3 +718,26 @@ test('inpaintMask fills occluded pixels smoothly across multi-scale holes while 
   assert.throws(() => inpaintMask({ w, h, channels: 3, data: damaged }, new Uint8Array(5)), /RangeError: inpaintMask: mask length must be/);
   assert.throws(() => inpaintMask({ w, h, channels: 3, data: damaged }, hole, { passes: 0 }), /RangeError: inpaintMask: passes/);
 });
+
+test('tools/image.js CLI refuses single-hyphen unknown options, empty values and duplicate flags, and supports --help --json', async (t) => {
+  const { parseArgs, main, USAGE } = require('../tools/image.js');
+  const given = ['a.png', '--source', 's', '--rights', 'r'];
+  for (const [args, pattern] of [
+    [[...given, '-x'], /image: unknown option -x/],
+    [['-p', '--source', 's', '--rights', 'r'], /image: unknown option -p/],
+    [[...given, '-'], /image: unknown option -/],
+    [['a.png', '--source', '', '--rights', 'r'], /image: --source needs a value/],
+    [[...given, '--out', 'a.image.js', '--out', 'b.image.js'], /image: give --out only once/],
+    [[...given, '--source', 'other'], /image: give --source only once/],
+    [[...given, '--rights', 'other'], /image: give --rights only once/],
+    [[...given, '--width', '10', '--width', '20'], /image: give --width only once/],
+    [[...given, '--channels', '1', '--channels', '3'], /image: give --channels only once/],
+    [[...given, '--edge', 'a', '--edge', 'b'], /image: give --edge only once/],
+    [[...given, '--timeout-ms', '100', '--timeout-ms', '200'], /image: give --timeout-ms only once/],
+  ]) assert.throws(() => parseArgs(args), pattern, args.join(' '));
+
+  const out = [];
+  t.mock.method(console, 'log', (line) => out.push(String(line)));
+  try { await main(['--help', '--json']); } finally { t.mock.restoreAll(); }
+  assert.deepEqual(JSON.parse(out[0]), { ok: true, tool: 'image', usage: USAGE });
+});

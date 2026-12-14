@@ -32,31 +32,48 @@ const refuse = (cause) => new Error('image: ' + cause + '\n' + USAGE);
 
 function parseArgs(args) {
   const out = { image: null, out: null, source: null, rights: null, width: null, channels: null, raw: false, noTrim: false, browser: {} };
+  let sawTimeout = false;
   const value = (i) => {
-    if (args[i + 1] === undefined || args[i + 1].startsWith('--')) throw refuse(args[i] + ' needs a value');
+    if (args[i + 1] === undefined || !args[i + 1] || args[i + 1].startsWith('--')) throw refuse(args[i] + ' needs a value');
     return args[i + 1];
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === '--out') out.out = value(i++);
-    else if (a === '--source' || a === '--rights') out[a.slice(2)] = value(i++);
+    if (a === '--out') {
+      if (out.out !== null) throw refuse('give --out only once');
+      out.out = value(i++);
+    }
+    else if (a === '--source' || a === '--rights') {
+      const k = a.slice(2);
+      if (out[k] !== null) throw refuse('give ' + a + ' only once');
+      out[k] = value(i++);
+    }
     else if (a === '--width') {
+      if (out.width !== null) throw refuse('give --width only once');
       const text = value(i++);
       if (!/^[1-9]\d*$/.test(text)) throw refuse('--width takes a whole number of pixels, 1 or more, got ' + text);
       out.width = Number(text);
     }
     else if (a === '--channels') {
+      if (out.channels !== null) throw refuse('give --channels only once');
       const text = value(i++);
       if (!['1', '3', '4'].includes(text)) throw refuse('--channels takes 1 (grey), 3 (RGB) or 4 (RGBA), got ' + text);
       out.channels = Number(text);
     }
     else if (a === '--raw') out.raw = true;
     else if (a === '--no-trim') out.noTrim = true;
-    else if (a === '--edge') out.browser.edge = value(i++);
-    else if (a === '--timeout-ms') out.browser.timeoutMs = timeoutArg(value(i++), refuse, { max: 3600000 });
+    else if (a === '--edge') {
+      if (out.browser.edge !== undefined) throw refuse('give --edge only once');
+      out.browser.edge = value(i++);
+    }
+    else if (a === '--timeout-ms') {
+      if (sawTimeout) throw refuse('give --timeout-ms only once');
+      sawTimeout = true;
+      out.browser.timeoutMs = timeoutArg(value(i++), refuse, { max: 3600000 });
+    }
     else if (a === '--headed') out.browser.headed = true;
     else if (a === '--json') out.json = true;
-    else if (a.startsWith('--')) throw refuse('unknown option ' + a);
+    else if (a.startsWith('-')) throw refuse('unknown option ' + a);
     else if (out.image) throw refuse('one image per module, got "' + out.image + '" and "' + a + '"');
     else out.image = a;
   }
@@ -278,7 +295,9 @@ function imageModule(decoded, options, name) {
 }
 
 async function main(args = process.argv.slice(2), cwd = callerDirectory(), edge = withEdge) {
-  if (args.includes('--help') || args.includes('-h')) return console.log(USAGE);
+  if (args.includes('--help') || args.includes('-h')) {
+    return console.log(args.includes('--json') ? success('image', { usage: USAGE }) : USAGE);
+  }
   const started = Date.now();
   const options = parseArgs(args);
   const file = path.resolve(cwd, options.image);

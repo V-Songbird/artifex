@@ -66,6 +66,7 @@ function parseArgs(args, { parallelism = os.availableParallelism() } = {}) {
     slowest: null,
     failFast: false,
   };
+  let sawBase = false, sawConcurrency = false, sawLockTimeout = false, sawSlowest = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--all') out.all = true;
@@ -73,21 +74,29 @@ function parseArgs(args, { parallelism = os.availableParallelism() } = {}) {
     else if (a === '--timings') out.timings = true;
     else if (a === '--fail-fast') out.failFast = true;
     else if (a === '--base') {
+      if (sawBase) throw new Error('give --base only once');
+      sawBase = true;
       out.base = args[++i];
-      if (!out.base) throw new Error('--base needs a branch or commit');
+      if (!out.base || out.base.startsWith('-')) throw new Error('--base needs a branch or commit');
     } else if (a === '--concurrency') {
+      if (sawConcurrency) throw new Error('give --concurrency only once');
+      sawConcurrency = true;
       const raw = args[++i];
       out.concurrency = Number(raw);
       if (raw === undefined || !/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(out.concurrency)) {
         throw new Error(`--concurrency needs a whole number of 1 or more, got "${raw}"`);
       }
     } else if (a === '--lock-timeout-ms') {
+      if (sawLockTimeout) throw new Error('give --lock-timeout-ms only once');
+      sawLockTimeout = true;
       const raw = args[++i];
       out.lockTimeoutMs = Number(raw);
       if (raw === undefined || !/^\d+$/.test(raw) || out.lockTimeoutMs > 2147483647) {
         throw new Error(`--lock-timeout-ms needs a whole number of milliseconds from 0 to 2147483647, got "${raw}"`);
       }
     } else if (a === '--slowest') {
+      if (sawSlowest) throw new Error('give --slowest only once');
+      sawSlowest = true;
       const next = args[i + 1];
       if (next === undefined || /^--/.test(next) || next === '-h') {
         out.slowest = 10;
@@ -116,10 +125,27 @@ function specPath(spec, from) {
   return path.posix.join(path.posix.dirname(from), spec);
 }
 
-const EXACT_QUALIFIED = /^(?:<library root>\/|(?:\.\.?\/)+|[\w.-]+\/)(?:[\w.-]+\/)*[\w.-]+\.(?:c?js|json|md)$/;
-const EXACT_BARE = /^[\w.-]+\.(?:c?js|json|md)$/;
+const EXT = '(?:c?js|json|jsonl|md|txt|LICENSE|yaml|png|svg)';
+const EXACT_QUALIFIED = new RegExp(`^(?:<library root>\\/|(?:\.\.?\\/)+|[\\w.-]+\\/)(?:[\\w.-]+\\/)*[\\w.-]+\\.${EXT}$`);
+const EXACT_BARE = new RegExp(`^[\\w.-]+\\.${EXT}$`);
+const JOINED_EXT = new RegExp(`\\.${EXT}$`);
 const REQUIRE_CALL = /(?<![\w$.])require\s*\(\s*(['"])/g;
-const PATH_JOIN_CALL = /\bpath\.(?:posix\.|win32\.)?(?:join|resolve)\s*\(([^)]+)\)/g;
+const PATH_JOIN_OPEN = /\bpath\.(?:posix\.|win32\.)?(?:join|resolve)\s*\(/g;
+
+/** Argument spans `[start, end]` of every `path.join(...)` / `path.resolve(...)` call, keeping nested calls intact. */
+function pathJoinSpans(codeOnly) {
+  const spans = [];
+  for (const m of codeOnly.matchAll(PATH_JOIN_OPEN)) {
+    const start = m.index + m[0].length;
+    let depth = 1, i = start;
+    for (; i < codeOnly.length && depth > 0; i++) {
+      if (codeOnly[i] === '(') depth++;
+      else if (codeOnly[i] === ')') depth--;
+    }
+    if (depth === 0) spans.push([start, i - 1]);
+  }
+  return spans;
+}
 
 /** Strip `const MUTATIONS = [ ... ]` from negative.js so patch target specs do not become graph edges. */
 function stripMutations(src) {
@@ -218,9 +244,7 @@ function edges(files, read) {
       const dir = path.posix.dirname(f);
       const stringRanges = ranges.filter(([kind]) => kind === 'string');
       let sr = 0;
-      for (const m of codeOnly.matchAll(PATH_JOIN_CALL)) {
-        const start = m.index + m[0].indexOf('(') + 1;
-        const end = m.index + m[0].length - 1;
+      for (const [start, end] of pathJoinSpans(codeOnly)) {
         while (sr < stringRanges.length && stringRanges[sr][2] < start) sr++;
         const lits = [];
         for (let k = sr; k < stringRanges.length && stringRanges[k][1] <= end; k++) {
@@ -229,7 +253,7 @@ function edges(files, read) {
         }
         for (let i = 0; i < lits.length; i++) {
           const joined = lits.slice(i).join('/');
-          if (!/\.(?:c?js|json|md)$/.test(joined)) continue;
+          if (!JOINED_EXT.test(joined)) continue;
           const fromRoot = path.posix.normalize(joined);
           if (known.has(fromRoot)) { deps.add(fromRoot); break; }
           const fromDir = path.posix.normalize(path.posix.join(dir, joined));
@@ -264,19 +288,56 @@ function edges(files, read) {
 // and tools a sample requires are edges from those docs, so only the docs and core/
 // (a sample may reach a core module through a path the docs do not spell) are listed.
 const READS = {
-  'tests/skill-samples.test.js': [/^skills\/artifex\/(?:SKILL|reference\/[^/]+)\.md$/, /^core\//],
+  'tests/api-cli.test.js': { match: [/^core\/[^/]+\.js$/, /^docs\/apis\/[^/]+\.md$/, /^skills\/artifex\/styles\/kit\.js$/] },
+  'tests/cli-help.test.js': { match: [/^tools\/[^/]+\.js$/], follow: [/^tools\/[^/]+\.js$/] },
+  'tests/examples.test.js': {
+    match: [/^core\/[^/]+\.js$/, /^examples\/[^/]+\.c?js$/, /^tools\/fixtures\/[^/]+\.cjs$/],
+    follow: [/^examples\/[^/]+\.c?js$/, /^tools\/fixtures\/[^/]+\.cjs$/],
+  },
+  'tests/film-fixtures.test.js': { match: [/^tests\/fixtures\/[^/]+\.cjs$/], follow: [/^tests\/fixtures\/[^/]+\.cjs$/] },
+  'tests/mutation-patches.test.js': { match: [/^tests\/(?:[^/]+\.test\.js|negative\.js)$/, /^core\//, /^tools\//, /^skills\/artifex\//] },
+  'tests/parity.test.js': {
+    match: [/^tests\/fixtures\/parity\/(?:backends\/)?[^/]+\.cjs$/, /^examples\/[^/]+\.c?js$/, /^core\/[^/]+\.js$/],
+    follow: [/^tests\/fixtures\/parity\/(?:backends\/)?[^/]+\.cjs$/, /^examples\/[^/]+\.c?js$/],
+  },
+  'tests/plugin-manifests.test.js': {
+    match: [/^plugin\.json$/, /^\.claude-plugin\/[^/]+\.json$/, /^\.agents\/plugins\/[^/]+\.json$/, /^skills\/[^/]+\/SKILL\.md$/, /^skills\/[^/]+\/agents\/openai\.yaml$/, /^LICENSE$/, /^assets\/icon\.png$/],
+  },
+  'tests/runtime-error-locations.test.js': {
+    match: [/^tests\/fixtures\/runtime-errors\/[^/]+$/],
+    follow: [/^tests\/fixtures\/runtime-errors\/[^/]+$/],
+  },
+  'tests/skill-commands.test.js': { match: [/^skills\/artifex\/(?:SKILL|reference\/[^/]+)\.md$/, /^tools\/[^/]+\.js$/] },
+  'tests/skill-exports.test.js': { match: [/^core\/[^/]+\.js$/] },
+  'tests/skill-limits.test.js': { match: [/^skills\//] },
+  'tests/skill-links.test.js': { match: [/\.md$/, /^skills\//, /^docs\/(?:apis|knowledge)\//, /^README\.md$/, /^AGENTS\.md$/, /^CLAUDE\.md$/, /^\.github\//] },
+  'tests/skill-samples.test.js': {
+    match: [/^skills\/artifex\/(?:SKILL|reference\/[^/]+)\.md$/, /^core\//],
+    follow: [/^skills\/artifex\/(?:SKILL|reference\/[^/]+)\.md$/],
+  },
+  'tests/styles.test.js': { match: [/^skills\/artifex\/styles\//], follow: [/^skills\/artifex\/styles\/[^/]+\.js$/] },
+  'tests/vendored.test.js': { match: [/^core\/[^/]+\.(?:js|LICENSE)$/] },
 };
 
 /** The tests whose dependencies, followed to the end, include a changed file. */
 function affected(tests, deps, changed) {
   const hit = new Set(changed);
   return tests.filter((t) => {
-    const reads = READS[t] || [];
-    if (reads.some((re) => changed.some((f) => re.test(f)))) return true;
+    const rule = READS[t];
+    const match = Array.isArray(rule) ? rule : (rule && rule.match) || [];
+    const follow = Array.isArray(rule) ? rule : (rule && rule.follow) || [];
+    if (match.some((re) => changed.some((f) => re.test(f)))) return true;
     const seen = new Set([t]);
     const stack = [t];
-    // The Markdown files it reads are dependencies too, so what their samples require is reached.
-    if (reads.length) for (const f of deps.keys()) if (f.endsWith('.md') && reads.some((re) => re.test(f))) { seen.add(f); stack.push(f); }
+    // The files a directory scan executes or resolves transitively are dependencies too, so what they require is reached.
+    if (follow.length) {
+      for (const f of deps.keys()) {
+        if ((f.endsWith('.md') || /\.c?js$/.test(f)) && follow.some((re) => re.test(f))) {
+          seen.add(f);
+          stack.push(f);
+        }
+      }
+    }
     while (stack.length) {
       const f = stack.pop();
       if (hit.has(f)) return true;

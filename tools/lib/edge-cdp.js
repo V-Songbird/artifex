@@ -58,7 +58,9 @@ const RASTER = { gpu: [], software: ['--disable-accelerated-2d-canvas'] };
 
 // A --raster value, refused by `refuse` unless it is gpu or software.
 function rasterArg(text, refuse) {
-  if (!Object.hasOwn(RASTER, text)) throw refuse('--raster takes gpu or software, got ' + text);
+  if (text === undefined || !Object.hasOwn(RASTER, text)) {
+    throw refuse('--raster takes gpu or software, got ' + (text === '' ? '""' : (text ?? 'nothing')));
+  }
   return text;
 }
 
@@ -102,10 +104,11 @@ async function confirmRaster(client, options, context) {
 // tool's own error, told the default it keeps and, after "milliseconds", any `per`.
 // max is clamped to 2147483647, setTimeout's limit: past it Node waits 1 ms instead.
 function timeoutArg(text, refuse, { min = 100, max = 300000, fallback = TIMEOUT_MS, per = '' } = {}) {
+  if (text === undefined) text = 'nothing';
   const ms = Number(text);
   max = Math.min(max, 2147483647);
   if (!/^\d+$/.test(text) || ms < min || ms > max) {
-    throw refuse('--timeout-ms takes an integer from ' + min + ' to ' + max + ' milliseconds' + per + ' (default ' + fallback + '), got ' + text);
+    throw refuse('--timeout-ms takes an integer from ' + min + ' to ' + max + ' milliseconds' + per + ' (default ' + fallback + '), got ' + (text === '' ? '""' : text));
   }
   return ms;
 }
@@ -326,7 +329,9 @@ async function evaluateInPieces(client, expression, piece = PIECE_CHARS) {
   let text = '';
   for (let at = 0; at < length; at += piece) text += await evaluate(client, 'globalThis.__artifexValue.slice(' + at + ', ' + (at + piece) + ')');
   await evaluate(client, 'delete globalThis.__artifexValue');
-  return JSON.parse(text);
+  try { return JSON.parse(text); } catch (e) {
+    throw new Error('browser: invalid JSON reply from page: ' + e.message, { cause: e });
+  }
 }
 
 async function servePage(page, file = null) {

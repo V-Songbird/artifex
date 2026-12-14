@@ -31,21 +31,29 @@ const refuse = (cause) => new Error('doctor: ' + cause + '\n' + USAGE);
 
 function parseArgs(args) {
   const options = { need: [], edge: undefined, timeoutMs: TIMEOUT_MS, json: false, human: false, help: false };
+  let sawNeed = false, sawTimeout = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--help' || arg === '-h') options.help = true;
     else if (arg === '--json') options.json = true;
     else if (arg === '--human') options.human = true;
     else if (arg === '--need') {
+      if (sawNeed) throw refuse('give --need only once');
+      sawNeed = true;
       const names = (args[i + 1] ?? '').split(',');
       const wrong = args[i + 1] === undefined ? 'nothing' : names.filter((name) => !OUTPUTS.includes(name)).map((name) => name || '""').join(', ');
       if (wrong) throw refuse('--need takes svg, page, png or mp4, comma-separated, got ' + wrong);
-      options.need = names;
+      options.need = [...new Set(names)];
       i++;
     } else if (arg === '--edge') {
+      if (options.edge !== undefined) throw refuse('give --edge only once');
       if (!args[i + 1] || args[i + 1].startsWith('--')) throw refuse('--edge needs the path to the browser');
       options.edge = args[++i];
-    } else if (arg === '--timeout-ms') options.timeoutMs = timeoutArg(args[++i] ?? 'nothing', refuse, { fallback: TIMEOUT_MS });
+    } else if (arg === '--timeout-ms') {
+      if (sawTimeout) throw refuse('give --timeout-ms only once');
+      sawTimeout = true;
+      options.timeoutMs = timeoutArg(args[++i] ?? 'nothing', refuse, { fallback: TIMEOUT_MS });
+    }
     else if (arg.startsWith('-')) throw refuse('unknown option ' + arg);
     else throw refuse('unexpected argument "' + arg + '"');
   }

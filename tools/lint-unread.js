@@ -31,13 +31,22 @@ const DIRS = ['core', 'examples', 'tests', 'tools'];
 // Control-flow keywords read as member declarations at the same indent.
 const KEYWORDS = new Set(['if', 'for', 'while', 'switch', 'return', 'catch', 'constructor', 'else', 'try', 'do']);
 
-function sources() {
+// Recursive scan of handwritten source folders, ordered deterministically.
+function sources(root = ROOT) {
   const out = [];
-  for (const d of DIRS) {
-    for (const f of fs.readdirSync(path.join(ROOT, d))) {
-      if (/\.c?js$/.test(f)) out.push([`${d}/${f}`, fs.readFileSync(path.join(ROOT, d, f), 'utf8')]);
+  const walk = (dir) => {
+    const entries = fs.readdirSync(path.join(root, dir), { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const rel = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) walk(rel);
+      } else if (/\.c?js$/.test(entry.name)) {
+        out.push([rel, fs.readFileSync(path.join(root, rel), 'utf8')]);
+      }
     }
-  }
+  };
+  for (const d of DIRS) walk(d);
   return out;
 }
 
@@ -148,12 +157,37 @@ function pattern(src, at) {
   return src.slice(at);
 }
 
-// Top-level declarations and, in a file that defines a class, its members.
+// Top-level declarations (including async/generator functions, var, and comma-separated bindings) and class members.
 function declarations(src) {
   const names = new Map();
-  for (const m of src.matchAll(/^(?:const|let|function|class)\s+([A-Za-z_$][\w$]*)/gm)) names.set(m[1], 'declared');
-  for (const m of src.matchAll(/^(?:const|let)\s*([{[])/gm)) {
-    for (const name of bindings(pattern(src, m.index + m[0].length - 1))) names.set(name, 'destructured');
+  for (const m of src.matchAll(/^(?:async\s+)?function\s*\*?\s+([A-Za-z_$][\w$]*)/gm)) names.set(m[1], 'declared');
+  for (const m of src.matchAll(/^class\s+([A-Za-z_$][\w$]*)/gm)) names.set(m[1], 'declared');
+  for (const m of src.matchAll(/^(?:const|let|var)\s+(?=[A-Za-z_${[])/gm)) {
+    let i = m.index + m[0].length;
+    while (i < src.length) {
+      while (i < src.length && /[ \t\r\n]/.test(src[i])) i++;
+      if (src[i] === '{' || src[i] === '[') {
+        const pat = pattern(src, i);
+        for (const name of bindings(pat)) names.set(name, 'destructured');
+        i += pat.length;
+      } else {
+        const id = /^[A-Za-z_$][\w$]*/.exec(src.slice(i));
+        if (!id) break;
+        names.set(id[0], 'declared');
+        i += id[0].length;
+      }
+      let depth = 0, prev = '';
+      for (; i < src.length; i++) {
+        const ch = src[i];
+        if (ch === '(' || ch === '[' || ch === '{') depth++;
+        else if (ch === ')' || ch === ']' || ch === '}') depth--;
+        else if (depth === 0 && (ch === ',' || ch === ';')) break;
+        else if (ch === '\n' && depth === 0 && prev !== '=' && prev !== ',') break;
+        if (!/[ \t\r\n]/.test(ch)) prev = ch;
+      }
+      if (src[i] === ',') { i++; continue; }
+      break;
+    }
   }
   return names;
 }
@@ -279,4 +313,4 @@ if (require.main === module) {
   else main();
 }
 
-module.exports = { bindings, pattern, topLevel, unreadContractKeys, unreadNames };
+module.exports = { bindings, pattern, topLevel, unreadContractKeys, unreadNames, sources, declarations };

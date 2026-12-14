@@ -100,3 +100,45 @@ test('gallery: a pull request adds one new item, a folder of its own, and nothin
   commit('change dots');
   await t.test('a change to an item already there', () => assert.throws(() => gallery.oneNewItem(dir, added), /gallery: dots is already in the gallery/));
 });
+
+test('gallery: parseArgs hardens --base, supports --json and --help --json, and refuses unknown flags via CLI', async (t) => {
+  const { spawnSync } = require('node:child_process');
+  const tool = path.join(__dirname, '..', 'tools', 'gallery.js');
+  for (const [args, pattern] of [
+    [['dir', '--base'], /gallery: --base needs a value/],
+    [['dir', '--base', ''], /gallery: --base needs a value/],
+    [['dir', '--base', '-p'], /gallery: --base needs a value/],
+    [['dir', '--base', '--json'], /gallery: --base needs a value/],
+    [['dir', '--base', 'main', '--base', 'dev'], /gallery: give --base only once/],
+    [['dir', '-x'], /gallery: unknown option -x/],
+  ]) {
+    assert.throws(() => gallery.parseArgs(args), pattern, args.join(' '));
+  }
+  assert.throws(() => gallery.oneNewItem(FIXTURE, '-rf'), /gallery: --base needs a git revision/);
+
+  const helpJson = [];
+  await gallery.main(['--help', '--json'], (line) => helpJson.push(line));
+  assert.deepEqual(JSON.parse(helpJson[0]), { ok: true, tool: 'gallery', usage: gallery.USAGE });
+
+  const out = [], err = [];
+  t.mock.method(console, 'error', (line) => err.push(String(line)));
+  try {
+    await gallery.main([FIXTURE, '--json'], (line) => out.push(String(line)));
+  } finally {
+    t.mock.restoreAll();
+  }
+  const rec = JSON.parse(out[0]);
+  assert.equal(rec.ok, true);
+  assert.equal(rec.tool, 'gallery');
+  assert.deepEqual(rec.items, ['dots']);
+  assert.equal(rec.count, 1);
+  assert.ok(err.some((l) => l.includes('gallery: dots: read and proved')));
+
+  const refused = spawnSync(process.execPath, [tool, FIXTURE, '--bs', 'main', '--json'], { encoding: 'utf8' });
+  assert.equal(refused.status, 1);
+  const bad = JSON.parse(refused.stdout.trim());
+  assert.equal(bad.ok, false);
+  assert.equal(bad.error.code, 'unknown-option');
+  assert.equal(bad.error.got, '--bs');
+  assert.equal(bad.error.hint, '--base');
+});

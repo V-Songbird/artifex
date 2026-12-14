@@ -246,3 +246,25 @@ test('replay and flashes --json: one compact line with ok and tool', async (t) =
   const rec = only(counted.out.join('\n'));
   assert.deepEqual([rec.ok, rec.tool, rec.general, rec.browser], [true, 'flashes', 0, 'Edge/1']);
 });
+
+test('record.js failure strips multi-line usage blocks, handles =values for hints and handles non-Error throws safely', async (t) => {
+  const { failure, cli } = require('../tools/record.js');
+  const multiUsage = 'usage: node tools/parity.js --a <backend> --b <backend> [--pieces <name,...>] [--timeout-ms N] [--json]\n  a backend is edge or path';
+  const multi = failure(new Error('parity: unknown option --piec\n' + multiUsage));
+  assert.deepEqual(multi, { code: 'unknown-option', message: 'parity: unknown option --piec', got: '--piec', hint: '--pieces' });
+
+  const eq = failure(new Error('still: unknown option --sed=3\nusage: artifex still <piece> [--seed n] [--edge PATH] [--json]'));
+  assert.deepEqual(eq, { code: 'unknown-option', message: 'still: unknown option --sed=3', got: '--sed=3', hint: '--seed' });
+
+  const errLines = [], outLines = [];
+  const savedExit = process.exitCode;
+  t.mock.method(console, 'error', (line) => errLines.push(String(line)));
+  try {
+    cli(() => { throw 'raw string failure'; }, ['--json'], (line) => outLines.push(String(line)));
+  } finally {
+    process.exitCode = savedExit;
+    t.mock.restoreAll();
+  }
+  assert.deepEqual(errLines, ['raw string failure']);
+  assert.deepEqual(only(outLines[0]), { ok: false, error: { code: 'refused', message: 'raw string failure' } });
+});

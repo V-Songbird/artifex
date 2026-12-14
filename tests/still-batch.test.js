@@ -97,3 +97,25 @@ test('still: an SVG list writes a file a frame and lists each with its second an
   assert.equal(printed.length, 1);
   assert.equal(said.filter((line) => line.startsWith('still: ')).length, 2, 'a line for each file');
 });
+
+test('still: parseArgs refuses empty/blank numeric values and duplicate flags, and supports --help --json', async () => {
+  for (const [args, pattern] of [
+    [['specimen', '--at', ''], /still: --at needs a value/],
+    [['specimen', '--at', '   '], /still: --at must be a number of seconds, 0 or more/],
+    [['specimen', '--scale', '   '], /still: --scale must be a positive number/],
+    [['specimen', '--out', 'a.png', '--out', 'b.png'], /still: give --out only once/],
+    [['--style', 'a', '--style', 'b'], /still: give --style only once/],
+    [['specimen', '--seed', '1', '--seed', '2'], /still: give --seed only once/],
+    [['readout', '--at', '0', '--at', '1'], /still: give --at only once/],
+    [['specimen', '--scale', '1', '--scale', '2'], /still: give --scale only once/],
+    [['specimen', '--edge', 'a', '--edge', 'b'], /still: give --edge only once/],
+    [['specimen', '--timeout-ms', '100', '--timeout-ms', '200'], /still: give --timeout-ms only once/],
+  ]) assert.throws(() => parseArgs(args), pattern, args.join(' '));
+
+  const printed = [];
+  await main(['--help', '--json'], drawStill, ROOT, (line) => printed.push(line));
+  const rec = JSON.parse(printed[0]);
+  assert.equal(rec.ok, true);
+  assert.equal(rec.tool, 'still');
+  assert.match(rec.usage, /^usage: artifex still /);
+});

@@ -362,4 +362,14 @@ test('doctor: --json is idempotent with default JSON and --human prints a plain-
     assert.match(rootSummary, /\(root\) \| failed \(5 ms\)/);
     assert.match(rootSummary, /browser: failed to start \(install: \/usr\/bin\/chromium\)/);
   });
+
+  await t.test('parseArgs deduplicates --need and refuses duplicate value flags or empty --edge', () => {
+    assert.deepEqual(parseArgs(['--need', 'png,mp4,png']).need, ['png', 'mp4']);
+    for (const [args, pattern] of [
+      [['--need', 'png', '--need', 'svg'], /doctor: give --need only once/],
+      [['--edge', 'a', '--edge', 'b'], /doctor: give --edge only once/],
+      [['--edge', ''], /doctor: --edge needs the path to the browser/],
+      [['--timeout-ms', '500', '--timeout-ms', '1000'], /doctor: give --timeout-ms only once/],
+    ]) assert.throws(() => parseArgs(args), pattern, args.join(' '));
+  });
 });

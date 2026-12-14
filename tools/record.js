@@ -37,7 +37,14 @@ function setErrorAt(fn) {
  */
 function failure(error, { errorAt = errorAtHook } = {}) {
   const lines = String(error && error.message !== undefined ? error.message : error).split('\n');
-  const usage = /^usage: /.test(lines.at(-1)) && lines.length > 1 ? lines.pop() : null;
+  let usageAt = -1;
+  for (let i = lines.length - 1; i > 0; i--) {
+    if (/^usage: /.test(lines[i])) {
+      if (lines.slice(i + 1).every((l) => /^\s+\S/.test(l))) usageAt = i;
+      break;
+    }
+  }
+  const usage = usageAt > 0 ? lines.splice(usageAt).join('\n') : null;
   const message = lines.join('\n');
   const unknown = /^[\w -]+: unknown option (\S+)$/.exec(message);
   const d = (error && error.diagnostic) || {};
@@ -48,7 +55,8 @@ function failure(error, { errorAt = errorAtHook } = {}) {
   if (unknown) {
     const flags = [...new Set((usage || '').match(/--[a-z][\w-]*/g) || [])];
     out.got = unknown[1];
-    if (flags.length) out.hint = flags.reduce((a, b) => (distance(unknown[1], b) < distance(unknown[1], a) ? b : a));
+    const stem = unknown[1].startsWith('--') && unknown[1].includes('=') ? unknown[1].split('=')[0] : unknown[1];
+    if (flags.length) out.hint = flags.reduce((a, b) => (distance(stem, b) < distance(stem, a) ? b : a));
   }
   return out;
 }
@@ -59,7 +67,7 @@ function failure(error, { errorAt = errorAtHook } = {}) {
  */
 function cli(main, args = process.argv.slice(2), write = console.log) {
   const fail = (error) => {
-    console.error(error.message);
+    console.error(String(error && error.message !== undefined ? error.message : error));
     if (args.includes('--json')) write(JSON.stringify({ ok: false, error: failure(error) }));
     process.exitCode = 1;
   };

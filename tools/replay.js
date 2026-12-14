@@ -1508,6 +1508,7 @@ async function replayScenes(file, bytes, manifest, options, cwd) {
 
 function parseArgs(args) {
   const out = { file: null, piece: null, browser: {} };
+  let sawTimeout = false;
   const refuse = (cause) => new Error('replay: ' + cause + '\n' + USAGE);
   let i = 0;
   // Takes the value after option name, refusing a missing one or the next option.
@@ -1528,13 +1529,18 @@ function parseArgs(args) {
       if (out.style) throw refuse('one --style at a time');
       out.style = value(a, 'a style name; artifex styles lists them');
     }
-    else if (a === '--edge') out.browser.edge = value(a, 'the path to msedge');
+    else if (a === '--edge') {
+      if (out.browser.edge !== undefined) throw refuse('give --edge only once');
+      out.browser.edge = value(a, 'the path to msedge');
+    }
     // Where the redraw draws Canvas2D: a file drawn with --raster software replays with it.
     else if (a === '--raster') {
       if (out.raster) throw refuse('give --raster only once');
       out.raster = rasterArg(value(a, 'gpu or software'), refuse);
     }
     else if (a === '--timeout-ms') {
+      if (sawTimeout) throw refuse('give --timeout-ms only once');
+      sawTimeout = true;
       const ms = value(a, 'a number of milliseconds');
       // Per film: a joined MP4 gives each page this times the films it compares.
       out.browser.timeoutMs = timeoutArg(ms, refuse, { max: MAX_TIMEOUT_MS, per: ' per film' });
@@ -1542,15 +1548,32 @@ function parseArgs(args) {
     else if (a === '--headed') out.browser.headed = true;
     else if (a === '--json') out.json = true;
     else if (a === '--seed') {
-      const seed = Number(value(a, 'the seed to redraw the recipe at, a whole number'));
-      if (!Number.isSafeInteger(seed) || seed < 0) throw refuse('--seed takes a whole number, 0 or more');
+      if (out.seed !== undefined) throw refuse('give --seed only once');
+      const text = value(a, 'the seed to redraw the recipe at, a whole number');
+      const seed = Number(text);
+      if (!/^\d+$/.test(text) || seed > 0xffffffff) throw refuse('--seed takes a whole number, 0 or more');
       out.seed = seed;
     }
-    else if (a === '--dump') out.dump = value(a, 'a folder to write the soundtracks and their blocks into');
-    else if (a === '--save-frames') out.saveFrames = value(a, 'frame numbers or seconds ending in s, such as 0,24,2.5s');
-    else if (a === '--lag') out.lag = value(a, 'another MP4 film of the same piece');
-    else if (a === '--at') out.at = value(a, 'the frame or seconds of the beat to align, such as 60 or 2.5s');
-    else if (a === '--region') out.region = value(a, 'x,y,w,h in the piece\'s units, such as 100,80,200,150');
+    else if (a === '--dump') {
+      if (out.dump !== undefined) throw refuse('give --dump only once');
+      out.dump = value(a, 'a folder to write the soundtracks and their blocks into');
+    }
+    else if (a === '--save-frames') {
+      if (out.saveFrames !== undefined) throw refuse('give --save-frames only once');
+      out.saveFrames = value(a, 'frame numbers or seconds ending in s, such as 0,24,2.5s');
+    }
+    else if (a === '--lag') {
+      if (out.lag !== undefined) throw refuse('give --lag only once');
+      out.lag = value(a, 'another MP4 film of the same piece');
+    }
+    else if (a === '--at') {
+      if (out.at !== undefined) throw refuse('give --at only once');
+      out.at = value(a, 'the frame or seconds of the beat to align, such as 60 or 2.5s');
+    }
+    else if (a === '--region') {
+      if (out.region !== undefined) throw refuse('give --region only once');
+      out.region = value(a, 'x,y,w,h in the piece\'s units, such as 100,80,200,150');
+    }
     else if (a.startsWith('-')) throw refuse('unknown option ' + a);
     else if (out.file) throw refuse('one file at a time, got "' + out.file + '" and "' + a + '"');
     else out.file = a;
@@ -1574,6 +1597,7 @@ function reportDirectory(file, cwd = callerDirectory()) {
 // inside, so the output holds only the verdict, which names the first
 // difference, and its path.
 async function main(args = process.argv.slice(2), run = replay, dir) {
+  if (args.includes('--json') && (args.includes('--help') || args.includes('-h'))) return console.log(success('replay', { usage: USAGE }));
   if (args.includes('--help') || args.includes('-h')) return console.log(USAGE);
   const options = parseArgs(args);
   const result = await run(options.file, options);

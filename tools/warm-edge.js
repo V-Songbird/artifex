@@ -328,13 +328,15 @@ async function stop(file = STATE) {
 /** `--idle-ms`'s value: a whole number of milliseconds, at least a second. */
 function idleArg(text) {
   if (!/^\d+$/.test(text ?? '') || Number(text) < 1000 || Number(text) > 2147483647) {
-    throw new Error('edge: --idle-ms takes a whole number of milliseconds from 1000 to 2147483647 (default ' + IDLE_MS + '), got ' + (text ?? 'nothing') + '\n' + USAGE);
+    throw new Error('edge: --idle-ms takes a whole number of milliseconds from 1000 to 2147483647 (default ' + IDLE_MS + '), got ' + (text === '' ? '""' : (text ?? 'nothing')) + '\n' + USAGE);
   }
   return Number(text);
 }
 
 async function main(args = process.argv.slice(2), { file = STATE, log = console.log } = {}) {
-  if (args.includes('--help') || args.includes('-h')) return log(USAGE);
+  if (args.includes('--help') || args.includes('-h')) {
+    return log(args.includes('--json') ? success('edge', { usage: USAGE }) : USAGE);
+  }
   if (!args.length) throw new Error('edge: name a command\n' + USAGE);
   const command = args[0];
   if (!['start', 'status', 'stop', 'watch'].includes(command)) {
@@ -346,8 +348,9 @@ async function main(args = process.argv.slice(2), { file = STATE, log = console.
     idleMs = idleArg(args[1]);
   } else {
     for (let i = 1; i < args.length; i++) {
-      if (args[i] === '--json' && !json) json = true;
-      else if (command === 'start' && args[i] === '--idle-ms' && !sawIdle) {
+      if (args[i] === '--json') json = true;
+      else if (command === 'start' && args[i] === '--idle-ms') {
+        if (sawIdle) throw new Error('edge: give --idle-ms only once\n' + USAGE);
         sawIdle = true;
         idleMs = idleArg(args[++i]);
       } else {

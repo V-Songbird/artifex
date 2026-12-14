@@ -268,4 +268,17 @@ test('warm-edge CLI supports -h, --help, and --json records on success and refus
   assert.equal(rec.ok, false);
   assert.equal(rec.error.code, 'refused');
   assert.match(rec.error.message, /unknown command bogus --json/);
+
+  await assert.rejects(main(['start', '--idle-ms', '']), /--idle-ms takes a whole number .* got ""\n/);
+  await assert.rejects(main(['start', '--idle-ms', '1000', '--idle-ms', '2000']), /^Error: edge: give --idle-ms only once\n/);
+
+  const helpJson = [];
+  await main(['--help', '--json'], { file, log: (s) => helpJson.push(s) });
+  await main(['-h', '--json'], { file, log: (s) => helpJson.push(s) });
+  for (const raw of helpJson) {
+    const parsed = JSON.parse(raw);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.tool, 'edge');
+    assert.match(parsed.usage, /^usage: node tools\/warm-edge\.js /);
+  }
 });

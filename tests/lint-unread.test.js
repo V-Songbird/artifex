@@ -298,3 +298,36 @@ test('lint: a contract key read after a // inside a string has a consumer', () =
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('lint: scans subdirectories recursively and detects async, generator, var and multi-declarator bindings', () => {
+  const { sources, declarations, unreadNames } = require('../tools/lint-unread.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lint-unread-deep-'));
+  try {
+    for (const dir of ['core', 'examples', 'tests', 'tools/sub', 'tools/node_modules/ignored', 'tools/.hidden']) {
+      fs.mkdirSync(path.join(root, dir), { recursive: true });
+    }
+    fs.writeFileSync(path.join(root, 'tools', 'sub', 'helper.js'), [
+      'async function deadAsync() {}',
+      'function* deadGen() { yield 1; }',
+      'var deadVar = 1;',
+      'const usedConst = 1, deadSecond = fn(\n  usedConst\n), { deadDestr } = obj;',
+    ].join('\n'));
+    fs.writeFileSync(path.join(root, 'tools', 'node_modules', 'ignored', 'skip.js'), 'const ignored = 1;\n');
+    fs.writeFileSync(path.join(root, 'tools', '.hidden', 'skip.js'), 'const hidden = 1;\n');
+
+    const scanned = sources(root);
+    assert.deepEqual(scanned.map(([f]) => f), ['tools/sub/helper.js']);
+    assert.deepEqual([...declarations(scanned[0][1]).keys()].sort(), [
+      'deadAsync', 'deadDestr', 'deadGen', 'deadSecond', 'deadVar', 'usedConst',
+    ]);
+    assert.deepEqual(unreadNames(scanned).hits.map((h) => [h.file, h.name, h.kind]).sort(), [
+      ['tools/sub/helper.js', 'deadAsync', 'declared'],
+      ['tools/sub/helper.js', 'deadDestr', 'destructured'],
+      ['tools/sub/helper.js', 'deadGen', 'declared'],
+      ['tools/sub/helper.js', 'deadSecond', 'declared'],
+      ['tools/sub/helper.js', 'deadVar', 'declared'],
+    ]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
