@@ -121,8 +121,63 @@ test('a check that fails leaves the script\'s exit code as it was', async (t) =>
   const record = await s.still('specimen', { check: true, out: path.join(dir, 'c.png') });
   t.mock.restoreAll();
   assert.equal(process.exitCode, before);
+  assert.equal(record.ok, false);
   assert.deepEqual(record.checks, checks);
   await s.close();
+});
+
+test('a session propagates failed check status as ok: false across still, film and frames without leaking exitCode', async (t) => {
+  const dir = scratch(t);
+  const realStill = require('../tools/still-cli.js');
+  const realFilm = require('../tools/film-cli.js');
+  const savedExit = process.exitCode;
+  t.after(() => { process.exitCode = savedExit; });
+
+  await t.test('film --check failure propagates ok: false and restores process.exitCode', async () => {
+    const report = { frames: 24, width: 320, height: 180, seconds: 2, bytes: 1, conversion: 'encoder', convertMs: 1, drawMs: 2, totalMs: 3, realtime: 1, hz: 12, shots: null };
+    const checks = { failed: ['replay does not match: d'], replay: { ok: false, detail: 'd' }, flashes: { general: 0, red: 0 } };
+    const exportFilm = async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('a'), checked: { strip: null, checks } });
+    const { s } = await session({ film: { main: realFilm.main, exportFilm } });
+    t.mock.method(console, 'error', () => {});
+    process.exitCode = undefined;
+    const record = await s.film('readout', { check: true, out: path.join(dir, 'f.mp4') });
+    t.mock.restoreAll();
+    assert.equal(process.exitCode, undefined);
+    assert.equal(record.ok, false);
+    assert.deepEqual(record.checks.failed, ['replay does not match: d']);
+    await s.close();
+  });
+
+  await t.test('frames failure setting process.exitCode propagates ok: false onto the returned record', async () => {
+    const seeds = { main: async () => { process.exitCode = 1; return { names: ['drift'], cells: [{ error: 'boom' }], failures: 1 }; } };
+    const { s } = await session({ seeds });
+    process.exitCode = undefined;
+    const record = await s.frames('drift', { count: 2 });
+    assert.equal(process.exitCode, undefined);
+    assert.equal(record.ok, false);
+    assert.equal(record.failures, 1);
+    await s.close();
+  });
+
+  await t.test('a tool returning checks.failed without setting exitCode still propagates ok: false', async () => {
+    const still = { main: async () => ({ ok: true, tool: 'still', checks: { failed: ['frame 0 is empty'] } }) };
+    const { s } = await session({ still });
+    const record = await s.still('specimen', { check: true });
+    assert.equal(record.ok, false);
+    await s.close();
+  });
+
+  await t.test('a pre-existing caller process.exitCode does not taint a passing call and is preserved', async () => {
+    const drawStill = async () => ({ bytes: Buffer.from('png'), manifest: { piece: 'specimen', seed: 1 } });
+    const { s } = await session({ still: { main: realStill.main, drawStill } });
+    t.mock.method(console, 'error', () => {});
+    process.exitCode = 2;
+    const record = await s.still('specimen', { out: path.join(dir, 'ok.png') });
+    t.mock.restoreAll();
+    assert.equal(record.ok, true);
+    assert.equal(process.exitCode, 2);
+    await s.close();
+  });
 });
 
 test('film draws on the session\'s browser, and only --crash-gpu takes a browser of its own', async (t) => {

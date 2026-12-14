@@ -258,3 +258,74 @@ test('doctor: optional.nodeAudio names the audio package found from the caller\'
   await touch(path.join(pkg, 'index.js'));
   assert.deepEqual(probeNodeAudio(env), { ok: true, package: 'node-web-audio-api', version: '2.3.0' });
 });
+
+test('doctor: --json is idempotent with default JSON and --human prints a plain-text summary with the same exit code', async (t) => {
+  const { formatHuman } = require('../tools/doctor.js');
+  const run = async (args, overrides = {}) => {
+    const lines = [], errors = [];
+    const code = await main(args, {
+      find: found, edge: fakeEdge(everything), env: {}, platform: 'linux',
+      ffmpeg: async () => ({ ok: true, version: '9.1' }),
+      raster: () => ({ ok: true, package: 'skia-canvas', version: '4.0.2' }),
+      audio: () => ({ ok: false, why: 'node-web-audio-api is not installed' }),
+      print: (line) => lines.push(line), printError: (line) => errors.push(line),
+      ...overrides,
+    });
+    return { code, lines, errors };
+  };
+
+  await t.test('parseArgs accepts idempotent --json, --human, and refuses conflicts or unknown single-hyphen flags', () => {
+    assert.equal(parseArgs(['--json']).json, true);
+    assert.equal(parseArgs(['--json', '--json']).json, true);
+    assert.equal(parseArgs(['--human']).human, true);
+    assert.throws(() => parseArgs(['--json', '--human']), { message: 'doctor: give --json or --human, not both\n' + USAGE });
+    assert.throws(() => parseArgs(['--human', '--json']), { message: 'doctor: give --json or --human, not both\n' + USAGE });
+    assert.throws(() => parseArgs(['-x']), { message: 'doctor: unknown argument -x\n' + USAGE });
+    assert.equal(parseArgs(['--json', '--human', '--help']).help, true);
+  });
+
+  await t.test('--json matches default output and emits a JSON refusal on bad flags', async () => {
+    const plain = await run([]);
+    const explicit = await run(['--json']);
+    assert.equal(plain.code, 0);
+    assert.equal(explicit.code, 0);
+    const a = JSON.parse(plain.lines[0]), b = JSON.parse(explicit.lines[0]);
+    delete a.ms; delete b.ms;
+    assert.deepEqual(b, a);
+    const refused = await run(['--json', '--need', 'gif']);
+    assert.equal(refused.code, 1);
+    assert.match(refused.errors[0], /^doctor: --need takes svg, page, png or mp4/);
+    const errRec = JSON.parse(refused.lines[0]);
+    assert.equal(errRec.ok, false);
+    assert.equal(errRec.error.code, 'refused');
+    assert.match(errRec.error.message, /^doctor: --need takes svg, page, png or mp4/);
+  });
+
+  await t.test('--human prints a readable multi-line summary for passing and failing runs', async () => {
+    const good = await run(['--human']);
+    assert.equal(good.code, 0);
+    assert.equal(good.lines.length, 1);
+    assert.throws(() => JSON.parse(good.lines[0]), 'human summary is plain text, not JSON');
+    assert.match(good.lines[0], /^artifex .+ \| node .+ \| linux .+ \| ok \(\d+ ms\)\n/);
+    assert.match(good.lines[0], /browser: HeadlessEdg\/154\.0\.0\.0 \(install: \/usr\/bin\/chromium\)/);
+    assert.match(good.lines[0], /  svg:  ok\n  page: ok\n  png:  ok\n  mp4:  ok \(h264, aac\)/);
+    assert.match(good.lines[0], /  nodeRaster: ok \(skia-canvas 4\.0\.2\)\n  nodeAudio:  unavailable \(node-web-audio-api is not installed\)\n  ffmpeg:     ok \(9\.1\)/);
+
+    const bad = await run(['--human', '--need', 'png'], { find: missing });
+    assert.equal(bad.code, 1);
+    assert.match(bad.lines[0], /\| failed \(\d+ ms\)\n/);
+    assert.match(bad.lines[0], /browser: none\n/);
+    assert.match(bad.lines[0], /png:  unavailable: browser: no browser was found/);
+    assert.match(bad.lines[0], /mp4:  unavailable \(h264=no, aac=no\): /);
+
+    const rootSummary = formatHuman({
+      ok: false, artifex: '0.4.0', node: 'v22.0.0', platform: 'linux', arch: 'x64',
+      user: { root: true }, libraryRoot: '/lib', browser: { path: EDGE, source: 'install', version: null },
+      outputs: { svg: { ok: true }, page: { ok: true }, png: { ok: false, why: 'launch failed' }, mp4: { ok: false, h264: false, aac: false, why: 'launch failed' } },
+      optional: { nodeRaster: { ok: false, why: 'none' }, nodeAudio: { ok: false, why: 'none' }, ffmpeg: { ok: false, why: 'no ffmpeg on PATH' } },
+      ms: 5,
+    });
+    assert.match(rootSummary, /\(root\) \| failed \(5 ms\)/);
+    assert.match(rootSummary, /browser: failed to start \(install: \/usr\/bin\/chromium\)/);
+  });
+});

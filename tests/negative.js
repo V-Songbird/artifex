@@ -8515,8 +8515,8 @@ const MUTATIONS = [
   {
     why: 'npm run film refuses an unknown option with the usage line alone',
     file: 'tools/film-cli.js',
-    from: "    else if (a.startsWith('--')) throw refuse('unknown option ' + a);",
-    to: '    else if (a.startsWith(\'--\')) throw new Error(USAGE);',
+    from: "    else if (a.startsWith('-')) throw refuse('unknown option ' + a);",
+    to: "    else if (a.startsWith('-')) throw new Error(USAGE);",
     expect: 'film: a refused argument is named, then the usage line',
   },
   {
@@ -8624,8 +8624,8 @@ const MUTATIONS = [
   {
     why: 'npm run replay refuses an unknown option with the usage line alone',
     file: 'tools/replay.js',
-    from: "    else if (a.startsWith('--')) throw refuse('unknown option ' + a);",
-    to: '    else if (a.startsWith(\'--\')) throw new Error(USAGE);',
+    from: "    else if (a.startsWith('-')) throw refuse('unknown option ' + a);",
+    to: "    else if (a.startsWith('-')) throw new Error(USAGE);",
     expect: 'replay: a refused argument is named, then the usage line',
   },
   {
@@ -12288,6 +12288,69 @@ const MUTATIONS = [
     from: "  ['tools/build-page.js', 'optionalScript'],\n",
     to: '',
     expect: 'html options.script seam injects validated optional scripts and lint-unread scans optionalScript templates as source',
+  },
+  {
+    why: 'still --check --json emits ok: true even when checks fail',
+    file: 'tools/still-cli.js',
+    from: '    ok: !(checked && checked.checks.failed.length),\n',
+    to: '',
+    expect: 'still and film: --check --json emits ok: false on failed checks while preserving exit code 1',
+  },
+  {
+    why: 'still accepts unknown single-hyphen flags as piece names instead of refusing them',
+    file: 'tools/still-cli.js',
+    from: "    else if (a.startsWith('-')) throw refuse('unknown option ' + a);",
+    to: "    else if (a.startsWith('--')) throw refuse('unknown option ' + a);",
+    expect: 'still, film and replay: unknown single-hyphen flags are refused as unknown options',
+  },
+  {
+    why: 'film --check --json emits ok: true even when checks fail',
+    file: 'tools/film-cli.js',
+    from: '      ...sidecar, ok: !(checked && checked.checks.failed.length), seed: report.manifest ? report.manifest.seed : null,',
+    to: '      ...sidecar, seed: report.manifest ? report.manifest.seed : null,',
+    expect: 'still and film: --check --json emits ok: false on failed checks while preserving exit code 1',
+  },
+  {
+    why: 'film accepts unknown single-hyphen flags as piece names instead of refusing them',
+    file: 'tools/film-cli.js',
+    from: "    else if (a.startsWith('-')) throw refuse('unknown option ' + a);",
+    to: "    else if (a.startsWith('--')) throw refuse('unknown option ' + a);",
+    expect: 'still, film and replay: unknown single-hyphen flags are refused as unknown options',
+  },
+  {
+    why: 'replay --json emits ok: true even when replay fails',
+    file: 'tools/replay.js',
+    from: "  if (options.json) console.log(success('replay', { ...result, ok: !failed }));",
+    to: "  if (options.json) console.log(success('replay', result));",
+    expect: 'replay --json emits ok: false on mismatch or dumpError while keeping ok: true on --seed comparisons',
+  },
+  {
+    why: 'replay accepts unknown single-hyphen flags as files instead of refusing them',
+    file: 'tools/replay.js',
+    from: "    else if (a.startsWith('-')) throw refuse('unknown option ' + a);",
+    to: "    else if (a.startsWith('--')) throw refuse('unknown option ' + a);",
+    expect: 'still, film and replay: unknown single-hyphen flags are refused as unknown options',
+  },
+  {
+    why: 'run session drops failed check status instead of propagating ok: false',
+    file: 'tools/run.js',
+    from: '  return failed ? { ...result, ok: false } : result;',
+    to: '  return result;',
+    expect: 'a session propagates failed check status as ok: false across still, film and frames without leaking exitCode',
+  },
+  {
+    why: 'doctor ignores --human and prints JSON instead of the human summary',
+    file: 'tools/doctor.js',
+    from: '  print(options.human ? formatHuman(record) : JSON.stringify(record));',
+    to: '  print(JSON.stringify(record));',
+    expect: 'doctor: --json is idempotent with default JSON and --human prints a plain-text summary with the same exit code',
+  },
+  {
+    why: 'doctor accepts both --json and --human together instead of refusing the conflict',
+    file: 'tools/doctor.js',
+    from: "  if (!options.help && options.json && options.human) throw refuse('give --json or --human, not both');",
+    to: '',
+    expect: 'doctor: --json is idempotent with default JSON and --human prints a plain-text summary with the same exit code',
   },
 
 ];

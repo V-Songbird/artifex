@@ -215,6 +215,7 @@ test('film --check: the strip beside the film, its facts in the report and the r
   assert.deepEqual(asked.check, ['strip']);
   assert.ok(Array.isArray(asked.cues));
   const rec = JSON.parse(out.at(-1));
+  assert.equal(rec.ok, true);
   assert.deepEqual(rec.checks, checks([]));
   assert.deepEqual(rec.looks.strip, { path: stripFile, width: 4, height: 2, frames: [0] });
   assert.deepEqual(rec.outputs.at(-1), { path: stripFile, bytes: fs.statSync(stripFile).size, width: 4, height: 2 });
@@ -230,7 +231,7 @@ test('film --check: the strip beside the film, its facts in the report and the r
   assert.match(errors.at(-1), /^film: looks: /);
   ({ out } = await captured(() => film.main(['readout', '--out', file, '--check', '--json'], run(['replay does not match: d']), dir)));
   assert.equal(exitCode(), 1);
-  assert.deepEqual([JSON.parse(out.at(-1)).ok, JSON.parse(out.at(-1)).checks.failed], [true, ['replay does not match: d']], 'the record says the call ran, and its checks name what failed');
+  assert.deepEqual([JSON.parse(out.at(-1)).ok, JSON.parse(out.at(-1)).checks.failed], [false, ['replay does not match: d']], 'a failed check emits ok: false in JSON while preserving exit code 1 and naming what failed');
 
   // A run whose strip was not drawn leaves no earlier strip behind; one without --check leaves the report as it was.
   await captured(() => film.main(['readout', '--out', file, '--check=replay'], async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('a'), checked: { strip: null, checks: checks([]) } }), dir));
@@ -268,6 +269,7 @@ test('still --check: the strip and the replay run in the launch that drew the PN
   const { out } = await captured(() => still.main(['specimen', '--out', path.join(dir, 's.png'), '--check', '--json'], async () => ({ ...drawn, checked: { strip, checks: { ...drawn.checked.checks, failed: ['frame 0 is empty: detail 0 under 0.005'] } } }), dir));
   assert.equal(exitCode(), 1);
   const rec = JSON.parse(out.at(-1));
+  assert.equal(rec.ok, false);
   assert.deepEqual(rec.looks, { strip: { path: path.join(dir, 's.png.strip.png'), width: 320, height: 443 } });
   assert.deepEqual(rec.checks.failed, ['frame 0 is empty: detail 0 under 0.005']);
   assert.equal(rec.outputs.length, 2);

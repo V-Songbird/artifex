@@ -33,6 +33,15 @@ function refusal(error) {
   return Object.assign(new Error(error && error.message !== undefined ? error.message : String(error), { cause: error }), { ok: false, error: failure(error) });
 }
 
+/** Propagate a tool's failed check or non-zero exit code onto its returned record without mutating it. */
+function withCheckStatus(result, exitCode) {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return result;
+  const failed = (exitCode !== undefined && exitCode !== 0)
+    || Boolean(result.checks && Array.isArray(result.checks.failed) && result.checks.failed.length)
+    || result.ok === false;
+  return failed ? { ...result, ok: false } : result;
+}
+
 /**
  * `piece` and `options` as `tool`'s command line: each key its --kebab-case
  * flag, true the bare flag, a list joined by commas, false and null left out.
@@ -87,11 +96,16 @@ async function open(options = {}, deps = {}) {
   const edge = (fresh) => (page, opts, work) => warm(page, fresh ? { ...opts, fresh: true } : opts, work, { state, cold });
 
   let queue = Promise.resolve(), closing = null, ended = false;
-  /** Run `work` after every earlier call, rejecting with its refusal record and leaving process.exitCode as it was. */
-  function call(work) {
+  /** Run `fn` after every earlier call, rejecting with its refusal record, propagating failed checks as ok: false, and leaving process.exitCode as it was. */
+  function call(fn) {
     const run = queue.then(async () => {
       if (ended) throw new Error('run: the session is closed; open() another\n' + USAGE);
       const code = process.exitCode;
+      const work = async () => {
+        process.exitCode = undefined;
+        const result = await fn();
+        return withCheckStatus(result, process.exitCode);
+      };
       try { return await work(); } finally { process.exitCode = code; }
     }).catch((error) => { throw refusal(error); });
     queue = run.catch(quiet);

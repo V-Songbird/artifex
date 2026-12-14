@@ -93,7 +93,7 @@ function parseArgs(args) {
       if (out.check) throw refuse('give --check only once');
       out.check = parseCheck(a, refuse);
     }
-    else if (a.startsWith('--')) throw refuse('unknown option ' + a);
+    else if (a.startsWith('-')) throw refuse('unknown option ' + a);
     else if (out.piece) throw refuse('one piece per still, got "' + out.piece + '" and "' + a + '"');
     else out.piece = a;
   }
@@ -270,6 +270,7 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   if (!options.json) return undefined;
   // The record as printed, returned to a caller that drives main itself (tools/run.js).
   const record = success('still', {
+    ok: !(checked && checked.checks.failed.length),
     piece: manifest.piece, seed: manifest.seed, at: options.at, ...rastered,
     outputs: [{ path: target.file, bytes: bytes.length, ...size },
       ...(strip ? [{ path: stripFile, bytes: fs.statSync(stripFile).size, width: strip.width, height: strip.height }] : [])],

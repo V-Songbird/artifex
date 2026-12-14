@@ -2309,3 +2309,57 @@ test('live-button-style session SVGs at tick 0 and tick N replay cleanly beside 
   fs.rmSync(path.join(dir, sess2Name));
   await assert.rejects(replay(svg2File, { piece: modulePath, cwd: dir }), /no file of that name is beside it/);
 });
+
+test('replay --json emits ok: false on mismatch or dumpError while keeping ok: true on --seed comparisons', async (t) => {
+  const savedExit = process.exitCode;
+  t.after(() => { process.exitCode = savedExit; });
+
+  const runJson = async (args, result) => {
+    const out = [], err = [];
+    t.mock.method(console, 'log', (line) => out.push(String(line)));
+    t.mock.method(console, 'error', (line) => err.push(String(line)));
+    process.exitCode = undefined;
+    try { await main(args, async () => result); } finally { t.mock.restoreAll(); }
+    const code = process.exitCode;
+    process.exitCode = undefined;
+    return { record: JSON.parse(out.at(-1)), code, err };
+  };
+
+  await t.test('matching replay sets ok: true and leaves exit code unset', async () => {
+    const r = await runJson(['a.svg', '--json'], { file: 'a.svg', type: 'svg', manifest: { piece: 'a', seed: 1 }, match: true, detail: 'same' });
+    assert.equal(r.code, undefined);
+    assert.equal(r.record.ok, true);
+    assert.equal(r.record.match, true);
+  });
+
+  await t.test('differing replay sets ok: false and exit code 1', async () => {
+    const r = await runJson(['a.svg', '--json'], { file: 'a.svg', type: 'svg', manifest: { piece: 'a', seed: 1 }, match: false, detail: 'byte 4 differs' });
+    assert.equal(r.code, 1);
+    assert.equal(r.record.ok, false);
+    assert.equal(r.record.match, false);
+  });
+
+  await t.test('dumpError on a matching replay sets ok: false and exit code 1', async () => {
+    const r = await runJson(['a.mp4', '--json'], { file: 'a.mp4', type: 'mp4', manifest: { piece: 'a', seed: 1 }, match: true, detail: 'same', dumpError: 'replay: EACCES' });
+    assert.equal(r.code, 1);
+    assert.equal(r.record.ok, false);
+  });
+
+  await t.test('scene dumpError on a joined film sets ok: false and exit code 1', async () => {
+    const r = await runJson(['joined.mp4', '--json'], {
+      file: 'joined.mp4', type: 'mp4', manifest: { scenes: [] }, match: true, detail: 'same',
+      scenes: [{ scene: 1, piece: 'a', seed: 1, range: [0, 10], match: true, detail: 'same', dumpError: 'replay: EACCES' }],
+    });
+    assert.equal(r.code, 1);
+    assert.equal(r.record.ok, false);
+  });
+
+  await t.test('--seed comparison keeps ok: true and exit code 0 even when match is false', async () => {
+    const r = await runJson(['a.svg', '--seed', '4', '--json'], {
+      file: 'a.svg', type: 'svg', manifest: { piece: 'a', seed: 4, savedSeed: 1 }, match: false, detail: 'differs',
+    });
+    assert.equal(r.code, undefined);
+    assert.equal(r.record.ok, true);
+    assert.equal(r.record.match, false);
+  });
+});

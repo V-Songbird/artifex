@@ -1479,3 +1479,90 @@ test('film and still: --check argument refusals are named, then the usage line',
     [still.parseArgs, ['specimen', '--check', '--session', 'a.session.json'], 'still: give --check only without --session: a session\'s frame is checked by artifex replay beside its session'],
   ]) await t.test(args.join(' '), () => assert.throws(() => parse(args), refusal(cause)));
 });
+
+test('still, film and replay: unknown single-hyphen flags are refused as unknown options', async (t) => {
+  const still = require('../tools/still-cli.js');
+  const film = require('../tools/film-cli.js');
+  const replay = require('../tools/replay.js');
+  for (const [name, parse, args, flag] of [
+    ['still', still.parseArgs, ['specimen', '-x'], '-x'],
+    ['still', still.parseArgs, ['-p'], '-p'],
+    ['still', still.parseArgs, ['specimen', '-'], '-'],
+    ['film', film.parseArgs, ['readout', '-x'], '-x'],
+    ['film', film.parseArgs, ['-o'], '-o'],
+    ['film', film.parseArgs, ['readout', '-'], '-'],
+    ['replay', replay.parseArgs, ['a.svg', '-x'], '-x'],
+    ['replay', replay.parseArgs, ['-q'], '-q'],
+    ['replay', replay.parseArgs, ['a.svg', '-'], '-'],
+  ]) {
+    await t.test(`${name} ${args.join(' ')}`, () => {
+      assert.throws(() => parse(args), refusal(`${name}: unknown option ${flag}`));
+    });
+  }
+  await t.test('under --json unknown single-hyphen flags emit an unknown-option refusal record', async () => {
+    const runs = await Promise.all([
+      run('tools/still-cli.js', 'specimen', '-x', '--json'),
+      run('tools/film-cli.js', 'readout', '-x', '--json'),
+      run('tools/replay.js', 'a.svg', '-x', '--json'),
+    ]);
+    for (const [i, tool] of ['still', 'film', 'replay'].entries()) {
+      assert.equal(runs[i].status, 1, tool);
+      const record = JSON.parse(runs[i].stdout.trim());
+      assert.equal(record.ok, false, tool);
+      assert.equal(record.error.code, 'unknown-option', tool);
+      assert.equal(record.error.got, '-x', tool);
+      assert.match(record.error.hint, /^--/, tool);
+    }
+  });
+});
+
+test('still and film: --check --json emits ok: false on failed checks while preserving exit code 1', async (t) => {
+  const still = require('../tools/still-cli.js');
+  const film = require('../tools/film-cli.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-check-ok-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const savedExit = process.exitCode;
+  t.after(() => { process.exitCode = savedExit; });
+
+  const capture = async (fn) => {
+    const out = [];
+    t.mock.method(console, 'error', () => {});
+    process.exitCode = undefined;
+    try { await fn((line) => out.push(line)); } finally { t.mock.restoreAll(); }
+    const code = process.exitCode;
+    process.exitCode = undefined;
+    return { record: JSON.parse(out.at(-1)), code };
+  };
+
+  await t.test('still --check --json', async () => {
+    const draw = (failed) => async () => ({
+      bytes: Buffer.from('png'),
+      manifest: { piece: 'specimen', seed: 1 },
+      checked: { strip: null, checks: { replay: { ok: !failed.length, detail: 'd' }, failed, ms: { replay: 1 } } },
+    });
+    const bad = await capture((print) => still.main(['specimen', '--out', 'bad.png', '--check', '--json'], draw(['replay does not match: d']), dir, print));
+    assert.equal(bad.code, 1);
+    assert.equal(bad.record.ok, false);
+    assert.deepEqual(bad.record.checks.failed, ['replay does not match: d']);
+    const good = await capture((print) => still.main(['specimen', '--out', 'good.png', '--check', '--json'], draw([]), dir, print));
+    assert.equal(good.code, undefined);
+    assert.equal(good.record.ok, true);
+  });
+
+  await t.test('film --check --json', async () => {
+    const report = { frames: 24, width: 320, height: 180, seconds: 2, bytes: 1, conversion: 'encoder', convertMs: 1, drawMs: 2, totalMs: 3, realtime: 1, hz: 12, shots: null };
+    const runFilm = (failed) => async () => ({
+      browser: 'Edge/1',
+      report,
+      bytes: Buffer.from('a'),
+      checked: { strip: null, checks: { replay: { ok: !failed.length, detail: 'd' }, flashes: { general: 0, red: 0 }, failed, ms: { replay: 1 } } },
+    });
+    const bad = await capture((print) => film.main(['readout', '--out', 'bad.mp4', '--check', '--json'], runFilm(['replay does not match: d']), dir, print));
+    assert.equal(bad.code, 1);
+    assert.equal(bad.record.ok, false);
+    assert.deepEqual(bad.record.checks.failed, ['replay does not match: d']);
+    const good = await capture((print) => film.main(['readout', '--out', 'good.mp4', '--check', '--json'], runFilm([]), dir, print));
+    assert.equal(good.code, undefined);
+    assert.equal(good.record.ok, true);
+  });
+});

@@ -143,7 +143,7 @@ function parseArgs(args) {
       if (out.check) throw refuse('give --check only once');
       out.check = parseCheck(a, refuse);
     }
-    else if (a.startsWith('--')) throw refuse('unknown option ' + a);
+    else if (a.startsWith('-')) throw refuse('unknown option ' + a);
     else if (out.piece) throw refuse('one piece per film, got "' + out.piece + '" and "' + a + '"');
     else out.piece = a;
   }
@@ -544,7 +544,7 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   let record;
   if (options.json) {
     record = success('film', {
-      ...sidecar, seed: report.manifest ? report.manifest.seed : null,
+      ...sidecar, ok: !(checked && checked.checks.failed.length), seed: report.manifest ? report.manifest.seed : null,
       outputs: [
         { path: target.file, bytes: bytes.length, width: report.width, height: report.height, frames: report.frames, seconds: report.seconds },
         sized(reportFile), ...(decoded && decoded.file ? [{ ...sized(soundFile), width: decoded.width, height: decoded.height }] : []), ...(writtenCaptions || []).map((c) => sized(c.file)),

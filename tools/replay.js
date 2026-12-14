@@ -1551,7 +1551,7 @@ function parseArgs(args) {
     else if (a === '--lag') out.lag = value(a, 'another MP4 film of the same piece');
     else if (a === '--at') out.at = value(a, 'the frame or seconds of the beat to align, such as 60 or 2.5s');
     else if (a === '--region') out.region = value(a, 'x,y,w,h in the piece\'s units, such as 100,80,200,150');
-    else if (a.startsWith('--')) throw refuse('unknown option ' + a);
+    else if (a.startsWith('-')) throw refuse('unknown option ' + a);
     else if (out.file) throw refuse('one file at a time, got "' + out.file + '" and "' + a + '"');
     else out.file = a;
   }
@@ -1577,8 +1577,11 @@ async function main(args = process.argv.slice(2), run = replay, dir) {
   if (args.includes('--help') || args.includes('-h')) return console.log(USAGE);
   const options = parseArgs(args);
   const result = await run(options.file, options);
-  // ok says the replay ran; match says whether the file is what its recipe draws.
-  if (options.json) console.log(success('replay', result));
+  // A --dump folder that failed a write after the comparison, once per folder.
+  const unwritten = new Set([result, ...(result.scenes || [])].map((r) => r.dumpError).filter(Boolean));
+  const failed = options.seed === undefined && (!result.match || unwritten.size > 0);
+  // ok is false whenever the replay fails (a mismatch or an unwritten --dump) and exit code is 1.
+  if (options.json) console.log(success('replay', { ...result, ok: !failed }));
   // Under --json stdout holds only the report, so the verdict and scene lines go to stderr.
   const say = options.json ? console.error : console.log;
   // A joined film names its scenes, then a line for each.
@@ -1597,8 +1600,6 @@ async function main(args = process.argv.slice(2), run = replay, dir) {
     say(`  scene ${s.scene}, frames ${s.range[0]} to ${s.range[1] - 1} (${s.piece} seed ${s.seed}): ${s.match ? 'matches' : 'DIFFERS'}; ${s.detail}`);
   }
   for (const line of scanText(result)) say(line);
-  // A --dump folder that failed a write after the comparison, once per folder.
-  const unwritten = new Set([result, ...(result.scenes || [])].map((r) => r.dumpError).filter(Boolean));
   for (const cause of unwritten) console.error(cause);
   if (!options.json) console.log('report: ' + slash(await saveReport('replay-' + path.basename(result.file), result, dir ?? reportDirectory(result.file))));
   if (!result.match || unwritten.size) process.exitCode = 1;
