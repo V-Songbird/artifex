@@ -1,9 +1,3 @@
----
-type: knowledge
-summary: "Reference for Artifex soundtracks and scores: custom OfflineAudioContext and seeded AudioBuffer DSP, sumInto, -14 LUFS / -2 dBTP loudness, synthesis engines, motionCurve, instruments, and core/score.js."
-related_files: ["skills/artifex/SKILL.md", "core/sound.js", "core/instruments.js", "core/score.js", "core/time.js", "core/render.js", "docs/apis/piece-api.md", "docs/knowledge/output-formats.md"]
----
-
 # Sound
 
 Read with [the core skill](../SKILL.md) and the [soundtrack API](../../../docs/apis/piece-api.md#soundtrack).

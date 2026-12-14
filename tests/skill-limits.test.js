@@ -14,6 +14,7 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..');
 const BODY_BYTES = 24000;
 const RUNTIME_TOTAL_BYTES = 60000;
+const RUNTIME_HEADROOM_BYTES = 54000;
 const DESCRIPTION_CHARS = 1024;
 const COMPATIBILITY_CHARS = 500;
 
@@ -62,6 +63,10 @@ function runtimeTotalProblems(bytes) {
   return bytes < RUNTIME_TOTAL_BYTES ? [] : [`skills/artifex Markdown is ${bytes} bytes, not under ${RUNTIME_TOTAL_BYTES}`];
 }
 
+function runtimeHeadroomProblems(bytes) {
+  return bytes < RUNTIME_HEADROOM_BYTES ? [] : [`skills/artifex Markdown is ${bytes} bytes, not under ${RUNTIME_HEADROOM_BYTES} headroom target`];
+}
+
 const folders = fs.readdirSync(path.join(ROOT, 'skills'), { withFileTypes: true })
   .filter((e) => e.isDirectory() && fs.existsSync(path.join(ROOT, 'skills', e.name, 'SKILL.md')))
   .map((e) => e.name);
@@ -80,6 +85,10 @@ test('skills/artifex total Markdown stays under the 60 kB pure-tool budget', () 
   assert.deepStrictEqual(runtimeTotalProblems(runtimeSkillBytes(path.join(ROOT, 'skills', 'artifex'))), []);
 });
 
+test('skills/artifex total Markdown keeps headroom below 54 kB', () => {
+  assert.deepStrictEqual(runtimeHeadroomProblems(runtimeSkillBytes(path.join(ROOT, 'skills', 'artifex'))), []);
+});
+
 test('each limit is reported when broken', () => {
   const front = (name, extra = '') => `---\nname: ${name}\ndescription: d\n${extra}---\n`;
   assert.deepStrictEqual(problems('a', front('a') + 'x'.repeat(BODY_BYTES - 1)), []);
@@ -91,4 +100,6 @@ test('each limit is reported when broken', () => {
   assert.deepStrictEqual(problems('a', 'no frontmatter here'), ['no frontmatter']);
   assert.deepStrictEqual(runtimeTotalProblems(RUNTIME_TOTAL_BYTES - 1), []);
   assert.deepStrictEqual(runtimeTotalProblems(RUNTIME_TOTAL_BYTES), [`skills/artifex Markdown is ${RUNTIME_TOTAL_BYTES} bytes, not under ${RUNTIME_TOTAL_BYTES}`]);
+  assert.deepStrictEqual(runtimeHeadroomProblems(RUNTIME_HEADROOM_BYTES - 1), []);
+  assert.deepStrictEqual(runtimeHeadroomProblems(RUNTIME_HEADROOM_BYTES), [`skills/artifex Markdown is ${RUNTIME_HEADROOM_BYTES} bytes, not under ${RUNTIME_HEADROOM_BYTES} headroom target`]);
 });

@@ -94,10 +94,31 @@ test('package.json ships the open engine, its tools, examples and runtime skill 
   assert.strictEqual(pkg.license, 'FSL-1.1-ALv2');
   assert.strictEqual(pkg.private, undefined);
   assert.deepStrictEqual(pkg.files.filter((f) => !f.startsWith('!')), ['core/', 'examples/', 'skills/artifex/', 'tools/']);
-  for (const entry of pkg.files) assert.ok(exists(entry.replace(/^!/, '')), `package.json files lists ${entry}, which is missing`);
+  for (const entry of pkg.files) {
+    assert.strictEqual(/[*?[]/.test(entry), false, `package.json files entry ${entry} uses a glob instead of a literal path`);
+    assert.ok(exists(entry.replace(/^!/, '')), `package.json files lists ${entry}, which is missing`);
+  }
+  for (const entry of fs.readdirSync(path.join(ROOT, 'skills'), { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    assert.strictEqual(exists(path.join('skills', entry.name, 'evals')), false, `skills/${entry.name}/evals/ is an unshipped directory in the public tree`);
+  }
   assert.ok(exists(pkg.bin.artifex), `package.json bin targets ${pkg.bin.artifex}, which is missing`);
   for (const target of Object.values(pkg.exports)) {
     const check = target.includes('*') ? path.dirname(target) : target;
     assert.ok(exists(check), `package.json exports targets ${target}, which is missing`);
   }
+});
+
+test('author metadata and LICENSE name Songbird consistently across every manifest and package.json', () => {
+  const people = [
+    ['package.json author', read('package.json').author],
+    ['plugin.json author', read('plugin.json').author],
+    ['.claude-plugin/plugin.json author', read('.claude-plugin/plugin.json').author],
+    ['.claude-plugin/marketplace.json owner', read('.claude-plugin/marketplace.json').owner],
+  ];
+  for (const [where, person] of people) {
+    assert.deepStrictEqual(person, { name: 'Songbird', email: 'songbird@tuta.com' }, where);
+  }
+  const license = fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8');
+  assert.match(license, /^Copyright 2026 Songbird$/m, 'LICENSE copyright must name Songbird');
 });

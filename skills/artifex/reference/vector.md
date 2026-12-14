@@ -1,9 +1,3 @@
----
-type: knowledge
-summary: "Technical reference for Artifex vector and plotter SVG output: declaring vector output, chaining connected segments, compiling tone maps with hatchField, and VectorSurface raster/compositing refusals."
-related_files: ["skills/artifex/SKILL.md", "core/render.js", "core/surface-vector.js", "core/geom.js", "core/field.js"]
----
-
 # Vector and plotter output
 
 Read with [the core skill](../SKILL.md) when declaring `outputs: ['raster', 'vector']`. Render programmatically via `renderVector(piece)` (`core/render.js`) or from the CLI via `node "<library root>/tools/still-cli.js" "./my-piece.cjs" --out "./my-piece.svg"`.

@@ -1,9 +1,3 @@
----
-type: knowledge
-summary: "Notes on Artifex core helpers: noise derivatives, colour spaces, toneMap, angles, raster vs plotter lettering, stateless particles, still/replay/gamut, and layers/sprites."
-related_files: ["skills/artifex/SKILL.md", "core/colour.js", "core/num.js", "core/stroke-font.js", "core/particles.js", "core/layer.js", "core/piece.js", "tools/still-cli.js", "tests/skill-exports.test.js"]
----
-
 # Library notes
 
 Read with [the core skill](../SKILL.md#what-the-library-gives-you).

@@ -668,7 +668,7 @@ test('stripComments preserves ASI, token separation, regexes, templates, strings
   assert.equal(stripComments('// @license MIT\n', { trimIndent: true }), '// @license MIT\n', 'trailing line licence keeps its newline');
 });
 
-test('inLibrary preserves relative segment boundaries across UTF-16 case-fold length changes, filesystem roots, and package.json excludes evals', () => {
+test('inLibrary preserves relative segment boundaries across UTF-16 case-fold length changes, filesystem roots, and package.json uses literal exclusions without public evals', () => {
   const { inLibrary } = require('../tools/piece-input.js');
   const root = path.resolve(__dirname, '..');
   const tricky = path.join(root, 'out', '\u0130', 'piece.cjs');
@@ -678,5 +678,6 @@ test('inLibrary preserves relative segment boundaries across UTF-16 case-fold le
   const fsRoot = path.parse(root).root;
   assert.equal(inLibrary(path.join(fsRoot, 'out', 'piece.cjs'), process.platform, fsRoot), path.join('out', 'piece.cjs'));
   const pkg = require('../package.json');
-  assert.ok(pkg.files.includes('!skills/**/evals/'), 'npm package excludes evals/');
+  assert.ok(pkg.files.every((entry) => !/[*?[]/.test(entry)), 'package.json files uses concrete literal paths without globs');
+  assert.equal(fs.existsSync(path.join(root, 'skills', 'artifex', 'evals')), false, 'skills/artifex/evals/ is absent from the public tree');
 });

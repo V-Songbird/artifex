@@ -4,8 +4,8 @@
   "description": "Art from code: one seeded piece draws a page, a PNG, an SVG and a film with sound, and each file carries the recipe that redraws it.",
   "license": "FSL-1.1-ALv2",
   "author": {
-    "name": "Victor Villegas",
-    "email": "victor.villegas@tuta.com"
+    "name": "Songbird",
+    "email": "songbird@tuta.com"
   },
   "homepage": "https://github.com/V-Songbird/artifex",
   "repository": {
@@ -32,7 +32,6 @@
     "core/",
     "examples/",
     "skills/artifex/",
-    "!skills/**/evals/",
     "tools/",
     "!tools/run-tests.js",
     "!tools/lint-unread.js",

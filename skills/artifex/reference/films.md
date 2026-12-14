@@ -1,9 +1,3 @@
----
-type: knowledge
-summary: "Artifex films: MP4 export and its checks, camera rig, progressive stroke reveal, held-drawing pace, seeds film strips, scene stitching, fresh-eyes review, optional film-scaffold.cjs schemas."
-related_files: ["skills/artifex/SKILL.md", "skills/artifex/film-scaffold.cjs", "core/camera.js", "core/path.js", "core/time.js", "core/film.js", "tools/film-cli.js", "tools/contact-sheet.js", "tools/stitch.js", "docs/apis/piece-api.md", "docs/knowledge/command-line-tools.md"]
----
-
 # Films
 
 Read with [the core skill](../SKILL.md) and [saving a film](../../../docs/knowledge/command-line-tools.md#saving-a-film).
