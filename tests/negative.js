@@ -3011,14 +3011,14 @@ const MUTATIONS = [
   },
   {
     why: 'the benchmark advertises a no-op transform reader that returns undefined',
-    file: 'tools/bench.js',
+    file: 'tools/lib/null-surface.js',
     from: '  g.getTransform = () => { g.calls++; return transforms.getTransform(); };',
     to: '  g.getTransform = noop;',
     expect: 'vector and null surfaces report independently specified affine transform order',
   },
   {
     why: 'the benchmark transform changes survive save and restore',
-    file: 'tools/bench.js',
+    file: 'tools/lib/null-surface.js',
     from: 'kept.push(slots.map((k) => g[k])); transforms.save(); };',
     to: 'kept.push(slots.map((k) => g[k])); };',
     expect: 'vector and null transform stacks restore nested snapshots after replacement and reset',

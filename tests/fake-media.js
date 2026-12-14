@@ -6,8 +6,7 @@
 // they do not make sound.
 
 const vm = require('node:vm');
-const { html, bundle } = require('../tools/build-page.js');
-const { nullSurface } = require('../tools/bench.js');
+const { nullSurface } = require('../tools/lib/null-surface.js');
 
 /**
  * An OfflineAudioContext that records the graph built on it. Every node a
@@ -646,6 +645,7 @@ function fakePage({
     addEventListener() {},
     ...globals,
   };
+  const { html, bundle } = require('../tools/build-page.js');
   const overrides = Object.entries(modules).map(([name, module]) => `\n__def(${JSON.stringify(name)}, ${module.toString()});`).join('');
   vm.runInNewContext(html(bundle() + overrides).match(/<script>([\s\S]*)<\/script>/)[1], sandbox);
   const frame = (timestamp) => {

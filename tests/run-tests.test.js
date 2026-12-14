@@ -5,7 +5,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { parseArgs, edges, affected, acquire } = require('../tools/run-tests');
+const {
+  parseArgs, defaultConcurrency, edges, affected, acquire,
+  readTimings, writeTimings, orderTests, formatTimings,
+} = require('../tools/run-tests');
 const { scan } = require('../tools/js-comments');
 
 const FILES = {
@@ -311,4 +314,163 @@ test('run-tests parses --lock-timeout-ms and bounds acquire() wait time', async 
   assert.equal(fs.existsSync(lock), true);
   drop();
   assert.equal(fs.existsSync(lock), false);
+});
+
+test('run-tests defaults concurrency to availableParallelism() - 2 (min 1) and validates --timings, --slowest and --fail-fast', () => {
+  assert.equal(defaultConcurrency(16), 14);
+  assert.equal(defaultConcurrency(4), 2);
+  assert.equal(defaultConcurrency(2), 1);
+  assert.equal(defaultConcurrency(1), 1);
+  assert.equal(parseArgs([], { parallelism: 12 }).concurrency, 10);
+  assert.equal(parseArgs([], { parallelism: 2 }).concurrency, 1);
+
+  const defaults = parseArgs([]);
+  assert.equal(defaults.timings, false);
+  assert.equal(defaults.slowest, null);
+  assert.equal(defaults.failFast, false);
+
+  assert.equal(parseArgs(['--timings']).timings, true);
+  assert.equal(parseArgs(['--fail-fast']).failFast, true);
+  assert.equal(parseArgs(['--slowest']).slowest, 10);
+  const combo = parseArgs(['--slowest', '--fail-fast', '--timings']);
+  assert.deepEqual({ slowest: combo.slowest, failFast: combo.failFast, timings: combo.timings }, { slowest: 10, failFast: true, timings: true });
+  assert.equal(parseArgs(['--slowest', '5']).slowest, 5);
+
+  for (const bad of [['--slowest', '0'], ['--slowest', '-1'], ['--slowest', '1.5'], ['--slowest', 'fast'], ['--concurrency'], ['--concurrency', '1.5'], ['--concurrency', '-2']]) {
+    assert.throws(() => parseArgs(bad), /needs a whole number of 1 or more/, JSON.stringify(bad));
+  }
+});
+
+test('run-tests excludes test-fixture strings and negative.js patch targets from graph edges', () => {
+  const files = {
+    'core/a.js': '',
+    'core/b.js': '',
+    'core/c.js': '',
+    'tools/cli.js': '',
+    'tests/negative-reporter.js': '',
+    'tests/negative.js': [
+      "const MUTATIONS = [",
+      "  { why: 'm1', file: 'core/a.js', from: \"require('./b');\", to: '' },",
+      "  { why: 'm2', file: 'core/c.js', from: 'const arr = [1, 2];', to: '' },",
+      '];',
+      "const REPORTER = path.join(__dirname, 'negative-reporter.js');",
+    ].join('\n'),
+    'tests/fixture-strings.test.js': [
+      "const FILES = { 'core/a.js': \"require('./b');\", 'tools/cli.js': \"path.join(ROOT, 'core', 'c.js')\" };",
+      "const msg = 'failed: core/c.js should not match prose';",
+      "const virtual = '/lib/core/a.js';",
+      "const chosen = ok ? 'core/b.js' : 'core/c.js';",
+    ].join('\n'),
+    'tests/neg-runner.test.js': "require('./negative.js');",
+  };
+  const names = Object.keys(files);
+  const tests = names.filter((f) => f.endsWith('.test.js'));
+  const deps = edges(names, (f) => files[f]);
+
+  assert.deepEqual([...deps.get('tests/negative.js')], ['tests/negative-reporter.js'], 'negative.js skips MUTATIONS patch targets but keeps real deps');
+  assert.deepEqual([...deps.get('tests/fixture-strings.test.js')].sort(), ['core/b.js', 'core/c.js'], 'object-key maps, embedded code strings, prose and /lib/ paths are excluded while ternary path literals remain');
+  assert.deepEqual(affected(tests, deps, ['core/a.js']), []);
+  assert.deepEqual(affected(tests, deps, ['tests/negative-reporter.js']), ['tests/neg-runner.test.js']);
+
+  // Verify on the real repository graph.
+  const root = path.join(__dirname, '..');
+  const { execFileSync } = require('node:child_process');
+  const repoFiles = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
+  const repoTests = repoFiles.filter((f) => /^tests\/[^/]+\.test\.js$/.test(f)).sort();
+  const repoDeps = edges(repoFiles, (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8'); } catch { return ''; } });
+  const negDeps = repoDeps.get('tests/negative.js');
+  assert.equal(negDeps.has('tests/negative-reporter.js'), true);
+  assert.equal(negDeps.has('core/piece.js'), false, 'negative.js must not depend on mutated core/piece.js');
+  assert.equal(negDeps.has('tests/examples.test.js'), false, 'negative.js must not depend on mutated tests/examples.test.js');
+  const fakeDeps = repoDeps.get('tests/fake-media.js');
+  assert.equal(fakeDeps.has('tools/bench.js'), false, 'fake-media.js must not pull tools/bench.js');
+  assert.equal(affected(repoTests, repoDeps, ['core/planck.js']).includes('tests/negative-runner.test.js'), false);
+  assert.equal(affected(repoTests, repoDeps, ['core/planck.js']).includes('tests/ax.test.js'), false);
+});
+
+test('run-tests orders files heaviest-first (LPT), persists timings and formats --timings/--slowest', (t) => {
+  const list = ['tests/a.test.js', 'tests/b.test.js', 'tests/c.test.js', 'tests/d.test.js'];
+  // Cold start: falls back to file sizes descending, tie-breaking alphabetically.
+  assert.deepEqual(
+    orderTests(list, {}, { 'tests/a.test.js': 100, 'tests/b.test.js': 500, 'tests/c.test.js': 500, 'tests/d.test.js': 200 }),
+    ['tests/b.test.js', 'tests/c.test.js', 'tests/d.test.js', 'tests/a.test.js'],
+  );
+  // Warm cache: recorded durations win, and an untimed file is estimated via median ms/byte.
+  assert.deepEqual(
+    orderTests(list, { 'tests/a.test.js': 400, 'tests/b.test.js': 50, 'tests/c.test.js': 200 }, {
+      'tests/a.test.js': 4000, 'tests/b.test.js': 500, 'tests/c.test.js': 2000, 'tests/d.test.js': 3000,
+    }),
+    ['tests/a.test.js', 'tests/d.test.js', 'tests/c.test.js', 'tests/b.test.js'],
+  );
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-timings-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const cache = path.join(dir, 'timings.json');
+  assert.deepEqual(readTimings(cache), {});
+  fs.writeFileSync(cache, '{bad json');
+  assert.deepEqual(readTimings(cache), {}, 'corrupt cache falls back to empty map');
+  writeTimings(cache, { 'tests/a.test.js': 100 }, { 'tests/b.test.js': 250.46, 'tests/bad.test.js': -5 });
+  assert.deepEqual(readTimings(cache), { 'tests/a.test.js': 100, 'tests/b.test.js': 250.5 });
+
+  const allText = formatTimings({ 'tests/a.test.js': 120, 'tests/b.test.js': 850.2, 'tests/c.test.js': 310.4 }, { wallMs: 900 });
+  assert.match(allText, /timings for 3 file\(s\) \(wall 0\.90 s, sum 1\.28 s\):/);
+  const lines = allText.split('\n').slice(1);
+  assert.ok(lines[0].includes('tests/b.test.js') && lines[1].includes('tests/c.test.js') && lines[2].includes('tests/a.test.js'));
+  const top1 = formatTimings({ 'tests/a.test.js': 120, 'tests/b.test.js': 850.2, 'tests/c.test.js': 310.4 }, { limit: 1, wallMs: 900 });
+  assert.match(top1, /slowest 1 of 3 file\(s\)/);
+  assert.equal(top1.split('\n').length, 2);
+});
+
+test('run-tests runFiles records per-file durations and stops early on --fail-fast', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-runfiles-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'pass.test.js'), "const test = require('node:test'); test('ok', () => {});\n");
+  fs.writeFileSync(path.join(dir, 'fail.test.js'), "const test = require('node:test'); test('boom', () => { throw new Error('expected'); });\n");
+  fs.writeFileSync(path.join(dir, 'slow.test.js'), "const test = require('node:test'); test('slow', async () => { await new Promise((r) => setTimeout(r, 8000)); });\n");
+
+  // Run outside NODE_TEST_CONTEXT so node:test run() executes files instead of skipping recursive invocation.
+  const { execFileSync } = require('node:child_process');
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const runnerPath = path.join(__dirname, '..', 'tools', 'run-tests.js');
+  const probeFile = path.join(dir, 'probe.js');
+  fs.writeFileSync(probeFile, [
+    `const { runFiles } = require(${JSON.stringify(runnerPath)});`,
+    `const dir = ${JSON.stringify(dir)};`,
+    'const sink = { write() {} };',
+    '(async () => {',
+    "  const passed = await runFiles(['pass.test.js'], { concurrency: 1, root: dir, output: sink });",
+    "  const fast = await runFiles(['fail.test.js', 'slow.test.js'], { concurrency: 1, failFast: true, root: dir, output: sink });",
+    '  console.log(JSON.stringify({ passed, fast }));',
+    '})();',
+  ].join('\n'));
+  const { passed, fast } = JSON.parse(execFileSync(process.execPath, [probeFile], { env, encoding: 'utf8', timeout: 15000 }));
+
+  assert.equal(passed.ok, true);
+  assert.equal(passed.aborted, false);
+  assert.ok(passed.measured['pass.test.js'] > 0, 'passing file records positive duration');
+
+  assert.equal(fast.ok, false);
+  assert.equal(fast.aborted, true);
+  assert.ok(fast.wallMs < 4000, `fail-fast must abort before slow.test.js finishes, took ${fast.wallMs} ms`);
+  assert.equal(fast.measured['slow.test.js'], undefined, 'aborted file is not recorded in timings');
+});
+
+test('nullSurface lives in tools/lib/null-surface.js and fake-media.js does not eagerly load bench.js or examples/index.js', () => {
+  const { nullSurface } = require('../tools/lib/null-surface.js');
+  const bench = require('../tools/bench.js');
+  assert.equal(bench.nullSurface, nullSurface, 'tools/bench.js re-exports the extracted nullSurface');
+
+  const { execFileSync } = require('node:child_process');
+  const loaded = JSON.parse(execFileSync(process.execPath, ['-e', [
+    "require('./tests/fake-media.js');",
+    "const keys = Object.keys(require.cache).map((p) => p.replace(/\\\\/g, '/'));",
+    "console.log(JSON.stringify({",
+    "  nullSurface: keys.some((k) => k.endsWith('/tools/lib/null-surface.js')),",
+    "  bench: keys.some((k) => k.endsWith('/tools/bench.js')),",
+    "  examplesIndex: keys.some((k) => k.endsWith('/examples/index.js')),",
+    "  buildPage: keys.some((k) => k.endsWith('/tools/build-page.js')),",
+    '}));',
+  ].join('\n')], { cwd: path.join(__dirname, '..'), encoding: 'utf8' }));
+  assert.deepEqual(loaded, { nullSurface: true, bench: false, examplesIndex: false, buildPage: false });
 });

@@ -98,12 +98,19 @@ test('a sheet\'s failed cells and soundtrack trade the page stack for errorAt', 
   assert.deepEqual(sheet.sound, { error: 'y', errorAt: { file: DRAW, line: 11, column: 24 } });
 });
 
-// Why the command-line tests below cannot run here: no browser the tools find, as on a runner without one.
-const NO_BROWSER = findEdge().then(() => false, (error) => error.message);
+// Live Edge CLI checks launch a browser, so they run only when opted in; the
+// pure Node location checks above always run.
+const EDGE_OPT_IN = process.env.ARTIFEX_EDGE_TESTS === '1';
+let noBrowser = null;
+const edgeSkip = () => {
+  if (!EDGE_OPT_IN) return 'live Edge CLI test skipped without ARTIFEX_EDGE_TESTS=1';
+  noBrowser ??= findEdge().then(() => false, (error) => error.message);
+  return noBrowser;
+};
 
 // The command line in installed Edge, on copies of the fixtures, as an agent runs it.
 async function cli(t, tool, args) {
-  const why = await NO_BROWSER;
+  const why = await edgeSkip();
   if (why) return t.skip(why), null;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-error-at-cli-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
