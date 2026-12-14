@@ -26,6 +26,8 @@ const font = require('../examples/stroke-font.js');
 const EXAMPLES = require('../examples/index.js');
 
 const NAMES = Object.keys(EXAMPLES);
+const PROBE_NAMES = ['rig-probe', 'optics-probe', 'lattice-probe', 'field-probe'];
+const PROBES = Object.fromEntries(PROBE_NAMES.map((n) => [n, require(`../tools/fixtures/${n}.cjs`)]));
 const DASH = new VectorSurface({ w: 1, h: 1 });
 
 function grab(fn) {
@@ -837,7 +839,24 @@ test('every core module is reached by at least one example, and none by only one
   assert.ok(report.length, report.join(' | '));
 });
 
-test('every piece-importable core module is reached by at least two examples and webgpu-preview has two preview consumers', () => {
+test('probe fixtures live in tools/fixtures/, not in examples/index.js', () => {
+  const root = path.join(__dirname, '..');
+  for (const n of PROBE_NAMES) {
+    assert.equal(Object.hasOwn(EXAMPLES, n), false, `${n} must not be registered in examples/index.js`);
+    assert.equal(fs.existsSync(path.join(root, 'examples', `${n}.js`)), false, `examples/${n}.js must be moved out of examples/`);
+    assert.equal(fs.existsSync(path.join(root, 'tools', 'fixtures', `${n}.cjs`)), true, `tools/fixtures/${n}.cjs must exist`);
+    const p = validate(PROBES[n]);
+    assert.equal(p.name, n);
+    const s = solve(p, p.seed);
+    assert.equal(s.stages.error, null, `${n}: ${JSON.stringify(s.stages.error)}`);
+    const t = p.time ? 0.5 : 0;
+    assert.equal(record(PROBES[n], 3, t).digest, record(PROBES[n], 3, t).digest, `${n} is deterministic`);
+  }
+  const stray = fs.readdirSync(path.join(root, 'examples')).filter((f) => /-probe\.c?js$/.test(f));
+  assert.deepEqual(stray, [], `stray probe fixtures in examples/: ${stray.join(', ')}`);
+});
+
+test('every piece-importable core module is reached by at least two examples or fixtures and webgpu-preview has two preview consumers', () => {
   const root = path.join(__dirname, '..');
   const required = [
     'armature.js', 'camera.js', 'captions.js', 'deform.js', 'diagram.js',
@@ -845,29 +864,33 @@ test('every piece-importable core module is reached by at least two examples and
     'play.js', 'raster3d.js', 'score.js', 'solid.js', 'spatial.js',
   ];
   const reach = Object.fromEntries(required.map((f) => [f, []]));
-  for (const n of NAMES) {
-    const src = fs.readFileSync(path.join(root, 'examples', `${n}.js`), 'utf8');
-    for (const m of src.matchAll(/require\('\.\.\/core\/([\w-]+\.js)'\)/g)) {
-      if (Object.hasOwn(reach, m[1])) reach[m[1]].push(n);
+  const sources = [
+    ...NAMES.map((n) => ({ name: n, piece: EXAMPLES[n], file: path.join(root, 'examples', `${n}.js`) })),
+    ...PROBE_NAMES.map((n) => ({ name: n, piece: PROBES[n], file: path.join(root, 'tools', 'fixtures', `${n}.cjs`) })),
+  ];
+  for (const { name, file } of sources) {
+    const src = fs.readFileSync(file, 'utf8');
+    for (const m of src.matchAll(/require\('(?:\.\.\/)+core\/([\w-]+\.js)'\)/g)) {
+      if (Object.hasOwn(reach, m[1])) reach[m[1]].push(name);
     }
   }
   const missing = required.filter((f) => reach[f].length < 2);
-  assert.deepEqual(missing, [], `core modules with <2 example consumers: ${missing.map((f) => `${f}(${reach[f].length})`).join(', ')}`);
+  assert.deepEqual(missing, [], `core modules with <2 consumers: ${missing.map((f) => `${f}(${reach[f].length})`).join(', ')}`);
 
   const { uniformData } = require('../core/webgpu-preview.js');
-  const previewers = NAMES.filter((n) => validate(EXAMPLES[n]).preview);
-  assert.ok(previewers.length >= 2, `expected >=2 preview examples for core/webgpu-preview.js, got ${previewers.join(', ')}`);
-  for (const n of previewers) {
-    const p = validate(EXAMPLES[n]);
+  const previewers = sources.filter(({ piece }) => validate(piece).preview);
+  assert.ok(previewers.length >= 2, `expected >=2 preview consumers for core/webgpu-preview.js, got ${previewers.map((x) => x.name).join(', ')}`);
+  for (const { name, piece } of previewers) {
+    const p = validate(piece);
     const s = solve(p, p.seed);
-    assert.equal(s.stages.error, null, n);
+    assert.equal(s.stages.error, null, name);
     const u = uniformData(p, s, 0.5, 64, 40);
-    assert.equal(u.data.byteLength, 96, n);
+    assert.equal(u.data.byteLength, 96, name);
   }
 
   const { captionSidecar } = require('../core/export.js');
   for (const n of ['rig-probe', 'optics-probe']) {
-    const p = validate(EXAMPLES[n]);
+    const p = validate(PROBES[n]);
     const s = solve(p, p.seed);
     assert.equal(s.stages.error, null, n);
     assert.ok(Array.isArray(s.state.cues?.captions) && s.state.cues.captions.length >= 2, `${n} must expose >=2 timed cues at state.cues.captions`);
@@ -881,7 +904,7 @@ test('every piece-importable core module is reached by at least two examples and
 
   const { targetsAt, smallTargets, MIN_TARGET_PX } = require('../core/play.js');
   for (const n of ['lattice-probe', 'field-probe']) {
-    const p = validate(EXAMPLES[n]);
+    const p = validate(PROBES[n]);
     const s = solve(p, p.seed);
     assert.equal(s.stages.error, null, n);
     const list = targetsAt(p, s.state, 0);

@@ -5770,7 +5770,11 @@ test('contact sheet: applyInspectDefaults and buildInspect report coreModules, b
   assert.deepEqual(stillDefaults.at, [0]);
   assert.equal(stillDefaults.sound, false);
 
-  const rigDefaults = applyInspectDefaults(validate(EXAMPLES['rig-probe']), baseStrip);
+  const root = path.join(__dirname, '..');
+  const rigExt = loadExternal(path.join(root, 'tools', 'fixtures', 'rig-probe.cjs'), root);
+  const latExt = loadExternal(path.join(root, 'tools', 'fixtures', 'lattice-probe.cjs'), root);
+
+  const rigDefaults = applyInspectDefaults(rigExt.piece, baseStrip);
   assert.equal(rigDefaults.frames, 3);
   assert.equal(rigDefaults.sound, true);
 
@@ -5785,11 +5789,11 @@ test('contact sheet: applyInspectDefaults and buildInspect report coreModules, b
     ],
     sound: { peakDb: -2.0, rmsDb: { min: -28.5, max: -12.1 }, level: { gain: 24.77, measured: { lufs: -32.4, dbtp: -14.8 } }, error: null },
   };
-  const rigInspect = buildInspect(validate(EXAMPLES['rig-probe']), null, rigSheet, [{ file: path.join(__dirname, '..', 'out', 'rig-probe-inspect.png'), width: 480, height: 600 }]);
+  const rigInspect = buildInspect(rigExt.piece, rigExt, rigSheet, [{ file: path.join(root, 'out', 'rig-probe-inspect.png'), width: 480, height: 600 }]);
   assert.deepEqual(Object.keys(rigInspect).sort(), ['audio', 'bounds', 'contrast', 'coreModules', 'invalidStyles', 'nonFinite', 'png', 'targets']);
   assert.deepEqual([rigInspect.nonFinite, rigInspect.invalidStyles], [{ count: 0, first: null }, { count: 0, first: null }], 'cells without counts count none');
   const silentCells = [{ ...rigSheet.cells[0], nonFinite: { count: 0, first: null } }, { ...rigSheet.cells[1], nonFinite: { count: 5, first: { op: 'arc', got: 'Infinity', file: 'p.cjs', line: 4 } } }];
-  assert.deepEqual(buildInspect(validate(EXAMPLES['rig-probe']), null, { cells: silentCells }, []).nonFinite, { count: 5, first: { op: 'arc', got: 'Infinity', file: 'p.cjs', line: 4 } });
+  assert.deepEqual(buildInspect(rigExt.piece, rigExt, { cells: silentCells }, []).nonFinite, { count: 5, first: { op: 'arc', got: 'Infinity', file: 'p.cjs', line: 4 } });
   for (const mod of ['core/armature.js', 'core/camera.js', 'core/captions.js', 'core/deform.js', 'core/instruments.js', 'core/particles.js', 'core/raster3d.js', 'core/score.js', 'core/solid.js']) {
     assert.ok(rigInspect.coreModules.includes(mod), `expected ${mod} in rig-probe coreModules`);
   }
@@ -5800,11 +5804,11 @@ test('contact sheet: applyInspectDefaults and buildInspect report coreModules, b
   assert.equal(rigInspect.contrast.cells[0].p95MinusP5, 0.74);
   assert.equal(rigInspect.targets, null);
   assert.deepEqual(rigInspect.audio, { peakDb: -2.0, rawTruePeakDb: -14.8, rmsDb: { min: -28.5, max: -12.1 }, level: { gain: 24.77, measured: { lufs: -32.4, dbtp: -14.8 } }, error: null });
-  const noMeasured = buildInspect(validate(EXAMPLES['rig-probe']), null, { cells: rigSheet.cells, sound: { peakDb: -2.0, rmsDb: { min: -28.5, max: -12.1 }, level: null, error: null } }, []);
+  const noMeasured = buildInspect(rigExt.piece, rigExt, { cells: rigSheet.cells, sound: { peakDb: -2.0, rmsDb: { min: -28.5, max: -12.1 }, level: null, error: null } }, []);
   assert.equal(noMeasured.audio.rawTruePeakDb, null);
   assert.deepEqual(rigInspect.png, [{ path: 'out/rig-probe-inspect.png', width: 480, height: 600 }]);
 
-  const latInspect = buildInspect(validate(EXAMPLES['lattice-probe']), null, { cells: [{ frame: 0, seconds: 0, seed: 2, bbox: null, coverage: 1, rasterSize: { w: 560, h: 340 }, lightness: null, error: null }] }, []);
+  const latInspect = buildInspect(latExt.piece, latExt, { cells: [{ frame: 0, seconds: 0, seed: 2, bbox: null, coverage: 1, rasterSize: { w: 560, h: 340 }, lightness: null, error: null }] }, []);
   assert.deepEqual(latInspect.targets, { count: 3, minPx: 48, minTargetPx: 24, small: [] });
   assert.equal(latInspect.audio, null);
   assert.ok(latInspect.coreModules.includes('core/mesh.js'));
@@ -5887,7 +5891,7 @@ test('contact sheet: main() with --inspect attaches sheet.inspect to stdout JSON
   // Registered sounding timeline through main() with fake capture verifies frames=3, auto sound, and rawTruePeakDb.
   const timelineOut = [];
   let timelineCells = 0, timelineStem = null;
-  process.argv = ['node', 'tools/contact-sheet.js', 'rig-probe', '--inspect'];
+  process.argv = ['node', 'tools/contact-sheet.js', 'cues', '--inspect'];
   console.log = (line) => timelineOut.push(line);
   console.error = () => {};
   try {
@@ -5898,7 +5902,7 @@ test('contact sheet: main() with --inspect attaches sheet.inspect to stdout JSON
         shots: [{ file: stem + '.png', width: 1954, height: 900 }],
         failures: 0,
         sheet: {
-          names: ['rig-probe'],
+          names: ['cues'],
           cells: [
             { frame: 0, seconds: 0, seed: 3, bbox: { x: 0, y: 0, width: 480, height: 300 }, coverage: 1, rasterSize: { w: 480, h: 300 }, lightness: { mean: 0.25, min: 0.1, max: 0.85, range: 0.75, p5: 0.12, p95: 0.8 }, error: null },
             { frame: 6, seconds: 0.5, seed: 3, bbox: { x: 0, y: 0, width: 480, height: 300 }, coverage: 1, rasterSize: { w: 480, h: 300 }, lightness: { mean: 0.26, min: 0.1, max: 0.85, range: 0.75, p5: 0.12, p95: 0.8 }, error: null },
@@ -5915,12 +5919,12 @@ test('contact sheet: main() with --inspect attaches sheet.inspect to stdout JSON
     if (timelineStem && fs.existsSync(timelineStem + '.html')) fs.unlinkSync(timelineStem + '.html');
   }
   assert.equal(timelineCells, 3);
-  const rigEmitted = JSON.parse(timelineOut[0]);
-  assert.equal(rigEmitted.ok, true);
-  assert.equal(rigEmitted.tool, 'seeds');
-  assert.equal(rigEmitted.inspect.audio.peakDb, -2.0);
-  assert.equal(rigEmitted.inspect.audio.rawTruePeakDb, -14.77);
-  assert.ok(rigEmitted.inspect.coreModules.includes('core/captions.js'));
+  const cuesEmitted = JSON.parse(timelineOut[0]);
+  assert.equal(cuesEmitted.ok, true);
+  assert.equal(cuesEmitted.tool, 'seeds');
+  assert.equal(cuesEmitted.inspect.audio.peakDb, -2.0);
+  assert.equal(cuesEmitted.inspect.audio.rawTruePeakDb, -14.77);
+  assert.ok(cuesEmitted.inspect.coreModules.includes('core/sound.js'));
 });
 
 test('contact sheet: main() sets exit code 1 when a drawn sheet has failed cells, keeping its JSON on stdout', async () => {

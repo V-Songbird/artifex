@@ -12,21 +12,26 @@ Use it for seeded compositions, animation with sound, and vector artwork. It doe
 
 ## Quick start
 
-Requires Node.js 22 or later; [`.nvmrc`](.nvmrc) pins the development version. PNG contact sheets and time strips (`--png`), `npm run film`, a PNG from `npm run still`, and replay of a PNG or film also need an installed Microsoft Edge, or Google Chrome or Chromium where Edge is absent. From a local checkout, run:
+Requires Node.js 22 or later (pinned in [`.nvmrc`](.nvmrc)); no dependency install, build step, account, or network service is required. Check machine capabilities, render a Node-only SVG, and build the self-contained gallery page in three commands:
 
 ```shell
-npm run page
+node tools/doctor.js --human                                # or: artifex doctor --human
+node tools/still-cli.js automaton --out out/automaton.svg   # Node-only SVG
+npm run page                                                # Node-only HTML gallery (out/index.html)
 ```
 
-Example output; size and module count depend on the checkout:
+`artifex doctor --human` reports your Node version, detected browser, and which outputs (`svg`, `page`, `png`, `mp4`) are ready. The second command writes `out/automaton.svg` using Node alone, and `npm run page` bundles the registered examples into `out/index.html` — open that file in a browser to explore examples and export artwork.
 
-```text
-out/index.html  2367.4 kB  70 modules, no dependencies
-```
+### Format, browser, and replay matrix
 
-The command writes `out/index.html` and prints its size and bundled module count. Open that file in a browser to select an example and export artwork.
+| Format | Command | Runtime required | Limits & exclusions | Replay verification (`artifex replay`) |
+| --- | --- | --- | --- | --- |
+| **HTML page** | `artifex page` / `npm run page` | Node 22+ only | Self-contained bundle; external pieces bundle only reached modules (`reach()`). | N/A (exported files carry replay manifests) |
+| **SVG** | `artifex still <piece> --out out.svg` | Node 22+ only | Piece must declare `outputs: ['vector']`. `VectorSurface` refuses raster calls (`drawImage`, `putImageData`, `getImageData`, `createImageData`, `createPattern`, `createConicGradient`), raster text (`fillText`, `strokeText`, `measureText` — use `core/stroke-font.js`), and non-default pixel state (`globalCompositeOperation !== 'source-over'`, `filter !== 'none'`, nonzero `shadowBlur`/`shadowOffsetX`/`shadowOffsetY`). | Byte-for-byte SVG redraw in Node |
+| **PNG** | `artifex still <piece>` · `artifex seeds ... --png` | Node 22+ & Edge (or Chrome/Chromium) | Full Canvas2D raster surface at any positive finite `--scale`. | Pixel-for-pixel redraw in Edge |
+| **MP4 + audio** | `artifex film <piece>` | Node 22+ & Edge/Chrome with WebCodecs H.264 (+ AAC or Opus for `sound`) | Animated pieces (`time`); WebM video-only real-time fallback in browser UI when H.264 MP4 is unavailable. | Up to **24 evenly spaced frames** (first and last included), decoded and compared at **240 px wide** (30 dB PSNR floor), plus block-by-block soundtrack check for MP4 |
 
-No dependency installation, build toolchain, account, or network service is required. Video export needs browser APIs described in [output formats](docs/knowledge/output-formats.md).
+See [output formats](docs/knowledge/output-formats.md) for encoder colour routes, plotter SVG optimization (`plotSVG`), and full replay tolerances.
 
 ## Use the agent skill
 

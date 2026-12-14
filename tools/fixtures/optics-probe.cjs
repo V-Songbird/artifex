@@ -3,19 +3,19 @@
 // captions, instruments, score, and piece.preview.
 'use strict';
 
-const { rng } = require('../core/rand.js');
-const { pose, project } = require('../core/armature.js');
-const { shapeMesh, deformer } = require('../core/deform.js');
-const { rig } = require('../core/camera.js');
-const { cylinder, place, camera, outlines } = require('../core/solid.js');
-const { createTexture, solidToMesh, createRenderer } = require('../core/raster3d.js');
-const { noise, shade, toImage } = require('../core/maps.js');
-const { particles } = require('../core/particles.js');
-const { timeCaptions, wrapCaption } = require('../core/captions.js');
-const { play: playNote } = require('../core/instruments.js');
-const { euclid, scale } = require('../core/score.js');
-const { sumInto, hertz } = require('../core/sound.js');
-const font = require('../core/stroke-font.js');
+const { rng } = require('../../core/rand.js');
+const { pose, project } = require('../../core/armature.js');
+const { shapeMesh, deformer } = require('../../core/deform.js');
+const { rig } = require('../../core/camera.js');
+const { cylinder, place, camera, outlines } = require('../../core/solid.js');
+const { createTexture, solidToMesh, createRenderer } = require('../../core/raster3d.js');
+const { noise, shade, toImage } = require('../../core/maps.js');
+const { particles } = require('../../core/particles.js');
+const { timeCaptions, wrapCaption } = require('../../core/captions.js');
+const { play: playNote } = require('../../core/instruments.js');
+const { euclid, scale } = require('../../core/score.js');
+const { sumInto, hertz } = require('../../core/sound.js');
+const font = require('../../core/stroke-font.js');
 
 const W = 480, H = 300, DUR = 1, HZ = 12;
 let cachedRenderer = null;

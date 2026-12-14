@@ -1,7 +1,7 @@
 ---
 name: artifex
-description: Deterministic JavaScript engine and CLI toolkit for programmatic visuals, geometry, 3D solids, simulation, procedural sound and interactive pieces — rendered from one seeded source to a self-contained HTML page, high-resolution PNG still, plotter-ready SVG, or frame-exact MP4 film with offline Web Audio soundtrack. Use when building, inspecting, testing, profiling or exporting seeded algorithmic/procedural visuals, animations, vector/plotter drawings, audio-reactive or physical-synthesis films, or interactive canvas pieces. Not for chart dashboards, standard CRUD UI mockups, or prompt-to-image diffusion tools.
-argument-hint: "<piece goal — optional seed, size, output format or style pack>"
+description: "Compiles, simulates, scores, verifies, and exports deterministic JavaScript visuals, 3D solids, plotter SVGs, interactive canvases, and frame-exact MP4 films with offline Web Audio from one seeded .cjs piece to standalone HTML, PNG, SVG, or MP4. Use when building, inspecting, profiling, replaying, or exporting seeded procedural drawings, animations, vector/plotter art, physical-synthesis soundtracks, or interactive canvas pieces. Not for packaging reusable mark libraries (style-pack), standard CRUD UI dashboards, or prompt-to-image diffusion."
+argument-hint: "[piece goal — optional seed, size, output format or style pack]"
 license: FSL-1.1-ALv2
 compatibility: Requires Node 22+ and the full Artifex plugin or repository clone. PNG stills, films, --png strips, flash checks and PNG/MP4 replay draw in installed Microsoft Edge (or Chrome/Chromium); doctor says what this machine can export. Zero npm dependencies; no network access required.
 metadata:
@@ -10,19 +10,16 @@ metadata:
 
 # Artifex
 
-Artifex is a subject-neutral authoring-time compiler, engine and verification toolkit: every mark and audio event is computed deterministically from code, declared data, parameters, seed and playhead. Art direction, subject matter, composition, palette and style come solely from the user brief or an explicitly requested [style pack](#named-styles).
+Subject-neutral authoring compiler, runtime engine, and verification toolkit ([subject neutrality](../../docs/knowledge/subject-neutrality.md), [verification limits](../../docs/knowledge/verification-culture.md)). Visual direction, subject matter, palette, and style come solely from the user brief or an explicitly requested [style pack](#named-styles).
 
 ## Core invariants
 
-1. **Deterministic identity.** Fixed piece, data, parameters, output config and JS/render engine yield the same frame and audio for `(seed, playhead)` forwards, backwards or after scrubbing ([verification limits](../../docs/knowledge/verification-culture.md)).
-2. **Subject neutrality.** Shared helpers assume nothing about subject matter ([subject neutrality](../../docs/knowledge/subject-neutrality.md)).
-3. **Addressed randomness.** `const R = rng(seed)` hashes `R(entity, property, index)` (two strings + integer) with no sequential stream; pass distinct `name` strings to `noise2`/`fbm` so independent fields stay uncorrelated.
-4. **Playhead or tick clock only.** Never read `Date.now()`, `performance.now()`, `Math.random()` or `requestAnimationFrame` timestamps. Frame `i` sits at `i / hz` (`clock.seconds`); `play` mutates state only in `play.step(state, inputs, tick, R)`.
-5. **Stills and CPU authority.** Stills set `time: null`. `draw` is the authoritative CPU implementation for exports, sheets and replay; [WebGPU preview](reference/webgpu.md) is live-only.
+- **Library root & CLI invocation.** Locate `<library root>` (nearest parent holding `core/piece.js`). Query module signatures via `api.js` and installed packs via `styles.js --json`. Export external pieces via `module.exports` in `.cjs` requiring literal `'artifex/core/<file>.js'` (load in custom Node scripts via `loadExternal` from `<library root>/tools/piece-input.js`). Run every CLI via `node "<library root>/tools/<file>.js"` (avoid npm wrappers on Windows because PowerShell drops `--`), using `/` in `require('<library root>/...')`; relative paths resolve from caller cwd.
+- **Deterministic identity & clocks.** Fixed `(seed, playhead)` yields the same frame and audio forwards, backwards, or after scrubbing. Use addressed randomness `const R = rng(seed)` -> `R(entity, prop, index)` with distinct `name` strings on `noise2`/`fbm`, and drive motion only from `clock.seconds` (`i / hz`) or `play.step(state, inputs, tick, R)` — never `Math.random()`, `Date.now()`, `performance.now()`, or `requestAnimationFrame` timestamps.
+- **Contract & surface boundaries.** Declare explicit build param arrays `['stage', fn, ['p']]` (`[]` for none), set `time: null` on stills, keep `draw` as the authoritative CPU implementation ([WebGPU preview](reference/webgpu.md) is live-only), and use `stroke-font.js` instead of raster text calls on `VectorSurface`.
+- **Verification.** Run single-launch `--check` on `still-cli.js` or `film-cli.js`, `contact-sheet.js --inspect`, `flash-cli.js`, or `replay.js`.
 
 ## Start here
-
-**Library root** is the nearest parent above this file holding `core/piece.js` (install from `https://github.com/V-Songbird/artifex` if absent). Run tools from any folder and shell via `node "<library root>/tools/<file>.js"` (not `npm run … --`: PowerShell drops the `--`); relative paths (`./my-piece.cjs`, `--out`, `--compare`, `--reference`, `--session`) resolve from caller cwd, never into a plugin. Use `/` in `require('<library root>/...')` on Windows.
 
 ```bash
 node -e "
@@ -39,8 +36,6 @@ require('fs').writeFileSync('out/first.svg', r.svg);
 "
 ```
 
-Export external pieces via `module.exports` in `.cjs` files (load from custom Node scripts with `loadExternal` from `<library root>/tools/piece-input.js`).
-
 Each tool prints its flags for `--help`; `node "<library root>/tools/cli.js" --help` lists the commands.
 
 | Goal | Command (`node "<library root>/tools/…"`; `artifex` command) |
@@ -56,6 +51,7 @@ Each tool prints its flags for `--help`; `node "<library root>/tools/cli.js" --h
 ## What the library gives you
 
 Pieces and style packs require literal `'artifex/core/<file>.js'` strings (`artifex/styles/kit.js` also exports `stageTimes`, `batchReveal`, `bristles`, `shadow`, `valueKey`, `perceptualPalette`, `notan`; see [style catalog](styles/catalog.md)).
+Query `artifex/styles/kit.js` helper signatures with `artifex api kit` (`node "<library root>/tools/api.js" kit [export]`).
 
 ```js
 require('artifex/core/rand.js')    // rng(seed) -> R(entity, property, index), noise2, gradient2, fbm, periodic2, turbulence, worley2, blueTile, blue2

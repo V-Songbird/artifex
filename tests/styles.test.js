@@ -112,12 +112,30 @@ test('the built-in styles hold no subject, scene or example image for a piece to
   }
 });
 
-test('the style catalog lists every built-in style once, with its guide and marks, and shows no image', () => {
-  const text = fs.readFileSync(path.join(styles.STYLES, 'catalog.md'), 'utf8');
+test('the style catalog lists every built-in style once, with its guide and marks, stays <=8 KiB, and shows no image', () => {
+  const catalogPath = path.join(styles.STYLES, 'catalog.md');
+  const text = fs.readFileSync(catalogPath, 'utf8');
+  assert.ok(fs.statSync(catalogPath).size <= 8192, `catalog.md is ${fs.statSync(catalogPath).size} bytes, over 8192`);
   const rows = [...text.matchAll(/^\| `([a-z0-9-]+)` \| [^|]+ \| [^|]+ \| \[([^\]]+)\]\(([^)]+)\) \| \[([^\]]+)\]\(([^)]+)\) \|$/gm)];
   assert.deepEqual(rows.map((row) => row[1]).sort(), styles.builtins().map((style) => style.name).sort());
   for (const [, name, guideText, guide, marksText, marks] of rows) assert.deepEqual([guideText, guide, marksText, marks], [name + '.md', name + '.md', name + '.js', name + '.js'], name);
   assert.doesNotMatch(text, /!\[|<img\b/i);
+});
+
+test('styles list empty state guides to artifex api kit and artifex styles pack while --json stays compact', (t) => {
+  const { dir, env } = tempHome(t);
+  const lines = [];
+  styles.list(env, false, (line) => lines.push(line));
+  const text = lines.join('\n');
+  assert.match(text, /No built-in styles or installed style packs\./);
+  assert.match(text, /artifex api kit/);
+  assert.match(text, /artifex styles pack/);
+  assert.match(text, new RegExp('Packs are installed in ' + escape(path.join(dir, 'styles')) + '\\.'));
+  const jsonLines = [];
+  styles.list(env, true, (line) => jsonLines.push(line));
+  assert.equal(jsonLines.length, 1);
+  const record = JSON.parse(jsonLines[0]);
+  assert.deepEqual([record.ok, record.tool, record.command, record.styles, record.problems], [true, 'styles', 'list', [], []]);
 });
 
 test('style.json validation refuses each broken rule by name', () => {

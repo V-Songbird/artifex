@@ -2,12 +2,12 @@
 // exercising mesh, spatial, grow, diagram, and play with declared hit targets.
 'use strict';
 
-const { rng } = require('../core/rand.js');
-const { triangulate, delaunay } = require('../core/mesh.js');
-const { poissonDisk, pointIndex, innerCircle } = require('../core/spatial.js');
-const { lsystem, turtle } = require('../core/grow.js');
-const { sankey } = require('../core/diagram.js');
-const { hitTarget, targetCenter, smallTargets, MIN_TARGET_PX } = require('../core/play.js');
+const { rng } = require('../../core/rand.js');
+const { triangulate, delaunay } = require('../../core/mesh.js');
+const { poissonDisk, pointIndex, innerCircle } = require('../../core/spatial.js');
+const { lsystem, turtle } = require('../../core/grow.js');
+const { sankey } = require('../../core/diagram.js');
+const { hitTarget, targetCenter, smallTargets, MIN_TARGET_PX } = require('../../core/play.js');
 
 const W = 560;
 const H = 340;

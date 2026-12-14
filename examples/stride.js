@@ -37,8 +37,8 @@
 // from organic figure defaults: take the gait, planted-foot IK, spring overlap
 // and contact audio from here, not a default silhouette construction. For
 // 3D depth-projected armatures and continuous mesh deformation, see
-// core/armature.js, core/deform.js, examples/rig-probe.js and
-// examples/optics-probe.js.
+// core/armature.js, core/deform.js, tools/fixtures/rig-probe.cjs and
+// tools/fixtures/optics-probe.cjs.
 //
 // EVERY PLANT KEEPS ONE SIDE OF THE WALKER. A plant rooted above the sole's
 // underside is painted behind the figure and hides under a foot; one rooted

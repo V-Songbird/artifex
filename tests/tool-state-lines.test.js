@@ -116,9 +116,9 @@ test('seeds: --edge and --browser-arg choose the browser --png or --json starts,
 });
 
 test('seeds --inspect: each PNG the readout names carries its width and height', () => {
-  const file = path.join(ROOT, 'out', 'rig-probe-inspect.png');
-  const inspect = seeds.buildInspect(validate(EXAMPLES['rig-probe']), null, { cells: [] }, [{ file, width: 480, height: 640 }]);
-  assert.deepEqual(inspect.png, [{ path: 'out/rig-probe-inspect.png', width: 480, height: 640 }]);
+  const file = path.join(ROOT, 'out', 'cues-inspect.png');
+  const inspect = seeds.buildInspect(validate(EXAMPLES.cues), null, { cells: [] }, [{ file, width: 480, height: 640 }]);
+  assert.deepEqual(inspect.png, [{ path: 'out/cues-inspect.png', width: 480, height: 640 }]);
 });
 
 test('seeds --json: a refusal is one { ok: false, error } record on stdout, with exit 1', () => {

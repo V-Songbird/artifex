@@ -845,7 +845,12 @@ function list(env = process.env, json = false, log = console.log) {
   const functions = (exported) => Object.keys(exported).filter((key) => typeof exported[key] === 'function');
   const styles = [...builtins().map((style) => ({ ...style, marks: functions(require(style.module)) })), ...packs.map(({ manifest, hash, ...pack }) => pack)];
   if (json) { log(success('styles', { command: 'list', home: home(env), packs: dir, styles, problems })); return; }
-  const width = Math.max(...styles.map((s) => s.name.length), ...problems.map((p) => p.name.length));
+  const width = Math.max(0, ...styles.map((s) => s.name.length), ...problems.map((p) => p.name.length));
+  if (!styles.length) {
+    log('No built-in styles or installed style packs.');
+    log('Shared helpers live in artifex/styles/kit.js; inspect exports with artifex api kit.');
+    log('Create a style pack with artifex styles pack (see artifex styles pack --help).');
+  }
   for (const s of styles) {
     const where = s.source === 'builtin' ? 'built in' : 'installed ' + s.version + ', packed with ' + s.artifex + ', ' + (s.trusted ? 'trusted' : 'not trusted');
     log(s.name.padEnd(width) + '  ' + where + '  ' + s.title + ': ' + s.summary);

@@ -2,13 +2,13 @@
 // mesh, spatial, grow, diagram, maps, and play with declared hit targets.
 'use strict';
 
-const { rng } = require('../core/rand.js');
-const { delaunay, voronoi } = require('../core/mesh.js');
-const { poissonDisk, pointIndex, innerCircle } = require('../core/spatial.js');
-const { stipple } = require('../core/grow.js');
-const { radar } = require('../core/diagram.js');
-const { noise, levels, toImage } = require('../core/maps.js');
-const { hitTarget, targetCenter, smallTargets, MIN_TARGET_PX } = require('../core/play.js');
+const { rng } = require('../../core/rand.js');
+const { delaunay, voronoi } = require('../../core/mesh.js');
+const { poissonDisk, pointIndex, innerCircle } = require('../../core/spatial.js');
+const { stipple } = require('../../core/grow.js');
+const { radar } = require('../../core/diagram.js');
+const { noise, levels, toImage } = require('../../core/maps.js');
+const { hitTarget, targetCenter, smallTargets, MIN_TARGET_PX } = require('../../core/play.js');
 
 const W = 560;
 const H = 340;
