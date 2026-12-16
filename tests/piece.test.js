@@ -12,6 +12,30 @@ function grab(fn) {
 
 const minimal = () => ({ name: 'thing', size: { w: 100, h: 50 }, draw() {} });
 
+test('a bundled vector piece can reuse a native path from module scope in SVG', () => {
+  const { bundle } = require('../tools/build-page.js');
+  class NativePath {
+    rect(...args) { this.box = args; }
+  }
+  const source = bundle({ source: 'const cached = new Path2D(); cached.rect(1, 2, 3, 4);' });
+  const cached = require('node:vm').runInNewContext(source + '\ncached', { Path2D: NativePath });
+  assert.ok(cached instanceof NativePath);
+  assert.deepEqual(cached.box, [1, 2, 3, 4]);
+  const p = validate({ ...minimal(), outputs: ['raster', 'vector'], draw(g) { g.fill(cached); } });
+  assert.match(require('../core/export.js').svg(p, solve(p), 0), /<path /);
+});
+
+test('bench draws and emits a range of solved seeds', () => {
+  const { measure } = require('../tools/bench.js');
+  const { VectorSurface } = require('../core/surface-vector.js');
+  const draw = [], emit = [];
+  measure('thing', { ...minimal(), outputs: ['raster', 'vector'],
+    draw(g, state) { (g instanceof VectorSurface ? emit : draw).push(state.seed); },
+  });
+  assert.deepEqual(draw.slice(0, 3), [1, 2, 3]);
+  assert.deepEqual(emit, draw);
+});
+
 test('a minimal piece validates and gets defaults', () => {
   const p = validate(minimal());
   assert.equal(p.seed, 1);
@@ -405,6 +429,9 @@ test('images are opt-in, and every malformed declaration is refused by name', ()
   const img = declared();
   assert.equal(validate({ ...minimal(), images: { photo: img } }).images.photo, img);
   const refused = (images) => grab(() => validate({ ...minimal(), images })).message;
+  for (const name of ['__proto__', 'prototype', 'constructor', 'toString', 'hasOwnProperty']) {
+    assert.equal(refused({ [name]: img }), `images: images.${name} is a reserved prototype key`);
+  }
   const shape = 'images: must be null or { name: { w, h, channels, pixels, source, rights } }';
   for (const v of [[], 'photo.png', {}, 3]) assert.equal(refused(v), shape, JSON.stringify(v));
   assert.equal(refused({ Photo: img }), 'images: "Photo" must be a name of letters and digits that starts with a lowercase letter, such as photo or ground2');

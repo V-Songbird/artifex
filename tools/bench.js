@@ -34,12 +34,13 @@ const BASELINE = path.join(OUT, 'bench.json');
 const REPS = Number(process.env.BENCH_REPS || 40);
 const WARMUP = 8;
 
-function timeIt(fn, reps = REPS) {
-  for (let i = 0; i < WARMUP; i++) fn(i);
+function timeIt(fn, reps = REPS, prepare = (i) => i) {
+  for (let i = 0; i < WARMUP; i++) fn(prepare(i));
   const ms = [];
   for (let i = 0; i < reps; i++) {
+    const input = prepare(i);
     const t0 = process.hrtime.bigint();
-    fn(i);
+    fn(input);
     ms.push(Number(process.hrtime.bigint() - t0) / 1e6);
   }
   ms.sort((a, b) => a - b);
@@ -52,26 +53,30 @@ function timeIt(fn, reps = REPS) {
 
 function measure(name, piece) {
   const p = validate(piece);
-  const build = timeIt((i) => solve(p, i + 1));
-  const solved = solve(p, 1);
+  const prepare = (i) => solve(p, i + 1);
+  const build = timeIt(prepare);
 
   const vec = p.outputs.includes('vector');
   const size = p.size;
 
   const nul = nullSurface(size);
-  const drawOnly = timeIt(() => { drawFrame(nul, p, solved, 1); });
+  const drawOnly = timeIt((solved) => { drawFrame(nul, p, solved, 1); }, REPS, prepare);
 
   let emit = null;
   let marks = 0;
   let bytes = 0;
   if (vec) {
-    emit = timeIt(() => {
+    const counts = [], sizes = [];
+    emit = timeIt((solved) => {
       const g = new VectorSurface(size);
       drawFrame(g, p, solved, 1);
       const svg = g.toSVG();
-      marks = g.markCount;
-      bytes = svg.length;
-    });
+      counts.push(g.markCount);
+      sizes.push(svg.length);
+    }, REPS, prepare);
+    const median = (values) => values.slice(WARMUP).sort((a, b) => a - b)[REPS >> 1];
+    marks = median(counts);
+    bytes = median(sizes);
   }
 
   return {

@@ -9007,10 +9007,10 @@ const MUTATIONS = [
     expect: 'a file drawn along a box timeline replays along the timeline it names, and one drawn at one box at that box',
   },
   {
-    why: 'the page redraws a film at its frame without the box timeline its recipe names',
+    why: 'the page redraws a PNG without the box timeline its recipe names',
     file: 'tools/replay.js',
-    from: '  const p = api.piece.atBox(api.piece.validate(api.examples[recipe.piece]), recipe.reframe || recipe.size);\n  const solved = api.piece.solve(p, recipe.seed, recipe.params);\n  const W = Math.round(p.size.w * recipe.scale)',
-    to: '  const p = api.piece.atBox(api.piece.validate(api.examples[recipe.piece]), recipe.size);\n  const solved = api.piece.solve(p, recipe.seed, recipe.params);\n  const W = Math.round(p.size.w * recipe.scale)',
+    from: 'async function comparePng(bytes, recipe, heads, frames) {\n  const api = window.__artifex;\n  if (!Object.prototype.hasOwnProperty.call(api.examples, recipe.piece)) throw new Error(\'replay: the page has no piece named \' + JSON.stringify(recipe.piece));\n  const p = api.piece.atBox(api.piece.validate(api.examples[recipe.piece]), recipe.reframe || recipe.size);',
+    to: 'async function comparePng(bytes, recipe, heads, frames) {\n  const api = window.__artifex;\n  if (!Object.prototype.hasOwnProperty.call(api.examples, recipe.piece)) throw new Error(\'replay: the page has no piece named \' + JSON.stringify(recipe.piece));\n  const p = api.piece.atBox(api.piece.validate(api.examples[recipe.piece]), recipe.size);',
     expect: 'the page redraws a responsive film, its soundtrack, a PNG or a WebM at the box its recipe records',
   },
   {

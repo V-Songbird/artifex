@@ -107,9 +107,11 @@ test('doctor: the film question is the export\'s own, asked of the browser\'s en
     assert.equal(r.outputs.png.ok, true);
   });
   await t.test('AAC refused, Opus taken', async () => {
-    const r = await doctor(parseArgs([]), { find: found, env: {}, platform: 'linux',
+    const r = await doctor(parseArgs(['--need', 'mp4']), { find: found, env: {}, platform: 'linux',
       edge: fakeEdge({ canvas, globals: { VideoEncoder: encoder(() => true), AudioEncoder: encoder((c) => !/^mp4a\./.test(c)) } }) });
-    assert.deepEqual(r.outputs.mp4, { ok: false, h264: true, aac: false,
+    assert.equal(r.ok, true);
+    assert.match(require('../tools/doctor.js').formatHuman(r), /ok \(h264, opus\)/);
+    assert.deepEqual(r.outputs.mp4, { ok: true, h264: true, aac: false,
       why: 'the browser\'s AudioEncoder refuses AAC, so a film with sound carries an Opus soundtrack' });
   });
   await t.test('AAC and Opus refused', async () => {

@@ -1609,7 +1609,7 @@ images: { photo: require('./photo.image.js') },
 | `source` | Where the image came from, such as the user's own photo or a URL. Required, at most 200 characters. |
 | `rights` | Whose the image is and on what terms, as the user gave them. Required, at most 200 characters. The library grants no rights. |
 
-A name starts with a lowercase letter and holds only letters and digits, such as `photo` or `ground2`, so `state.images.photo` reads it. Validation refuses a declaration by name and key: a wrong size, a channel count other than 1, 3 or 4, text that is not base64 or holds the wrong number of bytes, a missing `source` or `rights`, and any other key.
+A name starts with a lowercase letter and holds only letters and digits, such as `photo` or `ground2`, so `state.images.photo` reads it. The name `prototype` and properties of `Object.prototype` such as `constructor` and `toString` are reserved. Validation refuses a declaration by name and key: a wrong size, a channel count other than 1, 3 or 4, text that is not base64 or holds the wrong number of bytes, a missing `source` or `rights`, and any other key.
 
 `solve` gives each declared image to the build stages and to `draw` as `state.images.<name>`: `{ w, h, channels, data, source, rights }`, where `data` is a `Uint8Array` of the decoded bytes. Each solve gets its own copy of `data`, so a build stage that changes the bytes changes only that solve.
 

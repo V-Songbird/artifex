@@ -279,6 +279,31 @@ class NodePath2D {
   }
 }
 
+// A page-local constructor keeps paths made in module scope or build usable
+// by both native Canvas and the SVG recorder. Leave the browser global alone.
+function browserPath2D() {
+  return `const Path2D = (() => {
+    const PATH2D_OPS = Symbol.for(${JSON.stringify(Symbol.keyFor(PATH2D_OPS))});
+    ${[isPath2D, clonePathOps, parseMatrix2DInit, svgArcToOps, parseSvgPath, NodePath2D].join('\n')}
+    const Native = globalThis.Path2D;
+    if (!Native) return NodePath2D;
+    class RecordedPath extends Native {
+      constructor(arg) {
+        super(arg);
+        this[PATH2D_OPS] = new NodePath2D(arg)[PATH2D_OPS];
+      }
+    }
+    for (const name of Object.getOwnPropertyNames(NodePath2D.prototype)) {
+      if (name === 'constructor') continue;
+      RecordedPath.prototype[name] = function (...args) {
+        Native.prototype[name].apply(this, args);
+        NodePath2D.prototype[name].apply(this, args);
+      };
+    }
+    return RecordedPath;
+  })();`;
+}
+
 function installPath2D() {
   if (typeof globalThis.Path2D !== 'function') globalThis.Path2D = NodePath2D;
   return globalThis.Path2D;
@@ -1002,4 +1027,4 @@ function errorAt(text) {
   return null;
 }
 
-module.exports = { mapBundleStack, errorAt, closest, callerDirectory, isPiecePath, outputStem, imports, loadExternal, inLibrary, realPath, slash, quote, quoteWord, hint, shown, outRoot, outputDirectory, resolvePiece, sessionInput, autoSessionInput, scriptArg, scriptedSession, scriptedSessionInput, smallTargetsLine, keepSessionBeside, PATH2D_OPS, isPath2D, installPath2D };
+module.exports = { mapBundleStack, errorAt, closest, callerDirectory, isPiecePath, outputStem, imports, loadExternal, inLibrary, realPath, slash, quote, quoteWord, hint, shown, outRoot, outputDirectory, resolvePiece, sessionInput, autoSessionInput, scriptArg, scriptedSession, scriptedSessionInput, smallTargetsLine, keepSessionBeside, PATH2D_OPS, isPath2D, installPath2D, browserPath2D };

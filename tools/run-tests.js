@@ -306,6 +306,7 @@ const READS = {
   'tests/plugin-manifests.test.js': {
     match: [/^plugin\.json$/, /^\.claude-plugin\/[^/]+\.json$/, /^\.agents\/plugins\/[^/]+\.json$/, /^skills\/[^/]+\/SKILL\.md$/, /^skills\/[^/]+\/agents\/openai\.yaml$/, /^LICENSE$/, /^assets\/icon\.png$/],
   },
+  'tests/released.test.js': { match: [/^core\/[^/]+\.js$/] },
   'tests/runtime-error-locations.test.js': {
     match: [/^tests\/fixtures\/runtime-errors\/[^/]+$/],
     follow: [/^tests\/fixtures\/runtime-errors\/[^/]+$/],
@@ -429,6 +430,33 @@ function formatTimings(measured, { limit = null, wallMs = null } = {}) {
   return lines.join('\n');
 }
 
+// Only competing stale-lock removers need serialization. The OS releases this
+// endpoint even if a remover dies. A contender must recheck the holder under
+// the guard: another remover may already have let a new owner in.
+async function reclaim(lock, observed) {
+  const guard = require('node:net').createServer((socket) => socket.destroy());
+  const endpoint = process.platform === 'win32' ? '\\\\.\\pipe\\artifex-tests-reclaim'
+    : process.platform === 'linux' ? '\0artifex-tests-reclaim'
+      : { host: '127.0.0.1', port: 48371, exclusive: true };
+  try {
+    await new Promise((resolve, reject) => guard.once('error', reject).listen(endpoint, resolve));
+  } catch (error) {
+    if (error.code === 'EADDRINUSE') return false;
+    throw error;
+  }
+  try {
+    if (fs.readFileSync(lock, 'utf8') === observed && (observed || Date.now() - fs.statSync(lock).mtimeMs > 5000)) {
+      fs.unlinkSync(lock);
+    }
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT') return true;
+    throw error;
+  } finally {
+    guard.close();
+  }
+}
+
 /** Wait until no other test run on this machine holds the lock (bounded by timeoutMs when set), then hold it. */
 async function acquire({
   lock = LOCK,
@@ -466,10 +494,7 @@ async function acquire({
         throw error;
       }
     }
-    if (pid ? !isAlive(Number(pid)) : ageMs > 5000) {
-      fs.rmSync(lock, { force: true });
-      continue;
-    }
+    if ((pid ? !isAlive(Number(pid)) : ageMs > 5000) && await reclaim(lock, text)) continue;
     if (timeoutMs !== null) {
       const remaining = timeoutMs - (now() - start);
       if (remaining <= 0) {

@@ -271,6 +271,33 @@ test('run-tests matches qualified, relative, root and sibling paths without bare
   }
 });
 
+test('run-tests selects release comparisons for any core module', () => {
+  const tests = ['tests/released.test.js'];
+  assert.deepEqual(affected(tests, new Map(), ['core/new.js']), tests);
+  assert.deepEqual(affected(tests, new Map(), ['tools/new.js']), []);
+});
+
+test('stale lock takeover preserves a new holder that won the race', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-takeover-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const lock = path.join(dir, 'tests.lock');
+  const winner = `${process.pid}\n/winner\n`;
+  fs.writeFileSync(lock, '123\n/dead\n');
+  const isAlive = (pid) => {
+    if (pid === process.pid) return true;
+    fs.writeFileSync(lock, winner);
+    return false;
+  };
+  await assert.rejects(acquire({ lock, timeoutMs: 0, isAlive, onExit: false }), /held by \/winner/);
+  assert.equal(fs.readFileSync(lock, 'utf8'), winner);
+
+  fs.writeFileSync(lock, '123\n/dead\n');
+  const drop = await acquire({ lock, timeoutMs: 0, isAlive: () => false, onExit: false });
+  assert.equal(fs.readFileSync(lock, 'utf8').split('\n')[0], String(process.pid));
+  drop();
+  assert.equal(fs.existsSync(lock), false);
+});
+
 test('run-tests parses --lock-timeout-ms and bounds acquire() wait time', async (t) => {
   assert.equal(parseArgs([]).lockTimeoutMs, null);
   assert.equal(parseArgs(['--lock-timeout-ms', '0']).lockTimeoutMs, 0);

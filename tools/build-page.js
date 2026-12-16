@@ -13,7 +13,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { loadExternal, shown, outputDirectory, errorAt } = require('./piece-input.js');
+const { loadExternal, shown, outputDirectory, errorAt, browserPath2D } = require('./piece-input.js');
 const { blank, stripComments } = require('./js-comments.js');
 require('./record.js').setErrorAt(errorAt);
 
@@ -2640,7 +2640,12 @@ function bundle(external = null, ids = pageModules(external), options = {}) {
   const omit = options.omit || omittedOptional(external);
   checkResolvable(ids, omit);
   const strip = options.strip ?? true;
-  const source = [RUNTIME].concat(ids.map((id) => wrap(id, { strip })), external ? [external.source] : []).join(String.fromCharCode(10));
+  const sources = ids.map((id) => wrap(id, { strip }));
+  if (external) sources.push(external.source);
+  if (ids.includes('core/surface-vector.js') && sources.some((src, i) => ids[i] !== 'core/surface-vector.js' && /\bPath2D\b/.test(src))) {
+    sources.unshift(browserPath2D());
+  }
+  const source = [RUNTIME, ...sources].join(String.fromCharCode(10));
   const meta = bundleMeta(external);
   return meta ? `${BUNDLE_META_PREFIX}${JSON.stringify(meta)} */\n${source}` : source;
 }

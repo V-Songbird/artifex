@@ -48,6 +48,7 @@ function check(v) {
     return `must be null or { name: { ${KEYS.join(', ')} } }`;
   }
   for (const [name, img] of Object.entries(v)) {
+    if (name === 'prototype' || Object.hasOwn(Object.prototype, name)) return `images.${name} is a reserved prototype key`;
     if (!NAME.test(name)) return `${JSON.stringify(name)} must be a name of letters and digits that starts with a lowercase letter, such as photo or ground2`;
     const at = `images.${name}`;
     if (!img || typeof img !== 'object' || Array.isArray(img)) return `${at} must be { ${KEYS.join(', ')} }`;

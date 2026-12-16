@@ -253,6 +253,7 @@ async function compareFilm(bytes, recipe, frames, first = 0) {
   if (!Object.prototype.hasOwnProperty.call(api.examples, recipe.piece)) throw new Error('replay: the page has no piece named ' + JSON.stringify(recipe.piece));
   const p = api.piece.atBox(api.piece.validate(api.examples[recipe.piece]), recipe.reframe || recipe.size);
   const solved = api.piece.solve(p, recipe.seed, recipe.params);
+  if (solved.stages?.error) throw new Error('replay: build stage "' + solved.stages.error.stage + '" threw: ' + solved.stages.error.message);
   const heads = api.render.playheads(p);
   const cache = (window.__replayHeld = window.__replayHeld || new Map());
   if (!cache.has(bytes)) cache.set(bytes, {});
@@ -543,6 +544,7 @@ async function compareSound(bytes, recipe, block, codec, band, flatness, cut, vo
   if (!Object.prototype.hasOwnProperty.call(api.examples, recipe.piece)) throw new Error('replay: the page has no piece named ' + JSON.stringify(recipe.piece));
   const p = api.piece.atBox(api.piece.validate(api.examples[recipe.piece]), recipe.reframe || recipe.size);
   const solved = api.piece.solve(p, recipe.seed, recipe.params);
+  if (solved.stages?.error) throw new Error('replay: build stage "' + solved.stages.error.stage + '" threw: ' + solved.stages.error.message);
   const cache = (window.__replayHeld = window.__replayHeld || new Map());
   if (!cache.has(bytes)) cache.set(bytes, {});
   const kept = cache.get(bytes);
@@ -1073,7 +1075,7 @@ function replayVerdict(rows, heard = null) {
 
 // A PNG is lossless and the page drew it on a GPU canvas in Edge, so its redraw
 // there is compared at full size, every channel, alpha included. It matches when
-// every pixel is identical, or else within PNG_FLOOR_DB and at least as close to
+// identical or within the pixel limits, above the PSNR floor and as close to
 // its own frame's redraw as to either neighbour's. A GPU canvas rasters one list
 // of draw calls a few pixels apart from draw to draw, so on a held frame noise
 // alone decides which redraw is closest: a neighbour whose redraw differs from
@@ -1114,6 +1116,7 @@ async function comparePng(bytes, recipe, heads, frames) {
   if (!Object.prototype.hasOwnProperty.call(api.examples, recipe.piece)) throw new Error('replay: the page has no piece named ' + JSON.stringify(recipe.piece));
   const p = api.piece.atBox(api.piece.validate(api.examples[recipe.piece]), recipe.reframe || recipe.size);
   const solved = api.piece.solve(p, recipe.seed, recipe.params);
+  if (solved.stages?.error) throw new Error('replay: build stage "' + solved.stages.error.stage + '" threw: ' + solved.stages.error.message);
   const W = Math.round(p.size.w * recipe.scale), H = Math.round(p.size.h * recipe.scale);
   const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
   const canvas = (options) => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c.getContext('2d', options); };
@@ -1151,11 +1154,12 @@ function pngVerdict(rows, at, size) {
   if (!(own.psnr >= PNG_FLOOR_DB)) {
     return { match: false, detail: `${own.pixels} pixels differ from the redraw, by up to ${own.max} levels: ${own.psnr} dB, under the ${PNG_FLOOR_DB} dB floor` };
   }
+  const withinNoise = (diff) => diff && diff.max <= GPU_NOISE_LEVELS && diff.pixels <= GPU_NOISE_SHARE * size.w * size.h;
+  if (!withinNoise(own)) {
+    return { match: false, detail: `${own.pixels} pixels differ from the redraw, by up to ${own.max} levels, outside GPU noise limits (${GPU_NOISE_LEVELS} levels on ${GPU_NOISE_SHARE * 100}% of pixels)` };
+  }
   // Each row holds its step from the row before, so the frame's own row holds the step from the earlier neighbour.
-  const noise = (r) => {
-    const step = r.frame < at ? own.step : r.step;
-    return !!step && step.max <= GPU_NOISE_LEVELS && step.pixels <= GPU_NOISE_SHARE * size.w * size.h;
-  };
+  const noise = (r) => withinNoise(r.frame < at ? own.step : r.step);
   const nearer = rows.filter((r) => r.frame !== at && r.psnr > own.psnr);
   const closer = nearer.find((r) => !noise(r));
   if (closer) return { match: false, detail: `the PNG looks more like frame ${closer.frame} (${closer.psnr} dB) than its own frame ${at} (${own.psnr} dB)` };
@@ -1214,6 +1218,7 @@ async function compareWebm(bytes, recipe, frames, seeks) {
   if (!Object.prototype.hasOwnProperty.call(api.examples, recipe.piece)) throw new Error('replay: the page has no piece named ' + JSON.stringify(recipe.piece));
   const p = api.piece.atBox(api.piece.validate(api.examples[recipe.piece]), recipe.reframe || recipe.size);
   const solved = api.piece.solve(p, recipe.seed, recipe.params);
+  if (solved.stages?.error) throw new Error('replay: build stage "' + solved.stages.error.stage + '" threw: ' + solved.stages.error.message);
   const heads = api.render.playheads(p);
   const video = document.createElement('video');
   video.muted = true;

@@ -1429,11 +1429,11 @@ test('a PNG matches when identical to its redraw, or within the floor and closes
   assert.equal(PNG_FLOOR_DB, 40);
   assert.deepEqual(pngVerdict([row(4, 30, 900), row(5, 99, 0), row(6, 99, 0)], 5, size), { match: true, detail: '64 x 48 pixels, identical to the redraw' },
     'a held frame is identical to its neighbour too');
-  assert.deepEqual(pngVerdict([row(5, 52.1, 12, 3), row(6, 31, 800)], 5, size),
-    { match: true, detail: '12 pixels differ from the redraw, by up to 3 levels: 52.1 dB, and closest to its own frame' });
+  assert.deepEqual(pngVerdict([row(5, 52.1, 6, 3), row(6, 31, 800)], 5, size),
+    { match: true, detail: '6 pixels differ from the redraw, by up to 3 levels: 52.1 dB, and closest to its own frame' });
   assert.deepEqual(pngVerdict([row(5, 39.99, 70, 40)], 5, size),
     { match: false, detail: '70 pixels differ from the redraw, by up to 40 levels: 39.99 dB, under the 40 dB floor' });
-  assert.deepEqual(pngVerdict([row(4, 60, 3), row(5, 45, 20)], 5, size),
+  assert.deepEqual(pngVerdict([row(4, 60, 3), row(5, 45, 5)], 5, size),
     { match: false, detail: 'the PNG looks more like frame 4 (60 dB) than its own frame 5 (45 dB)' });
 });
 
@@ -1448,6 +1448,25 @@ test('a PNG matches when identical to its redraw, or within the floor and closes
 // F7 A row with no measured step counts as noise.
 const heldRow = (frame, psnr, pixels, step) => ({ frame, psnr, pixels, max: 1, ...(step && { step }) });
 const millionPixels = { w: 1000, h: 1000 };
+
+test('PNG replay bounds the saved frame itself even at high PSNR', () => {
+  const check = (pixels, max) => pngVerdict([{ frame: 0, psnr: 75, pixels, max }], 0, millionPixels).match;
+  assert.equal(check(2000, 4), true);
+  assert.equal(check(2001, 1), false);
+  assert.equal(check(1, 5), false);
+});
+
+test('browser replay refuses a failed build before decoding or drawing', async () => {
+  const piece = {
+    validate: (p) => p, atBox: (p) => p,
+    solve: () => ({ stages: { error: { stage: 'layout', message: 'bad input' } } }),
+  };
+  const window = { __artifex: { examples: { broken: {} }, piece } };
+  for (const compare of [comparePng, compareFilm, compareWebm, compareSound]) {
+    const run = require('node:vm').runInNewContext(`(${compare})`, { window });
+    await assert.rejects(run(null, { piece: 'broken' }), /replay: build stage "layout" threw: bad input/, compare.name);
+  }
+});
 
 test('F1 guard: a held frame whose neighbour is closer only by GPU noise matches', () => {
   const verdict = pngVerdict([heldRow(4, 106, 2), heldRow(5, 99, 18, { pixels: 2000, max: 4 }), heldRow(6, 103, 6, { pixels: 12, max: 1 })], 5, millionPixels);

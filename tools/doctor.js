@@ -122,7 +122,7 @@ async function ask(client, context) {
   return {
     version: context.version?.Browser ?? null,
     png: page.png ? { ok: true } : { ok: false, why: 'the browser\'s canvas makes no PNG' },
-    mp4: { ok: h264 && aac, h264, aac, ...(why.length && { why: why.join('; ') }) },
+    mp4: { ok: h264 && !!sound, h264, aac, ...(why.length && { why: why.join('; ') }) },
   };
 }
 
@@ -164,7 +164,7 @@ function formatHuman(record) {
   const { outputs, optional, browser } = record;
   const status = (item) => (item.ok ? 'ok' : 'unavailable: ' + item.why);
   const mp4Status = outputs.mp4.ok
-    ? 'ok (h264, aac)'
+    ? outputs.mp4.aac ? 'ok (h264, aac)' : 'ok (h264, opus)'
     : `unavailable (h264=${outputs.mp4.h264 ? 'yes' : 'no'}, aac=${outputs.mp4.aac ? 'yes' : 'no'}): ${outputs.mp4.why}`;
   const pkgStatus = (item) => (item.ok ? `ok (${item.package} ${item.version})` : `unavailable (${item.why})`);
   const browserLine = !browser

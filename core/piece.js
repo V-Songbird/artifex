@@ -271,7 +271,7 @@ const FIELDS = {
     required: false,
     default: () => null,
     check: image.check,
-    doc: 'null, or named images the piece draws over, from or after: '
+    doc: 'null, or named images (excluding prototype and keys of Object.prototype) the piece draws over, from or after: '
        + '{ name: { w, h, channels, pixels, encoding?, trim?, source, rights } }. `pixels` is base64 '
        + 'of w x h x channels bytes (or tw x th x channels when RGBA `trim: [x, y, tw, th]` is set, '
        + 'including `[0, 0, 0, 0]` for empty RGBA, or raw RFC 1951 deflate bytes when `encoding` is '
