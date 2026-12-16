@@ -795,7 +795,7 @@ function svgManifest(svg) {
 // or its overlap. Inside a run of strokes, grouping by pen does change which pen
 // lies on top where two colours cross, which is what plotting in passes means.
 
-const PLOT_STEP = 0.25;
+const CURVE_ERROR = 0.01;
 
 /** True only for a colour that is provably opaque. */
 function solidColour(c) {
@@ -846,8 +846,8 @@ function reversedSubpath(sub) {
   return { at: ends[ends.length - 1], segs, closed: false };
 }
 
-/** Points along an SVG arc in endpoint form, past the start, every `step` or less. */
-function arcPoints(p, [radiusX, radiusY, degrees, large, sweep, x, y], step) {
+/** Points along an SVG arc in endpoint form, past the start, bounded by chord error. */
+function arcPoints(p, [radiusX, radiusY, degrees, large, sweep, x, y]) {
   let rx = Math.abs(radiusX), ry = Math.abs(radiusY);
   if (!(rx > 0 && ry > 0)) return [[x, y]];
   const phi = degrees * Math.PI / 180, c = Math.cos(phi), s = Math.sin(phi);
@@ -864,7 +864,8 @@ function arcPoints(p, [radiusX, radiusY, degrees, large, sweep, x, y], step) {
   let delta = Math.atan2((-py - oy) / ry, (-px - ox) / rx) - from;
   if (sweep && delta < 0) delta += Math.PI * 2;
   if (!sweep && delta > 0) delta -= Math.PI * 2;
-  const count = Math.max(1, Math.ceil(Math.abs(delta) * Math.max(rx, ry) / step));
+  const count = Math.max(1, Math.ceil(Math.abs(delta) * Math.sqrt(Math.max(rx, ry) / (8 * CURVE_ERROR))));
+  if (!(count <= 1000000)) throw new RangeError('plotSVG: arc requires over a million segments');
   const out = [];
   for (let i = 1; i < count; i++) {
     const t = from + delta * i / count, ex = rx * Math.cos(t), ey = ry * Math.sin(t);
@@ -874,32 +875,29 @@ function arcPoints(p, [radiusX, radiusY, degrees, large, sweep, x, y], step) {
   return out;
 }
 
-/** A subpath as points no further apart than `step`, a closed one back at its start. */
-function flatten(sub, step) {
+// Linear interpolation error is bounded by max |second derivative| / (8 n²).
+// Straight spans need only their endpoints, regardless of length.
+function flatten(sub) {
   const pts = [sub.at];
-  let p = sub.at;
-  const line = (to) => {
-    const count = Math.max(1, Math.ceil(Math.hypot(to[0] - p[0], to[1] - p[1]) / step));
-    for (let i = 1; i < count; i++) pts.push([p[0] + (to[0] - p[0]) * i / count, p[1] + (to[1] - p[1]) * i / count]);
-    pts.push(to);
-    p = to;
-  };
   for (const { c, a } of sub.segs) {
-    if (c === 'L') line(a);
-    else if (c === 'A') { pts.push(...arcPoints(p, a, step)); p = a.slice(-2); }
-    else {
-      // A cubic's speed never exceeds three times its longest control leg.
-      const leg = Math.max(Math.hypot(a[0] - p[0], a[1] - p[1]), Math.hypot(a[2] - a[0], a[3] - a[1]), Math.hypot(a[4] - a[2], a[5] - a[3]));
-      const count = Math.max(1, Math.ceil(3 * leg / step));
+    const p = pts.at(-1);
+    if (c === 'L') pts.push(a);
+    else if (c === 'A') {
+      for (const q of arcPoints(p, a)) pts.push(q);
+    } else {
+      const bend = Math.max(
+        Math.hypot(p[0] - 2 * a[0] + a[2], p[1] - 2 * a[1] + a[3]),
+        Math.hypot(a[0] - 2 * a[2] + a[4], a[1] - 2 * a[3] + a[5]));
+      const count = Math.max(1, Math.ceil(Math.sqrt(6 * bend / (8 * CURVE_ERROR))));
+      if (!(count <= 1000000)) throw new RangeError('plotSVG: cubic requires over a million segments');
       for (let i = 0; i < count; i++) {
         const t = (i + 1) / count, u = 1 - t;
         const w0 = u * u * u, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t * t * t;
         pts.push([w0 * p[0] + w1 * a[0] + w2 * a[2] + w3 * a[4], w0 * p[1] + w1 * a[1] + w2 * a[3] + w3 * a[5]]);
       }
-      p = a.slice(-2);
     }
   }
-  if (sub.closed) line(sub.at);
+  if (sub.closed) pts.push(sub.at);
   return pts;
 }
 
@@ -927,37 +925,18 @@ function strokeReach(tag, pts, closed) {
   return (Number(attrOf(tag, 'stroke-width')) / 2) * k;
 }
 
-function insideFill(fill, x, y) {
-  let winding = 0, crossings = 0;
-  for (const ring of fill.rings) {
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const [ax, ay] = ring[j], [bx, by] = ring[i];
-      if ((ay > y) === (by > y)) continue;
-      if (x < ax + (y - ay) * (bx - ax) / (by - ay)) { crossings++; winding += by > ay ? 1 : -1; }
-    }
+function bounds(points) {
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const [x, y] of points) {
+    left = Math.min(left, x);
+    top = Math.min(top, y);
+    right = Math.max(right, x);
+    bottom = Math.max(bottom, y);
   }
-  return fill.evenodd ? crossings % 2 === 1 : winding !== 0;
+  return [left, top, right, bottom];
 }
 
-/** True when the disc of radius `need` around (x, y) lies inside the fill. */
-function fillCovers(fill, x, y, need) {
-  const [x0, y0, x1, y1] = fill.box;
-  if (x < x0 + need || x > x1 - need || y < y0 + need || y > y1 - need) return false;
-  if (!insideFill(fill, x, y)) return false;
-  const squared = need * need;
-  for (const ring of fill.rings) {
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const [ax, ay] = ring[j], [bx, by] = ring[i];
-      const ex = bx - ax, ey = by - ay, size = ex * ex + ey * ey;
-      const t = size > 0 ? Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / size)) : 0;
-      const dx = ax + t * ex - x, dy = ay + t * ey - y;
-      if (dx * dx + dy * dy < squared) return false;
-    }
-  }
-  return true;
-}
-
-/** A grid of the opaque fills, so a sample reads only the fills near it. */
+/** A grid of the opaque fills, so each stroke visits nearby fills once. */
 function fillIndex(fills, w, h) {
   const size = 64, cells = new Map();
   const cell = (v, span) => Math.max(0, Math.min(size - 1, Math.floor(v / span * size)));
@@ -970,30 +949,77 @@ function fillIndex(fills, w, h) {
       }
     }
   }
-  return (x, y) => cells.get(cell(x, w) * size + cell(y, h)) || [];
+  return ([left, top, right, bottom], order) => {
+    const found = new Set();
+    for (let x = cell(left, w); x <= cell(right, w); x++) {
+      for (let y = cell(top, h); y <= cell(bottom, h); y++) {
+        for (const f of cells.get(x * size + y) || []) {
+          const [l, t, r, b] = f.box;
+          if (f.order > order && l <= right && r >= left && t <= bottom && b >= top) found.add(f);
+        }
+      }
+    }
+    return found;
+  };
 }
 
 /** The stretches of a subpath no later fill fully covers. */
 function visibleParts(sub, tag, order, near) {
-  const pts = flatten(sub, PLOT_STEP);
+  const pts = flatten(sub);
   if (pts.length < 2) return [sub];
-  // A sample this far inside a fill proves both segments beside it are hidden:
-  // they are at most one step long, and the fill's own outline is within half
-  // a step of its true edge.
-  const need = strokeReach(tag, pts, sub.closed) + 2 * PLOT_STEP;
-  const covered = pts.map(([x, y]) => near(x, y).some((f) => f.order > order && fillCovers(f, x, y, need)));
-  if (!covered.includes(true)) return [sub];
-  const runs = [];
-  let run = null;
-  for (let i = 0; i < pts.length - 1; i++) {
-    if (covered[i] || covered[i + 1]) { run = null; continue; }
-    if (!run) { run = [pts[i]]; runs.push(run); }
-    run.push(pts[i + 1]);
+  const candidates = near(bounds(pts), order);
+  if (!candidates.size || !polylineLength(pts)) return [sub];
+  const { offset } = require('./clip.js');
+  const { Clipper, Clipper64, Point64, Paths64, ClipType, FillRule } = require('./clipper2.js');
+  const scale = 1000;
+  const path = points => points.map(([x, y]) => new Point64(x * scale, y * scale));
+  // Inset before cutting: keep caps, miters and both curve approximations
+  // under the opaque paint, allowing for integer rounding at intersections.
+  const need = strokeReach(tag, pts, sub.closed) + 2 * CURVE_ERROR + 0.004;
+  // Respect clip.js's exact integer range. Outside it, leave ink in place.
+  const limit = 2 ** 25;
+  if (pts.some(([x, y]) => Math.max(Math.abs(x), Math.abs(y)) * scale > limit)) return [sub];
+  const cutter = new Clipper64();
+  const clips = [];
+  for (const f of candidates) {
+    if (f.box.some(v => (Math.abs(v) + 4 * need) * scale + 1 > limit)) continue;
+    if (!f.insets.has(need)) {
+      const rings = offset(f.rings, -need, { scale, fill: f.evenodd ? 'evenodd' : 'nonzero', join: 'round' });
+      f.insets.set(need, rings.map(path));
+    }
+    for (const ring of f.insets.get(need)) {
+      cutter.addClip(ring);
+      clips.push(ring);
+    }
   }
-  if (!runs.length) return [];
-  // A closed outline cut twice is one stretch across its seam.
-  if (sub.closed && runs.length > 1 && !covered[0] && !covered[1] && !covered[pts.length - 2]) {
-    runs[0] = [...runs.pop(), ...runs[0].slice(1)];
+  if (!clips.length) return [sub];
+  const subject = path(pts);
+  cutter.addOpenSubject(subject);
+  const open = new Paths64();
+  if (!cutter.execute(ClipType.Difference, FillRule.NonZero, new Paths64(), open)) {
+    throw new Error('plotSVG: open stroke clipping failed');
+  }
+  const runs = Array.from(open, r => Array.from(r, q => [q.x / scale, q.y / scale]));
+  // Keep original commands and joins if the cut removed no measurable length.
+  const original = polylineLength(subject.map(q => [q.x / scale, q.y / scale]));
+  if (runs.reduce((sum, r) => sum + polylineLength(r), 0) >= original - 0.001) return [sub];
+  // A cut can only end at an inset boundary. Reject a truncated open path
+  // ending at an unrelated vertex, allowing two grid units for rounding.
+  const validEnd = q => Point64.equals(q, subject[0]) || Point64.equals(q, subject.at(-1))
+    || clips.some(ring => ring.some((a, i) => {
+      const b = ring[(i + 1) % ring.length];
+      return q.x >= Math.min(a.x, b.x) - 2 && q.x <= Math.max(a.x, b.x) + 2
+        && q.y >= Math.min(a.y, b.y) - 2 && q.y <= Math.max(a.y, b.y) + 2
+        && Clipper.perpendicDistFromLineSqrd(q, a, b) <= 4;
+    }));
+  if (open.some(run => !validEnd(run[0]) || !validEnd(run.at(-1)))) return [sub];
+  if (sub.closed && runs.length > 1) {
+    const seam = ([x, y]) => x === subject[0].x / scale && y === subject[0].y / scale;
+    const first = runs.find(r => seam(r[0])), last = runs.find(r => seam(r.at(-1)));
+    if (first && last && first !== last) {
+      runs.splice(runs.indexOf(first), 1);
+      runs[runs.indexOf(last)] = last.concat(first.slice(1));
+    }
   }
   return runs.map((r) => ({ at: r[0], segs: r.slice(1).map((a) => ({ c: 'L', a })), closed: false }));
 }
@@ -1007,12 +1033,73 @@ function plotFigures(strokes) {
     penUp += Math.hypot(sub.at[0] - x, sub.at[1] - y);
     at.set(pen, sub.closed ? sub.at : endOf(sub));
     count++;
-    length += polylineLength(flatten(sub, PLOT_STEP));
+    length += polylineLength(flatten(sub));
   }
   return { penUp, strokes: count, length };
 }
 
-/** Order one run of strokes: pen by pen, each next stroke the nearest endpoint. */
+// Balanced endpoint tree. Removing both ends of a stroke retires empty
+// branches, including when many strokes have coincident endpoints.
+function endpointIndex(items) {
+  const pairs = items.map(({ sub }, id) => {
+    const ends = [{ id, point: sub.at, flip: false }];
+    if (!sub.closed) ends.push({ id, point: endOf(sub), flip: true });
+    return ends;
+  });
+  function build(points, axis, parent) {
+    if (!points.length) return null;
+    points.sort((a, b) => a.point[axis] - b.point[axis]);
+    const mid = points.length >> 1, node = points[mid];
+    node.axis = axis;
+    node.parent = parent;
+    node.left = build(points.slice(0, mid), 1 - axis, node);
+    node.right = build(points.slice(mid + 1), 1 - axis, node);
+    node.live = points.length;
+    return node;
+  }
+  const root = build(pairs.flat(), 0, null);
+  return (at) => {
+    let best, distance = Infinity;
+    function search(node) {
+      if (!node?.live) return;
+      const { axis, point, left, right } = node;
+      const d = at[axis] - point[axis];
+      if (!node.used) {
+        const squared = (at[0] - point[0]) ** 2 + (at[1] - point[1]) ** 2;
+        if (!best || squared < distance) { distance = squared; best = node; }
+      }
+      search(d < 0 ? left : right);
+      if (d * d < distance) search(d < 0 ? right : left);
+    }
+    search(root);
+    for (const end of pairs[best.id]) {
+      end.used = true;
+      for (let node = end; node; node = node.parent) node.live--;
+    }
+    return best;
+  };
+}
+
+const exitPoint = sub => sub.closed ? sub.at : endOf(sub);
+const flipped = item => item.sub.closed ? item : { ...item, sub: reversedSubpath(item.sub) };
+const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+// Bounded 2-opt. Reversing the segment and every open stroke within
+// preserves all internal gaps. Only the two boundary jumps change.
+function improve(route, origin) {
+  for (let i = 0; i < route.length; i++) {
+    const from = i ? exitPoint(route[i - 1].sub) : origin;
+    const start = route[i].sub.at;
+    let best = i, saving = 1e-9;
+    for (let j = i; j < Math.min(i + 24, route.length); j++) {
+      const end = exitPoint(route[j].sub), next = route[j + 1]?.sub.at;
+      const gain = gap(from, start) - gap(from, end) + (next ? gap(end, next) - gap(start, next) : 0);
+      if (gain > saving) { best = j; saving = gain; }
+    }
+    if (saving > 1e-9) route.splice(i, best - i + 1, ...route.slice(i, best + 1).reverse().map(flipped));
+  }
+}
+
 function orderRun(run, at) {
   const pens = new Map();
   for (const item of run) {
@@ -1021,50 +1108,18 @@ function orderRun(run, at) {
   }
   const out = [];
   for (const [pen, left] of pens) {
-    let [x, y] = at.get(pen) || [0, 0];
-    let n = left.length;
-    const ax = new Float64Array(n), ay = new Float64Array(n);
-    const ex = new Float64Array(n), ey = new Float64Array(n);
-    const closed = new Uint8Array(n);
-    for (let i = 0; i < n; i++) {
-      const sub = left[i].sub;
-      ax[i] = sub.at[0];
-      ay[i] = sub.at[1];
-      if (sub.closed) {
-        closed[i] = 1;
-      } else {
-        const end = endOf(sub);
-        ex[i] = end[0];
-        ey[i] = end[1];
-      }
+    const origin = at.get(pen) || [0, 0];
+    const take = endpointIndex(left), route = [];
+    let cursor = origin;
+    while (route.length < left.length) {
+      const { id, flip } = take(cursor);
+      const item = flip ? flipped(left[id]) : left[id];
+      route.push(item);
+      cursor = exitPoint(item.sub);
     }
-    while (n > 0) {
-      let best = 0, flip = false, nearest = Infinity;
-      for (let i = 0; i < n; i++) {
-        const dx0 = ax[i] - x, dy0 = ay[i] - y;
-        const from = dx0 * dx0 + dy0 * dy0;
-        if (from < nearest) { nearest = from; best = i; flip = false; }
-        if (closed[i]) continue;
-        const dx1 = ex[i] - x, dy1 = ey[i] - y;
-        const back = dx1 * dx1 + dy1 * dy1;
-        if (back < nearest) { nearest = back; best = i; flip = true; }
-      }
-      const item = left[best];
-      const nextX = flip ? ax[best] : (closed[best] ? ax[best] : ex[best]);
-      const nextY = flip ? ay[best] : (closed[best] ? ay[best] : ey[best]);
-      n--;
-      left[best] = left[n];
-      ax[best] = ax[n];
-      ay[best] = ay[n];
-      ex[best] = ex[n];
-      ey[best] = ey[n];
-      closed[best] = closed[n];
-      const sub = flip ? reversedSubpath(item.sub) : item.sub;
-      out.push({ ...item, sub });
-      x = nextX;
-      y = nextY;
-    }
-    at.set(pen, [x, y]);
+    improve(route, origin);
+    for (const item of route) out.push(item);
+    at.set(pen, exitPoint(route.at(-1).sub));
   }
   return out;
 }
@@ -1087,13 +1142,8 @@ function plotSVG(svg) {
     if (tag === '</g>') depth--;
     else if (tag.startsWith('<g')) depth++;
     else if (depth === 0 && attrOf(tag, 'fill') !== 'none' && !attrOf(tag, 'fill-opacity') && solidColour(attrOf(tag, 'fill'))) {
-      const rings = subpathsOf(attrOf(tag, 'd')).map((sub) => flatten(sub, PLOT_STEP));
-      const xs = rings.flat().map((p) => p[0]), ys = rings.flat().map((p) => p[1]);
-      let box = [Infinity, Infinity, -Infinity, -Infinity];
-      for (let i = 0; i < xs.length; i++) {
-        box = [Math.min(box[0], xs[i]), Math.min(box[1], ys[i]), Math.max(box[2], xs[i]), Math.max(box[3], ys[i])];
-      }
-      fills.push({ order, rings, box, evenodd: attrOf(tag, 'fill-rule') === 'evenodd' });
+      const rings = subpathsOf(attrOf(tag, 'd')).map((sub) => flatten(sub));
+      fills.push({ order, rings, box: bounds(rings.flat()), insets: new Map(), evenodd: attrOf(tag, 'fill-rule') === 'evenodd' });
     }
   });
   const near = fillIndex(fills, Number(size[1]), Number(size[2]));

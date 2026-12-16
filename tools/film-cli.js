@@ -27,6 +27,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
+const { receiveBinary } = require('./lib/edge-cdp.js');
 const EXAMPLES = require('../examples/index.js');
 const { bundle, html } = require('./build-page.js');
 const { filmNote, captionSidecar } = require('../core/export.js');
@@ -42,9 +43,6 @@ const USAGE = 'usage: artifex film <piece | ./piece.cjs> [--out file.mp4] [--see
   + ' [--session file.session.json | --events rows.json --ticks N] [--fps n] [--captions vtt|srt|both] [--force no-aac|no-webgl2] [--crash-gpu ms] [--check[=strip,replay]] [--edge PATH] [--raster gpu|software] [--timeout-ms N] [--headed] [--json]';
 // A long film takes minutes to draw and encode; the deadline still ends a hung export.
 const TIMEOUT_MS = 600000, MAX_TIMEOUT_MS = 3600000;
-// Bytes carried out of the page per base64 reply: a multiple of 3 (2,359,296 bytes -> 3 MiB base64),
-// safely under Node's 4 MiB WebSocket reply limit and V8's string limit.
-const TRANSFER_SLICE = 3 * 786432;
 // The decoded soundtrack's picture, in pixels across the whole film.
 const SOUND_WIDTH = 1280;
 /** A refused argument: its cause, then the usage line. */
@@ -259,7 +257,7 @@ function filmTarget(options, cwd = callerDirectory()) {
 // timeline `reframe` when one is given, at `seed` when one is given, or the
 // film of the saved `session` ({ file, name }) when one is given, with
 // `opts` ({ scale, bitrate }) passed through. The film's bytes stay in
-// `globalThis.__artifexFilmBytes` for readFilmBytes to carry back in slices,
+// `globalThis.__artifexFilmBytes` for readFilmBytes to carry back by POST,
 // avoiding a whole-file string past V8's string limit. A film with sound also
 // returns `picture(bytes, report)`, the picture of its decoded soundtrack, as
 // `sound`.
@@ -283,42 +281,12 @@ async function exportInPage(name, opts, reframe = null, picture = null, seed = n
   return { report, length: bytes.length, sound };
 }
 
-// Serialized into the page. Base64 of `count` bytes of the exported film from
-// `from`, encoded in 32 KiB steps so neither String.fromCharCode nor btoa ever
-// holds a whole film in one string.
-function filmSlice(from, count) {
-  const bytes = globalThis.__artifexFilmBytes;
-  if (!bytes) return '';
-  const slice = bytes.subarray(from, from + count);
-  let binary = '';
-  for (let i = 0; i < slice.length; i += 0x8000) binary += String.fromCharCode(...slice.subarray(i, i + 0x8000));
-  return btoa(binary);
-}
-
-/**
- * Read `length` bytes of the exported film from `globalThis.__artifexFilmBytes`
- * in the page, `slice` bytes at a time, decoded directly into one Buffer so
- * neither the page nor Node ever builds one string of the whole file. Always
- * clears `globalThis.__artifexFilmBytes` in the page afterward.
- */
-async function readFilmBytes(client, length, slice = TRANSFER_SLICE) {
-  const bytes = Buffer.allocUnsafe(length);
-  let written = 0;
+async function readFilmBytes(client, length) {
   try {
-    for (let at = 0; at < length; at += slice) {
-      const want = Math.min(slice, length - at);
-      const chunk = await evaluate(client, '(' + filmSlice.toString() + ')(' + at + ', ' + want + ')');
-      if (typeof chunk !== 'string' || !chunk.length) break;
-      const decoded = Buffer.from(chunk, 'base64');
-      const copy = Math.min(decoded.length, length - written);
-      decoded.copy(bytes, written, 0, copy);
-      written += copy;
-      if (decoded.length < want) break;
-    }
+    return await receiveBinary(client, length);
   } finally {
     await evaluate(client, 'delete globalThis.__artifexFilmBytes').catch(() => {});
   }
-  return written === length ? bytes : bytes.subarray(0, written);
 }
 
 // Serialized into the page beside sound-metrics's SOUND_HELPERS, soundPicture,
@@ -380,7 +348,7 @@ async function exportFilm(target, film = {}, browser = {}, crashGpu, edge = with
     await waitFor(client, context, 'document.readyState === "complete" && !!window.__artifex');
     context.phase = 'film export ' + target.name;
     // The export's metadata and soundtrack picture return through evaluateInPieces;
-    // the film's bytes cross afterward in base64 slices so neither side builds one string of the whole file.
+    // the film's bytes cross afterward as a binary POST to a one-use loopback URL.
     // The sound picture's cuts are the shots of the solve the page exported, carried in its report.
     const picture = '(bytes, report) => (' + soundInPage + ')(bytes, report, ' + [SOUND_WIDTH, SOUND_WAVE, SOUND_ROWS] + ', report.shots)';
     const exported = evaluateInPieces(client, '(() => {\n' + SOUND_HELPERS + soundPicture + '\n' + soundSummary + '\n' + drawSound + '\n' + silentSpans + '\nreturn (' + exportInPage.toString() + ')('
@@ -585,4 +553,4 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
 
 if (require.main === module) cli(main);
 
-module.exports = { parseArgs, filmTarget, checkCues, exportInPage, filmSlice, readFilmBytes, soundInPage, crashAfter, exportFilm, filmLooks, main, TIMEOUT_MS, TRANSFER_SLICE, USAGE };
+module.exports = { parseArgs, filmTarget, checkCues, exportInPage, readFilmBytes, soundInPage, crashAfter, exportFilm, filmLooks, main, TIMEOUT_MS, USAGE };

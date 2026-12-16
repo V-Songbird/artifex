@@ -832,6 +832,65 @@ test('plotSVG cuts a stroke at the fill and leaves the part past its edge', () =
   assert.ok(!xs.some((x) => x > 32 && x < 68), 'the middle under the fill is gone');
 });
 
+test('a vector page only bundles plotter clipping when its piece reaches it', () => {
+  const { pageModules } = require('../tools/build-page.js');
+  const ids = (...library) => pageModules({ piece: { outputs: ['raster', 'vector'] }, library });
+  assert.ok(ids().includes('core/surface-vector.js'));
+  assert.ok(!ids().includes('core/clipper2.js'));
+  assert.ok(ids('core/surface-vector.js').includes('core/clipper2.js'));
+  assert.ok(ids('core/clip.js').includes('core/clipper2.js'));
+});
+
+test('plotSVG keeps a stroke outside the exact clipping grid', () => {
+  const g = S();
+  // Grid range depends on coordinates, independently of stroke length.
+  line(g, 99990, 50, 100000, 50);
+  box(g, 99980, 0, 40, 100);
+  const { before, after } = plotSVG(g.toSVG());
+  assert.equal(before.length, 10);
+  assert.deepEqual(after, before);
+});
+
+test('plotSVG clips at fractional edges without subdividing straight spans and preserves raster ink', () => {
+  const g = S();
+  for (const y of [10, 19.75, 21.5, 50, 79.25, 95]) line(g, 0, y, 100, y, '#000000', 2);
+  g.fillStyle = '#ffffff';
+  g.beginPath();
+  g.rect(10.125, 20, 80, 60);
+  g.rect(39.875, 35, 20, 30);
+  g.fill('evenodd');
+  const source = g.toSVG(), { svg } = plotSVG(source);
+  const spans = strokeTags(svg).map(t => parsePath(dOf(t)));
+  assert.equal(spans.length, 9, 'one ordinary cut and two around the hole');
+  assert.ok(spans.every(p => p.length === 2), 'one line per surviving span');
+  const cut = spans.flatMap(p => p.map(cmd => cmd.nums)).find(([x, y]) => y === 50 && x > 0 && x < 20);
+  assert.ok(Math.abs(cut[0] - 11.125) < 0.05, 'cut at the edge plus stroke radius');
+  // Independent 2x pixel-centre raster of these butt-capped horizontal strokes.
+  function raster(text) {
+    const ink = new Uint8Array(200 * 200);
+    for (const t of pathTags(text)) {
+      const stroke = t.includes('fill="none"');
+      const [[a, y], [b]] = parsePath(dOf(t)).map(cmd => cmd.nums);
+      for (let i = 0; i < ink.length; i++) {
+        const x = (i % 200 + 0.5) / 2, v = (Math.floor(i / 200) + 0.5) / 2;
+        if (stroke) {
+          if (x >= Math.min(a, b) && x < Math.max(a, b) && v >= y - 1 && v < y + 1) ink[i] = 1;
+        } else if (insidePath(t, x, v)) ink[i] = 0;
+      }
+    }
+    return ink;
+  }
+  const original = raster(source), plotted = raster(svg);
+  assert.equal(original.findIndex((bit, i) => bit !== plotted[i]), -1, 'no lost or invented ink');
+});
+
+test('plotSVG improves a nearest-endpoint detour by reversing a pair of closed strokes', () => {
+  const g = S();
+  for (const [x, y] of [[0, 4], [4, 3], [0, 10]]) g.strokeRect(x, y, 1, 1);
+  const { after } = plotSVG(g.toSVG());
+  assert.ok(Math.abs(after.penUp - (5 + Math.sqrt(17) + 6)) < 1e-8);
+});
+
 test('plotSVG keeps a stroke whose half width pokes past the fill edge', () => {
   const g = S();
   line(g, 20, 21, 80, 21, '#000000', 6);          // centre inside, 2 units past the top edge

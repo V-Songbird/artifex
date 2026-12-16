@@ -5,12 +5,13 @@
 // export itself needs installed Edge: run npm run film and npm run replay.
 
 const test = require('node:test');
+const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { parseArgs, filmTarget, exportFilm, exportInPage, filmSlice, readFilmBytes, soundInPage, filmLooks, main, TIMEOUT_MS, TRANSFER_SLICE } = require('../tools/film-cli.js');
+const { parseArgs, filmTarget, exportFilm, exportInPage, readFilmBytes, soundInPage, filmLooks, main, TIMEOUT_MS } = require('../tools/film-cli.js');
 
 const ROOT = path.join(__dirname, '..');
 // The looks line without the films.md path it ends on.
@@ -141,7 +142,7 @@ test('film: --seed films at that seed: the page sets it after select, which rese
     sent.push(expression);
     if (expression.startsWith('(async () => (globalThis.__artifexValue')) return { result: { value: reply.length } };
     if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value: reply } };
-    if (expression.startsWith('(' + filmSlice.toString() + ')')) return { result: { value: 'YQ==' } };
+    if (expression.startsWith('fetch(')) return { result: { value: await vm.runInNewContext(expression, { fetch, __artifexFilmBytes: Buffer.from('a') }) } };
     return { result: { value: true } };
   } };
   const edge = async (page, browser, work) => work(client, { errors: [], version: { Browser: 'stub' } });
@@ -166,7 +167,7 @@ test('film: a saved session goes to the page before select, so the film is the s
     sent.push(expression);
     if (expression.startsWith('(async () => (globalThis.__artifexValue')) return { result: { value: reply.length } };
     if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value: reply } };
-    if (expression.startsWith('(' + filmSlice.toString() + ')')) return { result: { value: 'YQ==' } };
+    if (expression.startsWith('fetch(')) return { result: { value: await vm.runInNewContext(expression, { fetch, __artifexFilmBytes: Buffer.from('a') }) } };
     return { result: { value: true } };
   } };
   const edge = async (page, browser, work) => work(client, { errors: [], version: { Browser: 'stub' } });
@@ -175,7 +176,7 @@ test('film: a saved session goes to the page before select, so the film is the s
   assert.ok(sent.some((e) => e.includes(', null, {"file":{"piece":"play-piece","ticks":2},"name":"round.session.json"});\n})()')), 'the session, its file and name only, is the page function\'s last argument');
 });
 
-test('film: the page function selects the piece, passes the options to the page\'s film() and returns its file as base64', async () => {
+test('film: the page function selects the piece, passes the options to the page\'s film() and retains its file for binary transfer', async () => {
   const bytes = new Uint8Array(70000).map((_, i) => (i * 7) % 256);
   const calls = [];
   globalThis.window = {
@@ -190,48 +191,38 @@ test('film: the page function selects the piece, passes the options to the page\
     assert.deepEqual(result.report, { bytes: bytes.length, frames: 3 }, 'the blob stays in the page');
     assert.equal(result.length, bytes.length, 'returns byte length instead of a whole-file base64 string');
     assert.equal('data' in result, false, 'no whole-file base64 string crosses evaluateInPieces');
-    assert.equal(Buffer.compare(Buffer.from(filmSlice(0, bytes.length), 'base64'), Buffer.from(bytes)), 0);
+    assert.equal(Buffer.compare(Buffer.from(globalThis.__artifexFilmBytes), Buffer.from(bytes)), 0);
   } finally { delete globalThis.window; delete globalThis.__artifexFilmBytes; }
 });
 
-test('film: readFilmBytes transfers multi-slice payloads without one whole-file string, detects short slices, and clears __artifexFilmBytes', async () => {
-  const vm = require('node:vm');
-  assert.equal(TRANSFER_SLICE % 3, 0, 'slice size is a multiple of 3 bytes');
-  assert.ok((TRANSFER_SLICE * 4) / 3 < 4 * 1024 * 1024, 'one base64 slice stays under Node\'s 4 MiB WebSocket limit');
-  // 25 bytes across 9-byte slices: two full 9-byte slices and a 7-byte non-3-aligned tail.
-  const payload = Uint8Array.from({ length: 25 }, (_, i) => (i * 19 + 3) % 256);
-  const page = vm.createContext({ __artifexFilmBytes: payload, btoa });
-  const calls = [];
-  const client = {
-    send: async (method, { expression }) => {
-      calls.push(expression);
-      return { result: { value: vm.runInContext(expression, page) } };
-    },
+test('film: readFilmBytes accepts one authenticated binary POST, rejects incomplete films and clears __artifexFilmBytes', async () => {
+  const payload = Buffer.alloc(5 * 1024 * 1024 + 7);
+  for (let i = 0; i < payload.length; i++) payload[i] = i % 256;
+  const transfer = async (bytes, length, post = fetch) => {
+    const page = vm.createContext({ __artifexFilmBytes: bytes, fetch: post });
+    const client = { send: async (_, { expression }) => {
+      assert.ok(expression.length < 512, 'CDP carries only control messages');
+      return { result: { value: await vm.runInContext(expression, page) } };
+    } };
+    try { return await readFilmBytes(client, length); }
+    finally { assert.equal(page.__artifexFilmBytes, undefined); }
   };
-  const got = await readFilmBytes(client, payload.length, 9);
-  assert.equal(Buffer.compare(got, Buffer.from(payload)), 0, 'every byte across all three slices arrives intact');
-  assert.equal(calls.length, 4, 'three slice reads plus one cleanup');
-  assert.equal(page.__artifexFilmBytes, undefined, 'page buffer is deleted after transfer');
-  // Empty transfer still cleans up.
-  const emptyPage = vm.createContext({ __artifexFilmBytes: new Uint8Array(0), btoa });
-  const emptyGot = await readFilmBytes({ send: async (_, { expression }) => ({ result: { value: vm.runInContext(expression, emptyPage) } }) }, 0, 9);
-  assert.equal(emptyGot.length, 0);
-  assert.equal(emptyPage.__artifexFilmBytes, undefined);
-  // A short slice stops transfer and returns fewer bytes so main() refuses it, still cleaning up.
-  const shortPage = vm.createContext({ __artifexFilmBytes: payload.subarray(0, 12), btoa });
-  const shortGot = await readFilmBytes({ send: async (_, { expression }) => ({ result: { value: vm.runInContext(expression, shortPage) } }) }, payload.length, 9);
-  assert.equal(shortGot.length, 12, 'short transfer reports only the bytes that arrived');
-  assert.equal(shortPage.__artifexFilmBytes, undefined, 'page buffer is deleted on short transfer');
-  // An error mid-transfer still cleans up __artifexFilmBytes.
-  const errPage = vm.createContext({ __artifexFilmBytes: payload, btoa });
-  let sliceCalls = 0;
-  await assert.rejects(readFilmBytes({
-    send: async (_, { expression }) => {
-      if (expression.startsWith('(' + filmSlice.toString() + ')') && ++sliceCalls === 2) throw new Error('disconnected');
-      return { result: { value: vm.runInContext(expression, errPage) } };
-    },
-  }, payload.length, 9), /disconnected/);
-  assert.equal(errPage.__artifexFilmBytes, undefined, 'page buffer is deleted after transfer error');
+  const got = await transfer(payload, payload.length, async (url, opts) => {
+    assert.equal(new URL(url).hostname, '127.0.0.1');
+    assert.equal(opts.method, 'POST');
+    assert.equal(opts.body === payload, true);
+    assert.equal((await fetch(new URL('/invalid', url), { method: 'POST', body: Buffer.alloc(1) })).status, 403);
+    assert.equal((await fetch(url)).status, 403);
+    const result = await fetch(url, opts);
+    assert.equal((await fetch(url, { method: 'POST', body: Buffer.alloc(1) })).status, 403);
+    return result;
+  });
+  assert.equal(Buffer.compare(got, payload), 0);
+  assert.equal((await transfer(Buffer.alloc(0), 0)).length, 0);
+  await assert.rejects(transfer(payload.subarray(0, 12), payload.length), /incomplete binary transfer/);
+  await assert.rejects(transfer(payload.subarray(0, 13), 12), /incomplete binary transfer/);
+  await assert.rejects(transfer(payload, payload.length, async () => ({ ok: true })), /incomplete binary transfer/);
+  await assert.rejects(transfer(payload, payload.length, async () => { throw new Error('disconnected'); }), /disconnected/);
 });
 
 test('film: the command writes the film and its report and prints one line; a film cut short writes nothing', async (t) => {
@@ -699,7 +690,7 @@ test('film: exportFilm never builds the piece in Node; the sound picture takes i
     sent.push(expression);
     if (expression.startsWith('(async () => (globalThis.__artifexValue')) return { result: { value: reply.length } };
     if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value: reply } };
-    if (expression.startsWith('(' + filmSlice.toString() + ')')) return { result: { value: 'YQ==' } };
+    if (expression.startsWith('fetch(')) return { result: { value: await vm.runInNewContext(expression, { fetch, __artifexFilmBytes: Buffer.from('a') }) } };
     return { result: { value: true } };
   } };
   const edge = async (page, browser, work) => work(client, { errors: [], version: { Browser: 'stub' } });
@@ -933,7 +924,7 @@ test('film: --fps sets a session film frame rate, validates arguments and target
     sent.push(expression);
     if (expression.startsWith('(async () => (globalThis.__artifexValue')) return { result: { value: reply.length } };
     if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value: reply } };
-    if (expression.startsWith('(' + filmSlice.toString() + ')')) return { result: { value: 'YQ==' } };
+    if (expression.startsWith('fetch(')) return { result: { value: await vm.runInNewContext(expression, { fetch, __artifexFilmBytes: Buffer.from('a') }) } };
     return { result: { value: true } };
   } };
   const edge = async (_page, _browser, work) => work(client, { errors: [], version: { Browser: 'stub' } });

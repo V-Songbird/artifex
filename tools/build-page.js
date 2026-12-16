@@ -65,6 +65,8 @@ const SHELL_MODULES = [
 // exports, so an external page with no vector piece may omit it safely.
 const OPTIONAL_CALLERS = {
   'core/surface-vector.js': new Set(['core/render.js', 'core/export.js']),
+  'core/clip.js': new Set(['core/surface-vector.js']),
+  'core/clipper2.js': new Set(['core/surface-vector.js']),
   'core/stroke-font.js': new Set(['core/captions.js']),
   'core/captions.js': new Set(['core/export.js']),
   'core/film.js': new Set(['core/export.js']),
@@ -104,6 +106,10 @@ function omittedOptional(external) {
   const hasFinish = pieces.some((p) => Boolean(p.finish));
   if (!pieceReached.has('core/surface-vector.js') && !hasVector) {
     omit.add('core/surface-vector.js');
+  }
+  // The SVG download never calls plotSVG. Keep clipping for direct library users.
+  if (!pieceReached.has('core/surface-vector.js')) {
+    for (const id of ['core/clip.js', 'core/clipper2.js']) if (!pieceReached.has(id)) omit.add(id);
   }
   if (!pieceReached.has('core/webgpu-preview.js') && !pieces.some((p) => Boolean(p.preview))) {
     omit.add('core/webgpu-preview.js');

@@ -717,7 +717,50 @@ async function saveReport(name, report, dir = OUT) {
   return file;
 }
 
+// Only the page given this one-use capability over CDP can upload a film.
+// A typed array without a Content-Type is a simple POST, even across ports.
+async function receiveBinary(client, length) {
+  if (!Number.isSafeInteger(length) || length < 0) throw new RangeError('film: invalid byte count');
+  const token = '/' + require('node:crypto').randomBytes(32).toString('hex');
+  const bytes = Buffer.allocUnsafe(length);
+  let claimed = false, received = false;
+  const server = http.createServer((req, res) => {
+    if (req.url !== token || req.method !== 'POST' || claimed) {
+      res.writeHead(403).end();
+      return;
+    }
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (req.headers['content-length'] !== String(length)) {
+      res.writeHead(400).end();
+      return;
+    }
+    claimed = true;
+    let written = 0;
+    req.on('data', chunk => { written += chunk.copy(bytes, written); });
+    req.on('error', () => res.destroy());
+    req.on('end', () => {
+      received = req.complete && written === length;
+      res.writeHead(received ? 204 : 400).end();
+    });
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const url = 'http://127.0.0.1:' + server.address().port + token;
+    const ok = await evaluate(client, 'fetch(' + JSON.stringify(url)
+      + ', {method:"POST", body:globalThis.__artifexFilmBytes, credentials:"omit", redirect:"error"}).then(r => r.ok)');
+    if (!ok || !received) throw new Error('film: incomplete binary transfer');
+    return bytes;
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+}
+
 module.exports = {
+  receiveBinary,
   FORCED, TIMEOUT_MS, RASTER, rasterArg, withRaster, SAME_RASTER, confirmRaster, timeoutArg,
   browserCandidates, findEdge, browserArgs, connectCDP, exceptionText, pageRefusal, evaluate,
   PIECE_CHARS, evaluateInPieces, servePage, stopBrowser, stopRelaunched, removeProfile,

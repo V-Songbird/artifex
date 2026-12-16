@@ -61,7 +61,7 @@ Identical input angles produce an empty sweep. Unequal whole-turn angles that no
 The pass does two things:
 
 - It removes the stretches of a stroke that a later opaque fill fully covers, counting the stroke's width, caps and miters. A translucent or gradient fill, or a fill inside a clip, hides nothing.
-- It orders strokes by nearest endpoint, pen by pen, reversing an open stroke when its far end is closer.
+- For each pen it starts with the nearest endpoints, then reverses short runs when that reduces travel between strokes.
 
 A stroke never moves across a fill or a clip group, so what covers what stays the same. Dashed, translucent and gradient strokes stay whole and in place. The pass counts a colour as opaque only when it is written as 3- or 6-digit hex or as `rgb()` or `hsl()`, so a stroke in a named colour such as `black` also stays in place, and a fill in one hides nothing. Grouping by pen can change which colour lies on top where two pens cross, as plotting in passes does.
 
@@ -69,11 +69,11 @@ Measured at seed 1, with pen-up travel counted per pen in file order before the 
 
 | Piece | Pen-up before | Pen-up after | Fall |
 | --- | --- | --- | --- |
-| `contours` | 22,709 | 4,516 | 80.1% |
-| `inversion` | 43,173 | 5,456 | 87.4% |
-| `packing` | 218,885 | 108,294 | 50.5% |
+| `contours` | 22,709 | 4,498 | 80.2% |
+| `inversion` | 43,173 | 5,354 | 87.6% |
+| `packing` | 218,885 | 106,990 | 51.1% |
 
-These three pieces draw almost nothing under a later fill, so the pass removed 0.01% of drawn length or less: the saving is the ordering. Drawn in installed Edge, the pass leaves the picture within 8 levels on all but a negligible share of pixels, and the same SVG drawn twice is identical.
+All three keep the same number of strokes. Drawn length stays the same to two decimal places for `contours` and `inversion` and falls by less than 0.003% for `packing`. The travel savings come mainly from the order of the strokes.
 
 ### Resolution-dependent detail in the inversion example
 

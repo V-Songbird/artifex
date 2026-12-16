@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const zlib = require('node:zlib');
 
 const check = require('../tools/check-run.js');
@@ -81,7 +82,7 @@ function page(answers) {
       const slice = /^globalThis\.__artifexValue\.slice\((\d+), (\d+)\)$/.exec(e);
       if (slice) return value(held.slice(Number(slice[1]), Number(slice[2])));
       const [, answer] = answers.find(([match]) => match(e)) || [, undefined];
-      return value(typeof answer === 'function' ? answer(e) : answer);
+      return value(typeof answer === 'function' ? await answer(e) : answer);
     },
   };
   return client;
@@ -158,7 +159,7 @@ test('film --check: the strip and the replay run in the launch that exported the
   const client = page([
     [(e) => e.includes('document.readyState'), true],
     [(e) => e.includes('function exportInPage('), { report, length: bytes.length, sound: null }],
-    [(e) => e.includes('function filmSlice('), bytes.toString('base64')],
+    [(e) => e.startsWith('fetch('), e => vm.runInNewContext(e, { fetch, __artifexFilmBytes: bytes })],
     [(e) => e.includes('function stripInPage('), strip],
   ]);
   const edge = launches(client);
@@ -184,7 +185,7 @@ test('film --check: the strip and the replay run in the launch that exported the
     const quiet = page([
       [(e) => e.includes('document.readyState'), true],
       [(e) => e.includes('function exportInPage('), { report, length: bytes.length, sound: { lufs: null, dbtp: null, peakDb } }],
-      [(e) => e.includes('function filmSlice('), bytes.toString('base64')],
+      [(e) => e.startsWith('fetch('), e => vm.runInNewContext(e, { fetch, __artifexFilmBytes: bytes })],
     ]);
     const heard = await film.exportFilm({ ...target, check: ['replay'] }, {}, {}, undefined, launches(quiet));
     assert.deepEqual(heard.checked.checks.sound, { lufs: null, dbtp: null, peakDb, silent });
@@ -194,7 +195,7 @@ test('film --check: the strip and the replay run in the launch that exported the
   const plain = page([
     [(e) => e.includes('document.readyState'), true],
     [(e) => e.includes('function exportInPage('), { report, length: bytes.length, sound: null }],
-    [(e) => e.includes('function filmSlice('), bytes.toString('base64')],
+    [(e) => e.startsWith('fetch('), e => vm.runInNewContext(e, { fetch, __artifexFilmBytes: bytes })],
   ]);
   const without = await film.exportFilm({ ...target, check: undefined }, {}, {}, undefined, launches(plain));
   assert.equal('checked' in without, false, 'a film without --check carries no checks');
