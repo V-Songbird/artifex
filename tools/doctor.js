@@ -30,11 +30,12 @@ const USAGE = 'usage: artifex doctor [--need svg,page,png,mp4] [--edge PATH] [--
 const refuse = (cause) => new Error('doctor: ' + cause + '\n' + USAGE);
 
 function parseArgs(args) {
-  const options = { need: [], edge: undefined, timeoutMs: TIMEOUT_MS, human: false, ...require('./cli.js').commonArgs(args) };
+  const options = { need: [], edge: undefined, timeoutMs: TIMEOUT_MS, human: false };
+  const flags = [];
   let sawNeed = false, sawTimeout = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === '--help' || arg === '-h' || arg === '--json') continue;
+    if (arg === '--help' || arg === '-h' || arg === '--json') { flags.push(arg); continue; }
     if (arg === '--verbose') options.verbose = true;
     else if (arg === '--human') options.human = true;
     else if (arg === '--need') {
@@ -57,6 +58,7 @@ function parseArgs(args) {
     else if (arg.startsWith('-')) throw refuse('unknown option ' + arg);
     else throw refuse('unexpected argument "' + arg + '"');
   }
+  Object.assign(options, require('./cli.js').commonArgs(flags));
   if (!options.help && options.json && options.human) throw refuse('give --json or --human, not both');
   return options;
 }

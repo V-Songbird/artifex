@@ -86,6 +86,15 @@ test('artifex --help prints one line per command in at most 1,500 bytes', async 
   assert.equal(short.stdout, r.stdout, '-h prints the same index');
 });
 
+test('doctor honors human help through the bin and consumes its edge path before looking for flags', async () => {
+  const result = await runAsync(CLI, 'doctor', '--help', '--json', '--human');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^usage: artifex doctor /);
+  const opts = require('../tools/doctor.js').parseArgs(['--edge', '-h']);
+  assert.equal(opts.edge, '-h');
+  assert.equal(opts.help, false);
+});
+
 test('artifex --help --json prints the index as one record: name, summary and usage per command', async () => {
   const [r, textRes, helps] = await Promise.all([runAsync(CLI, '--help', '--json'), rootHelp(), indexedHelp()]);
   assert.equal(r.status, 0, r.stderr);

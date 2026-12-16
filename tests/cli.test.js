@@ -1628,10 +1628,28 @@ test('replay notices changes to external helper source before opening a browser'
   assert.doesNotThrow(() => pieceFor(manifest, entry));
 });
 
+test('frozen pieces keep non-enumerable drawing callbacks and identical source records in a page', () => {
+  const { loadExternal } = require('../tools/piece-input.js');
+  const { bundle } = require('../tools/build-page.js');
+  const { validate, solve } = require('../core/piece.js');
+  const file = path.join(HOME, 'sealed.cjs');
+  fs.writeFileSync(file, `const p = { name: 'sealed', size: { w: 20, h: 10 } };
+    Object.defineProperty(p, 'draw', { value(g) { g.fillRect(1,2,3,4); } });
+    module.exports = Object.freeze(p);`);
+  const source = loadExternal(file);
+  const page = require('node:vm').runInNewContext(bundle(source) + "\n__require('')('examples/index.js').sealed");
+  const local = solve(source.piece).manifest;
+  assert.match(local.sourceDigest, /^[a-f0-9]{64}$/);
+  assert.equal(solve(validate(page)).manifest.sourceDigest, local.sourceDigest);
+  const marks = [];
+  page.draw({ fillRect(...args) { marks.push(args); } });
+  assert.deepEqual(marks, [[1, 2, 3, 4]]);
+});
+
 test('page --player ships a working interactive or timed canvas without studio or export modules', async () => {
   for (const live of [true, false]) {
     const entry = path.join(HOME, live ? 'interactive.cjs' : 'timed.cjs');
-    const field = live ? 'play: { step(s, inputs) { s.n += inputs.length; }, describe(s) { return String(s.n); } }' : 'time: { duration: 2, hz: 10 }';
+    const field = live ? 'play: { step(s, inputs) { if (s.n === 2 && inputs.length) throw new Error("stopped"); s.n += inputs.length; }, describe(s) { return String(s.n); } }' : 'time: { duration: 2, hz: 10 }';
     fs.writeFileSync(entry, `module.exports = {
       name: 'sample', size: { w: 80, h: 60 }, seed: 7, state: () => ({ n: 0 }), ${field},
       draw(g, s, t) { g.fillRect(s.seed, s.n, t, 1); },
@@ -1654,10 +1672,10 @@ test('page --player ships a working interactive or timed canvas without studio o
       cancelAnimationFrame(key) { frames.delete(key); },
     };
     require('node:vm').runInNewContext(page.match(/<script>([\s\S]*)<\/script>/)[1], host);
-    const advance = (ms) => {
+    const advance = (ms, expectedError = /^$/) => {
       now += ms;
       for (const [key, fn] of [...frames]) { frames.delete(key); fn(now); }
-      assert.equal(elements.err.textContent, '');
+      assert.match(elements.err.textContent, expectedError);
     };
     assert.equal(elements.err.textContent, '');
     assert.equal(calls[0][0], live ? 0 : 7);
@@ -1670,6 +1688,21 @@ test('page --player ships a working interactive or timed canvas without studio o
       advance(50);
       assert.equal(calls.at(-1)[1], 1);
       assert.equal(elements.describe.textContent, '1');
+      c.onkeydown({ key: 'b' });
+      host.innerWidth = 120;
+      events.resize();
+      assert.equal(calls.at(-1)[1], 1, 'redraw without losing the current session');
+      advance(50);
+      assert.equal(calls.at(-1)[1], 2, 'queued input survived too');
+      assert.equal(frames.size, 1);
+      c.onkeydown({ key: 'c' });
+      advance(50, /Play stopped.*stopped/);
+      assert.equal(frames.size, 0);
+      const before = calls.length;
+      events.resize();
+      assert.equal(calls.length, before + 1, 'a stopped session still repaints');
+      assert.equal(calls.at(-1)[1], 2);
+      assert.equal(frames.size, 0);
     } else {
       advance(200);
       assert.ok(calls.at(-1)[2] > 0);
@@ -1682,6 +1715,64 @@ test('page --player ships a working interactive or timed canvas without studio o
       assert.ok(calls.length > before);
     }
   }
+});
+
+test('player sound resumes without rebuilding and cannot outlive its design size', async () => {
+  const entry = path.join(HOME, 'responsive-sound.cjs');
+  fs.writeFileSync(entry, `module.exports = {
+    name: 'responsive', size: { w: 80, h: 60 }, boxes: { w: [40, 200], h: [30, 150] },
+    time: { duration: 2, hz: 10 }, sound(ctx, s) { ctx.w = s.box.w; }, draw() {}
+  };`);
+  const result = await run('tools/build-page.js', '--player', '--json', entry);
+  assert.equal(result.status, 0, result.stderr);
+  const page = fs.readFileSync(JSON.parse(result.stdout).outputs[0].path, 'utf8');
+  const starts = [], stops = [], renders = [], frames = new Map();
+  const c = { style: {}, setAttribute() {}, getContext: () => ({ clearRect() {}, setTransform() {} }) };
+  const err = { textContent: '' };
+  let resize, finish, pending = false;
+  const host = {
+    document: { getElementById: id => id === 'c' ? c : err },
+    window: { addEventListener(key, fn) { if (key === 'resize') resize = fn; } },
+    URLSearchParams, location: { search: '' }, performance: { now: () => 0 },
+    innerWidth: 80, innerHeight: 60,
+    requestAnimationFrame(fn) { frames.set(1, fn); return 1; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+    AudioContext: class {
+      resume() {}
+      createBufferSource() {
+        return { connect() {}, start() { starts.push(this.buffer.w); }, stop() { stops.push(this.buffer.w); } };
+      }
+    },
+    OfflineAudioContext: class {
+      startRendering() {
+        renders.push(this.w);
+        return pending ? new Promise(resolve => { finish = () => resolve(this); }) : this;
+      }
+    },
+  };
+  require('node:vm').runInNewContext(page.match(/<script>([\s\S]*)<\/script>/)[1], host);
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const click = async () => { c.onclick(); await flush(); assert.equal(err.textContent, ''); };
+  await click();
+  await click();
+  await click();
+  assert.deepEqual(starts, [80, 80]);
+  assert.deepEqual(renders, [80]);
+  host.innerWidth = 90;
+  resize();
+  assert.deepEqual(stops, [80, 80]);
+  assert.equal(frames.size, 0);
+  pending = true;
+  await click();
+  host.innerWidth = 120;
+  resize();
+  finish();
+  await flush();
+  assert.equal(starts.length, 2, 'a late buffer cannot restart the previous scene');
+  pending = false;
+  await click();
+  assert.deepEqual(renders, [80, 90, 120]);
+  assert.deepEqual(starts, [80, 80, 120]);
 });
 
 test('a copied film scaffold loads its runtime and solves edited shots from outside the library', () => {

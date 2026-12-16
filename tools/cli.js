@@ -84,7 +84,8 @@ function main(args = process.argv.slice(2)) {
     const closest = COMMANDS.reduce((a, b) => (distance(name, b.name) < distance(name, a.name) ? b : a)).name;
     return refuse(args, `unknown command "${name}"; did you mean ${closest}? artifex --help lists the commands`, { code: 'unknown-command', got: name, hint: closest });
   }
-  if (help && (json || command.extra.length) && !(name === 'styles' && rest.includes('pack'))) {
+  // Only aliases and tools with text-only help need the wrapper's usage.
+  if (help && (command.extra.length || (json && ['seeds', 'measure', 'api'].includes(name)))) {
     const usage = 'usage: ' + usageOf(command);
     console.log(json ? success(name, { usage }) : usage);
     return 0;

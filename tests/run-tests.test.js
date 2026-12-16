@@ -277,6 +277,20 @@ test('run-tests selects release comparisons for any core module', () => {
   assert.deepEqual(affected(tests, new Map(), ['tools/new.js']), []);
 });
 
+test('empty lock recovery rechecks age against the same wall clock under the guard', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-empty-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const lock = path.join(dir, 'tests.lock');
+  fs.writeFileSync(lock, '');
+  const modified = fs.statSync(lock).mtimeMs;
+  const opts = { lock, timeoutMs: 0, onExit: false };
+  await assert.rejects(acquire({ ...opts, wallNow: () => modified + 5000 }), /timed out/);
+  let reads = 0;
+  const drop = await acquire({ ...opts, wallNow: () => { reads++; return modified + 5001; } });
+  assert.equal(reads, 2);
+  drop();
+});
+
 test('stale lock takeover preserves a new holder that won the race', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-takeover-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -486,12 +500,14 @@ test('run-tests runFiles records per-file durations and stops early on --fail-fa
 test('bench draws and emits a range of solved seeds', () => {
   const { measure } = require('../tools/bench.js');
   const { VectorSurface } = require('../core/surface-vector.js');
-  const draw = [], emit = [];
+  const draw = [], emit = [], builds = [];
   measure('thing', { name: 'thing', size: { w: 100, h: 50 }, outputs: ['raster', 'vector'],
+    build: [['count', (state) => { builds.push(state.seed); }]],
     draw(g, state) { (g instanceof VectorSurface ? emit : draw).push(state.seed); },
   });
   assert.deepEqual(draw.slice(0, 3), [1, 2, 3]);
   assert.deepEqual(emit, draw);
+  assert.deepEqual(builds, draw);
 });
 
 test('nullSurface lives in tools/lib/null-surface.js and fake-media.js does not eagerly load bench.js or examples/index.js', () => {

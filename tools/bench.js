@@ -43,6 +43,10 @@ function timeIt(fn, reps = REPS, prepare = (i) => i) {
     fn(input);
     ms.push(Number(process.hrtime.bigint() - t0) / 1e6);
   }
+  return stats(ms);
+}
+
+function stats(ms) {
   ms.sort((a, b) => a - b);
   return {
     med: ms[ms.length >> 1],
@@ -53,30 +57,34 @@ function timeIt(fn, reps = REPS, prepare = (i) => i) {
 
 function measure(name, piece) {
   const p = validate(piece);
-  const prepare = (i) => solve(p, i + 1);
-  const build = timeIt(prepare);
-
   const vec = p.outputs.includes('vector');
   const size = p.size;
-
   const nul = nullSurface(size);
-  const drawOnly = timeIt((solved) => { drawFrame(nul, p, solved, 1); }, REPS, prepare);
-
-  let emit = null;
-  let marks = 0;
-  let bytes = 0;
-  if (vec) {
-    const counts = [], sizes = [];
-    emit = timeIt((solved) => {
+  const build = [], draw = [], emit = [], counts = [], sizes = [];
+  // Keep just one solve in memory and time the three operations separately.
+  for (let i = -WARMUP; i < REPS; i++) {
+    const seed = (i < 0 ? i + WARMUP : i) + 1;
+    const start = process.hrtime.bigint();
+    const solved = solve(p, seed);
+    const ready = process.hrtime.bigint();
+    if (solved.stages.error) throw new Error(name + ': ' + solved.stages.error.message);
+    const drawing = process.hrtime.bigint();
+    drawFrame(nul, p, solved, 1);
+    const drawn = process.hrtime.bigint();
+    if (i >= 0) {
+      build.push(Number(ready - start) / 1e6);
+      draw.push(Number(drawn - drawing) / 1e6);
+    }
+    if (vec) {
+      const writing = process.hrtime.bigint();
       const g = new VectorSurface(size);
       drawFrame(g, p, solved, 1);
       const svg = g.toSVG();
+      if (i < 0) continue;
+      emit.push(Number(process.hrtime.bigint() - writing) / 1e6);
       counts.push(g.markCount);
       sizes.push(svg.length);
-    }, REPS, prepare);
-    const median = (values) => values.slice(WARMUP).sort((a, b) => a - b)[REPS >> 1];
-    marks = median(counts);
-    bytes = median(sizes);
+    }
   }
 
   return {
@@ -84,11 +92,11 @@ function measure(name, piece) {
     size: `${size.w}x${size.h}`,
     frames: p.time ? frameCount(p) : 1,
     stages: p.build ? p.build.length : 0,
-    build,
-    draw: drawOnly,
-    emit,
-    marks,
-    bytes,
+    build: stats(build),
+    draw: stats(draw),
+    emit: vec ? stats(emit) : null,
+    marks: vec ? stats(counts).med : 0,
+    bytes: vec ? stats(sizes).med : 0,
     vector: vec,
   };
 }

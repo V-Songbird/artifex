@@ -433,11 +433,18 @@ function formatTimings(measured, { limit = null, wallMs = null } = {}) {
 // Only competing stale-lock removers need serialization. The OS releases this
 // endpoint even if a remover dies. A contender must recheck the holder under
 // the guard: another remover may already have let a new owner in.
-async function reclaim(lock, observed) {
+async function reclaim(lock, observed, wallNow) {
+  let file;
+  try { file = fs.realpathSync.native(lock); } catch (error) {
+    if (error.code === 'ENOENT') return true;
+    throw error;
+  }
+  const id = require('node:crypto').createHash('sha256').update(process.platform === 'win32' ? file.toLowerCase() : file).digest('hex').slice(0, 24);
   const guard = require('node:net').createServer((socket) => socket.destroy());
-  const endpoint = process.platform === 'win32' ? '\\\\.\\pipe\\artifex-tests-reclaim'
-    : process.platform === 'linux' ? '\0artifex-tests-reclaim'
-      : { host: '127.0.0.1', port: 48371, exclusive: true };
+  const name = 'artifex-tests-reclaim-' + id;
+  const endpoint = process.platform === 'win32' ? '\\\\.\\pipe\\' + name
+    : process.platform === 'linux' ? '\0' + name
+      : { host: '127.0.0.1', port: 49152 + (parseInt(id.slice(0, 4), 16) % 16384), exclusive: true };
   try {
     await new Promise((resolve, reject) => guard.once('error', reject).listen(endpoint, resolve));
   } catch (error) {
@@ -445,7 +452,7 @@ async function reclaim(lock, observed) {
     throw error;
   }
   try {
-    if (fs.readFileSync(lock, 'utf8') === observed && (observed || Date.now() - fs.statSync(lock).mtimeMs > 5000)) {
+    if (fs.readFileSync(lock, 'utf8') === observed && (observed || wallNow() - fs.statSync(lock).mtimeMs > 5000)) {
       fs.unlinkSync(lock);
     }
     return true;
@@ -463,11 +470,12 @@ async function acquire({
   timeoutMs = null,
   pollMs = 2000,
   now = () => performance.now(),
+  wallNow = Date.now,
   wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   isAlive = alive,
   onExit = true,
 } = {}) {
-  let told = false;
+  let told = false, busySince;
   const start = now();
   for (;;) {
     try {
@@ -489,12 +497,16 @@ async function acquire({
     // A lock with no pid yet is being written; clear it only if abandoned past 5 s (catching ENOENT if released meanwhile).
     let ageMs = 0;
     if (!pid) {
-      try { ageMs = Date.now() - fs.statSync(lock).mtimeMs; } catch (error) {
+      try { ageMs = wallNow() - fs.statSync(lock).mtimeMs; } catch (error) {
         if (error.code === 'ENOENT') continue;
         throw error;
       }
     }
-    if ((pid ? !isAlive(Number(pid)) : ageMs > 5000) && await reclaim(lock, text)) continue;
+    if (pid ? !isAlive(Number(pid)) : ageMs > 5000) {
+      if (await reclaim(lock, text, wallNow)) continue;
+      busySince ??= now();
+      if (now() - busySince >= 10000) throw new Error('stale test lock recovery busy for 10 seconds: ' + lock);
+    } else busySince = undefined;
     if (timeoutMs !== null) {
       const remaining = timeoutMs - (now() - start);
       if (remaining <= 0) {

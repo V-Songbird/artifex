@@ -1360,7 +1360,7 @@ ${withPlay ? '<div id="targets" class="sr" role="group" aria-label="Interactive 
 ${stripShell ? placeholder : bundleSource}
 var req = __require(''), piece = req('core/piece.js'), render = req('core/render.js');
 var c = document.getElementById('c'), ctx = c.getContext('2d'), err = document.getElementById('err');
-var player = true, listener = null, current, solved, view, origin, voice, animation, starting = false;
+var player = true, listener = null, current, solved, view, origin, voice, soundtrack, animation, starting = false;
 var q = new URLSearchParams(location.search), catalog = req('examples/index.js');
 var currentName = q.get('piece') || Object.keys(catalog)[0];
 function fail(error) { err.textContent = String(error.message || error); }
@@ -1386,22 +1386,29 @@ try {
       next = piece.atBox(base, { w: clamp(innerWidth, base.boxes.w), h: clamp(innerHeight, base.boxes.h) });
     }
     var w = next.size.w, h = next.size.h, scale = Math.min(innerWidth / w, innerHeight / h);
+    var changed = !current || w !== current.size.w || h !== current.size.h;
+    if (changed) {
+      if (current && current.sound) pause();
+      var session = next.play && playMod.session(next, seed, params, { reducedMotion: reducedMotion() });
+      var result = session ? session.solved : piece.solve(next, seed, params);
+      if (result.stages.error) throw new Error(result.stages.error.stage + ': ' + result.stages.error.message);
+      current = next;
+      solved = result;
+      soundtrack = null;
+      err.textContent = '';
+      if (session) {
+        c.setAttribute('role', 'application');
+        playSession = session;
+      }
+    }
     view = scale * (window.devicePixelRatio || 1);
     c.style.width = w * scale + 'px';
     c.style.height = h * scale + 'px';
     c.width = Math.round(w * view);
     c.height = Math.round(h * view);
-    if (!current || w !== current.size.w || h !== current.size.h) {
-      current = next;
-      if (current.play) {
-        c.setAttribute('role', 'application');
-        playSession = playMod.session(current, seed, params, { reducedMotion: reducedMotion() });
-        solved = playSession.solved;
-      } else solved = piece.solve(current, seed, params);
-      if (solved.stages.error) throw new Error(solved.stages.error.stage + ': ' + solved.stages.error.message);
-      if (current.play) startPlay(false);
-    }
     if (!current.play) paint();
+    else if (changed) startPlay(false);
+    else drawPlay(performance.now());
   }
   function paint() {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1411,22 +1418,28 @@ try {
   function tick(now) {
     if (origin === undefined) return;
     t = frames[Math.floor(Math.max(0, now - origin) * current.time.hz / 1000) % frames.length];
-    try { paint(); } catch (error) { fail(error); return; }
+    try { paint(); } catch (error) { pause(); fail(error); return; }
     animation = requestAnimationFrame(tick);
   }
+  function pause() {
+    origin = undefined;
+    cancelAnimationFrame(animation);
+    if (voice) { voice.stop(); voice = null; }
+  }
   async function toggle() {
-    if (origin !== undefined) {
-      origin = undefined;
-      cancelAnimationFrame(animation);
-      if (voice) voice.stop();
-      return;
-    }
+    if (origin !== undefined) return pause();
     if (current.sound) {
+      var target = solved;
       if (!listener) listener = new AudioContext();
       await listener.resume();
-      var buffer = await render.renderSound(current, solved, { OfflineAudioContext: OfflineAudioContext });
+      if (target !== solved) return;
+      if (!soundtrack) {
+        var buffer = await render.renderSound(current, target, { OfflineAudioContext: OfflineAudioContext });
+        if (target !== solved) return;
+        soundtrack = buffer;
+      }
       voice = listener.createBufferSource();
-      voice.buffer = buffer;
+      voice.buffer = soundtrack;
       voice.loop = true;
       voice.connect(listener.destination);
       voice.start(0, piece.frameIndex(current, t) / current.time.hz);

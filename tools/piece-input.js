@@ -956,7 +956,12 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
   const names = [...byName.keys()];
   const registry = "__def('examples/index.js', function (module, exports, require) {\n"
     + 'module.exports = Object.create(null);\n'
-    + names.map((name) => 'module.exports[' + json(name) + '] = Object.assign({}, require(' + json(byName.get(name).id) + '), { [Symbol.for(\'artifex.sourceDigest\')]: ' + json(byName.get(name).sourceDigest) + ' });\n').join('')
+    + 'function tagged(piece, digest) {\n'
+    + '  var fields = Object.getOwnPropertyDescriptors(piece);\n'
+    + '  fields[Symbol.for("artifex.sourceDigest")] = { value: digest, enumerable: true };\n'
+    + '  return Object.create(Object.getPrototypeOf(piece), fields);\n'
+    + '}\n'
+    + names.map((name) => 'module.exports[' + json(name) + '] = tagged(require(' + json(byName.get(name).id) + '), ' + json(byName.get(name).sourceDigest) + ');\n').join('')
     + '});';
   const source = modules.map((m) => m.source).concat(registry).join('\n');
   if (list) return { pieces, names, source, moduleCount: ids.size, modules, library: [...library], registry };
