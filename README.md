@@ -4,7 +4,7 @@
 
 **Art from code: one seeded piece draws a page, a PNG, an SVG and a film with sound, and each file carries the recipe that redraws it.**
 
-The picture above is the plugin's icon, drawn by [`assets/icon.cjs`](assets/icon.cjs): every mark in it was drawn by code. The same seed draws the same picture again, a declared parameter changes one thing in a piece, and `npm run replay` proves a saved file still matches its recipe.
+The picture above is the plugin's icon, drawn by [`assets/icon.cjs`](assets/icon.cjs): every mark in it was drawn by code. The same seed draws the same picture again, a declared parameter changes one thing in a piece, and `npm run replay` compares the file with a redraw. For your own pieces, keep the source and its helpers too.
 
 Artifex is a JavaScript library and agent skill for making art from code. A piece can produce a page, PNG, an MP4 film with its own soundtrack (WebM where a browser cannot encode that film), or supported SVG.
 
@@ -22,13 +22,25 @@ npm run page                                                # Node-only HTML gal
 
 `artifex doctor --human` reports your Node version, detected browser, and which outputs (`svg`, `page`, `png`, `mp4`) are ready. The second command writes `out/automaton.svg` using Node alone, and `npm run page` bundles the registered examples into `out/index.html` — open that file in a browser to explore examples and export artwork.
 
+### Keep an editable delivery
+
+Save [your first piece](#write-a-piece) as `first.cjs` in the checkout. With Node alone, make two editions and check the original.
+
+```shell
+node tools/cli.js edition ./first.cjs --out out/first --seed 7
+node tools/cli.js edition ./out/first/source/first.cjs --from out/first --set width=160 --out out/wider
+node tools/cli.js edition --check out/first
+```
+
+Open `out/wider/index.html` to compare the two drawings. **Restore previous studio** reopens the original settings. Keep the whole folder private because it includes executable source. Share just `art.svg` for the finished drawing. Keep the printed SHA-256 with your approval record and use [`--expect`](docs/knowledge/command-line-tools.md#editable-editions) to check it later.
+
 ### Format, browser, and replay matrix
 
 | Format | Command | Runtime required | Limits & exclusions | Replay verification (`artifex replay`) |
 | --- | --- | --- | --- | --- |
 | **HTML page** | `artifex page` / `npm run page` | Node 22+ only | Self-contained bundle; external pieces bundle only reached modules (`reach()`). | N/A (exported files carry replay manifests) |
 | **SVG** | `artifex still <piece> --out out.svg` | Node 22+ only | Piece must include `'vector'` in `outputs` (e.g. `['raster', 'vector']`). `VectorSurface` refuses raster calls (`drawImage`, `putImageData`, `getImageData`, `createImageData`, `createPattern`, `createConicGradient`), raster text (`fillText`, `strokeText`, `measureText` — use `core/stroke-font.js`), and non-default pixel state (`globalCompositeOperation !== 'source-over'`, `filter !== 'none'`, nonzero `shadowBlur`/`shadowOffsetX`/`shadowOffsetY`). | Byte-for-byte SVG redraw in Node |
-| **PNG** | `artifex still <piece>` · `artifex seeds ... --png` | Node 22+ & Edge (or Chrome/Chromium) | Full Canvas2D raster surface at any positive finite `--scale`. | Pixel-for-pixel redraw in Edge |
+| **PNG** | `artifex still <piece>` · `artifex seeds ... --png` | Node 22+ & Edge (or Chrome/Chromium) | Full Canvas2D raster surface at any positive finite `--scale`. | Edge redraw with bounded GPU noise, up to 4 levels on 0.2% of pixels |
 | **MP4 + audio** | `artifex film <piece>` | Node 22+ & Edge/Chrome with WebCodecs H.264 (+ AAC or Opus for `sound`) | Animated pieces (`time`); WebM video-only real-time fallback in browser UI when H.264 MP4 is unavailable. | Up to **24 evenly spaced frames** (first and last included), decoded and compared at **240 px wide** (30 dB PSNR floor), plus block-by-block soundtrack check for MP4 |
 
 See [output formats](docs/knowledge/output-formats.md) for encoder colour routes, plotter SVG optimization (`plotSVG`), and full replay tolerances.
@@ -132,11 +144,12 @@ module.exports = {
   name: 'first',
   size: { w: 400, h: 300 },
   outputs: ['raster', 'vector'],
-  draw(g) {
+  params: { width: { min: 40, max: 300, value: 100, meaning: 'rectangle width' } },
+  draw(g, state) {
     g.fillStyle = '#f5efe1';
     g.fillRect(0, 0, 400, 300);
     g.fillStyle = '#295c7b';
-    g.fillRect(50, 60, 300, 180);
+    g.fillRect(50, 60, state.params.width, 180);
   },
 };
 ```

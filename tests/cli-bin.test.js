@@ -13,7 +13,7 @@ const { execFile, spawnSync } = require('node:child_process');
 const ROOT = path.join(__dirname, '..');
 const CLI = path.join(ROOT, 'tools', 'cli.js');
 const DEV_ONLY = ['run-tests.js', 'lint-unread.js', 'bench.js', 'bench-sim.js', 'gallery.js', 'gallery-subject.js', 'render-examples.js', 'markdown-samples.js'];
-const COMMANDS = ['still', 'film', 'page', 'seeds', 'inspect', 'flashes', 'replay', 'stitch', 'image', 'measure', 'styles', 'api', 'doctor'];
+const COMMANDS = ['still', 'film', 'page', 'seeds', 'inspect', 'flashes', 'replay', 'edition', 'stitch', 'image', 'measure', 'styles', 'api', 'doctor'];
 
 /** `node <file> ...args` from the library root with closed stdin, resolving `{ status, stdout, stderr }`. */
 const runAsync = (file, ...args) => new Promise((resolve, reject) => {
@@ -149,6 +149,20 @@ test('every shipped tool\'s usage line names artifex <command> or the node form,
     assert.match(r.stdout, /^usage: (?:artifex [a-z]+|node tools\/[\w.-]+\.js)\b/m, file);
   }
   assert.match(pack.stdout, /^usage: artifex styles pack <marks\.js> /, 'styles pack');
+});
+
+test('a bundled vector piece can reuse a native path from module scope in SVG', () => {
+  const { validate, solve } = require('../core/piece.js');
+  const { bundle } = require('../tools/build-page.js');
+  class NativePath {
+    rect(...args) { this.box = args; }
+  }
+  const source = bundle({ source: 'const cached = new Path2D(); cached.rect(1, 2, 3, 4);' });
+  const cached = require('node:vm').runInNewContext(source + '\ncached', { Path2D: NativePath });
+  assert.ok(cached instanceof NativePath);
+  assert.deepEqual(cached.box, [1, 2, 3, 4]);
+  const p = validate({ name: 'thing', size: { w: 100, h: 50 }, outputs: ['raster', 'vector'], draw(g) { g.fill(cached); } });
+  assert.match(require('../core/export.js').svg(p, solve(p), 0), /<path /);
 });
 
 test('artifex runs the tool\'s own main: same output and exit status as the node form', async () => {

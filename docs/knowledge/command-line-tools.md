@@ -10,7 +10,7 @@ These sections detail the commands listed in [developing Artifex](development.md
 
 ## One command: `artifex`
 
-[`tools/cli.js`](../../tools/cli.js) is the `artifex` bin of the `artifex-engine` package. `artifex <command> [args]` runs one tool's own main in a child Node process, in the caller's folder, and exits with its status, so its output, refusals and files are the same as `node "<library root>/tools/<file>.js" [args]`, which keeps working. The commands are `still`, `film`, `page`, `seeds`, `inspect` (`seeds` with `--inspect`), `flashes`, `replay`, `stitch`, `image`, `measure`, `styles`, `api` and `doctor`.
+[`tools/cli.js`](../../tools/cli.js) is the `artifex` bin of the `artifex-engine` package. `artifex <command> [args]` runs one tool's own main in a child Node process, in the caller's folder, and exits with its status, so its output, refusals and files are the same as `node "<library root>/tools/<file>.js" [args]`, which keeps working. The commands are `still`, `film`, `page`, `seeds`, `inspect` (`seeds` with `--inspect`), `flashes`, `replay`, `edition`, `stitch`, `image`, `measure`, `styles`, `api` and `doctor`.
 
 - `artifex --help` prints the usage line, then one line per command with what it makes, in under 1,500 bytes; `artifex <command> --help` prints that tool's own usage line with every option.
 - `artifex --help --json` prints the index as one JSON record: `{ ok, tool, usage, commands: [{ name, summary, usage }] }`, where each command's `usage` is the line its tool's own `--help` prints, without `usage: `, and `inspect`'s is the `--inspect` form of `seeds`' usage, named `artifex inspect`.
@@ -138,7 +138,19 @@ Under `npm run`, a tool resolves a relative path from the folder you ran npm in,
 
 `tests/cli-records.test.js` checks both shapes for every tool and the `seeds --inspect` refusal; `tests/tool-state-lines.test.js` checks the `seeds --json` refusal, and `tests/styles.test.js` the `styles` records.
 
-### One browser for a script
+### Editable editions
+
+Run `artifex edition ./piece.cjs --seed 7 --out v1 --reference proof-42 --json` with a trusted external piece. The destination must be new and outside any earlier edition. Keep the folder private. It contains executable code, reached local helpers and data, and may include a recording. Send only the finished artwork to someone who needs no code. Open HTML only from trusted sources.
+
+- The default is SVG for a piece declaring vector output, otherwise PNG. Choose `--format svg`, `png` or `mp4` explicitly for a frame at time zero or a film at design size. PNG and MP4 require a compatible browser. For a recorded interaction use `--session game.session.json` with the original piece. This defaults to MP4 and fixes seed and parameters. The recording stays beside the artwork. The studio opens the interactive piece at its starting settings.
+- Keep local CommonJS and JSON helpers under the entry file's folder. Use literal relative imports with explicit extensions and Artifex core imports. Installed packages, linked files and helpers outside that folder are unsupported. Keep the matching Artifex installation and environment separately.
+- `index.html` opens the finished artwork and the editable studio. The export runs replay before publishing the folder. SVG compares bytes, PNG permits limited pixel noise, and MP4 compares up to 24 sampled frames and checks the soundtrack when present. Watch the full film before relying on unsampled frames.
+- `edition.json` records the recipe, source entry, versions, checks, file hashes and history. Save the printed `id` separately with any approval evidence. A reference is a label and a hash identifies bytes. Neither establishes who approved them.
+- After moving the folder, run `artifex edition --check v1 --expect SHA256 --json` with that saved id. This compares the receipt and files without running received code. Omitting `--expect` checks local consistency alone. Extra files, changed files and missing files fail. The JSON field `check` distinguishes an inventory check from an export replay. Review the code before using the returned `redraw` command, which explicitly names `revision.cjs`.
+- For a new edit run `artifex edition ./v1/source/piece.cjs --from v1 --set count=6 --out v2` if the piece declares `count`. The same source and format are required. Include `--expect SHA256` with `--from` to pin the previous receipt before loading the piece. Omitted settings carry forward. Repeat `--set` for distinct numeric controls or change `--seed`. References stay with the original. Open `v2/index.html` to compare the two exports or restore the previous studio in one action. Keep each complete folder for earlier revisions. Start a separate edition for changed source or a new recording.
+- To keep changes made in the studio, export a frame outside the edition folder, then run `artifex edition ./v1/source/piece.cjs --from v1 --settings ./frame.png --out v2`. This reads the seed and parameters from a matching studio export. Stills keep the selected frame and films use the full timeline. Scale and box stay at the edition defaults. For a recording use `--from v1 --set count=6` instead. It carries forward the log and seed and plays those inputs with the new settings.
+
+## One browser for a script
 
 `tools/run.js` is the same commands as functions for a Node script of your own, on one headless Edge it launches once. Each call resolves to the record its command prints under `--json`:
 

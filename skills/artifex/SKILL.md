@@ -16,6 +16,7 @@ Subject-neutral authoring compiler, runtime engine, and verification toolkit ([s
 
 Export a .cjs piece with `module.exports`. Use literal imports below. In Node load it with `loadExternal` from `tools/piece-input.js`. Run `node "<library root>/tools/cli.js" --help --json` for commands. Use `artifex api <module>` for signatures.
 
+- `artifex edition ./piece.cjs --out v1` keeps editable source, studio and verified artwork locally. Use a trusted piece only. Revise with `artifex edition ./v1/source/piece.cjs --from v1 --set key=value --out v2`. Open `v2/index.html` to compare or restore. `artifex edition --check v1 --expect SHA256` checks a separately saved receipt hash without executing the piece.
 - `artifex page --player ./piece.cjs` plays standalone. Omit `--player` for studio controls and exports.
 - `artifex still ./piece.cjs --check` for PNG or `--out image.svg` for SVG. See [stills, checks, layers](reference/library.md#stills-checks-and-layers).
 - `artifex film ./piece.cjs --check` for MP4. Use `artifex inspect ./piece.cjs` for a strip and metrics.

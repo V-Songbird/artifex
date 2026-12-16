@@ -1,0 +1,269 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
+const { spawnSync } = require('node:child_process');
+const { parseArgs } = require('node:util');
+const { cli, success } = require('./record.js');
+const { callerDirectory, loadExternal, slash, quote, hint } = require('./piece-input.js');
+const { bundle, html, checkParses } = require('./build-page.js');
+const { replay, manifestOf } = require('./replay.js');
+const { VERSION, frameIndex, frameT } = require('../core/piece.js');
+
+const USAGE = 'usage: artifex edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--expect SHA256]] [--reference ID] [--session FILE] [--json] | artifex edition --check DIR [--expect SHA256] [--json]';
+const refuse = (message) => new Error('edition: ' + message + '\n' + USAGE);
+const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const formats = ['svg', 'png', 'mp4'];
+const digestOf = (external) => external.piece[Symbol.for('artifex.sourceDigest')];
+
+function optionsOf(args) {
+  const options = { json: { type: 'boolean' }, set: { type: 'string', multiple: true } };
+  for (const name of ['out', 'format', 'seed', 'from', 'reference', 'check', 'expect', 'session', 'settings']) options[name] = { type: 'string' };
+  let parsed;
+  try { parsed = parseArgs({ args, options, allowPositionals: true, tokens: true }); }
+  catch (error) { throw refuse(error.message); }
+  const { values, positionals, tokens } = parsed;
+  const seen = new Set();
+  for (const { name, value } of tokens.filter((t) => t.kind === 'option')) {
+    if (seen.has(name) && name !== 'set') throw refuse('give --' + name + ' only once');
+    if (value === '') throw refuse('--' + name + ' needs a value');
+    seen.add(name);
+  }
+  if (values.check !== undefined) {
+    if (positionals.length || [...seen].some((k) => !['check', 'expect', 'json'].includes(k))) throw refuse('--check only reads a folder, optionally with --expect');
+    return values;
+  }
+  if (positionals.length !== 1 || !values.out || (values.expect && !values.from)) throw refuse('give one trusted piece and --out NEW_DIR, or use --check DIR');
+  if (values.format && !formats.includes(values.format)) throw refuse('--format takes svg, png or mp4');
+  if (values.seed !== undefined && (!/^\d+$/.test(values.seed) || Number(values.seed) > 0xffffffff)) throw refuse('give a seed from 0 to 4294967295');
+  if (values.settings && (!values.from || values.seed !== undefined || values.set)) throw refuse('give --settings with --from in place of --set and --seed');
+  if (values.session && (values.seed !== undefined || values.set || values.from)) throw refuse('a recording already fixes its seed and settings, give --session alone');
+  return { ...values, piece: positionals[0] };
+}
+
+// A receipt is data only. Walk actual entries, never paths supplied by the receipt.
+function inventory(dir) {
+  const files = Object.create(null);
+  function visit(folder) {
+    for (const item of fs.readdirSync(folder, { withFileTypes: true })) {
+      const file = path.join(folder, item.name);
+      const name = slash(path.relative(dir, file));
+      if (item.isDirectory()) visit(file);
+      else if (!item.isFile() || name.includes('\\')) throw refuse('expected a regular file at ' + name);
+      else if (name !== 'edition.json') files[name] = hash(fs.readFileSync(file));
+    }
+  }
+  visit(dir);
+  return files;
+}
+
+function inspect(dir, expected) {
+  const file = path.join(dir, 'edition.json');
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw refuse('missing edition.json in ' + dir);
+  const bytes = fs.readFileSync(file);
+  const id = hash(bytes);
+  if (expected !== undefined && expected !== id) throw refuse('edition.json differs from the separately saved SHA-256');
+  let saved;
+  try { saved = JSON.parse(bytes); } catch { throw refuse('cannot read edition.json as JSON'); }
+  if (saved?.version !== 1 || !formats.includes(saved.format) || !saved.files || !saved.recipe
+      || typeof saved.source !== 'string' || !saved.source.startsWith('source/') || !Array.isArray(saved.history)) throw refuse('incomplete or unknown edition.json');
+  const actual = inventory(dir);
+  for (const name of ['art.' + saved.format, 'index.html', 'studio.html', 'revision.cjs', saved.source, ...Object.keys(saved.files)]) {
+    if (!Object.hasOwn(actual, name)) throw refuse('missing ' + name + ', restore it from the original folder');
+    if (actual[name] !== saved.files[name]) throw refuse(name + ' differs from the saved edition');
+  }
+  for (const name of Object.keys(actual)) if (!Object.hasOwn(saved.files, name)) throw refuse('unexpected file ' + name + ' in the edition');
+  const { version, format, source, sourceDigest, recipe, reference, history, scope, detail, node, browser, files } = saved;
+  return { version, format, source, sourceDigest, recipe, reference, history, scope, detail, node, browser, files, id };
+}
+
+// Preserve literal relative imports, including JSON. Never gather an entire project tree.
+function snapshot(external, dir) {
+  const root = fs.realpathSync(external.directory);
+  for (const { file, real } of external.modules) {
+    const rel = path.relative(root, real);
+    if (path.isAbsolute(rel) || rel.split(path.sep).some((part) => ['..', 'node_modules'].includes(part))
+        || path.relative(external.directory, file) !== rel || rel.includes('\\') && path.sep !== '\\') {
+      throw refuse('put helpers inside the piece folder without links or installed packages before saving ' + file);
+    }
+    const to = path.join(dir, 'source', rel);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(real, to, fs.constants.COPYFILE_EXCL);
+  }
+  const source = 'source/' + path.basename(external.entry);
+  const copy = loadExternal(source, dir);
+  if (digestOf(copy) !== digestOf(external)) throw refuse('source changed while copying, save again from a stable folder');
+  return source;
+}
+
+function revision(piece, source, opts, base) {
+  const params = Object.create(null);
+  const changed = new Map();
+  for (const item of opts.set || []) {
+    const at = item.lastIndexOf('=');
+    const key = item.slice(0, at), raw = item.slice(at + 1);
+    if (at < 1 || !Object.hasOwn(piece.params, key)) throw refuse('unknown setting ' + item + ', available keys are ' + Object.keys(piece.params).join(', '));
+    if (changed.has(key)) throw refuse('give ' + key + ' only once');
+    if (!raw.trim() || !Number.isFinite(Number(raw))) throw refuse('give a finite number for ' + key);
+    changed.set(key, Number(raw));
+  }
+  for (const [key, spec] of Object.entries(piece.params)) {
+    const value = changed.has(key) ? changed.get(key) : base ? base.params?.[key] : spec.value;
+    if (!Number.isFinite(value) || value < spec.min || value > spec.max) throw refuse(key + ' must be in [' + spec.min + ', ' + spec.max + ']');
+    params[key] = value;
+  }
+  const seed = opts.seed !== undefined ? Number(opts.seed) : base ? base.seed : piece.seed;
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw refuse('invalid saved seed');
+  const code = "'use strict';\nconst original = require(" + JSON.stringify('./' + source) + ");\n"
+    + 'const params = { ...original.params };\n'
+    + 'for (const [key, value] of Object.entries(' + JSON.stringify(params) + ')) params[key] = { ...params[key], value };\n'
+    + 'module.exports = { ...original, seed: ' + seed + ', params };\n';
+  return { code, seed, params };
+}
+
+const escapeHtml = (v) => String(v).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+
+function view(record, prior) {
+  const { recipe, format, scope, reference, source } = record;
+  function panel(title, data, stem) {
+    const r = data.recipe;
+    const file = stem + '.' + format;
+    const media = format === 'mp4' ? '<video controls preload="metadata" src="' + file + '"></video>'
+      : '<img src="' + file + '" alt="' + title + ' artwork">';
+    const settings = [['Seed', r.seed], ...Object.entries(r.params).map(([k, v]) => [k.toLowerCase() === 'seed' ? 'Parameter ' + k : k, v])].map(([k, v]) =>
+      '<div><dt>' + escapeHtml(k) + '</dt><dd>' + escapeHtml(v) + '</dd></div>').join('');
+    return '<section><h2>' + title + '</h2>' + media + '<dl>' + settings + '</dl>'
+      + '<a href="' + file + '">Open ' + format.toUpperCase() + '</a> &nbsp; '
+      + '<a href="' + (stem === 'art' ? 'studio' : 'previous') + '.html">'
+      + (stem === 'art' ? 'Open studio' : 'Restore previous studio') + '</a>'
+      + (data.reference ? '<p>Reference · ' + escapeHtml(data.reference) + '</p>' : '') + '</section>';
+  }
+  return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+    + '<title>' + escapeHtml(recipe.piece) + ' · Artifex</title><style>'
+    + 'body{margin:4vw auto;padding:0 5vw;max-width:72rem;font:1rem/1.6 system-ui;color:#142c32;background:#f5f4ee}'
+    + 'h1,h2{line-height:1.2}h1{font-size:clamp(2rem,6vw,4rem);margin:.2em 0}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr));gap:2em}'
+    + 'section{border-top:2px solid}img,video{width:100%;height:44vh;object-fit:contain;background:white}dl,dl div{display:flex;gap:1em;flex-wrap:wrap}dd{margin:0;font-weight:bold}'
+    + 'a{color:#005d63;text-underline-offset:.22em}a:focus-visible{outline:3px solid}p,section,h1{overflow-wrap:anywhere}small{letter-spacing:.15em}</style>'
+    + '<small>ARTIFEX / LOCAL EDITION</small><h1>' + escapeHtml(recipe.piece) + '</h1><p>Replay at export · ' + escapeHtml(scope) + '</p>'
+    + '<main>' + (prior ? panel('Previous', prior, 'previous') : '') + panel('Current', record, 'art') + '</main>'
+    + (recipe.session ? '<p>Revise a recording with --set to keep the input log and seed.</p>'
+      : '<p>For another edition, export from the studio and use --settings with that file and --from with this folder. Stills keep the selected frame. Films cover the full timeline.</p>')
+    + '<p>Editable source · ' + escapeHtml(source) + ' · Artifex ' + escapeHtml(recipe.artifex) + ' · <a href="edition.json">File inventory and history</a></p>'
+    + '<p>Keep this folder private. Only open trusted code. ' + (reference || prior?.reference ? 'References are labels. ' : '') + 'Keep approval evidence separately.</p></html>';
+}
+
+async function build(opts, cwd, dir, prior) {
+  const external = loadExternal(opts.piece, cwd);
+  const source = snapshot(external, dir);
+  if (opts.session && !external.piece.play) throw refuse('--session needs an interactive piece');
+  if (prior) {
+    if (prior.recipe.artifex !== VERSION) throw refuse('use Artifex ' + prior.recipe.artifex + ' to revise this edition');
+    if (prior.sourceDigest !== digestOf(external)) throw refuse('source differs, inspect and use the original source in the previous folder');
+    if (prior.recipe.session && (opts.seed !== undefined || opts.settings)) throw refuse('use --set to revise a recording while preserving its seed and input log');
+  }
+  const format = opts.format || prior?.format || (opts.session ? 'mp4' : external.piece.outputs.includes('vector') ? 'svg' : 'png');
+  if (prior && prior.format !== format) throw refuse('keep the same format for comparison');
+  const entry = path.join(dir, 'revision.cjs');
+  let base = prior?.recipe, saved, recording;
+  if (opts.settings) {
+    const { manifest } = manifestOf(fs.readFileSync(path.resolve(cwd, opts.settings)), opts.settings);
+    if (manifest.artifex !== VERSION || manifest.piece !== external.piece.name || !manifest.sourceDigest
+      || manifest.sourceDigest !== base.sourceDigest || manifest.session) throw refuse('use an export from the matching edition studio for --settings');
+    base = manifest;
+  }
+  if (opts.session || prior?.recipe.session) {
+    const input = opts.session ? path.resolve(cwd, opts.session) : path.resolve(cwd, opts.from, 'recording.session.json');
+    const bytes = fs.readFileSync(input);
+    if (prior && hash(bytes) !== prior.files['recording.session.json']) throw refuse('the recording changed while copying');
+    saved = JSON.parse(bytes);
+    require('../core/play.js').checkSession(external.piece, saved);
+    if (saved.sourceDigest !== undefined && saved.sourceDigest !== digestOf(external)) throw refuse('recording source differs, supply the original piece');
+    const params = Object.fromEntries(Object.entries(external.piece.params).map(([k, v]) => [k, saved.params[k] ?? v.value]));
+    base = { seed: saved.seed, params };
+  }
+  const next = revision(external.piece, source, opts, base);
+  fs.writeFileSync(entry, next.code);
+  if (saved) {
+    recording = path.join(dir, 'recording.session.json');
+    fs.writeFileSync(recording, JSON.stringify({ ...saved, params: next.params }));
+  }
+  const at = base?.t ?? 0;
+  if (!Number.isFinite(at) || at < 0 || at > 1) throw refuse('invalid saved playhead');
+  const t = external.piece.time && !saved ? frameT(external.piece, at) : 0;
+  const studio = html(bundle(loadExternal(entry)), { count: 1, script: t ? 'window.__artifex.setT(' + t + ');' : '' });
+  checkParses(studio);
+  fs.writeFileSync(path.join(dir, 'studio.html'), studio);
+  const art = 'art.' + format;
+  const tool = format === 'mp4' ? 'film-cli.js' : 'still-cli.js';
+  const args = [path.join(__dirname, tool), entry, '--out', path.join(dir, art)];
+  if (recording) args.push('--session', recording);
+  if (format === 'mp4') args.push('--scale', '1');
+  else if (t) args.push('--at', String(frameIndex(external.piece, t) / external.piece.time.hz));
+  const result = spawnSync(process.execPath, args, { encoding: 'utf8', windowsHide: true });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw refuse(result.stderr.trim() || 'export failed');
+  // The film sidecar names the temporary directory. Keep the portable replay record instead.
+  if (format === 'mp4') fs.unlinkSync(path.join(dir, art + '.json'));
+  const checked = await replay(art, { piece: entry, cwd: dir });
+  if (!checked.match) throw refuse('redraw differs, ' + checked.detail);
+  const scope = format === 'svg' ? 'SVG matched byte for byte.'
+    : format === 'png' ? 'PNG matched within pixel tolerances (up to 4 levels on 0.2% of pixels).'
+      : 'MP4 matched sampled frames (up to 24 at 240 px wide) and the soundtrack when present. Review the full film separately.';
+  const history = prior ? [...prior.history, { id: prior.id, seed: prior.recipe.seed, params: prior.recipe.params, t: prior.recipe.t, reference: prior.reference }] : [];
+  if (prior) {
+    const from = path.resolve(cwd, opts.from);
+    for (const [name, to] of [[art, 'previous.' + format], ['studio.html', 'previous.html']]) {
+      const copied = path.join(dir, to);
+      fs.copyFileSync(path.join(from, name), copied);
+      if (hash(fs.readFileSync(copied)) !== prior.files[name]) throw refuse('previous edition changed while copying');
+    }
+  }
+  const record = {
+    version: 1, format, source, sourceDigest: digestOf(external), recipe: checked.manifest,
+    reference: opts.reference ?? null, history, scope, detail: checked.detail, node: process.version,
+    ...(checked.browser && { browser: checked.browser }),
+  };
+  fs.writeFileSync(path.join(dir, 'index.html'), view(record, prior));
+  fs.writeFileSync(path.join(dir, 'edition.json'), JSON.stringify({ ...record, files: inventory(dir) }, null, 2) + '\n');
+}
+
+async function main(args = process.argv.slice(2), cwd = callerDirectory(), print = console.log) {
+  if (args.includes('--help') || args.includes('-h')) return print(args.includes('--json') ? success('edition', { usage: USAGE }) : USAGE);
+  const opts = optionsOf(args);
+  const dir = path.resolve(cwd, opts.check || opts.out);
+  if (!opts.check) {
+    const prior = opts.from && inspect(path.resolve(cwd, opts.from), opts.expect);
+    if (fs.lstatSync(dir, { throwIfNoEntry: false })) throw refuse('choose a new folder, ' + dir + ' already exists');
+    for (let parent = path.dirname(dir); ; parent = path.dirname(parent)) {
+      if (fs.existsSync(path.join(parent, 'edition.json'))) throw refuse('save outside the existing edition at ' + parent);
+      if (parent === path.dirname(parent)) break;
+    }
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    const stage = fs.mkdtempSync(path.join(path.dirname(dir), '.edition-'));
+    try {
+      await build(opts, cwd, stage, prior);
+      if (fs.lstatSync(dir, { throwIfNoEntry: false })) throw refuse('destination appeared while saving, choose another folder');
+      fs.renameSync(stage, dir);
+    } catch (error) {
+      fs.rmSync(stage, { recursive: true, force: true });
+      throw error;
+    }
+  }
+  const saved = inspect(dir, opts.check ? opts.expect : undefined);
+  const file = (name) => path.join(dir, name);
+  const redraw = hint('replay', quote(file('art.' + saved.format)), '--piece', quote(file('revision.cjs')), '--json');
+  const summary = opts.check ? 'Inventory matches' + (opts.expect ? ' the pinned receipt' : ' the local receipt') + '. No piece code ran. Artwork was not redrawn.' : saved.scope;
+  const record = {
+    ...saved, directory: dir, check: opts.check ? 'inventory' : 'replay', pinned: Boolean(opts.check && opts.expect), ...(opts.from && opts.expect && { pinnedParent: opts.expect }), summary,
+    redraw, outputs: ['index.html', 'art.' + saved.format, 'studio.html', 'edition.json'].map((name) => ({ path: file(name), bytes: fs.statSync(file(name)).size })),
+  };
+  print(opts.json ? success('edition', record) : [
+    'edition: ' + summary, 'View ' + file('index.html'), 'Keep this folder private. Save the receipt SHA-256 separately: ' + saved.id,
+    'After reviewing the source, redraw with ' + redraw,
+  ].join('\n'));
+  return record;
+}
+
+module.exports = { main, USAGE };
+if (require.main === module) cli(main);

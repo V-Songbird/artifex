@@ -483,6 +483,17 @@ test('run-tests runFiles records per-file durations and stops early on --fail-fa
   assert.equal(fast.measured['slow.test.js'], undefined, 'aborted file is not recorded in timings');
 });
 
+test('bench draws and emits a range of solved seeds', () => {
+  const { measure } = require('../tools/bench.js');
+  const { VectorSurface } = require('../core/surface-vector.js');
+  const draw = [], emit = [];
+  measure('thing', { name: 'thing', size: { w: 100, h: 50 }, outputs: ['raster', 'vector'],
+    draw(g, state) { (g instanceof VectorSurface ? emit : draw).push(state.seed); },
+  });
+  assert.deepEqual(draw.slice(0, 3), [1, 2, 3]);
+  assert.deepEqual(emit, draw);
+});
+
 test('nullSurface lives in tools/lib/null-surface.js and fake-media.js does not eagerly load bench.js or examples/index.js', () => {
   const { nullSurface } = require('../tools/lib/null-surface.js');
   const bench = require('../tools/bench.js');
