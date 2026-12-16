@@ -5,6 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const { createRequire, isBuiltin } = require('node:module');
+const { createHash } = require('node:crypto');
 const { validate } = require('../core/piece.js');
 const { scan, lineEnd, quotedEnd, templateEnd, regexEnd, regexAfter, keywordsIn, memberDot, memberName, numberEnd } = require('./js-comments.js');
 
@@ -830,6 +831,7 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
     const id = 'external/' + ids.size + '.js';
     ids.set(real, id);
     let source = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '').replace(/^#![^\n]*/, '');
+    fingerprints.set(id, createHash('sha256').update(source.replace(/\r\n/g, '\n')).digest('hex'));
     requires.set(id, []);
     libraries.set(id, []);
     if (extension === '.json') {
@@ -924,6 +926,7 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
     if (!found.has(id)) { found.add(id); for (const next of requires.get(id)) reach(next, found); }
     return found;
   }
+  const fingerprints = new Map();
   const pieces = [], byName = new Map();
   for (const one of list ? input : [input]) {
     let entry;
@@ -943,14 +946,17 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
     // Pieces compare by module id, so one file listed under two spellings is one piece.
     const named = byName.get(piece.name);
     if (named && named.id !== id) throw new Error('piece: ' + named.entry + ' and ' + entry + ' are both named ' + piece.name);
-    byName.set(piece.name, { entry, id });
     const reached = [...reach(id)];
+    // Hash the source in dependency order, independent of path and bundle-local module ids.
+    const sourceDigest = createHash('sha256').update(reached.map((key) => fingerprints.get(key)).join('')).digest('hex');
+    piece[Symbol.for('artifex.sourceDigest')] = sourceDigest;
+    byName.set(piece.name, { entry, id, sourceDigest });
     pieces.push({ entry, id, piece, modules: reached, library: [...new Set(reached.flatMap((m) => libraries.get(m)))] });
   }
   const names = [...byName.keys()];
   const registry = "__def('examples/index.js', function (module, exports, require) {\n"
     + 'module.exports = Object.create(null);\n'
-    + names.map((name) => 'module.exports[' + json(name) + '] = require(' + json(byName.get(name).id) + ');\n').join('')
+    + names.map((name) => 'module.exports[' + json(name) + '] = Object.assign({}, require(' + json(byName.get(name).id) + '), { [Symbol.for(\'artifex.sourceDigest\')]: ' + json(byName.get(name).sourceDigest) + ' });\n').join('')
     + '});';
   const source = modules.map((m) => m.source).concat(registry).join('\n');
   if (list) return { pieces, names, source, moduleCount: ids.size, modules, library: [...library], registry };

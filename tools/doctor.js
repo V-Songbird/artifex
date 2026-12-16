@@ -26,16 +26,16 @@ const OUTPUTS = ['svg', 'page', 'png', 'mp4'];
 const TIMEOUT_MS = 4000;
 const FFMPEG_TIMEOUT_MS = 1500;
 const FILM = { size: { w: 1920, h: 1080 }, time: { hz: 30 } };
-const USAGE = 'usage: artifex doctor [--need svg,page,png,mp4] [--edge PATH] [--timeout-ms ' + TIMEOUT_MS + '] [--json | --human]';
+const USAGE = 'usage: artifex doctor [--need svg,page,png,mp4] [--edge PATH] [--timeout-ms ' + TIMEOUT_MS + '] [--json | --human] [--verbose]';
 const refuse = (cause) => new Error('doctor: ' + cause + '\n' + USAGE);
 
 function parseArgs(args) {
-  const options = { need: [], edge: undefined, timeoutMs: TIMEOUT_MS, json: false, human: false, help: false };
+  const options = { need: [], edge: undefined, timeoutMs: TIMEOUT_MS, human: false, ...require('./cli.js').commonArgs(args) };
   let sawNeed = false, sawTimeout = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === '--help' || arg === '-h') options.help = true;
-    else if (arg === '--json') options.json = true;
+    if (arg === '--help' || arg === '-h' || arg === '--json') continue;
+    if (arg === '--verbose') options.verbose = true;
     else if (arg === '--human') options.human = true;
     else if (arg === '--need') {
       if (sawNeed) throw refuse('give --need only once');
@@ -160,7 +160,7 @@ async function doctor(options, { find = findEdge, edge = withEdge, ffmpeg = prob
 }
 
 /** Format a doctor record as a plain-text human summary. */
-function formatHuman(record) {
+function formatHuman(record, verbose = false) {
   const { outputs, optional, browser } = record;
   const status = (item) => (item.ok ? 'ok' : 'unavailable: ' + item.why);
   const mp4Status = outputs.mp4.ok
@@ -181,10 +181,10 @@ function formatHuman(record) {
     `  page: ${status(outputs.page)}`,
     `  png:  ${status(outputs.png)}`,
     `  mp4:  ${mp4Status}`,
-    'optional:',
-    `  nodeRaster: ${pkgStatus(optional.nodeRaster)}`,
-    `  nodeAudio:  ${pkgStatus(optional.nodeAudio)}`,
-    `  ffmpeg:     ${optional.ffmpeg.ok ? `ok (${optional.ffmpeg.version})` : `unavailable (${optional.ffmpeg.why})`}`,
+    ...(verbose || Object.values(optional).some((item) => item.ok) ? ['optional:'] : []),
+    ...(verbose || optional.nodeRaster.ok ? [`  nodeRaster: ${pkgStatus(optional.nodeRaster)}`] : []),
+    ...(verbose || optional.nodeAudio.ok ? [`  nodeAudio:  ${pkgStatus(optional.nodeAudio)}`] : []),
+    ...(verbose || optional.ffmpeg.ok ? [`  ffmpeg:     ${optional.ffmpeg.ok ? `ok (${optional.ffmpeg.version})` : `unavailable (${optional.ffmpeg.why})`}`] : []),
   ].join('\n');
 }
 
@@ -198,7 +198,7 @@ async function main(args = process.argv.slice(2), { print = console.log, printEr
   }
   if (options.help) { print(options.json && !options.human ? success('doctor', { usage: USAGE }) : USAGE); return 0; }
   const record = await doctor(options, deps);
-  print(options.human ? formatHuman(record) : JSON.stringify(record));
+  print(options.human ? formatHuman(record, options.verbose) : JSON.stringify(record));
   return record.ok ? 0 : 1;
 }
 

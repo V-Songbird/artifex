@@ -14,7 +14,7 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..');
 const BODY_BYTES = 24000;
 const RUNTIME_TOTAL_BYTES = 60000;
-const RUNTIME_HEADROOM_BYTES = 54000;
+const RUNTIME_HEADROOM_BYTES = 48000;
 const DESCRIPTION_CHARS = 1024;
 const COMPATIBILITY_CHARS = 500;
 
@@ -85,7 +85,7 @@ test('skills/artifex total Markdown stays under the 60 kB pure-tool budget', () 
   assert.deepStrictEqual(runtimeTotalProblems(runtimeSkillBytes(path.join(ROOT, 'skills', 'artifex'))), []);
 });
 
-test('skills/artifex total Markdown keeps headroom below 54 kB', () => {
+test('skills/artifex total Markdown keeps headroom below 48 kB', () => {
   assert.deepStrictEqual(runtimeHeadroomProblems(runtimeSkillBytes(path.join(ROOT, 'skills', 'artifex'))), []);
 });
 

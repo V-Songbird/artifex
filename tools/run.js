@@ -23,7 +23,7 @@ const { withEdge, timeoutArg } = require('./check-browser.js');
 const { warmEdge, launchEdge, closeEdge } = require('./warm-edge.js');
 const { failure } = require('./record.js');
 
-const USAGE = 'usage: open({ edge, browserArgs, timeoutMs }) then still, film, frames or solve(piece, options), and close()';
+const USAGE = 'usage: open({ edge, browserArgs, timeoutMs }) then still, film, frames, inspect, seeds, replay or solve, and close()';
 // Set once at open(): a call that named its own browser would need a second one.
 const OWNED = ['edge', 'browserArgs', 'headed', 'json', 'png'];
 const quiet = () => {};
@@ -89,6 +89,7 @@ async function open(options = {}, deps = {}) {
   const still = tools.still ?? require('./still-cli.js');
   const film = tools.film ?? require('./film-cli.js');
   const seeds = tools.seeds ?? require('./contact-sheet.js');
+  const replay = tools.replay ?? require('./replay.js');
   const { captureSheet } = tools.captureSheet ? tools : require('./check-browser.js');
 
   // A call the session's browser cannot take (a forced condition, a GPU crash) gets a browser of its own, chosen as the session's was.
@@ -113,7 +114,18 @@ async function open(options = {}, deps = {}) {
   }
   const withTimeout = (args) => (timeoutMs !== undefined && !args.includes('--timeout-ms') ? [...args, '--timeout-ms', String(timeoutMs)] : args);
 
+  const sheet = (piece, opts, flags) => seeds.main((html, stem, o) => captureSheet(html, stem, o, edge(false)),
+    withTimeout([...argsOf('seeds', piece, opts), ...flags, '--json']), quiet);
+
   return {
+    seeds: (piece, opts) => call(() => sheet(piece, opts, ['--png'])),
+    inspect: (piece, opts) => call(() => sheet(piece, opts, ['--inspect'])),
+    replay: (file, opts) => call(async () => {
+      const options = replay.parseArgs(withTimeout([...argsOf('replay', file, opts), '--json']));
+      const result = await replay.replay(options.file, { ...options, withEdge: edge(true) });
+      const written = ![result, ...(result.scenes || [])].some((item) => item.dumpError);
+      return { ...result, tool: 'replay', ok: written && (options.seed !== undefined || result.match) };
+    }),
     /** `artifex still <piece> ... --json`: resolves to its record. */
     still: (piece, opts) => call(() => still.main(withTimeout([...argsOf('still', piece, opts), '--json']),
       (target, o) => still.drawStill(target, o, edge(!!target.session)), undefined, quiet)),
@@ -125,8 +137,7 @@ async function open(options = {}, deps = {}) {
     frames: (piece, opts = {}) => call(() => {
       const { at, count, ...rest } = opts || {};
       if ((at === undefined) === (count === undefined)) throw new Error('frames: give at: [seconds, ...] or count: n, not both\n' + USAGE);
-      const args = argsOf('seeds', piece, { ...rest, ...(at !== undefined ? { at: [].concat(at) } : { frames: count }) });
-      return seeds.main((html, stem, o) => captureSheet(html, stem, o, edge(false)), withTimeout([...args, '--png', '--json']), quiet);
+      return sheet(piece, { ...rest, ...(at !== undefined ? { at: [].concat(at) } : { frames: count }) }, ['--png']);
     }),
     /** The JSON-safe shape of `piece`'s solved state at `seed` and `params`, as summarise gives it; no browser. */
     solve: (piece, opts) => call(() => solveRecord(piece, opts)),

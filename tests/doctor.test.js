@@ -345,7 +345,9 @@ test('doctor: --json is idempotent with default JSON and --human prints a plain-
     assert.match(good.lines[0], /^artifex .+ \| node .+ \| linux .+ \| ok \(\d+ ms\)\n/);
     assert.match(good.lines[0], /browser: HeadlessEdg\/154\.0\.0\.0 \(install: \/usr\/bin\/chromium\)/);
     assert.match(good.lines[0], /  svg:  ok\n  page: ok\n  png:  ok\n  mp4:  ok \(h264, aac\)/);
-    assert.match(good.lines[0], /  nodeRaster: ok \(skia-canvas 4\.0\.2\)\n  nodeAudio:  unavailable \(node-web-audio-api is not installed\)\n  ffmpeg:     ok \(9\.1\)/);
+    assert.doesNotMatch(good.lines[0], /nodeAudio/);
+    const verbose = await run(['--human', '--verbose']);
+    assert.match(verbose.lines[0], /  nodeRaster: ok \(skia-canvas 4\.0\.2\)\n  nodeAudio:  unavailable \(node-web-audio-api is not installed\)\n  ffmpeg:     ok \(9\.1\)/);
 
     const bad = await run(['--human', '--need', 'png'], { find: missing });
     assert.equal(bad.code, 1);

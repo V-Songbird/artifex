@@ -817,6 +817,7 @@ function film(piece, file, name = null, opt = {}) {
   // The cues are the session's: played once to its end, here, to find them.
   const cues = rerun(p, file).sounds;
   return validate({
+    [Symbol.for('artifex.sourceDigest')]: p[Symbol.for('artifex.sourceDigest')],
     name: p.name, size: { w: p.size.w, h: p.size.h }, seed: file.seed, params, outputs: p.outputs.slice(),
     ...(p.images && { images: p.images }),
     ...(p.finish && { finish: p.finish }),

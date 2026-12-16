@@ -6,6 +6,7 @@
 // streams, and exits with its status. `node "<library root>/tools/<file>.js"`
 // runs the same tool.
 
+const { parseArgs } = require('node:util');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { success, failure, distance } = require('./record.js');
@@ -59,12 +60,22 @@ function refuse(args, message, fields = {}) {
   return 1;
 }
 
+// Parse shared flags here. Command-specific flags and values stay in their original order.
+function commonArgs(args) {
+  const flags = args.filter((arg) => ['-h', '--help', '--json'].includes(arg));
+  const { values } = parseArgs({ args: flags, options: {
+    help: { type: 'boolean', short: 'h' }, json: { type: 'boolean' },
+  } });
+  return { help: values.help === true, json: values.json === true };
+}
+
 function main(args = process.argv.slice(2)) {
   const [name, ...rest] = args;
+  const { help, json } = commonArgs(args);
   const command = COMMANDS.find((c) => c.name === name);
   if (!command) {
-    if ((name === undefined || name.startsWith('-')) && (args.includes('--help') || args.includes('-h'))) {
-      console.log(args.includes('--json') ? success('artifex', { usage: USAGE, commands: COMMANDS.map((c) => ({ name: c.name, summary: c.summary, usage: usageOf(c) })) }) : index());
+    if ((name === undefined || name.startsWith('-')) && help) {
+      console.log(json ? success('artifex', { usage: USAGE, commands: COMMANDS.map((c) => ({ name: c.name, summary: c.summary, usage: usageOf(c) })) }) : index());
       return 0;
     }
     if (name === undefined) return refuse(args, 'name a command; artifex --help lists them');
@@ -72,8 +83,9 @@ function main(args = process.argv.slice(2)) {
     const closest = COMMANDS.reduce((a, b) => (distance(name, b.name) < distance(name, a.name) ? b : a)).name;
     return refuse(args, `unknown command "${name}"; did you mean ${closest}? artifex --help lists the commands`, { code: 'unknown-command', got: name, hint: closest });
   }
-  if (command.extra.length && (rest.includes('--help') || rest.includes('-h'))) {
-    console.log('usage: ' + usageOf(command));
+  if (help && (json || command.extra.length) && !(name === 'styles' && rest.includes('pack'))) {
+    const usage = 'usage: ' + usageOf(command);
+    console.log(json ? success(name, { usage }) : usage);
     return 0;
   }
   const extra = command.extra.filter((a) => !rest.includes(a));
@@ -84,4 +96,4 @@ function main(args = process.argv.slice(2)) {
 
 if (require.main === module) process.exitCode = main();
 
-module.exports = { main, COMMANDS };
+module.exports = { main, commonArgs, COMMANDS };

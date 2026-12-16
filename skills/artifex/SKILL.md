@@ -12,99 +12,17 @@ metadata:
 
 Subject-neutral authoring compiler, runtime engine, and verification toolkit ([subject neutrality](../../docs/knowledge/subject-neutrality.md), [verification limits](../../docs/knowledge/verification-culture.md)). Visual direction, subject matter, palette, and style come solely from the user brief or an explicitly requested [style pack](#named-styles).
 
-## Core invariants
-
-- **Library root & CLI invocation.** Locate `<library root>` (nearest parent holding `core/piece.js`). Query module signatures via `api.js` and installed packs via `styles.js --json`. Export external pieces via `module.exports` in `.cjs` requiring literal `'artifex/core/<file>.js'` (load in custom Node scripts via `loadExternal` from `<library root>/tools/piece-input.js`). Run every CLI via `node "<library root>/tools/<file>.js"` (avoid npm wrappers on Windows because PowerShell drops `--`), using `/` in `require('<library root>/...')`; relative paths resolve from caller cwd.
-- **Deterministic identity & clocks.** Fixed `(seed, playhead)` yields the same frame and audio forwards, backwards, or after scrubbing. Use addressed randomness `const R = rng(seed)` -> `R(entity, prop, index)` with distinct `name` strings on `noise2`/`fbm`, and drive motion only from `clock.seconds` (`i / hz`) or `play.step(state, inputs, tick, R)` — never `Math.random()`, `Date.now()`, `performance.now()`, or `requestAnimationFrame` timestamps.
-- **Contract & surface boundaries.** Declare explicit build param arrays `['stage', fn, ['p']]` (`[]` for none), set `time: null` on stills, keep `draw` as the authoritative CPU implementation ([WebGPU preview](reference/webgpu.md) is live-only), and use `stroke-font.js` instead of raster text calls on `VectorSurface`.
-- **Verification.** Run single-launch `--check` on `still-cli.js` or `film-cli.js`, `contact-sheet.js --inspect`, `flash-cli.js`, or `replay.js`.
-
 ## Start here
 
-```bash
-node -e "
-const { renderVector } = require('<library root>/core/render.js');
-const r = renderVector({
-  name: 'first', size: { w: 400, h: 300 }, outputs: ['raster', 'vector'],
-  draw(g) {
-    g.strokeStyle = '#1b1b1b';
-    for (let i = 0; i < 24; i++) { g.beginPath(); g.arc(200, 150, 8 + i * 5, i * 0.3, i * 0.3 + 2.2); g.stroke(); }
-  },
-}, { seed: 1 });
-require('fs').mkdirSync('out', { recursive: true });
-require('fs').writeFileSync('out/first.svg', r.svg);
-"
-```
+Export a .cjs piece with `module.exports`. Use literal imports below. In Node load it with `loadExternal` from `tools/piece-input.js`. Run `node "<library root>/tools/cli.js" --help --json` for commands. Use `artifex api <module>` for signatures.
 
-Each tool prints its flags for `--help`; `node "<library root>/tools/cli.js" --help` lists the commands.
-
-| Goal | Command (`node "<library root>/tools/…"`; `artifex` command) |
-|---|---|
-| 0-dep HTML live player | `build-page.js --player "./my-piece.cjs"` (page; compiles `reach()` into one vanilla HTML file; omit `--player` for studio, or `?player=1`) |
-| PNG still or plotter SVG | `still-cli.js "./my-piece.cjs" --scale 8` or `--out "./my-piece.svg"` (still; `--check`; [stills, checks, layers](reference/library.md#stills-checks-and-layers)) |
-| Frame-exact MP4 + audio | `film-cli.js "./my-piece.cjs" --check` (film; long edge 1920 px unless `--scale`) |
-| Sweeps, strips & metrics | `contact-sheet.js "./my-piece.cjs" --inspect` (seeds; 1-shot PNG + JSON) · `contact-sheet.js "./my-piece.cjs" 9 0.5 --png --json` |
-| Flash / stitch / replay | `flash-cli.js "./my-piece.cjs"` (flashes) · `stitch.js "./s1.mp4" "./s2.mp4" -o "./full.mp4" --joins` · `replay.js "./out.png" --piece "./my-piece.cjs"` |
-| A core export's signature | `api.js field evenStreamlines` (api; doc comment, parameters, options; `api.js field` lists the exports) |
-| Image / measure / styles | `image.js "./p.jpg" --source "…" --rights "…"` · `measure-reference.js "./ref.jpg" --regions 24 --out "./ref.json"` (measure) · `styles.js --json` |
-
-## What the library gives you
-
-Pieces and style packs require literal `'artifex/core/<file>.js'` strings (`artifex/styles/kit.js` also exports `stageTimes`, `batchReveal`, `bristles`, `shadow`, `valueKey`, `perceptualPalette`, `notan`; see [style catalog](styles/catalog.md)).
-Query `artifex/styles/kit.js` helper signatures with `artifex api kit` (`node "<library root>/tools/api.js" kit [export]`).
-
-```js
-require('artifex/core/rand.js')    // rng(seed) -> R(entity, property, index), noise2, gradient2, fbm, periodic2, turbulence, worley2, blueTile, blue2
-require('artifex/core/num.js')     // clamp, clamp01, lerp, unlerp, remap, smoothstep, turn, pick, chance, centred
-require('artifex/core/colour.js')  // rgb, hex, mix, mixOklch, mixPigment, mixSpectral, oklch, kelvin, kelvinLinear, gradientStops, oklabOfLinear, luma, contrast, readableOn, toLinear, toSRGB, reinhard, toneMap
-require('artifex/core/path.js')    // poly, stroke, fill, outline, litOutline, bandEdges, broadNib, pointedNib, skeletal, crossContours, clipPolyline, clipSegment, clipPolygon, grow, preparePath, pathFrames, boxOf
-require('artifex/core/geom.js')    // lengthOf, bbox, centroid, pointInPoly, resample, chaikin, catmullRom, chain, ring, ribbon, bezier, spline, fitBezier, hobby, closestPointOnSegment, segmentIntersection, offsetPolyline, keyOutline, keyFaults, matchOutlines, morphOutline, restOnCurve, within, above, clearOf, distribute
-require('artifex/core/mesh.js')    // triangulate, delaunay, voronoi
-require('artifex/core/spatial.js') // pointIndex, innerCircle, poissonDisk
-require('artifex/core/clip.js')    // union, intersection, difference, xor, offset
-require('artifex/core/armature.js') // pose, reach, project, fabrik, stance, volumeOutline, trace, recess, chainOutline
-require('artifex/core/field.js')   // sampleGrid, gradient, curl, warp, threshold, isolines, streamline, streamlines, evenStreamlines, hatchField, gabor
-require('artifex/core/grow.js')    // stipple, colonise, lsystem, turtle, differential, grayScott
-require('artifex/core/diagram.js') // radar, timeline, layered, sankey
-require('artifex/core/deform.js')  // shapeMesh, deformer, riders, squashStretch, drawMesh
-require('artifex/core/cast-shadow.js') // castShadow
-require('artifex/core/solid.js')   // box, prism, cylinder, loft, tube, place, clipSolid, camera, outlines, ellipsoid, hullOutline, bvh, sdfSphere, sdfBox, sdfCapsule, sdfTorus, sdfPlace, sdfSmooth, marchSdf, sdfOutlines
-require('artifex/core/raster3d.js') // createTexture, solidToMesh, sphereMesh, createRenderer
-require('artifex/core/gltf.js')     // toGlb
-require('artifex/core/camera.js')  // rig
-require('artifex/core/maps.js')    // fill, noise, cells, warp, levels, steps, blur, guidedFilter, slopeBlur, combine, shade, relief, inflateOutline, shadeNormal, distance, summedArea, coc, variableBlur, toImage, over, inpaintMask
-require('artifex/core/image.js')   // sample, tone, toneField, fit, show, drawMesh, sharpen, inpaintMask, palette, values, structureField, regions, inkRegions, check, inflateRaw, solved, describe, digest, clusters, MAX_PIXELS
-require('artifex/core/time.js')    // span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars, shots, shotAt, spring, follow, recoil, looped, palindrome, cadence, speechTrack, expoScale, cubicBezier, timeRemap, matchedCut
-require('artifex/core/instruments.js') // recipe, play, INSTRUMENTS
-require('artifex/core/score.js')   // euclid, tones, shift, lead, barCuts, extendChord, scale, express, phraseGrid
-require('artifex/core/layer.js')   // layer, sibling, sprite, held, BUDGET, MAX_SCALE, MAX_BAKE, partFrames, framePoint, invFramePoint
-require('artifex/core/sim.js')     // simulate, chain, ring, grid, fluid, contactCues
-require('artifex/core/particles.js') // particles
-require('artifex/core/medium.js')  // medium, pigment
-require('artifex/core/sound.js')   // sumInto, voice, ambience, room, reverb, pluck, struck, subtractive, formant, formantVisemes, bowed, reed, modes, impact, drum, shaker, friction, bubble, wind, texture, chip, spatial, foley, motionCurve, ducking, duck, hertz, scoreCurves, virtualBass, haasWidth, decorrelate
-require('artifex/core/play.js')    // session, rerun, checkSession, digest, film, cueNode, cueEstimate, renderCues, targetsAt, targetBounds, hitTarget, targetCenter, hitPoint, smallTargets, panelAt, pointerParallax, autoSession, CUE_KINDS, MAX_EVENTS, MAX_TICKS, MIN_TARGET_PX, MAX_TARGETS, MAX_LIVE_CUES
-require('artifex/core/stroke-font.js') // text, width, display, metrics, glyph, missing, runCount, faces, KERN, GLYPHS, ascent, descent, leading
-require('artifex/core/captions.js') // LATIN_CPS, CJK_CPS, MIN_DURATION, readingTime, wrapCaption, fitCaption, timeCaptions, toVtt, toSrt
-require('<library root>/core/render.js') // drawFrame, renderVector, playheads, renderSound, exportShutter (with piece.js's validate and solve)
-```
-
-### Capability and math index
-
-| Problem | Core modules |
-|---|---|
-| Variable-width/nib strokes, curve fitting & morphing | `path.js` (`outline`, `litOutline`, `bandEdges`, `broadNib`, `pointedNib`, `skeletal`, `pathFrames`, `grow`), `geom.js` (`spline`, `bezier`, `hobby`, `fitBezier`, `keyOutline`, `morphOutline`) |
-| Polygon booleans, offsets, meshes, Voronoi & scatters | `clip.js` (`union`, `intersection`, `difference`, `xor`, `offset`), `mesh.js` (`triangulate`, `delaunay`, `voronoi`), `spatial.js` (`poissonDisk`, `pointIndex`, `innerCircle`) |
-| Differential fields, contours, streamlines & hatching | `rand.js` (`gradient2`, `periodic2`, `worley2`, `blue2`), `field.js` (`gradient`, `curl`, `warp`, `isolines`, `evenStreamlines`, `hatchField`, `gabor`) |
-| 3D rooms & objects: hidden lines, SDFs & PBR; chains below | `solid.js` (`camera`, `loft`, `tube`, `clipSolid`, `outlines`, `bvh`, `sdf*`, `marchSdf`, `sdfOutlines`), `raster3d.js` |
-| 3D jointed chains: two-bone limb IK, figures, skinning | `armature.js` (`reach`, `pose`, `fabrik`, `stance`, `project`, `chainOutline`, `volumeOutline`, `recess`), `path.js` (`crossContours`), `deform.js` (`shapeMesh`, `deformer`, `drawMesh`, `squashStretch`) |
-| Rule growth, rigid/cloth physics, fluids & particles | `grow.js` (`colonise`, `lsystem`, `differential`, `grayScott`), `sim.js` (`simulate`, `fluid`, `contactCues`), `particles.js` |
-| Perceptual/spectral colour, DOF/relief maps & paint | `colour.js` (`mix`, `mixOklch`, `mixPigment`, `mixSpectral`, `gradientStops`, `kelvin`, `toneMap`), `maps.js` (`guidedFilter`, `shade`, `inflateOutline`, `shadeNormal`, `inpaintMask`, `coc`, `variableBlur`, `toImage`), `medium.js` |
-| A camera moving over layered planes, cuts, springs, gaits & lip-sync | `camera.js` (`rig`), `time.js` (`shots`, `spring`, `follow`, `gaitAt`, `speechTrack`, `timeRemap`, `matchedCut`), `captions.js`, `layer.js` (`layer`, `sprite`, `partFrames`, `invFramePoint`) |
-| Web Audio DSP, physical/subtractive synths & scores | `OfflineAudioContext`/`AudioBuffer` DSP, `sound.js` (`sumInto`, `struck`, `subtractive`, `drum`, `texture`, `spatial`, `motionCurve`, `voice`, `formant`, `bowed`, `reed`, `impact`, `friction`, `bubble`, `wind`, `reverb`, `foley`, `virtualBass`, `haasWidth`, `decorrelate`), `instruments.js`, `score.js` |
+- `artifex page --player ./piece.cjs` plays standalone. Omit `--player` for studio controls and exports.
+- `artifex still ./piece.cjs --check` for PNG or `--out image.svg` for SVG. See [stills, checks, layers](reference/library.md#stills-checks-and-layers).
+- `artifex film ./piece.cjs --check` for MP4. Use `artifex inspect ./piece.cjs` for a strip and metrics.
 
 ## The contract
 
-`core/piece.js` validates `FIELDS` and refuses unknown keys by name (`name`, `size`, `draw` required; `outputs: ['raster']` PNG/MP4 supports native Canvas2D `g.font`/`fillText`/`strokeText`, while `VectorSurface` refuses raster calls and uses `stroke-font.js`).
+Declare `name`, `size: { w, h }` and `draw(surface, state, t, clock)`. Keep draw pure. Use `rng(state.seed)` with stable addresses and `clock.seconds` for motion. Declare params read by each build stage. See [contract](reference/contract.md) and [traps](reference/traps.md).
 
 ```js
 {
@@ -119,29 +37,60 @@ require('<library root>/core/render.js') // drawFrame, renderVector, playheads, 
 }
 ```
 
+## What the library gives you
+
+```js
+require('artifex/core/rand.js') // rng(seed) -> R(entity, property, index), noise2, gradient2, fbm, periodic2, turbulence, worley2, blueTile, blue2
+require('artifex/core/num.js') // clamp, clamp01, lerp, unlerp, remap, smoothstep, turn, pick, chance, centred
+require('artifex/core/colour.js') // rgb, hex, mix, mixOklch, mixPigment, mixSpectral, oklch, kelvin, kelvinLinear, gradientStops, oklabOfLinear, luma, contrast, readableOn, toLinear, toSRGB, reinhard, toneMap
+require('artifex/core/path.js') // poly, stroke, fill, outline, litOutline, bandEdges, broadNib, pointedNib, skeletal, crossContours, clipPolyline, clipSegment, clipPolygon, grow, preparePath, pathFrames, boxOf
+require('artifex/core/geom.js') // lengthOf, bbox, centroid, pointInPoly, resample, chaikin, catmullRom, chain, ring, ribbon, bezier, spline, fitBezier, hobby, closestPointOnSegment, segmentIntersection, offsetPolyline, keyOutline, keyFaults, matchOutlines, morphOutline, restOnCurve, within, above, clearOf, distribute
+require('artifex/core/mesh.js') // triangulate, delaunay, voronoi
+require('artifex/core/spatial.js') // pointIndex, innerCircle, poissonDisk
+require('artifex/core/clip.js') // union, intersection, difference, xor, offset
+require('artifex/core/armature.js') // pose, reach, project, fabrik, stance, volumeOutline, trace, recess, chainOutline
+require('artifex/core/field.js') // sampleGrid, gradient, curl, warp, threshold, isolines, streamline, streamlines, evenStreamlines, hatchField, gabor
+require('artifex/core/grow.js') // stipple, colonise, lsystem, turtle, differential, grayScott
+require('artifex/core/diagram.js') // radar, timeline, layered, sankey
+require('artifex/core/deform.js') // shapeMesh, deformer, riders, squashStretch, drawMesh
+require('artifex/core/cast-shadow.js') // castShadow
+require('artifex/core/solid.js') // box, prism, cylinder, loft, tube, place, clipSolid, camera, outlines, ellipsoid, hullOutline, bvh, sdfSphere, sdfBox, sdfCapsule, sdfTorus, sdfPlace, sdfSmooth, marchSdf, sdfOutlines
+require('artifex/core/raster3d.js') // createTexture, solidToMesh, sphereMesh, createRenderer
+require('artifex/core/gltf.js') // toGlb
+require('artifex/core/camera.js') // rig
+require('artifex/core/maps.js') // fill, noise, cells, warp, levels, steps, blur, guidedFilter, slopeBlur, combine, shade, relief, inflateOutline, shadeNormal, distance, summedArea, coc, variableBlur, toImage, over, inpaintMask
+require('artifex/core/image.js') // sample, tone, toneField, fit, show, drawMesh, sharpen, inpaintMask, palette, values, structureField, regions, inkRegions, check, inflateRaw, solved, describe, digest, clusters, MAX_PIXELS
+require('artifex/core/time.js') // span, ease, tween, keys, flow, gait, gaitAt, drawingAt, bars, shots, shotAt, spring, follow, recoil, looped, palindrome, cadence, speechTrack, expoScale, cubicBezier, timeRemap, matchedCut
+require('artifex/core/instruments.js') // recipe, play, INSTRUMENTS
+require('artifex/core/score.js') // euclid, tones, shift, lead, barCuts, extendChord, scale, express, phraseGrid
+require('artifex/core/layer.js') // layer, sibling, sprite, held, BUDGET, MAX_SCALE, MAX_BAKE, partFrames, framePoint, invFramePoint
+require('artifex/core/sim.js') // simulate, chain, ring, grid, fluid, contactCues
+require('artifex/core/particles.js') // particles
+require('artifex/core/medium.js') // medium, pigment
+require('artifex/core/sound.js') // sumInto, voice, ambience, room, reverb, pluck, struck, subtractive, formant, formantVisemes, bowed, reed, modes, impact, drum, shaker, friction, bubble, wind, texture, chip, spatial, foley, motionCurve, ducking, duck, hertz, scoreCurves, virtualBass, haasWidth, decorrelate
+require('artifex/core/play.js') // session, rerun, checkSession, digest, film, cueNode, cueEstimate, renderCues, targetsAt, targetBounds, hitTarget, targetCenter, hitPoint, smallTargets, panelAt, pointerParallax, autoSession, CUE_KINDS, MAX_EVENTS, MAX_TICKS, MIN_TARGET_PX, MAX_TARGETS, MAX_LIVE_CUES
+require('artifex/core/stroke-font.js') // text, width, display, metrics, glyph, missing, runCount, faces, KERN, GLYPHS, ascent, descent, leading
+require('artifex/core/captions.js') // LATIN_CPS, CJK_CPS, MIN_DURATION, readingTime, wrapCaption, fitCaption, timeCaptions, toVtt, toSrt
+require('<library root>/core/render.js') // drawFrame, renderVector, playheads, renderSound, exportShutter (with piece.js's validate and solve)
+require('artifex/core/film-scaffold.js') // filmScaffold, shotDuration
+```
+
 ## Technical references
 
-- [contract.md](reference/contract.md) — `clock`, `core/time.js`, `core/armature.js`, `build` caching, `params`, `boxes`/`reframe`, `finish`.
-- [library.md](reference/library.md) — noise, colour spaces, `toneMap`, lettering, `particles`, `still`/`replay`/`--gamut`, `layer`/`sprite`, internal modules.
-- [geometry-fields.md](reference/geometry-fields.md) — clipping runs, booleans, variable-width/nib strokes, curves, fields, growth, deform, 3D solids/SDFs, `raster3d`.
-- [sound.md](reference/sound.md) — `sound(ctx, state, timeline)`, `sumInto`, `-14 LUFS`/`-2 dBTP` loudness, synthesis engines, `core/score.js`.
-- [films.md](reference/films.md) — MP4 export, `camera.js`, progressive reveal, `seeds` strips, `stitch`, optional `film-scaffold.cjs` schemas.
-- [vector.md](reference/vector.md) — `VectorSurface` constraints, `chain`, `hatchField`.
-- [traps.md](reference/traps.md) — silent determinism, linear-light, simulation and sandbox traps.
-- [webgpu.md](reference/webgpu.md) — optional `webgpu-pixels` shader ABI and limits.
+[Geometry and fields](reference/geometry-fields.md), [vector](reference/vector.md), [sound](reference/sound.md), [films](reference/films.md), [WebGPU](reference/webgpu.md).
 
 ### Named styles
 
-Inspect installed packs via `styles` and read [named-styles.md](reference/named-styles.md).
+[Style packs](reference/named-styles.md) and [catalog](styles/catalog.md).
 
 ### Images in
 
-For user-supplied input images (`images`), read [images-in.md](reference/images-in.md).
+[Input images](reference/images-in.md).
 
 ### Replica mode
 
-For explicit-request studies of a reference image, read [replica.md](reference/replica.md).
+[Reference studies](reference/replica.md).
 
 ### Play
 
-For interactive pieces (`play` instead of `time`), read [interactive.md](reference/interactive.md).
+[Interactive pieces](reference/interactive.md).

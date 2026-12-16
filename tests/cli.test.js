@@ -1599,3 +1599,115 @@ test('artifex bin: inspect --help prints inspect usage, duplicate --inspect is n
     });
   }
 });
+
+test('artifex emits one help record for each command, including aliases', async () => {
+  const { COMMANDS } = require('../tools/cli.js');
+  for (const { name } of COMMANDS) {
+    const { status, stdout, stderr } = await run('tools/cli.js', name, '-h', '--json');
+    assert.equal(status, 0, stderr);
+    const rec = JSON.parse(stdout);
+    assert.equal(rec.tool, name);
+    assert.equal(rec.ok, true);
+    assert.match(rec.usage, new RegExp('^usage: artifex ' + name + '\\b'));
+  }
+});
+
+test('replay notices changes to external helper source before opening a browser', () => {
+  const { pieceFor } = require('../tools/replay.js');
+  const { loadExternal } = require('../tools/piece-input.js');
+  const { solve } = require('../core/piece.js');
+  const entry = path.join(HOME, 'source.cjs'), helper = path.join(HOME, 'helper.js');
+  fs.writeFileSync(entry, "const n = require('./helper.js'); module.exports = { name: 'source', size: { w: 10, h: 10 }, draw(g) { g.fillRect(0, 0, n, n); } };");
+  fs.writeFileSync(helper, 'module.exports = 2;');
+  const { manifest } = solve(loadExternal(entry).piece);
+  assert.match(manifest.sourceDigest, /^[a-f0-9]{64}$/);
+  assert.doesNotThrow(() => pieceFor(manifest, entry));
+  fs.writeFileSync(helper, 'module.exports = 3;');
+  assert.throws(() => pieceFor(manifest, entry), /sourceDigest mismatch for source/);
+  delete manifest.sourceDigest;
+  assert.doesNotThrow(() => pieceFor(manifest, entry));
+});
+
+test('page --player ships a working interactive or timed canvas without studio or export modules', async () => {
+  for (const live of [true, false]) {
+    const entry = path.join(HOME, live ? 'interactive.cjs' : 'timed.cjs');
+    const field = live ? 'play: { step(s, inputs) { s.n += inputs.length; }, describe(s) { return String(s.n); } }' : 'time: { duration: 2, hz: 10 }';
+    fs.writeFileSync(entry, `module.exports = {
+      name: 'sample', size: { w: 80, h: 60 }, seed: 7, state: () => ({ n: 0 }), ${field},
+      draw(g, s, t) { g.fillRect(s.seed, s.n, t, 1); },
+    };`);
+    const result = await run('tools/build-page.js', '--player', '--json', entry);
+    assert.equal(result.status, 0, result.stderr);
+    const page = fs.readFileSync(JSON.parse(result.stdout).outputs[0].path, 'utf8');
+    assert.equal(/<aside|studioOpen|saveSession|__def\(["']core\/(export|film)\.js/.test(page), false);
+    const calls = [], events = {}, frames = new Map();
+    let now = 0, id = 0;
+    const ctx = { clearRect() {}, setTransform() {}, fillRect(...args) { calls.push(args); } };
+    const c = { style: {}, setAttribute() {}, getContext: () => ctx };
+    const elements = { c, describe: {}, err: { textContent: '' } };
+    const host = {
+      document: { getElementById: (key) => elements[key] || null },
+      window: { addEventListener(key, fn) { events[key] = fn; } },
+      URLSearchParams, location: { search: live ? '?seed=0' : '' }, performance: { now: () => now },
+      innerWidth: 160, innerHeight: 120,
+      requestAnimationFrame(fn) { frames.set(++id, fn); return id; },
+      cancelAnimationFrame(key) { frames.delete(key); },
+    };
+    require('node:vm').runInNewContext(page.match(/<script>([\s\S]*)<\/script>/)[1], host);
+    const advance = (ms) => {
+      now += ms;
+      for (const [key, fn] of [...frames]) { frames.delete(key); fn(now); }
+      assert.equal(elements.err.textContent, '');
+    };
+    assert.equal(elements.err.textContent, '');
+    assert.equal(calls[0][0], live ? 0 : 7);
+    assert.equal(c.width, 160);
+    host.innerWidth = 80;
+    events.resize();
+    assert.equal(c.width, 80);
+    if (live) {
+      c.onkeydown({ key: 'a' });
+      advance(50);
+      assert.equal(calls.at(-1)[1], 1);
+      assert.equal(elements.describe.textContent, '1');
+    } else {
+      advance(200);
+      assert.ok(calls.at(-1)[2] > 0);
+      c.onclick();
+      const before = calls.length;
+      advance(200);
+      assert.equal(calls.length, before);
+      c.onclick();
+      advance(200);
+      assert.ok(calls.length > before);
+    }
+  }
+});
+
+test('a copied film scaffold loads its runtime and solves edited shots from outside the library', () => {
+  const entry = path.join(HOME, 'film.cjs');
+  const scaffold = fs.readFileSync(path.join(ROOT, 'skills/artifex/film-scaffold.cjs'), 'utf8');
+  fs.writeFileSync(entry, scaffold.replace(/^const SHOTS = .*;$/m, "const SHOTS = [['one', 1], ['two', 2]];"));
+  const { piece, library } = require('../tools/piece-input.js').loadExternal(entry);
+  assert.ok(library.includes('core/film-scaffold.js'));
+  assert.equal(piece.time.duration, 3);
+  const solved = require('../core/piece.js').solve(piece);
+  assert.equal(solved.stages.error, null);
+  assert.equal(solved.state.cues.shots.length, 2);
+});
+
+test('run sessions expose inspect, seeds and replay through the shared browser queue', async () => {
+  const { open } = require('../tools/run.js');
+  const s = await open({}, {
+    launch: async () => ({}), close: async () => {},
+    tools: {
+      seeds: { main: (_capture, args) => args },
+      replay: { parseArgs: ([file]) => ({ file }), replay: (file) => ({ file, match: false }) },
+    },
+  });
+  try {
+    assert.deepEqual(await s.inspect('sample'), ['sample', '--inspect', '--json']);
+    assert.deepEqual(await s.seeds('sample'), ['sample', '--png', '--json']);
+    assert.equal((await s.replay('test.png')).ok, false);
+  } finally { await s.close(); }
+});

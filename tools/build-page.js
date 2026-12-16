@@ -513,6 +513,7 @@ function html(bundleInput, options = {}) {
   if (extraScript && /<!--|<script/i.test(extraScript)) {
     throw new Error('build: options.script contains a literal <!-- or <script');
   }
+  const standalone = options.standalone || (options.player && options.count !== undefined);
   const withPlay = options.count === undefined || (meta ? meta.play !== false : true);
   const withFilm = options.count === undefined || withPlay || (meta ? meta.film !== false : true);
   const withPanel = options.panel !== undefined
@@ -1033,7 +1034,7 @@ function startPlay(keepLive) {
   var now = performance.now();
   holdTick(now);
   if (!player) c.setAttribute('aria-label', currentName + ', seed ' + solved.seed + ': an interactive piece; press on it, or focus it and use the keys');
-  facts.innerHTML = [
+${standalone ? '' : optionalScript`  facts.innerHTML = [
     'declared <b>' + current.outputs.join(' + ') + '</b>',
     'design box <b>' + current.size.w + ' \\u00d7 ' + current.size.h + '</b>',
     'seed <b>' + solved.seed + '</b>',
@@ -1041,7 +1042,7 @@ function startPlay(keepLive) {
     'ticks <b>' + current.play.hz + '</b> a second',
   ].join('<br>');
   toUrl();
-  if (drawPlay(now)) {
+`}  if (drawPlay(now)) {
     if (exportPauses > 0) {
       exportResumeSession = playSession;
     } else {
@@ -1061,7 +1062,7 @@ function playStep(now) {
   if (due > MAX_CATCHUP) { playOrigin += ((due - MAX_CATCHUP) * 1000) / hz; due = MAX_CATCHUP; }
   for (var i = 0; i < due; i++) {
     try { s.advance(playQueue.splice(0)); } catch (e) {
-      err.textContent = 'Play stopped at tick ' + s.tick + ': ' + String(e.message || e) + '. Save session keeps the ticks played so far.';
+      err.textContent = 'Play stopped at tick ' + s.tick + ': ' + String(e.message || e) + '${standalone ? '' : '. Save session keeps the ticks played so far.'}';
       playRunning = false;
       cancelAnimationFrame(playRaf);
       playRaf = 0;
@@ -1074,7 +1075,7 @@ function playStep(now) {
   if (playRunning) playRaf = requestAnimationFrame(playStep);
 }
 
-function pausePlayForExport() {
+${standalone ? '' : optionalScript`function pausePlayForExport() {
   if (!playSession) return null;
   if (exportPauses === 0 && playRunning) {
     exportResumeSession = playSession;
@@ -1130,7 +1131,7 @@ function sessionTarget() {
   return { piece: p, solved: s, file: file, stem: stem, sessionName: sessionName };
 }
 
-function holdTick(now) { if (playSession) playOrigin = now - (playSession.tick * 1000) / current.play.hz; }
+`}function holdTick(now) { if (playSession) playOrigin = now - (playSession.tick * 1000) / current.play.hz; }
 document.onvisibilitychange = function () { holdTick(performance.now()); };
 
 function drawPlay(now) {
@@ -1157,8 +1158,8 @@ function drawPlay(now) {
     stop();
     return false;
   }
-  document.getElementById('tickread').textContent = 'tick ' + s.tick + ', ' + s.log.length + ' inputs';
-  var said;
+${standalone ? '' : optionalScript`  document.getElementById('tickread').textContent = 'tick ' + s.tick + ', ' + s.log.length + ' inputs';
+`}  var said;
   try { said = s.describe(); } catch (e) {
     err.textContent = 'play.describe threw at tick ' + s.tick + ': ' + String(e.message || e);
     stop();
@@ -1228,7 +1229,7 @@ if (window.addEventListener) {${panelOnWinKey}
   window.addEventListener('pointercancel', function (e) { if (e.target !== c && pointerDown) pointerInput('cancel')(e); });
 }
 
-function sessionFile() { return playSession ? playSession.save() : null; }
+${standalone ? '' : optionalScript`function sessionFile() { return playSession ? playSession.save() : null; }
 
 document.getElementById('restart').onclick = function () { if (playSession && !exportPauses) resolve(); };
 document.getElementById('saveSession').onclick = function () {
@@ -1236,7 +1237,7 @@ document.getElementById('saveSession').onclick = function () {
   var file = sessionFile();
   if (file) save(new Blob([JSON.stringify(file)], { type: 'application/json' }), exporter.fileName('session', currentName, file.seed));
 };
-` : optionalScript`
+`}` : optionalScript`
 var playSession = null, playRaf = 0, playRunning = false, exportPauses = 0, exportResumeSession = null, tickHook = null, described = null;
 var focusedTarget = null, lastTargets = [], hoverPoint = null, heardCues = 0, liveCues = [], droppedCues = 0;
 function syncTargets() {}
@@ -1333,7 +1334,118 @@ document.getElementById('video').onclick = function () {
       while (bundleSource.includes(scriptSlot) || extraScript.includes(scriptSlot) || scriptSlot === placeholder) scriptSlot += '_';
     }
   }
-  const page = `<!doctype html>
+  const playerPage = () => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Artifex</title>
+<style>
+body { margin:0; background:#111; color:white; --fg:white; --dim:#ccc; --line:#555; --accent:#acf; font:14px sans-serif }
+main { position:fixed; inset:0; display:grid; place-items:center }
+canvas[role=application] { touch-action:none; cursor:pointer }
+.sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+#err { position:fixed; bottom:0; background:#111 }
+${panelCss}
+</style></head>
+<body class="player"><main><canvas id="c" tabindex="0" role="img"></canvas>
+${withPlay ? '<div id="targets" class="sr" role="group" aria-label="Interactive targets" hidden></div><div id="describe" class="sr" aria-live="polite"></div>' + panelMarkup : ''}
+<div id="err" role="alert"></div></main>
+<script>
+(function () {
+${stripShell ? placeholder : bundleSource}
+var req = __require(''), piece = req('core/piece.js'), render = req('core/render.js');
+var c = document.getElementById('c'), ctx = c.getContext('2d'), err = document.getElementById('err');
+var player = true, listener = null, current, solved, view, origin, voice, animation, starting = false;
+var q = new URLSearchParams(location.search), catalog = req('examples/index.js');
+var currentName = q.get('piece') || Object.keys(catalog)[0];
+function fail(error) { err.textContent = String(error.message || error); }
+${withPlay ? optionalScript`
+var playMod = req('core/play.js'), sound = req('core/sound.js'), rand = req('core/rand.js');
+function stop() { playRunning = false; cancelAnimationFrame(playRaf); }
+${playDefs}
+` : ''}
+try {
+  if (!Object.hasOwn(catalog, currentName)) throw new Error('Unknown piece: ' + currentName);
+  document.title = currentName;
+  c.setAttribute('aria-label', currentName);
+  var base = piece.validate(catalog[currentName]);
+  var params = Object.create(null);
+  q.forEach(function (v, k) { if (k.startsWith('p.')) params[k.slice(2)] = Number(v); });
+  var seed = q.has('seed') ? Number(q.get('seed')) : base.seed;
+  var t = Math.min(1, Math.max(0, Number(q.get('t')) || 0));
+  var frames = render.playheads(base);
+  function fit() {
+    var next = base;
+    if (base.boxes && !base.reframe) {
+      var clamp = function (n, range) { return Math.min(range[1], Math.max(range[0], Math.round(n))); };
+      next = piece.atBox(base, { w: clamp(innerWidth, base.boxes.w), h: clamp(innerHeight, base.boxes.h) });
+    }
+    var w = next.size.w, h = next.size.h, scale = Math.min(innerWidth / w, innerHeight / h);
+    view = scale * (window.devicePixelRatio || 1);
+    c.style.width = w * scale + 'px';
+    c.style.height = h * scale + 'px';
+    c.width = Math.round(w * view);
+    c.height = Math.round(h * view);
+    if (!current || w !== current.size.w || h !== current.size.h) {
+      current = next;
+      if (current.play) {
+        c.setAttribute('role', 'application');
+        playSession = playMod.session(current, seed, params, { reducedMotion: reducedMotion() });
+        solved = playSession.solved;
+      } else solved = piece.solve(current, seed, params);
+      if (solved.stages.error) throw new Error(solved.stages.error.stage + ': ' + solved.stages.error.message);
+      if (current.play) startPlay(false);
+    }
+    if (!current.play) paint();
+  }
+  function paint() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, c.width, c.height);
+    render.drawFrame(ctx, current, solved, t, { scale: view });
+  }
+  function tick(now) {
+    if (origin === undefined) return;
+    t = frames[Math.floor(Math.max(0, now - origin) * current.time.hz / 1000) % frames.length];
+    try { paint(); } catch (error) { fail(error); return; }
+    animation = requestAnimationFrame(tick);
+  }
+  async function toggle() {
+    if (origin !== undefined) {
+      origin = undefined;
+      cancelAnimationFrame(animation);
+      if (voice) voice.stop();
+      return;
+    }
+    if (current.sound) {
+      if (!listener) listener = new AudioContext();
+      await listener.resume();
+      var buffer = await render.renderSound(current, solved, { OfflineAudioContext: OfflineAudioContext });
+      voice = listener.createBufferSource();
+      voice.buffer = buffer;
+      voice.loop = true;
+      voice.connect(listener.destination);
+      voice.start(0, piece.frameIndex(current, t) / current.time.hz);
+    }
+    origin = performance.now() - piece.frameIndex(current, t) * 1000 / current.time.hz;
+    animation = requestAnimationFrame(tick);
+  }
+  fit();
+  window.addEventListener('resize', function () { try { fit(); } catch (error) { fail(error); } });
+  if (current.time) {
+    c.setAttribute('role', 'button');
+    c.setAttribute('aria-label', currentName + ', play or pause');
+    c.onclick = function () {
+      if (starting) return;
+      starting = !!current.sound && origin === undefined;
+      toggle().catch(fail).finally(function () { starting = false; });
+    };
+    c.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); c.click(); } };
+    if (!current.sound) c.onclick();
+  }
+} catch (error) { fail(error); }
+})();${extraScript ? '\n' + (stripShell ? scriptSlot : extraScript) : ''}
+</script></body></html>
+`;
+  const page = standalone ? playerPage() : `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -2594,15 +2706,15 @@ function pageFile(external, cwd) {
 }
 
 function main(argv = process.argv.slice(2)) {
-  if (argv.includes('--json') && (argv.includes('--help') || argv.includes('-h'))) {
+  const { help, json } = require('./cli.js').commonArgs(argv);
+  if (json && help) {
     return console.log(require('./record.js').success('page', { usage: USAGE }));
   }
-  if (argv.includes('--help') || argv.includes('-h')) return console.log(USAGE);
+  if (help) return console.log(USAGE);
   const started = Date.now();
   const refuse = (cause) => new Error('page: ' + cause + '\n' + USAGE);
   const players = argv.filter((arg) => arg === '--player').length;
   if (players > 1) throw refuse('give --player only once');
-  const json = argv.includes('--json');
   const args = argv.filter((arg) => arg !== '--player' && arg !== '--json');
   const style = args[0] === '--style';
   if (style && (!args[1] || args[1].startsWith('--'))) throw refuse('--style needs a style name; artifex styles lists them');
@@ -2614,8 +2726,15 @@ function main(argv = process.argv.slice(2)) {
   // Required when used: tools/styles.js requires this module.
   if (style) throw refuse(require('./styles.js').styleCause(args[1]));
   const external = args.length ? loadExternal(args[0]) : null;
-  const ids = pageModules(external);
-  const page = html(bundle(external, ids), { ...(external ? { count: 1 } : {}), ...(players > 0 ? { player: true } : {}) });
+  const standalone = players > 0;
+  const omit = omittedOptional(external);
+  let ids = pageModules(external);
+  if (standalone) {
+    const roots = ['core/piece.js', 'core/render.js'];
+    if (!external || external.piece.play) roots.push('core/play.js', 'core/sound.js', 'core/rand.js');
+    ids = reach([...roots, ...(external ? external.library : ['examples/index.js'])], omit);
+  }
+  const page = html(bundle(external, ids, { omit }), { ...(external ? { count: 1 } : {}), standalone });
   checkParses(page);
   const file = pageFile(external);
   fs.mkdirSync(path.dirname(file), { recursive: true });

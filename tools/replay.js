@@ -121,6 +121,10 @@ function pieceFor(manifest, modulePath = null, cwd = callerDirectory(), loaded =
   }
   const changed = imageChange(manifest.images, piece);
   if (changed) throw new Error(`replay: ${changed}`);
+  const sourceDigest = piece[Symbol.for('artifex.sourceDigest')];
+  if (manifest.sourceDigest !== undefined && manifest.sourceDigest !== sourceDigest) {
+    throw new Error(`replay: sourceDigest mismatch for ${piece.name}: saved ${JSON.stringify(manifest.sourceDigest)}, current ${sourceDigest || 'unknown'}; pass the original module with --piece`);
+  }
   return { piece, external };
 }
 
@@ -194,6 +198,8 @@ function imageChange(saved, piece) {
 
 /** An SVG drawn again from its recipe, compared byte for byte. */
 function replaySvg(bytes, manifest, piece) {
+  // Older SVG files compare byte for byte, including their pre-digest metadata.
+  if (manifest.sourceDigest === undefined) piece = { ...piece, [Symbol.for('artifex.sourceDigest')]: undefined };
   const again = Buffer.from(renderVector(piece, { seed: manifest.seed, params: manifest.params, t: manifest.t }).svg, 'utf8');
   const saved = Buffer.from(bytes);
   let at = 0;
@@ -1602,8 +1608,8 @@ function reportDirectory(file, cwd = callerDirectory()) {
 // inside, so the output holds only the verdict, which names the first
 // difference, and its path.
 async function main(args = process.argv.slice(2), run = replay, dir) {
-  if (args.includes('--json') && (args.includes('--help') || args.includes('-h'))) return console.log(success('replay', { usage: USAGE }));
-  if (args.includes('--help') || args.includes('-h')) return console.log(USAGE);
+  const { help, json } = require('./cli.js').commonArgs(args);
+  if (help) return console.log(json ? success('replay', { usage: USAGE }) : USAGE);
   const options = parseArgs(args);
   const result = await run(options.file, options);
   // A --dump folder that failed a write after the comparison, once per folder.

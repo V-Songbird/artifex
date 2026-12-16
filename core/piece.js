@@ -370,6 +370,7 @@ function validate(piece) {
   // A field that is fine alone but not beside another one.
   const conflict = (path, msg) => new PieceError(msg, { code: 'conflict', path });
   const out = {};
+  if (piece[SOURCE_DIGEST]) out[SOURCE_DIGEST] = piece[SOURCE_DIGEST];
   for (const [name, f] of Object.entries(FIELDS)) {
     const present = Object.prototype.hasOwnProperty.call(piece, name);
     if (!present) {
@@ -841,6 +842,7 @@ function solve(piece, seed, params, opt) {
 // package.json, because core/ is bundled into a single page file by
 // tools/build-page.js and that bundler carries .js modules only. A test holds
 // the two equal, so the literal cannot drift without failing.
+const SOURCE_DIGEST = Symbol.for('artifex.sourceDigest');
 const VERSION = '0.5.0';
 
 /**
@@ -863,6 +865,7 @@ function manifest(piece, solved) {
     outputs: piece.outputs.slice(),
     params: { ...solved.state.params },
   };
+  if (piece[SOURCE_DIGEST]) m.sourceDigest = piece[SOURCE_DIGEST];
   // A box timeline is part of what was drawn; a recipe without one has no key.
   if (piece.reframe) m.reframe = piece.reframe.map(keyOf);
   // So is every image it was drawn with, named by digest and never by pixels.
