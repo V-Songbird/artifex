@@ -246,6 +246,10 @@ const DUCK = { depth: 6, threshold: 0.05, attack: 0.03, release: 0.35 };
 
 const ROOMS = {};
 
+// THE GROUND stays fixed behind the camera. Replace this with a function
+// (g, state) that paints the full frame once, independent of time.
+const GROUND = (g) => { g.fillStyle = '#808080'; g.fillRect(0, 0, W, H); };
+
 // WHAT PAINTS EACH ELEMENT, by name: paint(g, state, element, life, clock).
 // `life.u` runs from 0 on its first frame to 1 on its last, `life.since` is
 // seconds since it entered; time its moves from them with core/time.js. A second
@@ -264,6 +268,6 @@ module.exports = {
   finish: null,
   ...filmScaffold({
     W, H, HZ, SHOTS, DUR, TEMPO, HORIZON, ELEMENTS, BEATS, LEFT_OPEN, LINT, FOCUS, BLOCKING, CAMERA,
-    SOUNDS, CUSTOM_SOUNDS, CONTACTS, ROOM, SEND, DUCK, ROOMS, PAINT,
+    SOUNDS, CUSTOM_SOUNDS, CONTACTS, ROOM, SEND, DUCK, ROOMS, PAINT, GROUND,
   }),
 };

@@ -832,6 +832,50 @@ test('plotSVG cuts a stroke at the fill and leaves the part past its edge', () =
   assert.ok(!xs.some((x) => x > 32 && x < 68), 'the middle under the fill is gone');
 });
 
+test('a clipped outline keeps its corner when either cut run comes back reversed', (t) => {
+  const { Clipper64, ClipType } = require('../core/clipper2.js');
+  const execute = Clipper64.prototype.execute;
+  let start = false, pairs = 0;
+  t.mock.method(Clipper64.prototype, 'execute', function (...args) {
+    const ok = execute.apply(this, args);
+    const open = args[3];
+    if (args[0] === ClipType.Difference && open?.length === 2) {
+      pairs++;
+      for (const run of open) {
+        const atSeam = run[0].x === 10000 && run[0].y === 50000;
+        if (atSeam !== start) run.reverse();
+      }
+    }
+    return ok;
+  });
+  const g = S();
+  g.beginPath();
+  g.moveTo(10, 10);
+  g.lineTo(10, 90);
+  g.lineTo(90, 90);
+  g.lineTo(90, 10);
+  g.closePath();
+  g.stroke();
+  box(g, 60, 0, 40, 100);
+  for (start of [false, true]) {
+    const { svg, after } = plotSVG(g.toSVG());
+    assert.equal(after.strokes, 1, 'one continuous visible outline');
+    const pts = samplePoints(dOf(strokeTags(svg)[0]));
+    assert.ok(pts.some(([x, y]) => x === 10 && y === 10));
+    assert.ok(pts.some(([x, y]) => x === 10 && y === 90));
+    assert.ok(pts[0][0] >= 60 && pts.at(-1)[0] >= 60);
+    assert.ok(after.length > 180 && after.length < 190);
+  }
+  assert.equal(pairs, 2, 'both orientations exercised two real cut runs');
+  const clockwise = S();
+  clockwise.strokeRect(10, 10, 80, 80);
+  box(clockwise, 60, 0, 40, 100);
+  const result = plotSVG(clockwise.toSVG());
+  assert.equal(result.after.strokes, 1);
+  assert.deepEqual(samplePoints(dOf(strokeTags(result.svg)[0])).map(([x, y]) => [Math.round(x), y]),
+    [[61, 10], [10, 10], [10, 90], [61, 90]]);
+});
+
 test('a vector page only bundles plotter clipping when its piece reaches it', () => {
   const { pageModules } = require('../tools/build-page.js');
   const ids = (...library) => pageModules({ piece: { outputs: ['raster', 'vector'] }, library });

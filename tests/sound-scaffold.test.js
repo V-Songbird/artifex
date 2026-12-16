@@ -16,6 +16,52 @@ const { fakeAudio } = require('./fake-media.js');
 const { RATE, arrivals, near, built, dB } = require('./sound-helpers.js');
 
 const SCAFFOLD = path.join(__dirname, '..', 'skills', 'artifex', 'film-scaffold.cjs');
+const { filmScaffold } = require('../core/film-scaffold.js');
+const direct = (options = {}) => require('../core/piece.js').validate({
+  name: 'direct', ...filmScaffold({ SHOTS: [['first', 1]], ...options }),
+});
+
+test('the core scaffold derives its duration and renders with just the shot list', async () => {
+  const p = direct();
+  const solved = solve(p);
+  assert.equal(solved.stages.error, null);
+  assert.equal(solved.state.cues.diagnostics, undefined);
+  assert.equal(solved.state.cues.shots[0].end, 24);
+  assert.equal(direct({ TEMPO: { first: 0.5 } }).time.duration, 0.5);
+  const calls = [];
+  drawFrame(surface(calls), p, solved, 0);
+  assert.deepEqual(calls.filter(([k]) => k === 'fillRect'), [['fillRect', 0, 0, 1280, 720]]);
+  const { Context, record } = fakeAudio();
+  const heard = direct({ SOUNDS: [{ cause: 'first', at: 0, voice: { pitch: 330 } }] });
+  await renderSound(heard, solve(heard), { OfflineAudioContext: Context });
+  const gains = record.nodes.filter(n => n.kind === 'gain');
+  assert.ok(gains.some(n => n.gain.value === 0.25));
+  assert.ok(gains.every(n => Number.isFinite(n.gain.value)));
+  assert.throws(() => direct({ SHOTS: [], DUR: 1 }), /SHOTS table has no rows/);
+  assert.throws(() => direct({ DUR: 2 }), /DUR must match/);
+  assert.doesNotThrow(() => direct({ SHOTS: [['a', 0.1], ['b', 0.2]], DUR: 0.3 }));
+  assert.throws(() => direct({ SHOTS: [['a', 1e308], ['b', 1e308]] }), /duration of SHOTS/);
+  assert.throws(() => direct({ SEND: NaN }), /SEND/);
+  assert.match(solve(direct({ FOCUS: {} })).stages.error.message, /FOCUS table is not a list/);
+  assert.match(solve(direct({ FOCUS: [null] })).stages.error.message, /FOCUS row 0/);
+});
+
+test('film callbacks use only own entries including explicitly provided prototype names', () => {
+  const SOUNDS = [{ cause: 'first', at: 0, custom: { name: 'toString' } }];
+  assert.match(solve(direct({ SOUNDS })).stages.error.message, /no function in CUSTOM_SOUNDS/);
+  assert.equal(solve(direct({ SOUNDS, CUSTOM_SOUNDS: { toString() {} } })).stages.error, null);
+  const ELEMENTS = [{ name: 'constructor', enter: 0, exit: 1 }];
+  let paints = 0;
+  const PAINT = Object.create({ constructor() { throw new Error('inherited paint ran'); } });
+  const p = direct({ ELEMENTS, PAINT });
+  const solved = solve(p);
+  assert.equal(solved.stages.error, null);
+  drawFrame(surface([]), p, solved, 0);
+  PAINT.constructor = () => { paints++; };
+  drawFrame(surface([]), p, solved, 0);
+  assert.equal(paints, 1);
+});
+
 const scaffold = (t, fill) => {
   let src = fs.readFileSync(SCAFFOLD, 'utf8');
   for (const [line, value] of Object.entries(fill)) {
@@ -47,6 +93,23 @@ const framed = (piece, solved, frame) => {
 };
 
 describe('sound: film scaffold', { concurrency: true }, () => {
+test('the template can replace its fixed ground independently of the camera', (t) => {
+  assert.throws(() => direct({ GROUND: {} }), /GROUND/);
+  const p = scaffold(t, {
+    GROUND: '(g, state) => g.fillRect(state.cues.shots.length, 0, W, H)',
+    CAMERA: '[{ at: 0, x: 640, y: 360, zoom: 1 }, { at: 2, x: 800, y: 360, zoom: 2 }]',
+    ELEMENTS: "[{ name: 'mark', enter: 0, exit: DUR }]",
+    PAINT: '{ mark(g) { g.fillRect(2, 0, 1, 1); } }',
+  });
+  const solved = solve(p);
+  assert.equal(solved.stages.error, null);
+  const first = framed(p, solved, 0), last = framed(p, solved, 95);
+  assert.deepEqual(first[0], [1, 1, 640, 360]);
+  assert.deepEqual(last[0], first[0]);
+  assert.equal(first[1][1], 1);
+  assert.equal(last[1][1], 2);
+});
+
 test('the film scaffold, empty, draws its ground and builds only its room and its closing fade', async (t) => {
   const piece = scaffold(t, {});
   const solved = solve(piece);

@@ -33,13 +33,31 @@ function shotDuration(SHOTS) {
     shotIndex.set(row[0], i);
     if (!(Number.isFinite(row[1]) && row[1] > 0)) throw new Error(`shot ${i} has seconds that are not a positive finite number, got ${shown(row[1])}: give its length in seconds, such as 4`);
   }
-  return SHOTS.reduce((sum, [, seconds]) => sum + seconds, 0);
+  const total = SHOTS.reduce((sum, [, seconds]) => sum + seconds, 0);
+  if (!Number.isFinite(total)) throw new Error('The total duration of SHOTS must be finite');
+  return total;
 }
 
 function filmScaffold({
-  W, H, HZ, SHOTS, DUR, TEMPO, HORIZON, ELEMENTS, BEATS, LEFT_OPEN, LINT, FOCUS, BLOCKING, CAMERA,
-  SOUNDS, CUSTOM_SOUNDS, CONTACTS, ROOM, SEND, DUCK, ROOMS, PAINT,
-}) {
+  W = 1280, H = 720, HZ = 24, SHOTS, DUR: suppliedDuration, TEMPO = {}, HORIZON = null,
+  ELEMENTS = [], BEATS = [], LEFT_OPEN = null, LINT = false, FOCUS = [], BLOCKING = [], CAMERA = [],
+  SOUNDS = [], CUSTOM_SOUNDS = {}, CONTACTS = [], ROOM = { size: 1.6 }, SEND = 0.25,
+  DUCK = { depth: 6, threshold: 0.05, attack: 0.03, release: 0.35 }, ROOMS = {}, PAINT = {}, GROUND,
+} = {}) {
+  const DUR = shotDuration(SHOTS);
+  if (suppliedDuration !== undefined && (!Number.isFinite(suppliedDuration) || suppliedDuration <= 0 ||
+    Math.abs(suppliedDuration - DUR) > Number.EPSILON * DUR * SHOTS.length)) {
+    throw new Error('DUR must match the total duration of SHOTS');
+  }
+  if (GROUND !== undefined && (typeof GROUND !== 'function' || GROUND.length > 2)) throw new Error('GROUND must be a function of surface and state');
+  const ground = GROUND ?? ((g) => {
+    g.fillStyle = '#808080';
+    g.fillRect(0, 0, W, H);
+  });
+  for (const [name, table] of Object.entries({ TEMPO, CUSTOM_SOUNDS, ROOMS, PAINT })) {
+    if (!table || typeof table !== 'object' || Array.isArray(table)) throw new Error(name + ' must be an object');
+  }
+  if (!Number.isFinite(SEND) || SEND < 0 || SEND > 1) throw new Error('SEND must be between 0 and 1');
   // THE VIEW on frame `f`: between the camera keys either side of it, rest to rest.
   // Zoom and dolly move by ratio. Where the subject's plane, depth 1, changes scale,
   // x and y move by the share made so far of the change in 1 / scale, so the design point that
@@ -142,6 +160,7 @@ function filmScaffold({
         // A table that is not a list is refused by its name before its rows are walked.
         for (const [name, table, row] of [['ELEMENTS', ELEMENTS, "{ name: 'door', enter: 0, exit: DUR }"], ['SOUNDS', SOUNDS, '{ at: 1.5, cause: \'door\', voice: { pitch: 220 } }'],
           ['CONTACTS', CONTACTS, "{ at: 1.5, cause: 'door', x: 100, y: 100 }"], ['BEATS', BEATS, "{ at: 1.5, intensity: 0.5, element: 'door', changes: 'open' }"], ['CAMERA', CAMERA, '{ at: 0, x: 640, y: 360, zoom: 1 }'],
+          ['FOCUS', FOCUS, "{ shot: 'first', in: [640, 360], out: [640, 360] }"],
           ['BLOCKING', BLOCKING, "{ shot: 'first', marks: { a: [420, 520], b: [860, 500] }, line: ['a', 'b'] }"]]) {
           if (!Array.isArray(table)) throw new Error(`the ${name} table is not a list of rows, got ${shown(table)}: write it as a list, such as [${row}]`);
         }
@@ -338,7 +357,7 @@ function filmScaffold({
             try { recipe(c.instrument.kind, c.instrument); } catch (error) { throw new Error(`sound ${i}'s instrument: ${error.message}`); }
           }
           if (c.custom != null) {
-            if (typeof c.custom.name !== 'string' || !c.custom.name.trim() || typeof CUSTOM_SOUNDS[c.custom.name] !== 'function') {
+            if (typeof c.custom.name !== 'string' || !c.custom.name.trim() || !Object.hasOwn(CUSTOM_SOUNDS, c.custom.name) || typeof CUSTOM_SOUNDS[c.custom.name] !== 'function') {
               throw new Error(`sound ${i}'s custom names no function in CUSTOM_SOUNDS, got ${shown(c.custom.name)}`);
             }
           }
@@ -741,7 +760,8 @@ function filmScaffold({
         const peak = beats.reduce((a, b) => (a && a.intensity >= b.intensity ? a : b), null);
         // Where the eye is across each cut.
         const point = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
-        FOCUS.forEach((r, i) => {
+        Array.from(FOCUS).forEach((r, i) => {
+          if (!r || typeof r !== 'object' || Array.isArray(r)) throw new Error('FOCUS row ' + i + ' must be an object');
           if (!film.some((shot) => shot.name === r.shot)) throw new Error(`the focus for ${called(r.shot)} names no shot`);
           if (FOCUS.findIndex((o) => o.shot === r.shot) < i) throw new Error(`the focus has two rows for ${called(r.shot)}: keep one`);
           if (r.carry !== undefined && r.carry !== 'in' && r.carry !== 'out') throw new Error(`the focus for ${called(r.shot)} carries ${called(r.carry)}: carry 'in' or 'out'`);
@@ -823,15 +843,13 @@ function filmScaffold({
 
     draw(g, s, _t, clock) {
       // THE GROUND: the part of every frame that never changes, drawn once.
-      layer(g, s, 'ground', [0, 0, W, H], (lg) => {
-        lg.fillStyle = '#808080';
-        lg.fillRect(0, 0, W, H);
-      });
+      layer(g, s, 'ground', [0, 0, W, H], ground);
       const f = clock.frame;
       const view = viewAt(s.cues.camera, f);
       const shot = s.cues.shots.find((x) => x.start <= f && f < x.end)?.name;
       for (const e of s.cues.elements) {
-        if (f < e.enter || f >= e.exit || !PAINT[e.name]) continue;
+        if (f < e.enter || f >= e.exit || !Object.hasOwn(PAINT, e.name)) continue;
+        if (typeof PAINT[e.name] !== 'function') throw new Error('PAINT needs a function for ' + called(e.name));
         if (e.shots && !e.shots.includes(shot)) continue;
         const depth = e.depth === undefined ? 1 : e.depth;
         g.save();
@@ -901,6 +919,7 @@ function filmScaffold({
           (c.role ? musicSends : sends).get(c.room).push(applyGain(wetBus, c.gain));
           continue;
         }
+        if (c.custom && !Object.hasOwn(CUSTOM_SOUNDS, c.custom.name)) throw new Error('Missing CUSTOM_SOUNDS entry for ' + called(c.custom.name));
         const synthEntry = Object.entries(DIRECT_SYNTHS).find(([k]) => c[k]);
         const raw = c.ambience ? ambience(ctx, R, c.name, at, c.ambience) : c.pluck ? pluck(ctx, R, c.name, at, c.pluck)
           : c.voice ? voice(ctx, R, c.name, at, c.voice)

@@ -5605,8 +5605,8 @@ const MUTATIONS = [
   {
     why: 'the film scaffold paints an element on its exit frame',
     file: 'core/film-scaffold.js',
-    from: '      if (f < e.enter || f >= e.exit || !PAINT[e.name]) continue;',
-    to: '      if (f < e.enter || f > e.exit || !PAINT[e.name]) continue;',
+    from: '      if (f < e.enter || f >= e.exit || !Object.hasOwn(PAINT, e.name)) continue;',
+    to: '      if (f < e.enter || f > e.exit || !Object.hasOwn(PAINT, e.name)) continue;',
     expect: 'the film scaffold puts entries, exits and sounds on whole frames and refuses what has no exit or cause',
   },
   {

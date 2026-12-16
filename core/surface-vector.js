@@ -963,14 +963,17 @@ function fillIndex(fills, w, h) {
   };
 }
 
+// Browser bundles can omit the plotter modules entirely.
+let clipping;
+
 /** The stretches of a subpath no later fill fully covers. */
 function visibleParts(sub, tag, order, near) {
   const pts = flatten(sub);
   if (pts.length < 2) return [sub];
   const candidates = near(bounds(pts), order);
   if (!candidates.size || !polylineLength(pts)) return [sub];
-  const { offset } = require('./clip.js');
-  const { Clipper, Clipper64, Point64, Paths64, ClipType, FillRule } = require('./clipper2.js');
+  clipping ??= { offset: require('./clip.js').offset, engine: require('./clipper2.js') };
+  const { offset, engine: { Clipper, Clipper64, Point64, Paths64, ClipType, FillRule } } = clipping;
   const scale = 1000;
   const path = points => points.map(([x, y]) => new Point64(x * scale, y * scale));
   // Inset before cutting: keep caps, miters and both curve approximations
@@ -993,7 +996,22 @@ function visibleParts(sub, tag, order, near) {
     }
   }
   if (!clips.length) return [sub];
-  const subject = path(pts);
+  let subject = path(pts);
+  const flatEnd = sub.closed && (subject[0].y === subject[1].y || subject[0].y === subject.at(-2).y);
+  if (flatEnd) {
+    // A repeated endpoint at a horizontal extremum can lose an entire
+    // open run. Start inside a sloping or vertical edge instead.
+    let edge = 0, span = 0;
+    for (let i = 1; i < subject.length; i++) {
+      const dy = Math.abs(subject[i].y - subject[i - 1].y);
+      if (dy > span) { edge = i; span = dy; }
+    }
+    if (span < 2) return [sub];
+    const a = subject[edge - 1], b = subject[edge];
+    const mid = new Point64((a.x + b.x) / 2, (a.y + b.y) / 2);
+    subject = [mid, ...subject.slice(edge, -1), ...subject.slice(0, edge), mid];
+    if (Clipper.area(subject) < 0) subject.reverse();
+  }
   cutter.addOpenSubject(subject);
   const open = new Paths64();
   if (!cutter.execute(ClipType.Difference, FillRule.NonZero, new Paths64(), open)) {
@@ -1013,12 +1031,18 @@ function visibleParts(sub, tag, order, near) {
         && Clipper.perpendicDistFromLineSqrd(q, a, b) <= 4;
     }));
   if (open.some(run => !validEnd(run[0]) || !validEnd(run.at(-1)))) return [sub];
-  if (sub.closed && runs.length > 1) {
+  if (sub.closed) {
     const seam = ([x, y]) => x === subject[0].x / scale && y === subject[0].y / scale;
-    const first = runs.find(r => seam(r[0])), last = runs.find(r => seam(r.at(-1)));
-    if (first && last && first !== last) {
-      runs.splice(runs.indexOf(first), 1);
-      runs[runs.indexOf(last)] = last.concat(first.slice(1));
+    // Open runs can arrive in either direction. Join only an unambiguous pair.
+    const ends = runs.filter(r => seam(r[0]) !== seam(r.at(-1)));
+    if (ends.length === 1 || ends.length > 2) return [sub];
+    if (ends.length === 2) {
+      const [a, b] = ends;
+      if (seam(a[0])) a.reverse();
+      if (seam(b.at(-1))) b.reverse();
+      // Only the inserted midpoint lies inside a single original edge.
+      runs[runs.indexOf(a)] = (flatEnd ? a.slice(0, -1) : a).concat(b.slice(1));
+      runs.splice(runs.indexOf(b), 1);
     }
   }
   return runs.map((r) => ({ at: r[0], segs: r.slice(1).map((a) => ({ c: 'L', a })), closed: false }));
