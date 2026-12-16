@@ -86,6 +86,36 @@ test('artifex --help prints one line per command in at most 1,500 bytes', async 
   assert.equal(short.stdout, r.stdout, '-h prints the same index');
 });
 
+test('edition shows a time-only change for frozen source and identifies the imported settings file', async (t) => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'artifex-frame-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = (...names) => path.join(dir, ...names);
+  fs.writeFileSync(file('take.cjs'), `const p = { name: 'take', size: { w: 20, h: 10 }, outputs: ['raster', 'vector'],
+    time: { duration: 1, hz: 5, loop: false }, params: { frame: { min: 1, max: 3, value: 2, meaning: 'border width' } } };
+    Object.defineProperty(p, 'draw', { value(g, s, t) { g.fillRect(t * 8, 1, s.params.frame, 1); } });
+    module.exports = Object.freeze(p);`);
+  const edition = async (...args) => {
+    const result = await runAsync(CLI, 'edition', ...args, '--json');
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const original = await edition(file('take.cjs'), '--out', file('start'));
+  const { piece } = require('../tools/piece-input.js').loadExternal(file('start', 'revision.cjs'));
+  const { svg } = require('../core/render.js').renderVector(piece, { seed: original.recipe.seed, t: 0.75 });
+  fs.writeFileSync(file('pick.svg'), svg);
+  const next = await edition(file('take.cjs'), '--from', file('start'), '--settings', file('pick.svg'), '--out', file('next'));
+  const hash = require('node:crypto').createHash('sha256').update(svg).digest('hex');
+  assert.equal(next.settingsDigest, hash);
+  assert.equal((await edition('--check', file('next'), '--expect', next.id)).settingsDigest, hash);
+  assert.deepEqual(next.recipe.params, original.recipe.params);
+  assert.equal(next.recipe.seed, original.recipe.seed);
+  const page = fs.readFileSync(file('next', 'index.html'), 'utf8');
+  assert.match(page, /<dt>Frame<\/dt><dd>1 of 5<\/dd>.*<dt>Frame<\/dt><dd>4 of 5<\/dd>/);
+  assert.match(page, /<dt>Playhead<\/dt><dd>0.75<\/dd>/);
+  assert.match(page, /<dt>Parameter frame<\/dt><dd>2<\/dd>/);
+  assert.match(page, /Replay checked the new artwork/);
+});
+
 test('doctor honors human help through the bin and consumes its edge path before looking for flags', async () => {
   const result = await runAsync(CLI, 'doctor', '--help', '--json', '--human');
   assert.equal(result.status, 0, result.stderr);

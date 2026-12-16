@@ -9,7 +9,7 @@ const { cli, success } = require('./record.js');
 const { callerDirectory, loadExternal, slash, quote, hint } = require('./piece-input.js');
 const { bundle, html, checkParses } = require('./build-page.js');
 const { replay, manifestOf } = require('./replay.js');
-const { VERSION, frameIndex, frameT } = require('../core/piece.js');
+const { VERSION, frameCount, frameIndex, frameT } = require('../core/piece.js');
 
 const USAGE = 'usage: artifex edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--expect SHA256]] [--reference ID] [--session FILE] [--json] | artifex edition --check DIR [--expect SHA256] [--json]';
 const refuse = (message) => new Error('edition: ' + message + '\n' + USAGE);
@@ -74,8 +74,8 @@ function inspect(dir, expected) {
     if (actual[name] !== saved.files[name]) throw refuse(name + ' differs from the saved edition');
   }
   for (const name of Object.keys(actual)) if (!Object.hasOwn(saved.files, name)) throw refuse('unexpected file ' + name + ' in the edition');
-  const { version, format, source, sourceDigest, recipe, reference, history, scope, detail, node, browser, files } = saved;
-  return { version, format, source, sourceDigest, recipe, reference, history, scope, detail, node, browser, files, id };
+  const { version, format, source, sourceDigest, settingsDigest, recipe, reference, history, scope, detail, node, browser, files } = saved;
+  return { version, format, source, sourceDigest, settingsDigest, recipe, reference, history, scope, detail, node, browser, files, id };
 }
 
 // Preserve literal relative imports, including JSON. Never gather an entire project tree.
@@ -118,20 +118,32 @@ function revision(piece, source, opts, base) {
   const code = "'use strict';\nconst original = require(" + JSON.stringify('./' + source) + ");\n"
     + 'const params = { ...original.params };\n'
     + 'for (const [key, value] of Object.entries(' + JSON.stringify(params) + ')) params[key] = { ...params[key], value };\n'
-    + 'module.exports = { ...original, seed: ' + seed + ', params };\n';
+    + 'const fields = Object.getOwnPropertyDescriptors(original);\n'
+    + 'fields.seed = { value: ' + seed + ', enumerable: true };\n'
+    + 'fields.params = { value: params, enumerable: true };\n'
+    + 'module.exports = Object.create(Object.getPrototypeOf(original), fields);\n';
   return { code, seed, params };
 }
 
 const escapeHtml = (v) => String(v).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
-function view(record, prior) {
+function view(record, prior, piece) {
   const { recipe, format, scope, reference, source } = record;
   function panel(title, data, stem) {
     const r = data.recipe;
     const file = stem + '.' + format;
     const media = format === 'mp4' ? '<video controls preload="metadata" src="' + file + '"></video>'
       : '<img src="' + file + '" alt="' + title + ' artwork">';
-    const settings = [['Seed', r.seed], ...Object.entries(r.params).map(([k, v]) => [k.toLowerCase() === 'seed' ? 'Parameter ' + k : k, v])].map(([k, v]) =>
+    const rows = [['Seed', r.seed]];
+    if (piece.time && format !== 'mp4') {
+      const t = r.t ?? 0;
+      rows.push(['Frame', (frameIndex(piece, t) + 1) + ' of ' + frameCount(piece)], ['Playhead', t]);
+    }
+    for (const [k, v] of Object.entries(r.params)) {
+      const label = ['seed', 'frame', 'playhead'].includes(k.toLowerCase()) ? 'Parameter ' + k : k;
+      rows.push([label, v]);
+    }
+    const settings = rows.map(([k, v]) =>
       '<div><dt>' + escapeHtml(k) + '</dt><dd>' + escapeHtml(v) + '</dd></div>').join('');
     return '<section><h2>' + title + '</h2>' + media + '<dl>' + settings + '</dl>'
       + '<a href="' + file + '">Open ' + format.toUpperCase() + '</a> &nbsp; '
@@ -145,8 +157,9 @@ function view(record, prior) {
     + 'h1,h2{line-height:1.2}h1{font-size:clamp(2rem,6vw,4rem);margin:.2em 0}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr));gap:2em}'
     + 'section{border-top:2px solid}img,video{width:100%;height:44vh;object-fit:contain;background:white}dl,dl div{display:flex;gap:1em;flex-wrap:wrap}dd{margin:0;font-weight:bold}'
     + 'a{color:#005d63;text-underline-offset:.22em}a:focus-visible{outline:3px solid}p,section,h1{overflow-wrap:anywhere}small{letter-spacing:.15em}</style>'
-    + '<small>ARTIFEX / LOCAL EDITION</small><h1>' + escapeHtml(recipe.piece) + '</h1><p>Replay at export · ' + escapeHtml(scope) + '</p>'
+    + '<small>ARTIFEX / LOCAL EDITION</small><h1>' + escapeHtml(recipe.piece) + '</h1><p>Replay of this edition · ' + escapeHtml(scope) + '</p>'
     + '<main>' + (prior ? panel('Previous', prior, 'previous') : '') + panel('Current', record, 'art') + '</main>'
+    + (record.settingsDigest ? '<p>The imported file provided settings. Replay checked the new artwork. Its embedded source details may differ from the imported file.</p>' : '')
     + (recipe.session ? '<p>Revise a recording with --set to keep the input log and seed.</p>'
       : '<p>For another edition, export from the studio and use --settings with that file and --from with this folder. Stills keep the selected frame. Films cover the full timeline.</p>')
     + '<p>Editable source · ' + escapeHtml(source) + ' · Artifex ' + escapeHtml(recipe.artifex) + ' · <a href="edition.json">File inventory and history</a></p>'
@@ -165,9 +178,11 @@ async function build(opts, cwd, dir, prior) {
   const format = opts.format || prior?.format || (opts.session ? 'mp4' : external.piece.outputs.includes('vector') ? 'svg' : 'png');
   if (prior && prior.format !== format) throw refuse('keep the same format for comparison');
   const entry = path.join(dir, 'revision.cjs');
-  let base = prior?.recipe, saved, recording;
+  let base = prior?.recipe, saved, recording, settingsDigest;
   if (opts.settings) {
-    const { manifest } = manifestOf(fs.readFileSync(path.resolve(cwd, opts.settings)), opts.settings);
+    const bytes = fs.readFileSync(path.resolve(cwd, opts.settings));
+    const { manifest } = manifestOf(bytes, opts.settings);
+    settingsDigest = hash(bytes);
     if (manifest.artifex !== VERSION || manifest.piece !== external.piece.name || !manifest.sourceDigest
       || manifest.sourceDigest !== base.sourceDigest || manifest.session) throw refuse('use an export from the matching edition studio for --settings');
     base = manifest;
@@ -221,10 +236,11 @@ async function build(opts, cwd, dir, prior) {
   }
   const record = {
     version: 1, format, source, sourceDigest: digestOf(external), recipe: checked.manifest,
+    ...(settingsDigest && { settingsDigest }),
     reference: opts.reference ?? null, history, scope, detail: checked.detail, node: process.version,
     ...(checked.browser && { browser: checked.browser }),
   };
-  fs.writeFileSync(path.join(dir, 'index.html'), view(record, prior));
+  fs.writeFileSync(path.join(dir, 'index.html'), view(record, prior, external.piece));
   fs.writeFileSync(path.join(dir, 'edition.json'), JSON.stringify({ ...record, files: inventory(dir) }, null, 2) + '\n');
 }
 
