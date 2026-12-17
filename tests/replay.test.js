@@ -621,9 +621,19 @@ test('replay --dump on a joined film writes each scene\'s files under its number
   assert.deepEqual([blocks[0].at, blocks[0].decodedAt], [second.judged[0] / 48000, (second.at + second.judged[0]) / 48000], 'a later scene\'s block is placed in the whole decoded soundtrack');
   assert.ok(second.at > 0);
 
-  // The second scene's piece now declares no sound: refused before either page opens.
+  // Keep a copy from before scene recipes carried source digests.
+  const legacy = { ...loadExternal(pieces[1], dir).piece };
+  delete legacy[Symbol.for('artifex.sourceDigest')];
+  const older = stitch([{ name: '0.mp4', bytes: films[0] }, { name: '1.mp4', bytes: await filmOf(legacy) }]);
+  assert.equal(manifestOf(older.bytes).manifest.scenes[1].recipe.sourceDigest, undefined);
+
+  // Changing the second piece must fail the source check first. Older films
+  // still detect the missing sound before either page opens.
   voicedPiece(dir, 'vb', false);
   const refused = standInEdge(file);
+  await assert.rejects(replay(file, { piece: pieces, withEdge: refused.withEdge, browser, dump: path.join(dir, 'other') }),
+    /^Error: replay: sourceDigest mismatch for vb: saved "[a-f0-9]{64}", current [a-f0-9]{64}; pass the original module with --piece$/);
+  fs.writeFileSync(file, older.bytes);
   await assert.rejects(replay(file, { piece: pieces, withEdge: refused.withEdge, browser, dump: path.join(dir, 'other') }),
     /^Error: replay: --dump writes a film's soundtrack, and the film carries a soundtrack and vb declares none$/);
   assert.equal(refused.calls.pages, 0, 'no page opened');

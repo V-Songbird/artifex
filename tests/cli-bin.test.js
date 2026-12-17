@@ -114,6 +114,26 @@ test('edition shows a time-only change for frozen source and identifies the impo
   assert.match(page, /<dt>Playhead<\/dt><dd>0.75<\/dd>/);
   assert.match(page, /<dt>Parameter frame<\/dt><dd>2<\/dd>/);
   assert.match(page, /Replay checked the new artwork/);
+  assert.match(page, /Frame 1 → 4/);
+  assert.ok(page.includes(next.artworkDigest));
+  assert.ok(page.includes(original.id));
+  assert.match(page, /--from \. --set frame=2 --out/);
+
+  const loose = await edition(file('start', 'revision.cjs'), '--settings', file('pick.svg'), '--set', 'frame=3', '--out', file('loose'));
+  assert.equal(loose.recipe.t, 0.75);
+  assert.equal(loose.recipe.seed, original.recipe.seed);
+  assert.equal(loose.recipe.params.frame, 3);
+  const wrong = await runAsync(CLI, 'edition', file('take.cjs'), '--settings', file('pick.svg'), '--out', file('wrong'));
+  assert.equal(wrong.status, 1);
+  assert.match(wrong.stderr, /same source/);
+  const later = await edition(file('take.cjs'), '--from', file('next'), '--set', 'frame=3', '--out', file('later'));
+  assert.equal(later.previousArtworkDigest, next.artworkDigest);
+  const back = await edition(file('take.cjs'), '--from', file('later'), '--settings', file('later', 'previous.svg'), '--out', file('back'));
+  assert.equal(back.artworkDigest, next.artworkDigest);
+  const replay = await runAsync(CLI, 'replay', file('later', 'art.svg'), '--piece', file('later', 'revision.cjs'));
+  assert.equal(replay.status, 0, replay.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(replay.stdout.match(/report: (.+)/)[1])).match, true);
+  assert.equal((await edition('--check', file('later'), '--expect', later.id)).pinned, true);
 });
 
 test('doctor honors human help through the bin and consumes its edge path before looking for flags', async () => {

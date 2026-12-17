@@ -1336,7 +1336,7 @@ async function replay(file, options = {}) {
   if (options.saveFrames && type !== 'mp4') throw new Error(`replay: --save-frames writes an MP4 film's decoded frames, and ${file} is ${type.toUpperCase()}`);
   if (options.lag && type !== 'mp4') throw new Error(`replay: --lag scans an MP4 film's frames, and ${file} is ${type.toUpperCase()}`);
   const scan = options.lag ? scanSetup(bytes, manifest, options, cwd) : null;
-  // Beside the report: <film name>-frames beside a film outside the library, else under out/.
+  // Beside the report, in <film name>-frames.
   const grab = options.saveFrames ? framesPlan(bytes, manifest, options.saveFrames, path.join(reportDirectory(file, cwd) ?? outRoot(cwd), path.basename(file) + '-frames')) : null;
   // The scan follows the replay, in pages of its own, and never changes its verdict.
   // Each saved frame with its size, from its PNG's IHDR: what reading it costs the caller.
@@ -1597,21 +1597,24 @@ function parseArgs(args) {
   return out;
 }
 
-/** The folder for a replay's report: beside `file` when it lies outside the library, else undefined, which saveReport takes as out/ (the library's own from inside it, else the caller's; see outRoot). */
+/** Keep generated reports and frame grabs out of an edition's checked inventory. */
 function reportDirectory(file, cwd = callerDirectory()) {
   const where = path.resolve(cwd, file);
+  const folder = path.dirname(where);
+  if (fs.existsSync(path.join(folder, 'edition.json'))) {
+    return fs.mkdtempSync(path.join(path.dirname(fs.realpathSync(folder)), 'replay-'));
+  }
   return inLibrary(where) === null ? path.dirname(where) : undefined;
 }
 
-// Without --json the full report goes to replay-<file name>.json, beside the
-// file when it lies outside the library and under out/ when it is
-// inside, so the output holds only the verdict, which names the first
-// difference, and its path.
+// Without --json print the verdict and the full report's path.
 async function main(args = process.argv.slice(2), run = replay, dir) {
   const { help, json } = require('./cli.js').commonArgs(args);
   if (help) return console.log(json ? success('replay', { usage: USAGE }) : USAGE);
   const options = parseArgs(args);
   const result = await run(options.file, options);
+  const reportDir = () => dir ?? (result.frameFiles?.length
+    ? path.dirname(path.dirname(result.frameFiles[0].path)) : reportDirectory(result.file));
   // A --dump folder that failed a write after the comparison, once per folder.
   const unwritten = new Set([result, ...(result.scenes || [])].map((r) => r.dumpError).filter(Boolean));
   const failed = unwritten.size > 0 || (options.seed === undefined && !result.match);
@@ -1627,7 +1630,7 @@ async function main(args = process.argv.slice(2), run = replay, dir) {
     const was = result.manifest.savedSeed;
     say(`replay: ${result.file} (${result.type}, ${result.manifest.piece}) against its recipe at seed ${options.seed}${was === undefined ? ', the seed it was made at' : ` instead of its own seed ${was}`}: ${result.match ? 'the same picture' : 'differs'}; ${result.detail}`);
     for (const cause of unwritten) console.error(cause);
-    if (!options.json) console.log('report: ' + slash(await saveReport('replay-' + path.basename(result.file) + '-seed' + options.seed, result, dir ?? reportDirectory(result.file))));
+    if (!options.json) console.log('report: ' + slash(await saveReport('replay-' + path.basename(result.file) + '-seed' + options.seed, result, reportDir())));
     if (unwritten.size) process.exitCode = 1;
     return;
   }
@@ -1638,7 +1641,7 @@ async function main(args = process.argv.slice(2), run = replay, dir) {
   }
   for (const line of scanText(result)) say(line);
   for (const cause of unwritten) console.error(cause);
-  if (!options.json) console.log('report: ' + slash(await saveReport('replay-' + path.basename(result.file), result, dir ?? reportDirectory(result.file))));
+  if (!options.json) console.log('report: ' + slash(await saveReport('replay-' + path.basename(result.file), result, reportDir())));
   if (!result.match || unwritten.size) process.exitCode = 1;
 }
 

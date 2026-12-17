@@ -32,7 +32,13 @@ node tools/cli.js edition ./out/first/source/first.cjs --from out/first --set wi
 node tools/cli.js edition --check out/first
 ```
 
-Open `out/wider/index.html` to compare the two drawings. **Restore previous studio** reopens the original settings. Keep the whole folder private because it includes executable source. Share just `art.svg` for the finished drawing. Keep the printed SHA-256 with your approval record and use [`--expect`](docs/knowledge/command-line-tools.md#editable-editions) to check it later.
+Open `out/wider/index.html` to compare the two drawings. **Restore previous studio** reopens the original settings. Keep the whole folder private because it includes executable source. Share just `art.svg` for the finished drawing. Save the **artwork SHA-256** for the drawing and the **receipt SHA-256** for the folder with your approval record. To get the original drawing back without running any piece code, replace `SHA256` below with either value saved for `out/first`.
+
+```sh
+node tools/cli.js edition --restore out/wider --expect SHA256 --out out/recovered.svg
+```
+
+[Edit a loose still or check a folder after a move](docs/knowledge/command-line-tools.md#editable-editions).
 
 ### Format, browser, and replay matrix
 
