@@ -117,7 +117,9 @@ test('edition shows a time-only change for frozen source and identifies the impo
   assert.match(page, /Frame 1 → 4/);
   assert.ok(page.includes(next.artworkDigest));
   assert.ok(page.includes(original.id));
-  assert.match(page, /--from \. --set frame=2 --out/);
+  assert.match(next.studioId, /^[0-9a-f]{32}$/);
+  assert.ok(page.includes('LOCAL EDITION ' + next.studioId.slice(0, 8)));
+  assert.ok(page.includes('--from . --studio ' + next.studioId + ' --set frame=2 --out'));
 
   const loose = await edition(file('start', 'revision.cjs'), '--settings', file('pick.svg'), '--set', 'frame=3', '--out', file('loose'));
   assert.equal(loose.recipe.t, 0.75);
@@ -140,7 +142,7 @@ test('a still studio copies the drawn frame and exact controls into a fresh edit
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'artifex-studio-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const source = path.join(dir, 'diseño mío.cjs'), first = path.join(dir, 'first');
-  const piece = "module.exports = {name:'take',size:{w:20,h:20},outputs:['raster','vector'],boxes:{w:[10,40],h:[10,40]},"
+  const piece = "globalThis.editionSourceRan = true; module.exports = {name:'take',size:{w:20,h:20},outputs:['raster','vector'],boxes:{w:[10,40],h:[10,40]},"
     + "time:{duration:1,hz:5,loop:false},params:{width:{min:12,max:120,value:60,meaning:'mark width'}},"
     + "draw(g,s,t){g.fillRect(t*8,1,s.params.width,1)}};";
   fs.writeFileSync(source, piece);
@@ -168,9 +170,29 @@ test('a still studio copies the drawn frame and exact controls into a fresh edit
   api.setSeed(0);
   api.setT(0.79);
   await button.onclick();
-  assert.match(copied, /^artifex edition "\.\/source\/diseño mío\.cjs" --from \. --seed 0 --frame 4 --set width=96 --out \.\.\/revision-[0-9a-f]+$/);
+  assert.match(copied, /^artifex edition "\.\/source\/diseño mío\.cjs" --from \. --studio [0-9a-f]{32} --seed 0 --frame 4 --set width=96 --out \.\.\/revision-[0-9a-f]+$/);
   const [, entry, args] = copied.match(/^artifex edition "([^"]+)" (.*)$/);
-  const next = run(first, entry, ...args.split(' '));
+  const edition = require('../tools/edition.js');
+  const other = run(dir, source, '--out', 'other', '--reference', 'different approval');
+  assert.notEqual(original.studioId, other.studioId);
+  const flags = args.split(' ');
+  const blocked = path.join(dir, 'blocked');
+  const guarded = [...flags.slice(0, -1), path.join(blocked, 'child')];
+  t.after(() => { delete globalThis.editionSourceRan; });
+  await assert.rejects(edition.main([entry, ...guarded.slice(2)], first), /--studio.*--from/);
+  await assert.rejects(edition.main([entry, '--from', '.', '--studio', 'invalid', '--out', blocked], first), /--studio.*32/);
+  const label = original.studioId.slice(0, 8);
+  assert.ok(fs.readFileSync(path.join(first, 'studio.html'), 'utf8').includes('Edition <b>' + label + '</b>'));
+  await assert.rejects(edition.main([entry, ...guarded], other.directory), new RegExp('edition ' + label + '.*index.html.*original edition folder'));
+  await assert.rejects(edition.main([source, ...guarded], first), /source path/);
+  await assert.rejects(edition.main([entry, ...guarded, '--expect', other.id], first), /separately saved/);
+  assert.equal(globalThis.editionSourceRan, undefined);
+  assert.equal(fs.existsSync(blocked), false);
+  const moved = path.join(dir, 'moved');
+  fs.renameSync(first, moved);
+  const next = run(moved, entry, ...flags);
+  assert.equal(next.history[0].id, original.id);
+  await assert.rejects(edition.main([entry, ...flags], next.directory), /original edition folder/);
   assert.equal(next.previousArtworkDigest, original.artworkDigest);
   assert.equal(next.recipe.t, 0.75);
   assert.equal(next.recipe.seed, 0);
@@ -206,7 +228,6 @@ test('a still studio copies the drawn frame and exact controls into a fresh edit
     fs.writeFileSync(source, piece.replace('loop:false', 'loop:' + loop));
     assert.equal(run(dir, source, '--frame', '5', '--out', 'last-' + loop).recipe.t, expected);
   }
-  const edition = require('../tools/edition.js');
   for (const flags of [['0'], ['6'], ['1.5'], ['1e0'], ['1', '--frame', '2'], ['1', '--format', 'mp4'], ['1', '--session', 'missing']]) {
     await assert.rejects(edition.main([source, '--out', 'bad', '--frame', ...flags], dir), /--frame/);
   }

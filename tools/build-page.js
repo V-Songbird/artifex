@@ -520,11 +520,12 @@ function html(bundleInput, options = {}) {
     throw new Error('build: options.script contains a literal <!-- or <script');
   }
   const edition = options.edition;
+  if (edition && !/^[0-9a-f]{32}$/.test(options.studioId)) throw new Error('build: invalid studio ID');
   if (edition && !/^"\.\/source\/[\p{L}\p{M}\p{N}_. ()-]+"$/u.test(edition)) throw new Error('build: invalid edition source');
   const editionControls = edition ? `
     <div class="group">
       <button type="button" id="copyEdition" aria-describedby="editionNote" disabled>Copy edition command</button>
-      <div class="note" id="editionNote">Run the command in this trusted folder to save the displayed still as a new edition alongside it.</div>
+      <div class="note" id="editionNote">Edition <b>${options.studioId.slice(0, 8)}</b> · Run in the matching trusted folder to save a new copy. For previous.html, use the earlier folder.</div>
       <div class="facts" id="editionStatus" role="status" aria-live="polite"></div>
       <textarea id="editionCommand" aria-label="Edition command" rows="5" readonly hidden></textarea>
     </div>` : '';
@@ -551,7 +552,7 @@ copyEdition.onclick = async function () {
     statusNode.textContent = 'Use a studio export with --settings for these controls.';
     return;
   }
-  var text = 'artifex edition ' + ${JSON.stringify(edition)} + ' --from . --seed ' + shown.seed;
+  var text = 'artifex edition ' + ${JSON.stringify(edition)} + ' --from . --studio ${options.studioId} --seed ' + shown.seed;
   if (current.time) text += ' --frame ' + (piece.frameIndex(current, shown.t) + 1);
   Object.keys(shown.params).forEach(function (k) { text += ' --set ' + k + '=' + shown.params[k]; });
   var id = Array.from(crypto.getRandomValues(new Uint8Array(8)), function (v) { return v.toString(16).padStart(2, '0'); });
@@ -561,11 +562,11 @@ copyEdition.onclick = async function () {
   statusNode.textContent = 'Copying command…';
   try {
     await navigator.clipboard.writeText(text);
-    if (command.value === text) statusNode.textContent = 'Copied. Run the command from this folder.';
+    if (command.value === text) statusNode.textContent = 'Copied. Run the command from the original edition folder.';
   } catch (e) {
     if (command.value !== text) return;
     command.select();
-    statusNode.textContent = 'Copy the selected command manually, then run it from this folder.';
+    statusNode.textContent = 'Copy the selected command manually, then run it from the original edition folder.';
   }
 };
 ` : '';

@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { createHash } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { parseArgs } = require('node:util');
 const { cli, success } = require('./record.js');
@@ -11,13 +11,14 @@ const { bundle, html, checkParses } = require('./build-page.js');
 const { replay, manifestOf } = require('./replay.js');
 const { VERSION, frameCount, frameDen, frameIndex, frameT } = require('../core/piece.js');
 
-const USAGE = 'usage: artifex edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--frame N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--expect SHA256]] [--reference ID] [--session FILE] [--json] | artifex edition --check DIR [--expect SHA256] [--json] | artifex edition --restore DIR --expect SHA256 --out NEW_FILE [--json]';
+const USAGE = 'usage: artifex edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--frame N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--studio ID] [--expect SHA256]] [--reference ID] [--session FILE] [--json] | artifex edition --check DIR [--expect SHA256] [--json] | artifex edition --restore DIR --expect SHA256 --out NEW_FILE [--json]';
 const examples = [
   'Check the folder against a separately saved receipt SHA-256. No code runs.',
   '  artifex edition --check v1 --expect SHA256',
   'Edit trusted source. Keep the seed, frame and other controls. Use --expect with the receipt to check v1 first.',
   '  artifex edition ./v1/source/piece.cjs --from v1 --set width=160 --out v2',
-  'In a still studio, use Copy edition command and run it in that folder. For a timed still, --frame starts at 1.',
+  'In a still studio, use Copy edition command. Keep --studio to check the folder before running the piece.',
+  'Match the edition number in index.html. For a timed still, --frame starts at 1.',
   '  artifex edition ./v1/source/piece.cjs --from v1 --frame 4 --out v2',
   'Have just a still and the trusted code that drew it? Load its settings before changing a control.',
   '  artifex edition ./revision.cjs --settings ./art.svg --set width=160 --out v2',
@@ -31,7 +32,7 @@ const digestOf = (external) => external.piece[Symbol.for('artifex.sourceDigest')
 
 function optionsOf(args) {
   const options = { json: { type: 'boolean' }, set: { type: 'string', multiple: true } };
-  for (const name of ['out', 'format', 'seed', 'frame', 'from', 'reference', 'check', 'restore', 'expect', 'session', 'settings']) options[name] = { type: 'string' };
+  for (const name of ['out', 'format', 'seed', 'frame', 'from', 'studio', 'reference', 'check', 'restore', 'expect', 'session', 'settings']) options[name] = { type: 'string' };
   let parsed;
   try { parsed = parseArgs({ args, options, allowPositionals: true, tokens: true }); }
   catch (error) { throw refuse(error.message); }
@@ -55,6 +56,7 @@ function optionsOf(args) {
     return values;
   }
   if (positionals.length !== 1 || !values.out || (values.expect && !values.from)) throw refuse('give one trusted piece and --out NEW_DIR, or use --check DIR');
+  if (values.studio && (!values.from || !/^[a-f0-9]{32}$/.test(values.studio))) throw refuse('use --studio with the 32 lowercase hex digits from the command and --from DIR');
   if (values.format && !formats.includes(values.format)) throw refuse('--format takes svg, png or mp4');
   if (values.seed !== undefined && (!/^\d+$/.test(values.seed) || Number(values.seed) > 0xffffffff)) throw refuse('give a seed from 0 to 4294967295');
   if (values.frame && (!/^[1-9]\d*$/.test(values.frame) || !Number.isSafeInteger(Number(values.frame)) || values.session || values.format === 'mp4')) {
@@ -96,8 +98,8 @@ function inspect(dir, expected) {
     if (actual[name] !== saved.files[name]) throw refuse(name + ' differs from the saved edition');
   }
   for (const name of Object.keys(actual)) if (!Object.hasOwn(saved.files, name)) throw refuse('unexpected file ' + name + ' in the edition');
-  const { version, format, source, sourceDigest, settingsDigest, recipe, reference, history, scope, detail, node, browser, files } = saved;
-  return { version, format, source, sourceDigest, settingsDigest, recipe, reference, history, scope, detail, node, browser, files, id };
+  const { version, studioId, format, source, sourceDigest, settingsDigest, recipe, reference, history, scope, detail, node, browser, files } = saved;
+  return { version, studioId, format, source, sourceDigest, settingsDigest, recipe, reference, history, scope, detail, node, browser, files, id };
 }
 
 function requireNewPath(dest) {
@@ -215,7 +217,7 @@ function view(record, prior, piece, digest) {
   const edit = setting && entry && '<h2>Make another edition</h2><p>From this folder with Artifex installed, change '
     + (key ? escapeHtml(key) + ' (' + piece.params[key].min + ' to ' + piece.params[key].max + ')' : 'the seed')
     + ' and choose a new folder. Other settings carry forward.</p>'
-    + '<code>' + escapeHtml('artifex edition ' + entry + ' --from . ' + setting + ' --out ../next') + '</code>';
+    + '<code>' + escapeHtml('artifex edition ' + entry + ' --from . --studio ' + record.studioId + ' ' + setting + ' --out ../next') + '</code>';
   function panel(title, data, stem) {
     const r = data.recipe;
     const file = stem + '.' + format;
@@ -247,7 +249,7 @@ function view(record, prior, piece, digest) {
     + 'dl,dl div,.actions{display:flex;gap:.5em 1em;flex-wrap:wrap}dd{margin:0;font-weight:bold}'
     + 'a,summary{color:#005d63;text-underline-offset:.22em}summary{cursor:pointer}details{margin:1em 0}:focus-visible{outline:3px solid}body{overflow-wrap:anywhere}'
     + 'small{letter-spacing:.15em}h2 small{font:normal .85rem monospace;color:#456066}code{display:block;padding:.8em;background:#e2ebe7;user-select:all}</style>'
-    + '<small>ARTIFEX / LOCAL EDITION</small><h1>' + escapeHtml(recipe.piece) + '</h1>'
+    + '<small>ARTIFEX / LOCAL EDITION ' + record.studioId.slice(0, 8) + '</small><h1>' + escapeHtml(recipe.piece) + '</h1>'
     + (changes.length ? '<strong>' + escapeHtml(changes.join(' · ')) + '</strong>' : '') + '<p>Replay of this edition · ' + escapeHtml(scope) + '</p>'
     + '<main>' + (prior ? panel('Previous', prior, 'previous') : '') + panel('Current', record, 'art') + '</main>'
     + (prior ? '<p>To recover a file without running code, replace SHA256 with the artwork or receipt hash saved at approval.</p>'
@@ -310,7 +312,9 @@ async function build(opts, cwd, dir, prior) {
   const at = opts.frame ? (Number(opts.frame) - 1) / frameDen(external.piece) : base?.t ?? 0;
   if (!Number.isFinite(at) || at < 0 || at > 1) throw refuse('invalid saved playhead');
   const t = external.piece.time && !saved ? frameT(external.piece, at) : 0;
+  const studioId = randomBytes(16).toString('hex');
   const studio = html(bundle(loadExternal(entry)), {
+    studioId,
     count: 1, script: t ? 'window.__artifex.setT(' + t + ');' : '',
     edition: format !== 'mp4' && !saved && !external.piece.play && studioEntry(source, external.piece),
   });
@@ -343,7 +347,7 @@ async function build(opts, cwd, dir, prior) {
     }
   }
   const record = {
-    version: 1, format, source, sourceDigest: digestOf(external), recipe: checked.manifest,
+    version: 1, studioId, format, source, sourceDigest: digestOf(external), recipe: checked.manifest,
     ...(settingsDigest && { settingsDigest }),
     reference: opts.reference ?? null, history, scope, detail: checked.detail, node: process.version,
     ...(checked.browser && { browser: checked.browser }),
@@ -367,6 +371,11 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), print
   }
   if (!opts.check) {
     const prior = opts.from && inspect(path.resolve(cwd, opts.from), opts.expect);
+    if (opts.studio) {
+      if (opts.studio !== prior.studioId) throw refuse('this command belongs to edition ' + opts.studio.slice(0, 8)
+        + '. Match that number in index.html and run it in the original edition folder. For previous.html, use the earlier folder');
+      if (path.resolve(cwd, opts.piece) !== path.resolve(cwd, opts.from, prior.source)) throw refuse('use the source path from the copied command in the original edition folder');
+    }
     requireNewPath(dir);
     fs.mkdirSync(path.dirname(dir), { recursive: true });
     const stage = fs.mkdtempSync(path.join(path.dirname(dir), '.edition-'));

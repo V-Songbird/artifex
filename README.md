@@ -26,6 +26,8 @@ npm run page                                                # Node-only HTML gal
 
 Save [your first piece](#write-a-piece) as `first.cjs`. With the `artifex` command installed, run `artifex edition ./first.cjs --out first --seed 7`. Open `first/index.html` and choose **Open studio**. Type `160` in the width field beside the slider. Choose **Copy edition command** and run it in a terminal opened **inside `first`**. If clipboard access is blocked, copy the selected text manually. Open the new folder’s `index.html` to compare the drawings. Each command creates a separate folder next to `first`.
 
+Keep `--studio` in the command. It checks the edition before running the piece, even if another folder has the same filename. If the folder is wrong, match the number in the message to the top of `index.html`. You can move the whole folder. For **Restore previous studio**, use the earlier edition’s folder.
+
 The command saves the seed, exact controls and displayed frame of a still at its original box size. For a timed still, `--frame 1` means the first frame. Films and recordings use separate export controls.
 
 From a checkout, these commands make the same two drawings and check the original.
