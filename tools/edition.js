@@ -4,14 +4,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomBytes } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
-const { parseArgs } = require('node:util');
+const { parseArgs, isDeepStrictEqual } = require('node:util');
 const { cli, success } = require('./record.js');
 const { callerDirectory, loadExternal, slash, quote, hint } = require('./piece-input.js');
 const { bundle, html, checkParses } = require('./build-page.js');
 const { replay, manifestOf } = require('./replay.js');
 const { VERSION, frameCount, frameDen, frameIndex, frameT } = require('../core/piece.js');
 
-const USAGE = 'usage: artifex edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--frame N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--studio ID] [--expect SHA256]] [--reference ID] [--session FILE] [--json] | artifex edition --check DIR [--expect SHA256] [--json] | artifex edition --restore DIR --expect SHA256 --out NEW_FILE [--json]';
+const USAGE = 'usage: artifex edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--frame N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--studio ID] [--expect SHA256] [--fork]] [--reference ID] [--session FILE] [--json] | artifex edition --check DIR [--expect SHA256] [--json] | artifex edition --restore DIR --expect SHA256 --out NEW_FILE [--json]';
 const examples = [
   'Check the folder against a separately saved receipt SHA-256. No code runs.',
   '  artifex edition --check v1 --expect SHA256',
@@ -22,7 +22,9 @@ const examples = [
   '  artifex edition ./v1/source/piece.cjs --from v1 --frame 4 --out v2',
   'Have just a still and the trusted code that drew it? Load its settings before changing a control.',
   '  artifex edition ./revision.cjs --settings ./art.svg --set width=160 --out v2',
-  'Copy the exact current or previous artwork by its saved artwork or receipt SHA-256. No code runs.',
+  'Fork with separately trusted replacement code and a saved parent receipt. Keep the same timeline and controls.',
+  '  artifex edition ./replacement.cjs --fork --from v1 --expect SHA256 --out v2',
+  'Copy exact current or archived artwork by its saved artwork or receipt SHA-256. No code runs.',
   '  artifex edition --restore v2 --expect SHA256 --out recovered.svg',
 ];
 const refuse = (message) => new Error('edition: ' + message + '\n' + USAGE);
@@ -31,7 +33,7 @@ const formats = ['svg', 'png', 'mp4'];
 const digestOf = (external) => external.piece[Symbol.for('artifex.sourceDigest')];
 
 function optionsOf(args) {
-  const options = { json: { type: 'boolean' }, set: { type: 'string', multiple: true } };
+  const options = { fork: { type: 'boolean' }, json: { type: 'boolean' }, set: { type: 'string', multiple: true } };
   for (const name of ['out', 'format', 'seed', 'frame', 'from', 'studio', 'reference', 'check', 'restore', 'expect', 'session', 'settings']) options[name] = { type: 'string' };
   let parsed;
   try { parsed = parseArgs({ args, options, allowPositionals: true, tokens: true }); }
@@ -54,6 +56,9 @@ function optionsOf(args) {
   if (values.check !== undefined) {
     if (positionals.length || [...seen].some((k) => !['check', 'expect', 'json'].includes(k))) throw refuse('--check only reads a folder, optionally with --expect');
     return values;
+  }
+  if (values.fork && (!values.from || !/^[a-f0-9]{64}$/.test(values.expect) || values.studio || values.settings || values.session)) {
+    throw refuse('use --fork with trusted replacement source, --from DIR and --expect SHA256, without --studio, --settings or --session');
   }
   if (positionals.length !== 1 || !values.out || (values.expect && !values.from)) throw refuse('give one trusted piece and --out NEW_DIR, or use --check DIR');
   if (values.studio && (!values.from || !/^[a-f0-9]{32}$/.test(values.studio))) throw refuse('use --studio with the 32 lowercase hex digits from the command and --from DIR');
@@ -82,6 +87,48 @@ function inventory(dir) {
   return files;
 }
 
+function historyRow(saved, legacy = false) {
+  const { seed, params, t } = saved.recipe;
+  return { id: saved.id, seed, params, ...(t !== undefined && { t }), reference: saved.reference,
+    ...(!legacy && { sourceDigest: saved.sourceDigest, artworkDigest: saved.files['art.' + saved.format] }) };
+}
+
+// Derive all names from the position in the chain. Each receipt authenticates
+// the next older pair, even when the outer inventory was rewritten locally.
+function ancestors(dir, saved) {
+  const { files, format, history } = saved;
+  const art = 'art.' + format, result = [];
+  let child = saved;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const stem = child === saved ? 'previous' : 'archive/' + i;
+    const receipt = stem + '.json', artwork = stem + '.' + format;
+    // Older editions only carried one pair, and some had no previous receipt.
+    if (!files[receipt]) {
+      if (child.clock !== undefined) throw refuse('no current or previous match for the missing receipt');
+      if (files[artwork]) {
+        if (child.files['previous.json'] || child.files['previous.' + format] !== files[artwork]) throw refuse('inconsistent legacy artwork at ' + artwork);
+        result.push({ artwork, index: i });
+      }
+      break;
+    }
+    const bytes = fs.readFileSync(path.join(dir, receipt));
+    const id = hash(bytes);
+    if (id !== files[receipt] || id !== child.files['previous.json'] || id !== history[i]?.id) throw refuse('invalid receipt history at ' + receipt);
+    const prior = JSON.parse(bytes);
+    if (prior?.version !== 1 || prior.format !== format || !files[artwork] || prior.files?.[art] !== files[artwork]
+        || child.files['previous.' + format] !== files[artwork]) throw refuse('previous artwork differs from the pinned receipt');
+    const row = historyRow({ ...prior, id }, child.clock === undefined);
+    if (!Array.isArray(prior.history) || !isDeepStrictEqual([...prior.history, row], child.history)
+        || (child.sourceDigest !== prior.sourceDigest) !== (child.fork === true)
+        || (child.fork && !isDeepStrictEqual(child.clock, prior.clock))) throw refuse('inconsistent edition history at ' + receipt);
+    result.push({ receipt, artwork, id, index: i });
+    child = prior;
+  }
+  if (Object.keys(files).filter((name) => name.startsWith('archive/')).length !== result.slice(1).reduce((count, item) => count + (item.receipt ? 2 : 1), 0)
+      || (!history.length && (files['previous.json'] || files['previous.' + format] || saved.fork))) throw refuse('unexpected edition history');
+  return result;
+}
+
 function inspect(dir, expected) {
   const file = path.join(dir, 'edition.json');
   if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw refuse('missing edition.json in ' + dir);
@@ -98,8 +145,9 @@ function inspect(dir, expected) {
     if (actual[name] !== saved.files[name]) throw refuse(name + ' differs from the saved edition');
   }
   for (const name of Object.keys(actual)) if (!Object.hasOwn(saved.files, name)) throw refuse('unexpected file ' + name + ' in the edition');
-  const { version, studioId, format, source, sourceDigest, settingsDigest, recipe, reference, history, scope, detail, node, browser, files } = saved;
-  return { version, studioId, format, source, sourceDigest, settingsDigest, recipe, reference, history, scope, detail, node, browser, files, id };
+  ancestors(dir, saved);
+  const { version, studioId, clock, fork, format, source, sourceDigest, settingsDigest, recipe, reference, history, scope, detail, node, browser, files } = saved;
+  return { version, studioId, clock, fork, format, source, sourceDigest, settingsDigest, recipe, reference, history, scope, detail, node, browser, files, id };
 }
 
 function requireNewPath(dest) {
@@ -114,31 +162,20 @@ function requireNewPath(dest) {
 
 // Only a saved receipt's actual bytes can bind an approval to the artwork it listed.
 function restore(dir, expected, dest) {
-  const { id, files, format } = inspect(dir);
+  const saved = inspect(dir);
+  const { id, files, format } = saved;
   const art = 'art.' + format, previous = 'previous.' + format;
   if (path.extname(dest).toLowerCase() !== '.' + format) throw refuse('give the recovered file a .' + format + ' extension');
-  let file, matchedBy = 'artwork';
-  if (expected === files[art]) file = art;
-  else if (expected === files[previous]) file = previous;
-  else if (expected === id) {
-    file = art;
-    matchedBy = 'receipt';
-  } else if (expected === files['previous.json']) {
-    const bytes = fs.readFileSync(path.join(dir, 'previous.json'));
-    if (hash(bytes) !== expected) throw refuse('the previous receipt changed while reading');
-    const prior = JSON.parse(bytes);
-    if (prior?.version !== 1 || prior.format !== format || !files[previous] || prior.files?.[art] !== files[previous]) {
-      throw refuse('previous artwork differs from the pinned receipt');
-    }
-    file = previous;
-    matchedBy = 'receipt';
-  } else throw refuse('no current or previous match, use the saved artwork SHA-256 or check the original folder');
+  const candidates = [{ id, artwork: art }, ...ancestors(dir, saved)];
+  const match = candidates.find((item) => expected === item.id || expected === files[item.artwork]);
+  if (!match) throw refuse('no current or previous match, use the saved artwork SHA-256 or check the original folder');
+  const file = match.artwork, matchedBy = expected === match.id ? 'receipt' : 'artwork';
   const bytes = fs.readFileSync(path.join(dir, file));
   if (hash(bytes) !== files[file]) throw refuse('artwork changed while reading');
   requireNewPath(dest);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.writeFileSync(dest, bytes, { flag: 'wx' });
-  return { check: 'restore', slot: file === art ? 'current' : 'previous', matchedBy, artworkDigest: files[file],
+  return { check: 'restore', slot: file === art ? 'current' : file === previous ? 'previous' : 'ancestor', matchedBy, artworkDigest: files[file],
     outputs: [{ path: dest, bytes: bytes.length }] };
 }
 
@@ -172,8 +209,12 @@ function revision(piece, source, opts, base) {
     if (!raw.trim() || !Number.isFinite(Number(raw))) throw refuse('give a finite number for ' + key);
     changed.set(key, Number(raw));
   }
+  if (opts.fork) {
+    for (const key of Object.keys(base.params)) if (!Object.hasOwn(piece.params, key)) throw refuse('replacement source drops setting ' + key);
+  }
   for (const [key, spec] of Object.entries(piece.params)) {
-    const value = changed.has(key) ? changed.get(key) : base ? base.params?.[key] : spec.value;
+    const inherit = base && (!opts.fork || Object.hasOwn(base.params, key));
+    const value = changed.has(key) ? changed.get(key) : inherit ? base.params?.[key] : spec.value;
     if (!Number.isFinite(value) || value < spec.min || value > spec.max) throw refuse(key + ' must be in [' + spec.min + ', ' + spec.max + ']');
     params[key] = value;
   }
@@ -204,11 +245,13 @@ function view(record, prior, piece, digest) {
   const label = (k) => ['seed', 'frame', 'playhead'].includes(k.toLowerCase()) ? 'Parameter ' + k : k;
   const changes = [];
   if (prior) {
+    if (record.fork) changes.push('Source changed');
     const before = prior.recipe;
     if (timed) changes.push(frame(before) === frame(recipe) ? 'Frame ' + frame(recipe) + ' unchanged' : 'Frame ' + frame(before) + ' → ' + frame(recipe));
     if (before.seed !== recipe.seed) changes.push('Seed ' + before.seed + ' → ' + recipe.seed);
     for (const [k, v] of Object.entries(recipe.params)) {
-      if (before.params[k] !== v) changes.push(label(k) + ' ' + before.params[k] + ' → ' + v);
+      if (!Object.hasOwn(before.params, k)) changes.push(label(k) + ' added at ' + v);
+      else if (before.params[k] !== v) changes.push(label(k) + ' ' + before.params[k] + ' → ' + v);
     }
   }
   const key = Object.keys(recipe.params).find((name) => /^[a-zA-Z_][\w.-]*$/.test(name));
@@ -265,11 +308,15 @@ function view(record, prior, piece, digest) {
 
 async function build(opts, cwd, dir, prior) {
   const external = loadExternal(opts.piece, cwd);
+  const time = external.piece.time;
+  const clock = time ? { duration: time.duration, hz: time.hz, loop: !!time.loop } : null;
+  if (opts.fork && !isDeepStrictEqual(clock, prior.clock)) throw refuse('fork needs the same saved timeline, duration, rate and loop');
   const source = snapshot(external, dir);
   if (opts.session && !external.piece.play) throw refuse('--session needs an interactive piece');
   if (prior) {
     if (prior.recipe.artifex !== VERSION) throw refuse('use Artifex ' + prior.recipe.artifex + ' to revise this edition');
-    if (prior.sourceDigest !== digestOf(external)) throw refuse('source differs, inspect and use the original source in the previous folder');
+    if (!opts.fork && prior.sourceDigest !== digestOf(external)) throw refuse('source differs, inspect and use the original source in the previous folder');
+    if (opts.fork && prior.sourceDigest === digestOf(external)) throw refuse('use --from without --fork for unchanged source');
     if (prior.recipe.session && (opts.seed !== undefined || opts.settings)) throw refuse('use --set to revise a recording while preserving its seed and input log');
   }
   const entry = path.join(dir, 'revision.cjs');
@@ -278,7 +325,7 @@ async function build(opts, cwd, dir, prior) {
     const bytes = fs.readFileSync(path.resolve(cwd, opts.settings));
     const { manifest, type } = manifestOf(bytes, opts.settings);
     settingsDigest = hash(bytes);
-    const archived = prior && prior.history.length && settingsDigest === prior.files['previous.' + prior.format];
+    const archived = prior && !prior.fork && prior.history.length && settingsDigest === prior.files['previous.' + prior.format];
     const matching = manifest.sourceDigest === (prior ? base.sourceDigest : digestOf(external));
     if (manifest.artifex !== VERSION || manifest.piece !== external.piece.name || !manifest.sourceDigest
       || (!matching && !archived) || manifest.session || (!prior && !['svg', 'png'].includes(type))) {
@@ -325,7 +372,7 @@ async function build(opts, cwd, dir, prior) {
   const args = [path.join(__dirname, tool), entry, '--out', path.join(dir, art)];
   if (recording) args.push('--session', recording);
   if (format === 'mp4') args.push('--scale', '1');
-  else if (t) args.push('--at', String(frameIndex(external.piece, t) / external.piece.time.hz));
+  else if (external.piece.time && !saved) args.push('--at', String(frameIndex(external.piece, t) / external.piece.time.hz));
   const result = spawnSync(process.execPath, args, { encoding: 'utf8', windowsHide: true });
   if (result.error) throw result.error;
   if (result.status !== 0) throw refuse(result.stderr.trim() || 'export failed');
@@ -336,18 +383,25 @@ async function build(opts, cwd, dir, prior) {
   const scope = format === 'svg' ? 'SVG matched byte for byte.'
     : format === 'png' ? 'PNG matched within pixel tolerances (up to 4 levels on 0.2% of pixels).'
       : 'MP4 matched sampled frames (up to 24 at 240 px wide) and the soundtrack when present. Review the full film separately.';
-  const history = prior ? [...prior.history, { id: prior.id, seed: prior.recipe.seed, params: prior.recipe.params, t: prior.recipe.t, reference: prior.reference }] : [];
+  const history = prior ? [...prior.history, historyRow(prior)] : [];
   if (prior) {
     const from = path.resolve(cwd, opts.from);
-    for (const [name, to] of [[art, 'previous.' + format], ['studio.html', 'previous.html'], ['edition.json', 'previous.json']]) {
+    const copies = [[art, 'previous.' + format], ['studio.html', 'previous.html'], ['edition.json', 'previous.json']];
+    for (const { receipt, artwork, index } of ancestors(from, prior)) {
+      const stem = 'archive/' + index;
+      if (receipt) copies.push([receipt, stem + '.json']);
+      copies.push([artwork, stem + '.' + format]);
+    }
+    for (const [name, to] of copies) {
       const copied = path.join(dir, to);
-      fs.copyFileSync(path.join(from, name), copied);
+      fs.mkdirSync(path.dirname(copied), { recursive: true });
+      fs.copyFileSync(path.join(from, name), copied, fs.constants.COPYFILE_EXCL);
       const expected = name === 'edition.json' ? prior.id : prior.files[name];
       if (hash(fs.readFileSync(copied)) !== expected) throw refuse('previous edition changed while copying');
     }
   }
   const record = {
-    version: 1, studioId, format, source, sourceDigest: digestOf(external), recipe: checked.manifest,
+    version: 1, studioId, clock, ...(opts.fork && { fork: true }), format, source, sourceDigest: digestOf(external), recipe: checked.manifest,
     ...(settingsDigest && { settingsDigest }),
     reference: opts.reference ?? null, history, scope, detail: checked.detail, node: process.version,
     ...(checked.browser && { browser: checked.browser }),
@@ -359,7 +413,7 @@ async function build(opts, cwd, dir, prior) {
   fs.writeFileSync(path.join(dir, 'edition.json'), JSON.stringify({ ...record, files }, null, 2) + '\n');
 }
 
-async function main(args = process.argv.slice(2), cwd = callerDirectory(), print = console.log) {
+async function main(args = process.argv.slice(2), cwd = callerDirectory(), print = console.log, beforePublish) {
   if (args.includes('--help') || args.includes('-h')) return print(args.includes('--json') ? success('edition', { usage: USAGE, examples }) : [USAGE, '', ...examples].join('\n'));
   const opts = optionsOf(args);
   const dir = path.resolve(cwd, opts.check || opts.out);
@@ -371,6 +425,13 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), print
   }
   if (!opts.check) {
     const prior = opts.from && inspect(path.resolve(cwd, opts.from), opts.expect);
+    if (opts.fork) {
+      if (prior.clock === undefined) throw refuse('make an ordinary edit first to save the original timeline before using --fork');
+      if (prior.recipe.session || prior.files['recording.session.json']) throw refuse('cannot fork a recording');
+      const parent = fs.realpathSync(path.resolve(cwd, opts.from));
+      const rel = path.relative(parent, fs.realpathSync(require.resolve(path.resolve(cwd, opts.piece))));
+      if (!path.isAbsolute(rel) && rel.split(path.sep)[0] !== '..') throw refuse('use separately trusted replacement source outside the parent edition');
+    }
     if (opts.studio) {
       if (opts.studio !== prior.studioId) throw refuse('this command belongs to edition ' + opts.studio.slice(0, 8)
         + '. Match that number in index.html and run it in the original edition folder. For previous.html, use the earlier folder');
@@ -381,7 +442,13 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), print
     const stage = fs.mkdtempSync(path.join(path.dirname(dir), '.edition-'));
     try {
       await build(opts, cwd, stage, prior);
-      if (fs.lstatSync(dir, { throwIfNoEntry: false })) throw refuse('destination appeared while saving, choose another folder');
+      const staged = inspect(stage);
+      if (beforePublish) {
+        await beforePublish({ ...staged, directory: stage });
+        inspect(stage, staged.id);
+      }
+      if (prior) inspect(path.resolve(cwd, opts.from), prior.id);
+      requireNewPath(dir);
       fs.renameSync(stage, dir);
     } catch (error) {
       fs.rmSync(stage, { recursive: true, force: true });
@@ -407,5 +474,5 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), print
   return record;
 }
 
-module.exports = { main, USAGE };
+module.exports = { main, inspect, USAGE };
 if (require.main === module) cli(main);
