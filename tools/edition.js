@@ -9,14 +9,16 @@ const { cli, success } = require('./record.js');
 const { callerDirectory, loadExternal, slash, quote, hint } = require('./piece-input.js');
 const { bundle, html, checkParses } = require('./build-page.js');
 const { replay, manifestOf } = require('./replay.js');
-const { VERSION, frameCount, frameIndex, frameT } = require('../core/piece.js');
+const { VERSION, frameCount, frameDen, frameIndex, frameT } = require('../core/piece.js');
 
-const USAGE = 'usage: artifex edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--expect SHA256]] [--reference ID] [--session FILE] [--json] | artifex edition --check DIR [--expect SHA256] [--json] | artifex edition --restore DIR --expect SHA256 --out NEW_FILE [--json]';
+const USAGE = 'usage: artifex edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--frame N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--expect SHA256]] [--reference ID] [--session FILE] [--json] | artifex edition --check DIR [--expect SHA256] [--json] | artifex edition --restore DIR --expect SHA256 --out NEW_FILE [--json]';
 const examples = [
   'Check the folder against a separately saved receipt SHA-256. No code runs.',
   '  artifex edition --check v1 --expect SHA256',
   'Edit trusted source. Keep the seed, frame and other controls. Use --expect with the receipt to check v1 first.',
   '  artifex edition ./v1/source/piece.cjs --from v1 --set width=160 --out v2',
+  'In a still studio, use Copy edition command and run it in that folder. For a timed still, --frame starts at 1.',
+  '  artifex edition ./v1/source/piece.cjs --from v1 --frame 4 --out v2',
   'Have just a still and the trusted code that drew it? Load its settings before changing a control.',
   '  artifex edition ./revision.cjs --settings ./art.svg --set width=160 --out v2',
   'Copy the exact current or previous artwork by its saved artwork or receipt SHA-256. No code runs.',
@@ -29,7 +31,7 @@ const digestOf = (external) => external.piece[Symbol.for('artifex.sourceDigest')
 
 function optionsOf(args) {
   const options = { json: { type: 'boolean' }, set: { type: 'string', multiple: true } };
-  for (const name of ['out', 'format', 'seed', 'from', 'reference', 'check', 'restore', 'expect', 'session', 'settings']) options[name] = { type: 'string' };
+  for (const name of ['out', 'format', 'seed', 'frame', 'from', 'reference', 'check', 'restore', 'expect', 'session', 'settings']) options[name] = { type: 'string' };
   let parsed;
   try { parsed = parseArgs({ args, options, allowPositionals: true, tokens: true }); }
   catch (error) { throw refuse(error.message); }
@@ -55,6 +57,9 @@ function optionsOf(args) {
   if (positionals.length !== 1 || !values.out || (values.expect && !values.from)) throw refuse('give one trusted piece and --out NEW_DIR, or use --check DIR');
   if (values.format && !formats.includes(values.format)) throw refuse('--format takes svg, png or mp4');
   if (values.seed !== undefined && (!/^\d+$/.test(values.seed) || Number(values.seed) > 0xffffffff)) throw refuse('give a seed from 0 to 4294967295');
+  if (values.frame && (!/^[1-9]\d*$/.test(values.frame) || !Number.isSafeInteger(Number(values.frame)) || values.session || values.format === 'mp4')) {
+    throw refuse('--frame takes a positive whole number for a timed still without a recording');
+  }
   if (values.session && (values.seed !== undefined || values.set || values.from || values.settings)) throw refuse('a recording already fixes its seed and settings, give --session alone');
   return { ...values, piece: positionals[0] };
 }
@@ -184,6 +189,12 @@ function revision(piece, source, opts, base) {
 
 const escapeHtml = (v) => String(v).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
+// Only interpolate names that are literal in a shell and in the embedded script.
+function studioEntry(source, piece) {
+  return /^source\/[\p{L}\p{M}\p{N}_. ()-]+$/u.test(source) && Object.keys(piece.params).every((key) => /^[\p{L}\p{M}\p{N}_.][\p{L}\p{M}\p{N}_.-]*$/u.test(key))
+    ? quote('./' + source) : null;
+}
+
 function view(record, prior, piece, digest) {
   const { recipe, format, scope, reference, source } = record;
   const timed = piece.time && format !== 'mp4';
@@ -200,17 +211,21 @@ function view(record, prior, piece, digest) {
   }
   const key = Object.keys(recipe.params).find((name) => /^[a-zA-Z_][\w.-]*$/.test(name));
   const setting = key ? '--set ' + key + '=' + recipe.params[key] : recipe.session ? '' : '--seed ' + recipe.seed;
-  const edit = setting && '<h2>Make another edition</h2><p>From this folder with Artifex installed, change '
+  const entry = studioEntry(source, piece);
+  const edit = setting && entry && '<h2>Make another edition</h2><p>From this folder with Artifex installed, change '
     + (key ? escapeHtml(key) + ' (' + piece.params[key].min + ' to ' + piece.params[key].max + ')' : 'the seed')
     + ' and choose a new folder. Other settings carry forward.</p>'
-    + '<code>' + escapeHtml('artifex edition ' + quote('./' + source) + ' --from . ' + setting + ' --out ../next') + '</code>';
+    + '<code>' + escapeHtml('artifex edition ' + entry + ' --from . ' + setting + ' --out ../next') + '</code>';
   function panel(title, data, stem) {
     const r = data.recipe;
     const file = stem + '.' + format;
     const media = format === 'mp4' ? '<video controls preload="metadata" src="' + file + '"></video>'
       : '<img src="' + file + '" alt="' + title + ' artwork">';
     const rows = [['Seed', r.seed]];
-    if (timed) rows.push(['Frame', frame(r) + ' of ' + frameCount(piece)], ['Playhead', r.t ?? 0]);
+    if (timed) {
+      const t = r.t ?? 0, rounded = Math.round(t * 10000) / 10000;
+      rows.push(['Frame', frame(r) + ' of ' + frameCount(piece)], ['Playhead', t === rounded ? t : '≈ ' + rounded]);
+    }
     for (const [k, v] of Object.entries(r.params)) rows.push([label(k), v]);
     const sha = stem === 'art' ? digest : prior.files['art.' + format];
     const settings = rows.map(([k, v]) =>
@@ -237,9 +252,10 @@ function view(record, prior, piece, digest) {
     + '<main>' + (prior ? panel('Previous', prior, 'previous') : '') + panel('Current', record, 'art') + '</main>'
     + (prior ? '<p>To recover a file without running code, replace SHA256 with the artwork or receipt hash saved at approval.</p>'
       + '<code>artifex edition --restore . --expect SHA256 --out ../recovered.' + format + '</code>' : '')
-    + edit
+    + (edit || '')
     + (record.settingsDigest ? '<p>The imported file provided settings. Replay checked the new artwork. Its embedded source details may differ from the imported file.</p>' : '')
     + (recipe.session ? '<p>Revise a recording with --set to keep the input log and seed.</p>'
+      : entry && format !== 'mp4' && !piece.play ? '<p>Open the studio and choose <b>Copy edition command</b>. Run it from this folder with Artifex installed to keep the selected still and controls in a new sibling folder.</p>'
       : '<p>For another edition, export from the studio and use --settings with that file and --from with this folder. Stills keep the selected frame. Films cover the full timeline.</p>')
     + '<p>Editable source · ' + escapeHtml(source) + ' · Artifex ' + escapeHtml(recipe.artifex) + ' · <a href="edition.json">File inventory and history</a></p>'
     + '<p>Keep this folder private. Only open trusted code. ' + (reference || prior?.reference ? 'References are labels. ' : '') + 'Keep approval evidence separately.</p></html>';
@@ -271,6 +287,10 @@ async function build(opts, cwd, dir, prior) {
   }
   const format = opts.format || prior?.format || still || (opts.session ? 'mp4' : external.piece.outputs.includes('vector') ? 'svg' : 'png');
   if (prior && prior.format !== format) throw refuse('keep the same format for comparison');
+  if (opts.frame) {
+    if (!external.piece.time || format === 'mp4' || prior?.recipe.session) throw refuse('--frame requires a timed still without a recording');
+    if (Number(opts.frame) > frameCount(external.piece)) throw refuse('--frame must be from 1 to ' + frameCount(external.piece));
+  }
   if (opts.session || prior?.recipe.session) {
     const input = opts.session ? path.resolve(cwd, opts.session) : path.resolve(cwd, opts.from, 'recording.session.json');
     const bytes = fs.readFileSync(input);
@@ -287,10 +307,13 @@ async function build(opts, cwd, dir, prior) {
     recording = path.join(dir, 'recording.session.json');
     fs.writeFileSync(recording, JSON.stringify({ ...saved, params: next.params }));
   }
-  const at = base?.t ?? 0;
+  const at = opts.frame ? (Number(opts.frame) - 1) / frameDen(external.piece) : base?.t ?? 0;
   if (!Number.isFinite(at) || at < 0 || at > 1) throw refuse('invalid saved playhead');
   const t = external.piece.time && !saved ? frameT(external.piece, at) : 0;
-  const studio = html(bundle(loadExternal(entry)), { count: 1, script: t ? 'window.__artifex.setT(' + t + ');' : '' });
+  const studio = html(bundle(loadExternal(entry)), {
+    count: 1, script: t ? 'window.__artifex.setT(' + t + ');' : '',
+    edition: format !== 'mp4' && !saved && !external.piece.play && studioEntry(source, external.piece),
+  });
   checkParses(studio);
   fs.writeFileSync(path.join(dir, 'studio.html'), studio);
   const art = 'art.' + format;

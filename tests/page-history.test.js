@@ -24,7 +24,7 @@ function openPage(replaceState, search = '', registry = null) {
         const max = this.max === undefined ? 100 : Number(this.max);
         const step = this.step === undefined ? 1 : Number(this.step);
         const clamped = Math.min(max, Math.max(min, Number(value)));
-        this._value = String(Math.min(max, min + Math.round((clamped - min) / step) * step));
+        this._value = String(this.step === 'any' ? clamped : Math.min(max, min + Math.round((clamped - min) / step) * step));
       },
     }),
   });
@@ -133,9 +133,55 @@ test('fractional parameter defaults and URL overrides agree with range controls 
     assert.equal(Number(range.max), 2);
     assert.equal(Number(range.step), 0.01);
     assert.equal(Number(range.value), expected, 'the thumb must retain the resolved fractional value');
-    assert.equal(Number(label.textContent), expected);
+    assert.equal(label.type, 'number');
+    assert.equal(Number(label.value), expected);
     assert.equal(api.manifest().params.warp, expected);
   }
+});
+
+test('the number and slider keep exact off-grid values through edits, URL reload and session replay', () => {
+  function registry(module) {
+    const params = { width: { min: 12, max: 120, value: 60, meaning: 'stroke width' } };
+    const still = { name: 'still', size: { w: 20, h: 20 }, params, draw(g, s) { g.fillRect(0, 0, s.params.width, 2); } };
+    module.exports = { still, live: { ...still, name: 'live', play: { hz: 10, step() {} } } };
+  }
+  let url;
+  const page = openPage((_state, _unused, next) => { url = next; }, '?piece=still', registry);
+  const [row, meaning, range] = page.elements.get('params').children;
+  const field = row.children[0];
+  assert.equal(field.type, 'number');
+  assert.equal(field.attributes['aria-label'], 'width exact value');
+  assert.equal(field.attributes['aria-describedby'], meaning.id);
+  assert.equal(Number(range.value), 60);
+  for (const width of [96, 96.125]) {
+    field.value = String(width);
+    field.oninput();
+    assert.equal(page.api.manifest().params.width, width);
+    assert.equal(Number(range.value), width);
+    const again = openPage(() => {}, url, registry);
+    const [label, , slider] = again.elements.get('params').children;
+    assert.equal(again.api.manifest().params.width, width);
+    assert.equal(Number(label.children[0].value), width);
+    assert.equal(Number(slider.value), width);
+  }
+  for (const invalid of ['', '121']) {
+    field.value = invalid;
+    field.oninput();
+    assert.equal(page.api.manifest().params.width, 96.125);
+  }
+  range.value = 72;
+  range.oninput();
+  assert.equal(Number(field.value), 72);
+  assert.equal(page.api.manifest().params.width, 72);
+  page.api.select('live');
+  page.advance(300);
+  const tick = page.api.read().play.tick;
+  assert.ok(tick > 0);
+  const live = page.elements.get('params').children[0].children[0];
+  live.value = '96';
+  live.oninput();
+  assert.equal(page.api.read().play.tick, tick);
+  assert.equal(page.api.saveSession().params.width, 96);
 });
 
 test('a piece that declares boxes opens at the address bar\'s box, rebuilds from its sliders and records the box', async () => {

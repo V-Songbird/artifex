@@ -24,7 +24,11 @@ npm run page                                                # Node-only HTML gal
 
 ### Keep an editable delivery
 
-Save [your first piece](#write-a-piece) as `first.cjs` in the checkout. With Node alone, make two editions and check the original.
+Save [your first piece](#write-a-piece) as `first.cjs`. With the `artifex` command installed, run `artifex edition ./first.cjs --out first --seed 7`. Open `first/index.html` and choose **Open studio**. Type `160` in the width field beside the slider. Choose **Copy edition command** and run it in a terminal opened **inside `first`**. If clipboard access is blocked, copy the selected text manually. Open the new folder’s `index.html` to compare the drawings. Each command creates a separate folder next to `first`.
+
+The command saves the seed, exact controls and displayed frame of a still at its original box size. For a timed still, `--frame 1` means the first frame. Films and recordings use separate export controls.
+
+From a checkout, these commands make the same two drawings and check the original.
 
 ```shell
 node tools/cli.js edition ./first.cjs --out out/first --seed 7
@@ -38,7 +42,13 @@ Open `out/wider/index.html` to compare the two drawings. **Restore previous stud
 node tools/cli.js edition --restore out/wider --expect SHA256 --out out/recovered.svg
 ```
 
-[Edit a loose still or check a folder after a move](docs/knowledge/command-line-tools.md#editable-editions).
+**Edit a loose still.** Keep the SVG or PNG and the trusted code that exported it, including its helpers. For a still from an edition with a `width` control, run the following from the folder holding those files. This starts a new history and keeps the original seed and frame.
+
+```shell
+artifex edition ./revision.cjs --settings ./art.svg --set width=160 --out ../wider
+```
+
+For PNG, use `--settings ./art.png`. To check a complete folder after moving it, run `artifex edition --check first --expect SHA256` with its saved receipt hash.
 
 ### Format, browser, and replay matrix
 

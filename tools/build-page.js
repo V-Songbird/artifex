@@ -519,6 +519,61 @@ function html(bundleInput, options = {}) {
   if (extraScript && /<!--|<script/i.test(extraScript)) {
     throw new Error('build: options.script contains a literal <!-- or <script');
   }
+  const edition = options.edition;
+  if (edition && !/^"\.\/source\/[\p{L}\p{M}\p{N}_. ()-]+"$/u.test(edition)) throw new Error('build: invalid edition source');
+  const editionControls = edition ? `
+    <div class="group">
+      <button type="button" id="copyEdition" aria-describedby="editionNote" disabled>Copy edition command</button>
+      <div class="note" id="editionNote">Run the command in this trusted folder to save the displayed still as a new edition alongside it.</div>
+      <div class="facts" id="editionStatus" role="status" aria-live="polite"></div>
+      <textarea id="editionCommand" aria-label="Edition command" rows="5" readonly hidden></textarea>
+    </div>` : '';
+  const editionScript = edition ? optionalScript`
+var copyEdition = document.getElementById('copyEdition');
+var command = document.getElementById('editionCommand');
+var statusNode = document.getElementById('editionStatus');
+var seedInput = document.getElementById('seed');
+function clearEdition() {
+  copyEdition.disabled = true;
+  command.hidden = true;
+  command.value = '';
+  statusNode.textContent = '';
+}
+seedInput.oninput = function () {
+  clearEdition();
+  if (seedInput.value !== '' && seedInput.validity.valid) seedInput.onchange();
+};
+copyEdition.onclick = async function () {
+  if (copyEdition.disabled) return;
+  stop();
+  var shown = recipe();
+  if (Object.keys(shown.params).some(function (k) { return !/^[\\p{L}\\p{M}\\p{N}_.][\\p{L}\\p{M}\\p{N}_.-]*$/u.test(k) || !Number.isFinite(shown.params[k]); })) {
+    statusNode.textContent = 'Use a studio export with --settings for these controls.';
+    return;
+  }
+  var text = 'artifex edition ' + ${JSON.stringify(edition)} + ' --from . --seed ' + shown.seed;
+  if (current.time) text += ' --frame ' + (piece.frameIndex(current, shown.t) + 1);
+  Object.keys(shown.params).forEach(function (k) { text += ' --set ' + k + '=' + shown.params[k]; });
+  var id = Array.from(crypto.getRandomValues(new Uint8Array(8)), function (v) { return v.toString(16).padStart(2, '0'); });
+  text += ' --out ../revision-' + id.join('');
+  command.value = text;
+  command.hidden = false;
+  statusNode.textContent = 'Copying command…';
+  try {
+    await navigator.clipboard.writeText(text);
+    if (command.value === text) statusNode.textContent = 'Copied. Run the command from this folder.';
+  } catch (e) {
+    if (command.value !== text) return;
+    command.select();
+    statusNode.textContent = 'Copy the selected command manually, then run it from this folder.';
+  }
+};
+` : '';
+  const editionOnFrame = edition ? optionalScript`
+  if (current !== base) statusNode.textContent = 'Return to the original box to copy a command.';
+  else if (seedInput.value === '' || Number(seedInput.value) !== solved.seed) statusNode.textContent = 'Enter a seed from 0 to 4294967295.';
+  else copyEdition.disabled = paramInputs.some(function (n) { return n.validity && !n.validity.valid; });
+` : '';
   const standalone = options.standalone || (options.player && options.count !== undefined);
   const withPlay = options.count === undefined || (meta ? meta.play !== false : true);
   const withFilm = options.count === undefined || withPlay || (meta ? meta.film !== false : true);
@@ -1504,6 +1559,14 @@ try {
   .row { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
   input[type=number] { font: inherit; width: 100px; background: #262932; color: var(--fg);
                        border: 1px solid var(--line); padding: 5px 7px; border-radius: 3px; }
+  #params .facts { display: flex; align-items: center; justify-content: space-between; gap: 6px; overflow-wrap: anywhere; }
+  #params input[type=number] { font-size: 13px; }
+  #params input:invalid { border-color: #e8705a; }
+  ${edition ? `#copyEdition:not(:disabled) { background: var(--accent); color: var(--bg); }
+  #editionNote, #editionStatus { font-size: 11px; color: var(--fg); }
+  #editionCommand { margin-top: 6px; padding: 8px; width: 100%; resize: vertical; color: var(--fg);
+                    font: inherit; font-size: 12px; line-height: 1.4; background: var(--bg); border: 1px solid var(--line); border-radius: 3px; }
+  #editionCommand:focus, #copyEdition:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }` : ''}
   input[type=range] { width: 100%; accent-color: var(--accent); }
   #previewMode { font: inherit; color: var(--fg); background: #262932; border: 1px solid #737681;
                  border-radius: 3px; min-height: 32px; padding: 5px 7px; width: 100%; }
@@ -1516,6 +1579,14 @@ try {
   .note { color: var(--dim); font-size: 10px; line-height: 1.5; margin-top: 8px; }
   .err { color: #e8705a; white-space: pre-wrap; line-height: 1.5; font-size: 11px; }
   a { color: var(--accent); }
+  @media (max-width: 720px) {
+    body:not(.player) .wrap { flex-direction: column; height: 100dvh; min-height: 0; }
+    body:not(.player) main { order: -1; flex: none; height: 40dvh; padding: 12px; }
+    body:not(.player) canvas { max-height: 100%; }
+    body:not(.player) aside { width: 100%; height: auto; min-height: 0; flex: 1; overflow-wrap: anywhere; }
+    .group { margin-top: 9px; padding-top: 9px; }
+    aside :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  }
   /* The live player: the piece alone, at the size of whatever frame holds the page. */
   body.player aside { display: none; }
   body.player main { position: fixed; inset: 0; padding: 0; }
@@ -1569,6 +1640,7 @@ try {
       <div class="note" id="paramnote" role="status" aria-live="polite"></div>
     </div>
 
+${editionControls}
     <div class="group" id="boxGroup" hidden>
       <div class="label">${caps('Box')}</div>
       <div id="boxes"></div>
@@ -1830,7 +1902,10 @@ function offerFilm() {
   });
 }
 
+${editionScript}
+var paramInputs = [];
 function buildParams() {
+  paramInputs = [];
   var host = document.getElementById('params');
   var keys = Object.keys(current.params);
   document.getElementById('paramsGroup').hidden = keys.length === 0;
@@ -1844,9 +1919,13 @@ function buildParams() {
     var lab = document.createElement('div');
     lab.className = 'facts';
     lab.textContent = k + ' ';
-    var val = document.createElement('b');
-    val.textContent = at;
-    lab.appendChild(val);
+    var exact = document.createElement('input');
+    exact.type = 'number';
+    exact.min = d.min; exact.max = d.max;
+    exact.step = 'any';
+    exact.required = true;
+    exact.value = at;
+    lab.appendChild(exact);
     // What the knob DOES, from the piece's own declaration. A slider labelled
     // only with its name asks the reader to guess, and a reader that cannot
     // read the source -- an agent, or anyone a page is handed to -- cannot.
@@ -1857,15 +1936,29 @@ function buildParams() {
     var r = document.createElement('input');
     r.type = 'range';
     r.min = d.min; r.max = d.max;
-    r.step = (d.max - d.min) / 200;
-    r.value = at;
+    // Keep the normal keyboard step when the thumb can land on this value.
+    function position(value) {
+      r.step = (d.max - d.min) / 200;
+      r.value = value;
+      if (Number(r.value) !== value) { r.step = 'any'; r.value = value; }
+    }
+    position(at);
     // A short name to reach it by, and the meaning read after it.
     r.setAttribute('aria-label', k);
     r.setAttribute('aria-describedby', why.id);
-    r.oninput = function () {
+    exact.setAttribute('aria-label', k + ' exact value');
+    exact.setAttribute('aria-describedby', why.id);
+    paramInputs.push(r, exact);
+    r.oninput = exact.oninput = function () {
       if (exportPauses) return;
-      overrides[k] = Number(r.value);
-      val.textContent = Number(r.value).toFixed(2);
+      var value = Number(this.value);
+      if (this.value === '' || !Number.isFinite(value) || value < d.min || value > d.max) {
+        setParamNote('Enter ' + k + ' between ' + d.min + ' and ' + d.max + '.');${edition ? ' clearEdition();' : ''}
+        return;
+      }
+      if (this === r) exact.value = value;
+      else position(value);
+      overrides[k] = value;
       resolve(true);
     };
     host.appendChild(lab);
@@ -1983,11 +2076,11 @@ function buildControls(ready) {
   document.getElementById('seed').disabled = locked;
   document.getElementById('reroll').disabled = locked;
   Array.prototype.forEach.call(box.children, function (b) { b.disabled = locked; });
-  Array.prototype.forEach.call(document.getElementById('params').children, function (n) { if (n.type === 'range') n.disabled = locked; });
+  paramInputs.forEach(function (n) { n.disabled = locked; });
   Array.prototype.forEach.call(document.getElementById('boxes').children, function (n) { if (n.type === 'range') n.disabled = locked; });
 }
 
-function failBuild(message) {
+function failBuild(message) {${edition ? ' clearEdition();' : ''}
   // A partial solve is diagnostic state, never a frame or an export recipe.
   solved = null;
   playSession = null;
@@ -2086,7 +2179,7 @@ var declared = {};
 // The frame the playhead asks for, spoken in place of its 0-1000 value.
 function frameText(at) { return current.time ? 'frame ' + (piece.frameIndex(current, at) + 1) + ' of ' + frameTotal : 'a still'; }
 
-function frame() {
+function frame() {${edition ? ' clearEdition();' : ''}
   if (!solved) return;
   if (playSession) return drawPlay(performance.now());
   // Set on request, so a GPU preview still drawing or a frame that fails to draw cannot leave it stale.
@@ -2147,8 +2240,8 @@ function frame() {
   showFrame(qt, ms, 'draw');
 }
 
-function showFrame(qt, ms, timingLabel) {
-  document.getElementById('tread').textContent = current.time ? qt.toFixed(3) + ' of 1' : 'a still';
+function showFrame(qt, ms, timingLabel) {${editionOnFrame}
+  document.getElementById('tread').textContent = current.time ? ${edition ? "frameText(qt) + ' · ' + qt.toFixed(3)" : "qt.toFixed(3) + ' of 1'"} : 'a still';
   // What the canvas shows, as the site names its own: piece, seed and frame.
   if (!player) c.setAttribute('aria-label', currentName + ', seed ' + solved.seed + ', ' + frameText(qt));
   facts.innerHTML = [

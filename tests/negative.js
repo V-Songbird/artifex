@@ -10395,8 +10395,8 @@ const MUTATIONS = [
   {
     why: 'moving a parameter slider restarts an interactive session at tick 0 instead of replaying its log silently',
     file: 'tools/build-page.js',
-    from: '      val.textContent = Number(r.value).toFixed(2);\n      resolve(true);',
-    to: '      val.textContent = Number(r.value).toFixed(2);\n      resolve();',
+    from: '      overrides[k] = value;\n      resolve(true);',
+    to: '      overrides[k] = value;\n      resolve();',
     expect: 'moving a parameter slider keeps a live play session by replaying its log silently, suppresses replayed sound cues while keeping live cues sounding, updates saved params and #paramnote, and resets on seed/piece/restart',
   },
   {

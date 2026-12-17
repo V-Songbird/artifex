@@ -136,6 +136,85 @@ test('edition shows a time-only change for frozen source and identifies the impo
   assert.equal((await edition('--check', file('later'), '--expect', later.id)).pinned, true);
 });
 
+test('a still studio copies the drawn frame and exact controls into a fresh editable edition', async (t) => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'artifex-studio-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const source = path.join(dir, 'diseño mío.cjs'), first = path.join(dir, 'first');
+  const piece = "module.exports = {name:'take',size:{w:20,h:20},outputs:['raster','vector'],boxes:{w:[10,40],h:[10,40]},"
+    + "time:{duration:1,hz:5,loop:false},params:{width:{min:12,max:120,value:60,meaning:'mark width'}},"
+    + "draw(g,s,t){g.fillRect(t*8,1,s.params.width,1)}};";
+  fs.writeFileSync(source, piece);
+  const run = (cwd, ...args) => {
+    const result = spawnSync(process.execPath, [CLI, 'edition', ...args, '--json'], { cwd, encoding: 'utf8', timeout: 60000 });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  function studio(folder, clipboard) {
+    const { document, elements, window } = require('./fake-page.js').fakePage();
+    const page = fs.readFileSync(path.join(folder, 'studio.html'), 'utf8');
+    assert.match(page, /<button [^>]*id="copyEdition"[^>]*>Copy edition command/);
+    require('node:vm').runInNewContext(page.match(/<script>([\s\S]*)<\/script>/)[1], {
+      window, document, navigator: { clipboard }, crypto: require('node:crypto').webcrypto,
+      performance, Blob, URL, setTimeout, clearTimeout, location: { search: '' }, history: { replaceState() {} }, cancelAnimationFrame() {}, addEventListener() {},
+    });
+    return { api: window.__artifex, button: elements.get('copyEdition'), command: elements.get('editionCommand'),
+      status: elements.get('editionStatus'), width: elements.get('params').children[0].children[0] };
+  }
+  const original = run(dir, source, '--out', first);
+  let copied;
+  const { api, button, command, width } = studio(first, { async writeText(value) { copied = value; } });
+  width.value = '96';
+  width.oninput();
+  api.setSeed(0);
+  api.setT(0.79);
+  await button.onclick();
+  assert.match(copied, /^artifex edition "\.\/source\/diseño mío\.cjs" --from \. --seed 0 --frame 4 --set width=96 --out \.\.\/revision-[0-9a-f]+$/);
+  const [, entry, args] = copied.match(/^artifex edition "([^"]+)" (.*)$/);
+  const next = run(first, entry, ...args.split(' '));
+  assert.equal(next.previousArtworkDigest, original.artworkDigest);
+  assert.equal(next.recipe.t, 0.75);
+  assert.equal(next.recipe.seed, 0);
+  assert.equal(next.recipe.params.width, 96);
+  assert.equal(next.settingsDigest, undefined);
+  const previous = copied;
+  await button.onclick();
+  assert.notEqual(copied, previous);
+  width.value = '';
+  width.oninput();
+  assert.equal(command.value, '');
+  assert.equal(button.disabled, true);
+  width.value = '80';
+  width.oninput();
+  assert.equal(button.disabled, false);
+  api.setBox(30, 30);
+  assert.equal(button.disabled, true);
+  const again = studio(next.directory, { async writeText() { throw Error('denied'); } });
+  assert.equal(Number(again.width.value), 96);
+  assert.equal(again.api.manifest().t, 0.75);
+  let selected = false;
+  again.command.select = () => { selected = true; };
+  await again.button.onclick();
+  assert.equal(selected, true);
+  assert.equal(again.command.hidden, false);
+  assert.match(again.command.value, /--frame 4 --set width=96/);
+  assert.match(again.status.textContent, /manually/);
+  again.api.render.drawFrame = () => { throw Error('draw failed'); };
+  again.api.setT(1);
+  assert.equal(again.command.value, '');
+  assert.equal(again.button.disabled, true);
+  for (const [loop, expected] of [[false, 1], [true, 0.8]]) {
+    fs.writeFileSync(source, piece.replace('loop:false', 'loop:' + loop));
+    assert.equal(run(dir, source, '--frame', '5', '--out', 'last-' + loop).recipe.t, expected);
+  }
+  const edition = require('../tools/edition.js');
+  for (const flags of [['0'], ['6'], ['1.5'], ['1e0'], ['1', '--frame', '2'], ['1', '--format', 'mp4'], ['1', '--session', 'missing']]) {
+    await assert.rejects(edition.main([source, '--out', 'bad', '--frame', ...flags], dir), /--frame/);
+  }
+  fs.writeFileSync(source, piece.replace(/time:.*?,params:/, 'params:'));
+  await assert.rejects(edition.main([source, '--out', 'bad', '--frame', '1'], dir), /--frame/);
+  assert.equal(fs.existsSync(path.join(dir, 'bad')), false);
+});
+
 test('doctor honors human help through the bin and consumes its edge path before looking for flags', async () => {
   const result = await runAsync(CLI, 'doctor', '--help', '--json', '--human');
   assert.equal(result.status, 0, result.stderr);
