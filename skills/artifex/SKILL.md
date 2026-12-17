@@ -10,13 +10,14 @@ metadata:
 
 # Artifex
 
-Subject-neutral authoring compiler, runtime engine, and verification toolkit ([subject neutrality](../../docs/knowledge/subject-neutrality.md), [verification limits](../../docs/knowledge/verification-culture.md)). Visual direction, subject matter, palette, and style come solely from the user brief or an explicitly requested [style pack](#named-styles).
+Subject-neutral engine ([subject neutrality](../../docs/knowledge/subject-neutrality.md), [verification limits](../../docs/knowledge/verification-culture.md)). Art direction comes only from the brief or a requested [style pack](#named-styles).
 
 ## Start here
 
 Export a .cjs piece with `module.exports`. Use literal imports below. In Node load it with `loadExternal` from `tools/piece-input.js`. Run `node "<library root>/tools/cli.js" --help --json` for commands. Use `artifex api <module>` for signatures.
 
-- `artifex edition ./piece.cjs --out v1` saves source, studio and verified artwork. Use trusted code. Choose **Copy edition command** and run it inside `v1` for original-size stills. Keep `--studio` to check the folder. `--frame N` starts at 1 for timed stills. Revise with `artifex edition ./v1/source/piece.cjs --from v1 --set key=value --out v2`. Open `v2/index.html` to compare. For a loose still use its trusted `./revision.cjs` with `--settings art.svg --set key=value` to keep the frame. `artifex edition --check v1 --expect SHA256` checks a saved receipt hash. `artifex edition --restore v2 --expect SHA256 --out copy.svg` copies the current or previous file by saved artwork or receipt hash. Neither runs piece code.
+- `artifex edition ./piece.cjs --out v1` saves source, studio and verified art. Run **Copy edition command** inside `v1`. Keep `--studio` for folder checks. `--frame` starts at 1. Compare in `v2/index.html` after `artifex edition ./v1/source/piece.cjs --from v1 --set key=value --out v2`. Loose stills need trusted `./revision.cjs` and `--settings art.svg`. Without running code, `artifex edition --check v1 --expect SHA256` checks a receipt and `artifex edition --restore v2 --expect SHA256 --out copy.svg` recovers by hash.
+- Trusted Node [work](../../README.md#edit-a-piece-in-node) with npm: `const w = require('artifex-engine').work('./piece.cjs')`. Inspect `w.info`, `w.sample({seed:7})`. Save with `await w.save('v1', edit, checks)`.
 - `artifex page --player ./piece.cjs` plays standalone. Omit `--player` for studio controls and exports.
 - `artifex still ./piece.cjs --check` for PNG or `--out image.svg` for SVG. See [stills, checks, layers](reference/library.md#stills-checks-and-layers).
 - `artifex film ./piece.cjs --check` for MP4. Use `artifex inspect ./piece.cjs` for a strip and metrics.

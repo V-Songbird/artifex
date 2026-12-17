@@ -22,6 +22,39 @@ npm run page                                                # Node-only HTML gal
 
 `artifex doctor --human` reports your Node version, detected browser, and which outputs (`svg`, `page`, `png`, `mp4`) are ready. The second command writes `out/automaton.svg` using Node alone, and `npm run page` bundles the registered examples into `out/index.html` — open that file in a browser to explore examples and export artwork.
 
+### Edit a piece in Node
+
+Run `npm install artifex-engine` in your project. Save [your first piece](#write-a-piece) as `first.cjs` and the following as `edit.cjs`. Run `node edit.cjs` from that folder. Use only trusted code and helpers. This example works offline with Node alone.
+
+```js
+const { work } = require('artifex-engine');
+
+async function edit() {
+  const w = work('./first.cjs');
+  const choices = [100, 160, 200].map(width => ({ params: { width } }));
+  console.log(w.info.controls, w.sample(choices[1]).svg);
+  console.log(await w.batch(choices, { observe: s => s.paths.length }));
+
+  const saved = await w.save('./wide', choices[1], {
+    width: s => s.state.params.width === 160,
+    twoShapes: s => s.paths.length === 2,
+  });
+  console.log(saved.id, saved.scope, saved.checks);
+  const resumed = work('./wide', saved.id);
+  console.log(resumed.info.params);
+}
+
+edit().catch(error => { console.error(error); process.exitCode = 1; });
+```
+
+Open `wide/index.html` and keep the receipt SHA-256 (`saved.id`) separately. `work(folder, id)` checks the receipt and files before running the saved code. Use editions from the same version. Interactive pieces and recordings are unsupported.
+
+- `w.sample(edit)` returns the solved state and, for vector pieces, SVG and ordered paths. Set any of `seed`, `frame` (starts at 1) and partial `params`. Each edit starts from `w.info`. Use `{}` for unchanged settings.
+- `await w.batch(edits, { workers, observe })` returns ordered `{ ok: true, value }` or `{ ok: false, error }` entries. Omit options for state and path comparisons, or use 1 to 8 workers and `observe(sample)` to select measurements.
+- `await w.save(newFolder, edit, checks, format)` requires one or more named checks. Each receives `(sample, stage)` and must return or resolve to exactly `true` before publication. Use state that supports structured cloning. Inspect `stage.directory` for the actual artwork. A single sample cannot verify final pixels, sound or a whole film. `saved.scope` describes replay and `saved.checks` lists passed checks. Format defaults to SVG when supported, otherwise PNG. Choose `'svg'`, `'png'` or `'mp4'` as available. Revisions keep their format.
+
+From a resumed edition, `resumed.fork('./replacement.cjs')` opens trusted replacement code outside the folder with compatible controls and timing. To combine branches of the same program, `resumed.merge(otherFolder, otherId)` returns an edit based on the last common receipt. To reverse a change in this history, use `resumed.undo(id)` or select fields with `resumed.undo(id, ['params.width', 'seed'])`. Both operations refuse conflicting changes. Preview the returned edit with `resumed.sample(edit)` before saving it to a new folder.
+
 ### Keep an editable delivery
 
 Save [your first piece](#write-a-piece) as `first.cjs`. With the `artifex` command installed, run `artifex edition ./first.cjs --out first --seed 7`. Open `first/index.html` and choose **Open studio**. Type `160` in the width field beside the slider. Choose **Copy edition command** and run it in a terminal opened **inside `first`**. If clipboard access is blocked, copy the selected text manually. Open the new folder’s `index.html` to compare the drawings. Each command creates a separate folder next to `first`.
@@ -131,6 +164,8 @@ npm install artifex-engine
 ```
 
 Import modules as `artifex-engine/core/<file>.js` or `artifex-engine/styles/kit.js`. The package built from this repository also carries the command-line tools, the registered examples and the agent skill behind one command. In a project that installed it, `npx --no-install artifex --help` lists every command in one line each, and `npx --no-install artifex still automaton --out automaton.svg` saves an example's frame in the current folder; `--no-install` keeps npx from fetching another package named `artifex`.
+
+With a local install, try `const w = require('artifex-engine').work('./first.cjs')` on [your first piece](#write-a-piece). Inspect `w.sample({ params: { width: 160 } }).paths`, then [compare settings and save a checked edition](docs/apis/work.md). Use only trusted code.
 
 ## Render and compare
 

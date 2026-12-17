@@ -43,6 +43,7 @@
     "!tools/markdown-samples.js"
   ],
   "exports": {
+    ".": "./tools/work.js",
     "./core/*.js": "./core/*.js",
     "./core/*": "./core/*.js",
     "./styles/kit.js": "./skills/artifex/styles/kit.js",
