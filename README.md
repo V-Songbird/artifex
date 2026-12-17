@@ -55,6 +55,21 @@ Open `wide/index.html` and keep the receipt SHA-256 (`saved.id`) separately. `wo
 
 From a resumed edition, `resumed.fork('./replacement.cjs')` opens trusted replacement code outside the folder with compatible controls and timing. To combine branches of the same program, `resumed.merge(otherFolder, otherId)` returns an edit based on the last common receipt. To reverse a change in this history, use `resumed.undo(id)` or select fields with `resumed.undo(id, ['params.width', 'seed'])`. Both operations refuse conflicting changes. Preview the returned edit with `resumed.sample(edit)` before saving it to a new folder.
 
+### Compare pixels before exporting
+
+With Microsoft Edge installed, run this separate Node script beside `first.cjs`. It prints the RGB values at (180, 100) for two rectangle widths.
+
+```js
+const { observe } = require('artifex-engine');
+const jobs = [100, 160].map(width => ({ params: { width }, frames: [1] }));
+observe('./first.cjs', jobs, ({ rgba, width }) => {
+  const i = 4 * (100 * width + 180);
+  return Array.from(rgba.slice(i, i + 3));
+}).then(rows => console.log(rows.map(row => row.samples[0].value)));
+```
+
+Use a trusted file or `{ folder, pin }` with the saved receipt. The callback runs in Edge without Node variables. Return small, finite JSON values. Choose increasing frames starting at 1. Add `audio: true` for a piece with sound to receive the offline `audio` buffer alongside playback `seconds`. For interactive files, use `{ ticks: [0, 1], inputs: [[{ kind: 'down', x: 10, y: 12 }]] }` to sample before and after a press. These measurements cover the requested Canvas samples and optional soundtrack. Check the exported file separately.
+
 ### Keep an editable delivery
 
 Save [your first piece](#write-a-piece) as `first.cjs`. With the `artifex` command installed, run `artifex edition ./first.cjs --out first --seed 7`. Open `first/index.html` and choose **Open studio**. Type `160` in the width field beside the slider. Choose **Copy edition command** and run it in a terminal opened **inside `first`**. If clipboard access is blocked, copy the selected text manually. Open the new folder’s `index.html` to compare the drawings. Each command creates a separate folder next to `first`.

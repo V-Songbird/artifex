@@ -52,3 +52,32 @@ For a program change, use `const revised = w.fork('./replacement.cjs')` from a p
 Supply one or more named functions in `checks`. Each receives `(sample, stage)` before publication and must return or resolve to exactly `true`. A throw, rejection or any other return stops the save. Checks receive separate copies, so use state that supports structured cloning. The temporary `stage.directory` contains `art.svg`, `art.png` or `art.mp4`. Inspect those bytes for checks on the delivered file. The sample describes one solved frame. It cannot establish final pixels, audio or every frame of a film.
 
 The result includes `directory`, `id`, `recipe`, replay `scope` and the names of passed `checks`. Replay measures reproducibility. The checks cover only the properties you tested. Keep the functions separately to run them again. Reopen the new folder with its id to continue from there.
+
+## Measure a drawing, soundtrack or interaction
+
+`await observe(source, jobs, project)` takes a trusted local file path or `{ folder, pin }` for a trusted edition. Use its separately kept receipt SHA-256 as `pin`. The edition must be from this version and have no recording. Its saved seed and controls supply the defaults. Each job can override `seed` and individual `params`.
+
+For a one-second piece at 24 frames per second with sound, compare the red channel of the first pixel and the peak of the left channel during each selected frame.
+
+```js
+const { observe } = require('artifex-engine');
+
+async function compare() {
+  const jobs = [7, 8].map(seed => ({ seed, frames: [1, 12, 24], audio: true }));
+  return observe('./film.cjs', jobs, ({ rgba, audio, seconds }) => {
+    const start = Math.round(seconds * audio.sampleRate);
+    const samples = audio.getChannelData(0).subarray(start, start + audio.sampleRate / 24);
+    const peak = samples.reduce((p, x) => Math.max(p, Math.abs(x)), 0);
+    return { red: rgba[0], peak };
+  });
+}
+
+compare().then(console.log);
+```
+
+Use a trusted synchronous arrow or function expression. It runs in the browser without access to variables from your Node script. Treat its arguments as read-only. Return small plain JSON values with finite numbers. Extract the values you need from typed arrays. An error in any sample rejects the batch.
+
+- Supply a nonempty array of jobs. Use strictly increasing whole `frames` from 1 through the frame count, or `[1]` for a still. Each callback receives `frame`, normalized playhead `t`, playback `seconds`, solved `state`, pixel dimensions `width` and `height`, and row-major `rgba` bytes. With `audio: true`, the piece must have sound. The callback receives the whole offline `AudioBuffer` as `audio`, otherwise `null`.
+- For an interactive file, supply `ticks` instead, in increasing order from 0. For example, `{ ticks: [0, 2], inputs: [[{ kind: 'down', x: 10, y: 12 }]] }` samples the initial state, presses at tick 1 and samples again after an empty tick. Give one input array per tick starting at 1, omitting any trailing empty arrays. The callback receives `tick` in place of `frame` and `t`, plus current `targets`, `description` and accumulated sound `cues`. Live cues describe events only. Audio rendering is unavailable for play.
+
+Results follow job order. Each gives `scope` (`canvas` or `play`), effective seed and params, width, height, `hz`, total `frames` or last advanced `ticks`, and audio metadata or `null`. Each entry in `samples` gives the requested frame and playhead or tick, playback seconds and the projected `value`. This covers the sampled Canvas drawings and requested offline soundtrack in one local headless Edge session. Check the delivered file separately for encoding, export effects and playback.

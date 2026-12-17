@@ -133,4 +133,16 @@ function open(source, directory, parent, forked = false) {
   };
 }
 
-module.exports = { work };
+async function observe(source, jobs, project) {
+  const media = require('./media.js');
+  if (typeof source === 'string') {
+    const file = path.resolve(source);
+    if (!fs.statSync(file).isFile()) throw new Error('observe: use { folder, pin } for an edition');
+    return media.observe(file, jobs, project);
+  }
+  const folder = path.resolve(source.folder);
+  const parent = pinned(folder, source.pin);
+  return media.observe(path.join(folder, parent.source), jobs, project, parent);
+}
+
+module.exports = { work, observe };
