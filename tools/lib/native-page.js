@@ -16,13 +16,35 @@ async function repaint() {
 }
 
 function controls() {
+  function luminance(color) {
+    const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
+    if (!rgb) return null;
+    const [r, g, b] = rgb.slice(1).map(channel => {
+      const v = Number(channel) / 255;
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+
+  function contrast(el) {
+    const style = getComputedStyle(el);
+    if (style.backgroundImage !== 'none' || style.opacity !== '1') return null;
+    const fg = luminance(style.color), bg = luminance(style.backgroundColor);
+    if (fg === null || bg === null) return null;
+    return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+  }
+
   const list = [];
   for (const el of document.querySelectorAll('button,input,select,textarea,a[href],summary,canvas,svg[viewBox],[role],[tabindex],[contenteditable]')) {
-    const { x, y, width, height } = el.getBoundingClientRect();
+    const { x, y, width, height } = Element.prototype.getBoundingClientRect.call(el);
     if (!width || !height) continue;
-    const label = el.getAttribute('aria-label') || el.labels?.[0]?.textContent || el.title || el.textContent || '';
-    list.push({ tag: el.localName, id: el.id.slice(0, 128), role: (el.getAttribute('role') || '').slice(0, 64),
-      label: label.trim().slice(0, 128), x, y, width, height });
+    // Named form children can shadow even inherited DOM methods and getters.
+    const attr = name => Element.prototype.getAttribute.call(el, name) || '';
+    const tag = Reflect.get(Element.prototype, 'localName', el);
+    const label = attr('aria-label') || (tag !== 'form' && el.labels?.[0]?.textContent) ||
+      attr('title') || Reflect.get(Node.prototype, 'textContent', el) || '';
+    list.push({ tag, id: attr('id').slice(0, 128), role: attr('role').slice(0, 64),
+      cssContrast: contrast(el), label: label.trim().slice(0, 128), x, y, width, height });
     if (list.length === 100) break;
   }
   return list;
@@ -30,10 +52,10 @@ function controls() {
 
 function center(selector) {
   const element = document.querySelector(selector);
-  const box = element?.getBoundingClientRect();
+  const box = element && Element.prototype.getBoundingClientRect.call(element);
   if (!box?.width || !box.height) throw new Error('view: no visible target for ' + selector);
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
-  if (!element.contains(document.elementFromPoint(x, y))) throw new Error('view: target center is obstructed or offscreen: ' + selector);
+  if (!Node.prototype.contains.call(element, document.elementFromPoint(x, y))) throw new Error('view: target center is obstructed or offscreen: ' + selector);
   return [x, y];
 }
 
@@ -133,7 +155,7 @@ async function session(client, context, width, height, action) {
     return Buffer.from(data, 'base64');
   }
   async function snap(out) {
-    if (typeof out !== 'string' || !/\.png$/i.test(out)) throw new Error('view: snap takes a new PNG path');
+    if (out !== undefined && (typeof out !== 'string' || !/\.png$/i.test(out))) throw new Error('view: snap takes a new PNG path');
     captures.push({ out, bytes: await capture() });
   }
 
@@ -143,12 +165,18 @@ async function session(client, context, width, height, action) {
   if (action) {
     context.phase = 'page action';
     // The action can be waiting outside CDP when the browser deadline expires.
-    const deadline = new Promise((_, reject) => {
+    signal.throwIfAborted();
+    // Resolve on abort so a synchronous action failure cannot orphan a rejection.
+    const { promise: deadline, resolve } = Promise.withResolvers();
+    signal.addEventListener('abort', resolve, { once: true });
+    try {
+      const pending = action({ run, input, key, snap, controls: () => run(controls) });
+      report.result = await Promise.race([deadline, pending]);
       signal.throwIfAborted();
-      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-    });
-    report.result = await Promise.race([deadline, action({ run, input, key, snap })]);
-    edge.pageErrors(client, context);
+      edge.pageErrors(client, context);
+    } finally {
+      signal.removeEventListener('abort', resolve);
+    }
   }
   return report;
 }
@@ -185,4 +213,4 @@ async function page(bytes, { type, width, height, timeoutMs = edge.TIMEOUT_MS, r
   });
 }
 
-module.exports = { page };
+module.exports = { page, dimensions };

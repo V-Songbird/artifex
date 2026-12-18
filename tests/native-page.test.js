@@ -1,6 +1,7 @@
 'use strict';
 
 const test = require('node:test');
+const { getEventListeners } = require('node:events');
 const assert = require('node:assert/strict');
 const edge = require('../tools/lib/edge-cdp.js');
 const { page } = require('../tools/lib/native-page.js');
@@ -11,11 +12,17 @@ function fixture(t) {
   const controller = new AbortController();
   const context = { signal: controller.signal, errors: [] };
   const events = [], frames = [], origin = 'http://127.0.0.1:1234';
-  const button = {
-    localName: 'button', id: 'go', textContent: 'Start', getAttribute: () => null,
-    contains: el => el === button,
-    getBoundingClientRect: () => ({ x: 1, y: 2, width: 10, height: 6 }),
-  };
+  class Node {
+    get textContent() { return this.text; }
+    contains(el) { return el === this; }
+  }
+  class Element extends Node {
+    get localName() { return this.tag; }
+    getAttribute(key) { return this.attrs[key] ?? null; }
+    getBoundingClientRect() { return { x: 1, y: 2, width: 10, height: 6 }; }
+  }
+  const button = Object.assign(new Element(), { tag: 'button', attrs: { id: 'go' }, text: 'Start' });
+  const style = { backgroundImage: 'none', opacity: '1', color: 'rgb(0, 0, 0)', backgroundColor: 'rgb(255, 255, 255)' };
   const document = {
     fonts: { ready: Promise.resolve() }, readyState: 'complete',
     querySelector: s => s === '#go' ? button : null, querySelectorAll: () => [button],
@@ -25,9 +32,10 @@ function fixture(t) {
   const client = {
     async send(name, params) {
       events.push([name, params]);
+      if (name === 'Input.dispatchMouseEvent' && params.type === 'mouseMoved') style.color = style.backgroundColor;
       if (name === 'Runtime.evaluate') {
-        const value = await Function('document', 'location', 'requestAnimationFrame', 'return ' + params.expression)(
-          document, { origin }, callback => { frames.push(true); callback(); });
+        const value = await Function('Element', 'Node', 'getComputedStyle', 'document', 'location', 'requestAnimationFrame', 'return ' + params.expression)(
+          Element, Node, () => style, document, { origin }, callback => { frames.push(true); callback(); });
         return { result: { value } };
       }
       if (name === 'Page.captureScreenshot') return { data: Buffer.from(String(frames.length)).toString('base64') };
@@ -38,7 +46,7 @@ function fixture(t) {
   const close = t.mock.fn();
   const serve = t.mock.method(edge, 'servePage', async () => ({ url: origin + '/', close }));
   const host = t.mock.method(edge, 'withEdge', (blank, options, work) => work(client, context));
-  return { events, host, serve, close, client, controller, context, document };
+  return { events, host, serve, close, client, controller, context, document, style };
 }
 
 test('viewport precedes scripts and one session captures both sides of real input commands', async t => {
@@ -120,4 +128,63 @@ test('navigation, page faults and a suspended action all release the server with
     return new Promise(() => {});
   }), /deadline/);
   assert.equal(close.mock.callCount(), 3);
+});
+
+test('named form children cannot hide the control or block selector input', async t => {
+  const { document } = fixture(t);
+  const form = document.querySelector('#go');
+  form.tag = 'form';
+  form.attrs.role = 'group';
+  for (const name of ['id', 'title', 'localName', 'labels', 'textContent', 'getAttribute', 'getBoundingClientRect', 'contains']) {
+    Object.defineProperty(form, name, { value: [{ textContent: 'shadow' }] });
+  }
+  const report = await page(html, { type: 'html' }, ({ input }) => input('#go'));
+  assert.deepEqual(report.controls, [{ tag: 'form', id: 'go', label: 'Start', role: 'group',
+    cssContrast: 21, x: 1, y: 2, width: 10, height: 6 }]);
+});
+
+test('live controls reflect hover CSS and unnamed snapshots retain bytes', async t => {
+  const { style } = fixture(t);
+  const report = await page(html, { type: 'html' }, async ({ input, controls, snap }) => {
+    await input('#go', [7, 5]);
+    await snap();
+    const current = await controls();
+    for (const change of [{ color: 'rgba(0, 0, 0, 0.5)' }, { backgroundImage: 'linear-gradient(red, blue)' },
+      { opacity: '0.5' }, { backgroundColor: 'rgba(0, 0, 0, 0)' }, { color: 'color(display-p3 1 0 0)' }]) {
+      const original = { ...style };
+      Object.assign(style, change);
+      assert.equal((await controls())[0].cssContrast, null);
+      Object.assign(style, original);
+    }
+    return current;
+  });
+  assert.equal(report.controls[0].cssContrast, 21);
+  assert.deepEqual(report.result, [{ ...report.controls[0], cssContrast: 1 }]);
+  assert.deepEqual(report.captures, [{ out: undefined, bytes: Buffer.from('6') }]);
+});
+
+test('action releases the deadline on success, rejection and synchronous failure during abort', async t => {
+  const { controller, context } = fixture(t);
+  const invoke = action => page(html, { type: 'html' }, action);
+  const listeners = () => getEventListeners(context.signal, 'abort').length;
+  await invoke(() => 1);
+  assert.equal(listeners(), 0);
+  await assert.rejects(invoke(async () => { throw new Error('async failure'); }), /async failure/);
+  assert.equal(listeners(), 0);
+  await assert.rejects(invoke(() => {
+    controller.abort(new Error('deadline'));
+    throw new Error('sync failure');
+  }), /sync failure/);
+  assert.equal(listeners(), 0);
+});
+
+test('expiry between the initial control scan and the action skips the callback', async t => {
+  const { document, controller } = fixture(t);
+  document.querySelectorAll = () => {
+    controller.abort(new Error('expired'));
+    return [];
+  };
+  const action = t.mock.fn();
+  await assert.rejects(page(html, { type: 'html' }, action), /expired/);
+  assert.equal(action.mock.callCount(), 0);
 });
