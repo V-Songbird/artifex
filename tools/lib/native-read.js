@@ -1,6 +1,7 @@
 'use strict';
 
 const { crc32, inflateSync } = require('node:zlib');
+const { createHash } = require('node:crypto');
 const { decodePng } = require('../measure-reference.js');
 const MAX_PIXELS = 50000000;
 
@@ -75,6 +76,71 @@ function extend(bounds, x, y) {
   return bounds;
 }
 
+function comparePixel(difference, rgba, reference, i, x, y) {
+  let delta = 0;
+  for (let c = i; c < i + 4; c++) delta = Math.max(delta, Math.abs(rgba[c] - reference[c]));
+  if (delta) {
+    difference.pixels++;
+    difference.max = Math.max(difference.max, delta);
+    difference.bounds = extend(difference.bounds, x, y);
+  }
+}
+
+function sha256(bytes) { return createHash('sha256').update(bytes).digest('hex'); }
+
+// Keep only private encoded bytes alive between steps. A pooled copy would
+// expose unrelated bytes through the returned Buffer's backing store.
+function copyBytes(bytes) {
+  const copy = Buffer.alloc(bytes.length);
+  copy.set(bytes);
+  return copy;
+}
+
+function frameRecord({ bytes, width, height, sha256, pixelSha256, difference }) {
+  return Object.defineProperties({ width, height, sha256, pixelSha256, difference: structuredClone(difference) }, {
+    png: { value: () => copyBytes(bytes) },
+    rgba: { value: () => readPng(bytes, 'frame').rgba },
+  });
+}
+
+function compareFrames(rows) {
+  if (!Array.isArray(rows) || !rows.length) fail('expected at least one draft');
+  const steps = rows[0]?.length;
+  const result = Array.from(rows, (row, draft) => {
+    if (!Array.isArray(row) || !row.length) fail(`draft ${draft} step 0: expected a nonempty array of PNGs`);
+    if (row.length !== steps) fail(`draft ${draft} step ${Math.min(row.length, steps)}: step counts must match`);
+    return [];
+  });
+  for (let step = 0; step < steps; step++) {
+    let reference;
+    const seen = new Map();
+    for (let draft = 0; draft < rows.length; draft++) {
+      const name = `draft ${draft} step ${step}`;
+      const input = rows[draft][step];
+      if (!Buffer.isBuffer(input)) fail(name + ' PNG: expected PNG bytes');
+      const bytes = copyBytes(input);
+      const digest = sha256(bytes);
+      let frame = seen.get(digest);
+      if (!frame || !frame.bytes.equals(bytes)) {
+        const decoded = readPng(bytes, name);
+        const { w: width, h: height, rgba } = decoded;
+        const difference = { pixels: 0, max: 0, bounds: null };
+        if (!reference) reference = decoded;
+        else {
+          if (width !== reference.w || height !== reference.h) fail(name + ' PNG dimensions must match draft 0');
+          for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+            comparePixel(difference, rgba, reference.rgba, 4 * (y * width + x), x, y);
+          }
+        }
+        frame = { bytes, width, height, sha256: digest, pixelSha256: sha256(rgba), difference };
+        seen.set(digest, frame);
+      }
+      result[draft].push(frameRecord(frame));
+    }
+  }
+  return result;
+}
+
 function preparePng({ against, regions, width, height } = {}) {
   if ((width !== undefined || height !== undefined) &&
       (![width, height].every(Number.isSafeInteger) || width <= 0 || height <= 0 || width * height > MAX_PIXELS)) {
@@ -132,15 +198,7 @@ function measurePng({ w: width, h: height, rgba }, ref, regions) {
         if (!pages.has(page)) pages.set(page, new Uint32Array(4096));
         pages.get(page)[rgb & 4095]++;
       }
-      if (ref) {
-        let delta = 0;
-        for (let c = i; c < i + 4; c++) delta = Math.max(delta, Math.abs(rgba[c] - ref.rgba[c]));
-        if (delta) {
-          difference.pixels++;
-          difference.max = Math.max(difference.max, delta);
-          difference.bounds = extend(difference.bounds, x, y);
-        }
-      }
+      if (ref) comparePixel(difference, rgba, ref.rgba, i, x, y);
     }
     const inks = [];
     for (const page of [...pages.keys()].sort((a, b) => a - b)) {
@@ -257,4 +315,4 @@ function wav(bytes, { against, ranges } = {}) {
   });
 }
 
-module.exports = { png, preparePng, wav };
+module.exports = { png, preparePng, compareFrames, wav };

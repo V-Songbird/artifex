@@ -3,7 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { crc32, deflateSync } = require('node:zlib');
-const { png, preparePng, wav } = require('../tools/lib/native-read.js');
+const { createHash } = require('node:crypto');
+const { png, preparePng, compareFrames, wav } = require('../tools/lib/native-read.js');
+const { png: writePng } = require('../tools/lib/native-write.js');
 
 function chunk(tag, data = Buffer.alloc(0)) {
   const b = Buffer.alloc(12 + data.length);
@@ -42,6 +44,64 @@ test('one changed alpha at the last pixel is counted only in regions that includ
   assert.deepEqual(report.regions[0].difference, { pixels: 0, max: 0, bounds: null });
   assert.deepEqual(report.regions[1].difference, report.difference);
   assert.deepEqual(png(image(), { against: image({ hidden: 4 }) }).difference, { pixels: 1, max: 4, bounds: [0, 0, 0, 0] });
+});
+
+test('frames compare each step with draft zero and distinguish encoded and pixel digests', () => {
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+  const still = image(), pixels = png(still).rgba();
+  const other = writePng(3, 2, { rgba: pixels });
+  const small = writePng(1, 1, { rgba: Uint8Array.of(1, 2, 3, 4) });
+  const changed = writePng(1, 1, { rgba: Uint8Array.of(0, 2, 3, 5) });
+  const [base, second, third] = compareFrames([
+    [still, small], [other, changed], [image({ hidden: 1, alpha: 250 }), small],
+  ]);
+  const zero = { pixels: 0, max: 0, bounds: null };
+  assert.deepEqual(base[0], {
+    width: 3, height: 2, sha256: digest(still), pixelSha256: digest(pixels), difference: zero,
+  });
+  assert.notEqual(second[0].sha256, base[0].sha256);
+  assert.deepEqual(second[0], { ...base[0], sha256: digest(other) });
+  assert.deepEqual(second[0].png(), other);
+  assert.deepEqual(base[1].difference, zero);
+  assert.deepEqual(second[1].difference, { pixels: 1, max: 1, bounds: [0, 0, 0, 0] });
+  assert.deepEqual(third[0].difference, { pixels: 2, max: 5, bounds: [0, 0, 2, 1] });
+  assert.deepEqual(third[1], base[1]);
+});
+
+test('duplicate frame records own their differences and expose only fresh exact copies', () => {
+  const input = image({ alpha: 254 }), expected = Buffer.from(input);
+  const [, [a], [b]] = compareFrames([[image()], [input], [Buffer.from(input)]]);
+  input.fill(0);
+  const bytes = a.png();
+  assert.ok(Buffer.isBuffer(bytes));
+  assert.equal(bytes.buffer.byteLength, expected.length);
+  bytes.fill(0);
+  const pixels = a.rgba();
+  assert.equal(pixels.constructor, Uint8Array);
+  pixels.fill(0);
+  a.difference.bounds.fill(0);
+  a.difference.max = 0;
+  assert.deepEqual(b.difference, { pixels: 1, max: 1, bounds: [2, 1, 2, 1] });
+  for (const frame of [a, b]) {
+    assert.deepEqual(frame.png(), expected);
+    assert.deepEqual(frame.rgba(), png(expected).rgba());
+  }
+});
+
+test('frame comparison identifies gaps, mismatched dimensions and corrupt lookalikes', () => {
+  const good = image(), corrupt = Buffer.from(good);
+  corrupt[corrupt.length - 1] ^= 1;
+  assert.throws(() => compareFrames([]), /draft/);
+  assert.throws(() => compareFrames([[]]), /draft 0 step 0/);
+  assert.throws(() => compareFrames(Array(1)), /draft 0 step 0/);
+  for (const row of [[good], [good, ,], [good, null], [good, good, good]]) {
+    assert.throws(() => compareFrames([[good, good], row]), /draft 1 step [12]/);
+  }
+  const swapped = writePng(2, 3, { rgba: new Uint8Array(24) });
+  for (const [bad, reason] of [[corrupt, /draft 2 step 1.*checksum/], [swapped, /draft 2 step 1.*dimensions/],
+    [image({ extra: [chunk('acTL')] }), /draft 2 step 1.*animated/]]) {
+    assert.throws(() => compareFrames([[good, good], [good, good], [good, bad]]), reason);
+  }
 });
 
 test('prepared PNG comparisons own their reference and return fresh regions per frame', () => {
