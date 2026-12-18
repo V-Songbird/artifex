@@ -125,12 +125,14 @@ function trials(source, base = {}) {
     if (observe !== undefined && typeof observe !== 'function') throw new Error('observe must be a function');
     // Resolve every slot before observers run or structured cloning can drop keys.
     const results = new Array(edits.length);
-    const groups = Array.from({ length: Math.min(workers, edits.length) }, () => []);
+    const groups = [];
+    let valid = 0;
     for (let i = 0; i < results.length; i++) {
       try {
         if (!Object.hasOwn(edits, i)) throw new Error('edit must be an object');
         const input = settings(edits[i], initial);
-        groups[i % groups.length].push({ i, input });
+        const group = valid++ % workers;
+        (groups[group] ??= []).push({ i, input });
       } catch (error) { results[i] = failure(error); }
     }
     checkSource(opened);
@@ -148,7 +150,7 @@ function trials(source, base = {}) {
 
     const active = new Set();
     try {
-      await Promise.all(groups.filter(group => group.length).map(async group => {
+      await Promise.all(groups.map(async group => {
         const data = { trialWorker: __filename, source: entry, sourceDigest, opened, base: initial, group, raw: !!observe };
         const rows = await runWorker(data, active);
         for (const { i, result } of rows) results[i] = result;

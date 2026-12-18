@@ -136,6 +136,26 @@ test('missing edits fail in place while explicit empty edits use the base', asyn
   }
 });
 
+test('only valid edits take turns on workers and a lone valid edit runs on the caller', async t => {
+  const { threadId } = require('node:worker_threads');
+  const file = fixture(t, false);
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('s.copies =', `
+    s.thread = process.getBuiltinModule('worker_threads').threadId;
+    s.copies =`));
+  const work = trials(file);
+  const observe = sample => sample.state.thread;
+  const missing = { ok: false, error: 'edit must be an object' };
+  const rows = await work.batch([{}, undefined, {}, undefined, {}, , {}], { workers: 2, observe });
+  const first = rows[0], second = rows[2];
+  assert.ok(first.ok && second.ok);
+  assert.notEqual(first.value, threadId);
+  assert.notEqual(second.value, threadId);
+  assert.notEqual(first.value, second.value);
+  assert.deepEqual(rows, [first, missing, second, missing, first, missing, second]);
+  assert.deepEqual(await work.batch([undefined, {}, undefined], { workers: 8, observe }),
+    [missing, { ok: true, value: threadId }, missing]);
+});
+
 test('zero settings survive JSON round trips before and after solving', async t => {
   const file = fixture(t);
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('min: 1, max: 4, value: 2', 'min: 0, max: 4, value: -0'));
