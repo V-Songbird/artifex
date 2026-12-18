@@ -32,9 +32,19 @@ function checkPath(file, output) {
   if (output ? stat : !stat?.isFile()) throw refuse((output ? 'choose a new PNG: ' : 'expected a regular file: ') + file);
 }
 
+// Keep snapshots and returned copies off the shared Buffer pool.
+function copyBytes(bytes) { return Buffer.from(new Uint8Array(bytes).buffer); }
+
+function snapshot(input, types, cwd) {
+  if (!Buffer.isBuffer(input)) return { path: filename(input, types, cwd) };
+  const bytes = copyBytes(input);
+  return { bytes, record: { sha256: digest(bytes) } };
+}
+
 function read(file) {
   checkPath(file, false);
-  const bytes = fs.readFileSync(file);
+  const data = fs.readFileSync(file);
+  const bytes = data.buffer.byteLength === data.length ? data : copyBytes(data);
   return { bytes, record: { path: file, sha256: digest(bytes) } };
 }
 
@@ -79,15 +89,19 @@ function publish(pending) {
   }
 }
 
-function copyPng(bytes) { return Buffer.from(bytes); }
+function format(bytes) {
+  if (bytes.toString('hex', 0, 8) === '89504e470d0a1a0a') return 'png';
+  if (bytes.toString('latin1', 0, 4) === 'RIFF') return 'wav';
+  throw refuse('give a Buffer containing PNG or WAV bytes');
+}
 
 // Keep just the checked PNG between calls, even for a long sequence of frames.
 function framePixels(bytes) { return decodePng(bytes, 'frame').rgba; }
 
 async function view(file, options = {}, action) {
   const cwd = process.cwd();
-  const input = filename(file, ['html', 'svg', 'png', 'wav'], cwd);
-  const type = path.extname(input).slice(1).toLowerCase();
+  const input = snapshot(file, ['html', 'svg', 'png', 'wav'], cwd);
+  const type = Object.hasOwn(input, 'bytes') ? format(input.bytes) : path.extname(input.path).slice(1).toLowerCase();
   const browser = type === 'html' || type === 'svg';
   const keys = ['against', type === 'wav' ? 'ranges' : 'regions'];
   if (browser) keys.push('timeoutMs', 'raster', 'out');
@@ -97,17 +111,22 @@ async function view(file, options = {}, action) {
     throw refuse(type + ' options are ' + keys.join(', '));
   }
   if (action !== undefined && (!browser || typeof action !== 'function')) throw refuse('give a callback only for HTML or SVG');
-  const { against, out, regions, ranges, ...settings } = options;
+  const against = Object.hasOwn(options, 'against') ? options.against : undefined;
+  const ref = against === undefined ? undefined : snapshot(against, [type === 'wav' ? 'wav' : 'png'], cwd);
+  const rest = Object.create(null);
+  for (const key of keys) if (key !== 'against' && Object.hasOwn(options, key)) rest[key] = options[key];
+  const { out, regions, ranges, ...settings } = rest;
   const destination = out === undefined ? undefined : filename(out, ['png'], cwd);
   if (destination) checkPath(destination, true);
-  const source = read(input);
-  const reference = against === undefined ? undefined : read(filename(against, [type === 'wav' ? 'wav' : 'png'], cwd));
+  const source = Object.hasOwn(input, 'path') ? read(input.path) : input;
+  const reference = ref && Object.hasOwn(ref, 'path') ? read(ref.path) : ref;
   const report = { type, source: source.record };
   if (reference) report.against = reference.record;
   const image = { regions, against: reference?.bytes };
   if (!browser) {
     const metrics = type === 'wav' ? wav(source.bytes, { ranges, against: reference?.bytes }) : png(source.bytes, image);
     Object.assign(report, metrics);
+    Object.defineProperty(report, 'bytes', { value: copyBytes.bind(null, source.bytes) });
     if (type === 'wav') {
       report.bits = metrics.bits;
       return Object.defineProperties(report, {
@@ -140,7 +159,7 @@ async function view(file, options = {}, action) {
     const metrics = measure(bytes);
     return Object.defineProperties(Object.assign(record, metrics), {
       rgba: { value: framePixels.bind(null, bytes) },
-      png: { value: copyPng.bind(null, bytes) },
+      png: { value: copyBytes.bind(null, bytes) },
     });
   }
   Object.assign(frame(report, initial), { controls, result });
@@ -149,7 +168,8 @@ async function view(file, options = {}, action) {
 
   // The callback may have edited inputs. Check both before creating any output.
   for (const record of [report.source, report.against]) {
-    if (record && read(record.path).record.sha256 !== record.sha256) throw refuse('file changed: ' + record.path);
+    if (!record || !Object.hasOwn(record, 'path')) continue;
+    if (read(record.path).record.sha256 !== record.sha256) throw refuse('file changed: ' + record.path);
   }
   publish(pending);
   return report;

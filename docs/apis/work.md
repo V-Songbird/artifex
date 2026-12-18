@@ -24,6 +24,22 @@ Paths resolve from the calling directory. Before saving any PNG, the browser wor
 
 The [Node examples](../../README.md#make-a-png-or-wav-in-node) create a picture and a recording, then edit fresh copies of their pixels and samples.
 
+Pass an encoded PNG or WAV Buffer to `view` as the input, as `against`, or both. You can also compare HTML or SVG captures against a PNG Buffer. Each Buffer is copied on input. Its record contains only `sha256`. For a PNG or WAV file or Buffer, each `report.bytes()` returns an independent copy of the measured encoding. JSON omits the bytes.
+
+For example, check a draft before saving it in a CommonJS file with `artifex-engine` installed locally.
+
+```js
+const { view, png } = require('artifex-engine');
+const { writeFileSync } = require('node:fs');
+
+async function save() {
+  const draft = await view(png(1, 1, { rgb: Uint8Array.of(20, 40, 60) }));
+  if (draft.opaque !== 1) throw new Error('Expected one opaque pixel');
+  writeFileSync('draft.png', draft.bytes(), { flag: 'wx' });
+}
+save().catch(error => { console.error(error); process.exitCode = 1; });
+```
+
 `png(width, height, { rgb })` or `png(width, height, { rgba })` takes positive integer dimensions up to 50 million pixels. Supply exactly three or four bytes per pixel in a Buffer, Uint8Array or Uint8ClampedArray, left to right from the top row. Alpha is straight. Encoding keeps all eight bits per channel, including RGB where alpha is zero.
 
 For exact comparisons, call `report.pcm()` on a WAV report from `view`. It returns the original signed integers in one `Int16Array` per channel for PCM16 or one `Int32Array` per channel for PCM24. For editing and encoding, `report.samples()` returns normalized `Float64Array` channels. Each call copies all frames in file channel order, regardless of the measured ranges. JSON omits both methods.

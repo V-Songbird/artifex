@@ -36,7 +36,7 @@ writeFileSync('pair.png', png(2, 1, { rgb }), { flag: 'wx' });
 writeFileSync('tone.wav', wav(48000, [tone], { bits: 24 }), { flag: 'wx' });
 ```
 
-Save the next example as `edit.cjs` beside those files and run `node edit.cjs`. Each call to `rgba()` or `samples()` gives you a fresh copy.
+Save the next example as `edit.cjs` beside those files and run `node edit.cjs`. Each call to `rgba()` or `samples()` gives you a fresh copy. For exact audio comparisons, `pcm()` returns signed integers in one `Int16Array` per channel for 16 bits or one `Int32Array` per channel for 24 bits.
 
 ```js
 const { view, png, wav } = require('artifex-engine');
@@ -46,7 +46,9 @@ async function edit() {
   const image = await view('pair.png');
   const rgba = image.rgba();
   rgba[1] = 255;
-  writeFileSync('edited.png', png(image.width, image.height, { rgba }), { flag: 'wx' });
+  const draft = await view(png(image.width, image.height, { rgba }), { against: image.bytes() });
+  if (draft.difference.pixels !== 1 || draft.rgba()[1] !== 255) throw new Error('Unexpected pixel edit');
+  writeFileSync('edited.png', draft.bytes(), { flag: 'wx' });
 
   const audio = await view('tone.wav');
   const channels = audio.samples();
@@ -87,7 +89,9 @@ async function look() {
 look().catch(error => { console.error(error); process.exitCode = 1; });
 ```
 
-`await view(file, options = {}, action)` measures the initial image or audio and returns the measurements with `source` and optional `against` records, each with an absolute `path` and `sha256`. Compare images against a same-size PNG, audio against a WAV with matching bit depth, rate, channels and length.
+`await view(file, options = {}, action)` measures the initial image or audio. Pass a path or an encoded PNG or WAV Buffer for either the input or `options.against`. Compare images against a same-size PNG, audio against a WAV with matching bit depth, rate, channels and length. The `source` and optional `against` records include `sha256`. Only files have an absolute `path`.
+
+For PNG and WAV inputs, `report.bytes()` returns a fresh Buffer of the exact bytes measured, even if you edit the original. JSON omits the bytes. HTML and SVG inputs require file paths.
 
 - Images report visible `bounds`, `nontransparent` and `opaque` counts, top opaque `inks` and optional `difference` with changed pixel count, largest channel delta and bounds. Pass `regions: [[x, y, width, height]]` for local measurements. Use plain sRGB PNG, static and noninterlaced, up to 8 bits per channel.
 - Audio reports `bits`, `frames`, `sampleRate`, `seconds`, channel count and `ranges`. Pass `ranges: [[start, end]]` in seconds for part of the recording. Each range includes per-channel `peak`, `rms` and absolute `loopStep` in PCM units, plus optional `difference`.
