@@ -33,11 +33,15 @@ Read `info` without running build stages or drawing. It gives the name, source d
 - `params` supplies any subset of declared controls as finite numbers within their inclusive bounds.
 - `frame` is an integer from 1 through `info.frames`. A still has only frame 1. A loop omits the repeated endpoint.
 
+Seed and parameter values of `-0` become `0` before solving, as in a saved JSON recipe.
+
 For vector output, `svg` contains the drawing with its recipe and `paths` holds the painted SVG path tags in order, including repetitions. Clip definitions are excluded. For raster-only pieces both fields are null. See `scope` for coverage. Pixels and audio remain unobserved. Equal path lists can still differ in clipping, and a change to state alone cannot prove a visible difference.
 
 ## Compare edits
 
 `await batch(edits, { workers, observe })` accepts an optional options object. Results follow input order. Each item is `{ ok: true, value }` or `{ ok: false, error }` with a message for a failed edit, build, drawing or observation.
+
+Use `{}` to sample the base. An array hole or `undefined` produces a failed item. The batch reads all settings before calling any observer. If a worker exits unexpectedly, the batch stops the other workers and rejects.
 
 By default each value reports settings, scope, changed top-level enumerable state keys (`stateChanged`) and a path comparison against the base. For vectors, `paths.count` is the new count and `orderedChanged` detects any difference in the sequence. The `added` and `removed` counts ignore order and count each copy separately. Without vector output, `paths` is null.
 

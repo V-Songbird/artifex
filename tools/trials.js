@@ -43,24 +43,25 @@ function compare(before, after) {
 
 const failure = error => ({ ok: false, error: String(error?.message || error) });
 
+// Recheck resolved files without executing them, including at worker startup.
+const fingerprint = file => createHash('sha256').update(readFileSync(file)).digest('hex');
+function checkSource(opened) {
+  for (const { file, digest } of opened) {
+    if (fingerprint(file) !== digest) throw new Error('trial source changed: ' + file + ' differs from the opened version');
+  }
+}
+
 function trials(source, base = {}) {
   if (!path.isAbsolute(source)) throw new Error('trials requires an absolute piece path');
   record(base, 'base');
-  const { piece, modules, library, directory } = loadExternal(source);
+  const { entry, piece, modules, library, directory } = loadExternal(source);
   if (piece.play || base.session) throw new Error('trials does not evaluate interactive sessions');
   const frames = frameCount(piece);
   const vector = piece.outputs.includes('vector');
   const scope = { state: true, paths: vector, pixels: false, audio: false };
   const sourceDigest = piece[Symbol.for('artifex.sourceDigest')];
 
-  // Check the files already resolved by loadExternal without executing them again.
-  const fingerprint = file => createHash('sha256').update(readFileSync(file)).digest('hex');
   const opened = modules.map(({ file }) => ({ file, digest: fingerprint(file) }));
-  function checkSource() {
-    for (const { file, digest } of opened) {
-      if (fingerprint(file) !== digest) throw new Error('trial source changed: ' + file);
-    }
-  }
 
   function settings(edit, defaults) {
     record(edit, 'edit');
@@ -76,9 +77,9 @@ function trials(source, base = {}) {
       if (!Object.hasOwn(piece.params, key)) throw new Error('unknown param: ' + String(key));
       const { min, max } = piece.params[key], value = changes[key];
       if (!Number.isFinite(value) || value < min || value > max) throw new Error(key + ' must be a finite number in [' + min + ', ' + max + ']');
-      params[key] = value;
+      params[key] = value || 0;
     }
-    return { seed, params, frame, t: (frame - 1) / frameDen(piece) };
+    return { seed: seed || 0, params, frame, t: (frame - 1) / frameDen(piece) };
   }
 
   const { seed = piece.seed, params = {}, t = 1 } = base;
@@ -87,7 +88,7 @@ function trials(source, base = {}) {
   const frame = Object.hasOwn(base, 'frame') ? base.frame : at;
   if (base.t !== undefined && frame !== at) throw new Error('base.frame conflicts with base.t');
   const initial = settings({ seed, params, frame }, {
-    params: Object.fromEntries(Object.entries(piece.params).map(([key, spec]) => [key, spec.value])),
+    params: Object.fromEntries(Object.entries(piece.params).map(([key, spec]) => [key, spec.value || 0])),
   });
   const info = structuredClone({
     name: piece.name, sourceDigest, ...initial, frames, time: piece.time, size: piece.size,
@@ -96,13 +97,13 @@ function trials(source, base = {}) {
     dependencies: { files: modules.map(m => path.relative(directory, m.file)), library },
   });
 
-  function sample(edit) {
-    checkSource();
-    return evaluate(edit);
+  function sample(edit = {}) {
+    const input = settings(edit, initial);
+    checkSource(opened);
+    return evaluate(input);
   }
 
-  function evaluate(edit = {}) {
-    const input = settings(edit, initial);
+  function evaluate(input) {
     const solved = solve(piece, input.seed, input.params);
     const error = solved.stages.error;
     if (error) throw new Error(error.stage + ': ' + error.message);
@@ -122,33 +123,39 @@ function trials(source, base = {}) {
     if (!Array.isArray(edits)) throw new Error('edits must be an array');
     if (!Number.isInteger(workers) || workers < 1 || workers > 8) throw new Error('workers must be an integer in [1, 8]');
     if (observe !== undefined && typeof observe !== 'function') throw new Error('observe must be a function');
-    checkSource();
+    // Resolve every slot before observers run or structured cloning can drop keys.
     const results = new Array(edits.length);
-    if (workers === 1 || edits.length < 2) {
+    const groups = Array.from({ length: Math.min(workers, edits.length) }, () => []);
+    for (let i = 0; i < results.length; i++) {
+      try {
+        if (!Object.hasOwn(edits, i)) throw new Error('edit must be an object');
+        const input = settings(edits[i], initial);
+        groups[i % groups.length].push({ i, input });
+      } catch (error) { results[i] = failure(error); }
+    }
+    checkSource(opened);
+    if (groups.length < 2) {
       let before;
-      for (const [i, edit] of edits.entries()) {
+      for (const { i, input } of groups[0] || []) {
         try {
-          const current = evaluate(edit);
-          const value = observe ? await observe(current) : compare(before ??= evaluate(), current);
+          const current = evaluate(input);
+          const value = observe ? await observe(current) : compare(before ??= evaluate(initial), current);
           results[i] = { ok: true, value };
         } catch (error) { results[i] = failure(error); }
       }
       return results;
     }
 
-    // Validate before structured cloning can discard keys or coerce prototypes.
-    const groups = Array.from({ length: Math.min(workers, edits.length) }, () => []);
-    for (const [i, edit] of edits.entries()) {
-      try {
-        const { seed, frame, params } = settings(edit, initial);
-        groups[i % groups.length].push({ i, edit: { seed, frame, params } });
-      } catch (error) { results[i] = failure(error); }
+    const active = new Set();
+    try {
+      await Promise.all(groups.filter(group => group.length).map(async group => {
+        const data = { trialWorker: __filename, source: entry, sourceDigest, opened, base: initial, group, raw: !!observe };
+        const rows = await runWorker(data, active);
+        for (const { i, result } of rows) results[i] = result;
+      }));
+    } finally {
+      await Promise.all([...active].map(worker => worker.terminate()));
     }
-    await Promise.all(groups.filter(group => group.length).map(async group => {
-      const data = { trialWorker: __filename, source, sourceDigest, base: initial, group, raw: !!observe };
-      const rows = await runWorker(data);
-      for (const { i, result } of rows) results[i] = result;
-    }));
     if (observe) {
       for (const row of results) {
         if (!row.ok) continue;
@@ -161,13 +168,19 @@ function trials(source, base = {}) {
   return { info, sample, batch };
 }
 
-function runWorker(data) {
+function runWorker(data, active) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(__filename, { workerData: data });
+    active.add(worker);
     const rows = [];
-    worker.on('message', row => rows.push(row));
+    worker.on('message', row => {
+      if (Object.hasOwn(row, 'batchError')) reject(new Error(row.batchError));
+      else rows.push(row);
+    });
     worker.once('error', reject);
+    worker.once('messageerror', reject);
     worker.once('exit', code => {
+      active.delete(worker);
       if (code || rows.length !== data.group.length) reject(new Error('trial worker exited early: ' + code));
       else resolve(rows);
     });
@@ -175,16 +188,20 @@ function runWorker(data) {
 }
 
 if (parentPort && workerData?.trialWorker === __filename) {
-  const { source, sourceDigest, base, group, raw } = workerData;
+  const { source, sourceDigest, opened, base, group, raw } = workerData;
+  checkSource(opened);
   const work = trials(source, base);
-  if (work.info.sourceDigest !== sourceDigest) throw new Error('trial source changed');
-  work.batch(group.map(row => row.edit), raw ? { observe: value => value } : {}).then(results => {
+  const files = opened.map(({ file }) => path.relative(path.dirname(source), file));
+  if (work.info.sourceDigest !== sourceDigest || !isDeepStrictEqual(work.info.dependencies.files, files)) {
+    throw new Error('trial source changed');
+  }
+  work.batch(group.map(({ input: { seed, frame, params } }) => ({ seed, frame, params })), raw ? { observe: value => value } : {}).then(results => {
     for (const [index, result] of results.entries()) {
       const { i } = group[index];
       try { parentPort.postMessage({ i, result }); }
       catch (error) { parentPort.postMessage({ i, result: failure(error) }); }
     }
-  });
+  }).catch(error => parentPort.postMessage({ batchError: failure(error).error }));
 }
 
 module.exports = { trials };

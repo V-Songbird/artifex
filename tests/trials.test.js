@@ -122,3 +122,68 @@ test('detect changed helper bytes before workers can execute the replacement', a
   await assert.rejects(work.batch([{}]), /trial source changed/);
   await assert.rejects(work.batch([{}, {}], { workers: 2 }), /trial source changed/);
 });
+
+test('missing edits fail in place while explicit empty edits use the base', async t => {
+  const work = trials(fixture(t));
+  const edits = [{ seed: 7 }, undefined, , {}, { seed: 9 }];
+  const observe = ({ seed }) => seed;
+  const missing = { ok: false, error: 'edit must be an object' };
+  for (const workers of [1, 2, 8]) {
+    assert.deepEqual(await work.batch(edits, { workers, observe }), [
+      { ok: true, value: 7 }, missing, missing, { ok: true, value: work.info.seed }, { ok: true, value: 9 },
+    ]);
+    assert.deepEqual(await work.batch([undefined], { workers }), [missing]);
+  }
+});
+
+test('zero settings survive JSON round trips before and after solving', async t => {
+  const file = fixture(t);
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('min: 1, max: 4, value: 2', 'min: 0, max: 4, value: -0'));
+  const work = trials(file, { seed: -0 });
+  assert.equal(work.info.seed, 0);
+  assert.equal(work.info.params.n, 0);
+  const edit = { seed: -0, params: { n: -0 } };
+  const restored = work.sample(JSON.parse(JSON.stringify(edit)));
+  assert.deepEqual(work.sample(edit), restored);
+  for (const workers of [1, 2]) {
+    const rows = await work.batch([{}, edit], { workers, observe: sample => sample.state.params.n });
+    assert.deepEqual(rows, [{ ok: true, value: 0 }, { ok: true, value: 0 }]);
+  }
+});
+
+test('observers cannot change later settings in the same batch', async t => {
+  const work = trials(fixture(t));
+  for (const workers of [1, 2]) {
+    const edits = [{ seed: 1 }, { seed: 2 }];
+    const rows = await work.batch(edits, { workers, observe({ seed }) {
+      edits[1].seed = 3;
+      return seed;
+    } });
+    assert.deepEqual(rows.map(row => row.value), [1, 2]);
+  }
+});
+
+test('validate source after reading edits and before starting workers', async t => {
+  const file = fixture(t);
+  const work = trials(file);
+  const edit = { get seed() {
+    fs.writeFileSync(file, 'throw new Error("replacement executed");');
+    return 1;
+  } };
+  await assert.rejects(work.batch([edit, {}], { workers: 2 }), /trial source changed/);
+});
+
+test('an early exit stops the remaining worker before the batch rejects', async t => {
+  const { Worker } = require('node:worker_threads');
+  const terminate = t.mock.method(Worker.prototype, 'terminate');
+  const file = fixture(t);
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('s.copies =', `
+    if (process.getBuiltinModule('worker_threads').isMainThread) throw new Error('expected worker');
+    if (s.seed === 1) process.exit(3);
+    setTimeout(() => {}, 5000);
+    s.copies =`));
+  const work = trials(file);
+  await assert.rejects(work.batch([{ seed: 1 }, { seed: 2 }], { workers: 2, observe: s => s.seed }), /worker exited early: 3/);
+  assert.equal(terminate.mock.callCount(), 1);
+  assert.equal(terminate.mock.calls[0].this.threadId, -1);
+});
