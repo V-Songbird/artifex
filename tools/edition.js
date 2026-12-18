@@ -11,7 +11,7 @@ const { bundle, html, checkParses } = require('./build-page.js');
 const { replay, manifestOf } = require('./replay.js');
 const { VERSION, frameCount, frameDen, frameIndex, frameT } = require('../core/piece.js');
 
-const USAGE = 'usage: artifex edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--frame N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--studio ID] [--expect SHA256] [--fork]] [--reference ID] [--session FILE] [--json] | artifex edition --check DIR [--expect SHA256] [--json] | artifex edition --restore DIR --expect SHA256 --out NEW_FILE [--json]';
+const USAGE = 'usage: artifex edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--frame N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--studio ID] [--expect SHA256] [--fork] [--history-bytes N]] [--reference ID] [--session FILE] [--json] | artifex edition --check DIR [--expect SHA256] [--json] | artifex edition --restore DIR --expect SHA256 --out NEW_FILE [--json]';
 const examples = [
   'Check the folder against a separately saved receipt SHA-256. No code runs.',
   '  artifex edition --check v1 --expect SHA256',
@@ -34,7 +34,7 @@ const digestOf = (external) => external.piece[Symbol.for('artifex.sourceDigest')
 
 function optionsOf(args) {
   const options = { fork: { type: 'boolean' }, json: { type: 'boolean' }, set: { type: 'string', multiple: true } };
-  for (const name of ['out', 'format', 'seed', 'frame', 'from', 'studio', 'reference', 'check', 'restore', 'expect', 'session', 'settings']) options[name] = { type: 'string' };
+  for (const name of ['out', 'format', 'seed', 'frame', 'from', 'studio', 'reference', 'check', 'restore', 'expect', 'session', 'settings', 'history-bytes']) options[name] = { type: 'string' };
   let parsed;
   try { parsed = parseArgs({ args, options, allowPositionals: true, tokens: true }); }
   catch (error) { throw refuse(error.message); }
@@ -57,6 +57,10 @@ function optionsOf(args) {
     if (positionals.length || [...seen].some((k) => !['check', 'expect', 'json'].includes(k))) throw refuse('--check only reads a folder, optionally with --expect');
     return values;
   }
+  const limit = values['history-bytes'];
+  if (limit !== undefined && (!values.from || !/^[1-9]\d*$/.test(limit) || !Number.isSafeInteger(Number(limit)))) {
+    throw refuse('use --history-bytes with --from and a positive whole number of bytes up to ' + Number.MAX_SAFE_INTEGER);
+  }
   if (values.fork && (!values.from || !/^[a-f0-9]{64}$/.test(values.expect) || values.studio || values.settings || values.session)) {
     throw refuse('use --fork with trusted replacement source, --from DIR and --expect SHA256, without --studio, --settings or --session');
   }
@@ -71,16 +75,29 @@ function optionsOf(args) {
   return { ...values, piece: positionals[0] };
 }
 
+function fileHash(file, buffer = Buffer.allocUnsafe(256 * 1024)) {
+  const digest = createHash('sha256');
+  const fd = fs.openSync(file, 'r');
+  try {
+    let count;
+    while ((count = fs.readSync(fd, buffer)) > 0) digest.update(buffer.subarray(0, count));
+    return digest.digest('hex');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 // A receipt is data only. Walk actual entries, never paths supplied by the receipt.
 function inventory(dir) {
   const files = Object.create(null);
+  const buffer = Buffer.allocUnsafe(256 * 1024);
   function visit(folder) {
     for (const item of fs.readdirSync(folder, { withFileTypes: true })) {
       const file = path.join(folder, item.name);
       const name = slash(path.relative(dir, file));
       if (item.isDirectory()) visit(file);
       else if (!item.isFile() || name.includes('\\')) throw refuse('expected a regular file at ' + name);
-      else if (name !== 'edition.json') files[name] = hash(fs.readFileSync(file));
+      else if (name !== 'edition.json') files[name] = fileHash(file, buffer);
     }
   }
   visit(dir);
@@ -129,12 +146,25 @@ function ancestors(dir, saved) {
   return result;
 }
 
-function inspect(dir, expected) {
+function readReceipt(dir, expected) {
   const file = path.join(dir, 'edition.json');
   if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw refuse('missing edition.json in ' + dir);
   const bytes = fs.readFileSync(file);
   const id = hash(bytes);
   if (expected !== undefined && expected !== id) throw refuse('edition.json differs from the separately saved SHA-256');
+  return { bytes, id };
+}
+
+function checkReceipt(dir, expected) {
+  return readReceipt(dir, expected).id;
+}
+
+function inspect(dir, expected) {
+  return inspectArchive(dir, expected).saved;
+}
+
+function inspectArchive(dir, expected) {
+  const { bytes, id } = readReceipt(dir, expected);
   let saved;
   try { saved = JSON.parse(bytes); } catch { throw refuse('cannot read edition.json as JSON'); }
   if (saved?.version !== 1 || !formats.includes(saved.format) || !saved.files || !saved.recipe
@@ -145,9 +175,9 @@ function inspect(dir, expected) {
     if (actual[name] !== saved.files[name]) throw refuse(name + ' differs from the saved edition');
   }
   for (const name of Object.keys(actual)) if (!Object.hasOwn(saved.files, name)) throw refuse('unexpected file ' + name + ' in the edition');
-  ancestors(dir, saved);
+  const chain = ancestors(dir, saved);
   const { version, studioId, clock, fork, format, source, sourceDigest, settingsDigest, recipe, reference, history, scope, detail, node, browser, files } = saved;
-  return { version, studioId, clock, fork, format, source, sourceDigest, settingsDigest, recipe, reference, history, scope, detail, node, browser, files, id };
+  return { chain, saved: { version, studioId, clock, fork, format, source, sourceDigest, settingsDigest, recipe, reference, history, scope, detail, node, browser, files, id } };
 }
 
 function requireNewPath(dest) {
@@ -162,21 +192,25 @@ function requireNewPath(dest) {
 
 // Only a saved receipt's actual bytes can bind an approval to the artwork it listed.
 function restore(dir, expected, dest) {
-  const saved = inspect(dir);
+  const { saved, chain } = inspectArchive(dir);
   const { id, files, format } = saved;
   const art = 'art.' + format, previous = 'previous.' + format;
   if (path.extname(dest).toLowerCase() !== '.' + format) throw refuse('give the recovered file a .' + format + ' extension');
-  const candidates = [{ id, artwork: art }, ...ancestors(dir, saved)];
+  const candidates = [{ id, artwork: art }, ...chain];
   const match = candidates.find((item) => expected === item.id || expected === files[item.artwork]);
   if (!match) throw refuse('no current or previous match, use the saved artwork SHA-256 or check the original folder');
   const file = match.artwork, matchedBy = expected === match.id ? 'receipt' : 'artwork';
-  const bytes = fs.readFileSync(path.join(dir, file));
-  if (hash(bytes) !== files[file]) throw refuse('artwork changed while reading');
   requireNewPath(dest);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.writeFileSync(dest, bytes, { flag: 'wx' });
+  fs.copyFileSync(path.join(dir, file), dest, fs.constants.COPYFILE_EXCL);
+  try {
+    if (fileHash(dest) !== files[file]) throw refuse('artwork changed while reading');
+  } catch (error) {
+    fs.unlinkSync(dest);
+    throw error;
+  }
   return { check: 'restore', slot: file === art ? 'current' : file === previous ? 'previous' : 'ancestor', matchedBy, artworkDigest: files[file],
-    outputs: [{ path: dest, bytes: bytes.length }] };
+    outputs: [{ path: dest, bytes: fs.statSync(dest).size }] };
 }
 
 // Preserve literal relative imports, including JSON. Never gather an entire project tree.
@@ -306,7 +340,26 @@ function view(record, prior, piece, digest) {
     + '<p>Keep this folder private. Only open trusted code. ' + (reference || prior?.reference ? 'References are labels. ' : '') + 'Keep approval evidence separately.</p></html>';
 }
 
-async function build(opts, cwd, dir, prior) {
+function historyCopies(from, { saved, chain }, limit) {
+  const { format } = saved;
+  const names = [['art.' + format, 'previous.' + format], ['studio.html', 'previous.html'], ['edition.json', 'previous.json']];
+  for (const { receipt, artwork, index } of chain) {
+    const stem = 'archive/' + index;
+    if (receipt) names.push([receipt, stem + '.json']);
+    names.push([artwork, stem + '.' + format]);
+  }
+  let total = 0;
+  const copies = names.map(([name, to]) => {
+    const file = path.join(from, name);
+    const size = fs.statSync(file).size;
+    total += size;
+    return { file, to, size, digest: name === 'edition.json' ? saved.id : saved.files[name] };
+  });
+  if (total > limit) throw refuse('history needs ' + total + ' bytes, above the ' + limit + ' byte limit. Keep the original folder or raise --history-bytes');
+  return copies;
+}
+
+async function build(opts, cwd, dir, prior, copies) {
   const external = loadExternal(opts.piece, cwd);
   const time = external.piece.time;
   const clock = time ? { duration: time.duration, hz: time.hz, loop: !!time.loop } : null;
@@ -384,21 +437,15 @@ async function build(opts, cwd, dir, prior) {
     : format === 'png' ? 'PNG matched within pixel tolerances (up to 4 levels on 0.2% of pixels).'
       : 'MP4 matched sampled frames (up to 24 at 240 px wide) and the soundtrack when present. Review the full film separately.';
   const history = prior ? [...prior.history, historyRow(prior)] : [];
-  if (prior) {
-    const from = path.resolve(cwd, opts.from);
-    const copies = [[art, 'previous.' + format], ['studio.html', 'previous.html'], ['edition.json', 'previous.json']];
-    for (const { receipt, artwork, index } of ancestors(from, prior)) {
-      const stem = 'archive/' + index;
-      if (receipt) copies.push([receipt, stem + '.json']);
-      copies.push([artwork, stem + '.' + format]);
-    }
-    for (const [name, to] of copies) {
-      const copied = path.join(dir, to);
-      fs.mkdirSync(path.dirname(copied), { recursive: true });
-      fs.copyFileSync(path.join(from, name), copied, fs.constants.COPYFILE_EXCL);
-      const expected = name === 'edition.json' ? prior.id : prior.files[name];
-      if (hash(fs.readFileSync(copied)) !== expected) throw refuse('previous edition changed while copying');
-    }
+  // Bind inherited files to the parent's hashes. The staged inspection checks the copies themselves.
+  const files = inventory(dir);
+  for (const { file, to, size, digest } of copies) {
+    const copied = path.join(dir, to);
+    fs.mkdirSync(path.dirname(copied), { recursive: true });
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size !== size) throw refuse('previous edition changed while copying');
+    fs.copyFileSync(file, copied, fs.constants.COPYFILE_EXCL);
+    files[to] = digest;
   }
   const record = {
     version: 1, studioId, clock, ...(opts.fork && { fork: true }), format, source, sourceDigest: digestOf(external), recipe: checked.manifest,
@@ -406,7 +453,6 @@ async function build(opts, cwd, dir, prior) {
     reference: opts.reference ?? null, history, scope, detail: checked.detail, node: process.version,
     ...(checked.browser && { browser: checked.browser }),
   };
-  const files = inventory(dir);
   const page = view(record, prior, external.piece, files[art]);
   fs.writeFileSync(path.join(dir, 'index.html'), page);
   files['index.html'] = hash(page);
@@ -423,8 +469,13 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), print
       + ' by ' + result.matchedBy + ' SHA-256. No piece code ran.\nArtwork SHA-256: ' + result.artworkDigest);
     return result;
   }
-  if (!opts.check) {
-    const prior = opts.from && inspect(path.resolve(cwd, opts.from), opts.expect);
+  let saved;
+  if (opts.check) saved = inspect(dir, opts.expect);
+  else {
+    const from = opts.from && path.resolve(cwd, opts.from);
+    const archive = from && inspectArchive(from, opts.expect);
+    const prior = archive?.saved;
+    const copies = archive ? historyCopies(from, archive, Number(opts['history-bytes'] ?? 2 ** 30)) : [];
     if (opts.fork) {
       if (prior.clock === undefined) throw refuse('make an ordinary edit first to save the original timeline before using --fork');
       if (prior.recipe.session || prior.files['recording.session.json']) throw refuse('cannot fork a recording');
@@ -441,13 +492,13 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), print
     fs.mkdirSync(path.dirname(dir), { recursive: true });
     const stage = fs.mkdtempSync(path.join(path.dirname(dir), '.edition-'));
     try {
-      await build(opts, cwd, stage, prior);
-      const staged = inspect(stage);
+      await build(opts, cwd, stage, prior, copies);
+      saved = inspect(stage);
       if (beforePublish) {
-        await beforePublish({ ...staged, directory: stage });
-        inspect(stage, staged.id);
+        await beforePublish({ ...saved, directory: stage });
+        saved = inspect(stage, saved.id);
       }
-      if (prior) inspect(path.resolve(cwd, opts.from), prior.id);
+      if (prior) inspect(from, prior.id);
       requireNewPath(dir);
       fs.renameSync(stage, dir);
     } catch (error) {
@@ -455,7 +506,6 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), print
       throw error;
     }
   }
-  const saved = inspect(dir, opts.check ? opts.expect : undefined);
   const file = (name) => path.join(dir, name);
   const redraw = hint('replay', quote(file('art.' + saved.format)), '--piece', quote(file('revision.cjs')), '--json');
   const summary = opts.check ? 'Inventory matches' + (opts.expect ? ' the pinned receipt' : ' the local receipt') + '. No piece code ran. Artwork was not redrawn.' : saved.scope;
@@ -474,5 +524,5 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), print
   return record;
 }
 
-module.exports = { main, inspect, USAGE };
+module.exports = { main, inspect, checkReceipt, USAGE };
 if (require.main === module) cli(main);

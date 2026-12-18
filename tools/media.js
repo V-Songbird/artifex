@@ -1,5 +1,9 @@
 'use strict';
 
+if (require.main === module) {
+  console.log("usage: node tools/media.js --help\nIn Node, use const { observe } = require('artifex-engine')\nFor trusted code, await observe(file, [{ frames: [1] }], ({ width, height }) => [width, height]). Requires a local browser.");
+}
+
 const { loadExternal } = require('./piece-input.js');
 const { bundle, html } = require('./build-page.js');
 const edge = require('./lib/edge-cdp.js');
