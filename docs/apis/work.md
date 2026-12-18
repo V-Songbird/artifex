@@ -3,6 +3,8 @@ type: api_spec
 summary: "Open a trusted piece or pinned edition in Node, compare settings, combine edits and check a new edition before saving it."
 related_files:
   - tools/work.js
+  - tools/lib/compare.js
+  - tests/compare.test.js
   - tools/lib/native-write.js
   - tests/native-write.test.js
   - tests/work.test.js
@@ -19,6 +21,23 @@ The browser reads the initial viewport after load, fonts and repaint. Animation 
 Before opening the browser, `view` checks the reference PNG and regions against known dimensions. SVG intrinsic dimensions become available in the browser. Omit `out` and use `await snap()` for captures without output files. Each capture has a `sha256` and only named captures have a `path`. The initial file record is `report.out` when requested. Named and unnamed browser frames stay in memory with the report. Each call to `report.png()` or `report.captures[i].png()` copies the checked bytes into a new Buffer. JSON excludes these methods and bytes.
 
 Paths resolve from the calling directory. Before saving any PNG, the browser workflow checks the original and reference hashes again and checks all destination names. It stages all named images before exposing each complete file with an exclusive hard link. Use a local volume with hard-link support. If a later name is claimed concurrently, earlier complete files may remain.
+
+## Compare HTML drafts
+
+Use [`await compare(sources, options = {}, action)`](../../README.md#compare-html-drafts) in Node with a local browser. Give an ordered array of 1 to 12 nonblank trusted HTML strings with no gaps or unpaired surrogates. The limit is 64 MiB of UTF-8 in total. Every string is document content, even a string like `draft.html`. Buffers are refused. Scripts execute and may make network requests. Use only code you trust.
+
+The browser opens up to two drafts concurrently, each with its own tab, history and storage. The viewport defaults to `width: 1024` and `height: 768` in positive integer pixels. Set `raster` to `software` (default) or `gpu`. The browser session shares one `timeoutMs` budget across all drafts, an integer from 100 to 300000 (default 60000). Browser cleanup and image comparison can add time. Keep callback state local to each invocation. A timeout cannot undo your callback's side effects.
+
+For the drawing alone, pass a CSS selector such as `canvas: '#art'` that matches exactly one canvas. This reads its PNG at intrinsic resolution, even when hidden. Omit the selector to inspect the visible viewport, including layout and overlays. Browser compositing can change individual screenshot pixels even when the canvas is identical. When reopening a draft, match the capture method, viewport, raster settings and input sequence.
+
+The optional `action({ run, input, key, controls, snap }, index)` receives the [browser controls](../../README.md#view-an-existing-file) and the zero-based draft index. Await each call. Step 0 is the initial image. Each `await snap()` adds a step in memory and takes no path. Use the same number of steps across drafts and matching dimensions at corresponding steps. Limits are 64 images per draft including step 0, 24 million pixels per image and 256 MiB of PNG data in total.
+
+The returned array follows input order. Each row has the original `html` (omitted from JSON), its UTF-8 `sha256`, initial `controls`, callback `result` and ordered `frames`. Each frame gives `width`, `height`, PNG `sha256`, `pixelSha256` of the RGBA bytes, and `difference` against draft 0 at the same step. It reports changed pixel count, the largest absolute channel change and inclusive bounds. Call `png()` or `rgba()` for fresh copies.
+
+- `rows.steps` lists step indices that together distinguish every pair with different captured pixels. Removing any listed step would lose a distinction. Another set could be shorter.
+- `rows.ties` groups indices of two or more drafts with identical pixels at every captured step. Later interactions can still reveal differences. Controls and callback results do not affect ties.
+
+JSON serialization of an array omits these extra properties. Save `{ rows, steps: rows.steps, ties: rows.ties }` to include them. The choice of draft stays with you.
 
 ## Edit pixels and samples
 

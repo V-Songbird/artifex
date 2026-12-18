@@ -204,4 +204,5 @@ async function observe(source, jobs, project, config) {
 }
 
 const { png, wav } = require('./lib/native-write.js');
-module.exports = { work, observe, view: require('./view.js').view, png, wav };
+const { compare } = require('./lib/compare.js');
+module.exports = { work, observe, view: require('./view.js').view, compare, png, wav };

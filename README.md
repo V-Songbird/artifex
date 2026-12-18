@@ -22,6 +22,26 @@ npm run page                                                # Node-only HTML gal
 
 `artifex doctor --human` reports your Node version, detected browser, and which outputs (`svg`, `page`, `png`, `mp4`) are ready. The second command writes `out/automaton.svg` using Node alone, and `npm run page` bundles the registered examples into `out/index.html` — open that file in a browser to explore examples and export artwork.
 
+### Compare HTML drafts
+
+Run trusted HTML strings directly in a local browser with `artifex-engine` installed. Scripts execute. Here the drafts look alike until you click the button.
+
+```js
+const { compare } = require('artifex-engine');
+const drafts = ['red', 'blue'].map(color =>
+  `<button onclick="document.body.style.background='${color}'">Show</button>`);
+
+compare(drafts, {}, async ({ input, snap }) => {
+  await input('button');
+  await snap();
+}).then(rows => {
+  console.log(rows.steps); // [1] — step 0 is the initial view
+  console.log(rows[1].frames[1].difference.pixels);
+});
+```
+
+Read `rows[i].html` to edit a draft and `rows[i].frames[step].png()` to inspect it. [Comparison options and ties](docs/apis/work.md#compare-html-drafts) cover canvas captures and what the observed steps establish.
+
 ### Make a PNG or WAV in Node
 
 With `artifex-engine` installed locally, save this as `make.cjs` and run `node make.cjs`. Both functions return new Buffers. The writes below fail if the names already exist.
