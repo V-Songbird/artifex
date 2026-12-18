@@ -41,6 +41,7 @@ function read(file) {
 // exclusive link so a concurrent writer can never be replaced by a rename.
 function publish(pending) {
   const staged = [];
+  const published = [];
   let failure;
   try {
     for (const { target, bytes } of pending.values()) {
@@ -49,10 +50,13 @@ function publish(pending) {
       staged.push({ dir, file, target });
       fs.writeFileSync(file, bytes, { flag: 'wx' });
     }
-    for (const { file, target } of staged) fs.linkSync(file, target);
+    for (const { file, target } of staged) {
+      fs.linkSync(file, target);
+      published.push(target);
+    }
   } catch (error) {
     failure = error;
-    if (error.code === 'EPERM' && error.syscall === 'link') {
+    if (error.syscall === 'link' && ['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes(error.code)) {
       error.message += '. Choose a writable directory that permits hard links or omit PNG paths for in-memory captures.';
     }
   }
@@ -63,11 +67,15 @@ function publish(pending) {
   }
   if (cleanup.length) {
     const details = cleanup.map(error => error.message).join('; ');
-    if (!failure) throw new AggregateError(cleanup, 'view: capture cleanup failed: ' + details);
-    failure.message += '\nCapture cleanup failed: ' + details;
+    if (failure) failure.message += '\nCapture cleanup failed: ' + details;
+    else failure = new AggregateError(cleanup, 'view: capture cleanup failed: ' + details);
     failure.cleanup = cleanup;
   }
-  if (failure) throw failure;
+  if (failure) {
+    failure.published = published;
+    if (published.length) failure.message += '\nPublished PNGs:\n' + published.join('\n');
+    throw failure;
+  }
 }
 
 async function view(file, options = {}, action) {

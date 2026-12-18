@@ -165,7 +165,8 @@ test('a failed second write leaves no public images or partial work', async t =>
     }
     write(name, bytes, options);
   });
-  await assert.rejects(view(file('test.html'), { out: file('a.png'), width: 1, height: 1 }, ({ snap }) => snap(file('b.png'))), /disk full/);
+  await assert.rejects(view(file('test.html'), { out: file('a.png'), width: 1, height: 1 }, ({ snap }) => snap(file('b.png'))),
+    { message: /disk full/, published: [] });
   assert.deepEqual(fs.readdirSync(file('.')).sort(), ['before.png', 'test.html']);
 });
 
@@ -178,6 +179,7 @@ test('link failure survives cleanup errors and later staging directories are cle
   remove.mock.mockImplementationOnce(() => { throw new Error('file busy'); });
   await assert.rejects(view(file('test.html'), { out: file('a.png'), width: 1, height: 1 }, ({ snap }) => snap(file('b.png'))), error => {
     assert.equal(error, denied);
+    assert.deepEqual(error.published, []);
     assert.match(error.message, /link denied.*hard links.*file busy/s);
     assert.equal(error.cleanup.length, 2);
     return true;
@@ -186,12 +188,68 @@ test('link failure survives cleanup errors and later staging directories are cle
   assert.equal(fs.readdirSync(file('.')).filter(name => name.startsWith('.view-')).length, 1);
 });
 
+test('a competing writer keeps the second path and only the first link is reported', async t => {
+  for (const busy of [false, true]) await t.test(busy ? 'cleanup fails' : 'cleanup succeeds', async t => {
+    const file = project(t);
+    mockPage(t);
+    const out = file('first.png');
+    const second = file('second.png');
+    const link = fs.linkSync;
+    t.mock.method(fs, 'linkSync', (source, target) => {
+      if (target === second) fs.writeFileSync(second, 'other writer', { flag: 'wx' });
+      link(source, target);
+    });
+    const cleanup = new Error('directory busy');
+    if (busy) t.mock.method(fs, 'rmdirSync').mock.mockImplementationOnce(() => { throw cleanup; });
+    await assert.rejects(view(file('test.html'), { out, width: 1, height: 1 }, async ({ snap }) => {
+      await snap(second);
+      await snap(file('third.png'));
+    }), error => {
+      assert.equal(error.code, 'EEXIST');
+      assert.deepEqual(error.published, [out]);
+      assert.equal(error.message.split('Published PNGs:\n')[1], out);
+      assert.doesNotMatch(error.message, /in-memory/);
+      if (busy) {
+        assert.deepEqual(error.cleanup, [cleanup]);
+        assert.match(error.message, /directory busy/);
+      }
+      return true;
+    });
+    assert.equal(hash(fs.readFileSync(out)), hash(pixel(0)));
+    assert.equal(fs.readFileSync(second, 'utf8'), 'other writer');
+    assert.equal(fs.existsSync(file('third.png')), false);
+    assert.equal(fs.readdirSync(file('.')).filter(name => name.startsWith('.view-')).length, Number(busy));
+  });
+});
+
+test('unsupported links explain how to capture in memory', async t => {
+  const file = project(t);
+  mockPage(t);
+  const link = t.mock.method(fs, 'linkSync');
+  for (const code of ['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS']) {
+    const failure = Object.assign(new Error('cannot link'), { code, syscall: 'link' });
+    link.mock.mockImplementationOnce(() => { throw failure; });
+    await assert.rejects(view(file('test.html'), { out: file('new.png'), width: 1, height: 1 }, async () => {}),
+      { code, message: /cannot link.*hard links.*in-memory/, published: [] });
+  }
+  assert.deepEqual(fs.readdirSync(file('.')).sort(), ['before.png', 'test.html']);
+});
+
 test('cleanup failure after publication reports the error and leaves the complete PNG', async t => {
   const file = project(t);
   mockPage(t);
   const out = file('new.png');
   t.mock.method(fs, 'rmdirSync').mock.mockImplementationOnce(() => { throw new Error('directory busy'); });
-  await assert.rejects(view(file('test.html'), { out, width: 1, height: 1 }, async () => {}), /cleanup failed.*directory busy/);
+  const later = file('later.png');
+  await assert.rejects(view(file('test.html'), { out, width: 1, height: 1 }, ({ snap }) => snap(later)), error => {
+    assert.ok(error instanceof AggregateError);
+    assert.match(error.message, /cleanup failed.*directory busy/);
+    assert.equal(error.errors.length, 1);
+    assert.deepEqual(error.published, [out, later]);
+    assert.equal(error.message.split('Published PNGs:\n')[1], [out, later].join('\n'));
+    return true;
+  });
+  assert.equal(hash(fs.readFileSync(later)), hash(pixel(100)));
   assert.equal(hash(fs.readFileSync(out)), hash(pixel(0)));
 });
 
