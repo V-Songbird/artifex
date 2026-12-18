@@ -117,6 +117,31 @@ test('check: a film strip shows nine frames at even times, each shot\'s first an
     [0, 1, 19, 40, 58, 79, 100, 118, 125, 139, 157, 178, 199, 217, 238, 250, 259, 280, 375, 500, 624, 749, 874, 999]);
 });
 
+test('film --check: decoded rises fill only spare cells and every shown frame is checked', async () => {
+  async function sample(rises, cues = [], shots = null) {
+    const report = { frames: 81, hz: 10, sound: { codec: 'mp4a' }, shots };
+    const client = page([[(e) => e.includes('function stripInPage('), (e) => {
+      const frames = JSON.parse(/window\.__replayBytes, "mp4", (\[[^\]]+\])/.exec(e)[1]);
+      return { cells: frames.map((frame) => ({ frame, detail: frame === 17 ? 0 : 0.2 })) };
+    }]]);
+    const { strip, checks } = await check.filmChecks(client, { errors: [] }, null, report, { rises, peakDb: -2 }, { name: 'film', check: ['strip'], cues });
+    return { frames: strip.cells.map((cell) => cell.frame), checks };
+  }
+
+  const { frames, checks } = await sample([0, 1.66, 1.71, 8.09], [23], [{ start: 33 }]);
+  assert.deepEqual(frames, [0, 10, 17, 20, 23, 30, 33, 40, 50, 60, 70, 80]);
+  assert.deepEqual(checks.frames, { shown: 12, empty: [{ frame: 17, seconds: 1.7, detail: 0 }] });
+  assert.deepEqual(checks.failed, ['frame 17 (1.7 s) is empty: detail 0 under 0.005']);
+
+  const cues = Array.from({ length: 30 }, (_, i) => i + 1);
+  const almostFull = cues.slice(0, 15); // Frame 10 is already in the even sample.
+  assert.deepEqual((await sample([1, 1.6, 4.1], almostFull)).frames, check.stripFrames(81, null, [...almostFull, 16]));
+  const shots = cues.map((start) => ({ start }));
+  for (const list of [null, shots]) {
+    assert.deepEqual((await sample([4.1, 5.2], cues, list)).frames, check.stripFrames(81, list, cues));
+  }
+});
+
 test('check: cue frames come from every cue list but the shots, by frame or by seconds', () => {
   const state = { cues: { shots: [{ start: 40, frame: 40 }], hits: [{ frame: 4 }, { frame: 4.5 }], contacts: [{ seconds: 1.5 }], parts: ['x'], pose: {} } };
   assert.deepEqual(check.cueFrames(state, 24), [4, 36]);

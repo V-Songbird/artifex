@@ -204,6 +204,15 @@ async function filmChecks(client, context, bytes, report, sound, target) {
   if (target.check.includes('strip')) {
     context.phase = 'check strip ' + target.name;
     const frames = stripFrames(report.frames, report.shots, target.cues);
+    if (report.sound && !sound?.error && Array.isArray(sound?.rises) && frames.length < MAX_CELLS) {
+      for (const seconds of sound.rises.slice(0, 4)) {
+        if (!Number.isFinite(seconds) || seconds < 0) continue;
+        const frame = Math.min(report.frames - 1, Math.round(seconds * report.hz));
+        if (!frames.includes(frame)) frames.push(frame);
+        if (frames.length === MAX_CELLS) break;
+      }
+      frames.sort((a, b) => a - b);
+    }
     strip = await timed(ms, 'strip', () => drawStrip(client, 'mp4', frames, report.hz));
     checks.frames = strip.error ? { error: strip.error } : { shown: strip.cells.length, empty: emptyCells(strip.cells, report.hz) };
     if (strip.error) strip = null;
