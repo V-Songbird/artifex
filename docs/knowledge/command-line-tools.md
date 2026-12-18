@@ -33,11 +33,17 @@ Run `node tools/view.js` with the same arguments in a checkout. PNG and mono or 
 
 `--against` takes a PNG of the same dimensions or a WAV with matching frames, channels, sample rate and bit depth. A difference is a measurement and exits successfully. `--json` adds `ok` and `tool` to the compact report. For measurements, region and time selection, clicks and additional captures, see [view in Node](../../README.md#view-an-existing-file).
 
-In Node, call `report.rgba()` on a PNG or the initial browser frame, or `report.captures[i].rgba()` on a later frame. Each call returns a new `Uint8Array` of `width * height * 4` bytes in RGBA order, left to right and top to bottom. RGB values survive even at zero alpha in the decoded PNG.
+In Node, `view` accepts a PNG or WAV `Buffer` as the source or reference. For PNG and WAV inputs, `report.bytes()` returns a fresh `Buffer` of the exact source bytes. For HTML and SVG, use `report.png()` for the initial screenshot or `report.captures[i].png()` for a later one.
+
+Call `report.rgba()` on a PNG or the initial browser frame, or `report.captures[i].rgba()` on a later frame. Each call returns a new `Uint8Array` of `width * height * 4` bytes in RGBA order, left to right and top to bottom. RGB values survive even at zero alpha in the decoded PNG.
+
+To check whether a canvas drawing was restored exactly, compare the canvas pixels before and after. A screenshot includes the surrounding page and can differ even when the canvas matches.
 
 Named captures are published one file at a time. If publication or staging cleanup fails, `error.published` lists the absolute paths already saved by this call. Keep those files and choose new paths for a retry. An empty list means this call published none. Errors before staging can lack this field.
 
-WAV reports include `bits` (16 or 24). Peak, RMS, loop step and maximum difference use the original integer sample units. Call `report.samples()` for a fresh array of channels in file order, each a `Float64Array` of all frames. Multiply each value by `2 ** (report.bits - 1)` to recover the exact signed integer. Regions and ranges limit measurements only. Editing these copies leaves the report and file unchanged. JSON omits the pixel and sample buffers.
+WAV reports include `bits` (16 or 24). Peak, RMS, loop step and maximum difference use the original integer sample units. Call `report.pcm()` for the exact signed samples in those units (`Int16Array` for PCM16, `Int32Array` for PCM24) or `report.samples()` for normalized values (`Float64Array`). Both return fresh channels in file order with all frames. Regions and ranges limit measurements only. Editing these copies leaves the report and file unchanged. JSON omits the media buffers.
+
+To encode the edited channels with `wav`, supply an array of ordinary numeric arrays, `Float32Array` or `Float64Array` channels of equal length. Keep channel lengths fixed while encoding. Proxy arrays are unsupported.
 
 ## External pieces
 

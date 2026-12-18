@@ -91,7 +91,7 @@ function publish(pending) {
 
 function format(bytes) {
   if (bytes.toString('hex', 0, 8) === '89504e470d0a1a0a') return 'png';
-  if (bytes.toString('latin1', 0, 4) === 'RIFF') return 'wav';
+  if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WAVE') return 'wav';
   throw refuse('give a Buffer containing PNG or WAV bytes');
 }
 

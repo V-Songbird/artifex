@@ -70,6 +70,11 @@ test('only complete PNG or WAV Buffers reach measurement and browser references 
   await assert.rejects(view(audio, { against: image }), /reference WAV/);
   await assert.rejects(view(html, { against: audio }), /reference PNG/);
   await assert.rejects(view(image, { width: 1 }), /png options/);
+  for (const type of ['WEBP', 'AVI ']) {
+    const riff = Buffer.from('RIFF\x04\0\0\0' + type);
+    await assert.rejects(view(riff, { regions: [] }), /give a Buffer containing PNG or WAV bytes/);
+  }
+  await assert.rejects(view(audio, { regions: [] }), /wav options/);
   await assert.rejects(view(audio, {}, () => {}), /callback/);
   assert.equal(page.mock.callCount(), 0);
 });
