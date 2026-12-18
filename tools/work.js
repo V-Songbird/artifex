@@ -61,7 +61,11 @@ function transfer(info, before, after, fields) {
     }
     change(name, info.params[key], from, to, edit.params, key);
   }
-  if (pending?.size) throw new Error('work: unknown fields ' + [...pending].join(', '));
+  // A declared control absent from both receipts has no change to transfer.
+  if (pending?.size) {
+    for (const key of Object.keys(info.controls ?? {})) pending.delete('params.' + key);
+    if (pending.size) throw new Error('work: unknown fields ' + [...pending].join(', '));
+  }
   return edit;
 }
 

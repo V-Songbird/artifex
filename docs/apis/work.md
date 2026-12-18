@@ -45,6 +45,8 @@ Keep the receipt SHA-256 (`saved.id`) separately. Open `wide/index.html` to revi
 
 ## Combine and undo
 
+For both `merge` and `undo`, selecting a control declared by the open program but absent from both receipts being compared leaves its current value unchanged. Unknown field names still fail.
+
 From a pinned edition, `w.merge(otherDirectory, otherId)` checks another edition and returns a settings edit, even across program changes. Changes since the last common receipt carry over where your values still match that ancestor. Equal choices agree. Different changes to the same field raise a conflict. A changed control missing from the target, outside its range, or added since the common receipt with differing values also raises a conflict. Use `w.merge(otherDirectory, otherId, ['params.width', 'seed'])` to transfer only selected fields. The saved parent remains the open edition.
 
 `w.undo(id)` reverses the settings change made by that receipt in the open history, including the current receipt. It needs a preceding edition. To reverse only selected fields, pass names such as `w.undo(id, ['params.width', 'seed'])`. Use `frame` for the playhead. A conflicting later value stops the operation. Undo leaves added controls in place. Selecting one explicitly at its introduction fails because there was no earlier value. A code-only change can yield an empty settings edit. Both methods return ordinary edits for `sample` or `save`. Neither modifies source or history.

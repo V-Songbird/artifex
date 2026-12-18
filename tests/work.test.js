@@ -161,6 +161,13 @@ test('settings cross program boundaries and newly introduced controls have no ap
   const right = await fork.save(file('right'), { params: { n: 6, gap: 5 } }, visible);
   const branch = work(left.directory, left.id);
   assert.deepEqual(branch.merge(old.directory, old.id), { params: { n: 4 } });
+  const fields = ['params.n', 'params.gap'];
+  assert.deepEqual(branch.merge(old.directory, old.id, fields), { params: { n: 4 } });
+  assert.throws(() => branch.merge(old.directory, old.id, [...fields, 'params.typo']), /unknown fields params.typo/);
+  const newer = await work(old.directory, old.id).fork(source).save(file('newer'), { params: { gap: 5 } }, visible);
+  const current = work(newer.directory, newer.id);
+  assert.deepEqual(current.undo(old.id, ['params.gap']), { params: {} });
+  assert.equal(current.sample(current.undo(old.id, fields)).params.gap, 5);
   assert.throws(() => branch.merge(right.directory, right.id), /conflict on params.gap/);
   assert.deepEqual(branch.merge(right.directory, right.id, ['params.n']), { params: { n: 6 } });
   assert.deepEqual(branch.undo(left.id), { seed: 7, params: {} });
