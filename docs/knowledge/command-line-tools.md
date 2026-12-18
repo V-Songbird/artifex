@@ -10,7 +10,7 @@ These sections detail the commands listed in [developing Artifex](development.md
 
 ## One command: `artifex`
 
-[`tools/cli.js`](../../tools/cli.js) is the `artifex` bin of the `artifex-engine` package. `artifex <command> [args]` runs one tool's own main in a child Node process, in the caller's folder, and exits with its status, so its output, refusals and files are the same as `node "<library root>/tools/<file>.js" [args]`, which keeps working. The commands are `still`, `film`, `page`, `seeds`, `inspect` (`seeds` with `--inspect`), `flashes`, `replay`, `edition`, `stitch`, `image`, `measure`, `styles`, `api` and `doctor`.
+[`tools/cli.js`](../../tools/cli.js) is the `artifex` bin of the `artifex-engine` package. `artifex <command> [args]` runs one tool's own main in a child Node process, in the caller's folder, and exits with its status, so its output, refusals and files are the same as `node "<library root>/tools/<file>.js" [args]`, which keeps working. The commands are `still`, `film`, `page`, `seeds`, `inspect` (`seeds` with `--inspect`), `flashes`, `replay`, `edition`, `view`, `stitch`, `image`, `measure`, `styles`, `api` and `doctor`.
 
 - `artifex --help` prints the usage line, then one line per command with what it makes, in under 1,500 bytes; `artifex <command> --help` prints that tool's own usage line with every option.
 - `artifex --help --json` prints the index as one JSON record: `{ ok, tool, usage, commands: [{ name, summary, usage }] }`, where each command's `usage` is the line its tool's own `--help` prints, without `usage: `, and `inspect`'s is the `--inspect` form of `seeds`' usage, named `artifex inspect`.
@@ -19,6 +19,19 @@ These sections detail the commands listed in [developing Artifex](development.md
 - In a project that installed `artifex-engine`, run it as `npx --no-install artifex <command>`, or as `node node_modules/artifex-engine/tools/cli.js <command>`. Without `--no-install`, npx fetches a package named `artifex` from the registry when none is installed.
 
 Every tool's usage line names `artifex <command>` or the `node tools/<file>.js` form; inside this repository each `npm run` script runs the same file.
+
+## View a local file
+
+```shell
+artifex view sketch.html --width 800 --height 600 --out first.png
+artifex view revised.html --width 800 --height 600 --against first.png --json
+artifex view drawing.svg --raster software --timeout-ms 60000
+artifex view mix.wav --against original.wav --json
+```
+
+Run `node tools/view.js` with the same arguments in a checkout. PNG and PCM16 mono or stereo WAV use Node alone. HTML and SVG require a browser. Supply trusted self-contained files only. HTML executes scripts. Only HTML accepts a viewport size, up to 24 million pixels. Browser options include `--raster gpu|software` (default GPU), `--timeout-ms` from 100 to 300000 and `--out` for a fresh PNG in an existing directory outside editions. Use paths without symbolic links.
+
+`--against` takes a PNG of the same dimensions or a WAV with matching frames, channels and sample rate. A difference is a measurement and exits successfully. `--json` adds `ok` and `tool` to the compact report. For measurements, region and time selection, clicks and additional captures, see [view in Node](../../README.md#view-an-existing-file).
 
 ## External pieces
 

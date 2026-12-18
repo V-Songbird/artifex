@@ -8,6 +8,12 @@ related_files:
 
 # Work on a piece in Node
 
+For existing files, use [view(file, options, action)](../../README.md#view-an-existing-file). It takes trusted local HTML, SVG, PNG and PCM16 WAV directly. For example, `await require('artifex-engine').view('loop.wav', { ranges: [[0, 0.1]] })` measures the first tenth of a second of a recording at least that long.
+
+Image bounds are inclusive absolute pixel coordinates `[left, top, right, bottom]` or null. Each entry of `inks` gives `{ colour, pixels }` for one of up to eight most frequent opaque RGB colours. Image `difference` gives `{ pixels, max, bounds }` across RGBA, including hidden RGB. WAV ranges include the start and exclude the end. Each range's `difference` gives `{ samples, max, first }` across channels, with the first changed zero-based `[frame, channel]` or null.
+
+The browser reads the initial viewport after load, fonts and repaint. Animation may keep running. The initial `controls` list gives up to 100 candidate elements with labels and viewport rectangles. The callback runs in Node. Only functions passed to `run` execute in the document. Paths resolve from the calling directory. Before saving any PNG, the browser workflow checks the original and reference hashes again and checks all destination names. It stages all images before exposing each complete file with an exclusive hard link. Use a local volume with hard-link support. If a later name is claimed concurrently, earlier complete files may remain.
+
 With `artifex-engine` installed locally, save [the first piece](../../README.md#write-a-piece) as `first.cjs`. Run this in a CommonJS file beside it.
 
 ```js

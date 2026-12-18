@@ -13,7 +13,7 @@ const { execFile, spawnSync } = require('node:child_process');
 const ROOT = path.join(__dirname, '..');
 const CLI = path.join(ROOT, 'tools', 'cli.js');
 const DEV_ONLY = ['run-tests.js', 'lint-unread.js', 'bench.js', 'bench-sim.js', 'gallery.js', 'gallery-subject.js', 'render-examples.js', 'markdown-samples.js'];
-const COMMANDS = ['still', 'film', 'page', 'seeds', 'inspect', 'flashes', 'replay', 'edition', 'stitch', 'image', 'measure', 'styles', 'api', 'doctor'];
+const COMMANDS = ['still', 'film', 'page', 'seeds', 'inspect', 'flashes', 'replay', 'edition', 'view', 'stitch', 'image', 'measure', 'styles', 'api', 'doctor'];
 
 /** `node <file> ...args` from the library root with closed stdin, resolving `{ status, stdout, stderr }`. */
 const runAsync = (file, ...args) => new Promise((resolve, reject) => {
@@ -58,7 +58,7 @@ test('package.json names the artifex bin and ships the tools, the examples and t
 
 test('npm pack lists tools/cli.js and skills/artifex/SKILL.md, and leaves out the development-only tools', () => {
   const files = packed();
-  for (const want of ['tools/cli.js', 'skills/artifex/SKILL.md', 'skills/artifex/styles/kit.js', 'examples/index.js', 'tools/js-comments.js', 'tools/record.js', 'core/piece.js']) {
+  for (const want of ['tools/cli.js', 'tools/view.js', 'tools/lib/native-page.js', 'tools/lib/native-read.js', 'skills/artifex/SKILL.md', 'skills/artifex/styles/kit.js', 'examples/index.js', 'tools/js-comments.js', 'tools/record.js', 'core/piece.js']) {
     assert.ok(files.includes(want), `npm pack leaves out ${want}`);
   }
   for (const name of DEV_ONLY) assert.ok(!files.includes('tools/' + name), `npm pack ships the development-only tools/${name}`);

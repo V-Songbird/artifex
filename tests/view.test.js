@@ -1,0 +1,147 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { tmpdir } = require('node:os');
+const { createHash } = require('node:crypto');
+const { crc32, deflateSync } = require('node:zlib');
+const { spawnSync } = require('node:child_process');
+const { view } = require('artifex-engine');
+const browser = require('../tools/lib/native-page.js');
+
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+
+function pixel(red) {
+  function chunk(name, data) {
+    const bytes = Buffer.alloc(12 + data.length);
+    bytes.writeUInt32BE(data.length);
+    bytes.write(name, 4);
+    data.copy(bytes, 8);
+    bytes.writeUInt32BE(crc32(bytes.subarray(4, -4)), bytes.length - 4);
+    return bytes;
+  }
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'),
+    chunk('IHDR', Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0])),
+    chunk('IDAT', deflateSync(Buffer.from([0, red, 0, 0, 255]))), chunk('IEND', Buffer.alloc(0))]);
+}
+
+function project(t) {
+  const root = fs.mkdtempSync(path.join(tmpdir(), 'artifex-view-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = name => path.join(root, name);
+  fs.writeFileSync(file('before.png'), pixel(0));
+  fs.writeFileSync(file('test.html'), '<button>Test</button>');
+  return file;
+}
+
+function mockPage(t) {
+  return t.mock.method(browser, 'page', async (bytes, settings, action) => {
+    const captures = [];
+    const result = await action({ snap: async out => { captures.push({ out, bytes: pixel(100) }); } });
+    return { initial: pixel(0), controls: [{ tag: 'button' }], result, captures };
+  });
+}
+
+test('the package measures a file directly and the installed command reports the same measurements', async t => {
+  const file = project(t);
+  const run = (...args) => spawnSync(process.execPath, [require.resolve('../tools/cli.js'), 'view', ...args, '--json'],
+    { encoding: 'utf8', cwd: file('.') });
+  const report = await view(file('before.png'));
+  const child = run('before.png');
+  assert.equal(child.status, 0, child.stderr);
+  assert.deepEqual(JSON.parse(child.stdout), { ok: true, tool: 'view', ...report });
+  assert.equal(report.source.sha256, hash(pixel(0)));
+  assert.equal(report.opaque, 1);
+  const bad = run('before.png', '--agains', 'before.png');
+  assert.equal(bad.status, 1);
+  assert.equal(JSON.parse(bad.stdout).error.hint, '--against');
+  assert.match(bad.stderr, /usage: artifex view/);
+});
+
+test('WAV reference and range reach the sample reader', async t => {
+  const file = project(t);
+  const wav = Buffer.from('524946462800000057415645666d74201000000001000100401f0000803e000002001000646174610400000000000100', 'hex');
+  fs.writeFileSync(file('a.wav'), wav);
+  wav.writeInt16LE(-3, 46);
+  fs.writeFileSync(file('b.wav'), wav);
+  const report = await view(file('a.wav'), { against: file('b.wav'), ranges: [[0, 2 / 8000]] });
+  assert.equal(report.against.sha256, hash(wav));
+  assert.equal(report.ranges[0].difference.max, 4);
+});
+
+test('initial and later captures carry independent byte hashes and region differences', async t => {
+  const file = project(t);
+  const page = mockPage(t);
+  const report = await view(file('test.html'), { out: file('a.png'), against: file('before.png'),
+    width: 1, height: 1, raster: 'software', timeoutMs: 500, regions: [[0, 0, 1, 1]] }, async ({ snap }) => {
+    await snap(file('b.png'));
+    return 42;
+  });
+  const [bytes, settings] = page.mock.calls[0].arguments;
+  assert.equal(bytes.toString(), '<button>Test</button>');
+  assert.equal(hash(bytes), report.source.sha256);
+  assert.deepEqual(settings, { type: 'html', width: 1, height: 1, raster: 'software', timeoutMs: 500 });
+  assert.equal(report.result, 42);
+  assert.equal(report.controls[0].tag, 'button');
+  assert.equal(report.difference.pixels, 0);
+  assert.equal(report.captures[0].regions[0].difference.max, 100);
+  for (const record of [report.out, ...report.captures]) assert.equal(hash(fs.readFileSync(record.path)), record.sha256);
+  assert.doesNotMatch(JSON.stringify(report), /"Buffer"/);
+});
+
+test('refuse stale inputs before publishing the first capture', async t => {
+  for (const name of ['test.html', 'before.png']) await t.test(name, async t => {
+    const file = project(t);
+    mockPage(t);
+    const out = file('new.png');
+    await assert.rejects(view(file('test.html'), { out, against: file('before.png') }, async () => {
+      fs.appendFileSync(file(name), 'changed');
+    }), /changed/);
+    assert.equal(fs.existsSync(out), false);
+  });
+});
+
+test('preflight all paths before creating any output', async t => {
+  const file = project(t);
+  mockPage(t);
+  fs.mkdirSync(file('saved'));
+  fs.writeFileSync(file('saved/edition.json'), '{}');
+  const out = file('new.png');
+  for (const [name, pattern] of [['saved/a.png', /edition/], ['new.png', /duplicate/], ['before.png', /new PNG/], ['bad.svg', /png/]]) {
+    await t.test(name, async () => {
+      await assert.rejects(view(file('test.html'), { out }, ({ snap }) => snap(file(name))), pattern);
+      assert.equal(fs.existsSync(out), false);
+      assert.equal(hash(fs.readFileSync(file('before.png'))), hash(pixel(0)));
+    });
+  }
+});
+
+test('a failed second write leaves no public images or partial work', async t => {
+  const file = project(t);
+  mockPage(t);
+  const write = fs.writeFileSync;
+  let writes = 0;
+  t.mock.method(fs, 'writeFileSync', (name, bytes, options) => {
+    if (++writes === 2) {
+      write(name, bytes.subarray(0, 3), options);
+      throw new Error('disk full');
+    }
+    write(name, bytes, options);
+  });
+  await assert.rejects(view(file('test.html'), { out: file('a.png') }, ({ snap }) => snap(file('b.png'))), /disk full/);
+  assert.deepEqual(fs.readdirSync(file('.')).sort(), ['before.png', 'test.html']);
+});
+
+test('reject mismatched operations and directory links', async t => {
+  const file = project(t);
+  await assert.rejects(view(file('before.png'), { out: file('a.png') }), /options/);
+  await assert.rejects(view(file('before.png'), {}, () => {}), /callback/);
+  await assert.rejects(view(file('test.html'), { against: file('test.html') }), /png/);
+  await assert.rejects(view(file('before.png'), { regions: Array(1) }), /region/i);
+  fs.mkdirSync(file('real'));
+  fs.symlinkSync(file('real'), file('link'), 'junction');
+  await assert.rejects(view(file('test.html'), { out: file('link/a.png') }), /links/);
+  assert.equal(fs.existsSync(file('real/a.png')), false);
+});

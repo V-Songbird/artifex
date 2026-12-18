@@ -23,6 +23,7 @@ const COMMANDS = [
   ['flashes', 'flash-cli.js', [], 'Counts a film\'s photosensitive flashes without saving it.'],
   ['replay', 'replay.js', [], 'Redraws a saved file from the recipe it carries and compares.'],
   ['edition', 'edition.js', [], 'Save, revise or check a local folder of artwork and editable source.'],
+  ['view', 'view.js', [], 'Inspect trusted HTML, SVG, PNG or PCM WAV and compare two versions.'],
   ['stitch', 'stitch.js', [], 'Joins scene films into one film without encoding again.'],
   ['image', 'image.js', [], 'Turns an image into a module a piece declares in images.'],
   ['measure', 'measure-reference.js', [], 'A reference image\'s size, colours and region outlines as JSON.'],

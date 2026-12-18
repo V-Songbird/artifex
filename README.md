@@ -22,6 +22,43 @@ npm run page                                                # Node-only HTML gal
 
 `artifex doctor --human` reports your Node version, detected browser, and which outputs (`svg`, `page`, `png`, `mp4`) are ready. The second command writes `out/automaton.svg` using Node alone, and `npm run page` bundles the registered examples into `out/index.html` — open that file in a browser to explore examples and export artwork.
 
+### View an existing file
+
+Already have a drawing, a web page or a recording? Run `node tools/view.js assets/icon.png` from a checkout. With `artifex-engine` installed locally, try these commands in the folder holding your files.
+
+```shell
+npx --no-install artifex view drawing.svg --out first.png
+npx --no-install artifex view revision.svg --against first.png --out second.png
+npx --no-install artifex view loop.wav --against take.wav --json
+```
+
+PNG and mono or stereo PCM16 WAV need only Node. Use trusted, self-contained HTML or SVG with Edge. HTML runs its scripts. SVG loads as an image at intrinsic size. Keep all output names new and outside saved editions.
+
+To see what a click changed, save this as `look.cjs` beside a trusted `demo.html` with a button. Run `node look.cjs`.
+
+```js
+const { view } = require('artifex-engine');
+
+async function look() {
+  const report = await view('demo.html', { out: 'before.png' }, async ({ input, run, snap }) => {
+    await input('button');
+    await snap('after.png');
+    return run(() => document.title);
+  });
+  console.log(report.controls, report.result);
+  const change = await view('after.png', { against: 'before.png' });
+  console.log(change.difference);
+}
+look().catch(error => { console.error(error); process.exitCode = 1; });
+```
+
+`await view(file, options = {}, action)` measures the initial image or audio and returns the measurements with `source` and optional `against` records, each with an absolute `path` and `sha256`. Compare images against a same-size PNG, audio against a WAV with matching rate, channels and length.
+
+- Images report visible `bounds`, `nontransparent` and `opaque` counts, top opaque `inks` and optional `difference` with changed pixel count, largest channel delta and bounds. Pass `regions: [[x, y, width, height]]` for local measurements. Use plain sRGB PNG, static and noninterlaced, up to 8 bits per channel.
+- Audio reports `frames`, `sampleRate`, `seconds`, channel count and `ranges`. Pass `ranges: [[start, end]]` in seconds for part of the recording. Each range includes per-channel `peak`, `rms` and absolute `loopStep` in PCM units, plus optional `difference`.
+- HTML and SVG accept `out` for the initial PNG, `raster` (`gpu` or `software`) and `timeoutMs`. HTML defaults to 1024 by 768 pixels. Set `width` and `height` together to change it.
+- The optional browser callback receives `{ run, input, key, snap }`. Await each call. Click a CSS selector or viewport point with `input(target)`, drag with `input([x, y], [x2, y2])`, or press a key with `key('Enter')`. Use `run(fn, ...args)` with a self-contained browser function and plain JSON arguments. Its return value travels back to Node. Use `snap('new.png')` to queue another image. The report includes initial `controls`, the callback's `result`, optional `out` record and measured `captures` in order. The same regions and reference apply to every image.
+
 ### Edit a piece in Node
 
 Run `npm install artifex-engine` in your project. Save [your first piece](#write-a-piece) as `first.cjs` and the following as `edit.cjs`. Run `node edit.cjs` from that folder. Use only trusted code and helpers. This example works offline with Node alone.

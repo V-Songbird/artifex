@@ -17,6 +17,7 @@ Subject-neutral engine ([subject neutrality](../../docs/knowledge/subject-neutra
 Export a .cjs piece with `module.exports`. Use literal imports below. In Node load it with `loadExternal` from `tools/piece-input.js`. Run `node "<library root>/tools/cli.js" --help --json` for commands. Use `artifex api <module>` for signatures.
 
 - `artifex edition ./piece.cjs --out v1` saves source, studio and verified art. Run **Copy edition command** inside `v1`. Keep `--studio` for folder checks. `--frame` starts at 1. Compare in `v2/index.html` after `artifex edition ./v1/source/piece.cjs --from v1 --set key=value --out v2`. Loose stills need trusted `./revision.cjs` and `--settings art.svg`. Without running code, `artifex edition --check v1 --expect SHA256` checks a receipt and `artifex edition --restore v2 --expect SHA256 --out copy.svg` recovers by hash.
+- [View](../../README.md#view-an-existing-file) trusted HTML, SVG, PNG or PCM WAV: `artifex view FILE --json`.
 - Trusted Node [work](../../README.md#edit-a-piece-in-node) with npm: `const w = require('artifex-engine').work('./piece.cjs')`. Inspect `w.info`, `w.sample({seed:7})`. Save with `await w.save('v1', edit, checks)`.
 - `artifex page --player ./piece.cjs` plays standalone. Omit `--player` for studio controls and exports.
 - `artifex still ./piece.cjs --check` for PNG or `--out image.svg` for SVG. See [stills, checks, layers](reference/library.md#stills-checks-and-layers).
