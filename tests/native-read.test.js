@@ -90,8 +90,9 @@ test('PNG rejects ambiguous encodings, corrupt bytes and invalid rectangles', ()
   }
 });
 
-function audio(values, channels = 2, rate = 8000) {
-  const b = Buffer.alloc(54 + values.length * 2);
+function audio(values, channels = 2, rate = 8000, bits = 16) {
+  const size = bits / 8, length = values.length * size;
+  const b = Buffer.alloc(54 + length + (length & 1));
   b.write('RIFF');
   b.writeUInt32LE(b.length - 8, 4);
   b.write('WAVEfmt ', 8);
@@ -99,14 +100,14 @@ function audio(values, channels = 2, rate = 8000) {
   b.writeUInt16LE(1, 20);
   b.writeUInt16LE(channels, 22);
   b.writeUInt32LE(rate, 24);
-  b.writeUInt32LE(rate * channels * 2, 28);
-  b.writeUInt16LE(channels * 2, 32);
-  b.writeUInt16LE(16, 34);
+  b.writeUInt32LE(rate * channels * size, 28);
+  b.writeUInt16LE(channels * size, 32);
+  b.writeUInt16LE(bits, 34);
   b.write('JUNK', 36);
   b.writeUInt32LE(1, 40);
   b.write('data', 46);
-  b.writeUInt32LE(values.length * 2, 50);
-  values.forEach((v, i) => b.writeInt16LE(v, 54 + i * 2));
+  b.writeUInt32LE(length, 50);
+  values.forEach((v, i) => b.writeIntLE(v, 54 + i * size, size));
   return b;
 }
 
@@ -120,6 +121,40 @@ test('one altered right sample has an absolute frame number and a full unsigned 
     channels: [{ peak: 3, rms: 3, loopStep: 6 }, { peak: 32768, rms: Math.sqrt(32768 ** 2 / 2), loopStep: 32768 }],
     difference: { samples: 1, max: 65535, first: [1, 1] },
   });
+});
+
+test('PCM24 retains both signed extremes and a single low bit in stereo ranges', () => {
+  const min = -8388608, max = 8388607;
+  const input = audio([5, 6, 1, min, -1, max], 2, 8000, 24);
+  const against = audio([0, 0, 0, max, -1, max], 2, 8000, 24);
+  const range = [1 / 8000, 3 / 8000];
+  const report = wav(input, { against, ranges: [range] });
+  assert.deepEqual(report.ranges[0], {
+    range,
+    channels: [{ peak: 1, rms: 1, loopStep: 2 },
+      { peak: -min, rms: Math.sqrt((min ** 2 + max ** 2) / 2), loopStep: 16777215 }],
+    difference: { samples: 2, max: 16777215, first: [1, 0] },
+  });
+  const expected = [new Float64Array([5, 1, -1]), new Float64Array([6, min, max])];
+  const channels = report.samples();
+  channels[0].fill(0);
+  channels.pop();
+  assert.deepEqual(report.samples().map(channel => channel.map(v => v * 8388608)), expected);
+  assert.throws(() => wav(input, { against: audio([0, 0, 0, 0, 0, 0]) }), /bit depth/);
+});
+
+test('PCM24 mono counts only complete samples and requires odd chunk padding', () => {
+  const input = audio([-1, 0, 1], 1, 8000, 24);
+  assert.equal(wav(input).frames, 3);
+  const short = input.subarray(0, -1);
+  short.writeUInt32LE(short.length - 8, 4);
+  assert.throws(() => wav(short), /padding/);
+  assert.throws(() => wav(audio([1], 2, 8000, 24)), /complete frames/);
+  for (const offset of [28, 32]) {
+    const invalid = audio([1], 1, 8000, 24);
+    invalid[offset]++;
+    assert.throws(() => wav(invalid), /rate or frame size/);
+  }
 });
 
 test('mono defaults to the whole file and respects exact frame boundaries', () => {

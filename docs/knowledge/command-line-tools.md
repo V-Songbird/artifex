@@ -29,9 +29,15 @@ artifex view drawing.svg --raster software --timeout-ms 60000
 artifex view mix.wav --against original.wav --json
 ```
 
-Run `node tools/view.js` with the same arguments in a checkout. PNG and PCM16 mono or stereo WAV use Node alone. HTML and SVG require a browser. Supply trusted self-contained files only. HTML executes scripts. Only HTML accepts a viewport size, up to 24 million pixels. Browser options include `--raster gpu|software` (default GPU), `--timeout-ms` from 100 to 300000 and `--out` for a fresh PNG in an existing directory outside editions. Use paths without symbolic links. Saving with `--out` requires a writable volume that allows hard links. Omit it to measure the initial frame without saving a PNG. JSON includes measurements and file hashes. For PNG bytes in memory use the Node API.
+Run `node tools/view.js` with the same arguments in a checkout. PNG and mono or stereo WAV (PCM16 or PCM24) use Node alone. HTML and SVG require a browser. Supply trusted self-contained files only. HTML executes scripts. Only HTML accepts a viewport size, up to 24 million pixels. Browser options include `--raster gpu|software` (default GPU), `--timeout-ms` from 100 to 300000 and `--out` for a fresh PNG in an existing directory outside editions. Use paths without symbolic links. Saving with `--out` requires a writable volume that allows hard links. Omit it to measure the initial frame without saving a PNG. JSON includes measurements and file hashes. For PNG bytes in memory use the Node API.
 
-`--against` takes a PNG of the same dimensions or a WAV with matching frames, channels and sample rate. A difference is a measurement and exits successfully. `--json` adds `ok` and `tool` to the compact report. For measurements, region and time selection, clicks and additional captures, see [view in Node](../../README.md#view-an-existing-file).
+`--against` takes a PNG of the same dimensions or a WAV with matching frames, channels, sample rate and bit depth. A difference is a measurement and exits successfully. `--json` adds `ok` and `tool` to the compact report. For measurements, region and time selection, clicks and additional captures, see [view in Node](../../README.md#view-an-existing-file).
+
+In Node, call `report.rgba()` on a PNG or the initial browser frame, or `report.captures[i].rgba()` on a later frame. Each call returns a new `Uint8Array` of `width * height * 4` bytes in RGBA order, left to right and top to bottom. RGB values survive even at zero alpha in the decoded PNG.
+
+Named captures are published one file at a time. If publication or staging cleanup fails, `error.published` lists the absolute paths already saved by this call. Keep those files and choose new paths for a retry. An empty list means this call published none. Errors before staging can lack this field.
+
+WAV reports include `bits` (16 or 24). Peak, RMS, loop step and maximum difference use the original integer sample units. Call `report.samples()` for a fresh array of channels in file order, each a `Float64Array` of all frames. Multiply each value by `2 ** (report.bits - 1)` to recover the exact signed integer. Regions and ranges limit measurements only. Editing these copies leaves the report and file unchanged. JSON omits the pixel and sample buffers.
 
 ## External pieces
 

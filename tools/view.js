@@ -6,6 +6,7 @@ const { createHash } = require('node:crypto');
 const { parseArgs } = require('node:util');
 const { cli, success } = require('./record.js');
 const { png, preparePng, wav } = require('./lib/native-read.js');
+const { decodePng } = require('./measure-reference.js');
 
 const USAGE = 'usage: artifex view <file.html|file.svg|file.png|file.wav> [--against FILE] [--out NEW.png] [--width N --height N] [--timeout-ms N] [--raster gpu|software] [--json]';
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -78,6 +79,11 @@ function publish(pending) {
   }
 }
 
+function copyPng(bytes) { return Buffer.from(bytes); }
+
+// Keep just the checked PNG between calls, even for a long sequence of frames.
+function framePixels(bytes) { return decodePng(bytes, 'frame').rgba; }
+
 async function view(file, options = {}, action) {
   const cwd = process.cwd();
   const input = filename(file, ['html', 'svg', 'png', 'wav'], cwd);
@@ -101,7 +107,12 @@ async function view(file, options = {}, action) {
   const image = { regions, against: reference?.bytes };
   if (!browser) {
     const metrics = type === 'wav' ? wav(source.bytes, { ranges, against: reference?.bytes }) : png(source.bytes, image);
-    return { ...report, ...metrics };
+    Object.assign(report, metrics);
+    if (type === 'wav') {
+      report.bits = metrics.bits;
+      return Object.defineProperty(report, 'samples', { value: metrics.samples });
+    }
+    return Object.defineProperty(report, 'rgba', { value: metrics.rgba });
   }
 
   if (type === 'html' && settings.width === undefined && settings.height === undefined) {
@@ -123,8 +134,11 @@ async function view(file, options = {}, action) {
     return { path: target, sha256: digest(bytes) };
   }
   function frame(record, bytes) {
-    Object.assign(record, measure(bytes));
-    return Object.defineProperty(record, 'png', { value: () => Buffer.from(bytes) });
+    const metrics = measure(bytes);
+    return Object.defineProperties(Object.assign(record, metrics), {
+      rgba: { value: framePixels.bind(null, bytes) },
+      png: { value: copyPng.bind(null, bytes) },
+    });
   }
   Object.assign(frame(report, initial), { controls, result });
   if (destination) report.out = queue(destination, initial);
@@ -143,7 +157,7 @@ async function main(args = process.argv.slice(2)) {
   if (args.includes('-h') || args.includes('--help')) {
     return console.log(json ? success('view', { usage: USAGE }) : [USAGE,
       'Trusted self-contained HTML or SVG runs in Edge. Save the initial image with --out. Set both dimensions for HTML only.',
-      'Compare any image to a matching PNG, or compare mono/stereo PCM16 WAV files. PNG and WAV need only Node.',
+      'Compare any image to a matching PNG, or compare mono/stereo PCM16 or PCM24 WAV files. PNG and WAV need only Node.',
       'Example: artifex view draft.svg --out draft.png --against previous.png',
       "For clicks, keys and more captures see view() in the package README."].join('\n'));
   }

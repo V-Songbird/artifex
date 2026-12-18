@@ -13,7 +13,7 @@ const browser = require('../tools/lib/native-page.js');
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
-function pixel(red) {
+function pixel(red, alpha = 255) {
   function chunk(name, data) {
     const bytes = Buffer.alloc(12 + data.length);
     bytes.writeUInt32BE(data.length);
@@ -24,7 +24,7 @@ function pixel(red) {
   }
   return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'),
     chunk('IHDR', Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0])),
-    chunk('IDAT', deflateSync(Buffer.from([0, red, 0, 0, 255]))), chunk('IEND', Buffer.alloc(0))]);
+    chunk('IDAT', deflateSync(Buffer.from([0, red, 0, 0, alpha]))), chunk('IEND', Buffer.alloc(0))]);
 }
 
 function project(t) {
@@ -60,6 +60,33 @@ test('the package measures a file directly and the installed command reports the
   assert.match(bad.stderr, /usage: artifex view/);
 });
 
+test('direct and browser images expose independent RGBA copies outside JSON', async t => {
+  const file = project(t);
+  fs.writeFileSync(file('hidden.png'), pixel(73, 0));
+  const direct = await view(file('hidden.png'));
+  mockPage(t);
+  const page = await view(file('test.html'), { width: 1, height: 1 }, ({ snap }) => snap());
+  for (const [image, red, alpha] of [[direct, 73, 0], [page, 0, 255], [page.captures[0], 100, 255]]) {
+    image.rgba().fill(99);
+    assert.deepEqual(image.rgba(), new Uint8Array([red, 0, 0, alpha]));
+    assert.ok(!Object.keys(image).includes('rgba'));
+    assert.doesNotMatch(JSON.stringify(image), /"rgba"/);
+  }
+});
+
+test('PCM24 exposes bit depth in JSON and editable samples only in Node', async t => {
+  const file = project(t);
+  const bytes = Buffer.from('524946462800000057415645666d74201000000001000100401f0000c05d000003001800646174610300000001008000', 'hex');
+  fs.writeFileSync(file('mono.wav'), bytes);
+  const report = await view(file('mono.wav'));
+  report.samples()[0][0] = 0;
+  assert.deepEqual(report.samples(), [new Float64Array([-8388607 / 8388608])]);
+  assert.ok(!Object.keys(report).includes('samples'));
+  const json = JSON.parse(JSON.stringify(report));
+  assert.equal(json.bits, 24);
+  assert.ok(!Object.hasOwn(json, 'samples'));
+});
+
 test('WAV reference and range reach the sample reader', async t => {
   const file = project(t);
   const wav = Buffer.from('524946462800000057415645666d74201000000001000100401f0000803e000002001000646174610400000000000100', 'hex');
@@ -67,6 +94,8 @@ test('WAV reference and range reach the sample reader', async t => {
   wav.writeInt16LE(-3, 46);
   fs.writeFileSync(file('b.wav'), wav);
   const report = await view(file('a.wav'), { against: file('b.wav'), ranges: [[0, 2 / 8000]] });
+  assert.equal(report.bits, 16);
+  assert.deepEqual(report.samples(), [new Float64Array([0, 1 / 32768])]);
   assert.equal(report.against.sha256, hash(wav));
   assert.equal(report.ranges[0].difference.max, 4);
 });

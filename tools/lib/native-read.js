@@ -160,14 +160,16 @@ function measurePng({ w: width, h: height, rgba }, ref, regions) {
   }
   const result = { width, height, ...measure([0, 0, width, height]) };
   if (regions) result.regions = regions.map(region => ({ region: [...region], ...measure(region) }));
-  return result;
+  return Object.defineProperty(result, 'rgba', { value: copyPixels.bind(null, rgba) });
 }
+
+function copyPixels(rgba) { return new Uint8Array(rgba); }
 
 function readWav(b, name) {
   const bad = (why) => fail(name + ' WAV: ' + why);
   if (!Buffer.isBuffer(b) || b.length < 12 || b.toString('latin1', 0, 4) !== 'RIFF' ||
       b.toString('latin1', 8, 12) !== 'WAVE' || b.readUInt32LE(4) !== b.length - 8) bad('expected a complete RIFF WAVE file');
-  let channels, sampleRate, data;
+  let channels, sampleRate, bits, frameSize, data;
   for (let at = 12; at < b.length;) {
     if (at + 8 > b.length) bad('incomplete chunk header');
     const tag = b.toString('latin1', at, at + 4), size = b.readUInt32LE(at + 4);
@@ -178,21 +180,35 @@ function readWav(b, name) {
       if (channels || !(size === 16 || (size === 18 && chunk.readUInt16LE(16) === 0))) bad('duplicate or unsupported format chunk');
       channels = chunk.readUInt16LE(2);
       sampleRate = chunk.readUInt32LE(4);
-      if (chunk.readUInt16LE() !== 1 || ![1, 2].includes(channels) || chunk.readUInt16LE(14) !== 16) bad('expected mono or stereo PCM16');
-      if (!sampleRate || chunk.readUInt16LE(12) !== channels * 2 || chunk.readUInt32LE(8) !== sampleRate * channels * 2) bad('inconsistent rate or frame size');
+      bits = chunk.readUInt16LE(14);
+      frameSize = channels * bits / 8;
+      if (chunk.readUInt16LE() !== 1 || ![1, 2].includes(channels) || ![16, 24].includes(bits)) bad('expected mono or stereo PCM16 or PCM24');
+      if (!sampleRate || chunk.readUInt16LE(12) !== frameSize || chunk.readUInt32LE(8) !== sampleRate * frameSize) bad('inconsistent rate or frame size');
     } else if (tag === 'data') {
-      if (data || !channels || !size || size % (channels * 2)) bad('expected one data chunk with complete frames after the format');
+      if (data || !channels || !size || size % frameSize) bad('expected one data chunk with complete frames after the format');
       data = chunk;
     } else if (tag === 'LIST' && chunk.toString('latin1', 0, 4) === 'wavl') bad('multiple audio segments are unsupported');
   }
   if (!data) bad('missing sample data');
-  return { frames: data.length / (channels * 2), channels, sampleRate, data };
+  return { frames: data.length / frameSize, channels, sampleRate, bits, data };
+}
+
+function samples({ frames, channels, bits, data }) {
+  const bytes = bits / 8, scale = 2 ** (bits - 1);
+  return Array.from({ length: channels }, (_, c) => {
+    const channel = new Float64Array(frames);
+    for (let i = 0; i < frames; i++) channel[i] = data.readIntLE((i * channels + c) * bytes, bytes) / scale;
+    return channel;
+  });
 }
 
 function wav(bytes, { against, ranges } = {}) {
-  const { frames, channels, sampleRate, data } = readWav(bytes, 'input');
+  const input = readWav(bytes, 'input');
+  const { frames, channels, sampleRate, bits, data } = input;
+  const size = bits / 8;
   const ref = against === undefined ? null : readWav(against, 'reference');
   if (ref && (ref.frames !== frames || ref.channels !== channels || ref.sampleRate !== sampleRate)) fail('WAV frames, channels and sample rate must match');
+  if (ref && ref.bits !== bits) fail('WAV bit depths must match');
   const seconds = frames / sampleRate;
   if (ranges === undefined) ranges = [[0, seconds]];
   if (!Array.isArray(ranges) || !ranges.length) fail('ranges must be a nonempty array');
@@ -209,12 +225,12 @@ function wav(bytes, { against, ranges } = {}) {
     const difference = { samples: 0, max: 0, first: null };
     const levels = Array.from({ length: channels }, () => ({ peak: 0, rms: 0, loopStep: 0 }));
     for (let frame = start; frame < end; frame++) for (let c = 0; c < channels; c++) {
-      const offset = (frame * channels + c) * 2;
-      const value = data.readInt16LE(offset), level = levels[c];
+      const offset = (frame * channels + c) * size;
+      const value = data.readIntLE(offset, size), level = levels[c];
       level.peak = Math.max(level.peak, Math.abs(value));
       level.rms += value * value;
       if (ref) {
-        const delta = Math.abs(value - ref.data.readInt16LE(offset));
+        const delta = Math.abs(value - ref.data.readIntLE(offset, size));
         if (delta) {
           difference.samples++;
           difference.max = Math.max(difference.max, delta);
@@ -224,13 +240,17 @@ function wav(bytes, { against, ranges } = {}) {
     }
     levels.forEach((level, c) => {
       level.rms = Math.sqrt(level.rms / (end - start));
-      level.loopStep = Math.abs(data.readInt16LE((start * channels + c) * 2) - data.readInt16LE(((end - 1) * channels + c) * 2));
+      level.loopStep = Math.abs(data.readIntLE((start * channels + c) * size, size) -
+        data.readIntLE(((end - 1) * channels + c) * size, size));
     });
     const result = { range, channels: levels };
     if (ref) result.difference = difference;
     return result;
   });
-  return { frames, sampleRate, seconds, channels, ranges: results };
+  return Object.defineProperties({ frames, sampleRate, seconds, channels, ranges: results }, {
+    bits: { value: bits },
+    samples: { value: samples.bind(null, input) },
+  });
 }
 
 module.exports = { png, preparePng, wav };
