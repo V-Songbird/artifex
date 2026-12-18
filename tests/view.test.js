@@ -80,11 +80,15 @@ test('PCM24 exposes bit depth in JSON and editable samples only in Node', async 
   fs.writeFileSync(file('mono.wav'), bytes);
   const report = await view(file('mono.wav'));
   report.samples()[0][0] = 0;
+  report.pcm()[0][0] = 0;
+  assert.deepEqual(report.pcm(), [new Int32Array([-8388607])]);
+  assert.ok(!Object.keys(report).includes('pcm'));
   assert.deepEqual(report.samples(), [new Float64Array([-8388607 / 8388608])]);
   assert.ok(!Object.keys(report).includes('samples'));
   const json = JSON.parse(JSON.stringify(report));
   assert.equal(json.bits, 24);
   assert.ok(!Object.hasOwn(json, 'samples'));
+  assert.ok(!Object.hasOwn(json, 'pcm'));
 });
 
 test('WAV reference and range reach the sample reader', async t => {
@@ -96,6 +100,7 @@ test('WAV reference and range reach the sample reader', async t => {
   const report = await view(file('a.wav'), { against: file('b.wav'), ranges: [[0, 2 / 8000]] });
   assert.equal(report.bits, 16);
   assert.deepEqual(report.samples(), [new Float64Array([0, 1 / 32768])]);
+  assert.deepEqual(report.pcm(), [new Int16Array([0, 1])]);
   assert.equal(report.against.sha256, hash(wav));
   assert.equal(report.ranges[0].difference.max, 4);
 });

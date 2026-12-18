@@ -123,6 +123,15 @@ test('one altered right sample has an absolute frame number and a full unsigned 
   });
 });
 
+test('PCM16 returns fresh integer channels for the whole recording', () => {
+  const report = wav(audio([-32768, 32767, -1, 1]), { ranges: [[0, 1 / 8000]] });
+  const channels = report.pcm();
+  channels[0].fill(0);
+  channels.pop();
+  assert.deepEqual(report.pcm(), [new Int16Array([-32768, -1]), new Int16Array([32767, 1])]);
+  assert.ok(!Object.keys(report).includes('pcm'));
+});
+
 test('PCM24 retains both signed extremes and a single low bit in stereo ranges', () => {
   const min = -8388608, max = 8388607;
   const input = audio([5, 6, 1, min, -1, max], 2, 8000, 24);
@@ -135,6 +144,7 @@ test('PCM24 retains both signed extremes and a single low bit in stereo ranges',
       { peak: -min, rms: Math.sqrt((min ** 2 + max ** 2) / 2), loopStep: 16777215 }],
     difference: { samples: 2, max: 16777215, first: [1, 0] },
   });
+  assert.deepEqual(report.pcm(), [new Int32Array([5, 1, -1]), new Int32Array([6, min, max])]);
   const expected = [new Float64Array([5, 1, -1]), new Float64Array([6, min, max])];
   const channels = report.samples();
   channels[0].fill(0);

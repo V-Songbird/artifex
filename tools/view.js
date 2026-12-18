@@ -110,7 +110,10 @@ async function view(file, options = {}, action) {
     Object.assign(report, metrics);
     if (type === 'wav') {
       report.bits = metrics.bits;
-      return Object.defineProperty(report, 'samples', { value: metrics.samples });
+      return Object.defineProperties(report, {
+        samples: { value: metrics.samples },
+        pcm: { value: metrics.pcm },
+      });
     }
     return Object.defineProperty(report, 'rgba', { value: metrics.rgba });
   }

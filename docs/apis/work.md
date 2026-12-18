@@ -26,6 +26,8 @@ The [Node examples](../../README.md#make-a-png-or-wav-in-node) create a picture 
 
 `png(width, height, { rgb })` or `png(width, height, { rgba })` takes positive integer dimensions up to 50 million pixels. Supply exactly three or four bytes per pixel in a Buffer, Uint8Array or Uint8ClampedArray, left to right from the top row. Alpha is straight. Encoding keeps all eight bits per channel, including RGB where alpha is zero.
 
+For exact comparisons, call `report.pcm()` on a WAV report from `view`. It returns the original signed integers in one `Int16Array` per channel for PCM16 or one `Int32Array` per channel for PCM24. For editing and encoding, `report.samples()` returns normalized `Float64Array` channels. Each call copies all frames in file channel order, regardless of the measured ranges. JSON omits both methods.
+
 `wav(sampleRate, channels, { bits, peak } = {})` takes a positive integer rate in Hz and an array of one or two nonempty, equal-length channels (left first for stereo). Each channel is a numeric array, Float32Array or Float64Array. The byte rate and RIFF chunk size must fit unsigned 32-bit fields.
 
 - Use 16 bits (default) or 24. Without `peak`, every sample must be finite and in [-1, 1]. The encoder multiplies by `2 ** (bits - 1)`, rounds with `Math.round` and maps the positive endpoint to the largest signed value.

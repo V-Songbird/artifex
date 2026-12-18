@@ -193,11 +193,14 @@ function readWav(b, name) {
   return { frames: data.length / frameSize, channels, sampleRate, bits, data };
 }
 
-function samples({ frames, channels, bits, data }) {
+function samples({ frames, channels, bits, data }, Channel) {
   const bytes = bits / 8, scale = 2 ** (bits - 1);
   return Array.from({ length: channels }, (_, c) => {
-    const channel = new Float64Array(frames);
-    for (let i = 0; i < frames; i++) channel[i] = data.readIntLE((i * channels + c) * bytes, bytes) / scale;
+    const channel = new Channel(frames);
+    for (let i = 0; i < frames; i++) {
+      const value = data.readIntLE((i * channels + c) * bytes, bytes);
+      channel[i] = Channel === Float64Array ? value / scale : value;
+    }
     return channel;
   });
 }
@@ -249,7 +252,8 @@ function wav(bytes, { against, ranges } = {}) {
   });
   return Object.defineProperties({ frames, sampleRate, seconds, channels, ranges: results }, {
     bits: { value: bits },
-    samples: { value: samples.bind(null, input) },
+    samples: { value: samples.bind(null, input, Float64Array) },
+    pcm: { value: samples.bind(null, input, bits === 16 ? Int16Array : Int32Array) },
   });
 }
 
