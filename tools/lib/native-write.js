@@ -1,7 +1,9 @@
 'use strict';
 
 const { crc32, deflateSync } = require('node:zlib');
-const { isFloat32Array } = require('node:util/types');
+const { isFloat32Array, isUint8Array, isUint8ClampedArray } = require('node:util/types');
+
+const typedLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'length').get;
 
 function keys(value, allowed, label) {
   if (!value || typeof value !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) ||
@@ -29,7 +31,7 @@ function png(width, height, pixels) {
   const bytes = alpha ? pixels.rgba : pixels.rgb;
   const channels = alpha ? 4 : 3;
   const stride = width * channels;
-  if (!(bytes instanceof Uint8Array || bytes instanceof Uint8ClampedArray) || bytes.length !== stride * height) {
+  if (!(isUint8Array(bytes) || isUint8ClampedArray(bytes)) || typedLength.call(bytes) !== stride * height) {
     throw new TypeError('png: supply exactly ' + stride * height + ' bytes in a Uint8Array or Uint8ClampedArray');
   }
 
@@ -48,10 +50,15 @@ function png(width, height, pixels) {
       rows[offset++] = bytes[i] - ((left + above) >> 1);
     }
   }
-  return Buffer.concat([
+  const parts = [
     Buffer.from('89504e470d0a1a0a', 'hex'), ...chunk('IHDR', header),
     ...chunk('IDAT', deflateSync(rows, { level: 2 })), ...chunk('IEND', Buffer.alloc(0)),
-  ]);
+  ];
+  // Buffer.concat can put small images in a shared pool.
+  const out = Buffer.allocUnsafeSlow(parts.reduce((size, part) => size + part.length, 0));
+  offset = 0;
+  for (const part of parts) offset += part.copy(out, offset);
+  return out;
 }
 
 function wav(sampleRate, channels, options = {}) {

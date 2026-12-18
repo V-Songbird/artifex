@@ -26,6 +26,26 @@ test('PNG keeps RGB, straight alpha and invisible colour across rows', async t =
   assert.deepEqual([...image.rgba()], [...rgba]);
 });
 
+test('PNG keeps foreign byte views and gives each image its own storage', async t => {
+  const { runInNewContext } = require('node:vm');
+  const rgb = runInNewContext('Uint8Array.of(0, 4, 5, 6, 0).subarray(1, 4)');
+  const rgba = runInNewContext('Uint8ClampedArray.of(0, 7, 8, 9, 0, 0).subarray(1, 5)');
+  Object.defineProperty(rgb, 'length', { value: 1 });
+  const first = png(1, 1, { rgb });
+  const second = png(1, 1, { rgba });
+  assert.notEqual(first.buffer, second.buffer);
+  for (const bytes of [first, second]) assert.equal(bytes.buffer.byteLength, bytes.length);
+  assert.deepEqual([...(await decode(t, 'rgb.png', first)).rgba()], [4, 5, 6, 255]);
+  assert.deepEqual([...(await decode(t, 'rgba.png', second)).rgba()], [7, 8, 9, 0]);
+});
+
+test('PNG refuses lookalikes and incorrectly sized views despite a matching length property', () => {
+  for (const rgb of [Object.create(Uint8Array.prototype), new Uint8Array(2), new Uint8ClampedArray(4)]) {
+    Object.defineProperty(rgb, 'length', { value: 3 });
+    assert.throws(() => png(1, 1, { rgb }), /png: supply exactly 3 bytes/);
+  }
+});
+
 test('WAV interleaves signed PCM16 and preserves the low bit of PCM24 with odd padding', async t => {
   const left = Float32Array.of(-1, 0.5);
   const stereo = wav(48000, [left, [1, -0.5]]);
