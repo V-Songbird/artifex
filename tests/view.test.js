@@ -105,6 +105,32 @@ test('WAV reference and range reach the sample reader', async t => {
   assert.equal(report.ranges[0].difference.max, 4);
 });
 
+test('view reads the HTML pointer once and preserves the action and viewport', async t => {
+  const file = project(t);
+  const page = mockPage(t);
+  const action = async ({ snap }) => snap();
+  for (const pointer of ['mouse', 'touch']) {
+    let reads = 0;
+    await view(file('test.html'), { width: 1, height: 1, get pointer() { reads++; return pointer; } }, action);
+    assert.equal(reads, 1);
+    const [, settings, callback] = page.mock.calls.at(-1).arguments;
+    assert.deepEqual(settings, { type: 'html', width: 1, height: 1, pointer });
+    assert.equal(callback, action);
+  }
+});
+
+test('view refuses unknown and non-HTML pointer modes before opening a page', async t => {
+  const file = project(t);
+  const page = mockPage(t);
+  for (const pointer of ['pen', null, undefined]) {
+    await assert.rejects(view(file('test.html'), { pointer }), /pointer must be mouse or touch/);
+  }
+  for (const name of ['test.svg', 'before.png', 'test.wav']) {
+    for (const pointer of ['mouse', 'touch']) await assert.rejects(view(file(name), { pointer }), /options/);
+  }
+  assert.equal(page.mock.callCount(), 0);
+});
+
 test('initial and later captures carry independent byte hashes and region differences', async t => {
   const file = project(t);
   const page = mockPage(t);

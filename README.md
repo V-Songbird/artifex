@@ -24,20 +24,27 @@ npm run page                                                # Node-only HTML gal
 
 ### Compare HTML drafts
 
-Run trusted HTML strings directly in a local browser with `artifex-engine` installed. Scripts execute. Here the drafts look alike until you click the button.
+Run trusted HTML strings directly in a local browser with `artifex-engine` installed. Scripts execute. These buttons look alike and respond identically to a mouse. Only the second responds to touch.
 
 ```js
 const { compare } = require('artifex-engine');
-const drafts = ['red', 'blue'].map(color =>
-  `<button onclick="document.body.style.background='${color}'">Show</button>`);
+const drafts = [
+  `<button onpointerdown="if (event.pointerType === 'mouse') this.textContent='Done'">Show</button>`,
+  `<button onpointerdown="this.textContent='Done'">Show</button>`,
+];
 
-compare(drafts, {}, async ({ input, snap }) => {
+async function press({ input, snap }) {
   await input('button');
   await snap();
-}).then(rows => {
-  console.log(rows.steps); // [1] — step 0 is the initial view
-  console.log(rows[1].frames[1].difference.pixels);
-});
+}
+
+async function check() {
+  for (const pointer of ['mouse', 'touch']) {
+    const rows = await compare(drafts, { pointer }, press);
+    console.log(pointer, rows.steps); // mouse [] and touch [1]
+  }
+}
+check().catch(error => { console.error(error); process.exitCode = 1; });
 ```
 
 Read `rows[i].html` to edit a draft and `rows[i].frames[step].png()` to inspect it. [Comparison options and ties](docs/apis/work.md#compare-html-drafts) cover canvas captures and what the observed steps establish.
@@ -117,6 +124,7 @@ For PNG and WAV inputs, `report.bytes()` returns a fresh Buffer of the exact byt
 - Audio reports `bits`, `frames`, `sampleRate`, `seconds`, channel count and `ranges`. Pass `ranges: [[start, end]]` in seconds for part of the recording. Each range includes per-channel `peak`, `rms` and absolute `loopStep` in PCM units, plus optional `difference`.
 - In Node, `report.rgba()` and `report.captures[i].rgba()` return full RGBA images as `Uint8Array`. For audio, `report.samples()` returns all frames as one `Float64Array` per channel, with signed samples divided by `2 ** (report.bits - 1)`. Regions and ranges limit measurements only. JSON omits these arrays.
 - HTML and SVG accept `out` for the initial PNG, `raster` (`gpu` or `software`) and `timeoutMs`. HTML defaults to 1024 by 768 pixels. Set `width` and `height` together to change it.
+- For trusted HTML only, `view` and `compare` accept `pointer: 'mouse'` (default) or `pointer: 'touch'`. Replay [the same action](#compare-html-drafts) with one emulated contact at the same viewport size. This does not test a physical phone.
 - The optional browser callback receives `{ run, input, key, controls, snap }`. Await each call. Click a CSS selector or viewport point with `input(target)`, drag with `input([x, y], [x2, y2])`, or press a key with `key('Enter')`. Use `run(fn, ...args)` with a self-contained browser function and plain JSON arguments. Its return value travels back to Node. Read current controls with `await controls()`. Queue a frame with `await snap()` or save it too with `await snap('new.png')`. The report includes initial `controls`, the callback's `result`, optional `out` record and measured `captures` in order. The same regions and reference apply to every image.
 - For HTML and SVG, `report.png()` and `report.captures[0].png()` return fresh PNG buffers for the initial image and the first queued frame. JSON omits the buffers. The example checks the encoded bytes. For exact pixel differences, compare against a saved PNG with `against`.
 - Each control's `cssContrast` compares its computed text and solid background colors. A value of `null` means the ratio is unavailable. Overlays and other effects can change the visible result.

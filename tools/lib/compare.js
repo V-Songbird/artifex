@@ -20,13 +20,17 @@ function snapshot(sources) {
 }
 
 function settings(options, action) {
-  const keys = ['width', 'height', 'raster', 'timeoutMs', 'canvas'];
+  const keys = ['width', 'height', 'raster', 'timeoutMs', 'canvas', 'pointer'];
   if (!options || ![Object.prototype, null].includes(Object.getPrototypeOf(options))
       || Reflect.ownKeys(options).some(k => !keys.includes(k) || !Object.prototype.propertyIsEnumerable.call(options, k))) {
     throw new Error('compare: options are ' + keys.join(', '));
   }
   if (action !== undefined && typeof action !== 'function') throw new Error('compare: action must be a function');
-  const { width = 1024, height = 768, raster = 'software', timeoutMs = 60000, canvas } = { __proto__: null, ...options };
+  const values = { __proto__: null, ...options };
+  const { width = 1024, height = 768, raster = 'software', timeoutMs = 60000, canvas, pointer } = values;
+  if (Object.hasOwn(values, 'pointer') && !['mouse', 'touch'].includes(pointer)) {
+    throw new Error('compare: pointer must be mouse or touch');
+  }
   if (!['gpu', 'software'].includes(raster)) throw new Error('compare: raster must be gpu or software');
   if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 300000) {
     throw new Error('compare: timeoutMs must be an integer from 100 to 300000');
@@ -34,7 +38,9 @@ function settings(options, action) {
   if (canvas !== undefined && (typeof canvas !== 'string' || !canvas.trim())) {
     throw new Error('compare: canvas must be a nonempty CSS selector');
   }
-  return { width, height, raster, timeoutMs, canvas };
+  const config = { width, height, raster, timeoutMs, canvas };
+  if (pointer !== undefined) config.pointer = pointer;
+  return config;
 }
 
 function observations(rows) {

@@ -41,6 +41,19 @@ test('compare snapshots exact UTF-8 before options and keeps ordered sources and
   assert.doesNotMatch(JSON.stringify(rows), /"html"|"Buffer"/);
 });
 
+test('compare reads one pointer mode for all drafts and forwards the same action', async t => {
+  const pages = t.mock.method(browser, 'pages', async () => [report(0), report(1)]);
+  const action = async ({ input }) => input('button');
+  for (const pointer of ['mouse', 'touch']) {
+    let reads = 0;
+    await compare(['a', 'b'], { get pointer() { reads++; return pointer; } }, action);
+    assert.equal(reads, 1);
+    const [, settings, callback] = pages.mock.calls.at(-1).arguments;
+    assert.deepEqual(settings, { width: 1024, height: 768, timeoutMs: 60000, raster: 'software', canvas: undefined, pointer });
+    assert.equal(callback, action);
+  }
+});
+
 test('steps separate peers even when both differ equally from draft zero', async t => {
   t.mock.method(browser, 'pages', async (_, options) => {
     assert.deepEqual(options, { width: 1024, height: 768, timeoutMs: 60000, raster: 'software', canvas: undefined });
@@ -76,6 +89,9 @@ test('reject invalid inputs before opening any page', async t => {
     await assert.rejects(compare(['a'], options), /options|width|height|raster|canvas|timeoutMs/);
   }
   await assert.rejects(compare(['a'], {}, true), /action/);
+  for (const pointer of ['pen', null, undefined]) {
+    await assert.rejects(compare(['a'], { pointer }), /pointer must be mouse or touch/);
+  }
   assert.equal(pages.mock.callCount(), 0);
 });
 

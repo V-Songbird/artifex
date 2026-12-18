@@ -105,7 +105,7 @@ async function view(file, options = {}, action) {
   const browser = type === 'html' || type === 'svg';
   const keys = ['against', type === 'wav' ? 'ranges' : 'regions'];
   if (browser) keys.push('timeoutMs', 'raster', 'out');
-  if (type === 'html') keys.push('width', 'height');
+  if (type === 'html') keys.push('width', 'height', 'pointer');
   if (!options || ![Object.prototype, null].includes(Object.getPrototypeOf(options))
       || Reflect.ownKeys(options).some(key => !keys.includes(key) || !Object.prototype.propertyIsEnumerable.call(options, key))) {
     throw refuse(type + ' options are ' + keys.join(', '));
@@ -116,6 +116,9 @@ async function view(file, options = {}, action) {
   const rest = Object.create(null);
   for (const key of keys) if (key !== 'against' && Object.hasOwn(options, key)) rest[key] = options[key];
   const { out, regions, ranges, ...settings } = rest;
+  if (Object.hasOwn(settings, 'pointer') && !['mouse', 'touch'].includes(settings.pointer)) {
+    throw refuse('pointer must be mouse or touch');
+  }
   const destination = out === undefined ? undefined : filename(out, ['png'], cwd);
   if (destination) checkPath(destination, true);
   const source = Object.hasOwn(input, 'path') ? read(input.path) : input;
