@@ -53,16 +53,30 @@ const viewport = { width: 80, height: 60, timeoutMs: 5000 };
 
 function drafts(t) {
   const f = fixture(t);
+  // Mirror withEdge's error formatting at the boundary after navigation.
+  f.host.mock.mockImplementation(async (blank, options, work) => {
+    const { signal } = f.context;
+    f.context.phase = 'page navigation';
+    try { return await work(f.client, f.context); } catch (error) {
+      f.context.failure = error;
+      throw new Error(signal.aborted ? signal.reason.message + ' during ' + f.context.phase
+        : error.pageRefusal ? error.message : error.message + ' during ' + f.context.phase);
+    }
+  });
   f.context.version = { webSocketDebuggerUrl: 'ws://localhost/devtools/browser/test' };
-  const tabs = [], disposed = [], active = new Set();
+  const tabs = [], disposed = [], active = new Set(), late = [];
   let next = 0;
-  t.mock.method(edge, 'connectCDP', async url => {
+  t.mock.method(edge, 'connectCDP', async (url, signal) => {
+    signal.throwIfAborted();
     if (url === f.context.version.webSocketDebuggerUrl) return {
       async send(method, params) {
+        if (signal.aborted) late.push(method);
+        signal.throwIfAborted();
         if (method === 'Target.createBrowserContext') {
           assert.equal(params.disposeOnDetach, true);
           const browserContextId = String(next++);
           active.add(browserContextId);
+          signal.addEventListener('abort', () => active.delete(browserContextId), { once: true });
           assert.ok(active.size <= 2);
           return { browserContextId };
         }
@@ -92,7 +106,7 @@ function drafts(t) {
     tabs[id] = tab;
     return tab;
   });
-  return { ...f, tabs, disposed, active };
+  return { ...f, tabs, disposed, active, late };
 }
 
 test('one browser runs two isolated drafts at a time and preserves source and snap order', async t => {
@@ -148,7 +162,19 @@ test('missing, concurrent, named, excessive and unequal observations cannot pass
   let first = true;
   await assert.rejects(pages([html, html], viewport, ({ snap }) => {
     if (first) { first = false; return snap(); }
-  }), /draft 1 snapshot count/);
+  }), { message: 'view: draft 1 snapshot count differs from draft 0' });
+});
+
+test('a comparison refusal retains its cause when the shared server fails to close', async t => {
+  const { serve, context } = drafts(t);
+  serve.mock.mockImplementationOnce(async () => ({
+    url: 'http://127.0.0.1:1234/', close() { throw new Error('server close'); },
+  }));
+  const cause = new Error('action failed');
+  await assert.rejects(pages([html], viewport, async () => { throw cause; }), {
+    message: 'view: draft 0 page action: action failed\nview: cleanup failed: server close',
+  });
+  assert.equal(context.failure.cause.cause, cause);
 });
 
 test('a suspended action cannot mask a rejected capture or a known mismatch', async t => {
@@ -174,22 +200,26 @@ test('an explicit tab disconnect interrupts an action waiting outside the page',
 });
 
 test('renderer errors survive cleanup and abort a suspended peer', async t => {
-  const { tabs, active, close } = drafts(t);
+  const { tabs, active, close, disposed, late } = drafts(t);
   await assert.rejects(pages([html, html], viewport, async ({ run }) => {
     if (await run(() => document.id) === 0) return new Promise(() => {});
     tabs[1].emit({ method: 'Runtime.exceptionThrown', params: { exceptionDetails: { text: 'renderer fault' } } });
     return new Promise(() => {});
   }), /draft 1 page action[\s\S]*renderer fault/);
+  assert.deepEqual(disposed, ['1']);
+  assert.deepEqual(late, []);
   assert.equal(active.size, 0);
   assert.equal(close.mock.callCount(), 3);
 });
 
 test('deadline identifies the unfinished draft and releases every resource', async t => {
-  const { context, tabs, controller, active, close } = drafts(t);
+  const { context, tabs, controller, active, close, late } = drafts(t);
   await assert.rejects(pages([html], viewport, () => {
     controller.abort(new Error('deadline'));
     return new Promise(() => {});
-  }), /draft 0 page action.*deadline/);
+  }), { message: 'deadline during draft 0 page action' });
+  assert.equal(context.failure.message, 'view: draft 0 page action: deadline');
+  assert.deepEqual(late, []);
   assert.equal(context.phase, 'draft 0 page action');
   assert.equal(active.size, 0);
   assert.equal(tabs[0].close.mock.callCount(), 1);

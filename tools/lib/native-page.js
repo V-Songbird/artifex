@@ -274,7 +274,9 @@ async function render(client, context, html, width, height, action, batch) {
 async function cleanup(close, failure) {
   try { await close(); } catch (error) {
     if (!failure) throw error;
-    throw new Error((failure.message ?? failure) + '\nview: cleanup failed: ' + error.message, { cause: failure });
+    const combined = new Error((failure.message ?? failure) + '\nview: cleanup failed: ' + error.message, { cause: failure });
+    if (failure.pageRefusal) combined.pageRefusal = true;
+    throw combined;
   }
 }
 
@@ -318,7 +320,9 @@ async function draft(endpoint, context, html, batch, action) {
     // Disposing the context closes all its targets. On abort CDP disconnects
     // automatically and disposeOnDetach takes over.
     try {
-      if (browserContextId) await cleanup(() => browser.send('Target.disposeBrowserContext', { browserContextId }), failure);
+      if (browserContextId && !signal.aborted) {
+        await cleanup(() => browser.send('Target.disposeBrowserContext', { browserContextId }), failure);
+      }
     } finally {
       browser.close();
     }
@@ -335,6 +339,7 @@ async function pages(sources, { width, height, timeoutMs, raster, canvas }, acti
     }
   });
   return edge.withEdge('<!doctype html>', edge.withRaster({ command: 'view', timeoutMs }, raster), async (_, host) => {
+    host.phase = 'draft comparison';
     const blank = await edge.servePage('<!doctype html>');
     const batch = { width, height, canvas, raster, remaining: 256 * 1024 * 1024, blank: blank.url };
     const reports = [], stop = new AbortController();
@@ -352,6 +357,7 @@ async function pages(sources, { width, height, timeoutMs, raster, canvas }, acti
           const unequal = reports.findIndex(r => r && r.captures.length !== reports[first].captures.length);
           if (unequal !== -1) {
             failure = new Error('view: draft ' + unequal + ' snapshot count differs from draft ' + first);
+            failure.pageRefusal = true;
             stop.abort(failure);
           }
         } catch (error) {
