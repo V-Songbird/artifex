@@ -696,6 +696,34 @@ test('film: decoded rises survive opposite polarity and single-channel bursts, i
   assert.deepEqual(soundRises([left, right], rate), [0.25, 0.75]);
 });
 
+test('film: a bass cutoff leaves room for four real rises, including hits over the bass', () => {
+  const { soundRises } = require('../tools/lib/sound-metrics.js');
+  const rate = 48000, track = new Float32Array(2 * rate);
+  for (let i = 0; i < rate + 48; i++) {
+    const t = i / rate;
+    track[i] = 0.45 * Math.min(1, 5 * t) * Math.cos(2 * Math.PI * 50 * t);
+  }
+  assert.deepEqual(soundRises([track], rate), []);
+  const hits = [0.3, 0.6, 1.3, 1.995];
+  for (const time of hits) {
+    const start = Math.round(time * rate);
+    for (let i = 0; i < 960 && start + i < track.length; i++) {
+      track[start + i] += 0.18 * Math.sin(2 * Math.PI * 1000 * i / rate) * Math.exp(-i / 480);
+    }
+  }
+  assert.deepEqual(soundRises([track], rate), hits);
+});
+
+test('film: two distinct bursts 50 ms apart share one rise', () => {
+  const { soundRises } = require('../tools/lib/sound-metrics.js');
+  const left = new Float32Array(48000), right = new Float32Array(48000);
+  left.fill(0.5, 12000, 12480);
+  right.fill(0.5, 14400, 14880);
+  const rises = soundRises([left, right], 48000);
+  assert.equal(rises.length, 1);
+  assert.ok(rises[0] === 0.25 || rises[0] === 0.3);
+});
+
 test('film: exportFilm never builds the piece in Node; the sound picture takes its cuts from the page\'s own report', async () => {
   let built = false;
   const piece = { ...EXAMPLES.readout, build: [...EXAMPLES.readout.build, ['count Node builds', (s) => { built = true; return s; }]] };

@@ -75,7 +75,9 @@ function soundRises(channels, rate) {
       for (let j = i * hop; j < end; j++) {
         const x = channel[j], delta = x - (j ? channel[j - 1] : 0);
         power += x * x;
-        difference += delta * delta;
+        // A step down to silence has a large delta but no new signal.
+        // Limit its contribution to the power present after the step.
+        difference += Math.min(delta * delta, x * x);
       }
       level[i] = Math.sqrt(power / hop);
       change[i] = Math.sqrt(difference / hop);
