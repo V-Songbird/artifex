@@ -108,6 +108,47 @@ test('publication waits for review and checks both inventories again', async (t)
   assert.ok(!fs.readdirSync(cwd).some((name) => name.startsWith('.edition-')));
 });
 
+test('restore keeps an unchecked copy private and leaves a competing output intact', async (t) => {
+  const { file, run, read } = project(t);
+  const first = await run('old.cjs', '--out', 'one');
+  const dest = file('exports/result.svg');
+  const restore = () => run('--restore', 'one', '--expect', first.id, '--out', dest);
+  const { copyFileSync, linkSync } = fs;
+  const corrupt = t.mock.method(fs, 'copyFileSync', (source, copy, flags) => {
+    copyFileSync(source, copy, flags);
+    assert.equal(fs.existsSync(dest), false);
+    fs.appendFileSync(copy, '!');
+  });
+  await assert.rejects(restore(), /artwork changed/);
+  assert.deepEqual(fs.readdirSync(file('exports')), []);
+  corrupt.mock.restore();
+
+  const race = t.mock.method(fs, 'linkSync', (copy, target) => {
+    fs.writeFileSync(dest, 'other export', { flag: 'wx' });
+    linkSync(copy, target);
+  });
+  await assert.rejects(restore(), { code: 'EEXIST' });
+  assert.equal(read('exports/result.svg').toString(), 'other export');
+  assert.deepEqual(fs.readdirSync(file('exports')), ['result.svg']);
+  race.mock.restore();
+});
+
+test('restore reports the checked bytes even when the destination is replaced after publication', async (t) => {
+  const { file, run, read, write } = project(t);
+  const first = await run('old.cjs', '--out', 'one');
+  const original = read('one/art.svg');
+  const { linkSync } = fs;
+  t.mock.method(fs, 'linkSync', (copy, target) => {
+    linkSync(copy, target);
+    fs.renameSync(target, file('saved.svg'));
+    write('result.svg', 'replacement');
+  });
+  const result = await run('--restore', 'one', '--expect', first.artworkDigest, '--out', 'result.svg');
+  assert.deepEqual(result.outputs, [{ path: file('result.svg'), bytes: original.length }]);
+  assert.ok(read('saved.svg').equals(original));
+  assert.equal(read('result.svg').toString(), 'replacement');
+});
+
 test('legacy artwork without a receipt survives edits by its own digest alone', async (t) => {
   const { file, write, read, run } = project(t);
   const first = await run('old.cjs', '--out', 'one', '--frame', '4');

@@ -75,13 +75,16 @@ function optionsOf(args) {
   return { ...values, piece: positionals[0] };
 }
 
-function fileHash(file, buffer = Buffer.allocUnsafe(256 * 1024)) {
+function measureFile(file, buffer = Buffer.allocUnsafe(256 * 1024)) {
   const digest = createHash('sha256');
   const fd = fs.openSync(file, 'r');
   try {
-    let count;
-    while ((count = fs.readSync(fd, buffer)) > 0) digest.update(buffer.subarray(0, count));
-    return digest.digest('hex');
+    let count, bytes = 0;
+    while ((count = fs.readSync(fd, buffer)) > 0) {
+      digest.update(buffer.subarray(0, count));
+      bytes += count;
+    }
+    return { digest: digest.digest('hex'), bytes };
   } finally {
     fs.closeSync(fd);
   }
@@ -97,7 +100,7 @@ function inventory(dir) {
       const name = slash(path.relative(dir, file));
       if (item.isDirectory()) visit(file);
       else if (!item.isFile() || name.includes('\\')) throw refuse('expected a regular file at ' + name);
-      else if (name !== 'edition.json') files[name] = fileHash(file, buffer);
+      else if (name !== 'edition.json') files[name] = measureFile(file, buffer).digest;
     }
   }
   visit(dir);
@@ -202,15 +205,19 @@ function restore(dir, expected, dest) {
   const file = match.artwork, matchedBy = expected === match.id ? 'receipt' : 'artwork';
   requireNewPath(dest);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.copyFileSync(path.join(dir, file), dest, fs.constants.COPYFILE_EXCL);
+  const stage = fs.mkdtempSync(path.join(path.dirname(dest), '.edition-'));
   try {
-    if (fileHash(dest) !== files[file]) throw refuse('artwork changed while reading');
-  } catch (error) {
-    fs.unlinkSync(dest);
-    throw error;
+    const copy = path.join(stage, path.basename(dest));
+    fs.copyFileSync(path.join(dir, file), copy, fs.constants.COPYFILE_EXCL);
+    const { digest, bytes } = measureFile(copy);
+    if (digest !== files[file]) throw refuse('artwork changed while reading');
+    // A hard link publishes the checked file in one step and cannot replace a competing output.
+    fs.linkSync(copy, dest);
+    return { check: 'restore', slot: file === art ? 'current' : file === previous ? 'previous' : 'ancestor', matchedBy,
+      artworkDigest: digest, outputs: [{ path: dest, bytes }] };
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
   }
-  return { check: 'restore', slot: file === art ? 'current' : file === previous ? 'previous' : 'ancestor', matchedBy, artworkDigest: files[file],
-    outputs: [{ path: dest, bytes: fs.statSync(dest).size }] };
 }
 
 // Preserve literal relative imports, including JSON. Never gather an entire project tree.
