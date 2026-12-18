@@ -171,6 +171,55 @@ function audio(values, channels = 2, rate = 8000, bits = 16) {
   return b;
 }
 
+function extensible(classic) {
+  const b = Buffer.concat([classic.subarray(0, 36), Buffer.from('16001800030000000100000000001000800000aa00389b71', 'hex'), classic.subarray(36)]);
+  b.writeUInt32LE(b.length - 8, 4);
+  b.writeUInt32LE(40, 16);
+  b.writeUInt16LE(0xfffe, 20);
+  b.writeUInt16LE(b.readUInt16LE(34), 38);
+  b.writeUInt32LE(b.readUInt16LE(22) === 1 ? 4 : 3, 40);
+  return b;
+}
+
+test('packed extensible PCM compares exactly with classic PCM in either direction', () => {
+  for (const bits of [16, 24]) for (const channels of [1, 2]) {
+    const min = -(2 ** (bits - 1)), max = -min - 1;
+    const values = channels === 1 ? [min, max, 1] : [min, 0, 0, max, 1, -1];
+    const classic = audio(values, channels, 48000, bits);
+    const input = extensible(classic);
+    const report = wav(input, { against: classic });
+    assert.equal(report.bits, bits);
+    assert.equal(report.frames, 3);
+    assert.equal(report.sampleRate, 48000);
+    assert.equal(report.channels, channels);
+    assert.deepEqual(report.pcm().map(c => Array.from(c)), channels === 1 ? [values] : [[min, 0, 1], [0, max, -1]]);
+    assert.deepEqual(report.ranges[0].difference, { samples: 0, max: 0, first: null });
+    values[2 * channels - 1]--;
+    const changed = audio(values, channels, 48000, bits);
+    for (const [source, against] of [[input, changed], [changed, input]]) {
+      assert.deepEqual(wav(source, { against }).ranges[0].difference, { samples: 1, max: 1, first: [1, channels - 1] });
+    }
+  }
+});
+
+test('extensible PCM rejects invalid format fields, layouts, subtypes and truncation', () => {
+  const input = extensible(audio([1, -1], 2, 48000, 24));
+  for (const [offset, value] of [[16, 38], [16, 42], [20, 1], [28, 1], [32, 8], [36, 20], [38, 20],
+    [40, 0], [40, 4], [43, 1], [44, 3], [59, 0]]) {
+    const invalid = Buffer.from(input);
+    invalid[offset] = value;
+    assert.throws(() => wav(invalid), /input WAV: (duplicate|expected mono|inconsistent|unsupported)/);
+  }
+  const mono = extensible(audio([1], 1, 48000, 24));
+  for (const length of [59, mono.length - 1]) {
+    const short = Buffer.from(mono.subarray(0, length));
+    short.writeUInt32LE(length - 8, 4);
+    assert.throws(() => wav(short), /incomplete chunk or missing padding/);
+  }
+  mono[40] = 3;
+  assert.throws(() => wav(input, { against: mono }), /reference WAV: unsupported extensible/);
+});
+
 test('one altered right sample has an absolute frame number and a full unsigned delta', () => {
   const against = audio([0, 0, 3, 32767, -3, 0]);
   const ranges = [[0, 1 / 8000], [0.5 / 8000, 3 / 8000]];

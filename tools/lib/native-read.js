@@ -235,12 +235,16 @@ function readWav(b, name) {
     at += 8 + size + (size & 1);
     if (at > b.length) bad('incomplete chunk or missing padding');
     if (tag === 'fmt ') {
-      if (channels || !(size === 16 || (size === 18 && chunk.readUInt16LE(16) === 0))) bad('duplicate or unsupported format chunk');
+      const extended = size === 40;
+      if (channels || !(extended || size === 16 || (size === 18 && chunk.readUInt16LE(16) === 0))) bad('duplicate or unsupported format chunk');
       channels = chunk.readUInt16LE(2);
       sampleRate = chunk.readUInt32LE(4);
       bits = chunk.readUInt16LE(14);
       frameSize = channels * bits / 8;
-      if (chunk.readUInt16LE() !== 1 || ![1, 2].includes(channels) || ![16, 24].includes(bits)) bad('expected mono or stereo PCM16 or PCM24');
+      if (chunk.readUInt16LE() !== (extended ? 0xfffe : 1) || ![1, 2].includes(channels) || ![16, 24].includes(bits)) bad('expected mono or stereo PCM16 or PCM24');
+      if (extended && (chunk.readUInt16LE(16) !== 22 || chunk.readUInt16LE(18) !== bits ||
+          chunk.readUInt32LE(20) !== (channels === 1 ? 4 : 3) ||
+          chunk.toString('hex', 24) !== '0100000000001000800000aa00389b71')) bad('unsupported extensible PCM format');
       if (!sampleRate || chunk.readUInt16LE(12) !== frameSize || chunk.readUInt32LE(8) !== sampleRate * frameSize) bad('inconsistent rate or frame size');
     } else if (tag === 'data') {
       if (data || !channels || !size || size % frameSize) bad('expected one data chunk with complete frames after the format');
