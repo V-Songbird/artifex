@@ -128,3 +128,59 @@ test('merge and selective undo respect intervening decisions', async (t) => {
   fs.appendFileSync(file('right/art.svg'), ' ');
   assert.throws(() => branch.merge(right.directory, right.id), /differs/);
 });
+
+test('a pending fork accepts explicit replacements and never borrows approval', async t => {
+  const { file, source } = project(t);
+  const first = await work(source).save(file('base'), { params: { n: 8 } }, visible);
+  const base = work(first.directory, first.id);
+  fs.writeFileSync(source, fs.readFileSync(source, 'utf8').replace('max:9', 'max:4'));
+  assert.throws(() => base.fork(source), /finite number/);
+  assert.throws(() => base.fork(source, { frames: 1 }), /fork edit/);
+  const pending = base.fork(source, { params: { n: 3 }, seed: 0 });
+  assert.equal(pending.info.id, undefined);
+  assert.equal(pending.info.pending, true);
+  assert.equal(pending.info.parentId, first.id);
+  assert.throws(() => pending.undo(first.id), /pending fork/);
+  assert.throws(() => pending.merge(first.directory, first.id), /pending fork/);
+  const saved = await pending.save(file('narrow'), {}, visible);
+  assert.equal(saved.recipe.params.n, 3);
+  const current = work(saved.directory, saved.id);
+  assert.throws(() => current.undo(saved.id), /conflict on params.n/);
+  assert.equal(current.undo(saved.id, ['seed']).seed, 7);
+});
+
+test('settings cross program boundaries and newly introduced controls have no approved predecessor', async t => {
+  const { file, source } = project(t);
+  const first = await work(source).save(file('base'), {}, visible);
+  const base = work(first.directory, first.id);
+  const old = await base.save(file('old'), { params: { n: 4 } }, visible);
+  const extra = "params:{gap:{min:0,max:6,value:3,meaning:'spacing'},";
+  fs.writeFileSync(source, fs.readFileSync(source, 'utf8').replace('params:{', extra));
+  const fork = base.fork(source);
+  const left = await fork.save(file('left'), { seed: 8 }, visible);
+  const right = await fork.save(file('right'), { params: { n: 6, gap: 5 } }, visible);
+  const branch = work(left.directory, left.id);
+  assert.deepEqual(branch.merge(old.directory, old.id), { params: { n: 4 } });
+  assert.throws(() => branch.merge(right.directory, right.id), /conflict on params.gap/);
+  assert.deepEqual(branch.merge(right.directory, right.id, ['params.n']), { params: { n: 6 } });
+  assert.deepEqual(branch.undo(left.id), { seed: 7, params: {} });
+  assert.throws(() => branch.undo(left.id, ['params.gap']), /no earlier setting/);
+  assert.throws(() => branch.undo(left.id, 'seed'), /field names/);
+  fs.appendFileSync(file('left/art.svg'), ' ');
+  assert.equal(branch.sample().seed, 8);
+  assert.throws(() => branch.merge(old.directory, old.id), /art.svg differs/);
+  assert.throws(() => branch.undo(left.id), /art.svg differs/);
+  await assert.rejects(branch.save(file('bad'), {}, visible), /art.svg differs/);
+  fs.appendFileSync(file('left/edition.json'), ' ');
+  assert.throws(() => branch.sample(), /SHA-256/);
+  await assert.rejects(branch.batch([{}]), /SHA-256/);
+});
+
+test('rejects uncloneable checks input before export and invalid trial options', async t => {
+  const { file, source } = project(t);
+  fs.writeFileSync(source, fs.readFileSync(source, 'utf8').replace('seed:7', 'seed:7,state:()=>({ f(){} })'));
+  const w = work(source);
+  await assert.rejects(w.batch([{}], { worker: 2 }), /workers/);
+  await assert.rejects(w.save(file('bad'), {}, visible, 'png'), /structured-cloneable/);
+  assert.equal(fs.existsSync(file('bad')), false);
+});

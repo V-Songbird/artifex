@@ -32,18 +32,18 @@ Keep the receipt SHA-256 (`saved.id`) separately. Open `wide/index.html` to revi
 ## Open and measure
 
 - `work(file)` executes trusted local code. Keep the source and helpers trusted and stable throughout use. Paths resolve from the current working directory.
-- `work(directory, id)` checks the receipt and inventory before executing saved code. A matching hash establishes identity only. Use trusted editions from the same Artifex version. Interactive pieces and recordings are unsupported.
+- `work(directory, id)` checks the receipt and inventory before executing saved code. A matching hash establishes identity only. Use trusted editions from the same Artifex version. Interactive pieces and recordings are unsupported. Each sample or batch rechecks the receipt and the active source files. Opening, forking, merging, undoing and saving recheck the full pinned edition, including its artwork.
 - `w.info` gives the name, source digest, controls, current params, seed, one-based frame, frame count, size and, for editions, receipt id and format.
 - `w.sample(edit)` returns the solved state, effective seed, params, frame and normalized time `t`. For vector pieces inspect `svg` and ordered `paths`. An edit can set `seed`, `frame` and partial `params`. Omit it for the current settings. Each request starts from the open work. Loose pieces start at frame 1.
 - `await w.batch(edits, { workers, observe })` returns one `{ ok: true, value }` or `{ ok: false, error }` per edit, in input order. Omit options for a comparison with the open work, including changed state keys and path counts. Choose 1 to 8 workers. Parallel trials reload the trusted source. Use `observe(sample)` to return just what you need.
 
 ## Combine and undo
 
-From a pinned edition, `w.merge(otherDirectory, otherId)` checks another edition of the same program and returns an edit. Changes since the last common receipt carry over where your values still match that ancestor. Equal choices agree. Different changes to the same field raise a conflict. The saved parent remains the open edition.
+From a pinned edition, `w.merge(otherDirectory, otherId)` checks another edition and returns a settings edit, even across program changes. Changes since the last common receipt carry over where your values still match that ancestor. Equal choices agree. Different changes to the same field raise a conflict. A changed control missing from the target, outside its range, or added since the common receipt with differing values also raises a conflict. Use `w.merge(otherDirectory, otherId, ['params.width', 'seed'])` to transfer only selected fields. The saved parent remains the open edition.
 
-`w.undo(id)` reverses the settings change made by that receipt in the open history, including the current receipt. It needs a preceding edition. To reverse only selected fields, pass names such as `w.undo(id, ['params.width', 'seed'])`. Use `frame` for the playhead. A conflicting later value stops the operation. Both methods return ordinary edits for `sample` or `save`. Neither modifies source or history.
+`w.undo(id)` reverses the settings change made by that receipt in the open history, including the current receipt. It needs a preceding edition. To reverse only selected fields, pass names such as `w.undo(id, ['params.width', 'seed'])`. Use `frame` for the playhead. A conflicting later value stops the operation. Undo leaves added controls in place. Selecting one explicitly at its introduction fails because there was no earlier value. A code-only change can yield an empty settings edit. Both methods return ordinary edits for `sample` or `save`. Neither modifies source or history.
 
-For a program change, use `const revised = w.fork('./replacement.cjs')` from a pinned edition. Review the replacement first and keep it outside the edition. Keep the timeline and existing controls compatible. Check the result again, since the same numbers may draw differently.
+For a program change, use `const revised = w.fork('./replacement.cjs')` from a pinned edition. Review the replacement first and keep it outside the edition. Keep the timeline and existing control names. For a narrower range, supply a valid value when opening the fork, for example `w.fork('./replacement.cjs', { params: { width: 80 } })`. The optional edit also accepts `seed` and `frame`. New controls start at their defaults unless overridden. The fork has `info.pending` set to true, `info.parentId` for the pinned edition and no receipt of its own. Save and reopen it before forking again, merging or undoing settings. Check the result again, since the same numbers may draw differently.
 
 ## Save and check
 
@@ -55,7 +55,7 @@ The result includes `directory`, `id`, `recipe`, replay `scope` and the names of
 
 ## Measure a drawing, soundtrack or interaction
 
-`await observe(source, jobs, project)` takes a trusted local file path or `{ folder, pin }` for a trusted edition. Use its separately kept receipt SHA-256 as `pin`. The edition must be from this version and have no recording. Its saved seed and controls supply the defaults. Each job can override `seed` and individual `params`.
+`await observe(source, jobs, project, { timeoutMs })` takes a trusted local file path or `{ folder, pin }` for a trusted edition. Use its separately kept receipt SHA-256 as `pin`. The edition must be from this version and have no recording. Its saved seed and controls supply the defaults. Each job can override `seed` and individual `params`.
 
 For a one-second piece at 24 frames per second with sound, compare the red channel of the first pixel and the peak of the left channel during each selected frame.
 
@@ -75,7 +75,7 @@ async function compare() {
 compare().then(console.log);
 ```
 
-Use a trusted synchronous arrow or function expression. It runs in the browser without access to variables from your Node script. Treat its arguments as read-only. Return small plain JSON values with finite numbers. Extract the values you need from typed arrays. An error in any sample rejects the batch.
+Omit the fourth argument for a 60,000 ms browser timeout or specify an integer from 1 through 2147483647 ms. Each frame or tick uses a fresh canvas. Use a trusted synchronous arrow or function expression. Method shorthand, bound functions and native functions are unsupported. It runs in the browser without access to variables from your Node script. Treat its arguments as read-only. Return small acyclic plain JSON values with finite numbers. Extract the values you need from typed arrays. An error in any sample rejects the batch.
 
 - Supply a nonempty array of jobs. Use strictly increasing whole `frames` from 1 through the frame count, or `[1]` for a still. Each callback receives `frame`, normalized playhead `t`, playback `seconds`, solved `state`, pixel dimensions `width` and `height`, and row-major `rgba` bytes. With `audio: true`, the piece must have sound. The callback receives the whole offline `AudioBuffer` as `audio`, otherwise `null`.
 - For an interactive file, supply `ticks` instead, in increasing order from 0. For example, `{ ticks: [0, 2], inputs: [[{ kind: 'down', x: 10, y: 12 }]] }` samples the initial state, presses at tick 1 and samples again after an empty tick. Give one input array per tick starting at 1, omitting any trailing empty arrays. The callback receives `tick` in place of `frame` and `t`, plus current `targets`, `description` and accumulated sound `cues`. Live cues describe events only. Audio rendering is unavailable for play.

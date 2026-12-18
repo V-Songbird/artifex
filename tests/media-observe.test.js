@@ -32,6 +32,7 @@ function fixture(t, fields) {
     g.fill = () => rects.forEach(rect => g.fillRect(...rect));
     return g;
   }) };
+  const create = t.mock.method(document, 'createElement');
   const host = t.mock.method(edge, 'withEdge', (page, options, run) => run({
     async send(command, { expression }) {
       assert.equal(command, 'Runtime.evaluate');
@@ -39,13 +40,15 @@ function fixture(t, fields) {
       return { result: { value } };
     },
   }, { errors: [] }));
-  return { file, host, record };
+  return { file, host, record, create };
 }
 
 test('one page projects only requested frames, with separate playhead and soundtrack clocks', async t => {
-  const { file, host, record } = fixture(t, 'time: { duration: 1, hz: 4 }, sound() {}');
+  const { file, host, record, create } = fixture(t, 'time: { duration: 1, hz: 4 }, sound() {}');
   const result = await observe(file, [{ frames: [1, 4], audio: true }, { seed: 0, frames: [2] }],
-    ({ rgba, audio, state }) => [rgba[0], audio && audio.getChannelData(0).length, state.seed]);
+    ({ rgba, audio, state }) => [rgba[0], audio && audio.getChannelData(0).length, state.seed], { timeoutMs: 3210 });
+  assert.equal(host.mock.calls[0].arguments[1].timeoutMs, 3210);
+  assert.equal(create.mock.callCount(), 3);
   assert.equal(host.mock.callCount(), 1);
   assert.equal(record.contexts.length, 1);
   assert.deepEqual(result[0], {
@@ -91,4 +94,23 @@ test('missing pins, unavailable samples and lossy values refuse the whole batch'
   for (const project of [() => NaN, () => ({ bad: undefined }), () => [Infinity], s => s.rgba, () => new Map()]) {
     await assert.rejects(observe(file, jobs, project), /plain JSON/);
   }
+});
+
+test('invalid deadlines and nonportable callbacks fail before browser startup', async t => {
+  const { file, host } = fixture(t, '');
+  const jobs = [{ frames: [1] }];
+  for (const source of [null, {}, { folder: 42 }, { folder: '' }]) {
+    await assert.rejects(observe(source, jobs, () => 1), /observe:.*folder/);
+  }
+  for (const options of [null, [], { timeout: 2 }, ...[0, 0.5, 2147483648, Infinity].map(timeoutMs => ({ timeoutMs }))]) {
+    await assert.rejects(observe(file, jobs, () => true, options), /timeoutMs/);
+  }
+  for (const callback of [({ method() {} }).method, Math.abs.bind(null), async () => 1, function* () {}]) {
+    await assert.rejects(observe(file, jobs, callback), /function expression/);
+  }
+  const cycle = {};
+  cycle.self = cycle;
+  await assert.rejects(observe(file, [{ ...jobs[0], params: cycle }], () => true), /cycles/);
+  assert.equal(host.mock.callCount(), 0);
+  await assert.rejects(observe(file, jobs, () => { const a = []; a.push(a); return a; }), /cycles/);
 });

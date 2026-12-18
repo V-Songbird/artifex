@@ -11,15 +11,19 @@ const edge = require('./lib/edge-cdp.js');
 // Shared by the Node request and the browser response. Refuse data that JSON
 // would coerce, omit or replace via toJSON.
 function encode(data) {
+  const visiting = new Set();
   function check(value) {
     if (value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value)) return;
     if (typeof value === 'object') {
+      if (visiting.has(value)) throw new Error('observe: cycles are not plain JSON');
       const array = Array.isArray(value);
       const keys = Object.keys(value);
       const plain = array ? keys.length === value.length && keys.every((k, i) => k === String(i))
         : [Object.prototype, null].includes(Object.getPrototypeOf(value));
       if (plain && Reflect.ownKeys(value).length === keys.length + Number(array)) {
+        visiting.add(value);
         for (const key of keys) check(Object.getOwnPropertyDescriptor(value, key).value);
+        visiting.delete(value);
         return;
       }
     }
@@ -60,17 +64,16 @@ async function measure(jobs, defaults, project, json) {
     const error = solved.stages.error;
     if (error) throw new Error('observe: ' + error.stage + ': ' + error.message);
     const sound = audio ? await render.renderSound(p, solved) : null;
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const g = canvas.getContext('2d', { willReadFrequently: true });
     const samples = [];
     for (const point of points) {
       if (live) while (live.tick < point) live.advance(inputs[live.tick]);
       const t = live ? point / hz : (point - 1) / piece.frameDen(p);
       const at = live ? { tick: point, seconds: t } : { frame: point, t, seconds: hz ? (point - 1) / hz : 0 };
-      g.clearRect(0, 0, width, height);
-      g.beginPath();
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const g = canvas.getContext('2d', { willReadFrequently: true });
+      if (!g) throw new Error('observe: canvas unavailable');
       render.drawFrame(g, p, solved, t);
       const rgba = g.getImageData(0, 0, width, height).data;
       if (g.isContextLost?.() || rgba.length !== width * height * 4) throw new Error('observe: canvas unavailable');
@@ -85,16 +88,28 @@ async function measure(jobs, defaults, project, json) {
   return json(results);
 }
 
-async function observe(file, jobs, project, parent) {
+async function observe(file, jobs, project, parent, options = {}) {
   if (!Array.isArray(jobs) || !jobs.length || typeof project !== 'function') throw new Error('observe: give jobs and a projection function');
+  if (!options || ![Object.prototype, null].includes(Object.getPrototypeOf(options))
+      || Reflect.ownKeys(options).some(key => key !== 'timeoutMs')) throw new Error('observe: expected options { timeoutMs }');
+  const { timeoutMs = 60000 } = options;
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647) throw new Error('observe: invalid timeoutMs');
+  const callback = Function.prototype.toString.call(project);
+  const { isAsyncFunction, isGeneratorFunction } = require('node:util/types');
+  try {
+    if (isAsyncFunction(project) || isGeneratorFunction(project) || /^class\b/.test(callback)) throw new Error();
+    new (require('node:vm').Script)('(' + callback + '\n)');
+  } catch {
+    throw new Error('observe: supply a synchronous arrow or function expression, without binding');
+  }
+  const request = JSON.stringify(encode(jobs));
   const external = loadExternal(file);
   if (parent && parent.sourceDigest !== external.piece[Symbol.for('artifex.sourceDigest')]) {
     throw new Error('observe: source differs from the pinned edition');
   }
   const { seed, params = {} } = parent?.recipe ?? { seed: external.piece.seed };
-  const request = JSON.stringify(encode(jobs));
-  const expression = `(${measure})(JSON.parse(${request}), ${encode({ seed, params })}, (${Function.prototype.toString.call(project)}), ${encode})`;
-  return edge.withEdge(html(bundle(external), { count: 1 }), { timeoutMs: 60000 }, async (client, context) => {
+  const expression = `(${measure})(JSON.parse(${request}), ${encode({ seed, params })}, (${callback}\n), ${encode})`;
+  return edge.withEdge(html(bundle(external), { count: 1 }), { timeoutMs }, async (client, context) => {
     await edge.waitFor(client, context, '!!window.__artifex');
     const result = await edge.evaluate(client, expression);
     edge.pageErrors(client, context);
