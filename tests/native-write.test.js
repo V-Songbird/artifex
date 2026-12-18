@@ -58,6 +58,37 @@ test('peak scales both channels together, including extreme finite input and sil
   assert.equal(wav(1, [[2]], { peak: 0 }).readInt16LE(44), 0);
 });
 
+test('WAV keeps validated left samples when the right channel changes their storage', () => {
+  for (const Type of [Float32Array, Float64Array]) {
+    for (const options of [{}, { bits: 24, peak: 0.5 }]) {
+      const left = Type.of(99, 0.125, 1 / 8388608).subarray(1);
+      const right = [-0.5, 0];
+      let reads = 0;
+      Object.defineProperty(right, 1, { get() {
+        reads++;
+        left.fill(NaN);
+        return 0.125;
+      } });
+      const bytes = wav(8000, [left, right], options);
+      assert.equal(reads, 1);
+      assert.equal(bytes.subarray(44).toString('hex'), options.bits === 24
+        ? '0000100100c0010000000010' : '001000c000000010');
+    }
+  }
+});
+
+test('WAV refuses a channel shortened or detached before its samples are captured', () => {
+  for (const right of [[0, 0], new Float64Array(2)]) {
+    const left = [0, 0];
+    Object.defineProperty(left, 1, { get() {
+      if (Array.isArray(right)) right.pop();
+      else right.buffer.transfer();
+      return 0;
+    } });
+    assert.throws(() => wav(8000, [left, right], { peak: 1 }), /finite/);
+  }
+});
+
 test('refuse ambiguous pixels, incomplete channels, overflow and invalid levels', () => {
   const rgb = new Uint8Array(3);
   for (const pixels of [{}, { rgb, rgba: undefined }, { rgb: [1, 2, 3] }, { rgba: rgb }, { rgb: new Uint16Array(3) }, { rgb, out: 'x' }]) {

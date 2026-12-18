@@ -1,6 +1,7 @@
 'use strict';
 
 const { crc32, deflateSync } = require('node:zlib');
+const { isFloat32Array } = require('node:util/types');
 
 function keys(value, allowed, label) {
   if (!value || typeof value !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) ||
@@ -78,15 +79,15 @@ function wav(sampleRate, channels, options = {}) {
   let maximum = 0;
   for (let c = 0; c < channels.length; c++) {
     const channel = channels[c];
-    // Read computed samples once so validation and encoding use the same signal.
-    const copy = Array.isArray(channel) || channel.buffer instanceof SharedArrayBuffer;
-    if (copy) channels[c] = new Float64Array(frames);
+    // A later sample getter can change even an unshared typed channel.
+    const samples = isFloat32Array(channel) ? new Float32Array(frames) : new Float64Array(frames);
     for (let i = 0; i < frames; i++) {
       const value = channel[i];
       if (!Number.isFinite(value)) throw new TypeError('wav: supply finite samples');
-      if (copy) channels[c][i] = value;
+      samples[i] = value;
       maximum = Math.max(maximum, Math.abs(value));
     }
+    channels[c] = samples;
   }
   if (!normalize && maximum > 1) throw new RangeError('wav: keep samples in [-1, 1] or specify peak');
 
