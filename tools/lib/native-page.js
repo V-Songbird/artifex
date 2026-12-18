@@ -109,7 +109,30 @@ function canvasPng(selector) {
   return url.slice('data:image/png;base64,'.length);
 }
 
-async function session(client, context, width, height, action, batch) {
+function pointerMode(options, type) {
+  if (!Object.hasOwn(options, 'pointer')) return 'mouse';
+  if (type !== 'html') throw new Error('view: pointer applies only to HTML');
+  const { pointer } = options;
+  if (!['mouse', 'touch'].includes(pointer)) throw new Error('view: pointer must be mouse or touch');
+  return pointer;
+}
+
+async function contact(client, signal, path) {
+  const touch = (type, point) => {
+    signal.throwIfAborted();
+    return client.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
+  };
+  try {
+    await touch('touchStart', path[0]);
+    for (const point of path.slice(1)) await touch('touchMove', point);
+    await touch('touchEnd');
+  } catch (error) {
+    if (!signal.aborted) await cleanup(() => touch('touchCancel'), error);
+    throw error;
+  }
+}
+
+async function session(client, context, { width, height, pointer }, action, batch) {
   const { signal } = context;
   const captures = [];
   async function run(fn, ...args) {
@@ -133,6 +156,7 @@ async function session(client, context, width, height, action, batch) {
     await resize(client, width, height);
   }
 
+  let touching = false;
   async function input(...points) {
     if (!points.length) throw new Error('view: input needs at least one target');
     const path = [];
@@ -142,12 +166,18 @@ async function session(client, context, width, height, action, batch) {
         || xy[0] < 0 || xy[0] >= width || xy[1] < 0 || xy[1] >= height) {
         throw new Error('view: use [x, y] inside the viewport or a selector');
       }
-      path.push(xy);
+      path.push({ x: xy[0], y: xy[1] });
     }
-    const mouse = (type, [x, y], buttons) => client.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: 1 });
-    await mouse('mousePressed', path[0], 1);
-    for (const point of path.slice(1)) await mouse('mouseMoved', point, 1);
-    await mouse('mouseReleased', path.at(-1), 0);
+    if (pointer === 'touch') {
+      if (touching) throw new Error('view: await each touch input in order');
+      touching = true;
+      try { await contact(client, signal, path); } finally { touching = false; }
+    } else {
+      const mouse = (type, { x, y }, buttons) => client.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: 1 });
+      await mouse('mousePressed', path[0], 1);
+      for (const point of path.slice(1)) await mouse('mouseMoved', point, 1);
+      await mouse('mouseReleased', path.at(-1), 0);
+    }
     await run(repaint);
   }
 
@@ -228,11 +258,13 @@ async function session(client, context, width, height, action, batch) {
   return report;
 }
 
-async function page(bytes, { type, width, height, timeoutMs = edge.TIMEOUT_MS, raster = 'gpu' }, action) {
+async function page(bytes, options, action) {
+  let { type, width, height, timeoutMs = edge.TIMEOUT_MS, raster = 'gpu' } = options;
   if (!Buffer.isBuffer(bytes) || !bytes.length || !['html', 'svg'].includes(type)) throw new Error('view: expected HTML or SVG bytes');
   if (action !== undefined && typeof action !== 'function') throw new Error('view: action must be a function');
   if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 300000) throw new Error('view: timeoutMs must be an integer from 100 to 300000');
   if (!['gpu', 'software'].includes(raster)) throw new Error('view: raster must be gpu or software');
+  const pointer = pointerMode(options, type);
   if (width !== undefined || height !== undefined) {
     if (type !== 'html') throw new Error('view: width and height apply only to HTML');
     dimensions(width, height);
@@ -244,7 +276,7 @@ async function page(bytes, { type, width, height, timeoutMs = edge.TIMEOUT_MS, r
     : '<!doctype html><style>body{margin:0}img{display:block}</style><img src="data:image/svg+xml;base64,' + bytes.toString('base64') + '">';
   // Finish emulation on a blank document before any source script can read the viewport.
   return edge.withEdge('<!doctype html>', edge.withRaster({ command: 'view', timeoutMs }, raster),
-    (client, context) => render(client, context, html, width, height, action));
+    (client, context) => render(client, context, html, { width, height, pointer }, action));
 }
 
 async function navigate(client, context, url) {
@@ -253,16 +285,18 @@ async function navigate(client, context, url) {
   await edge.waitFor(client, context, 'location.origin === ' + JSON.stringify(new URL(url).origin) + ' && document.readyState === "complete"');
 }
 
-async function render(client, context, html, width, height, action, batch) {
+async function render(client, context, html, viewport, action, batch) {
   context.phase = 'viewport setup';
+  const { width, height, pointer } = viewport;
   if (width) await resize(client, width, height);
+  if (pointer === 'touch') await client.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
   await client.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
   const server = await edge.servePage(html);
   let failure;
   try {
     context.phase = 'document load';
     await navigate(client, context, server.url);
-    return await session(client, context, width, height, action, batch);
+    return await session(client, context, viewport, action, batch);
   } catch (error) {
     failure = error;
     throw error;
@@ -309,7 +343,7 @@ async function draft(endpoint, context, html, batch, action) {
     await edge.confirmRaster(client, batch, context);
     context.phase = 'blank navigation';
     await navigate(client, context, batch.blank);
-    const report = await render(client, context, html, batch.width, batch.height, action, batch);
+    const report = await render(client, context, html, batch.viewport, action, batch);
     context.signal.throwIfAborted();
     return report;
   } catch (error) {
@@ -329,8 +363,10 @@ async function draft(endpoint, context, html, batch, action) {
   }
 }
 
-async function pages(sources, { width, height, timeoutMs, raster, canvas }, action) {
+async function pages(sources, options, action) {
+  const { width, height, timeoutMs, raster, canvas } = options;
   if (!Array.isArray(sources) || !sources.length || sources.length > 12) throw new Error('view: expected 1 to 12 drafts');
+  const pointer = pointerMode(options, 'html');
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const documents = Array.from(sources, (bytes, index) => {
     if (!Buffer.isBuffer(bytes) || !bytes.length) throw new Error('view: draft ' + index + ' expected HTML bytes');
@@ -341,7 +377,7 @@ async function pages(sources, { width, height, timeoutMs, raster, canvas }, acti
   return edge.withEdge('<!doctype html>', edge.withRaster({ command: 'view', timeoutMs }, raster), async (_, host) => {
     host.phase = 'draft comparison';
     const blank = await edge.servePage('<!doctype html>');
-    const batch = { width, height, canvas, raster, remaining: 256 * 1024 * 1024, blank: blank.url };
+    const batch = { viewport: { width, height, pointer }, canvas, raster, remaining: 256 * 1024 * 1024, blank: blank.url };
     const reports = [], stop = new AbortController();
     const signal = AbortSignal.any([host.signal, stop.signal]);
     let next = 0, failure;

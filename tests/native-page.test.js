@@ -94,7 +94,7 @@ function drafts(t) {
     };
     const id = Number(url.split('/').at(-1));
     const tab = {
-      ...f.client, document: { ...f.document, id }, close: t.mock.fn(),
+      ...f.client, send: t.mock.fn(f.client.send), document: { ...f.document, id }, close: t.mock.fn(),
       onEvent(listener) { this.emit = listener; },
       Canvas: class {
         get width() { return 300; }
@@ -259,6 +259,57 @@ test('viewport precedes scripts and one session captures both sides of real inpu
   assert.equal(report.result, "it 'works'");
 });
 
+test('touch validates the full path and dispatches one contact without changing keyboard input', async t => {
+  const { events } = fixture(t);
+  await page(html, { type: 'html', ...viewport, pointer: 'touch' }, async ({ input, key }) => {
+    await assert.rejects(input('#go', [80, 0]), /viewport/);
+    await assert.rejects(input([0, 0], '#missing'), /target/);
+    await input('#go', [0, 0], [79, 59]);
+    await key('Enter');
+  });
+  assert.deepEqual(events[0][1], { width: 80, height: 60, deviceScaleFactor: 1, mobile: false });
+  assert.deepEqual(events[1], ['Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 }]);
+  assert.deepEqual(events.filter(([name]) => name.startsWith('Input.')).map(([name, e]) => [name, e.type, e.touchPoints]), [
+    ['Input.dispatchTouchEvent', 'touchStart', [{ x: 6, y: 5 }]],
+    ['Input.dispatchTouchEvent', 'touchMove', [{ x: 0, y: 0 }]],
+    ['Input.dispatchTouchEvent', 'touchMove', [{ x: 79, y: 59 }]],
+    ['Input.dispatchTouchEvent', 'touchEnd', []],
+    ['Input.dispatchKeyEvent', 'keyDown', undefined],
+    ['Input.dispatchKeyEvent', 'keyUp', undefined],
+  ]);
+});
+
+test('each isolated draft enables touch before source navigation and receives its own tap', async t => {
+  const { tabs } = drafts(t);
+  await pages([html, html, html], { ...viewport, pointer: 'touch' }, ({ input }, i) => input([i, 1]));
+  for (const [i, tab] of tabs.entries()) {
+    const calls = tab.send.mock.calls.map(call => call.arguments);
+    assert.deepEqual(calls.filter(([name]) => name === 'Page.navigate' || name.includes('TouchEmulation') || name.startsWith('Input.')), [
+      ['Page.navigate', { url: 'http://127.0.0.1:1234/' }],
+      ['Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 }],
+      ['Page.navigate', { url: 'http://127.0.0.1:1234/' }],
+      ['Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: i, y: 1 }] }],
+      ['Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }],
+    ]);
+  }
+});
+
+test('a failed move cancels the contact and retains the cause even if cancellation fails', async t => {
+  const { client, close } = fixture(t);
+  const cause = new Error('move failed'), types = [];
+  const send = client.send;
+  client.send = async (name, params) => {
+    if (name !== 'Input.dispatchTouchEvent') return send.call(client, name, params);
+    types.push(params.type);
+    if (params.type === 'touchMove') throw cause;
+    if (params.type === 'touchCancel') throw new Error('cancel failed');
+  };
+  await assert.rejects(page(html, { type: 'html', pointer: 'touch' }, ({ input }) => input('#go', [1, 2])),
+    { cause, message: /move failed.*\n.*cancel failed/ });
+  assert.deepEqual(types, ['touchStart', 'touchMove', 'touchCancel']);
+  assert.equal(close.mock.callCount(), 1);
+});
+
 test('SVG image is decoded before sizing the transparent viewport', async t => {
   const { events, serve } = fixture(t);
   const bytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="7" height="3"/>');
@@ -270,6 +321,11 @@ test('SVG image is decoded before sizing the transparent viewport', async t => {
 
 test('invalid dimensions and options fail before launching and bad drag endpoints before pressing', async t => {
   const { host, events, document } = fixture(t);
+  for (const pointer of ['pen', null, false, undefined]) {
+    await assert.rejects(page(html, { type: 'html', pointer }), /pointer/);
+    await assert.rejects(pages([html], { ...viewport, pointer }), /pointer/);
+  }
+  for (const pointer of ['mouse', 'touch']) await assert.rejects(page(html, { type: 'svg', pointer }), /pointer/);
   for (const options of [{ width: 1 }, { height: 2 }, { width: -1, height: 2 }, { width: 8, height: 4, type: 'svg' },
     { width: 5000, height: 5000 }, { timeoutMs: NaN }, { raster: 'unknown' }]) {
     await assert.rejects(page(html, { type: 'html', ...options }), /view:/);
