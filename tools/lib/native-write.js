@@ -1,7 +1,8 @@
 'use strict';
 
 const { crc32, deflateSync } = require('node:zlib');
-const { isFloat32Array, isUint8Array, isUint8ClampedArray } = require('node:util/types');
+const { constants: { MAX_LENGTH } } = require('node:buffer');
+const { isFloat32Array, isFloat64Array, isProxy, isUint8Array, isUint8ClampedArray } = require('node:util/types');
 
 const typedLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'length').get;
 
@@ -61,6 +62,12 @@ function png(width, height, pixels) {
   return out;
 }
 
+function channelLength(channel) {
+  if (isFloat32Array(channel) || isFloat64Array(channel)) return typedLength.call(channel);
+  if (!isProxy(channel) && Array.isArray(channel)) return channel.length;
+  throw new TypeError('wav: supply numeric arrays, Float32Array or Float64Array channels');
+}
+
 function wav(sampleRate, channels, options = {}) {
   keys(options, ['bits', 'peak'], 'wav');
   const bits = Object.hasOwn(options, 'bits') ? options.bits : 16;
@@ -68,34 +75,47 @@ function wav(sampleRate, channels, options = {}) {
   const peak = options.peak;
   if (bits !== 16 && bits !== 24) throw new RangeError('wav: use 16 or 24 bits');
   if (normalize && (!Number.isFinite(peak) || peak < 0 || peak > 1)) throw new RangeError('wav: use a peak from 0 to 1');
-  if (!Array.isArray(channels) || ![1, 2].includes(channels.length)) throw new TypeError('wav: supply one or two channels');
-  channels = channels.length === 1 ? [channels[0]] : [channels[0], channels[1]];
-  const frames = channels[0]?.length;
-  for (const channel of channels) {
-    if (!(Array.isArray(channel) || channel instanceof Float32Array || channel instanceof Float64Array) ||
-        !frames || channel.length !== frames) throw new TypeError('wav: supply nonempty numeric channels of equal length');
+  if (isProxy(channels) || !Array.isArray(channels) || ![1, 2].includes(channels.length)) {
+    throw new TypeError('wav: supply one or two channels');
+  }
+  const sources = channels.length === 1 ? [channels[0]] : [channels[0], channels[1]];
+  const frames = channelLength(sources[0]);
+  if (!frames || sources.some(channel => channelLength(channel) !== frames)) {
+    throw new TypeError('wav: supply nonempty numeric channels of equal length');
   }
   const bytes = bits / 8;
-  const stride = channels.length * bytes;
+  const stride = sources.length * bytes;
   const size = frames * stride;
   const riffSize = 36 + size + (size & 1);
   if (!Number.isInteger(sampleRate) || sampleRate < 1 || stride * sampleRate > 0xffffffff || riffSize > 0xffffffff) {
     throw new RangeError('wav: use a positive integer sample rate and a byte rate and file size that fit classic RIFF');
   }
 
+  const types = sources.map(channel => isFloat32Array(channel) ? Float32Array : Float64Array);
+  if (8 + riffSize > MAX_LENGTH || types.some(Type => frames * Type.BYTES_PER_ELEMENT > MAX_LENGTH)) {
+    throw new RangeError('wav: file or channel exceeds the host buffer size limit');
+  }
+
+  function checkLengths() {
+    if (channels.length !== sources.length || sources.some(channel => channelLength(channel) !== frames)) {
+      throw new TypeError('wav: supply finite samples and keep channel lengths unchanged during capture');
+    }
+  }
+
   let maximum = 0;
-  for (let c = 0; c < channels.length; c++) {
-    const channel = channels[c];
+  const captured = sources.map((channel, c) => {
+    checkLengths();
     // A later sample getter can change even an unshared typed channel.
-    const samples = isFloat32Array(channel) ? new Float32Array(frames) : new Float64Array(frames);
+    const samples = new types[c](frames);
     for (let i = 0; i < frames; i++) {
       const value = channel[i];
       if (!Number.isFinite(value)) throw new TypeError('wav: supply finite samples');
       samples[i] = value;
       maximum = Math.max(maximum, Math.abs(value));
     }
-    channels[c] = samples;
-  }
+    return samples;
+  });
+  checkLengths();
   if (!normalize && maximum > 1) throw new RangeError('wav: keep samples in [-1, 1] or specify peak');
 
   const out = Buffer.alloc(8 + riffSize);
@@ -104,7 +124,7 @@ function wav(sampleRate, channels, options = {}) {
   out.write('WAVEfmt ', 8);
   out.writeUInt32LE(16, 16);
   out.writeUInt16LE(1, 20);
-  out.writeUInt16LE(channels.length, 22);
+  out.writeUInt16LE(captured.length, 22);
   out.writeUInt32LE(sampleRate, 24);
   out.writeUInt32LE(sampleRate * stride, 28);
   out.writeUInt16LE(stride, 32);
@@ -114,7 +134,7 @@ function wav(sampleRate, channels, options = {}) {
   const scale = 2 ** (bits - 1);
   let offset = 44;
   for (let i = 0; i < frames; i++) {
-    for (const channel of channels) {
+    for (const channel of captured) {
       const value = channel[i];
       const sample = normalize ? (maximum ? value / maximum * peak * (scale - 1) : 0) : value * scale;
       out.writeIntLE(Math.min(scale - 1, Math.round(sample)), offset, bytes);

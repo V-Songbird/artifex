@@ -97,6 +97,45 @@ test('WAV keeps validated left samples when the right channel changes their stor
   }
 });
 
+test('WAV uses actual float storage across realms and refuses disguised channels', () => {
+  const channels = require('node:vm').runInNewContext('[Float32Array.of(0, 0.5), Float64Array.of(-1, 0)]');
+  for (const channel of channels) Object.defineProperty(channel, 'length', { value: 1 });
+  assert.equal(wav(8000, channels).subarray(44).toString('hex'), '0000008000400000');
+  assert.throws(() => wav(8000, [channels[0], [0]]), /equal length/);
+  const fake = Object.create(Float32Array.prototype, { length: { value: 1 }, 0: { value: 0 } });
+  const hideLast = { get: (array, key) => key === 'length' ? 1 : array[key] };
+  assert.throws(() => wav(8000, [fake]), /wav: /);
+  assert.throws(() => wav(8000, [new Proxy([0, 1], hideLast)]), /wav: /);
+  assert.throws(() => wav(8000, new Proxy([[0], [1]], hideLast)), /wav: /);
+});
+
+test('WAV rejects size changes to current, earlier and later channels during capture', () => {
+  for (const [reader, target] of [[0, 0], [0, 1], [1, 0], [1, 1]]) {
+    for (const change of [channel => channel.push(0), channel => { channel.length = 0; }]) {
+      const channels = [[0], [0]];
+      Object.defineProperty(channels[reader], 0, { configurable: true, get() {
+        change(channels[target]);
+        return 0;
+      } });
+      assert.throws(() => wav(8000, channels), /length/);
+    }
+  }
+});
+
+test('WAV checks host limits on padded files and snapshots before reading samples', () => {
+  const source = fs.readFileSync(require.resolve('../tools/lib/native-write.js'), 'utf8');
+  const mod = { exports: {} };
+  require('node:vm').runInNewContext(source, {
+    module: mod, Buffer,
+    require: name => name === 'node:buffer' ? { constants: { MAX_LENGTH: 63 } } : require(name),
+  });
+  for (const length of [7, 8]) {
+    const channel = new Array(length);
+    Object.defineProperty(channel, 0, { get() { assert.fail('read before size check'); } });
+    assert.throws(() => mod.exports.wav(1, [channel], Object.assign(Object.create(null), { bits: length === 7 ? 24 : 16 })), /host/);
+  }
+});
+
 test('WAV refuses a channel shortened or detached before its samples are captured', () => {
   for (const right of [[0, 0], new Float64Array(2)]) {
     const left = [0, 0];
