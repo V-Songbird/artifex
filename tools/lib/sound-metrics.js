@@ -61,6 +61,52 @@ function soundFft(N) {
 // Every page that serializes either one puts this before it.
 const SOUND_HELPERS = `${soundSquares.toString()}\n${soundFft.toString()}\n`;
 
+// Estimate brief rises from each channel's level and first difference.
+// Keep the channels separate so opposite polarities cannot cancel. Serialized
+// into the film page alongside soundPicture.
+function soundRises(channels, rate) {
+  const hop = Math.max(1, Math.round(rate * 0.005)), candidates = [];
+  for (const channel of channels) {
+    const level = new Float64Array(Math.ceil(channel.length / hop));
+    const change = new Float64Array(level.length);
+    for (let i = 0; i < level.length; i++) {
+      let power = 0, difference = 0;
+      const end = Math.min(channel.length, (i + 1) * hop);
+      for (let j = i * hop; j < end; j++) {
+        const x = channel[j], delta = x - (j ? channel[j - 1] : 0);
+        power += x * x;
+        difference += delta * delta;
+      }
+      level[i] = Math.sqrt(power / hop);
+      change[i] = Math.sqrt(difference / hop);
+    }
+    for (const envelope of [level, change]) {
+      let peak = 0;
+      for (const value of envelope) peak = Math.max(peak, value);
+      if (!peak) continue;
+      for (let i = 0; i < envelope.length; i++) {
+        // Apply the -60 dBFS floor to the signal even for first differences.
+        if (0.6 * level[i] + 0.4 * (level[i + 1] || 0) < 0.001) continue;
+        let past = 0;
+        for (let j = 1; j <= 10; j++) past += (envelope[i - j] || 0) / 10;
+        const before = Math.max(past, 0.85 * (envelope[i - 1] || 0));
+        const now = 0.6 * envelope[i] + 0.4 * (envelope[i + 1] || 0);
+        const rise = (now - before) / (before + 0.023 * peak);
+        if (rise > 0.85 && now > 0.04 * peak) {
+          const score = Math.log1p(rise) * Math.sqrt(now / peak);
+          if (score >= 0.39) candidates.push({ sample: i * hop, score });
+        }
+      }
+    }
+  }
+  const selected = [];
+  for (const { sample } of candidates.sort((a, b) => b.score - a.score)) {
+    if (selected.every((s) => Math.abs(sample - s) > 0.075 * rate)) selected.push(sample);
+    if (selected.length === 4) break;
+  }
+  return selected.sort((a, b) => a - b).map((s) => s / rate);
+}
+
 /**
  * A soundtrack's picture, `columns` wide across its whole length, from its
  * channels' Float32Arrays at `rate` samples a second. Each column holds the
@@ -458,6 +504,6 @@ function drawSound(g, pic, layout) {
 
 module.exports = {
   SOUND_WAVE, SOUND_ROWS, SOUND_HELPERS,
-  soundSquares, soundFft, soundPicture, soundSummary,
+  soundSquares, soundFft, soundPicture, soundSummary, soundRises,
   soundStems, shotGaps, silentSpans, soundProfile, drawSound,
 };

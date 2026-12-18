@@ -36,7 +36,7 @@ const { withEdge, waitFor, evaluate, evaluateInPieces, pageErrors, FORCED, timeo
 const { callerDirectory, shown, quote, hint, resolvePiece, outputDirectory, sessionInput, autoSessionInput, scriptArg, scriptedSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
 const { contactList } = require('./contact-sheet.js');
-const { SOUND_HELPERS, soundSquares, soundPicture, soundSummary, drawSound, silentSpans, SOUND_WAVE, SOUND_ROWS } = require('./lib/sound-metrics.js');
+const { SOUND_HELPERS, soundSquares, soundPicture, soundSummary, soundRises, drawSound, silentSpans, SOUND_WAVE, SOUND_ROWS } = require('./lib/sound-metrics.js');
 const { parseCheck, cueFrames, filmChecks, checkLine } = require('./check-run.js');
 
 const USAGE = 'usage: artifex film <piece | ./piece.cjs> [--out file.mp4] [--seed n] [--scale n, default 1920 / long edge, at least 1] [--bitrate bit/s] [--shutter n] [--reframe t:WxH,t:WxH,...]'
@@ -290,11 +290,11 @@ async function readFilmBytes(client, length) {
 }
 
 // Serialized into the page beside sound-metrics's SOUND_HELPERS, soundPicture,
-// soundSummary, drawSound and silentSpans. The saved film's soundtrack as the browser decodes it from
+// soundSummary, soundRises, drawSound and silentSpans. The saved film's soundtrack as the browser decodes it from
 // the file's `bytes`, AAC or Opus, drawn as a time strip's --sound picture
 // `width` pixels wide with the frames a nine-frame strip shows marked, a
 // cut where each of `shots` after the first starts and each silent stretch shaded, so what shows is what the
-// file plays: { png, seconds, driftMs, lufs, dbtp, peakDb, rmsDb: { min, max } }, the PNG in
+// file plays: { png, seconds, driftMs, lufs, dbtp, peakDb, rmsDb: { min, max }, rises }, the PNG in
 // base64, or { error } when the browser cannot decode it or it holds no samples.
 async function soundInPage(bytes, report, width, wave, rows, shots = null, loudness = typeof window !== 'undefined' && window.__artifex && window.__artifex.loudness) {
   try {
@@ -318,6 +318,7 @@ async function soundInPage(bytes, report, width, wave, rows, shots = null, loudn
       ...(driftMs !== undefined && { driftMs }),
       ...(meter && { lufs: round2(meter.lufs), dbtp: round2(meter.dbtp) }),
       peakDb: round(peakDb), rmsDb: { min: round(rmsDb.min), max: round(rmsDb.max) },
+      rises: soundRises(channels, buffer.sampleRate),
     };
   } catch (e) { return { error: String((e && e.message) || e) }; }
 }
@@ -351,7 +352,7 @@ async function exportFilm(target, film = {}, browser = {}, crashGpu, edge = with
     // the film's bytes cross afterward as a binary POST to a one-use loopback URL.
     // The sound picture's cuts are the shots of the solve the page exported, carried in its report.
     const picture = '(bytes, report) => (' + soundInPage + ')(bytes, report, ' + [SOUND_WIDTH, SOUND_WAVE, SOUND_ROWS] + ', report.shots)';
-    const exported = evaluateInPieces(client, '(() => {\n' + SOUND_HELPERS + soundPicture + '\n' + soundSummary + '\n' + drawSound + '\n' + silentSpans + '\nreturn (' + exportInPage.toString() + ')('
+    const exported = evaluateInPieces(client, '(() => {\n' + SOUND_HELPERS + soundPicture + '\n' + soundSummary + '\n' + soundRises + '\n' + drawSound + '\n' + silentSpans + '\nreturn (' + exportInPage.toString() + ')('
       + JSON.stringify(target.name) + ', ' + JSON.stringify(film) + ', ' + JSON.stringify(target.reframe || null) + ', ' + picture + ', ' + JSON.stringify(target.seed ?? null)
       + ', ' + JSON.stringify(target.session ? { file: target.session.file, name: target.session.name, ...(target.session.fps !== undefined && { fps: target.session.fps }) } : null) + ');\n})()');
     const crashed = crashGpu === undefined ? undefined : await crashAfter(client, context, exported, crashGpu);
@@ -498,6 +499,7 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
     ...(sound.driftMs !== undefined && { driftMs: sound.driftMs }),
     ...(sound.lufs !== undefined && { lufs: sound.lufs, dbtp: sound.dbtp }),
     peakDb: sound.peakDb, rmsDb: sound.rmsDb,
+    ...(sound.rises !== undefined && { rises: sound.rises }),
   } : { error: sound.error });
   const reportFile = target.file + '.json';
   const forced = options.browser.force;

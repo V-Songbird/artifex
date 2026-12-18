@@ -619,10 +619,10 @@ test('film: a film with sound writes its decoded soundtrack\'s picture beside th
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'f.mp4.json'), 'utf8')).decoded, { file, width: 1280, height: 320, seconds: 1, peakDb: -1.5, rmsDb: { min: -60, max: -12 } });
     assert.match(lines[0], /with an AAC soundtrack\..* Decoded soundtrack: .*f\.mp4\.sound\.png\. Report: /);
     // When the page supplies loudness and true peak on the decoded track, the report carries driftMs, lufs and dbtp too.
-    const measured = { ...sound, driftMs: 0, lufs: -14.02, dbtp: -1.38 };
+    const measured = { ...sound, driftMs: 0, lufs: -14.02, dbtp: -1.38, rises: [0.25, 0.75] };
     await main(['readout', '--out', 'm.mp4'], async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('a'), sound: measured }), dir);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'm.mp4.json'), 'utf8')).decoded,
-      { file: path.join(dir, 'm.mp4.sound.png'), width: 1280, height: 320, seconds: 1, driftMs: 0, lufs: -14.02, dbtp: -1.38, peakDb: -1.5, rmsDb: { min: -60, max: -12 } });
+      { file: path.join(dir, 'm.mp4.sound.png'), width: 1280, height: 320, seconds: 1, driftMs: 0, lufs: -14.02, dbtp: -1.38, peakDb: -1.5, rmsDb: { min: -60, max: -12 }, rises: [0.25, 0.75] });
     // A decode the browser refuses is named; an earlier picture never stands in for it.
     await main(['readout', '--out', 'f.mp4'], async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('a'), sound: { error: 'Unable to decode audio data' } }), dir);
     assert.equal(fs.existsSync(file), false);
@@ -680,6 +680,22 @@ test('film: the decoded soundtrack\'s picture shades a silent opening and a sile
   assert.deepEqual(labels((await soundInNode(3, { frames: 72, hz: 24 }, null)).drawn), [], 'a steady track shades nothing');
 });
 
+test('film: decoded rises survive opposite polarity and single-channel bursts, ignoring silence and low noise', () => {
+  const { soundRises } = require('../tools/lib/sound-metrics.js');
+  const rate = 48000, left = new Float32Array(rate), right = new Float32Array(rate);
+  assert.deepEqual(soundRises([left], rate), []);
+  for (let i = 0; i < rate / 50; i++) {
+    const burst = Math.sin(2 * Math.PI * 1000 * i / rate) * Math.exp(-i / 480);
+    left[4800 + i] = 0.0005 * burst;
+    left[12000 + i] = burst;
+    right[12000 + i] = -burst;
+    right[36000 + i] = burst;
+  }
+  assert.deepEqual(soundRises([left.subarray(0, 10000)], rate), []);
+  assert.deepEqual(soundRises([left], rate), [0.25]);
+  assert.deepEqual(soundRises([left, right], rate), [0.25, 0.75]);
+});
+
 test('film: exportFilm never builds the piece in Node; the sound picture takes its cuts from the page\'s own report', async () => {
   let built = false;
   const piece = { ...EXAMPLES.readout, build: [...EXAMPLES.readout.build, ['count Node builds', (s) => { built = true; return s; }]] };
@@ -706,6 +722,13 @@ test('film: exportFilm never builds the piece in Node; the sound picture takes i
   const report = { hz: 24, frames: 48 }, shots = [{ name: 'open', start: 0, end: 12 }, { name: 'turn', start: 12, end: 48 }];
   const page = JSON.stringify(await soundInNode(2, report, shots, alone)), direct = JSON.stringify(await soundInNode(2, report, shots));
   assert.ok(!page.includes('"error"') && page === direct, page.slice(0, 200));
+  // The isolated page keeps the four strongest bursts, merging nearby attacks.
+  const pulse = (i) => {
+    const t = i % 9600;
+    return t < 960 ? (1 + Math.floor(i / 9600)) * 0.1 * Math.sin(i * Math.PI / 24) : 0;
+  };
+  const { sound } = await soundInNode(1, { hz: 24, frames: 24 }, null, alone, pulse);
+  assert.deepEqual(sound.rises, [0.2, 0.4, 0.6, 0.8]);
 });
 
 test('film: the page\'s film report carries plain copies of the exported solve\'s shots, or null when they do not lie within the film', async () => {
