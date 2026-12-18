@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { crc32, deflateSync } = require('node:zlib');
-const { png, wav } = require('../tools/lib/native-read.js');
+const { png, preparePng, wav } = require('../tools/lib/native-read.js');
 
 function chunk(tag, data = Buffer.alloc(0)) {
   const b = Buffer.alloc(12 + data.length);
@@ -42,6 +42,39 @@ test('one changed alpha at the last pixel is counted only in regions that includ
   assert.deepEqual(report.regions[0].difference, { pixels: 0, max: 0, bounds: null });
   assert.deepEqual(report.regions[1].difference, report.difference);
   assert.deepEqual(png(image(), { against: image({ hidden: 4 }) }).difference, { pixels: 1, max: 4, bounds: [0, 0, 0, 0] });
+});
+
+test('prepared PNG comparisons own their reference and return fresh regions per frame', () => {
+  const against = image({ alpha: 252 }), regions = [[2, 1, 1, 1]];
+  const measure = preparePng({ against, regions, width: 3, height: 2 });
+  against.fill(0);
+  regions[0][0] = 0;
+  regions.length = 0;
+  const first = measure(image());
+  assert.deepEqual(first.regions[0].difference, { pixels: 1, max: 3, bounds: [2, 1, 2, 1] });
+  first.regions[0].region.fill(0);
+  const second = measure(image({ alpha: 252 }));
+  assert.deepEqual(second.regions[0].region, [2, 1, 1, 1]);
+  assert.deepEqual(second.regions[0].difference, { pixels: 0, max: 0, bounds: null });
+});
+
+test('PNG preparation rejects invalid settings before a frame and checks unknown bounds on input', () => {
+  assert.throws(() => preparePng({ against: Buffer.alloc(0) }), /reference PNG/);
+  for (const regions of [null, Array(1), [Array(4)], [[NaN, 0, 1, 1]], [[-1, 0, 1, 1]],
+    [[0, 0, 1, 0]], [[Number.MAX_SAFE_INTEGER, 0, 1, 1]]]) {
+    assert.throws(() => preparePng({ regions }), /region/);
+  }
+  const regions = [[2, 1, 2, 1]];
+  assert.throws(() => preparePng({ regions, against: image() }), /region/);
+  assert.throws(() => preparePng({ regions, width: 3, height: 2 }), /region/);
+  const measure = preparePng({ regions });
+  assert.throws(() => measure(image()), /region/);
+  for (const size of [{ width: 3 }, { width: NaN, height: 2 }, { width: 3, height: -1 }]) {
+    assert.throws(() => preparePng(size), /dimensions/);
+  }
+  const size = { width: 2, height: 3 };
+  assert.throws(() => preparePng({ ...size, against: image() }), /dimensions must match/);
+  assert.throws(() => preparePng(size)(image()), /dimensions must match/);
 });
 
 test('PNG rejects ambiguous encodings, corrupt bytes and invalid rectangles', () => {

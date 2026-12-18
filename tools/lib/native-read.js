@@ -2,6 +2,7 @@
 
 const { crc32, inflateSync } = require('node:zlib');
 const { decodePng } = require('../measure-reference.js');
+const MAX_PIXELS = 50000000;
 
 function fail(message) { throw new Error('view: ' + message); }
 
@@ -26,7 +27,7 @@ function readPng(b, name) {
     if (['IHDR', 'PLTE', 'tRNS', 'sRGB', 'gAMA', 'cHRM'].includes(tag) &&
         (seen.has(tag) || parts.length)) bad('duplicate or misplaced ' + tag);
     if (tag === 'IHDR') {
-      if (size !== 13 || !w || !h || w * h > 50000000 || data[10] || data[11]) bad('invalid or oversized header');
+      if (size !== 13 || !w || !h || w * h > MAX_PIXELS || data[10] || data[11]) bad('invalid or oversized header');
       if (data[12]) bad('interlaced PNG is unsupported');
       if (![0, 2, 3, 4, 6].includes(type) || !(depth === 8 || ([0, 3].includes(type) && [1, 2, 4].includes(depth)))) {
         bad('unsupported colour type or bit depth, save as 8-bit RGBA');
@@ -74,10 +75,45 @@ function extend(bounds, x, y) {
   return bounds;
 }
 
-function png(bytes, { against, regions } = {}) {
-  const { w: width, h: height, rgba } = readPng(bytes, 'input');
+function preparePng({ against, regions, width, height } = {}) {
+  if ((width !== undefined || height !== undefined) &&
+      (![width, height].every(Number.isSafeInteger) || width <= 0 || height <= 0 || width * height > MAX_PIXELS)) {
+    fail('invalid or oversized PNG dimensions');
+  }
   const ref = against === undefined ? null : readPng(against, 'reference');
-  if (ref && (ref.w !== width || ref.h !== height)) fail('PNG dimensions must match');
+  function checkSize({ w, h }) {
+    if (width !== undefined && (w !== width || h !== height)) fail('PNG dimensions must match');
+  }
+  if (ref) {
+    checkSize(ref);
+    width = ref.w;
+    height = ref.h;
+  }
+  function checkBounds([x, y, w, h], maxWidth, maxHeight) {
+    if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > maxWidth || y + h > maxHeight) fail('each region must cover pixels inside the PNG');
+  }
+  if (regions !== undefined) {
+    if (!Array.isArray(regions)) fail('regions must be an array');
+    regions = Array.from(regions, region => {
+      const copy = Array.isArray(region) ? Array.from(region) : [];
+      if (copy.length !== 4 || !copy.every(Number.isSafeInteger)) fail('each region needs [x, y, width, height] in whole pixels');
+      checkBounds(copy, width ?? MAX_PIXELS, height ?? MAX_PIXELS);
+      return copy;
+    });
+  }
+  return bytes => {
+    const input = readPng(bytes, 'input');
+    checkSize(input);
+    if (width === undefined && regions) for (const region of regions) checkBounds(region, input.w, input.h);
+    return measurePng(input, ref, regions);
+  };
+}
+
+function png(bytes, options = {}) {
+  return preparePng(options)(bytes);
+}
+
+function measurePng({ w: width, h: height, rgba }, ref, regions) {
   // Page the RGB histogram to bound storage even for millions of distinct inks.
   const pages = new Map();
   function measure([left, top, w, h]) {
@@ -123,15 +159,7 @@ function png(bytes, { against, regions } = {}) {
     return result;
   }
   const result = { width, height, ...measure([0, 0, width, height]) };
-  if (regions !== undefined) {
-    if (!Array.isArray(regions)) fail('regions must be an array');
-    result.regions = Array.from(regions, region => {
-      if (!Array.isArray(region) || region.length !== 4 || !Array.from(region).every(Number.isInteger)) fail('each region needs [x, y, width, height] in whole pixels');
-      const [x, y, w, h] = region;
-      if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > width || y + h > height) fail('each region must cover pixels inside the PNG');
-      return { region, ...measure(region) };
-    });
-  }
+  if (regions) result.regions = regions.map(region => ({ region: [...region], ...measure(region) }));
   return result;
 }
 
@@ -205,4 +233,4 @@ function wav(bytes, { against, ranges } = {}) {
   return { frames, sampleRate, seconds, channels, ranges: results };
 }
 
-module.exports = { png, wav };
+module.exports = { png, preparePng, wav };
