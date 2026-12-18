@@ -4,7 +4,7 @@ const test = require('node:test');
 const { getEventListeners } = require('node:events');
 const assert = require('node:assert/strict');
 const edge = require('../tools/lib/edge-cdp.js');
-const { page } = require('../tools/lib/native-page.js');
+const { page, pages } = require('../tools/lib/native-page.js');
 
 const html = Buffer.from('<button>Start</button>');
 
@@ -34,8 +34,8 @@ function fixture(t) {
       events.push([name, params]);
       if (name === 'Input.dispatchMouseEvent' && params.type === 'mouseMoved') style.color = style.backgroundColor;
       if (name === 'Runtime.evaluate') {
-        const value = await Function('Element', 'Node', 'getComputedStyle', 'document', 'location', 'requestAnimationFrame', 'return ' + params.expression)(
-          Element, Node, () => style, document, { origin }, callback => { frames.push(true); callback(); });
+        const value = await Function('Element', 'Node', 'getComputedStyle', 'document', 'location', 'requestAnimationFrame', 'HTMLCanvasElement', 'return ' + params.expression)(
+          Element, Node, () => style, this.document ?? document, { origin }, callback => { frames.push(true); callback(); }, this.Canvas);
         return { result: { value } };
       }
       if (name === 'Page.captureScreenshot') return { data: Buffer.from(String(frames.length)).toString('base64') };
@@ -48,6 +48,153 @@ function fixture(t) {
   const host = t.mock.method(edge, 'withEdge', (blank, options, work) => work(client, context));
   return { events, host, serve, close, client, controller, context, document, style };
 }
+
+const viewport = { width: 80, height: 60, timeoutMs: 5000 };
+
+function drafts(t) {
+  const f = fixture(t);
+  f.context.version = { webSocketDebuggerUrl: 'ws://localhost/devtools/browser/test' };
+  const tabs = [], disposed = [], active = new Set();
+  let next = 0;
+  t.mock.method(edge, 'connectCDP', async url => {
+    if (url === f.context.version.webSocketDebuggerUrl) return {
+      async send(method, params) {
+        if (method === 'Target.createBrowserContext') {
+          assert.equal(params.disposeOnDetach, true);
+          const browserContextId = String(next++);
+          active.add(browserContextId);
+          assert.ok(active.size <= 2);
+          return { browserContextId };
+        }
+        if (method === 'Target.createTarget') {
+          assert.equal(params.url, 'about:blank');
+          assert.ok(active.has(params.browserContextId));
+          return { targetId: params.browserContextId };
+        }
+        assert.equal(method, 'Target.disposeBrowserContext');
+        await Promise.resolve();
+        disposed.push(params.browserContextId);
+        active.delete(params.browserContextId);
+      },
+      close() {},
+    };
+    const id = Number(url.split('/').at(-1));
+    const tab = {
+      ...f.client, document: { ...f.document, id }, close: t.mock.fn(),
+      onEvent(listener) { this.emit = listener; },
+      Canvas: class {
+        get width() { return 300; }
+        get height() { return 100; }
+        toDataURL(type) { return 'data:' + type + ';base64,' + Buffer.from('canvas ' + id).toString('base64'); }
+      },
+    };
+    tab.document.querySelectorAll = selector => selector === '#hidden' ? [new tab.Canvas()] : f.document.querySelectorAll(selector);
+    tabs[id] = tab;
+    return tab;
+  });
+  return { ...f, tabs, disposed, active };
+}
+
+test('one browser runs two isolated drafts at a time and preserves source and snap order', async t => {
+  const { host, tabs, disposed, active, events, close } = drafts(t);
+  const gate = Promise.withResolvers();
+  const reports = await pages([html, html, html], viewport, async ({ run, input, key, snap, controls }, index) => {
+    const id = await run(() => document.id);
+    assert.equal(index, id);
+    if (id === 0) await gate.promise;
+    if (id === 1) gate.resolve();
+    await input('#go');
+    await snap();
+    await key('Enter');
+    await snap();
+    return [id, (await controls())[0].label];
+  });
+  assert.equal(host.mock.callCount(), 1);
+  assert.deepEqual(reports.map(r => r.result), [[0, 'Start'], [1, 'Start'], [2, 'Start']]);
+  for (const { initial, captures } of reports) {
+    assert.equal(captures.length, 2);
+    assert.ok(+initial < +captures[0].bytes && +captures[0].bytes < +captures[1].bytes);
+    assert.deepEqual(Object.keys(captures[0]), ['bytes']);
+  }
+  assert.equal(events.filter(([name]) => name === 'Page.navigate').length, 6);
+  assert.equal(close.mock.callCount(), 4);
+  assert.equal(active.size, 0);
+  assert.deepEqual(disposed.sort(), ['0', '1', '2']);
+  assert.ok(tabs.every(tab => tab.close.mock.callCount() === 1));
+});
+
+test('canvas captures use intrinsic PNG data even without a layout box', async t => {
+  const { events, tabs } = drafts(t);
+  const options = { ...viewport, canvas: '#hidden' };
+  const [report] = await pages([html], options, ({ snap }) => snap());
+  assert.equal(report.initial.toString(), 'canvas 0');
+  assert.equal(report.captures[0].bytes.toString(), 'canvas 0');
+  assert.ok(!events.some(([name]) => name === 'Page.captureScreenshot'));
+  await assert.rejects(pages([html], { ...options, canvas: '#go' }), /draft 0 initial capture.*exactly one canvas/);
+  await assert.rejects(pages([html], options, ({ snap }) => {
+    Object.defineProperty(tabs[2].Canvas.prototype, 'width', { value: 300000 });
+    return snap();
+  }), /draft 0 snapshot 1.*24000000/);
+});
+
+test('missing, concurrent, named, excessive and unequal observations cannot pass silently', async t => {
+  drafts(t);
+  await assert.rejects(pages([html], viewport, ({ snap }) => { snap(); }), /await each snap/);
+  await assert.rejects(pages([html], viewport, ({ snap }) => Promise.all([snap(), snap()])), /await each snap/);
+  await assert.rejects(pages([html], viewport, ({ snap }) => snap('file.png').catch(() => {})), /no arguments/);
+  await assert.rejects(pages([html], viewport, async ({ snap }) => {
+    for (let i = 0; i < 64; i++) await snap();
+  }), /64 captures/);
+  let first = true;
+  await assert.rejects(pages([html, html], viewport, ({ snap }) => {
+    if (first) { first = false; return snap(); }
+  }), /draft 1 snapshot count/);
+});
+
+test('a suspended action cannot mask a rejected capture or a known mismatch', async t => {
+  const { active } = drafts(t);
+  await assert.rejects(pages([html], viewport, ({ snap }) => {
+    snap('ignored.png');
+    return new Promise(() => {});
+  }), /draft 0 page action.*no arguments/);
+  await assert.rejects(pages([html, html, html], viewport, ({ snap }, i) => {
+    if (i === 1) return snap();
+    if (i === 2) return new Promise(() => {});
+  }), /draft 1 snapshot count differs from draft 0/);
+  assert.equal(active.size, 0);
+});
+
+test('an explicit tab disconnect interrupts an action waiting outside the page', async t => {
+  const { tabs, active } = drafts(t);
+  await assert.rejects(pages([html], viewport, () => {
+    tabs[0].emit({ method: 'Inspector.detached' });
+    return new Promise(() => {});
+  }), /draft 0 page action.*disconnected/);
+  assert.equal(active.size, 0);
+});
+
+test('renderer errors survive cleanup and abort a suspended peer', async t => {
+  const { tabs, active, close } = drafts(t);
+  await assert.rejects(pages([html, html], viewport, async ({ run }) => {
+    if (await run(() => document.id) === 0) return new Promise(() => {});
+    tabs[1].emit({ method: 'Runtime.exceptionThrown', params: { exceptionDetails: { text: 'renderer fault' } } });
+    return new Promise(() => {});
+  }), /draft 1 page action[\s\S]*renderer fault/);
+  assert.equal(active.size, 0);
+  assert.equal(close.mock.callCount(), 3);
+});
+
+test('deadline identifies the unfinished draft and releases every resource', async t => {
+  const { context, tabs, controller, active, close } = drafts(t);
+  await assert.rejects(pages([html], viewport, () => {
+    controller.abort(new Error('deadline'));
+    return new Promise(() => {});
+  }), /draft 0 page action.*deadline/);
+  assert.equal(context.phase, 'draft 0 page action');
+  assert.equal(active.size, 0);
+  assert.equal(tabs[0].close.mock.callCount(), 1);
+  assert.equal(close.mock.callCount(), 2);
+});
 
 test('viewport precedes scripts and one session captures both sides of real input commands', async t => {
   const { events, host, serve, close } = fixture(t);

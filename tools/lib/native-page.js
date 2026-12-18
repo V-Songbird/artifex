@@ -93,7 +93,23 @@ function resize(client, width, height) {
   return client.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
 }
 
-async function session(client, context, width, height, action) {
+function canvasPng(selector) {
+  const matches = document.querySelectorAll(selector);
+  const canvas = matches[0];
+  if (matches.length !== 1 || !(canvas instanceof HTMLCanvasElement)) {
+    throw new Error('view: expected exactly one canvas for ' + selector);
+  }
+  const proto = HTMLCanvasElement.prototype;
+  const width = Reflect.get(proto, 'width', canvas), height = Reflect.get(proto, 'height', canvas);
+  if (!width || !height || width * height > 24000000) {
+    throw new Error('view: canvas must have 1 to 24000000 pixels');
+  }
+  const url = proto.toDataURL.call(canvas, 'image/png');
+  if (!url.startsWith('data:image/png;base64,')) throw new Error('view: canvas PNG unavailable');
+  return url.slice('data:image/png;base64,'.length);
+}
+
+async function session(client, context, width, height, action, batch) {
   const { signal } = context;
   const captures = [];
   async function run(fn, ...args) {
@@ -150,13 +166,42 @@ async function session(client, context, width, height, action) {
 
   async function capture() {
     await run(repaint);
-    const { data } = await client.send('Page.captureScreenshot', { format: 'png' });
+    const data = batch?.canvas === undefined
+      ? (await client.send('Page.captureScreenshot', { format: 'png' })).data
+      : await run(canvasPng, batch.canvas);
     edge.pageErrors(client, context);
+    if (!data) throw new Error('view: missing PNG');
+    if (batch) {
+      batch.remaining -= Buffer.byteLength(data, 'base64');
+      if (batch.remaining < 0) throw new Error('view: snapshots exceed 256 MiB');
+    }
     return Buffer.from(data, 'base64');
   }
   async function snap(out) {
     if (out !== undefined && (typeof out !== 'string' || !/\.png$/i.test(out))) throw new Error('view: snap takes a new PNG path');
     captures.push({ out, bytes: await capture() });
+  }
+
+  // Track even discarded promises. A callback cannot hide a failed capture by
+  // catching its rejection or finish with a capture still in flight.
+  const interruption = Promise.withResolvers();
+  let taking = false, snapError;
+  function snapshot(...args) {
+    const pending = (async () => {
+      if (args.length) throw new Error('view: snap takes no arguments');
+      if (taking) throw new Error('view: await each snap in order');
+      if (captures.length >= 63) throw new Error('view: at most 64 captures including the initial image');
+      taking = true;
+      context.phase = 'snapshot ' + (captures.length + 1);
+      captures.push({ bytes: await capture() });
+      taking = false;
+      context.phase = 'page action';
+    })();
+    pending.catch(error => {
+      snapError ??= error;
+      interruption.resolve();
+    });
+    return pending;
   }
 
   context.phase = 'initial capture';
@@ -167,13 +212,15 @@ async function session(client, context, width, height, action) {
     // The action can be waiting outside CDP when the browser deadline expires.
     signal.throwIfAborted();
     // Resolve on abort so a synchronous action failure cannot orphan a rejection.
-    const { promise: deadline, resolve } = Promise.withResolvers();
+    const { promise: deadline, resolve } = interruption;
     signal.addEventListener('abort', resolve, { once: true });
     try {
-      const pending = action({ run, input, key, snap, controls: () => run(controls) });
+      const pending = action({ run, input, key, snap: batch ? snapshot : snap, controls: () => run(controls) });
       report.result = await Promise.race([deadline, pending]);
       signal.throwIfAborted();
       edge.pageErrors(client, context);
+      if (snapError) throw snapError;
+      if (taking) throw new Error('view: await each snap before returning');
     } finally {
       signal.removeEventListener('abort', resolve);
     }
@@ -196,21 +243,135 @@ async function page(bytes, { type, width, height, timeoutMs = edge.TIMEOUT_MS, r
   const html = type === 'html' ? new TextDecoder('utf-8', { fatal: true }).decode(bytes)
     : '<!doctype html><style>body{margin:0}img{display:block}</style><img src="data:image/svg+xml;base64,' + bytes.toString('base64') + '">';
   // Finish emulation on a blank document before any source script can read the viewport.
-  return edge.withEdge('<!doctype html>', edge.withRaster({ command: 'view', timeoutMs }, raster), async (client, context) => {
-    context.phase = 'viewport setup';
-    if (width) await resize(client, width, height);
-    await client.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
-    const server = await edge.servePage(html);
+  return edge.withEdge('<!doctype html>', edge.withRaster({ command: 'view', timeoutMs }, raster),
+    (client, context) => render(client, context, html, width, height, action));
+}
+
+async function navigate(client, context, url) {
+  const { errorText } = await client.send('Page.navigate', { url });
+  if (errorText) throw new Error('view: navigation failed: ' + errorText);
+  await edge.waitFor(client, context, 'location.origin === ' + JSON.stringify(new URL(url).origin) + ' && document.readyState === "complete"');
+}
+
+async function render(client, context, html, width, height, action, batch) {
+  context.phase = 'viewport setup';
+  if (width) await resize(client, width, height);
+  await client.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
+  const server = await edge.servePage(html);
+  let failure;
+  try {
+    context.phase = 'document load';
+    await navigate(client, context, server.url);
+    return await session(client, context, width, height, action, batch);
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    await cleanup(server.close, failure);
+  }
+}
+
+async function cleanup(close, failure) {
+  try { await close(); } catch (error) {
+    if (!failure) throw error;
+    throw new Error((failure.message ?? failure) + '\nview: cleanup failed: ' + error.message, { cause: failure });
+  }
+}
+
+async function draft(endpoint, context, html, batch, action) {
+  const { signal } = context;
+  const browser = await edge.connectCDP(endpoint, signal);
+  let browserContextId, client, failure;
+  try {
+    ({ browserContextId } = await browser.send('Target.createBrowserContext', { disposeOnDetach: true }));
+    const { targetId } = await browser.send('Target.createTarget', { browserContextId, url: 'about:blank' });
+    // A renderer can fail while the action is waiting outside the browser.
+    // Interrupt that tab immediately, keeping its control connection for cleanup.
+    const fault = new AbortController();
+    context.signal = AbortSignal.any([signal, fault.signal]);
+    client = await edge.connectCDP(new URL('/devtools/page/' + targetId, endpoint).href, context.signal);
+    client.command = 'view';
+    client.page = html;
+    client.onEvent(({ method, params }) => {
+      if (method === 'Inspector.targetCrashed' || method === 'Inspector.detached') {
+        context.errors.push('browser: draft disconnected (' + method + ')');
+      }
+      if (method === 'Runtime.exceptionThrown') context.errors.push(edge.exceptionText(params.exceptionDetails, html));
+      if (method === 'Runtime.consoleAPICalled' && params.type === 'error') {
+        context.errors.push('console.error: ' + params.args.map(arg => arg.value ?? arg.description ?? arg.type).join(' '));
+      }
+      if (context.errors.length) fault.abort(new Error(context.errors[0]));
+    });
+    await client.send('Runtime.enable');
+    await client.send('Page.enable');
+    await edge.confirmRaster(client, batch, context);
+    context.phase = 'blank navigation';
+    await navigate(client, context, batch.blank);
+    const report = await render(client, context, html, batch.width, batch.height, action, batch);
+    context.signal.throwIfAborted();
+    return report;
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    client?.close();
+    // Disposing the context closes all its targets. On abort CDP disconnects
+    // automatically and disposeOnDetach takes over.
     try {
-      context.phase = 'document load';
-      const { errorText } = await client.send('Page.navigate', { url: server.url });
-      if (errorText) throw new Error('view: navigation failed: ' + errorText);
-      await edge.waitFor(client, context, 'location.origin === ' + JSON.stringify(new URL(server.url).origin) + ' && document.readyState === "complete"');
-      return await session(client, context, width, height, action);
+      if (browserContextId) await cleanup(() => browser.send('Target.disposeBrowserContext', { browserContextId }), failure);
     } finally {
-      await server.close();
+      browser.close();
+    }
+  }
+}
+
+async function pages(sources, { width, height, timeoutMs, raster, canvas }, action) {
+  if (!Array.isArray(sources) || !sources.length || sources.length > 12) throw new Error('view: expected 1 to 12 drafts');
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const documents = Array.from(sources, (bytes, index) => {
+    if (!Buffer.isBuffer(bytes) || !bytes.length) throw new Error('view: draft ' + index + ' expected HTML bytes');
+    try { return decoder.decode(bytes); } catch (error) {
+      throw new Error('view: draft ' + index + ' UTF-8 decoding: ' + error.message);
+    }
+  });
+  return edge.withEdge('<!doctype html>', edge.withRaster({ command: 'view', timeoutMs }, raster), async (_, host) => {
+    const blank = await edge.servePage('<!doctype html>');
+    const batch = { width, height, canvas, raster, remaining: 256 * 1024 * 1024, blank: blank.url };
+    const reports = [], stop = new AbortController();
+    const signal = AbortSignal.any([host.signal, stop.signal]);
+    let next = 0, failure;
+    async function worker() {
+      while (!failure && next < documents.length) {
+        const index = next++;
+        const context = { signal, errors: [], phase: 'tab setup' };
+        try {
+          const invoke = action && (api => action(api, index));
+          reports[index] = await draft(host.version.webSocketDebuggerUrl, context, documents[index], batch, invoke);
+          signal.throwIfAborted();
+          const first = reports.findIndex(Boolean);
+          const unequal = reports.findIndex(r => r && r.captures.length !== reports[first].captures.length);
+          if (unequal !== -1) {
+            failure = new Error('view: draft ' + unequal + ' snapshot count differs from draft ' + first);
+            stop.abort(failure);
+          }
+        } catch (error) {
+          if (!failure) {
+            host.phase = 'draft ' + index + ' ' + context.phase;
+            failure = new Error('view: ' + host.phase + ': ' + (error?.message ?? error), { cause: error });
+            failure.pageRefusal = true;
+            stop.abort(failure);
+          }
+        }
+      }
+    }
+    try {
+      await Promise.all([worker(), worker()]);
+      if (failure) throw failure;
+      return reports;
+    } finally {
+      await cleanup(blank.close, failure);
     }
   });
 }
 
-module.exports = { page, dimensions };
+module.exports = { page, pages, dimensions };
