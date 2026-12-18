@@ -203,4 +203,5 @@ async function observe(source, jobs, project, config) {
   return media.observe(path.join(folder, parent.source), jobs, project, parent, config);
 }
 
-module.exports = { work, observe, view: require('./view.js').view };
+const { png, wav } = require('./lib/native-write.js');
+module.exports = { work, observe, view: require('./view.js').view, png, wav };

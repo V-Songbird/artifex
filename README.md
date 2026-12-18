@@ -22,6 +22,42 @@ npm run page                                                # Node-only HTML gal
 
 `artifex doctor --human` reports your Node version, detected browser, and which outputs (`svg`, `page`, `png`, `mp4`) are ready. The second command writes `out/automaton.svg` using Node alone, and `npm run page` bundles the registered examples into `out/index.html` — open that file in a browser to explore examples and export artwork.
 
+### Make a PNG or WAV in Node
+
+With `artifex-engine` installed locally, save this as `make.cjs` and run `node make.cjs`. Both functions return new Buffers. The writes below fail if the names already exist.
+
+```js
+const { png, wav } = require('artifex-engine');
+const { writeFileSync } = require('node:fs');
+
+const rgb = Uint8Array.of(255, 0, 0, 0, 0, 255);
+const tone = Float64Array.from({ length: 48000 }, (_, i) => 0.2 * Math.sin(2 * Math.PI * 440 * i / 48000));
+writeFileSync('pair.png', png(2, 1, { rgb }), { flag: 'wx' });
+writeFileSync('tone.wav', wav(48000, [tone], { bits: 24 }), { flag: 'wx' });
+```
+
+Save the next example as `edit.cjs` beside those files and run `node edit.cjs`. Each call to `rgba()` or `samples()` gives you a fresh copy.
+
+```js
+const { view, png, wav } = require('artifex-engine');
+const { writeFileSync } = require('node:fs');
+
+async function edit() {
+  const image = await view('pair.png');
+  const rgba = image.rgba();
+  rgba[1] = 255;
+  writeFileSync('edited.png', png(image.width, image.height, { rgba }), { flag: 'wx' });
+
+  const audio = await view('tone.wav');
+  const channels = audio.samples();
+  for (const channel of channels) channel.reverse();
+  writeFileSync('reversed.wav', wav(audio.sampleRate, channels, { bits: audio.bits }), { flag: 'wx' });
+}
+edit().catch(error => { console.error(error); process.exitCode = 1; });
+```
+
+Supply exactly one of `rgb` or `rgba` with three or four bytes per pixel in row order. WAV takes one or two equal-length channels of finite samples in `[-1, 1]`. The default is 16 bits. For explicit normalization, `{ bits: 24, peak: 0.9 }` scales both channels together, accepting finite samples outside that range. Keep originals for their metadata and recipes. These buffers contain standalone media.
+
 ### View an existing file
 
 Already have a drawing, a web page or a recording? Run `node tools/view.js assets/icon.png` from a checkout. With `artifex-engine` installed locally, try these commands in the folder holding your files.
@@ -32,7 +68,7 @@ npx --no-install artifex view revision.svg --against first.png --out second.png
 npx --no-install artifex view loop.wav --against take.wav --json
 ```
 
-PNG and mono or stereo PCM16 WAV need only Node. Use trusted, self-contained HTML or SVG with Edge. HTML runs its scripts. SVG loads as an image at intrinsic size. Choose new output names outside saved editions on a volume that permits hard links.
+PNG and mono or stereo PCM16 or PCM24 WAV need only Node. Use trusted, self-contained HTML or SVG with Edge. HTML runs its scripts. SVG loads as an image at intrinsic size. Choose new output names outside saved editions on a volume that permits hard links. If saving browser frames fails during publication or cleanup, `error.published` lists the files already saved by that call.
 
 To inspect a click without writing image files, save this as `look.cjs` beside a trusted `demo.html` with a button. Run `node look.cjs`.
 
@@ -51,10 +87,11 @@ async function look() {
 look().catch(error => { console.error(error); process.exitCode = 1; });
 ```
 
-`await view(file, options = {}, action)` measures the initial image or audio and returns the measurements with `source` and optional `against` records, each with an absolute `path` and `sha256`. Compare images against a same-size PNG, audio against a WAV with matching rate, channels and length.
+`await view(file, options = {}, action)` measures the initial image or audio and returns the measurements with `source` and optional `against` records, each with an absolute `path` and `sha256`. Compare images against a same-size PNG, audio against a WAV with matching bit depth, rate, channels and length.
 
 - Images report visible `bounds`, `nontransparent` and `opaque` counts, top opaque `inks` and optional `difference` with changed pixel count, largest channel delta and bounds. Pass `regions: [[x, y, width, height]]` for local measurements. Use plain sRGB PNG, static and noninterlaced, up to 8 bits per channel.
-- Audio reports `frames`, `sampleRate`, `seconds`, channel count and `ranges`. Pass `ranges: [[start, end]]` in seconds for part of the recording. Each range includes per-channel `peak`, `rms` and absolute `loopStep` in PCM units, plus optional `difference`.
+- Audio reports `bits`, `frames`, `sampleRate`, `seconds`, channel count and `ranges`. Pass `ranges: [[start, end]]` in seconds for part of the recording. Each range includes per-channel `peak`, `rms` and absolute `loopStep` in PCM units, plus optional `difference`.
+- In Node, `report.rgba()` and `report.captures[i].rgba()` return full RGBA images as `Uint8Array`. For audio, `report.samples()` returns all frames as one `Float64Array` per channel, with signed samples divided by `2 ** (report.bits - 1)`. Regions and ranges limit measurements only. JSON omits these arrays.
 - HTML and SVG accept `out` for the initial PNG, `raster` (`gpu` or `software`) and `timeoutMs`. HTML defaults to 1024 by 768 pixels. Set `width` and `height` together to change it.
 - The optional browser callback receives `{ run, input, key, controls, snap }`. Await each call. Click a CSS selector or viewport point with `input(target)`, drag with `input([x, y], [x2, y2])`, or press a key with `key('Enter')`. Use `run(fn, ...args)` with a self-contained browser function and plain JSON arguments. Its return value travels back to Node. Read current controls with `await controls()`. Queue a frame with `await snap()` or save it too with `await snap('new.png')`. The report includes initial `controls`, the callback's `result`, optional `out` record and measured `captures` in order. The same regions and reference apply to every image.
 - For HTML and SVG, `report.png()` and `report.captures[0].png()` return fresh PNG buffers for the initial image and the first queued frame. JSON omits the buffers. The example checks the encoded bytes. For exact pixel differences, compare against a saved PNG with `against`.

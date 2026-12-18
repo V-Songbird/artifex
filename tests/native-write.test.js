@@ -1,0 +1,76 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { tmpdir } = require('node:os');
+const { png, wav, view } = require('artifex-engine');
+
+function decode(t, name, bytes) {
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(tmpdir()), 'artifex-write-'));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, bytes, { flag: 'wx' });
+  return view(file);
+}
+
+test('PNG keeps RGB, straight alpha and invisible colour across rows', async t => {
+  const rgb = Buffer.from([99, 0, 1, 2, 255, 254, 253, 99]).subarray(1, 7);
+  const bytes = png(1, 2, { rgb });
+  assert.equal(bytes[25], 2);
+  rgb.fill(0);
+  assert.deepEqual([...(await decode(t, 'rgb.png', bytes)).rgba()], [0, 1, 2, 255, 255, 254, 253, 255]);
+  const rgba = Uint8ClampedArray.of(23, 255, 1, 0, 44, 2, 199, 64, 100, 10, 255, 1, 0, 255, 0, 255);
+  const image = await decode(t, 'rgba.png', png(2, 2, { rgba }));
+  assert.deepEqual([...image.rgba()], [...rgba]);
+});
+
+test('WAV interleaves signed PCM16 and preserves the low bit of PCM24 with odd padding', async t => {
+  const left = Float32Array.of(-1, 0.5);
+  const stereo = wav(48000, [left, [1, -0.5]]);
+  left.fill(0);
+  assert.equal(stereo.subarray(44).toString('hex'), '0080ff7f004000c0');
+  const audio = await decode(t, 'stereo.wav', stereo);
+  assert.equal(audio.sampleRate, 48000);
+  assert.deepEqual(audio.samples(), [Float64Array.of(-1, 0.5), Float64Array.of(32767 / 32768, -0.5)]);
+  const mono = Float64Array.of(-1, 1 / 8388608, 8388607 / 8388608);
+  const bytes = wav(44100, [mono], { bits: 24 });
+  assert.equal(bytes.readUInt32LE(4), 46);
+  assert.equal(bytes.readUInt32LE(40), 9);
+  assert.equal(bytes.subarray(44).toString('hex'), '000080010000ffff7f00');
+  const decoded = await decode(t, 'mono.wav', bytes);
+  assert.equal(decoded.bits, 24);
+  assert.deepEqual(decoded.samples(), [mono]);
+});
+
+test('peak scales both channels together, including extreme finite input and silence', () => {
+  let reads = 0;
+  const varying = [0];
+  Object.defineProperty(varying, 0, { get: () => ++reads === 1 ? 0.25 : 3 });
+  assert.equal(wav(8000, [varying]).readInt16LE(44), 8192);
+  assert.equal(reads, 1);
+  const max = Number.MAX_VALUE;
+  const bytes = wav(8000, [[-max], [max / 2]], { peak: 0.5 });
+  assert.equal(bytes.subarray(44).toString('hex'), '01c00020');
+  assert.equal(wav(1, [[Number.MIN_VALUE]], { peak: 1 }).readInt16LE(44), 32767);
+  assert.equal(wav(1, [[0]], { peak: 1 }).readInt16LE(44), 0);
+  assert.equal(wav(1, [[2]], { peak: 0 }).readInt16LE(44), 0);
+});
+
+test('refuse ambiguous pixels, incomplete channels, overflow and invalid levels', () => {
+  const rgb = new Uint8Array(3);
+  for (const pixels of [{}, { rgb, rgba: undefined }, { rgb: [1, 2, 3] }, { rgba: rgb }, { rgb: new Uint16Array(3) }, { rgb, out: 'x' }]) {
+    assert.throws(() => png(1, 1, pixels), /png:/);
+  }
+  for (const width of [0, -1, 1.5, 50000001]) assert.throws(() => png(width, 1, { rgb }), /dimensions/);
+  for (const channels of [[], [[]], [[0], [0, 1]], [[1], [1], [1]], [new Int16Array(1)], [[,]], [['0']], [[-1.01]], [[1.01]]]) {
+    assert.throws(() => wav(1, channels), /wav: /);
+  }
+  for (const options of [{ bits: 8 }, { peak: -1 }, { peak: 1.1 }, { peak: undefined }, { peak: NaN }, { gain: 1 }]) {
+    assert.throws(() => wav(1, [[0]], options), /wav: /);
+  }
+  for (const value of [NaN, Infinity, -Infinity]) assert.throws(() => wav(1, [[value]], { peak: 0 }), /finite/);
+  for (const rate of [0, 1.5, 2 ** 31]) assert.throws(() => wav(rate, [[0]]), /rate/);
+  assert.throws(() => wav(1, [new Array(2 ** 31)]), /RIFF/);
+});

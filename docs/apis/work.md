@@ -3,12 +3,14 @@ type: api_spec
 summary: "Open a trusted piece or pinned edition in Node, compare settings, combine edits and check a new edition before saving it."
 related_files:
   - tools/work.js
+  - tools/lib/native-write.js
+  - tests/native-write.test.js
   - tests/work.test.js
 ---
 
 # Work on a piece in Node
 
-For existing files, use [view(file, options, action)](../../README.md#view-an-existing-file). It takes trusted local HTML, SVG, PNG and PCM16 WAV directly. For example, `await require('artifex-engine').view('loop.wav', { ranges: [[0, 0.1]] })` measures the first tenth of a second of a recording at least that long.
+For existing files, use [view(file, options, action)](../../README.md#view-an-existing-file). It takes trusted local HTML, SVG, PNG and mono or stereo PCM16 or PCM24 WAV directly. For example, `await require('artifex-engine').view('loop.wav', { ranges: [[0, 0.1]] })` measures the first tenth of a second of a recording at least that long.
 
 Image bounds are inclusive absolute pixel coordinates `[left, top, right, bottom]` or null. Each entry of `inks` gives `{ colour, pixels }` for one of up to eight most frequent opaque RGB colours. Image `difference` gives `{ pixels, max, bounds }` across RGBA, including hidden RGB. WAV ranges include the start and exclude the end. Each range's `difference` gives `{ samples, max, first }` across channels, with the first changed zero-based `[frame, channel]` or null.
 
@@ -17,6 +19,21 @@ The browser reads the initial viewport after load, fonts and repaint. Animation 
 Before opening the browser, `view` checks the reference PNG and regions against known dimensions. SVG intrinsic dimensions become available in the browser. Omit `out` and use `await snap()` for captures without output files. Each capture has a `sha256` and only named captures have a `path`. The initial file record is `report.out` when requested. Named and unnamed browser frames stay in memory with the report. Each call to `report.png()` or `report.captures[i].png()` copies the checked bytes into a new Buffer. JSON excludes these methods and bytes.
 
 Paths resolve from the calling directory. Before saving any PNG, the browser workflow checks the original and reference hashes again and checks all destination names. It stages all named images before exposing each complete file with an exclusive hard link. Use a local volume with hard-link support. If a later name is claimed concurrently, earlier complete files may remain.
+
+## Edit pixels and samples
+
+The [Node examples](../../README.md#make-a-png-or-wav-in-node) create a picture and a recording, then edit fresh copies of their pixels and samples.
+
+`png(width, height, { rgb })` or `png(width, height, { rgba })` takes positive integer dimensions up to 50 million pixels. Supply exactly three or four bytes per pixel in a Buffer, Uint8Array or Uint8ClampedArray, left to right from the top row. Alpha is straight. Encoding keeps all eight bits per channel, including RGB where alpha is zero.
+
+`wav(sampleRate, channels, { bits, peak } = {})` takes a positive integer rate in Hz and an array of one or two nonempty, equal-length channels (left first for stereo). Each channel is a numeric array, Float32Array or Float64Array. The byte rate and RIFF chunk size must fit unsigned 32-bit fields.
+
+- Use 16 bits (default) or 24. Without `peak`, every sample must be finite and in [-1, 1]. The encoder multiplies by `2 ** (bits - 1)`, rounds with `Math.round` and maps the positive endpoint to the largest signed value.
+- Set `peak` from 0 to 1 to scale all channels together. Finite samples outside [-1, 1] are then allowed. The largest magnitude maps to `peak` times the largest positive PCM value before rounding. Silence stays silent.
+
+Both functions return a new Buffer synchronously. Unchanged pixels and same-depth PCM samples round-trip exactly when you omit `peak`. Keep the original files for metadata, recipes and byte-for-byte recovery. Choose new paths outside editions. The exclusive writes in the examples are independent and a failed write can leave a partial file.
+
+## Work from source
 
 With `artifex-engine` installed locally, save [the first piece](../../README.md#write-a-piece) as `first.cjs`. Run this in a CommonJS file beside it.
 
