@@ -32,22 +32,21 @@ npx --no-install artifex view revision.svg --against first.png --out second.png
 npx --no-install artifex view loop.wav --against take.wav --json
 ```
 
-PNG and mono or stereo PCM16 WAV need only Node. Use trusted, self-contained HTML or SVG with Edge. HTML runs its scripts. SVG loads as an image at intrinsic size. Keep all output names new and outside saved editions.
+PNG and mono or stereo PCM16 WAV need only Node. Use trusted, self-contained HTML or SVG with Edge. HTML runs its scripts. SVG loads as an image at intrinsic size. Choose new output names outside saved editions on a volume that permits hard links.
 
-To see what a click changed, save this as `look.cjs` beside a trusted `demo.html` with a button. Run `node look.cjs`.
+To inspect a click without writing image files, save this as `look.cjs` beside a trusted `demo.html` with a button. Run `node look.cjs`.
 
 ```js
 const { view } = require('artifex-engine');
 
 async function look() {
-  const report = await view('demo.html', { out: 'before.png' }, async ({ input, run, snap }) => {
+  const report = await view('demo.html', {}, async ({ input, controls, snap }) => {
     await input('button');
-    await snap('after.png');
-    return run(() => document.title);
+    await snap();
+    return controls();
   });
-  console.log(report.controls, report.result);
-  const change = await view('after.png', { against: 'before.png' });
-  console.log(change.difference);
+  const [after] = report.captures;
+  console.log({ before: report.controls, after: report.result, samePNG: report.png().equals(after.png()) });
 }
 look().catch(error => { console.error(error); process.exitCode = 1; });
 ```
@@ -57,7 +56,9 @@ look().catch(error => { console.error(error); process.exitCode = 1; });
 - Images report visible `bounds`, `nontransparent` and `opaque` counts, top opaque `inks` and optional `difference` with changed pixel count, largest channel delta and bounds. Pass `regions: [[x, y, width, height]]` for local measurements. Use plain sRGB PNG, static and noninterlaced, up to 8 bits per channel.
 - Audio reports `frames`, `sampleRate`, `seconds`, channel count and `ranges`. Pass `ranges: [[start, end]]` in seconds for part of the recording. Each range includes per-channel `peak`, `rms` and absolute `loopStep` in PCM units, plus optional `difference`.
 - HTML and SVG accept `out` for the initial PNG, `raster` (`gpu` or `software`) and `timeoutMs`. HTML defaults to 1024 by 768 pixels. Set `width` and `height` together to change it.
-- The optional browser callback receives `{ run, input, key, snap }`. Await each call. Click a CSS selector or viewport point with `input(target)`, drag with `input([x, y], [x2, y2])`, or press a key with `key('Enter')`. Use `run(fn, ...args)` with a self-contained browser function and plain JSON arguments. Its return value travels back to Node. Use `snap('new.png')` to queue another image. The report includes initial `controls`, the callback's `result`, optional `out` record and measured `captures` in order. The same regions and reference apply to every image.
+- The optional browser callback receives `{ run, input, key, controls, snap }`. Await each call. Click a CSS selector or viewport point with `input(target)`, drag with `input([x, y], [x2, y2])`, or press a key with `key('Enter')`. Use `run(fn, ...args)` with a self-contained browser function and plain JSON arguments. Its return value travels back to Node. Read current controls with `await controls()`. Queue a frame with `await snap()` or save it too with `await snap('new.png')`. The report includes initial `controls`, the callback's `result`, optional `out` record and measured `captures` in order. The same regions and reference apply to every image.
+- For HTML and SVG, `report.png()` and `report.captures[0].png()` return fresh PNG buffers for the initial image and the first queued frame. JSON omits the buffers. The example checks the encoded bytes. For exact pixel differences, compare against a saved PNG with `against`.
+- Each control's `cssContrast` compares its computed text and solid background colors. A value of `null` means the ratio is unavailable. Overlays and other effects can change the visible result.
 
 ### Edit a piece in Node
 

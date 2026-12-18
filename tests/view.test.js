@@ -28,7 +28,7 @@ function pixel(red) {
 }
 
 function project(t) {
-  const root = fs.mkdtempSync(path.join(tmpdir(), 'artifex-view-'));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync.native(tmpdir()), 'artifex-view-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const file = name => path.join(root, name);
   fs.writeFileSync(file('before.png'), pixel(0));
@@ -84,6 +84,8 @@ test('initial and later captures carry independent byte hashes and region differ
   assert.equal(hash(bytes), report.source.sha256);
   assert.deepEqual(settings, { type: 'html', width: 1, height: 1, raster: 'software', timeoutMs: 500 });
   assert.equal(report.result, 42);
+  assert.equal(hash(report.png()), report.out.sha256);
+  assert.equal(hash(report.captures[0].png()), report.captures[0].sha256);
   assert.equal(report.controls[0].tag, 'button');
   assert.equal(report.difference.pixels, 0);
   assert.equal(report.captures[0].regions[0].difference.max, 100);
@@ -91,12 +93,45 @@ test('initial and later captures carry independent byte hashes and region differ
   assert.doesNotMatch(JSON.stringify(report), /"Buffer"/);
 });
 
+test('unnamed frames expose fresh PNG copies without files or serialized bytes', async t => {
+  const file = project(t);
+  mockPage(t);
+  const report = await view(file('test.html'), { width: 1, height: 1 }, ({ snap }) => snap());
+  const [shot] = report.captures;
+  assert.equal(shot.sha256, hash(pixel(100)));
+  assert.equal(Object.hasOwn(shot, 'path'), false);
+  assert.equal(Object.hasOwn(report, 'out'), false);
+  for (const [record, red] of [[report, 0], [shot, 100]]) {
+    record.png().fill(0);
+    assert.equal(hash(record.png()), hash(pixel(red)));
+    assert.equal(Object.keys(record).includes('png'), false);
+  }
+  assert.doesNotMatch(JSON.stringify(report), /"Buffer"/);
+  assert.deepEqual(fs.readdirSync(file('.')).sort(), ['before.png', 'test.html']);
+});
+
+test('known image constraints fail before opening a page', async t => {
+  const file = project(t);
+  const page = mockPage(t);
+  fs.writeFileSync(file('test.svg'), '<svg/>');
+  fs.writeFileSync(file('bad.png'), 'broken');
+  for (const options of [{ width: 1 }, { height: 1 }, { width: 0, height: 1 },
+    { width: 6000, height: 5000 }, { against: file('before.png') }, { regions: [[1024, 0, 1, 1]] }]) {
+    await assert.rejects(view(file('test.html'), options));
+  }
+  for (const name of ['test.html', 'test.svg']) {
+    await assert.rejects(view(file(name), { against: file('bad.png') }));
+    await assert.rejects(view(file(name), { regions: [[0, 0, 0, 1]] }));
+  }
+  assert.equal(page.mock.callCount(), 0);
+});
+
 test('refuse stale inputs before publishing the first capture', async t => {
   for (const name of ['test.html', 'before.png']) await t.test(name, async t => {
     const file = project(t);
     mockPage(t);
     const out = file('new.png');
-    await assert.rejects(view(file('test.html'), { out, against: file('before.png') }, async () => {
+    await assert.rejects(view(file('test.html'), { out, width: 1, height: 1, against: file('before.png') }, async () => {
       fs.appendFileSync(file(name), 'changed');
     }), /changed/);
     assert.equal(fs.existsSync(out), false);
@@ -111,7 +146,7 @@ test('preflight all paths before creating any output', async t => {
   const out = file('new.png');
   for (const [name, pattern] of [['saved/a.png', /edition/], ['new.png', /duplicate/], ['before.png', /new PNG/], ['bad.svg', /png/]]) {
     await t.test(name, async () => {
-      await assert.rejects(view(file('test.html'), { out }, ({ snap }) => snap(file(name))), pattern);
+      await assert.rejects(view(file('test.html'), { out, width: 1, height: 1 }, ({ snap }) => snap(file(name))), pattern);
       assert.equal(fs.existsSync(out), false);
       assert.equal(hash(fs.readFileSync(file('before.png'))), hash(pixel(0)));
     });
@@ -130,8 +165,34 @@ test('a failed second write leaves no public images or partial work', async t =>
     }
     write(name, bytes, options);
   });
-  await assert.rejects(view(file('test.html'), { out: file('a.png') }, ({ snap }) => snap(file('b.png'))), /disk full/);
+  await assert.rejects(view(file('test.html'), { out: file('a.png'), width: 1, height: 1 }, ({ snap }) => snap(file('b.png'))), /disk full/);
   assert.deepEqual(fs.readdirSync(file('.')).sort(), ['before.png', 'test.html']);
+});
+
+test('link failure survives cleanup errors and later staging directories are cleaned', async t => {
+  const file = project(t);
+  mockPage(t);
+  const denied = Object.assign(new Error('link denied'), { code: 'EPERM', syscall: 'link' });
+  t.mock.method(fs, 'linkSync', () => { throw denied; });
+  const remove = t.mock.method(fs, 'rmSync');
+  remove.mock.mockImplementationOnce(() => { throw new Error('file busy'); });
+  await assert.rejects(view(file('test.html'), { out: file('a.png'), width: 1, height: 1 }, ({ snap }) => snap(file('b.png'))), error => {
+    assert.equal(error, denied);
+    assert.match(error.message, /link denied.*hard links.*file busy/s);
+    assert.equal(error.cleanup.length, 2);
+    return true;
+  });
+  assert.equal(remove.mock.callCount(), 2);
+  assert.equal(fs.readdirSync(file('.')).filter(name => name.startsWith('.view-')).length, 1);
+});
+
+test('cleanup failure after publication reports the error and leaves the complete PNG', async t => {
+  const file = project(t);
+  mockPage(t);
+  const out = file('new.png');
+  t.mock.method(fs, 'rmdirSync').mock.mockImplementationOnce(() => { throw new Error('directory busy'); });
+  await assert.rejects(view(file('test.html'), { out, width: 1, height: 1 }, async () => {}), /cleanup failed.*directory busy/);
+  assert.equal(hash(fs.readFileSync(out)), hash(pixel(0)));
 });
 
 test('reject mismatched operations and directory links', async t => {

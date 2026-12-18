@@ -29,7 +29,7 @@ artifex view drawing.svg --raster software --timeout-ms 60000
 artifex view mix.wav --against original.wav --json
 ```
 
-Run `node tools/view.js` with the same arguments in a checkout. PNG and PCM16 mono or stereo WAV use Node alone. HTML and SVG require a browser. Supply trusted self-contained files only. HTML executes scripts. Only HTML accepts a viewport size, up to 24 million pixels. Browser options include `--raster gpu|software` (default GPU), `--timeout-ms` from 100 to 300000 and `--out` for a fresh PNG in an existing directory outside editions. Use paths without symbolic links.
+Run `node tools/view.js` with the same arguments in a checkout. PNG and PCM16 mono or stereo WAV use Node alone. HTML and SVG require a browser. Supply trusted self-contained files only. HTML executes scripts. Only HTML accepts a viewport size, up to 24 million pixels. Browser options include `--raster gpu|software` (default GPU), `--timeout-ms` from 100 to 300000 and `--out` for a fresh PNG in an existing directory outside editions. Use paths without symbolic links. Saving with `--out` requires a writable volume that allows hard links. Omit it to measure the initial frame without saving a PNG. JSON includes measurements and file hashes. For PNG bytes in memory use the Node API.
 
 `--against` takes a PNG of the same dimensions or a WAV with matching frames, channels and sample rate. A difference is a measurement and exits successfully. `--json` adds `ok` and `tool` to the compact report. For measurements, region and time selection, clicks and additional captures, see [view in Node](../../README.md#view-an-existing-file).
 
