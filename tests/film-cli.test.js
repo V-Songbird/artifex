@@ -712,6 +712,28 @@ test('film: faint stereo noise cannot displace four rises in the other channel',
   }
 });
 
+test('film: a faint channel cannot raise the difference peak and mask a hit over bass', () => {
+  const { soundRises } = require('../tools/lib/sound-metrics.js');
+  const rate = 48000, bed = new Float32Array(2 * rate), noise = new Float32Array(bed.length);
+  for (let i = 0; i < bed.length; i++) {
+    const t = i / rate;
+    bed[i] = 0.5 * Math.min(1, 5 * t) * Math.sin(2 * Math.PI * 40 * t);
+    if (t >= 1 && t < 1.05) bed[i] += 0.085 * Math.sin(2 * Math.PI * 400 * t);
+    if (t >= 0.5 && t < 0.52) noise[i] = i % 2 ? 0.012 : -0.012;
+  }
+  const solo = soundRises([bed], rate);
+  assert.ok(solo.includes(1));
+  assert.deepEqual(soundRises([bed, noise], rate), solo);
+  assert.deepEqual(soundRises([noise, bed], rate), solo);
+});
+
+test('film: a faint alternating burst stays below the absolute rise floor', () => {
+  const { soundRises } = require('../tools/lib/sound-metrics.js');
+  const rate = 48000, noise = new Float32Array(rate);
+  for (let i = rate / 2; i < rate / 2 + 960; i++) noise[i] = i % 2 ? 0.0006 : -0.0006;
+  assert.deepEqual(soundRises([noise], rate), []);
+});
+
 test('film: a first difference below -60 dBFS gives no rise on a steady bed', () => {
   const { soundRises } = require('../tools/lib/sound-metrics.js');
   const rate = 48000, bed = new Float32Array(rate);

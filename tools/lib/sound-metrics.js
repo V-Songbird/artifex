@@ -66,7 +66,7 @@ const SOUND_HELPERS = `${soundSquares.toString()}\n${soundFft.toString()}\n`;
 // into the film page alongside soundPicture.
 function soundRises(channels, rate) {
   const hop = Math.max(1, Math.round(rate * 0.005)), candidates = [];
-  let levelPeak = 0, changePeak = 0;
+  let levelPeak = 0;
   const tracks = channels.map((channel) => {
     const level = new Float64Array(Math.ceil(channel.length / hop));
     const change = new Float64Array(level.length);
@@ -83,19 +83,28 @@ function soundRises(channels, rate) {
       level[i] = Math.sqrt(power / hop);
       change[i] = Math.sqrt(difference / hop);
       levelPeak = Math.max(levelPeak, level[i]);
-      changePeak = Math.max(changePeak, change[i]);
     }
     return { level, change };
   });
   const current = (values, i) => 0.6 * values[i] + 0.4 * (values[i + 1] || 0);
+  const aboveFloor = (value, peak) => value >= 0.001 && value > 0.04 * peak;
+  // A faint channel can have the strongest difference over bass. Only frames
+  // that pass the level gate can set the difference peak for all channels.
+  let changePeak = 0;
+  for (const { level, change } of tracks) {
+    for (let i = 0; i < level.length; i++) {
+      if (aboveFloor(current(level, i), levelPeak)) {
+        // The smoothed value can include a larger next frame that fails the gate.
+        changePeak = Math.max(changePeak, change[i], current(change, i));
+      }
+    }
+  }
   for (const { level, change } of tracks) {
     for (const [envelope, peak] of [[level, levelPeak], [change, changePeak]]) {
       if (!peak) continue;
       for (let i = 0; i < envelope.length; i++) {
         const now = current(envelope, i);
-        // A faint channel can supply the strongest difference over bass.
-        // Require the same share of the track's level peak for both envelopes.
-        if (now < 0.001 || now <= 0.04 * peak || current(level, i) <= 0.04 * levelPeak) continue;
+        if (!aboveFloor(now, peak) || !aboveFloor(current(level, i), levelPeak)) continue;
         let past = 0;
         for (let j = 1; j <= 10; j++) past += (envelope[i - j] || 0) / 10;
         const before = Math.max(past, 0.85 * (envelope[i - 1] || 0));
