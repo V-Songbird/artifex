@@ -122,8 +122,8 @@ async function contact(client, signal, path) {
     signal.throwIfAborted();
     return client.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
   };
+  await touch('touchStart', path[0]);
   try {
-    await touch('touchStart', path[0]);
     for (const point of path.slice(1)) await touch('touchMove', point);
     await touch('touchEnd');
   } catch (error) {

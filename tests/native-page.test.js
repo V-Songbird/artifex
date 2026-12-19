@@ -294,6 +294,28 @@ test('each isolated draft enables touch before source navigation and receives it
   }
 });
 
+for (const [failure, expected] of [
+  ['touchStart', ['touchStart']],
+  ['touchEnd', ['touchStart', 'touchMove', 'touchEnd', 'touchCancel']],
+  ['touchMove', ['touchStart', 'touchMove']],
+]) {
+  test(`touch cleanup preserves the original failure at ${failure}`, async t => {
+    const { client, controller } = fixture(t);
+    const cause = new Error(failure), types = [];
+    const send = client.send;
+    client.send = async (name, params) => {
+      if (name !== 'Input.dispatchTouchEvent') return send.call(client, name, params);
+      types.push(params.type);
+      if (params.type !== failure) return;
+      if (failure === 'touchMove') controller.abort(cause);
+      throw cause;
+    };
+    await assert.rejects(page(html, { type: 'html', pointer: 'touch' }, ({ input }) => input([0, 0], [1, 2])),
+      error => error === cause);
+    assert.deepEqual(types, expected);
+  });
+}
+
 test('a failed move cancels the contact and retains the cause even if cancellation fails', async t => {
   const { client, close } = fixture(t);
   const cause = new Error('move failed'), types = [];
