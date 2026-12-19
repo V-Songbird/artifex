@@ -12,16 +12,45 @@ metadata:
 
 Subject-neutral engine ([subject neutrality](../../docs/knowledge/subject-neutrality.md), [verification limits](../../docs/knowledge/verification-culture.md)). Art direction comes only from the brief or a requested [style pack](#named-styles).
 
+## Core invariants
+
+- **Library root & CLI invocation.** Locate `<library root>` (nearest parent holding `core/piece.js`). Query signatures via `node "<library root>/tools/api.js"` and packs via `node "<library root>/tools/styles.js" --json`. Export external `.cjs` pieces with `module.exports` requiring literal `'artifex/core/<file>.js'` (load in Node scripts with `loadExternal` from `<library root>/tools/piece-input.js`). Run zero-install tools via `node "<library root>/tools/<file>.js"` (avoid `npm run` on Windows because PowerShell drops `--`), using `/` in `require('<library root>/...')`; relative paths resolve from caller cwd.
+- **Deterministic identity & clocks.** Fixed `(seed, playhead)` yields the same frame and audio forwards, backwards, or after scrubbing. Use addressed randomness `const R = rng(seed)` -> `R(entity, prop, index)` with distinct `name` strings on `noise2`/`fbm`, and drive motion only from `clock.seconds` (`i / hz`) or `play.step(state, inputs, tick, R)` — never `Math.random()`, `Date.now()`, `performance.now()`, or `requestAnimationFrame` timestamps.
+- **Contract & surface boundaries.** Declare explicit build param arrays `['stage', fn, ['p']]` (`[]` for none), set `time: null` on stills, keep `draw` as the authoritative CPU implementation ([WebGPU preview](reference/webgpu.md) is live-only), and use `stroke-font.js` instead of raster text calls on `VectorSurface`.
+- **Verification.** Run single-launch `--check` on `still-cli.js` or `film-cli.js`, `contact-sheet.js --inspect`, `flash-cli.js`, or `replay.js`.
+
 ## Start here
 
-Export a .cjs piece with `module.exports`. Use literal imports below. In Node load it with `loadExternal` from `tools/piece-input.js`. Run `node "<library root>/tools/cli.js" --help --json` for commands. Use `artifex api <module>` for signatures.
+```bash
+node -e "
+const { renderVector } = require('<library root>/core/render.js');
+const r = renderVector({
+  name: 'first', size: { w: 400, h: 300 }, outputs: ['raster', 'vector'],
+  draw(g) {
+    g.strokeStyle = '#1b1b1b';
+    for (let i = 0; i < 24; i++) { g.beginPath(); g.arc(200, 150, 8 + i * 5, i * 0.3, i * 0.3 + 2.2); g.stroke(); }
+  },
+}, { seed: 1 });
+require('fs').mkdirSync('out', { recursive: true });
+require('fs').writeFileSync('out/first.svg', r.svg);
+"
+```
 
-- `artifex edition ./piece.cjs --out v1` saves source, studio and verified art. Run **Copy edition command** inside `v1`. Keep `--studio` for folder checks. `--frame` starts at 1. Compare in `v2/index.html` after `artifex edition ./v1/source/piece.cjs --from v1 --set key=value --out v2`. Loose stills need trusted `./revision.cjs` and `--settings art.svg`. Without running code, `artifex edition --check v1 --expect SHA256` checks a receipt and `artifex edition --restore v2 --expect SHA256 --out copy.svg` recovers by hash.
-- [View](../../README.md#view-an-existing-file) trusted HTML, SVG, PNG or PCM WAV: `artifex view FILE --json`.
-- Trusted Node [work](../../README.md#edit-a-piece-in-node) with npm: `const w = require('artifex-engine').work('./piece.cjs')`. Inspect `w.info`, `w.sample({seed:7})`. Save with `await w.save('v1', edit, checks)`.
-- `artifex page --player ./piece.cjs` plays standalone. Omit `--player` for studio controls and exports.
-- `artifex still ./piece.cjs --check` for PNG or `--out image.svg` for SVG. See [stills, checks, layers](reference/library.md#stills-checks-and-layers).
-- `artifex film ./piece.cjs --check` for MP4. Use `artifex inspect ./piece.cjs` for a strip and metrics.
+Run `node "<library root>/tools/cli.js" --help --json` for all commands; each tool prints flags on `--help`.
+
+| Goal | Command (`node "<library root>/tools/…"`) |
+|---|---|
+| 0-dep HTML player/studio | `build-page.js --player "./my-piece.cjs"` (`--player` omits studio; or `?player=1`) |
+| PNG still or plotter SVG | `still-cli.js "./my-piece.cjs" --scale 8` or `--out "./my-piece.svg"` (`--check`; [stills, checks, layers](reference/library.md#stills-checks-and-layers)) |
+| Frame-exact MP4 + audio | `film-cli.js "./my-piece.cjs" --check` (long edge 1920 px unless `--scale`) |
+| Sweeps, strips & metrics | `contact-sheet.js "./my-piece.cjs" --inspect` · `contact-sheet.js "./my-piece.cjs" 9 0.5 --png --json` |
+| Editable local folder | `edition.js "./my-piece.cjs" --out "./v1"` (`--from`, `--set`, `--settings`, `--check`, `--restore`, `--expect`) |
+| View HTML/SVG/PNG/WAV | `view.js "./file.png" --json` (`--against`, `--out`; [Node API](../../docs/apis/work.md#view-an-existing-file)) |
+| Flash / stitch / replay | `flash-cli.js "./my-piece.cjs"` · `stitch.js "./s1.mp4" "./s2.mp4" -o "./full.mp4" --joins` · `replay.js "./out.png" --piece "./my-piece.cjs"` |
+| Core export signature | `api.js field evenStreamlines` (`api.js field` lists exports) |
+| Image / measure / styles / doctor | `image.js "./p.jpg" --source "…" --rights "…"` · `measure-reference.js "./ref.jpg" --regions 24 --out "./ref.json"` · `styles.js --json` · `doctor.js --human` |
+
+Node API with npm ([work](../../docs/apis/work.md#edit-a-piece-in-node)): `const { work, observe, view, compare, open } = require('artifex-engine')`.
 
 ## The contract
 
@@ -77,6 +106,20 @@ require('artifex/core/captions.js') // LATIN_CPS, CJK_CPS, MIN_DURATION, reading
 require('<library root>/core/render.js') // drawFrame, renderVector, playheads, renderSound, exportShutter (with piece.js's validate and solve)
 require('artifex/core/film-scaffold.js') // filmScaffold({ SHOTS: [['first', 4]] }) -> piece (optional GROUND paints the fixed background from g and state), shotDuration(SHOTS) -> seconds
 ```
+
+### Capability and math index
+
+| Problem | Core modules |
+|---|---|
+| Variable-width/nib strokes, curves & morphing | `path.js` (`outline`, `litOutline`, `bandEdges`, `broadNib`, `pointedNib`, `skeletal`, `pathFrames`, `grow`), `geom.js` (`spline`, `bezier`, `hobby`, `fitBezier`, `keyOutline`, `morphOutline`) |
+| Booleans, offsets, meshes, Voronoi & scatters | `clip.js` (`union`, `intersection`, `difference`, `xor`, `offset`), `mesh.js` (`triangulate`, `delaunay`, `voronoi`), `spatial.js` (`poissonDisk`, `pointIndex`, `innerCircle`) |
+| Fields, contours, streamlines & hatching | `rand.js` (`gradient2`, `periodic2`, `worley2`, `blue2`), `field.js` (`gradient`, `curl`, `warp`, `isolines`, `evenStreamlines`, `hatchField`, `gabor`) |
+| 3D solids: hidden lines, SDFs & PBR | `solid.js` (`camera`, `loft`, `tube`, `clipSolid`, `outlines`, `bvh`, `sdf*`, `marchSdf`, `sdfOutlines`), `raster3d.js`, `gltf.js` (`toGlb`) |
+| 3D jointed chains: IK, figures, skinning | `armature.js` (`reach`, `pose`, `fabrik`, `stance`, `project`, `chainOutline`, `volumeOutline`, `recess`), `path.js` (`crossContours`), `deform.js` (`shapeMesh`, `deformer`, `drawMesh`, `squashStretch`) |
+| Growth, physics, fluids & particles | `grow.js` (`colonise`, `lsystem`, `differential`, `grayScott`), `sim.js` (`simulate`, `fluid`, `contactCues`), `particles.js` |
+| Perceptual/spectral colour, maps & paint | `colour.js` (`mix`, `mixOklch`, `mixPigment`, `mixSpectral`, `gradientStops`, `kelvin`, `toneMap`), `maps.js` (`guidedFilter`, `shade`, `inflateOutline`, `shadeNormal`, `inpaintMask`, `coc`, `variableBlur`, `toImage`), `medium.js` |
+| Camera rig, cuts, springs, gaits & captions | `camera.js` (`rig`), `time.js` (`shots`, `spring`, `follow`, `gaitAt`, `speechTrack`, `timeRemap`, `matchedCut`), `captions.js`, `layer.js` (`layer`, `sprite`, `partFrames`, `invFramePoint`) |
+| Web Audio DSP, synths & scores | `OfflineAudioContext`/`AudioBuffer`, `sound.js` (`sumInto`, `struck`, `subtractive`, `drum`, `texture`, `spatial`, `motionCurve`, `voice`, `formant`, `bowed`, `reed`, `impact`, `friction`, `bubble`, `wind`, `reverb`, `foley`, `virtualBass`, `haasWidth`, `decorrelate`), `instruments.js`, `score.js` |
 
 ## Technical references
 

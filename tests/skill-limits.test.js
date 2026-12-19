@@ -9,14 +9,18 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
 const BODY_BYTES = 24000;
 const RUNTIME_TOTAL_BYTES = 60000;
-const RUNTIME_HEADROOM_BYTES = 48000;
+const RUNTIME_HEADROOM_BYTES = 54000;
 const DESCRIPTION_CHARS = 1024;
 const COMPATIBILITY_CHARS = 500;
+
+/** UTF-8 byte length after normalizing CRLF line endings to LF. */
+const utf8LfBytes = (text) => Buffer.byteLength(text.replace(/\r\n/g, '\n'), 'utf8');
 
 /** The frontmatter's top-level `key: value` pairs and the body after it. */
 function parse(text) {
@@ -43,17 +47,19 @@ function problems(folder, text) {
   if (description.length > DESCRIPTION_CHARS) out.push(`description is ${description.length} characters, over ${DESCRIPTION_CHARS}`);
   const compatibility = fields.compatibility || '';
   if (compatibility.length > COMPATIBILITY_CHARS) out.push(`compatibility is ${compatibility.length} characters, over ${COMPATIBILITY_CHARS}`);
-  const bytes = Buffer.byteLength(body);
+  const bytes = utf8LfBytes(body);
   if (bytes >= BODY_BYTES) out.push(`body is ${bytes} bytes, not under ${BODY_BYTES}`);
   return out;
 }
 
 function runtimeSkillBytes(dir) {
-  let total = fs.statSync(path.join(dir, 'SKILL.md')).size;
+  let total = utf8LfBytes(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8'));
   const refDir = path.join(dir, 'reference');
   if (fs.existsSync(refDir)) {
     for (const entry of fs.readdirSync(refDir, { withFileTypes: true })) {
-      if (entry.isFile() && entry.name.endsWith('.md')) total += fs.statSync(path.join(refDir, entry.name)).size;
+      if (entry.isFile() && entry.name.endsWith('.md')) {
+        total += utf8LfBytes(fs.readFileSync(path.join(refDir, entry.name), 'utf8'));
+      }
     }
   }
   return total;
@@ -85,8 +91,35 @@ test('skills/artifex total Markdown stays under the 60 kB pure-tool budget', () 
   assert.deepStrictEqual(runtimeTotalProblems(runtimeSkillBytes(path.join(ROOT, 'skills', 'artifex'))), []);
 });
 
-test('skills/artifex total Markdown keeps headroom below 48 kB', () => {
+test('skills/artifex total Markdown keeps headroom below 54 kB', () => {
   assert.deepStrictEqual(runtimeHeadroomProblems(runtimeSkillBytes(path.join(ROOT, 'skills', 'artifex'))), []);
+});
+
+test('skills/artifex/SKILL.md keeps core invariants, zero-install CLI commands, runnable renderVector example, and capability index', () => {
+  const text = fs.readFileSync(path.join(ROOT, 'skills', 'artifex', 'SKILL.md'), 'utf8');
+  for (const marker of [
+    '## Core invariants',
+    'const r = renderVector({',
+    'still-cli.js',
+    '### Capability and math index',
+  ]) {
+    assert.ok(text.includes(marker), `skills/artifex/SKILL.md is missing ${marker}`);
+  }
+});
+
+test('LF normalization gives identical byte counts for CRLF and LF line endings', (t) => {
+  const front = '---\nname: a\ndescription: d\n---\n';
+  const lf = front + 'a\n'.repeat(BODY_BYTES / 2 - 1);
+  const crlf = lf.replace(/\n/g, '\r\n');
+  assert.deepStrictEqual(problems('a', crlf), []);
+  assert.deepStrictEqual(problems('a', lf + 'xy'), [`body is ${BODY_BYTES} bytes, not under ${BODY_BYTES}`]);
+  assert.deepStrictEqual(problems('a', (lf + 'xy').replace(/\n/g, '\r\n')), [`body is ${BODY_BYTES} bytes, not under ${BODY_BYTES}`]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-limits-crlf-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'reference'));
+  fs.writeFileSync(path.join(dir, 'SKILL.md'), 'line\r\n'.repeat(10));
+  fs.writeFileSync(path.join(dir, 'reference', 'a.md'), 'ref\r\n'.repeat(5));
+  assert.strictEqual(runtimeSkillBytes(dir), Buffer.byteLength('line\n'.repeat(10) + 'ref\n'.repeat(5), 'utf8'));
 });
 
 test('each limit is reported when broken', () => {

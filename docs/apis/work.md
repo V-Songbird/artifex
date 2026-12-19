@@ -1,18 +1,38 @@
 ---
 type: api_spec
-summary: "Open a trusted piece or pinned edition in Node, compare settings, combine edits and check a new edition before saving it."
+summary: "Open a trusted piece or pinned edition in Node, compare settings and HTML drafts, encode native PNG/WAV, inspect files, measure renders, and drive one Edge session."
 related_files:
   - tools/work.js
+  - tools/trials.js
+  - tools/view.js
+  - tools/media.js
+  - tools/run.js
   - tools/lib/compare.js
-  - tests/compare.test.js
   - tools/lib/native-write.js
-  - tests/native-write.test.js
   - tests/work.test.js
+  - tests/trials.test.js
+  - tests/view.test.js
+  - tests/compare.test.js
+  - tests/native-write.test.js
+  - tests/media-observe.test.js
+  - tests/run-session.test.js
 ---
 
 # Work on a piece in Node
 
-For existing files, use [view(file, options, action)](../../README.md#view-an-existing-file). It takes trusted local HTML, SVG, PNG and mono or stereo PCM16 or PCM24 WAV directly. For example, `await require('artifex-engine').view('loop.wav', { ranges: [[0, 0.1]] })` measures the first tenth of a second of a recording at least that long.
+Use `require('artifex-engine')` in a Node project (`work`, `observe`, `view`, `compare`, `open`, `png`, `wav`), or require the files under `tools/` in a checkout. Every function executes only trusted local source and media.
+
+| Tool | Export / module | Use it for |
+| --- | --- | --- |
+| `work(input, pin)` | `artifex-engine` (`tools/work.js`) | Open a trusted piece or pinned edition in Node (`info`, `sample`, `batch`, `fork`, `merge`, `undo`, `save`). |
+| `observe(source, jobs, project, config)` | `artifex-engine` (`tools/work.js` / `tools/media.js`) | Measure drawn pixels, offline audio, or interactive ticks across seeds and params in one Edge session. |
+| `view(file, options, action)` | `artifex-engine` (`tools/view.js`) | Measure or compare trusted local HTML, SVG, PNG, or PCM WAV files (or PNG/WAV `Buffer`s). |
+| `compare(sources, options, action)` | `artifex-engine` (`tools/lib/compare.js`) | Compare 1–12 trusted HTML drafts in a local browser and report distinguishing `steps` and `ties`. |
+| `open(options)` | `artifex-engine` / `artifex-engine/run` (`tools/run.js`) | Launch one headless Edge browser across sequential `still`, `film`, `frames`, `inspect`, `seeds`, `replay`, and `solve` calls. |
+
+For synchronous media encoding without browser startup, `png` and `wav` (`tools/lib/native-write.js`) are also exported on `artifex-engine`. Lower-level in-memory parameter/frame evaluation without editions lives in [`trials`](../../tools/trials.js) (`#trying-settings-in-memory`).
+
+For existing files, use [view(file, options, action)](#view-an-existing-file). It takes trusted local HTML, SVG, PNG and mono or stereo PCM16 or PCM24 WAV directly. For example, `await require('artifex-engine').view('loop.wav', { ranges: [[0, 0.1]] })` measures the first tenth of a second of a recording at least that long.
 
 WAV input and reference files may use classic PCM or a 40-byte `WAVE_FORMAT_EXTENSIBLE` format chunk with a 22-byte extension and the PCM subtype. All 16 or 24 bits per sample must be valid. Extensible files require a front center mask (`0x4`) for mono or front left and right (`0x3`) for stereo. You can compare the two header formats directly when frame count, channels, sample rate and bit depth match.
 
@@ -28,15 +48,40 @@ Paths resolve from the calling directory. Before saving any PNG, the browser wor
 
 ## Compare HTML drafts
 
-Use [`await compare(sources, options = {}, action)`](../../README.md#compare-html-drafts) in Node with a local browser. Give an ordered array of 1 to 12 nonblank trusted HTML strings with no gaps or unpaired surrogates. The limit is 64 MiB of UTF-8 in total. Every string is document content, even a string like `draft.html`. Buffers are refused. Scripts execute and may make network requests. Use only code you trust.
+Run trusted HTML strings directly in a local browser with `artifex-engine` installed. Scripts execute. These buttons look alike and respond identically to a mouse. Only the second responds to touch.
 
-For trusted HTML, `view` and `compare` accept `pointer: 'mouse'` (the default) or `pointer: 'touch'`. Touch emulation sets `navigator.maxTouchPoints` to 1 before scripts run and keeps the chosen viewport. Each `await input(target, ...points)` starts one contact at the target, moves it once per additional point, releases it and waits for repaint. The browser and page determine whether a click or drag follows. [Replay one action in both modes](../../README.md#compare-html-drafts) to check for differences. This does not cover physical devices or multi-touch.
+```js
+const { compare } = require('artifex-engine');
+const drafts = [
+  `<button onpointerdown="if (event.pointerType === 'mouse') this.textContent='Done'">Show</button>`,
+  `<button onpointerdown="this.textContent='Done'">Show</button>`,
+];
+
+async function press({ input, snap }) {
+  await input('button');
+  await snap();
+}
+
+async function check() {
+  for (const pointer of ['mouse', 'touch']) {
+    const rows = await compare(drafts, { pointer }, press);
+    console.log(pointer, rows.steps); // mouse [] and touch [1]
+  }
+}
+check().catch(error => { console.error(error); process.exitCode = 1; });
+```
+
+Read `rows[i].html` to edit a draft and `rows[i].frames[step].png()` to inspect it.
+
+Give `await compare(sources, options = {}, action)` an ordered array of 1 to 12 nonblank trusted HTML strings with no gaps or unpaired surrogates. The limit is 64 MiB of UTF-8 in total. Every string is document content, even a string like `draft.html`. Buffers are refused. Scripts execute and may make network requests. Use only code you trust.
+
+For trusted HTML, `view` and `compare` accept `pointer: 'mouse'` (the default) or `pointer: 'touch'`. Touch emulation sets `navigator.maxTouchPoints` to 1 before scripts run and keeps the chosen viewport. Each `await input(target, ...points)` starts one contact at the target, moves it once per additional point, releases it and waits for repaint. The browser and page determine whether a click or drag follows. Replay the same action in both modes to check for differences. This does not cover physical devices or multi-touch.
 
 The browser opens up to two drafts concurrently, each with its own tab, history and storage. The viewport defaults to `width: 1024` and `height: 768` in positive integer pixels. Set `raster` to `software` (default) or `gpu`. The browser session shares one `timeoutMs` budget across all drafts, an integer from 100 to 300000 (default 60000). Browser cleanup and image comparison can add time. Keep callback state local to each invocation. A timeout cannot undo your callback's side effects.
 
 For the drawing alone, pass a CSS selector such as `canvas: '#art'` that matches exactly one canvas. This reads its PNG at intrinsic resolution, even when hidden. Omit the selector to inspect the visible viewport, including layout and overlays. Browser compositing can change individual screenshot pixels even when the canvas is identical. When reopening a draft, match the capture method, viewport, raster settings and input sequence.
 
-The optional `action({ run, input, key, controls, snap }, index)` receives the [browser controls](../../README.md#view-an-existing-file) and the zero-based draft index. Await each call. Step 0 is the initial image. Each `await snap()` adds a step in memory and takes no path. Use the same number of steps across drafts and matching dimensions at corresponding steps. Limits are 64 images per draft including step 0, 24 million pixels per image and 256 MiB of PNG data in total.
+The optional `action({ run, input, key, controls, snap }, index)` receives the [browser controls](#view-an-existing-file) and the zero-based draft index. Await each call. Step 0 is the initial image. Each `await snap()` adds a step in memory and takes no path. Use the same number of steps across drafts and matching dimensions at corresponding steps. Limits are 64 images per draft including step 0, 24 million pixels per image and 256 MiB of PNG data in total.
 
 The returned array follows input order. Each row has the original `html` (omitted from JSON), its UTF-8 `sha256`, initial `controls`, callback `result` and ordered `frames`. Each frame gives `width`, `height`, PNG `sha256`, `pixelSha256` of the RGBA bytes, and `difference` against draft 0 at the same step. It reports changed pixel count, the largest absolute channel change and inclusive bounds. Call `png()` or `rgba()` for fresh copies.
 
@@ -45,9 +90,47 @@ The returned array follows input order. Each row has the original `html` (omitte
 
 JSON serialization of an array omits these extra properties. Save `{ rows, steps: rows.steps, ties: rows.ties }` to include them. The choice of draft stays with you.
 
+## Make a PNG or WAV in Node
+
+With `artifex-engine` installed locally, save this as `make.cjs` and run `node make.cjs`. Both functions return new Buffers. The writes below fail if the names already exist.
+
+```js
+const { png, wav } = require('artifex-engine');
+const { writeFileSync } = require('node:fs');
+
+const rgb = Uint8Array.of(255, 0, 0, 0, 0, 255);
+const tone = Float64Array.from({ length: 48000 }, (_, i) => 0.2 * Math.sin(2 * Math.PI * 440 * i / 48000));
+writeFileSync('pair.png', png(2, 1, { rgb }), { flag: 'wx' });
+writeFileSync('tone.wav', wav(48000, [tone], { bits: 24 }), { flag: 'wx' });
+```
+
+Save the next example as `edit.cjs` beside those files and run `node edit.cjs`. Each call to `rgba()` or `samples()` gives you a fresh copy. For exact audio comparisons, `pcm()` returns signed integers in one `Int16Array` per channel for 16 bits or one `Int32Array` per channel for 24 bits.
+
+```js
+const { view, png, wav } = require('artifex-engine');
+const { writeFileSync } = require('node:fs');
+
+async function edit() {
+  const image = await view('pair.png');
+  const rgba = image.rgba();
+  rgba[1] = 255;
+  const draft = await view(png(image.width, image.height, { rgba }), { against: image.bytes() });
+  if (draft.difference.pixels !== 1 || draft.rgba()[1] !== 255) throw new Error('Unexpected pixel edit');
+  writeFileSync('edited.png', draft.bytes(), { flag: 'wx' });
+
+  const audio = await view('tone.wav');
+  const channels = audio.samples();
+  for (const channel of channels) channel.reverse();
+  writeFileSync('reversed.wav', wav(audio.sampleRate, channels, { bits: audio.bits }), { flag: 'wx' });
+}
+edit().catch(error => { console.error(error); process.exitCode = 1; });
+```
+
+Supply exactly one of `rgb` or `rgba` with three or four bytes per pixel in row order. WAV takes one or two equal-length channels of finite samples in `[-1, 1]`. The default is 16 bits. For explicit normalization, `{ bits: 24, peak: 0.9 }` scales both channels together, accepting finite samples outside that range. Keep originals for their metadata and recipes. These buffers contain standalone media.
+
 ## Edit pixels and samples
 
-The [Node examples](../../README.md#make-a-png-or-wav-in-node) create a picture and a recording, then edit fresh copies of their pixels and samples.
+The examples above create a picture and a recording, then edit fresh copies of their pixels and samples.
 
 Pass an encoded PNG or WAV Buffer to `view` as the input, as `against`, or both. You can also compare HTML or SVG captures against a PNG Buffer. Each Buffer is copied on input. Its record contains only `sha256`. For a PNG or WAV file or Buffer, each `report.bytes()` returns an independent copy of the measured encoding. JSON omits the bytes.
 
@@ -76,7 +159,49 @@ For exact comparisons, call `report.pcm()` on a WAV report from `view`. It retur
 
 Both functions return a new Buffer synchronously. Unchanged pixels and same-depth PCM samples round-trip exactly when you omit `peak`. Keep the original files for metadata, recipes and byte-for-byte recovery. Choose new paths outside editions. The exclusive writes in the examples are independent and a failed write can leave a partial file.
 
-## Work from source
+## View an existing file
+
+Already have a drawing, a web page or a recording? Run `node tools/view.js assets/icon.png` from a checkout. With `artifex-engine` installed locally, try these commands in the folder holding your files.
+
+```shell
+npx --no-install artifex view drawing.svg --out first.png
+npx --no-install artifex view revision.svg --against first.png --out second.png
+npx --no-install artifex view loop.wav --against take.wav --json
+```
+
+PNG and mono or stereo PCM16 or PCM24 WAV need only Node. Use trusted, self-contained HTML or SVG with Edge. HTML runs its scripts. SVG loads as an image at intrinsic size. Choose new output names outside saved editions on a volume that permits hard links. If saving browser frames fails during publication or cleanup, `error.published` lists the files already saved by that call. In Node, `error.frames[0].png()` gives you a fresh copy of the opening PNG and `error.frames[1].png()` gives you the first snapshot, if taken.
+
+To inspect a click without writing image files, save this as `look.cjs` beside a trusted `demo.html` with a button. Run `node look.cjs`.
+
+```js
+const { view } = require('artifex-engine');
+
+async function look() {
+  const report = await view('demo.html', {}, async ({ input, controls, snap }) => {
+    await input('button');
+    await snap();
+    return controls();
+  });
+  const [after] = report.captures;
+  console.log({ before: report.controls, after: report.result, samePNG: report.png().equals(after.png()) });
+}
+look().catch(error => { console.error(error); process.exitCode = 1; });
+```
+
+`await view(file, options = {}, action)` measures the initial image or audio. Pass a path or an encoded PNG or WAV Buffer for either the input or `options.against`. Compare images against a same-size PNG, audio against a WAV with matching bit depth, rate, channels and length. The `source` and optional `against` records include `sha256`. Only files have an absolute `path`.
+
+For PNG and WAV inputs, `report.bytes()` returns a fresh Buffer of the exact bytes measured, even if you edit the original. JSON omits the bytes. HTML and SVG inputs require file paths.
+
+- Images report visible `bounds`, `nontransparent` and `opaque` counts, top opaque `inks` and optional `difference` with changed pixel count, largest channel delta and bounds. Pass `regions: [[x, y, width, height]]` for local measurements. Use plain sRGB PNG, static and noninterlaced, up to 8 bits per channel.
+- Audio reports `bits`, `frames`, `sampleRate`, `seconds`, channel count and `ranges`. Pass `ranges: [[start, end]]` in seconds for part of the recording. Each range includes per-channel `peak`, `rms` and absolute `loopStep` in PCM units, plus optional `difference`.
+- In Node, `report.rgba()` and `report.captures[i].rgba()` return full RGBA images as `Uint8Array`. For audio, `report.samples()` returns all frames as one `Float64Array` per channel, with signed samples divided by `2 ** (report.bits - 1)`. Regions and ranges limit measurements only. JSON omits these arrays.
+- HTML and SVG accept `out` for the initial PNG, `raster` (`gpu` or `software`) and `timeoutMs`. HTML defaults to 1024 by 768 pixels. Set `width` and `height` together to change it.
+- For trusted HTML only, `view` and `compare` accept `pointer: 'mouse'` (default) or `pointer: 'touch'`. Replay the same action with one emulated contact at the same viewport size. This does not test a physical phone.
+- The optional browser callback receives `{ run, input, key, controls, snap }`. Await each call. Click a CSS selector or viewport point with `input(target)`, drag with `input([x, y], [x2, y2])`, or press a key with `key('Enter')`. Use `run(fn, ...args)` with a self-contained browser function and plain JSON arguments. Its return value travels back to Node. Read current controls with `await controls()`. Queue a frame with `await snap()` or save it too with `await snap('new.png')`. The report includes initial `controls`, the callback's `result`, optional `out` record and measured `captures` in order. The same regions and reference apply to every image.
+- For HTML and SVG, `report.png()` and `report.captures[0].png()` return fresh PNG buffers for the initial image and the first queued frame. JSON omits the buffers. The example checks the encoded bytes. For exact pixel differences, compare against a saved PNG with `against`.
+- Each control's `cssContrast` compares its computed text and solid background colors. A value of `null` means the ratio is unavailable. Overlays and other effects can change the visible result.
+
+## Edit a piece in Node
 
 With `artifex-engine` installed locally, save [the first piece](../../README.md#write-a-piece) as `first.cjs`. Run this in a CommonJS file beside it.
 
@@ -153,3 +278,78 @@ Omit the fourth argument for a 60,000 ms browser timeout or specify an integer f
 - For an interactive file, supply `ticks` instead, in increasing order from 0. For example, `{ ticks: [0, 2], inputs: [[{ kind: 'down', x: 10, y: 12 }]] }` samples the initial state, presses at tick 1 and samples again after an empty tick. Give one input array per tick starting at 1, omitting any trailing empty arrays. The callback receives `tick` in place of `frame` and `t`, plus current `targets`, `description` and accumulated sound `cues`. Live cues describe events only. Audio rendering is unavailable for play.
 
 Results follow job order. Each gives `scope` (`canvas` or `play`), effective seed and params, width, height, `hz`, total `frames` or last advanced `ticks`, and audio metadata or `null`. Each entry in `samples` gives the requested frame and playhead or tick, playback seconds and the projected `value`. This covers the sampled Canvas drawings and requested offline soundtrack in one local headless Edge session. Check the delivered file separately for encoding, export effects and playback.
+
+With Microsoft Edge installed, run this separate Node script beside `first.cjs` to print RGB values at `(180, 100)` across two rectangle widths:
+
+```js
+const { observe } = require('artifex-engine');
+const jobs = [100, 160].map(width => ({ params: { width }, frames: [1] }));
+observe('./first.cjs', jobs, ({ rgba, width }) => {
+  const i = 4 * (100 * width + 180);
+  return Array.from(rgba.slice(i, i + 3));
+}).then(rows => console.log(rows.map(row => row.samples[0].value)));
+```
+
+## One browser for a script
+
+`open(options)` is exported on `artifex-engine` (`tools/work.js`) and `artifex-engine/run` (`tools/run.js`). It launches headless Edge once and runs sequential `still`, `film`, `frames`, `inspect`, `seeds`, `replay`, and `solve` calls against that browser session, resolving each to its `--json` tool record. See [one browser for a script](../knowledge/command-line-tools.md#one-browser-for-a-script) for options, refusals, and `close()`.
+
+## Keep an editable delivery
+
+Save [your first piece](../../README.md#write-a-piece) as `first.cjs`. With the `artifex` command installed, run `artifex edition ./first.cjs --out first --seed 7`. Open `first/index.html` and choose **Open studio**, adjust controls, and run **Copy edition command** inside `first` (keeping `--studio` and `--from .`). From a checkout:
+
+```shell
+node tools/cli.js edition ./first.cjs --out out/first --seed 7
+node tools/cli.js edition ./out/first/source/first.cjs --from out/first --set width=160 --out out/wider
+node tools/cli.js edition --check out/first
+node tools/cli.js edition --restore out/wider --expect SHA256 --out out/recovered.svg
+```
+
+See [editable editions](../knowledge/command-line-tools.md#editable-editions) for loose stills (`--settings`), forks (`--fork`), history limits, and studio recovery.
+
+## Trying settings in memory
+
+`trials(source, base = {})` in [`tools/trials.js`](../../tools/trials.js) is the lower-level in-memory evaluator that `work` wraps, without editions or receipts. Use an absolute path to a trusted [piece](piece-api.md). Opening it executes JavaScript with your Node process's permissions. Keep the source and its dependencies fixed during a batch. Interactive pieces and session recordings are unsupported.
+
+```js
+const { trials } = require('./tools/trials.js');
+
+async function compareFrames(absolutePath) {
+  const work = trials(absolutePath);
+  const first = work.sample({ frame: 1 });
+  const changes = await work.batch([{ frame: 1 }, { frame: work.info.frames }]);
+  return { name: work.info.name, firstTime: first.t, changes };
+}
+```
+
+### Read the available settings
+
+`trials(source, base = {})` reads optional `seed`, `params` and normalized `t` from a recipe. You can also set a one-based `base.frame`. If you supply both `frame` and `t`, they must select the same frame. It does not verify recipe identity. Defaults come from the piece, with `t = 1` for the completed frame. On a loop this wraps to the start.
+
+Read `info` without running build stages or drawing. It gives the name, source digest (`sourceDigest`), size, time, outputs, current seed and numeric params, control specifications (`controls`), current frame and playhead (`frame`, `t`), frame count (`frames`), dependencies (relative files and library modules), interventions and observation scope. In `build`, each stage has a name and declared `reads`. A null list means undeclared, so any parameter may matter. An empty list declares no direct parameter reads.
+
+### Sample a frame
+
+`sample(edit = {})` returns the resolved seed, params, frame, t and solved state. Each edit starts from the same base and accepts just these keys:
+
+- `seed` is an integer from 0 through 4294967295.
+- `params` supplies any subset of declared controls as finite numbers within their inclusive bounds.
+- `frame` is an integer from 1 through `info.frames`. A still has only frame 1. A loop omits the repeated endpoint.
+
+Seed and parameter values of `-0` become `0` before solving, as in a saved JSON recipe.
+
+For vector output, `svg` contains the drawing with its recipe and `paths` holds the painted SVG path tags in order, including repetitions. Clip definitions are excluded. For raster-only pieces both fields are null. See `scope` for coverage. Pixels and audio remain unobserved. Equal path lists can still differ in clipping, and a change to state alone cannot prove a visible difference.
+
+### Compare edits
+
+`await batch(edits, { workers, observe })` accepts an optional options object. Results follow input order. Each item is `{ ok: true, value }` or `{ ok: false, error }` with a message for a failed edit, build, drawing or observation.
+
+Use `{}` to sample the base. An array hole or `undefined` produces a failed item. The batch reads all settings before calling any observer. If a worker exits unexpectedly, the batch stops the other workers and rejects.
+
+By default each value reports settings, scope, changed top-level enumerable state keys (`stateChanged`) and a path comparison against the base. For vectors, `paths.count` is the new count and `orderedChanged` detects any difference in the sequence. The `added` and `removed` counts ignore order and count each copy separately. Without vector output, `paths` is null.
+
+By default, edits run on the calling thread (`workers: 1`). For CPU-heavy batches choose up to eight workers. The batch distributes edits that pass validation in round-robin order, skipping invalid slots. It starts at most one worker per valid edit. If fewer than two edits pass validation, the batch stays on the calling thread.
+
+Supply `observe(sample)` to return your own value instead. It runs in order on the caller and may return a promise. When workers run, the observer receives structured clones of full samples, so use small batches and plain data, or keep one worker for functions and custom prototypes.
+
+Each standalone sample and batch checks the bytes of the external files opened with the piece. A changed file fails the call before workers start. Reopen the piece after editing. These checks cannot prevent concurrent changes or detect every change in how module names resolve.

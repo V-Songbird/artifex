@@ -20,6 +20,24 @@ These sections detail the commands listed in [developing Artifex](development.md
 
 Every tool's usage line names `artifex <command>` or the `node tools/<file>.js` form; inside this repository each `npm run` script runs the same file.
 
+| Command (`artifex <cmd>`) | Tool file | `npm run` script | Purpose |
+| --- | --- | --- | --- |
+| `still` | `tools/still-cli.js` | `still` | Save one PNG or SVG frame with its replay manifest. |
+| `film` | `tools/film-cli.js` | `film` | Save an MP4 film (and `.mp4.json` / `.sound.png`). |
+| `page` | `tools/build-page.js` | `page` | Build a self-contained HTML gallery or `--player` page. |
+| `seeds` | `tools/contact-sheet.js` | `seeds` | Draw contact sheets, `--param` sweeps, and time/shot/contact strips. |
+| `inspect` | `tools/contact-sheet.js` | — (`seeds --inspect`) | Draw a compact inspection PNG strip plus JSON metrics. |
+| `flashes` | `tools/flash-cli.js` | `flashes` | Count WCAG 2.2 SC 2.3.1 photosensitive flashes without encoding MP4. |
+| `replay` | `tools/replay.js` | `replay` | Redraw a saved SVG, PNG, MP4, or WebM against its manifest. |
+| `edition` | `tools/edition.js` | — | Save, edit, fork, check, or restore a local edition folder. |
+| `view` | `tools/view.js` | — | Inspect or compare trusted HTML, SVG, PNG, or PCM WAV. |
+| `stitch` | `tools/stitch.js` | `stitch` | Join scene MP4s into one film preserving scene recipes. |
+| `image` | `tools/image.js` | `image` | Convert an image into a declared `.image.js` module. |
+| `measure` | `tools/measure-reference.js` | `measure` | Measure a reference image's colours and region outlines as JSON. |
+| `styles` | `tools/styles.js` | `styles` | List, trust, check, and pack style packs. |
+| `api` | `tools/api.js` | `api` | Print core or `styles/kit.js` doc comments and signatures. |
+| `doctor` | `tools/doctor.js` | `doctor` | Report Node, browser, and output export readiness. |
+
 ## View a local file
 
 ```shell
@@ -31,7 +49,7 @@ artifex view mix.wav --against original.wav --json
 
 Run `node tools/view.js` with the same arguments in a checkout. PNG and mono or stereo WAV (PCM16 or PCM24) use Node alone. HTML and SVG require a browser. Supply trusted self-contained files only. HTML executes scripts. Only HTML accepts a viewport size, up to 24 million pixels. Browser options include `--raster gpu|software` (default GPU), `--timeout-ms` from 100 to 300000 and `--out` for a fresh PNG in an existing directory outside editions. Use paths without symbolic links. Saving with `--out` requires a writable volume that allows hard links. Omit it to measure the initial frame without saving a PNG. JSON includes measurements and file hashes. For PNG bytes in memory use the Node API.
 
-`--against` takes a PNG of the same dimensions or a WAV with matching frames, channels, sample rate and bit depth. A difference is a measurement and exits successfully. `--json` adds `ok` and `tool` to the compact report. For measurements, region and time selection, clicks and additional captures, see [view in Node](../../README.md#view-an-existing-file).
+`--against` takes a PNG of the same dimensions or a WAV with matching frames, channels, sample rate and bit depth. A difference is a measurement and exits successfully. `--json` adds `ok` and `tool` to the compact report. For measurements, region and time selection, clicks and additional captures, see [view in Node](../apis/work.md#view-an-existing-file).
 
 In Node, `view` accepts a PNG or WAV `Buffer` as the source or reference. For PNG and WAV inputs, `report.bytes()` returns a fresh `Buffer` of the exact source bytes. For HTML and SVG, use `report.png()` for the initial screenshot or `report.captures[i].png()` for a later one.
 
@@ -156,7 +174,7 @@ Under `npm run`, a tool resolves a relative path from the folder you ran npm in,
 
 ### One record under `--json`
 
-`still`, `film`, `page`, `stitch`, `image`, `measure`, `replay`, `flashes`, `parity`, `edge` (`warm-edge.js`), `check-browser` and `gallery` take `--json`. Each (except `check-browser`, which prints the formatted run report) prints one compact JSON line on stdout and moves its prose lines to stderr; flags stay the input. Passing `--help --json` prints `{ "ok": true, "tool", "usage" }` on `still`, `image`, `replay`, `flashes`, `parity`, `edge`, `check-browser`, `gallery` and `doctor` (`artifex --help --json` adds `commands`). `tools/record.js` builds the line.
+`still`, `film`, `page`, `edition`, `view`, `stitch`, `image`, `measure`, `replay`, `flashes`, `parity`, `edge` (`warm-edge.js`), `check-browser`, `gallery`, `doctor` and `api` take `--json`. Each (except `check-browser`, which prints the formatted run report) prints one compact JSON line on stdout and moves its prose lines to stderr; flags stay the input. Passing `--help --json` prints `{ "ok": true, "tool", "usage" }` on `still`, `image`, `replay`, `flashes`, `parity`, `edge`, `check-browser`, `gallery` and `doctor` (`artifex --help --json` adds `commands`). `tools/record.js` builds the line.
 
 - A success is `{ "ok": true, "tool", "piece", "seed", "outputs": [{ "path", "bytes", "width", "height", "frames"?, "seconds"? }], "ms": { "total", ... } }` plus the tool's own fields. `piece` and `seed` are `null` where a tool draws no piece at a seed (`stitch`, `image`, `measure`; `page` names the piece's file stem with seed `null`). Files that are not pictures (a film's `.mp4.json`, captions, a page) list only `path` and `bytes`; a film's `.sound.png` lists its `width` and `height` too. `film` adds every field of its `.mp4.json` sidecar, and `ms` carries the export's `draw`, `convert`, `encodeWait`, `flash` and `sound` times. `measure` without `--out` puts the whole report in the record, with `outputs: []`; with `--out` it gives `size` and the counts of `colours`, `outlines` and `regions`. `replay` adds `ok` and `tool` (`ok` is `true` only when `match` is `true`, or `--seed` compares another seed, and `dumpError` is absent; mismatches and `dumpError` set `ok: false` and exit 1, while `--seed` mismatches keep `ok: true` and exit 0). `flashes` sets `ok: false` and exits 1 when `over` is non-empty, and `ok: true` (exit 0) when no second exceeds 3/s. `still --check` and `film --check` set `ok: false` and exit 1 when `checks.failed` is non-empty. `gallery --json` emits `{ "ok": true, "tool": "gallery", "folder", "items", "count", "ms" }`.
 - A refusal is `{ "ok": false, "error": { "code", "message", "path"?, "got"?, "expected"?, "file"?, "line"?, "column"?, "hint"? } }` with exit 1, while the same prose refusal, its cause, then the usage line, goes to stderr. `message` is the cause without the usage line. An unknown option has code `unknown-option`, `got` the option, and `hint` the tool's flag nearest it by edit distance (`still --sed 3` hints `--seed`). A `PieceError` that reaches the tool as thrown carries its diagnostic (`unknown-key`, `missing-key`, `invalid-field`, `conflict`, `not-object`) with `path`, `expected` and `got`; a system error keeps its own code, such as `ENOENT`; any other refusal is `refused`. An error thrown in an external piece's own code, or a helper it requires, adds `file`, `line` and `column`: the first frame of its stack in one of those files, the throw itself or the piece's call into the library that threw, whether Node or Edge ran it. The stack in `message` names those frames by file and line too, not by the line of the bundled page.
@@ -189,7 +207,7 @@ Run `artifex edition ./piece.cjs --seed 7 --out v1 --reference proof-42 --json` 
 `tools/run.js` is the same commands as functions for a Node script of your own, on one headless Edge it launches once. Each call resolves to the record its command prints under `--json`:
 
 ```js
-const { open } = require('<library root>/tools/run.js'); // or require('artifex-engine/run') from an npm install
+const { open } = require('<library root>/tools/run.js'); // or require('artifex-engine').open / require('artifex-engine/run') from an npm install
 const s = await open({ timeoutMs: 120000 });              // also edge and browserArgs, as --edge and --browser-arg
 try {
   const still = await s.still('./piece.cjs', { seed: 7, at: 2 });  // artifex still ./piece.cjs --seed 7 --at 2 --json

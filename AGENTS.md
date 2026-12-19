@@ -28,8 +28,12 @@ A JavaScript library and agent skill for making art from code: one seeded piece 
 | `npm run check` | Lint plus `npm test`, as CI runs it. | Several minutes. |
 | `npm run page` | Builds `out/index.html`, the self-contained page. | Seconds. |
 | `npm run browser` | Checks the built page and its film export in installed Edge. Run `npm run page` first. | Minutes; needs Microsoft Edge. |
-| `npm run seeds -- <piece> 9 0.5` | Contact sheets, parameter sweeps and time strips; `--png` and `--json` draw in Edge. | Seconds to minutes. |
-| `npm run film -- <piece>` / `npm run still -- <piece>` | Saves an MP4 film or one frame through the page's own export. | Minutes; needs Edge. |
+| `npm run seeds -- <piece> 9 0.5` | Contact sheets, parameter sweeps, time strips (`--frames`, `--at`, `--shots`), and `--inspect` PNG + JSON; `--png` and `--json` draw in Edge. | Seconds to minutes. |
+| `npm run film -- <piece>` / `npm run still -- <piece>` | Saves an MP4 film or one frame (PNG or Node-only `--out file.svg`); `--check` strips and replays in one Edge launch. | Seconds to minutes. |
+| `npm run flashes -- <piece>` / `npm run replay -- <file>` / `npm run stitch -- <a.mp4> <b.mp4> -o <out.mp4>` | Counts WCAG 2.3.1 flashes, replays saved outputs against manifests, or joins scene MP4s. | Seconds to minutes. |
+| `node tools/cli.js edition` / `node tools/cli.js view` | Saves, revises, forks, checks, or restores editable local edition folders; inspects and diffs HTML, SVG, PNG, or PCM WAV. | Seconds. |
+| `npm run image` / `npm run measure` / `npm run styles` | Builds `.image.js` modules, extracts reference image colours/regions as JSON, or manages installed style packs. | Seconds. |
+| `npm run doctor` / `npm run api` / `npm run edge -- start\|status\|stop` | Checks machine export readiness, reads core/`kit.js` signatures from source, or manages a warm Edge instance. | Seconds. |
 | `npm run negative` | Mutation suite: proves each check rejects its mutation. | Hours; CI runs it when started by hand. |
 
 ## Where things live
@@ -38,7 +42,7 @@ A JavaScript library and agent skill for making art from code: one seeded piece 
 | --- | --- |
 | `core/` | The library: contract and validation (`piece.js`), drawing and sound rendering, film export, geometry, fields, time, simulation, sound. |
 | `examples/` | Registered example pieces, listed in `examples/index.js`; the tools find them by that name. |
-| `tools/` | Every `npm run` command: page build, Edge checks, seeds, film, still, replay, stitch, styles, gallery. `tools/fixtures/` holds the two pieces `npm run browser` draws, since installs leave out `tests/`. |
+| `tools/` | Every `npm run` and `artifex` command: `cli.js`, page build, Edge checks, `work.js`, `run.js`, `edition.js`, `view.js`, seeds, film, still, replay, stitch, styles, gallery. `tools/fixtures/` holds the two pieces `npm run browser` draws, since installs leave out `tests/`. |
 | `tests/` | Node tests (`*.test.js`), fixtures in `tests/fixtures/`, mutations in `tests/negative.js`. |
 | `skills/artifex/` | The runtime skill (`SKILL.md`), its `reference/` docs, the film scaffold. |
 | `skills/artifex/styles/` | The style catalog, the shared helpers `kit.js`, and an empty `builtin.json`. |

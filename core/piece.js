@@ -928,6 +928,6 @@ function summarise(state) {
 }
 
 module.exports = {
-  FIELDS, OUTPUTS, INPUTS, SESSION, VERSION, PieceError, validate, atBox, boxAt, parseReframe,
+  FIELDS, OUTPUTS, INPUTS, SESSION, VERSION, SOURCE_DIGEST, PieceError, validate, atBox, boxAt, parseReframe,
   frameT, frameCount, frameDen, frameIndex, clockAt, solve, summarise, manifest,
 };
