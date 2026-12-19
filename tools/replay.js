@@ -562,20 +562,32 @@ async function compareSound(bytes, recipe, block, codec, band, flatness, cut, vo
   const from = span ? span.from : 0, shift = span ? span.at : 0;
   const channels = Math.min(decoded.numberOfChannels, rendered.numberOfChannels);
   const n = span ? Math.max(0, Math.min(span.to, rendered.length, decoded.length - shift) - from) : Math.min(decoded.length, rendered.length);
-  // An in-place radix-2 transform of `block` points.
+  // An in-place radix-2 transform of `block` points with precomputed bit-reversal and twiddles.
+  const swapPairs = [];
+  for (let i = 1, j = 0; i < block; i++) {
+    let bit = block >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) swapPairs.push(i, j);
+  }
+  const swaps = Int32Array.from(swapPairs);
   const fft = (re, im) => {
-    for (let i = 1, j = 0; i < block; i++) {
-      let bit = block >> 1;
-      for (; j & bit; bit >>= 1) j ^= bit;
-      j ^= bit;
-      if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+    for (let s = 0; s < swaps.length; s += 2) {
+      const i = swaps[s], j = swaps[s + 1];
+      let tmp = re[i]; re[i] = re[j]; re[j] = tmp;
+      tmp = im[i]; im[i] = im[j]; im[j] = tmp;
     }
     for (let len = 2; len <= block; len <<= 1) {
-      const wr = Math.cos((-2 * Math.PI) / len), wi = Math.sin((-2 * Math.PI) / len);
+      const half = len >> 1;
+      const wrStep = Math.cos((-2 * Math.PI) / len), wiStep = Math.sin((-2 * Math.PI) / len);
       for (let i = 0; i < block; i += len) {
-        for (let k = 0, cr = 1, ci = 0; k < len / 2; k++, [cr, ci] = [cr * wr - ci * wi, cr * wi + ci * wr]) {
-          const a = i + k, b = a + len / 2, tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
+        let cr = 1, ci = 0;
+        for (let k = 0; k < half; k++) {
+          const a = i + k, b = a + half, tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
           re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+          const nextCr = cr * wrStep - ci * wiStep;
+          ci = cr * wiStep + ci * wrStep;
+          cr = nextCr;
         }
       }
     }
@@ -583,24 +595,50 @@ async function compareSound(bytes, recipe, block, codec, band, flatness, cut, vo
   const hann = Float64Array.from({ length: block }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / block));
   // The last band also takes the Nyquist bin.
   const bins = block / 2 + 1, bands = (bins - 1) / band, bandOf = (k) => Math.min(bands - 1, Math.floor(k / band));
-  const [xr, xi, yr, yi, wr, wi, vr, vi] = Array.from({ length: 8 }, () => new Float64Array(block));
-  // Channel c's block at `at`, the render levelled and the film, each
-  // transformed plain and through the window.
-  const load = (c, at) => {
-    const r = rendered.getChannelData(c).subarray(from), d = decoded.getChannelData(c).subarray(shift + from);
-    for (const s of [xr, xi, yr, yi, wr, wi, vr, vi]) s.fill(0);
-    for (let i = at; i < Math.min(n, at + block); i++) {
-      const x = r[i];
-      xr[i - at] = x; yr[i - at] = d[i]; wr[i - at] = x * hann[i - at]; vr[i - at] = d[i] * hann[i - at];
+  const [xr, xi, yr, yi, wr, wi, vr, vi, zr, zi] = Array.from({ length: 10 }, () => new Float64Array(block));
+  const unpackRealPair = (ar, ai, br, bi) => {
+    ar[0] = zr[0]; ai[0] = 0; br[0] = zi[0]; bi[0] = 0;
+    const half = block >> 1;
+    ar[half] = zr[half]; ai[half] = 0; br[half] = zi[half]; bi[half] = 0;
+    for (let k = 1; k < half; k++) {
+      const m = block - k;
+      const zrk = zr[k], zik = zi[k], zrm = zr[m], zim = zi[m];
+      ar[k] = 0.5 * (zrk + zrm); ai[k] = 0.5 * (zik - zim);
+      br[k] = 0.5 * (zik + zim); bi[k] = 0.5 * (zrm - zrk);
     }
-    fft(xr, xi); fft(yr, yi); fft(wr, wi); fft(vr, vi);
+  };
+  const blockCount = Math.ceil(n / block);
+  const blockSpectra = new Array(blockCount * channels);
+  // Channel c's block at `at`, the render levelled and the film, each
+  // transformed plain and through the window (memoized across both passes).
+  const load = (c, at) => {
+    const slot = (at / block) * channels + c;
+    let entry = blockSpectra[slot];
+    if (!entry) {
+      const r = rendered.getChannelData(c).subarray(from), d = decoded.getChannelData(c).subarray(shift + from);
+      xr.fill(0); yr.fill(0); wr.fill(0); vr.fill(0);
+      for (let i = at; i < Math.min(n, at + block); i++) {
+        const x = r[i];
+        xr[i - at] = x; yr[i - at] = d[i]; wr[i - at] = x * hann[i - at]; vr[i - at] = d[i] * hann[i - at];
+      }
+      zr.set(xr); zi.set(yr); fft(zr, zi); unpackRealPair(xr, xi, yr, yi);
+      zr.set(wr); zi.set(vr); fft(zr, zi); unpackRealPair(wr, wi, vr, vi);
+      entry = {
+        xr: xr.slice(0, bins), xi: xi.slice(0, bins),
+        yr: yr.slice(0, bins), yi: yi.slice(0, bins),
+        wPow: Float64Array.from({ length: bins }, (_, k) => wr[k] * wr[k] + wi[k] * wi[k]),
+        vPow: Float64Array.from({ length: bins }, (_, k) => vr[k] * vr[k] + vi[k] * vi[k]),
+      };
+      blockSpectra[slot] = entry;
+    }
+    return entry;
   };
   // The band the codec kept: judged bins run from 1 up to `top`, a band edge.
   const made = new Float64Array(bins), held = new Float64Array(bins);
   for (let at = 0; at < n; at += block) {
     for (let c = 0; c < channels; c++) {
-      load(c, at);
-      for (let k = 0; k < bins; k++) { made[k] += wr[k] ** 2 + wi[k] ** 2; held[k] += vr[k] ** 2 + vi[k] ** 2; }
+      const sp = load(c, at);
+      for (let k = 0; k < bins; k++) { made[k] += sp.wPow[k]; held[k] += sp.vPow[k]; }
     }
   }
   const loud = Math.max(...made) * 10 ** (-cut.quiet / 10), lowest = Math.ceil((cut.above * block) / rendered.sampleRate);
@@ -630,11 +668,15 @@ async function compareSound(bytes, recipe, block, codec, band, flatness, cut, vo
     const sums = Array.from({ length: bands }, () => [0, 0, 0]);
     shape.fill(0);
     for (let c = 0; c < channels; c++) {
-      load(c, at);
+      const sp = load(c, at);
+      const sxr = sp.xr, sxi = sp.xi, syr = sp.yr, syi = sp.yi, swPow = sp.wPow;
       for (let k = 1; k < bins; k++) {
         const s = sums[bandOf(k)], m = (k === bins - 1 ? 1 : 2) / block;
-        s[0] += m * (xr[k] ** 2 + xi[k] ** 2); s[1] += m * (yr[k] ** 2 + yi[k] ** 2); s[2] += m * ((xr[k] - yr[k]) ** 2 + (xi[k] - yi[k]) ** 2);
-        shape[k] += wr[k] ** 2 + wi[k] ** 2;
+        const dx = sxr[k] - syr[k], dy = sxi[k] - syi[k];
+        s[0] += m * (sxr[k] * sxr[k] + sxi[k] * sxi[k]);
+        s[1] += m * (syr[k] * syr[k] + syi[k] * syi[k]);
+        s[2] += m * (dx * dx + dy * dy);
+        shape[k] += swPow[k];
       }
     }
     let signal = 0, error = 0, noise = 0, noiseError = 0, envelope = 0, levelled = 0, masked = 0;

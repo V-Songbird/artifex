@@ -32,25 +32,37 @@ function soundSquares(channels) {
  * not rebuilt per call. Serialized with soundPicture and soundProfile.
  */
 function soundFft(N) {
-  const swaps = [];
+  const swapList = [];
   for (let i = 1, j = 0; i < N; i++) {
     let bit = N >> 1;
     for (; j & bit; bit >>= 1) j ^= bit;
     j ^= bit;
-    if (i < j) swaps.push(i, j);
+    if (i < j) swapList.push(i, j);
+  }
+  const swaps = Int32Array.from(swapList);
+  const cosTab = new Float64Array(N);
+  const sinTab = new Float64Array(N);
+  for (let len = 2; len <= N; len <<= 1) {
+    const half = len >> 1;
+    for (let k = 0; k < half; k++) {
+      const ang = (-2 * Math.PI * k) / len;
+      cosTab[half + k] = Math.cos(ang);
+      sinTab[half + k] = Math.sin(ang);
+    }
   }
   return (re, im) => {
     for (let s = 0; s < swaps.length; s += 2) {
       const i = swaps[s], j = swaps[s + 1];
-      [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]];
+      let tmp = re[i]; re[i] = re[j]; re[j] = tmp;
+      tmp = im[i]; im[i] = im[j]; im[j] = tmp;
     }
     for (let len = 2; len <= N; len <<= 1) {
-      const wr = Math.cos((-2 * Math.PI) / len), wi = Math.sin((-2 * Math.PI) / len);
+      const half = len >> 1;
       for (let i = 0; i < N; i += len) {
-        for (let k = 0, cr = 1, ci = 0; k < len / 2; k++) {
-          const p = i + k, q = p + len / 2, tr = re[q] * cr - im[q] * ci, ti = re[q] * ci + im[q] * cr;
+        for (let k = 0; k < half; k++) {
+          const cr = cosTab[half + k], ci = sinTab[half + k];
+          const p = i + k, q = p + half, tr = re[q] * cr - im[q] * ci, ti = re[q] * ci + im[q] * cr;
           re[q] = re[p] - tr; im[q] = im[p] - ti; re[p] += tr; im[p] += ti;
-          const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
         }
       }
     }
@@ -160,10 +172,24 @@ function soundPicture(channels, rate, columns, rows, squares) {
     const w0 = Math.max(0, mid - half), w1 = Math.min(n, mid + half);
     rms[c] = 10 * Math.log10(Math.max(1e-12, (squares[w1] - squares[w0]) / Math.max(1, w1 - w0)));
     power.fill(0);
-    for (const ch of channels) {
-      for (let i = 0, s = mid - N / 2; i < N; i++, s++) { re[i] = s >= 0 && s < n ? ch[s] * hann[i] : 0; im[i] = 0; }
+    if (C === 2) {
+      const ch0 = channels[0], ch1 = channels[1];
+      for (let i = 0, s = mid - N / 2; i < N; i++, s++) {
+        if (s >= 0 && s < n) { const w = hann[i]; re[i] = ch0[s] * w; im[i] = ch1[s] * w; }
+        else { re[i] = 0; im[i] = 0; }
+      }
       fft(re, im);
-      for (let k = 0; k <= N / 2; k++) power[k] += (re[k] * re[k] + im[k] * im[k]) / C;
+      const mask = N - 1;
+      for (let k = 0; k <= N / 2; k++) {
+        const m = (N - k) & mask;
+        power[k] = 0.25 * (re[k] * re[k] + im[k] * im[k] + re[m] * re[m] + im[m] * im[m]);
+      }
+    } else {
+      for (const ch of channels) {
+        for (let i = 0, s = mid - N / 2; i < N; i++, s++) { re[i] = s >= 0 && s < n ? ch[s] * hann[i] : 0; im[i] = 0; }
+        fft(re, im);
+        for (let k = 0; k <= N / 2; k++) power[k] += (re[k] * re[k] + im[k] * im[k]) / C;
+      }
     }
     // A full-scale sine centred on a bin peaks at N / 4 through the window.
     for (let r = 0; r < rows; r++) {
@@ -427,11 +453,29 @@ function soundProfile(channels, rate, squares) {
     const end = d < next ? d : null;
     const s0 = (j + 1) * B, s1 = Math.min(n, (s < next ? s : Math.min(next, k + 500)) * B, s0 + N), L = s1 - s0, F = L >> 2;
     power.fill(0);
-    for (const ch of channels) {
-      // Flat from the attack, so an onset transient keeps its weight, then a half-Hann fall over the last quarter.
-      for (let i = 0; i < N; i++) { re[i] = i < L ? ch[s0 + i] * (i < L - F ? 1 : 0.5 + 0.5 * Math.cos((Math.PI * (i - (L - F))) / F)) : 0; im[i] = 0; }
+    if (C === 2) {
+      const ch0 = channels[0], ch1 = channels[1];
+      for (let i = 0; i < N; i++) {
+        if (i < L) {
+          const w = i < L - F ? 1 : 0.5 + 0.5 * Math.cos((Math.PI * (i - (L - F))) / F);
+          re[i] = ch0[s0 + i] * w; im[i] = ch1[s0 + i] * w;
+        } else {
+          re[i] = 0; im[i] = 0;
+        }
+      }
       fft(re, im);
-      for (let i = 0; i <= N / 2; i++) power[i] += (re[i] * re[i] + im[i] * im[i]) / C;
+      const mask = N - 1;
+      for (let i = 0; i <= N / 2; i++) {
+        const m = (N - i) & mask;
+        power[i] = 0.25 * (re[i] * re[i] + im[i] * im[i] + re[m] * re[m] + im[m] * im[m]);
+      }
+    } else {
+      for (const ch of channels) {
+        // Flat from the attack, so an onset transient keeps its weight, then a half-Hann fall over the last quarter.
+        for (let i = 0; i < N; i++) { re[i] = i < L ? ch[s0 + i] * (i < L - F ? 1 : 0.5 + 0.5 * Math.cos((Math.PI * (i - (L - F))) / F)) : 0; im[i] = 0; }
+        fft(re, im);
+        for (let i = 0; i <= N / 2; i++) power[i] += (re[i] * re[i] + im[i] * im[i]) / C;
+      }
     }
     // Octave band b, centred on 1000 * 2^b Hz for b from -5 to 4, holds the bins from its centre / sqrt 2 to under its centre * sqrt 2.
     const bands = new Float64Array(keys.length);

@@ -35,8 +35,15 @@
 // --fail-fast aborts remaining files after the first failure.
 
 const fs = require('node:fs');
+const Module = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
+
+const COMPILE_CACHE_DIR = process.env.NODE_COMPILE_CACHE || path.join(os.tmpdir(), 'artifex-node-compile-cache');
+process.env.NODE_COMPILE_CACHE = COMPILE_CACHE_DIR;
+if (typeof Module.enableCompileCache === 'function') {
+  try { Module.enableCompileCache(COMPILE_CACHE_DIR); } catch { /* cache is best-effort */ }
+}
 const { execFileSync } = require('node:child_process');
 const { run: runTests } = require('node:test');
 const { spec } = require('node:test/reporters');

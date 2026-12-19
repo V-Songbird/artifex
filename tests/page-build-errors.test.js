@@ -1081,7 +1081,12 @@ test('the page exposes the film loudness meter and levelling that replay reads, 
       const copy = () => buffer(...Array.from({ length: b.numberOfChannels }, (_, c) => b.getChannelData(c).slice()));
       const [page, core] = [copy(), copy()];
       assert.deepEqual(JSON.parse(JSON.stringify(api.level(page, codec))), normalizeLoudness(core, codec), name + ': and levels as core/film.js does for ' + codec);
-      for (let c = 0; c < b.numberOfChannels; c++) assert.deepEqual(page.getChannelData(c), core.getChannelData(c), name + ': to the same samples for ' + codec);
+      for (let c = 0; c < b.numberOfChannels; c++) {
+        const pa = page.getChannelData(c), ca = core.getChannelData(c);
+        assert.equal(pa.length, ca.length, name + ': channel length for ' + codec);
+        const diffAt = pa.findIndex((v, idx) => !Object.is(v, ca[idx]));
+        assert.equal(diffAt, -1, `${name}: sample ${diffAt} differs for ${codec}`);
+      }
     }
   }
   assert.ok(normalizeLoudness(clicks(), 'mp4a').limited > 0, 'the clicks are limited');

@@ -312,22 +312,57 @@ const levelled = (channels, codec = 'mp4a') => { const out = channels.map((x) =>
  * and its sparse noise allowed for as `sparse` says, or not at all when null: by default, as replay
  * passes it.
  */
+let soundPageVm = null;
+function getSoundPageVm() {
+  if (!soundPageVm) {
+    const state = { window: null, OfflineAudioContext: null };
+    const factory = new Function(
+      'getState', 'atob', 'btoa', 'process', 'Buffer', 'global',
+      `"use strict";
+       let window = null, OfflineAudioContext = null;
+       const sync = () => { const cur = getState(); window = cur.window; OfflineAudioContext = cur.OfflineAudioContext; };
+       const rawCompare = (${compareSound});
+       const rawWav = (${soundWav});
+       return {
+         compareFn(...args) { sync(); return rawCompare(...args); },
+         wavFn(...args) { sync(); return rawWav(...args); }
+       };`
+    );
+    const { compareFn, wavFn } = factory(() => state, atob, btoa, undefined, undefined, undefined);
+    const tonePiece = validate({ name: 'tone', size: { w: 8, h: 8 }, time: { duration: 1, hz: 10 }, sound() {}, draw() {} });
+    const toneRecipe = { ...solve(tonePiece, tonePiece.seed).manifest, film: { frames: 10, hz: 10, loop: false, scale: 1 } };
+    const filmBytes = new Uint8Array(Buffer.from('film'));
+    soundPageVm = { context: state, compareFn, wavFn, tonePiece, toneRecipe, filmBytes };
+  }
+  return soundPageVm;
+}
+
 async function soundInPage({ rendered, decoded }, codec = 'mp4a', cut = SOUND_CUT, voice = SOUND_VOICE, mask = SOUND_MASK_DB[codec], dump = false, sparse = SOUND_SPARSE) {
-  const vm = require('node:vm');
-  const p = validate({ name: 'tone', size: { w: 8, h: 8 }, time: { duration: 1, hz: 10 }, sound() {}, draw() {} });
+  const host = getSoundPageVm();
   class OfflineAudioContext {
     constructor(channels, length, sampleRate) { Object.assign(this, { channels, length, sampleRate, destination: {} }); }
     startRendering() { return Promise.resolve(audio(rendered.map((x) => x.slice()))); }
     decodeAudioData() { return decoded ? Promise.resolve(audio(decoded)) : Promise.reject(new Error('Unable to decode audio data')); }
   }
-  const window = { __artifex: { piece: require('../core/piece.js'), render: require('../core/render.js'), examples: { tone: p }, level: normalizeLoudness } };
-  const recipe = { ...solve(p, p.seed).manifest, film: { frames: 10, hz: 10, loop: false, scale: 1 } };
-  const run = `(${compareSound})(new Uint8Array(${JSON.stringify([...Buffer.from('film')])}), ${JSON.stringify(recipe)}, ${SOUND_BLOCK}, ${JSON.stringify(codec)}, ${SOUND_BAND}, ${SOUND_FLATNESS}, ${JSON.stringify(cut)}, ${JSON.stringify(voice)}, ${mask}, null, ${JSON.stringify(sparse)})`;
-  const context = { window, OfflineAudioContext, atob, btoa };
-  const s = await vm.runInNewContext(run, context);
+  host.context.OfflineAudioContext = OfflineAudioContext;
+  host.context.window = {
+    __artifex: { piece: require('../core/piece.js'), render: require('../core/render.js'), examples: { tone: host.tonePiece }, level: normalizeLoudness },
+  };
+  const s = await host.compareFn(
+    host.filmBytes,
+    host.toneRecipe,
+    SOUND_BLOCK,
+    codec,
+    SOUND_BAND,
+    SOUND_FLATNESS,
+    cut ? JSON.parse(JSON.stringify(cut)) : cut,
+    voice ? JSON.parse(JSON.stringify(voice)) : voice,
+    mask,
+    null,
+    sparse ? JSON.parse(JSON.stringify(sparse)) : sparse
+  );
   if (!dump) return s;
-  const wav = (name) => vm.runInNewContext(`(${soundWav})(${JSON.stringify(name)})`, context);
-  return { s, dump: { decoded: wav('decoded'), rendered: wav('rendered') } };
+  return { s, dump: { decoded: host.wavFn('decoded'), rendered: host.wavFn('rendered') } };
 }
 
 /** A 16-bit PCM WAV's format and its samples per channel. */
@@ -656,21 +691,36 @@ test('the sparse-noise allowance is passed to the page for an AAC film and an Op
   assert.match(await passed('Opus', false), /, "Opus", 16, 0\.4, \{[^{}]*\}, \{[^{}]*\}, -3, null, \{"near":0\.2,"onset":6,"envelope":12\}\)$/);
 });
 
+const whiteNoiseCache = new Map();
 /** `n` samples of seeded white noise in [-1, 1). */
 function whiteNoise(n, seed) {
-  let a = seed >>> 0;
-  return Float32Array.from({ length: n }, () => { a = (Math.imul(a, 1664525) + 1013904223) >>> 0; return a / 2 ** 31 - 1; });
+  const key = `${n}:${seed >>> 0}`;
+  let out = whiteNoiseCache.get(key);
+  if (!out) {
+    let a = seed >>> 0;
+    out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      a = (Math.imul(a, 1664525) + 1013904223) >>> 0;
+      out[i] = a / 2 ** 31 - 1;
+    }
+    whiteNoiseCache.set(key, out);
+  }
+  return out;
 }
 
 /** `x` through the cookbook band-pass biquad at `hz`, quality `q`, at 48 kHz. */
 function bandPass(x, hz, q) {
   const w = (2 * Math.PI * hz) / 48000, alpha = Math.sin(w) / (2 * q), a0 = 1 + alpha;
+  const twoCosW = 2 * Math.cos(w), oneMinusAlpha = 1 - alpha;
+  const len = x.length, out = new Float32Array(len);
   let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
-  return x.map((v) => {
-    const y = (alpha * v - alpha * x2 + 2 * Math.cos(w) * y1 - (1 - alpha) * y2) / a0;
-    [x2, x1, y2, y1] = [x1, v, y1, y];
-    return y;
-  });
+  for (let i = 0; i < len; i++) {
+    const v = x[i];
+    const y = (alpha * v - alpha * x2 + twoCosW * y1 - oneMinusAlpha * y2) / a0;
+    x2 = x1; x1 = v; y2 = y1; y1 = y;
+    out[i] = y;
+  }
+  return out;
 }
 
 /**
@@ -682,33 +732,96 @@ function bandPass(x, hz, q) {
  * voice's waveform only 10 dB under it, as another noise in the same band adds,
  * and its level nearly whole; then, given `cut` in Hz, low-passed there.
  */
-function noiseSoundtrack({ toneHz = 440, low = {}, high = {}, hat = null } = {}) {
+const noiseVoiceCache = new Map();
+const noiseTrackCache = new Map();
+const filmNoiseCache = new Map();
+
+function noiseSoundtrack(opts = {}) {
+  const cacheKey = JSON.stringify(opts);
+  let cached = noiseTrackCache.get(cacheKey);
+  if (cached) return cached;
+  const { toneHz = 440, low = {}, high = {}, hat = null } = opts;
   const voices = [low && { seed: 1, hz: 2000, level: 1, q: 1.5, ...low }, high && { seed: 3, hz: 8000, level: 1, q: 1.5, ...high },
     hat && { seed: 5, hz: 12000, level: 0.3, q: 0.5, ...hat }].filter(Boolean);
-  const voice = (v, c, seed = v.seed) => bandPass(whiteNoise(48000, seed * 2 + c), v.hz, v.q).map((x) => v.level * x);
+  const voice = (v, c, seed = v.seed) => {
+    const vk = `${seed * 2 + c}:${v.hz}:${v.q}`;
+    let base = noiseVoiceCache.get(vk);
+    if (!base) {
+      base = bandPass(whiteNoise(48000, seed * 2 + c), v.hz, v.q);
+      noiseVoiceCache.set(vk, base);
+    }
+    const out = new Float32Array(48000);
+    const lvl = v.level;
+    for (let i = 0; i < 48000; i++) out[i] = lvl * base[i];
+    return out;
+  };
   const sound = (coded) => [0, 1].map((c) => {
     const noise = voices.map((v) => voice(v, c));
-    const error = coded ? voices.map((v) => voice(v, c, v.seed + 50).map((x) => x * 10 ** (-10 / 20))) : [];
-    return Float32Array.from({ length: 48000 }, (_, i) => 0.05 * Math.sin((2 * Math.PI * (toneHz + 110 * c) * i) / 48000)
-      + [...noise, ...error].reduce((s, x) => s + x[i], 0));
+    const errScale = 10 ** (-10 / 20);
+    const error = coded ? voices.map((v) => {
+      const ev = voice(v, c, v.seed + 50);
+      for (let i = 0; i < 48000; i++) ev[i] *= errScale;
+      return ev;
+    }) : [];
+    const all = [...noise, ...error];
+    const ch = new Float32Array(48000);
+    const step = (2 * Math.PI * (toneHz + 110 * c)) / 48000;
+    for (let i = 0; i < 48000; i++) {
+      let sum = 0.05 * Math.sin(step * i);
+      for (let m = 0; m < all.length; m++) sum += all[m][i];
+      ch[i] = sum;
+    }
+    return ch;
   });
-  return { sound: sound(false), coded: sound(true) };
+  cached = { sound: sound(false), coded: sound(true) };
+  noiseTrackCache.set(cacheKey, cached);
+  return cached;
 }
 
-function filmOfNoise({ cut, ...options } = {}) {
+function filmOfNoise(opts = {}) {
+  const cacheKey = JSON.stringify(opts);
+  let cached = filmNoiseCache.get(cacheKey);
+  if (cached) return cached;
+  const { cut, ...options } = opts;
   const { sound, coded } = noiseSoundtrack(options);
   const scale = 10 ** (normalizeLoudness(audio(sound.map((x) => x.slice())), 'mp4a').gain / 20);
-  return coded.map((x) => (cut ? lowPass(x, cut) : x).map((v) => v * scale));
+  cached = coded.map((x) => {
+    const src = cut ? lowPass(x, cut) : x;
+    const out = new Float32Array(src.length);
+    for (let i = 0; i < src.length; i++) out[i] = src[i] * scale;
+    return out;
+  });
+  filmNoiseCache.set(cacheKey, cached);
+  return cached;
 }
 
+const lowPassKernelCache = new Map();
 /** `x` through a linear-phase low-pass at `hz`: a 511-tap Blackman-windowed sinc, as steep as a codec's cut. */
 function lowPass(x, hz) {
-  const M = 255, w = (2 * hz) / 48000;
-  const h = Array.from({ length: 2 * M + 1 }, (_, j) => {
-    const t = j - M, blackman = 0.42 - 0.5 * Math.cos((Math.PI * j) / M) + 0.08 * Math.cos((2 * Math.PI * j) / M);
-    return (t ? Math.sin(Math.PI * w * t) / (Math.PI * t) : w) * blackman;
-  });
-  return x.map((_, i) => { let y = 0; for (let j = 0; j <= 2 * M; j++) { const k = i + j - M; if (k >= 0 && k < x.length) y += h[j] * x[k]; } return y; });
+  const M = 255;
+  let h = lowPassKernelCache.get(hz);
+  if (!h) {
+    const w = (2 * hz) / 48000;
+    h = new Float64Array(2 * M + 1);
+    for (let j = 0; j <= 2 * M; j++) {
+      const t = j - M, blackman = 0.42 - 0.5 * Math.cos((Math.PI * j) / M) + 0.08 * Math.cos((2 * Math.PI * j) / M);
+      h[j] = (t ? Math.sin(Math.PI * w * t) / (Math.PI * t) : w) * blackman;
+    }
+    lowPassKernelCache.set(hz, h);
+  }
+  const len = x.length;
+  const out = new Float32Array(len);
+  const taps = 2 * M;
+  for (let i = 0; i < len; i++) {
+    let y = 0;
+    const jMin = i < M ? M - i : 0;
+    const jMax = i + M >= len ? len - 1 - i + M : taps;
+    for (let j = jMin; j <= jMax; j++) {
+      y += h[j] * x[i + j - M];
+    }
+    out[i] = y;
+  }
+  return out;
 }
 
 test('a noise voice replays by what a perceptual codec keeps of it, and a different one still differs', async () => {

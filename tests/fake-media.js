@@ -189,13 +189,36 @@ const MIX = {
  * source-over.
  */
 function blend(px, p, rgb, a, op = 'source-over') {
-  const da = px[p + 3] / 255;
+  if (a <= 0) return;
+  let r0 = rgb[0], r1 = rgb[1], r2 = rgb[2];
+  const daByte = px[p + 3];
+  if (op === 'source-over') {
+    if (a >= 1) {
+      px[p] = r0; px[p + 1] = r1; px[p + 2] = r2; px[p + 3] = 255;
+      return;
+    }
+    if (daByte === 0) {
+      px[p] = r0; px[p + 1] = r1; px[p + 2] = r2; px[p + 3] = a * 255;
+      return;
+    }
+  }
+  const da = daByte / 255;
   if (MIX[op] && da) {
-    const m = MIX[op]([0, 1, 2].map((c) => px[p + c] / 255), rgb.map((v) => v / 255));
-    rgb = rgb.map((v, c) => (1 - da) * v + da * 255 * m[c]);
+    const m = MIX[op]([px[p] / 255, px[p + 1] / 255, px[p + 2] / 255], [r0 / 255, r1 / 255, r2 / 255]);
+    const inv = 1 - da, s = da * 255;
+    r0 = inv * r0 + s * m[0];
+    r1 = inv * r1 + s * m[1];
+    r2 = inv * r2 + s * m[2];
   }
   const oa = a + da * (1 - a);
-  rgb.forEach((v, c) => { px[p + c] = oa ? (v * a + px[p + c] * da * (1 - a)) / oa : 0; });
+  if (oa) {
+    const k = da * (1 - a);
+    px[p] = (r0 * a + px[p] * k) / oa;
+    px[p + 1] = (r1 * a + px[p + 1] * k) / oa;
+    px[p + 2] = (r2 * a + px[p + 2] * k) / oa;
+  } else {
+    px[p] = 0; px[p + 1] = 0; px[p + 2] = 0;
+  }
   px[p + 3] = oa * 255;
 }
 
@@ -250,9 +273,51 @@ function fakeCanvas(canvas, surface, { webgl = false, onContext = () => {} } = {
     if (!det) return;
     const [u0, u1] = w < 0 ? [x + w, x] : [x, x + w];
     const [v0, v1] = h < 0 ? [y + h, y] : [y, y + h];
+    const px = pixels();
+    if (b === 0 && c === 0 && a > 0 && d > 0 && each.length <= 2) {
+      const i0 = Math.max(0, Math.ceil(a * u0 + e - 0.5));
+      const i1 = Math.min(canvas.width, Math.ceil(a * u1 + e - 0.5));
+      const j0 = Math.max(0, Math.ceil(d * v0 + f - 0.5));
+      const j1 = Math.min(canvas.height, Math.ceil(d * v1 + f - 0.5));
+      const area = (i1 - i0) * (j1 - j0);
+      if (area > 4096) {
+        const pZero = new Uint8ClampedArray(4);
+        const pOne = Uint8ClampedArray.of(255, 255, 255, 255);
+        each(pZero, 0);
+        each(pOne, 0);
+        const W = canvas.width;
+        // Opaque source-over or clearRect: pZero === pOne, so every pixel gets the constant 32-bit RGBA word.
+        if (pZero[0] === pOne[0] && pZero[1] === pOne[1] && pZero[2] === pOne[2] && pZero[3] === pOne[3]) {
+          const word = new Uint32Array(pZero.buffer)[0];
+          const u32 = new Uint32Array(px.buffer, px.byteOffset, px.byteLength >> 2);
+          if (i0 === 0 && i1 === W) u32.fill(word, j0 * W, j1 * W);
+          else for (let j = j0; j < j1; j++) u32.fill(word, j * W + i0, j * W + i1);
+          return;
+        }
+        // Translucent source-over constant colour: pZero holds [r, g, b, round(alpha * 255)].
+        const alpha = pZero[3] / 255;
+        if (alpha > 0 && pZero[3] < 255) {
+          const r0 = pZero[0], r1 = pZero[1], r2 = pZero[2];
+          for (let j = j0; j < j1; j++) {
+            for (let p = (j * W + i0) * 4, pEnd = (j * W + i1) * 4; p < pEnd; p += 4) {
+              const daByte = px[p + 3];
+              if (daByte === 0) {
+                px[p] = r0; px[p + 1] = r1; px[p + 2] = r2; px[p + 3] = pZero[3];
+              } else {
+                const da = daByte / 255, k = da * (1 - alpha), oa = alpha + k;
+                px[p] = (r0 * alpha + px[p] * k) / oa;
+                px[p + 1] = (r1 * alpha + px[p + 1] * k) / oa;
+                px[p + 2] = (r2 * alpha + px[p + 2] * k) / oa;
+                px[p + 3] = oa * 255;
+              }
+            }
+          }
+          return;
+        }
+      }
+    }
     const xs = [u0, u1].flatMap((u) => [v0, v1].map((v) => a * u + c * v + e));
     const ys = [u0, u1].flatMap((u) => [v0, v1].map((v) => b * u + d * v + f));
-    const px = pixels();
     for (let j = Math.max(0, Math.floor(Math.min(...ys))); j < Math.min(canvas.height, Math.ceil(Math.max(...ys))); j++) {
       for (let i = Math.max(0, Math.floor(Math.min(...xs))); i < Math.min(canvas.width, Math.ceil(Math.max(...xs))); i++) {
         const X = i + 0.5 - e, Y = j + 0.5 - f;
@@ -281,7 +346,22 @@ function fakeCanvas(canvas, surface, { webgl = false, onContext = () => {} } = {
       restore() { const s = kept.pop(); if (s) STATE.forEach((k, i) => { this[k] = s[i]; }); base.restore.call(this); },
       reset() { kept.length = 0; this.imageSmoothingEnabled = true; pixels().fill(0); if (base.reset) base.reset.call(this); },
       clearRect(x, y, w, h) {
-        cover(this.getTransform(), x, y, w, h, (px, p) => px.fill(0, p, p + 4));
+        const m = this.getTransform();
+        if (m.b === 0 && m.c === 0 && m.a > 0 && m.d > 0) {
+          const u0 = w < 0 ? x + w : x, u1 = w < 0 ? x : x + w;
+          const v0 = h < 0 ? y + h : y, v1 = h < 0 ? y : y + h;
+          const i0 = Math.max(0, Math.ceil(m.a * u0 + m.e - 0.5));
+          const i1 = Math.min(canvas.width, Math.ceil(m.a * u1 + m.e - 0.5));
+          const j0 = Math.max(0, Math.ceil(m.d * v0 + m.f - 0.5));
+          const j1 = Math.min(canvas.height, Math.ceil(m.d * v1 + m.f - 0.5));
+          if (i0 < i1 && j0 < j1) {
+            const px = pixels(), W = canvas.width;
+            if (i0 === 0 && i1 === W) px.fill(0, j0 * W * 4, j1 * W * 4);
+            else for (let j = j0; j < j1; j++) px.fill(0, (j * W + i0) * 4, (j * W + i1) * 4);
+          }
+        } else {
+          cover(m, x, y, w, h, (px, p) => px.fill(0, p, p + 4));
+        }
         if (base.clearRect) base.clearRect.call(this, x, y, w, h);
       },
       fillRect(x, y, w, h) {
@@ -349,22 +429,34 @@ function fakeCanvas(canvas, surface, { webgl = false, onContext = () => {} } = {
         sourceOver(this);
         const px = pixels();
         if (dw !== sw || dh !== sh) {
+          const srcPx = src.pixels, srcW = src.width, srcH = src.height, dstW = canvas.width, dstH = canvas.height, ga = this.globalAlpha;
           for (let j = 0; j < dh; j++) {
+            const Y = y0 + j;
+            if (Y < 0 || Y >= dstH) continue;
+            const vStart = Math.ceil(sy + (j * sh) / dh - 0.5);
+            const vLimit = sy + ((j + 1) * sh) / dh - 0.5;
             for (let i = 0; i < dw; i++) {
-              const [X, Y] = [x0 + i, y0 + j];
-              if (X < 0 || Y < 0 || X >= canvas.width || Y >= canvas.height) continue;
-              const sum = [0, 0, 0, 0];
-              let count = 0;
-              for (let v = Math.ceil(sy + (j * sh) / dh - 0.5); v + 0.5 < sy + ((j + 1) * sh) / dh; v++) {
-                for (let u = Math.ceil(sx + (i * sw) / dw - 0.5); u + 0.5 < sx + ((i + 1) * sw) / dw; u++) {
+              const X = x0 + i;
+              if (X < 0 || X >= dstW) continue;
+              let s0 = 0, s1 = 0, s2 = 0, s3 = 0, count = 0;
+              const uStart = Math.ceil(sx + (i * sw) / dw - 0.5);
+              const uLimit = sx + ((i + 1) * sw) / dw - 0.5;
+              for (let v = vStart; v < vLimit; v++) {
+                const vIn = v >= 0 && v < srcH;
+                const rowBase = v * srcW;
+                for (let u = uStart; u < uLimit; u++) {
                   count++;
-                  if (u < 0 || v < 0 || u >= src.width || v >= src.height) continue;
-                  const s = (v * src.width + u) * 4, w = src.pixels[s + 3];
-                  for (let k = 0; k < 3; k++) sum[k] += src.pixels[s + k] * w;
-                  sum[3] += w;
+                  if (!vIn || u < 0 || u >= srcW) continue;
+                  const s = (rowBase + u) * 4, w = srcPx[s + 3];
+                  if (w) {
+                    s0 += srcPx[s] * w;
+                    s1 += srcPx[s + 1] * w;
+                    s2 += srcPx[s + 2] * w;
+                    s3 += w;
+                  }
                 }
               }
-              if (sum[3]) blend(px, (Y * canvas.width + X) * 4, sum.slice(0, 3).map((t) => t / sum[3]), (sum[3] / count / 255) * this.globalAlpha);
+              if (s3) blend(px, (Y * dstW + X) * 4, [s0 / s3, s1 / s3, s2 / s3], (s3 / count / 255) * ga);
             }
           }
           if (base.drawImage) base.drawImage.call(this, src, ...args);
@@ -419,17 +511,24 @@ function fakeCanvas(canvas, surface, { webgl = false, onContext = () => {} } = {
 /** RGBA pixels as I420 in BT.709, limited or full range: luma per pixel, chroma per 2x2 block. */
 function i420(px, w, h, full) {
   const kr = 0.2126, kb = 0.0722, kg = 1 - kr - kb;
-  const [ys, y0, cs] = full ? [255, 0, 255] : [219, 16, 224];
-  const out = new Uint8ClampedArray(w * h * 1.5);
-  const u = w * h, v = u + (w * h) / 4;
-  for (let p = 0; p < w * h; p++) out[p] = y0 + (ys * (kr * px[4 * p] + kg * px[4 * p + 1] + kb * px[4 * p + 2])) / 255;
+  const ys = full ? 255 : 219, y0 = full ? 0 : 16, cs = full ? 255 : 224;
+  const cbScale = cs / (2 * (1 - kb)) / 255, crScale = cs / (2 * (1 - kr)) / 255, yScale = ys / 255;
+  const total = w * h;
+  const out = new Uint8ClampedArray(total * 1.5);
+  const u = total, v = u + (total >> 2), halfW = w >> 1, rowBytes = w * 4;
+  for (let p = 0, p4 = 0; p < total; p++, p4 += 4) {
+    out[p] = y0 + yScale * (kr * px[p4] + kg * px[p4 + 1] + kb * px[p4 + 2]);
+  }
   for (let y = 0; y < h; y += 2) {
-    for (let x = 0; x < w; x += 2) {
-      const at = [y * w + x, y * w + x + 1, (y + 1) * w + x, (y + 1) * w + x + 1].map((p) => 4 * p);
-      const [r, g, b] = [0, 1, 2].map((c) => at.reduce((s, p) => s + px[p + c], 0) / 4);
+    let p0 = y * rowBytes, cIdx = (y >> 1) * halfW;
+    for (let x = 0; x < w; x += 2, p0 += 8, cIdx++) {
+      const p1 = p0 + 4, p2 = p0 + rowBytes, p3 = p2 + 4;
+      const r = (px[p0] + px[p1] + px[p2] + px[p3]) * 0.25;
+      const g = (px[p0 + 1] + px[p1 + 1] + px[p2 + 1] + px[p3 + 1]) * 0.25;
+      const b = (px[p0 + 2] + px[p1 + 2] + px[p2 + 2] + px[p3 + 2]) * 0.25;
       const l = kr * r + kg * g + kb * b;
-      out[u + (y / 2) * (w / 2) + x / 2] = 128 + (cs * (b - l)) / (2 * (1 - kb)) / 255;
-      out[v + (y / 2) * (w / 2) + x / 2] = 128 + (cs * (r - l)) / (2 * (1 - kr)) / 255;
+      out[u + cIdx] = 128 + (b - l) * cbScale;
+      out[v + cIdx] = 128 + (r - l) * crScale;
     }
   }
   return out;

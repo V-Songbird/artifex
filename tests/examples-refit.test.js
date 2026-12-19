@@ -4,9 +4,27 @@ const test = require('node:test');
 const { describe } = test;
 const assert = require('node:assert');
 
-const { validate, solve, clockAt } = require('../core/piece.js');
+const { validate, solve: rawSolve, clockAt, atBox } = require('../core/piece.js');
 const { renderVector, drawFrame, playheads } = require('../core/render.js');
 const EXAMPLES = { refit: require('../examples/refit.js') };
+
+const validatedRefit = validate(EXAMPLES.refit);
+const solveCache = new Map();
+function solve(piece, seed = piece.seed, params = undefined) {
+  const key = JSON.stringify([piece.size, piece.reframe || null, seed, params || null]);
+  let entry = solveCache.get(key);
+  if (!entry) {
+    entry = rawSolve(piece, seed, params);
+    solveCache.set(key, entry);
+  }
+  return {
+    ...entry,
+    state: {
+      ...entry.state,
+      things: entry.state.things.map((th) => ({ ...th })),
+    },
+  };
+}
 
 describe('examples: refit', { concurrency: true }, () => {
 test('refit: a narrower box holds fewer of the same things, each inside it and clear of the rest', () => {
@@ -389,9 +407,11 @@ test('refit: its film casts the box\'s soft shadow down and to the right on the 
  * and `growing(id, f)` whether thing `id` is growing in at frame f, having
  * appeared after the first fill.
  */
+const refitFramesCache = new Map();
 function refitFrames(keys, params) {
-  const { atBox } = require('../core/piece.js');
-  const p = keys ? atBox(validate(EXAMPLES.refit), keys) : validate(EXAMPLES.refit);
+  const cacheKey = JSON.stringify([keys || null, params || null]);
+  if (refitFramesCache.has(cacheKey)) return refitFramesCache.get(cacheKey);
+  const p = keys ? atBox(validatedRefit, keys) : validatedRefit;
   assert.ok(p.reframe, 'refit plays a box timeline');
   const solved = solve(p, p.seed, params);
   const radius = new Map();
@@ -417,7 +437,9 @@ function refitFrames(keys, params) {
   });
   // The things drawn whole in the container at frame f.
   const held = (f) => [...frames[f].at].filter(([, q]) => q.scale === 1 && q.y >= frames[f].box.rim).map(([id]) => id);
-  return { p, solved, radius, landed, grown, growing, frames, held, frame: (t) => Math.round(t * (frames.length - 1)) };
+  const out = { p, solved, radius, landed, grown, growing, frames, held, frame: (t) => Math.round(t * (frames.length - 1)) };
+  refitFramesCache.set(cacheKey, out);
+  return out;
 }
 
 /**

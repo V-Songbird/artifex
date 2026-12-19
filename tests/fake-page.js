@@ -12,6 +12,18 @@ const { html, bundle } = require('../tools/build-page.js');
 // A PNG's signature and IEND, enough for the page to add its recipe.
 const PNG_STUB = () => Uint8Array.of(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82);
 
+// Precompile the 2 MB base page script once per worker process; per-call module
+// overrides run via __artifexOverrides(__def) before the page boots.
+let precompiledPageScript = null;
+function getPageScript() {
+  if (!precompiledPageScript) {
+    const hook = '\nif (typeof __artifexOverrides === "function") __artifexOverrides(__def);';
+    const src = html(bundle() + hook).match(/<script>([\s\S]*)<\/script>/)[1];
+    precompiledPageScript = new vm.Script(src, { filename: 'artifex-fake-page.vm.js' });
+  }
+  return precompiledPageScript;
+}
+
 /**
  * Run the built page in a vm sandbox of the host it needs, as every page test
  * does. Every element is a fakeCanvas over nullSurface, `width` by `height`,
@@ -41,7 +53,11 @@ function fakePage({
   }, Object.getOwnPropertyDescriptors(fields(tag))), nullSurface, { onContext });
   const pngButton = element('button');
   pngButton.dataset.png = '1';
-  const sandbox = {
+  const overrideEntries = Object.entries(modules);
+  const overrideCode = overrideEntries.length
+    ? overrideEntries.map(([name, mod]) => `__def(${JSON.stringify(name)}, ${mod.toString()});`).join('\n')
+    : '';
+  const sandbox = vm.createContext({
     window, Blob,
     document: {
       body: element('body'),
@@ -56,10 +72,13 @@ function fakePage({
     setTimeout(callback) { callback(); },
     clearTimeout() {},
     addEventListener() {},
+    __artifexOverrides: overrideCode
+      ? (__def) => vm.runInContext(`(function(__def) {\n${overrideCode}\n})`, sandbox)(__def)
+      : undefined,
     ...globals,
-  };
-  const overrides = Object.entries(modules).map(([name, module]) => `\n__def(${JSON.stringify(name)}, ${module.toString()});`).join('');
-  vm.runInNewContext(html(bundle() + overrides).match(/<script>([\s\S]*)<\/script>/)[1], sandbox);
+  });
+  getPageScript().runInContext(sandbox);
+  delete sandbox.__artifexOverrides;
   const frame = (timestamp) => {
     const pending = [...frames.values()];
     frames.clear();
