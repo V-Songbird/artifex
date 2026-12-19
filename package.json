@@ -42,7 +42,12 @@
     "!tools/render-examples.js",
     "!tools/markdown-samples.js",
     "!tools/ax.js",
-    "!tools/parity.js"
+    "!tools/parity.js",
+    "!tools/lib/null-surface.js",
+    "!tools/fixtures/field-probe.cjs",
+    "!tools/fixtures/lattice-probe.cjs",
+    "!tools/fixtures/optics-probe.cjs",
+    "!tools/fixtures/rig-probe.cjs"
   ],
   "exports": {
     ".": "./tools/work.js",

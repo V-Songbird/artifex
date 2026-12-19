@@ -9,6 +9,7 @@
     {
       "name": "artifex",
       "source": "./",
+      "version": "0.6.0",
       "description": "Art from code: one seeded piece draws a page, a PNG, an SVG and a film with sound, and each file carries the recipe that redraws it."
     }
   ]

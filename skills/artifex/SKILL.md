@@ -40,8 +40,8 @@ Run `node "<library root>/tools/cli.js" --help --json` for all commands; each to
 
 | Goal | Command (`node "<library root>/tools/…"`) |
 |---|---|
-| 0-dep HTML player/studio | `build-page.js --player "./my-piece.cjs"` (`--player` omits studio; or `?player=1`) |
-| PNG still or plotter SVG | `still-cli.js "./my-piece.cjs" --scale 8` or `--out "./my-piece.svg"` (`--check`; [stills, checks, layers](reference/library.md#stills-checks-and-layers)) |
+| 0-dep HTML player/studio | `build-page.js --player "./my-piece.cjs"` (`--player` omits studio and unreached modules; or `?player=1` on full page) |
+| PNG still or SVG | `still-cli.js "./my-piece.cjs" --scale 8` or `--out "./my-piece.svg"` (`--check`; run `plotSVG` post-`replay`; [stills, checks, layers](reference/library.md#stills-checks-and-layers)) |
 | Frame-exact MP4 + audio | `film-cli.js "./my-piece.cjs" --check` (long edge 1920 px unless `--scale`) |
 | Sweeps, strips & metrics | `contact-sheet.js "./my-piece.cjs" --inspect` · `contact-sheet.js "./my-piece.cjs" 9 0.5 --png --json` |
 | Editable local folder | `edition.js "./my-piece.cjs" --out "./v1"` (`--from`, `--set`, `--settings`, `--check`, `--restore`, `--expect`) |

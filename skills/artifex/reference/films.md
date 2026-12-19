@@ -26,19 +26,15 @@ Strip metrics check mechanical invariants (`error: null`, holds, flashes, audio 
 
 ## Optional `film-scaffold.cjs` schemas
 
-`skills/artifex/film-scaffold.cjs` is optional; pieces may export directly using `core/*`. Scaffold tables populate `state.cues`:
-
-### The treatment
-
-`TREATMENT` holds optional scaffold setup metadata.
+`skills/artifex/film-scaffold.cjs` is optional; pieces may export directly using `core/*`. `filmScaffold` (`core/film-scaffold.js`) populates `state.cues` from `SHOTS`, `TEMPO`, `HORIZON`, `ELEMENTS`, `BEATS`, `LEFT_OPEN`, `LINT`, `FOCUS`, `BLOCKING`, `CAMERA`, `SOUNDS`, `CUSTOM_SOUNDS`, `CONTACTS`, `ROOM`/`ROOMS`, `SEND`, `DUCK`, `PAINT` and `GROUND`:
 
 ### Colour across the film
 
-`PALETTE` maps named colour keys exposed on state for strip diagnostics.
+No separate palette table exists; `GROUND` and `PAINT` set colours directly. For two-value films, a top-level `// two values: <darkL>, <lightL>` comment sets the default OKLCh lightness thresholds for time-strip diagnostics (`--two-values`).
 
 ### Plan the film
 
-`SHOTS`, `ELEMENTS`, `ROOM`/`ROOMS` (`room` or `reverb`) and `SOUNDS` (`voice`, `ambience`, `pluck`, `formant`, `bowed`, `reed`, `impact`, `shaker`, `friction`, `bubble`, `wind`, `chip`, `foley` or `instrument`, with `gain`, `pan`, `wet`, `lead`, `trail`, `offscreen`) populate `state.cues`.
+`SHOTS`, `TEMPO`, `HORIZON`, `ELEMENTS`, `CONTACTS`, `CAMERA`, `ROOM`/`ROOMS` (`room` or `reverb`, `SEND`, `DUCK`) and `SOUNDS` populate `state.cues`. Each `SOUNDS` row takes `at` (and optional `cause`, `offscreen`, `lead`, `trail`, `wet`, `pan`, `gain`, `role`) plus one of the 19 sound engine keys: `pluck`, `struck`, `subtractive`, `voice`, `ambience`, `formant`, `bowed`, `reed`, `impact`, `drum`, `shaker`, `friction`, `bubble`, `wind`, `texture`, `chip`, `instrument`, `foley` or `custom` (`CUSTOM_SOUNDS`).
 
 ### Plan intensity with the story
 

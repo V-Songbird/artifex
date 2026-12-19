@@ -24,7 +24,7 @@ Open `out/index.html` in a browser to explore examples and export artwork.
 
 | Format | Command | Runtime required | Limits & exclusions | Replay verification (`artifex replay`) |
 | --- | --- | --- | --- | --- |
-| **HTML page** | `artifex page` / `npm run page` | Node 22+ only | Self-contained bundle; external pieces bundle only reached modules (`reach()`). | N/A (exported files carry replay manifests) |
+| **HTML page** | `artifex page [--player]` / `npm run page` | Node 22+ only | Self-contained bundle; external pieces bundle only reached modules (`reach()`), and `--player` builds a full-window player without studio controls or exports. | N/A (exported files carry replay manifests) |
 | **SVG** | `artifex still <piece> --out out.svg` | Node 22+ only | Requires `'vector'` in `outputs`; `VectorSurface` refuses raster calls/text (`use core/stroke-font.js`) and shadows/filters. | Byte-for-byte SVG redraw in Node |
 | **PNG** | `artifex still <piece>` · `artifex seeds ... --png` | Node 22+ & Edge/Chrome | Full Canvas2D raster surface at any positive finite `--scale`. | Edge redraw with bounded GPU noise (<= 4 levels on 0.2% of pixels) |
 | **MP4 + audio** | `artifex film <piece>` | Node 22+ & Edge/Chrome (WebCodecs H.264 + AAC/Opus) | Animated pieces (`time`); WebM video-only browser fallback without H.264. | Up to **24 evenly spaced frames** at **240 px wide** (>= 30 dB PSNR) + block audio check |
@@ -138,9 +138,9 @@ To install the engine in a Node.js 22 or later project:
 npm install artifex-engine
 ```
 
-Import modules as `artifex-engine/core/<file>.js` or `artifex-engine/styles/kit.js`. The package built from this repository also carries the command-line tools, the registered examples and the agent skill behind one command. In a project that installed it, `npx --no-install artifex --help` lists every command in one line each, and `npx --no-install artifex still automaton --out automaton.svg` saves an example's frame in the current folder; `--no-install` keeps npx from fetching another package named `artifex`.
+Import modules as `artifex-engine/core/<file>.js` or `artifex-engine/styles/kit.js`. The package built from this repository also carries the command-line tools, the registered examples and the agent skill behind one command. In a project that installed it, `npx --no-install artifex --help` lists every command in one line each (`--help --json` prints each command's summary and usage as JSON), and `npx --no-install artifex still automaton --out automaton.svg` saves an example's frame in the current folder; `--no-install` keeps npx from fetching another package named `artifex`.
 
-With a local install, use `require('artifex-engine')` in Node (`work`, `observe`, `view`, `compare`, `open`, `png`, `wav`) — see [Work on a piece in Node](docs/apis/work.md) for tutorials and [Editable editions](docs/knowledge/command-line-tools.md#editable-editions) for `artifex edition`. Use only trusted code.
+With a local install, use `require('artifex-engine')` in Node (`work`, `observe`, `view`, `compare`, `open`, `png`, `wav`) — see [Work on a piece in Node](docs/apis/work.md) for tutorials, [Editable editions](docs/knowledge/command-line-tools.md#editable-editions) for `artifex edition` (`npm run edition` in a checkout), and [View a local file](docs/knowledge/command-line-tools.md#view-a-local-file) for `artifex view` (`npm run view` in a checkout). Use only trusted code.
 
 ## Render and compare
 
@@ -181,7 +181,7 @@ From the repository root:
 npm run check
 ```
 
-This runs lint and the Node test suite (`npm run lint` for unread declarations and contract keys; `npm run test:changed` for change-scoped tests). Pass `--json` to supported CLI tools for one compact machine-readable record per run. See [contributing](docs/CONTRIBUTING.md) for change guidance, [command-line tools](docs/knowledge/command-line-tools.md) for CLI flags and JSON schemas, and [development](docs/knowledge/development.md) for all commands.
+This runs lint and the Node test suite (`npm run lint` for unread declarations and contract keys; `npm run test:changed` for change-scoped tests). Pass `--json` to supported CLI tools for one compact machine-readable record per run, or `--help --json` for usage records. See [contributing](docs/CONTRIBUTING.md) for change guidance, [command-line tools](docs/knowledge/command-line-tools.md) for CLI flags and JSON schemas, and [development](docs/knowledge/development.md) for all commands.
 
 ## Support
 

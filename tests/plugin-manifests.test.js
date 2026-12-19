@@ -51,7 +51,8 @@ function disagreements(rows) {
 test('name, version and description agree across every manifest, catalog, package.json and skill', () => {
   const rows = stated();
   assert.ok(rows.name.length >= 5, 'fewer than 5 places state the name: ' + rows.name.map(([where]) => where).join(', '));
-  assert.ok(rows.version.length >= 5, 'fewer than 5 places state the version: ' + rows.version.map(([where]) => where).join(', '));
+  assert.ok(rows.version.length >= 6, 'fewer than 6 places state the version: ' + rows.version.map(([where]) => where).join(', '));
+  assert.ok(rows.version.some(([where]) => where === '.claude-plugin/marketplace.json plugins[0]'), 'missing version in .claude-plugin/marketplace.json plugins[0]');
   assert.ok(rows.description.length >= 4, 'fewer than 4 places state the description: ' + rows.description.map(([where]) => where).join(', '));
   assert.deepStrictEqual(disagreements(rows), []);
 });
