@@ -137,7 +137,7 @@ function wav(sampleRate, channels, options = {}) {
     for (const channel of captured) {
       const value = channel[i];
       const sample = normalize ? (maximum ? value / maximum * peak * (scale - 1) : 0) : value * scale;
-      out.writeIntLE(Math.min(scale - 1, Math.round(sample)), offset, bytes);
+      out.writeIntLE(Math.max(-scale, Math.min(scale - 1, Math.round(sample))), offset, bytes);
       offset += bytes;
     }
   }

@@ -2846,6 +2846,9 @@ function main(argv = process.argv.slice(2)) {
     const roots = ['core/piece.js', 'core/render.js'];
     if (!external || external.piece.play) roots.push('core/play.js', 'core/sound.js', 'core/rand.js');
     ids = reach([...roots, ...(external ? external.library : ['examples/index.js'])], omit);
+  } else if (!external) {
+    const reached = new Set(reach([...SHELL_MODULES, 'examples/index.js'], omit));
+    if (!reached.has('core/film-scaffold.js')) ids = ids.filter((id) => id !== 'core/film-scaffold.js');
   }
   const page = html(bundle(external, ids, { omit }), { ...(external ? { count: 1 } : {}), standalone });
   checkParses(page);

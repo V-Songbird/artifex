@@ -1,26 +1,25 @@
 'use strict';
 
-const { crc32, inflateSync } = require('node:zlib');
+const zlib = require('node:zlib');
 const { createHash } = require('node:crypto');
-const { decodePng } = require('../measure-reference.js');
 const MAX_PIXELS = 50000000;
 
 function fail(message) { throw new Error('view: ' + message); }
 
-// decodePng expands samples to RGBA8. Check the container first so it never
-// discards low bits, extra frames, colour transforms or excess scanlines.
+// Check the container and expand samples to RGBA8 in a single inflate pass
+// so low bits, extra frames, colour transforms or excess scanlines are never discarded.
 function readPng(b, name) {
   const bad = (why) => fail(name + ' PNG: ' + why);
   if (!Buffer.isBuffer(b) || b.length < 33 || b.toString('hex', 0, 8) !== '89504e470d0a1a0a') bad('expected PNG bytes');
   const w = b.readUInt32BE(16), h = b.readUInt32BE(20), depth = b[24], type = b[25];
   const seen = new Set(), parts = [];
-  let previous, colours = 0;
+  let previous, colours = 0, plte = null, trns = null;
   for (let at = 8; at < b.length;) {
     if (at + 12 > b.length) bad('incomplete chunk');
     const size = b.readUInt32BE(at), end = at + 8 + size;
     const tag = b.toString('latin1', at + 4, at + 8);
     if (end + 4 > b.length || !/^[a-zA-Z]{2}[A-Z][a-zA-Z]$/.test(tag)) bad('invalid chunk');
-    if (crc32(b.subarray(at + 4, end)) !== b.readUInt32BE(end)) bad(tag + ' checksum mismatch');
+    if (zlib.crc32(b.subarray(at + 4, end)) !== b.readUInt32BE(end)) bad(tag + ' checksum mismatch');
     const data = b.subarray(at + 8, end);
     if (at === 8 && tag !== 'IHDR') bad('missing header');
     if (['acTL', 'fcTL', 'fdAT'].includes(tag)) bad('animated PNG is unsupported');
@@ -36,9 +35,11 @@ function readPng(b, name) {
     } else if (tag === 'PLTE') {
       colours = size / 3;
       if (!size || size % 3 || colours > 2 ** depth || [0, 4].includes(type) || seen.has('tRNS')) bad('invalid palette');
+      plte = data;
     } else if (tag === 'tRNS') {
       if (type === 3 ? !size || size > colours : size !== ({ 0: 2, 2: 6 })[type]) bad('invalid transparency');
       if (type !== 3) for (let i = 0; i < size; i += 2) if (data.readUInt16BE(i) >= 2 ** depth) bad('invalid transparency key');
+      trns = data;
     } else if (tag === 'IDAT') {
       if (parts.length && previous !== tag) bad('interrupted image data');
       parts.push(data);
@@ -56,15 +57,64 @@ function readPng(b, name) {
     at = end + 4;
   }
   if (!parts.length || previous !== 'IEND') bad('missing image data or end');
+  if (type === 3 && !plte) bad('missing palette');
   const channels = [1, 0, 3, 1, 2, 0, 4][type];
-  const expected = h * (1 + Math.ceil(w * depth * channels / 8));
+  const stride = Math.ceil(w * channels * depth / 8);
+  const expected = h * (1 + stride);
   const compressed = Buffer.concat(parts);
-  let raw;
-  try { raw = inflateSync(compressed, { maxOutputLength: expected, info: true }); }
+  let inflated;
+  try { inflated = zlib.inflateSync(compressed, { maxOutputLength: expected, info: true }); }
   catch { bad('invalid or oversized image data'); }
-  if (raw.buffer.length !== expected || raw.engine.bytesWritten !== compressed.length) bad('image data length mismatch');
-  try { return decodePng(b, name); }
-  catch (e) { fail(e.message.replace(/^measure: /, '')); }
+  if (inflated.buffer.length !== expected || inflated.engine.bytesWritten !== compressed.length) bad('image data length mismatch');
+  const raw = inflated.buffer;
+  const bpp = Math.max(1, (channels * depth) >> 3);
+  const data = new Uint8Array(stride * h);
+  for (let y = 0; y < h; y++) {
+    const filter = raw[y * (stride + 1)];
+    if (filter > 4) bad(`row ${y} has invalid filter ${filter}`);
+    const src = y * (stride + 1) + 1, row = y * stride;
+    for (let i = 0; i < stride; i++) {
+      const a = i >= bpp ? data[row + i - bpp] : 0;
+      const u = y ? data[row - stride + i] : 0;
+      let v = raw[src + i];
+      if (filter === 1) v += a;
+      else if (filter === 2) v += u;
+      else if (filter === 3) v += (a + u) >> 1;
+      else if (filter === 4) {
+        const c = i >= bpp && y ? data[row - stride + i - bpp] : 0;
+        const pa = Math.abs(u - c), pb = Math.abs(a - c), pc = Math.abs(a + u - 2 * c);
+        v += pa <= pb && pa <= pc ? a : pb <= pc ? u : c;
+      }
+      data[row + i] = v;
+    }
+  }
+  const sample = depth === 8 ? (row, i) => data[row + i]
+    : (row, i) => (data[row + ((i * depth) >> 3)] >> (8 - depth - ((i * depth) & 7))) & ((1 << depth) - 1);
+  const to8 = depth === 8 ? (v) => v : (v) => Math.round(v * 255 / ((1 << depth) - 1));
+  const key = trns && type === 0 ? [trns.readUInt16BE(0)]
+    : trns && type === 2 ? [trns.readUInt16BE(0), trns.readUInt16BE(2), trns.readUInt16BE(4)] : null;
+  const rgba = new Uint8Array(w * h * 4);
+  for (let y = 0, o = 0; y < h; y++) {
+    const row = y * stride;
+    for (let x = 0; x < w; x++, o += 4) {
+      const s = x * channels;
+      if (type === 3) {
+        const i = sample(row, s);
+        if (i >= colours) bad(`pixel ${x}, ${y} uses palette index ${i} outside ${colours}`);
+        rgba[o] = plte[3 * i]; rgba[o + 1] = plte[3 * i + 1]; rgba[o + 2] = plte[3 * i + 2];
+        rgba[o + 3] = trns && i < trns.length ? trns[i] : 255;
+      } else if (type === 0 || type === 4) {
+        const g = sample(row, s);
+        rgba[o] = rgba[o + 1] = rgba[o + 2] = to8(g);
+        rgba[o + 3] = type === 4 ? to8(sample(row, s + 1)) : key && g === key[0] ? 0 : 255;
+      } else {
+        const r = sample(row, s), g = sample(row, s + 1), bl = sample(row, s + 2);
+        rgba[o] = to8(r); rgba[o + 1] = to8(g); rgba[o + 2] = to8(bl);
+        rgba[o + 3] = type === 6 ? to8(sample(row, s + 3)) : key && r === key[0] && g === key[1] && bl === key[2] ? 0 : 255;
+      }
+    }
+  }
+  return { w, h, rgba };
 }
 
 function extend(bounds, x, y) {

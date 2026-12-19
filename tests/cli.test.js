@@ -1802,3 +1802,101 @@ test('run sessions expose inspect, seeds and replay through the shared browser q
     assert.equal((await s.replay('test.png')).ok, false);
   } finally { await s.close(); }
 });
+
+test('edition and view: refused arguments are named, then the usage line, and human output starts with the tool name', async (t) => {
+  const edition = require('../tools/edition.js');
+  const viewTool = require('../tools/view.js');
+  for (const [args, cause] of [
+    [['--bogus'], 'edition: unknown option --bogus'],
+    [['a.cjs', '-'], 'edition: unknown option -'],
+    [['a.cjs', '--fork=1', '--out', 'd'], 'edition: unknown option --fork=1'],
+    [['a.cjs', '--out'], 'edition: --out needs a value'],
+    [['a.cjs', '--out', '--json'], 'edition: --out needs a value'],
+    [['a.cjs', '--out', ''], 'edition: --out needs a value'],
+    [['a.cjs', '--seed', '1', '--seed', '2', '--out', 'd'], 'edition: give --seed only once'],
+    [['a.cjs', 'b.cjs', '--out', 'd'], 'edition: one piece per edition, got "a.cjs" and "b.cjs"'],
+    [['a.cjs', '--out', 'd', '--format', 'pdf'], 'edition: --format takes svg, png or mp4, got pdf'],
+    [['a.cjs', '--out', 'd', '--seed', '-1'], 'edition: --seed takes a whole number from 0 to 4294967295, got -1'],
+    [['a.cjs', '--out', 'd', '--frame', '0'], 'edition: --frame takes a positive whole number for a timed still without a recording, got 0'],
+  ]) await t.test('edition ' + args.join(' '), () => assert.throws(() => edition.optionsOf(args), refusal(cause)));
+
+  for (const [args, cause] of [
+    [['--bogus'], 'view: unknown option --bogus'],
+    [['-'], 'view: unknown option -'],
+    [['a.png', '--json=1'], 'view: unknown option --json=1'],
+    [['a.png', '--out'], 'view: --out needs a value'],
+    [['a.png', '--out', '--json'], 'view: --out needs a value'],
+    [['a.png', '--out', ''], 'view: --out needs a value'],
+    [['a.png', '--json', '--json'], 'view: give --json only once'],
+    [['a.png', '--out', '1.png', '--out', '2.png'], 'view: give --out only once'],
+    [[], 'view: name the HTML, SVG, PNG or WAV file to view'],
+    [['a.png', 'b.png'], 'view: one file at a time, got "a.png" and "b.png"'],
+    [['a.html', '--width', '0'], 'view: --width needs a positive integer, got 0'],
+    [['a.html', '--timeout-ms', '5'], 'view: --timeout-ms takes an integer from 100 to 300000 milliseconds (default 60000), got 5'],
+    [['a.html', '--raster', 'fast'], 'view: --raster takes gpu or software, got fast'],
+  ]) await t.test('view ' + args.join(' '), () => assert.throws(() => viewTool.parseArgs(args), refusal(cause)));
+
+  await t.test('under --json unknown options emit unknown-option refusal records with hints', async () => {
+    const [ed, vw] = await Promise.all([
+      run('tools/edition.js', 'a.cjs', '--frm', 'one', '--json'),
+      run('tools/view.js', 'a.png', '--agains', 'b.png', '--json'),
+    ]);
+    for (const [r, tool, got, hint] of [[ed, 'edition', '--frm', '--from'], [vw, 'view', '--agains', '--against']]) {
+      assert.equal(r.status, 1, tool);
+      const rec = JSON.parse(r.stdout.trim());
+      assert.equal(rec.ok, false, tool);
+      assert.equal(rec.error.code, 'unknown-option', tool);
+      assert.equal(rec.error.got, got, tool);
+      assert.equal(rec.error.hint, hint, tool);
+    }
+  });
+
+  await t.test('human output for view and edition restore starts with the tool name', async () => {
+    const { png, wav } = require('../tools/lib/native-write.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-cli-human-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(dir, 'dot.png'), png(1, 1, { rgba: Uint8Array.of(10, 20, 30, 255) }));
+    fs.writeFileSync(path.join(dir, 'tone.wav'), wav(8000, [[0, 0.25]]));
+    const viewOut = [];
+    await viewTool.main(['dot.png'], dir, (line) => viewOut.push(line));
+    assert.match(viewOut[0], /^view: dot\.png \(png, 1 x 1\)\nPixels: 1 opaque, 1 visible; inks #0a141e \(1\)$/);
+    viewOut.length = 0;
+    await viewTool.main(['tone.wav'], dir, (line) => viewOut.push(line));
+    assert.match(viewOut[0], /^view: tone\.wav \(wav, 2 frames, 8000 Hz, 1 ch, 16-bit\)\nRange \[0, 0\.00025\] s: ch0 /);
+
+    fs.writeFileSync(path.join(dir, 'p.cjs'), "module.exports = { name: 'p', size: { w: 10, h: 10 }, outputs: ['raster', 'vector'], draw(g) { g.fillRect(0, 0, 5, 5); } };");
+    const saved = await edition.main(['p.cjs', '--out', 'ed', '--json'], dir, () => {});
+    const restoreOut = [];
+    await edition.main(['--restore', 'ed', '--expect', saved.id, '--out', 'out.svg'], dir, (line) => restoreOut.push(line));
+    assert.match(restoreOut[0], /^edition: recovered the current artwork at /);
+  });
+});
+
+test('default out/index.html gallery build omits unreached core/film-scaffold.js and observe passes command and chunked eval', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-page-default-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const r = await new Promise((resolve) => {
+    execFile(process.execPath, [path.join(ROOT, 'tools', 'build-page.js'), '--json'], { cwd: dir, env: { ...process.env, INIT_CWD: dir } },
+      (error, stdout, stderr) => resolve({ status: error ? error.code : 0, stdout, stderr }));
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const outHtml = fs.readFileSync(JSON.parse(r.stdout.trim()).outputs[0].path, 'utf8');
+  assert.equal(outHtml.includes('__def("core/film-scaffold.js"'), false);
+  assert.equal(outHtml.includes('__def("examples/index.js"'), true);
+
+  const edge = require('../tools/lib/edge-cdp.js');
+  const { observe } = require('../tools/media.js');
+  fs.writeFileSync(path.join(dir, 'obs.cjs'), "module.exports = { name: 'obs', size: { w: 2, h: 2 }, draw() {} };");
+  let seenOptions, usedInPieces = false;
+  t.mock.method(edge, 'withEdge', (_page, options, work) => {
+    seenOptions = options;
+    return work({ async send() {} }, { errors: [] });
+  });
+  t.mock.method(edge, 'waitFor', async () => {});
+  t.mock.method(edge, 'evaluateInPieces', async () => { usedInPieces = true; return [{ ok: true }]; });
+  t.mock.method(edge, 'pageErrors', () => {});
+  const res = await observe(path.join(dir, 'obs.cjs'), [{ frames: [1] }], () => 1);
+  assert.equal(seenOptions.command, 'observe');
+  assert.equal(usedInPieces, true);
+  assert.deepEqual(res, [{ ok: true }]);
+});

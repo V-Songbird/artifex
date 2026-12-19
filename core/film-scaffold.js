@@ -220,10 +220,14 @@ function filmScaffold({
             && one.every(([f, v, r = ease.linear], k) => f === two[k][0] && v === two[k][1]
               && (k === one.length - 1 || one[k + 1][0] === f || one[k + 1][1] === v || r === (two[k][2] ?? ease.linear)));
           if (tracks.length > 1 && tracks.every(([, list]) => when(list) === when(tracks[0][1]))) {
-            console.warn(`warning: every keys track of ${who} keys on frames ${when(tracks[0][1])}, so its parts move as one stiff piece: offset some of them`);
+            advise(`every keys track of ${who} keys on frames ${when(tracks[0][1])}, so its parts move as one stiff piece: offset some of them`);
           }
           tracks.forEach(([a, one], i) => tracks.slice(i + 1).forEach(([b, two]) => {
-            if (same(one, two)) console.warn(`warning: the keys tracks ${a} and ${b} of ${who} carry the same keys, so they move as twins: vary one in its frames, values or the rates of its moves`);
+            const msg = `the keys tracks ${a} and ${b} of ${who} carry the same keys, so they move as twins: vary one in its frames, values or the rates of its moves`;
+            if (LINT === 'warn') {
+              if (same(one, two)) console.warn(`warning: ${msg}`);
+              if (same(one, two)) diagnostics.push(msg);
+            } else if (same(one, two)) advise(msg);
           }));
           listOf(e.shots, `element ${who}'s shots`, 'shot names', "put its shot names in a list, such as ['first'], or leave the list out to show it in every shot");
           if (e.shots && !e.shots.length) throw new Error(`element ${who} lists no shots, so it is never drawn: name its shots, or leave the list out to show it in every shot`);
@@ -691,7 +695,7 @@ function filmScaffold({
             }
             return false;
           });
-          if (over) console.warn(`warning: the ${m.role} at ${m.at} s (${causeOf(m.cause)}) is not quieter than the sound at ${over.at} s (${causeOf(over.cause)}) it plays with: lower the ${m.role}, or bring it forward only on a beat marked forward and drop it back after`);
+          if (over) advise(`the ${m.role} at ${m.at} s (${causeOf(m.cause)}) is not quieter than the sound at ${over.at} s (${causeOf(over.cause)}) it plays with: lower the ${m.role}, or bring it forward only on a beat marked forward and drop it back after`);
         }
         // THE DUCK's events: each caused voice or pluck that sounds, at its loudest
         // on a frame of its attack and hold after its gain keys, on top through
@@ -744,18 +748,18 @@ function filmScaffold({
               if (!shows(e, f, f)) continue;
               const start = film.some((shot) => shot.start === f);
               if (!shows(e, 0, f - 1) && !named(e.name, start ? 0 : f - 1, f - 1)) {
-                console.warn(`warning: the keys track ${track} of ${called(e.name)} cuts on frame ${f}, the first frame it is seen on, so the switch is never seen: move the cut to a frame after one it is seen on, or drop the key the cut leaves`);
+                advise(`the keys track ${track} of ${called(e.name)} cuts on frame ${f}, the first frame it is seen on, so the switch is never seen: move the cut to a frame after one it is seen on, or drop the key the cut leaves`);
                 continue;
               }
               if (!shows(e, f - 1, f - 1) && (start || !named(e.name, f - 1, f - 1))) continue;
               if (beats.some((b) => b.element === e.name && b.frame === f) || sounds.some((c) => c.cause === e.name && c.frame === f)) continue;
-              console.warn(`warning: the keys track ${track} of ${called(e.name)} cuts on frame ${f} with neither a beat on ${called(e.name)} nor a sound it causes on that frame: put the switch's beat or sound on frame ${f}, or move the cut`);
+              advise(`the keys track ${track} of ${called(e.name)} cuts on frame ${f} with neither a beat on ${called(e.name)} nor a sound it causes on that frame: put the switch's beat or sound on frame ${f}, or move the cut`);
             }
           }
         }
         beats.forEach((b, i) => {
           const stings = sounds.filter((c) => c.role === 'sting' && Math.abs(c.frame - b.frame) < settle);
-          if (stings.length > 1) console.warn(`warning: beat ${i} at ${b.at} s carries ${stings.length} stings, at ${stings.map((c) => `${c.at} s`).join(', ')}: keep one`);
+          if (stings.length > 1) advise(`beat ${i} at ${b.at} s carries ${stings.length} stings, at ${stings.map((c) => `${c.at} s`).join(', ')}: keep one`);
         });
         const peak = beats.reduce((a, b) => (a && a.intensity >= b.intensity ? a : b), null);
         // Where the eye is across each cut.

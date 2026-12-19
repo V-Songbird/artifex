@@ -3,8 +3,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { parseArgs } = require('node:util');
+const { parseArgs: parseNodeArgs } = require('node:util');
 const { cli, success } = require('./record.js');
+const { callerDirectory, shown } = require('./piece-input.js');
+const { timeoutArg, rasterArg } = require('./lib/edge-cdp.js');
 const { png, preparePng, wav } = require('./lib/native-read.js');
 const { decodePng } = require('./measure-reference.js');
 
@@ -98,8 +100,7 @@ function format(bytes) {
 // Keep just the checked PNG between calls, even for a long sequence of frames.
 function framePixels(bytes) { return decodePng(bytes, 'frame').rgba; }
 
-async function view(file, options = {}, action) {
-  const cwd = process.cwd();
+async function runView(file, options = {}, action, cwd = process.cwd()) {
   const input = snapshot(file, ['html', 'svg', 'png', 'wav'], cwd);
   const type = Object.hasOwn(input, 'bytes') ? format(input.bytes) : path.extname(input.path).slice(1).toLowerCase();
   const browser = type === 'html' || type === 'svg';
@@ -187,41 +188,107 @@ async function view(file, options = {}, action) {
   return report;
 }
 
-async function main(args = process.argv.slice(2)) {
+async function view(file, options = {}, action) {
+  return runView(file, options, action, process.cwd());
+}
+
+function parseArgs(args) {
+  const fail = (message) => new Error('view: ' + message + '\n' + USAGE);
+  const flags = { json: { type: 'boolean' } };
+  for (const key of ['out', 'against', 'width', 'height', 'timeout-ms', 'raster']) flags[key] = { type: 'string' };
+  const normalized = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--') { normalized.push(...args.slice(i)); break; }
+    if (a.startsWith('--') && flags[a.slice(2)]?.type === 'string' && i + 1 < args.length && /^-\d/.test(args[i + 1])) {
+      normalized.push(a + '=' + args[++i]);
+    } else normalized.push(a);
+  }
+  let parsed;
+  try { parsed = parseNodeArgs({ args: normalized, options: flags, allowPositionals: true, tokens: true }); }
+  catch (error) {
+    const unknown = /^Unknown option '([^']+)'/.exec(error.message);
+    if (unknown) throw fail('unknown option ' + unknown[1]);
+    const noArg = /^Option '([^']+)' does not take an argument/.exec(error.message);
+    if (noArg) throw fail('unknown option ' + (args.find((a) => a === noArg[1] || a.startsWith(noArg[1] + '=')) || noArg[1]));
+    const missing = /^Option '([^' ]+)(?: <value>)?' argument (?:missing|is ambiguous)/.exec(error.message);
+    if (missing) throw fail(missing[1] + ' needs a value');
+    throw fail(error.message);
+  }
+  const { positionals, tokens } = parsed;
+  const endOfOptions = args.indexOf('--');
+  if ((endOfOptions < 0 ? args : args.slice(0, endOfOptions)).includes('-')) throw fail('unknown option -');
+  let json = false;
+  const options = {};
+  for (const token of tokens) {
+    if (token.kind !== 'option') continue;
+    if (token.name === 'json') {
+      if (json) throw fail('give --json only once');
+      json = true;
+      continue;
+    }
+    const key = token.name === 'timeout-ms' ? 'timeoutMs' : token.name;
+    if (Object.hasOwn(options, key)) throw fail('give --' + token.name + ' only once');
+    if (token.value === '') throw fail('--' + token.name + ' needs a value');
+    if (['width', 'height'].includes(key)) {
+      if (!/^[1-9]\d*$/.test(token.value) || !Number.isSafeInteger(Number(token.value))) {
+        throw fail('--' + token.name + ' needs a positive integer, got ' + token.value);
+      }
+      options[key] = Number(token.value);
+    } else if (key === 'timeoutMs') {
+      options[key] = timeoutArg(token.value, (cause) => fail(cause), { min: 100, max: 300000, fallback: 60000 });
+    } else if (key === 'raster') {
+      options[key] = rasterArg(token.value, (cause) => fail(cause));
+    } else {
+      options[key] = token.value;
+    }
+  }
+  if (positionals.length === 0) throw fail('name the HTML, SVG, PNG or WAV file to view');
+  if (positionals.length > 1) throw fail('one file at a time, got "' + positionals.join('" and "') + '"');
+  return { file: positionals[0], options, json };
+}
+
+function formatReport(report, cwd) {
+  const source = report.source?.path ? shown(report.source.path, cwd) : report.type;
+  if (report.type === 'wav') {
+    const lines = [`view: ${source} (wav, ${report.frames} frames, ${report.sampleRate} Hz, ${report.channels} ch, ${report.bits}-bit)`];
+    for (const r of report.ranges) {
+      const ch = r.channels.map((c, i) => `ch${i} peak ${c.peak} rms ${Math.round(c.rms * 100) / 100}`).join(', ');
+      const diff = r.difference ? `, diff ${r.difference.samples} samples (max ${r.difference.max})` : '';
+      lines.push(`Range [${r.range[0]}, ${r.range[1]}] s: ${ch}${diff}`);
+    }
+    return lines.join('\n');
+  }
+  const lines = [`view: ${source} (${report.type}, ${report.width} x ${report.height})`];
+  const inks = report.inks.slice(0, 4).map((ink) => `${ink.colour} (${ink.pixels})`).join(', ');
+  lines.push(`Pixels: ${report.opaque} opaque, ${report.nontransparent} visible` + (inks ? '; inks ' + inks : ''));
+  if (report.out) lines.push(`Saved: ${shown(report.out.path, cwd)} (${report.out.sha256.slice(0, 12)})`);
+  if (report.difference) lines.push(`Difference: ${report.difference.pixels} px (max ${report.difference.max})`);
+  if (report.controls) lines.push(`Controls: ${report.controls.length}`);
+  return lines.join('\n');
+}
+
+async function main(args = process.argv.slice(2), cwd = callerDirectory(), print = console.log) {
   const json = args.includes('--json');
   if (args.includes('-h') || args.includes('--help')) {
-    return console.log(json ? success('view', { usage: USAGE }) : [USAGE,
+    return print(json ? success('view', { usage: USAGE }) : [USAGE,
       'Trusted self-contained HTML or SVG runs in Edge. Save the initial image with --out. Set both dimensions for HTML only.',
       'Compare any image to a matching PNG, or compare mono/stereo PCM16 or PCM24 WAV files. PNG and WAV need only Node.',
       'Example: artifex view draft.svg --out draft.png --against previous.png',
       "For clicks, keys and more captures see view() in the package README."].join('\n'));
   }
   try {
-    const flags = { json: { type: 'boolean' } };
-    for (const key of ['out', 'against', 'width', 'height', 'timeout-ms', 'raster']) flags[key] = { type: 'string' };
-    const { positionals, tokens } = parseArgs({ args, options: flags, allowPositionals: true, tokens: true });
-    if (positionals.length !== 1) throw refuse('give one file');
-    const options = {};
-    for (const token of tokens) {
-      if (token.kind !== 'option' || token.name === 'json') continue;
-      const key = token.name === 'timeout-ms' ? 'timeoutMs' : token.name;
-      if (Object.hasOwn(options, key)) throw refuse('give --' + token.name + ' once');
-      if (['width', 'height', 'timeoutMs'].includes(key)) {
-        if (!/^[1-9]\d*$/.test(token.value)) throw refuse('--' + token.name + ' needs a positive integer');
-        options[key] = Number(token.value);
-      } else options[key] = token.value;
-    }
-    const report = await view(positionals[0], options);
-    console.log(json ? success('view', report) : JSON.stringify(report, null, 2));
+    const { file, options } = parseArgs(args);
+    const report = await runView(file, options, undefined, cwd);
+    print(json ? success('view', report) : formatReport(report, cwd));
+    return report;
   } catch (error) {
-    const unknown = /^Unknown option '([^']+)'/.exec(error.message);
-    if (unknown) error.message = 'unknown option ' + unknown[1];
     if (!error.message.startsWith('view:')) error.message = 'view: ' + error.message;
-    error.message += '\n' + USAGE;
+    if (!error.message.includes('\nusage: ')) error.message += '\n' + USAGE;
     throw error;
   }
 }
 
 if (require.main === module) cli(main);
 
-module.exports = { view, main, USAGE };
+module.exports = { view, main, parseArgs, USAGE };

@@ -618,7 +618,7 @@ test('the film scaffold refuses a beat that names no row of the cue table, or ch
     /^no beat answers: Symbol\(q\)$/, { LINT: 'true', BEATS: "[{ at: 1, intensity: 0.5, element: 'thing', changes: 'x', asks: Symbol('q') }]" });
   await t.test('a symbol as the cause of music and of a sound it is not quieter than', (s) => {
     const warn = s.mock.method(console, 'warn', () => {});
-    const e = error({ ELEMENTS: `[{ name: Symbol.iterator, enter: 0, exit: DUR }]`, BEATS: '[]',
+    const e = error({ LINT: "'warn'", ELEMENTS: `[{ name: Symbol.iterator, enter: 0, exit: DUR }]`, BEATS: '[]',
       SOUNDS: `[{ at: 1, cause: Symbol.iterator, voice: { pitch: 220, level: 1 }, role: 'music' }, { at: 1, cause: Symbol.iterator, voice: { pitch: 330, level: 0.1 } }]` });
     assert.equal(e, null);
     assert.deepEqual(warn.mock.calls.map((c) => c.arguments[0]),
@@ -942,11 +942,18 @@ test('the film scaffold refuses a beat or a jolt in the first 6 frames at 24 fps
 test('the film scaffold warns when every keys track of an element shares its frames, or two tracks carry the same keys', async (t) => {
   const warned = (tracks) => {
     const warn = t.mock.method(console, 'warn', () => {});
-    const { error } = solve(scaffold(t, { ELEMENTS: `[{ name: 'f', enter: 0, exit: DUR, keys: ${tracks} }]` })).stages;
+    const { error } = solve(scaffold(t, { LINT: "'warn'", ELEMENTS: `[{ name: 'f', enter: 0, exit: DUR, keys: ${tracks} }]` })).stages;
     const said = warn.mock.calls.map((c) => c.arguments[0]);
     warn.mock.restore();
     return { error, said };
   };
+  await t.test('default LINT = false records stiff and twins diagnostics quietly without console.warn', () => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    const solved = solve(scaffold(t, { ELEMENTS: "[{ name: 'f', enter: 0, exit: DUR, keys: { a: [[0, 0], [10, 1]], b: [[0, 0], [10, 1]] } }]" }));
+    assert.equal(solved.stages.error, null);
+    assert.equal(warn.mock.callCount(), 0);
+    assert.equal(solved.state.cues.diagnostics.length, 2);
+  });
   await t.test('parts on their own frames, and a part that never moves', () => {
     assert.deepEqual(warned('{ a: [[0, 0], [10, 1]], b: [[4, 0], [12, 1]], c: [[0, 1]] }'), { error: null, said: [] });
   });
@@ -1017,7 +1024,7 @@ test('the film scaffold rounds retimed keys to a whole frame as it rounds beats 
 test('the film scaffold warns when a cut in a row\'s keys has neither a beat on the row nor a sound the row causes on its frame', async (t) => {
   const warned = (fill) => {
     const warn = t.mock.method(console, 'warn', () => {});
-    const { error } = solve(scaffold(t, { BEATS: '[]', SOUNDS: '[]', ...fill,
+    const { error } = solve(scaffold(t, { LINT: "'warn'", BEATS: '[]', SOUNDS: '[]', ...fill,
       ELEMENTS: fill.ELEMENTS ?? "[{ name: 'lamp', enter: 0, exit: DUR, keys: { level: [[0, 0.2], [60, 0.2], [60, 1], [90, 0.9]] } }, { name: 'other', enter: 0, exit: DUR }]" })).stages;
     const said = warn.mock.calls.map((c) => c.arguments[0]);
     warn.mock.restore();
@@ -1035,7 +1042,7 @@ test('the film scaffold warns when a cut in a row\'s keys has neither a beat on 
 test('the film scaffold warns of keys as they play: rounded frames, a cut whose earlier value was seen, once a frame', async (t) => {
   const run = (fill) => {
     const warn = t.mock.method(console, 'warn', () => {});
-    const { error } = solve(scaffold(t, { BEATS: '[]', SOUNDS: '[]', ...fill })).stages;
+    const { error } = solve(scaffold(t, { LINT: "'warn'", BEATS: '[]', SOUNDS: '[]', ...fill })).stages;
     const said = warn.mock.calls.map((c) => c.arguments[0]);
     warn.mock.restore();
     return { error: error?.message ?? null, said };
@@ -1059,7 +1066,7 @@ test('the film scaffold warns of keys as they play: rounded frames, a cut whose 
 test('the film scaffold warns of a cut on the first frame a row is seen on, frame 0 included, and not on a row returning in a later shot', async (t) => {
   const run = (fill) => {
     const warn = t.mock.method(console, 'warn', () => {});
-    const { error } = solve(scaffold(t, { BEATS: '[]', SOUNDS: '[]', ...fill })).stages;
+    const { error } = solve(scaffold(t, { LINT: "'warn'", BEATS: '[]', SOUNDS: '[]', ...fill })).stages;
     const said = warn.mock.calls.map((c) => c.arguments[0]);
     warn.mock.restore();
     return { error: error?.message ?? null, said };
@@ -1078,7 +1085,7 @@ test('the film scaffold warns of a cut on the first frame a row is seen on, fram
 test('the film scaffold judges a keys cut across a layer change by name, not by row', async (t) => {
   const run = (rows, fill = {}) => {
     const warn = t.mock.method(console, 'warn', () => {});
-    const { error } = solve(scaffold(t, { BEATS: '[]', SOUNDS: '[]', ELEMENTS: `[${rows}]`, ...fill })).stages;
+    const { error } = solve(scaffold(t, { LINT: "'warn'", BEATS: '[]', SOUNDS: '[]', ELEMENTS: `[${rows}]`, ...fill })).stages;
     const said = warn.mock.calls.map((c) => c.arguments[0]);
     warn.mock.restore();
     return { error: error?.message ?? null, said };
@@ -1143,11 +1150,22 @@ test('the film scaffold judges a keys cut across a layer change by name, not by 
 test('the film scaffold warns when music is not quieter than a caused voice it plays with, or a beat carries more than one sting', async (t) => {
   const warned = (sounds, beats = '[]') => {
     const warn = t.mock.method(console, 'warn', () => {});
-    const { error } = solve(scaffold(t, { ELEMENTS: "[{ name: 'door', enter: 0, exit: DUR }]", BEATS: beats, SOUNDS: sounds })).stages;
+    const { error } = solve(scaffold(t, { LINT: "'warn'", ELEMENTS: "[{ name: 'door', enter: 0, exit: DUR }]", BEATS: beats, SOUNDS: sounds })).stages;
     const said = warn.mock.calls.map((c) => c.arguments[0]);
     warn.mock.restore();
     return { error, said };
   };
+  await t.test('default LINT = false records loud-music and double-sting diagnostics quietly without console.warn', () => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    const solved = solve(scaffold(t, {
+      ELEMENTS: "[{ name: 'door', enter: 0, exit: DUR }]",
+      BEATS: "[{ at: 1, intensity: 0.9, element: 'door', changes: 'opens' }]",
+      SOUNDS: "[{ at: 0, cause: 'first', role: 'music', voice: { pitch: 110, hold: 3, level: 0.6 } }, { at: 1, cause: 'door', voice: { pitch: 220, level: 0.6 } }, { at: 1, cause: 'first', role: 'sting', voice: { pitch: 880, level: 0.2 } }, { at: 1.05, cause: 'first', role: 'sting', voice: { pitch: 880, level: 0.2 } }]",
+    }));
+    assert.equal(solved.stages.error, null);
+    assert.equal(warn.mock.callCount(), 0);
+    assert.equal(solved.state.cues.diagnostics.length, 2);
+  });
   const door = "{ at: 1, cause: 'door', voice: { pitch: 220, strike: { level: 0.5 }, level: 0.6 } }";
   const beat = (more = '') => `[{ at: 1, intensity: 0.9, element: 'door', changes: 'opens'${more} }]`;
   await t.test('music held under the door, and a music row on a beat marked forward', () => {
@@ -1428,7 +1446,7 @@ test("the film scaffold's room follows a voice along its pan points, and a centr
 test("the film scaffold judges music over a swelling tail through its tail.rise", (t) => {
   const warned = (level) => {
     const warn = t.mock.method(console, 'warn', () => {});
-    const { error } = solve(scaffold(t, { ELEMENTS: "[{ name: 'gust', enter: 0, exit: DUR }]", SOUNDS: "[{ at: 1, cause: 'gust', voice: { pitch: 220, partials: [[1, 0]], tail: { level: 0.5, rise: 1, length: 1, colour: 800 } } },"
+    const { error } = solve(scaffold(t, { LINT: "'warn'", ELEMENTS: "[{ name: 'gust', enter: 0, exit: DUR }]", SOUNDS: "[{ at: 1, cause: 'gust', voice: { pitch: 220, partials: [[1, 0]], tail: { level: 0.5, rise: 1, length: 1, colour: 800 } } },"
       + ` { at: 1.75, cause: 'first', role: 'music', voice: { pitch: 110, hold: 1, level: ${level} } }]` })).stages;
     const said = warn.mock.calls.map((c) => c.arguments[0]);
     warn.mock.restore();
@@ -1443,7 +1461,7 @@ test("the film scaffold judges music over a swelling tail through its tail.rise"
 test('the film scaffold judges a swelling tail from its peak under music already playing', (t) => {
   const warned = (level) => {
     const warn = t.mock.method(console, 'warn', () => {});
-    const { error } = solve(scaffold(t, { ELEMENTS: "[{ name: 'gust', enter: 0, exit: DUR }]", SOUNDS: `[{ at: 0.2, cause: 'first', role: 'music', voice: { pitch: 110, hold: 3, level: ${level} } },`
+    const { error } = solve(scaffold(t, { LINT: "'warn'", ELEMENTS: "[{ name: 'gust', enter: 0, exit: DUR }]", SOUNDS: `[{ at: 0.2, cause: 'first', role: 'music', voice: { pitch: 110, hold: 3, level: ${level} } },`
       + " { at: 1, cause: 'gust', voice: { pitch: 220, partials: [[1, 0]], tail: { level: 0.5, rise: 1, length: 1, colour: 800 } } }]" })).stages;
     const said = warn.mock.calls.map((c) => c.arguments[0]);
     warn.mock.restore();
@@ -1454,7 +1472,7 @@ test('the film scaffold judges a swelling tail from its peak under music already
   assert.deepEqual(warned(0.6), { error: null, said: ['warning: the music at 0.2 s (first) is not quieter than the sound at 1 s (gust) it plays with: lower the music, or bring it forward only on a beat marked forward and drop it back after'] },
     'a swell that never rises over the bed is covered by it');
   const warn = t.mock.method(console, 'warn', () => {});
-  const { error } = solve(scaffold(t, { ELEMENTS: "[{ name: 'gust', enter: 0, exit: DUR }]", SOUNDS: "[{ at: 0.2, cause: 'first', role: 'music', voice: { pitch: 110, hold: 3, level: 0.6 }, gain: [[0.2, 1], [1.5, 1], [1.55, 0.1]] },"
+  const { error } = solve(scaffold(t, { LINT: "'warn'", ELEMENTS: "[{ name: 'gust', enter: 0, exit: DUR }]", SOUNDS: "[{ at: 0.2, cause: 'first', role: 'music', voice: { pitch: 110, hold: 3, level: 0.6 }, gain: [[0.2, 1], [1.5, 1], [1.55, 0.1]] },"
     + " { at: 1, cause: 'gust', voice: { pitch: 220, partials: [[1, 0]], tail: { level: 0.5, rise: 1, length: 1, colour: 800 } }, gain: [[1, 0], [1.5, 0], [1.55, 1]] }]" })).stages;
   const said = warn.mock.calls.map((c) => c.arguments[0]);
   warn.mock.restore();

@@ -302,3 +302,31 @@ test('WAV rejects incomplete frames, wrong formats, mismatches and empty interva
     assert.throws(() => wav(bytes, { ranges }), /range/);
   }
 });
+
+test('png inflates image data in a single zlib pass and decodes indexed and low-bit PNGs', (t) => {
+  const zlib = require('node:zlib');
+  const spy = t.mock.method(zlib, 'inflateSync');
+  const sample = image();
+  const report = png(sample);
+  assert.equal(report.width, 3);
+  assert.equal(spy.mock.callCount(), 1, 'single zlib inflate pass per png() read');
+
+  // 2-bit indexed PNG (colour type 3, depth 2) with Sub/Up/Paeth filters and tRNS.
+  const plte = Buffer.from([10, 20, 30, 200, 100, 50, 0, 0, 0, 255, 255, 255]);
+  const trns = Buffer.from([255, 128]);
+  const row0 = [0, 0b00_01_10_11]; // indices 0, 1, 2, 3
+  const row1 = [1, 0b01_00_00_00]; // filter=1 (Sub): byte = 0x40 + 0x1b = 0x5b -> indices 1, 1, 2, 3
+  const indexed = Buffer.concat([
+    Buffer.from('89504e470d0a1a0a', 'hex'),
+    chunk('IHDR', Buffer.from([0, 0, 0, 4, 0, 0, 0, 2, 2, 3, 0, 0, 0])),
+    chunk('PLTE', plte),
+    chunk('tRNS', trns),
+    chunk('IDAT', deflateSync(Buffer.from([...row0, ...row1]))),
+    chunk('IEND'),
+  ]);
+  spy.mock.resetCalls();
+  const out = png(indexed);
+  assert.equal(spy.mock.callCount(), 1);
+  assert.deepEqual([...out.rgba().subarray(0, 8)], [10, 20, 30, 255, 200, 100, 50, 128]);
+  assert.deepEqual([...out.rgba().subarray(16, 20)], [200, 100, 50, 128]);
+});

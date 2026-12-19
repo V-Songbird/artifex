@@ -818,13 +818,17 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
     if (!packs.some((one) => one.real === real)) packs.push({ name: pack.name, real, files: pack.manifest.files });
     return path.join(real, pack.manifest.module);
   }
-  function visit(file) {
+  function visit(file, fromStyle = false) {
     // The file's on-disk spelling, so a miscased path to core still names the library module,
     // and one module reached under two spellings (another case, a link) gets one id.
     const real = realPath(file);
     const within = inLibrary(real) ?? inLibrary(file);
     const relative = within === null ? '' : slash(within);
     if (/^(core|examples)\/[^/]+\.js$/.test(relative)) { library.add(relative); return relative; }
+    if (ids.has(real) && !fromStyle) {
+      const existing = modules.find((one) => one.real === real);
+      if (existing) delete existing.style;
+    }
     if (ids.has(real)) return ids.get(real);
     const extension = path.extname(file).toLowerCase();
     if (!['.js', '.cjs', '.json'].includes(extension)) throw new Error('piece: browser bundles support CommonJS .js/.cjs and .json, not ' + file);
@@ -855,11 +859,12 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
         const styleMatch = !confine && (/^artifex(?:-engine)?\/styles\/([^/\\]+)$/.exec(dependency.spec)
           || (dependency.spec === 'artifex-engine/skills/artifex/styles/kit.js' ? [dependency.spec, 'kit.js'] : null));
         const style = styleMatch && (dependency.spec === 'artifex-engine/styles/kit' ? [styleMatch[0], 'kit.js'] : styleMatch);
-        let resolved;
+        let resolved, depStyle = false;
         if (pack && !core) {
           const target = /^\.\.?\//.test(dependency.spec) && path.posix.join(path.posix.dirname(own), dependency.spec);
           if (!target || !Object.hasOwn(pack.files, target)) throw new Error('piece: the style pack ' + pack.name + ': ' + own + ' requires ' + dependency.spec + ', which is not a listed file of the pack or artifex/core/<file>.js');
           resolved = path.join(pack.real, target);
+          depStyle = fromStyle;
         }
         else if (Object.hasOwn(aliases, dependency.spec)) {
           resolved = path.resolve(aliases[dependency.spec]);
@@ -875,6 +880,7 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
         else if (style) {
           resolved = path.join(ROOT, 'skills', 'artifex', 'styles', style[1]);
           if (!style[1].endsWith('.js') || !fs.existsSync(resolved)) resolved = installedPack(style[1], 'piece: cannot resolve ' + dependency.spec + ' from ' + file + ': ');
+          depStyle = true;
         }
         else {
           if (bound && dependency.spec[0] !== '.') throw outside(file, dependency.spec);
@@ -882,8 +888,12 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
           catch (error) { throw new Error('piece: cannot resolve ' + dependency.spec + ' from ' + file + ': ' + error.message); }
           if (bound && !listed(resolved)) throw outside(file, dependency.spec + ' (' + resolved + ')');
           if (confine && !bound) vouched.add(realPath(resolved));
+          if (fromStyle && dependency.spec[0] === '.') {
+            const depRel = inLibrary(realPath(resolved)) ?? inLibrary(resolved);
+            if (depRel && slash(depRel).startsWith('skills/artifex/styles/')) depStyle = true;
+          }
         }
-        dependency.id = visit(resolved);
+        dependency.id = visit(resolved, depStyle);
         (dependency.id.startsWith('external/') ? requires.get(id) : libraries.get(id)).push(dependency.id);
       }
       // A require written over several lines keeps its line breaks, so every later line stays the file's own.
@@ -898,7 +908,7 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
     source = escapeScriptData(source);
     source = '__def(' + json(id) + ', function (module, exports, require) {\n' + source + '\n});';
     // `file` as first spelled, `real` its real path, so callers judge or key it by the file on disk.
-    modules.push({ id, file, real, source });
+    modules.push({ id, file, real, source, ...(fromStyle && { style: true }) });
     remember(file, source);
     // The same text the page runs, compiled here so Node defines the module as the page does.
     vm.runInThisContext('(function (__def) {' + source + '\n})', { filename: file, lineOffset: -1 })((key, fn) => table.set(key, fn));

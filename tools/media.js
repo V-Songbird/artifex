@@ -81,7 +81,8 @@ async function measure(jobs, defaults, project, json) {
     results.push({ ...coverage, seed, params: solved.state.params, width, height, hz, samples,
       audio: sound && { sampleRate: sound.sampleRate, length: sound.length, numberOfChannels: sound.numberOfChannels } });
   }
-  return json(results);
+  json(results);
+  return results;
 }
 
 async function observe(file, jobs, project, parent, options = {}) {
@@ -105,11 +106,11 @@ async function observe(file, jobs, project, parent, options = {}) {
   }
   const { seed, params = {} } = parent?.recipe ?? { seed: external.piece.seed };
   const expression = `(${measure})(JSON.parse(${request}), ${encode({ seed, params })}, (${callback}\n), ${encode})`;
-  return edge.withEdge(html(bundle(external), { count: 1 }), { timeoutMs }, async (client, context) => {
+  return edge.withEdge(html(bundle(external), { count: 1 }), { timeoutMs, command: 'observe' }, async (client, context) => {
     await edge.waitFor(client, context, '!!window.__artifex');
-    const result = await edge.evaluate(client, expression);
+    const result = await edge.evaluateInPieces(client, expression);
     edge.pageErrors(client, context);
-    return JSON.parse(result);
+    return result;
   });
 }
 

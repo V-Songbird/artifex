@@ -8,7 +8,7 @@ const { execFile, spawnSync } = require('node:child_process');
 const dir = path.join(__dirname, '..', 'tools');
 // Library modules with no command-line main: nothing to ask --help of.
 const NO_MAIN = ['piece-input.js', 'js-comments.js', 'gallery-subject.js', 'markdown-samples.js', 'record.js', 'check-run.js', 'run.js', 'work.js', 'trials.js', 'media.js'];
-const JSON_HELP = ['cli.js', 'doctor.js', 'parity.js', 'flash-cli.js', 'still-cli.js', 'replay.js', 'image.js', 'warm-edge.js', 'check-browser.js', 'gallery.js', 'build-page.js', 'film-cli.js', 'styles.js', 'stitch.js'];
+const JSON_HELP = ['cli.js', 'doctor.js', 'parity.js', 'flash-cli.js', 'still-cli.js', 'replay.js', 'image.js', 'warm-edge.js', 'check-browser.js', 'gallery.js', 'build-page.js', 'film-cli.js', 'styles.js', 'stitch.js', 'edition.js', 'view.js'];
 
 for (const name of fs.readdirSync(dir).filter((f) => f.endsWith('.js')).sort()) {
   if (NO_MAIN.includes(name)) {

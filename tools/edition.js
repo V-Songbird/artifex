@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomBytes } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { setTimeout: delay } = require('node:timers/promises');
 const { parseArgs, isDeepStrictEqual } = require('node:util');
 const { cli, success } = require('./record.js');
 const { callerDirectory, loadExternal, slash, quote, hint } = require('./piece-input.js');
@@ -35,10 +36,28 @@ const digestOf = (external) => external.piece[Symbol.for('artifex.sourceDigest')
 function optionsOf(args) {
   const options = { fork: { type: 'boolean' }, json: { type: 'boolean' }, set: { type: 'string', multiple: true } };
   for (const name of ['out', 'format', 'seed', 'frame', 'from', 'studio', 'reference', 'check', 'restore', 'expect', 'session', 'settings', 'history-bytes']) options[name] = { type: 'string' };
+  const normalized = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--') { normalized.push(...args.slice(i)); break; }
+    if (a.startsWith('--') && options[a.slice(2)]?.type === 'string' && i + 1 < args.length && /^-\d/.test(args[i + 1])) {
+      normalized.push(a + '=' + args[++i]);
+    } else normalized.push(a);
+  }
   let parsed;
-  try { parsed = parseArgs({ args, options, allowPositionals: true, tokens: true }); }
-  catch (error) { throw refuse(error.message); }
+  try { parsed = parseArgs({ args: normalized, options, allowPositionals: true, tokens: true }); }
+  catch (error) {
+    const unknown = /^Unknown option '([^']+)'/.exec(error.message);
+    if (unknown) throw refuse('unknown option ' + unknown[1]);
+    const noArg = /^Option '([^']+)' does not take an argument/.exec(error.message);
+    if (noArg) throw refuse('unknown option ' + (args.find((a) => a === noArg[1] || a.startsWith(noArg[1] + '=')) || noArg[1]));
+    const missing = /^Option '([^' ]+)(?: <value>)?' argument (?:missing|is ambiguous)/.exec(error.message);
+    if (missing) throw refuse(missing[1] + ' needs a value');
+    throw refuse(error.message);
+  }
   const { values, positionals, tokens } = parsed;
+  const endOfOptions = args.indexOf('--');
+  if ((endOfOptions < 0 ? args : args.slice(0, endOfOptions)).includes('-')) throw refuse('unknown option -');
   const seen = new Set();
   for (const { name, value } of tokens.filter((t) => t.kind === 'option')) {
     if (seen.has(name) && name !== 'set') throw refuse('give --' + name + ' only once');
@@ -64,12 +83,13 @@ function optionsOf(args) {
   if (values.fork && (!values.from || !/^[a-f0-9]{64}$/.test(values.expect) || values.studio || values.settings || values.session)) {
     throw refuse('use --fork with trusted replacement source, --from DIR and --expect SHA256, without --studio, --settings or --session');
   }
+  if (positionals.length > 1) throw refuse('one piece per edition, got "' + positionals.join('" and "') + '"');
   if (positionals.length !== 1 || !values.out || (values.expect && !values.from)) throw refuse('give one trusted piece and --out NEW_DIR, or use --check DIR');
   if (values.studio && (!values.from || !/^[a-f0-9]{32}$/.test(values.studio))) throw refuse('use --studio with the 32 lowercase hex digits from the command and --from DIR');
-  if (values.format && !formats.includes(values.format)) throw refuse('--format takes svg, png or mp4');
-  if (values.seed !== undefined && (!/^\d+$/.test(values.seed) || Number(values.seed) > 0xffffffff)) throw refuse('give a seed from 0 to 4294967295');
+  if (values.format && !formats.includes(values.format)) throw refuse('--format takes svg, png or mp4, got ' + values.format);
+  if (values.seed !== undefined && (!/^\d+$/.test(values.seed) || Number(values.seed) > 0xffffffff)) throw refuse('--seed takes a whole number from 0 to 4294967295, got ' + values.seed);
   if (values.frame && (!/^[1-9]\d*$/.test(values.frame) || !Number.isSafeInteger(Number(values.frame)) || values.session || values.format === 'mp4')) {
-    throw refuse('--frame takes a positive whole number for a timed still without a recording');
+    throw refuse('--frame takes a positive whole number for a timed still without a recording' + (values.session || values.format === 'mp4' ? '' : ', got ' + values.frame));
   }
   if (values.session && (values.seed !== undefined || values.set || values.from || values.settings)) throw refuse('a recording already fixes its seed and settings, give --session alone');
   return { ...values, piece: positionals[0] };
@@ -92,6 +112,7 @@ function measureFile(file, buffer = Buffer.allocUnsafe(256 * 1024)) {
 
 // A receipt is data only. Walk actual entries, never paths supplied by the receipt.
 function inventory(dir) {
+  if (!fs.lstatSync(dir).isDirectory()) throw refuse('use a real directory without links: ' + dir);
   const files = Object.create(null);
   const buffer = Buffer.allocUnsafe(256 * 1024);
   function visit(folder) {
@@ -186,7 +207,8 @@ function inspectArchive(dir, expected) {
 function requireNewPath(dest) {
   if (fs.lstatSync(dest, { throwIfNoEntry: false })) throw refuse('choose a new path, ' + dest + ' already exists');
   let parent = path.dirname(dest);
-  while (!fs.existsSync(parent) && parent !== path.dirname(parent)) parent = path.dirname(parent);
+  while (!fs.lstatSync(parent, { throwIfNoEntry: false }) && parent !== path.dirname(parent)) parent = path.dirname(parent);
+  if (!fs.lstatSync(parent).isDirectory()) throw refuse('use a real directory without links: ' + parent);
   for (let dir = fs.realpathSync(parent); ; dir = path.dirname(dir)) {
     if (fs.existsSync(path.join(dir, 'edition.json'))) throw refuse('save outside the existing edition at ' + dir);
     if (dir === path.dirname(dir)) break;
@@ -222,8 +244,12 @@ function restore(dir, expected, dest) {
 
 // Preserve literal relative imports, including JSON. Never gather an entire project tree.
 function snapshot(external, dir) {
+  if (!fs.lstatSync(external.directory).isDirectory()) {
+    throw refuse('put helpers inside the piece folder without links or installed packages before saving ' + external.entry);
+  }
   const root = fs.realpathSync(external.directory);
-  for (const { file, real } of external.modules) {
+  for (const { file, real, style } of external.modules) {
+    if (style) continue;
     const rel = path.relative(root, real);
     if (path.isAbsolute(rel) || rel.split(path.sep).some((part) => ['..', 'node_modules'].includes(part))
         || path.relative(external.directory, file) !== rel || rel.includes('\\') && path.sep !== '\\') {
@@ -466,13 +492,28 @@ async function build(opts, cwd, dir, prior, copies) {
   fs.writeFileSync(path.join(dir, 'edition.json'), JSON.stringify({ ...record, files }, null, 2) + '\n');
 }
 
+async function publishStage(stage, dir) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(stage, dir);
+      return;
+    } catch (error) {
+      if (process.platform !== 'win32' || !['EPERM', 'EBUSY'].includes(error.code) || attempt >= 10
+          || fs.lstatSync(dir, { throwIfNoEntry: false })) {
+        throw error;
+      }
+      await delay(50 * (attempt + 1));
+    }
+  }
+}
+
 async function main(args = process.argv.slice(2), cwd = callerDirectory(), print = console.log, beforePublish) {
   if (args.includes('--help') || args.includes('-h')) return print(args.includes('--json') ? success('edition', { usage: USAGE, examples }) : [USAGE, '', ...examples].join('\n'));
   const opts = optionsOf(args);
   const dir = path.resolve(cwd, opts.check || opts.out);
   if (opts.restore) {
     const result = restore(path.resolve(cwd, opts.restore), opts.expect, dir);
-    print(opts.json ? success('edition', result) : 'Recovered the ' + result.slot + ' artwork at ' + dir
+    print(opts.json ? success('edition', result) : 'edition: recovered the ' + result.slot + ' artwork at ' + dir
       + ' by ' + result.matchedBy + ' SHA-256. No piece code ran.\nArtwork SHA-256: ' + result.artworkDigest);
     return result;
   }
@@ -507,9 +548,9 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), print
       }
       if (prior) inspect(from, prior.id);
       requireNewPath(dir);
-      fs.renameSync(stage, dir);
+      await publishStage(stage, dir);
     } catch (error) {
-      fs.rmSync(stage, { recursive: true, force: true });
+      fs.rmSync(stage, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       throw error;
     }
   }
@@ -531,5 +572,5 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), print
   return record;
 }
 
-module.exports = { main, inspect, checkReceipt, USAGE };
+module.exports = { main, inspect, checkReceipt, optionsOf, USAGE };
 if (require.main === module) cli(main);
