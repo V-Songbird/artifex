@@ -7,7 +7,7 @@ const { execFile, spawnSync } = require('node:child_process');
 
 const dir = path.join(__dirname, '..', 'tools');
 // Library modules with no command-line main: nothing to ask --help of.
-const NO_MAIN = ['piece-input.js', 'js-comments.js', 'gallery-subject.js', 'markdown-samples.js', 'record.js', 'check-run.js', 'run.js'];
+const NO_MAIN = ['piece-input.js', 'js-comments.js', 'gallery-subject.js', 'markdown-samples.js', 'record.js', 'check-run.js', 'run.js', 'work.js', 'trials.js', 'media.js'];
 const JSON_HELP = ['cli.js', 'doctor.js', 'parity.js', 'flash-cli.js', 'still-cli.js', 'replay.js', 'image.js', 'warm-edge.js', 'check-browser.js', 'gallery.js', 'build-page.js', 'film-cli.js', 'styles.js', 'stitch.js'];
 
 for (const name of fs.readdirSync(dir).filter((f) => f.endsWith('.js')).sort()) {
@@ -42,4 +42,11 @@ test('JSON-enabled CLI tools print compact usage records for --help --json and -
     assert.equal(typeof rec.tool, 'string', `${name} ${flag}`);
     assert.match(rec.usage, /^usage: /, `${name} ${flag}`);
   }
+});
+
+test('render-examples.js guards its CLI entry behind require.main === module', () => {
+  assert.match(fs.readFileSync(path.join(dir, 'render-examples.js'), 'utf8'), /require\.main === module/);
+  const before = process.exitCode;
+  require('../tools/render-examples.js');
+  assert.equal(process.exitCode, before);
 });

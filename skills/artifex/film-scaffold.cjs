@@ -11,8 +11,8 @@
 'use strict';
 
 const { filmScaffold, shotDuration } = require('artifex/core/film-scaffold.js');
-// Available to authored tracks and paint callbacks.
-const { span, ease, keys } = require('artifex/core/time.js');
+// Import time helpers when authored tracks or paint callbacks need them:
+// const { span, ease, keys } = require('artifex/core/time.js');
 
 const W = 1280;
 const H = 720;

@@ -1,9 +1,5 @@
 'use strict';
 
-if (require.main === module && require('node:worker_threads').isMainThread) {
-  console.log("usage: node tools/trials.js --help\nIn Node, use const { work } = require('artifex-engine')\nCompare trusted code with await work(file).batch([{ seed: 1 }, { seed: 2 }]). Read .info.controls for editable values.");
-}
-
 const { readFileSync } = require('node:fs');
 const { createHash } = require('node:crypto');
 const path = require('node:path');

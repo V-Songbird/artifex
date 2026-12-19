@@ -593,7 +593,8 @@ test('run-tests closes directory-scan READS, nested path.join and asset-extensio
   const repoDeps = edges(repoFiles, (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8'); } catch { return ''; } });
 
   for (const [changed, expectedTest] of [
-    ['tools/score-variety.js', 'tests/cli-help.test.js'],
+    ['tools/ax.js', 'tests/cli-help.test.js'],
+    ['tools/work.js', 'tests/work.test.js'],
     ['tools/lib/edge-cdp.js', 'tests/cli-help.test.js'],
     ['examples/drift.js', 'tests/examples.test.js'],
     ['README.md', 'tests/skill-links.test.js'],
@@ -684,12 +685,14 @@ test('run-tests acquire() retries cleanly when the lock vanishes with ENOENT bef
   await assert.rejects(acquire({ lock, timeoutMs: 100, onExit: false }), { code: 'EACCES' });
   t.mock.restoreAll();
 
-  // edges() also follows artifex-engine/* import aliases.
+  // edges() also follows bare artifex-engine and artifex-engine/* import aliases.
   const files = {
     'core/rand.js': '',
     'skills/artifex/styles/kit.js': '',
-    'tests/ext.test.js': "require('artifex-engine/core/rand'); require('artifex-engine/styles/kit');",
+    'tools/work.js': '',
+    'tools/run.js': '',
+    'tests/ext.test.js': "require('artifex-engine'); require('artifex-engine/run'); require('artifex-engine/core/rand'); require('artifex-engine/styles/kit');",
   };
   const deps = edges(Object.keys(files), (f) => files[f]);
-  assert.deepEqual([...deps.get('tests/ext.test.js')].sort(), ['core/rand.js', 'skills/artifex/styles/kit.js']);
+  assert.deepEqual([...deps.get('tests/ext.test.js')].sort(), ['core/rand.js', 'skills/artifex/styles/kit.js', 'tools/run.js', 'tools/work.js']);
 });

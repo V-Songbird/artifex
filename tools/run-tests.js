@@ -119,6 +119,8 @@ function git(args) {
 
 /** The repository path a require spec in `from` names, as the skill samples resolve it. */
 function specPath(spec, from) {
+  if (spec === 'artifex-engine') return 'tools/work.js';
+  if (spec === 'artifex-engine/run' || spec === 'artifex-engine/run.js') return 'tools/run.js';
   if (spec.startsWith('<library root>/')) return spec.slice('<library root>/'.length);
   if (spec.startsWith('artifex-engine/skills/artifex/styles/')) return spec.slice('artifex-engine/'.length);
   if (spec.startsWith('artifex-engine/styles/')) return 'skills/artifex/' + spec.slice('artifex-engine/'.length);
@@ -204,12 +206,13 @@ function edges(files, read) {
     const codeOnly = blankRanges(text, ranges);
     const stringEnd = new Map();
     for (const [kind, a, b] of ranges) if (kind === 'string') stringEnd.set(a, b);
+    const specRe = relative ? /^(?:\.\.?|artifex(?:-engine)?|<library root>)\// : /^(?:artifex|<library root>)\//;
     for (const m of codeOnly.matchAll(REQUIRE_CALL)) {
       const a = m.index + m[0].length;
       const b = stringEnd.get(a);
       if (b === undefined) continue;
       const spec = text.slice(a, b);
-      if (/^(?:\.\.?|artifex(?:-engine)?|<library root>)\//.test(spec)) addSpec(f, spec, deps, relative);
+      if ((relative && spec === 'artifex-engine') || specRe.test(spec)) addSpec(f, spec, deps, relative);
     }
     return { ranges, codeOnly };
   };

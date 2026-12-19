@@ -15,13 +15,15 @@ const EXAMPLES = require('../examples/index.js');
 const OUT = require('./piece-input.js').outRoot();
 const USAGE = 'usage: npm run examples';
 
-const args = process.argv.slice(2);
-if (args.includes('--help') || args.includes('-h')) console.log(USAGE);
-else if (args.length) {
-  console.error('examples: ' + (args[0].startsWith('-') ? 'unknown option ' + args[0] : 'unexpected argument "' + args[0] + '"') + '\n' + USAGE);
-  process.exitCode = 1;
+if (require.main === module) {
+  const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) console.log(USAGE);
+  else if (args.length) {
+    console.error('examples: ' + (args[0].startsWith('-') ? 'unknown option ' + args[0] : 'unexpected argument "' + args[0] + '"') + '\n' + USAGE);
+    process.exitCode = 1;
+  }
+  else render();
 }
-else render();
 
 function render() {
   fs.mkdirSync(OUT, { recursive: true });

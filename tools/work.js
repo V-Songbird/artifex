@@ -1,9 +1,5 @@
 'use strict';
 
-if (require.main === module) {
-  console.log("usage: node tools/work.js --help\nIn Node, open trusted code with const { work } = require('artifex-engine')\nRead work(file).info or resume a trusted edition with work(directory, receiptSHA256).");
-}
-
 const fs = require('node:fs');
 const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');

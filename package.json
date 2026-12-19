@@ -40,7 +40,9 @@
     "!tools/gallery.js",
     "!tools/gallery-subject.js",
     "!tools/render-examples.js",
-    "!tools/markdown-samples.js"
+    "!tools/markdown-samples.js",
+    "!tools/ax.js",
+    "!tools/parity.js"
   ],
   "exports": {
     ".": "./tools/work.js",

@@ -26,7 +26,7 @@ const path = require('node:path');
 const { scan, uncomment, blank, templateEnd } = require('./js-comments.js');
 
 const ROOT = path.join(__dirname, '..');
-const DIRS = ['core', 'examples', 'tests', 'tools'];
+const DIRS = ['core', 'examples', 'skills', 'tests', 'tools'];
 
 // Control-flow keywords read as member declarations at the same indent.
 const KEYWORDS = new Set(['if', 'for', 'while', 'switch', 'return', 'catch', 'constructor', 'else', 'try', 'do']);
@@ -46,7 +46,7 @@ function sources(root = ROOT) {
       }
     }
   };
-  for (const d of DIRS) walk(d);
+  for (const d of DIRS) if (root === ROOT || fs.existsSync(path.join(root, d))) walk(d);
   return out;
 }
 

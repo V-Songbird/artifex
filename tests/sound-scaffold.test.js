@@ -63,7 +63,8 @@ test('film callbacks use only own entries including explicitly provided prototyp
 });
 
 const scaffold = (t, fill) => {
-  let src = fs.readFileSync(SCAFFOLD, 'utf8');
+  let src = fs.readFileSync(SCAFFOLD, 'utf8')
+    .replace("'use strict';\n", "'use strict';\nconst { span, ease, keys } = require('artifex/core/time.js');\n");
   for (const [line, value] of Object.entries(fill)) {
     const re = new RegExp(`^const ${line} = .*;$`, 'm');
     assert.match(src, re, `the scaffold lost its ${line} slot`);
