@@ -14,6 +14,7 @@ const ROOT = path.join(__dirname, '..');
 const PIECE = path.join(ROOT, 'tools/fixtures/play-piece.cjs');
 const play = require('../core/play.js');
 const { validate } = require('../core/piece.js');
+const { loadExternal } = require('../tools/piece-input.js');
 const still = require('../tools/still-cli.js');
 const film = require('../tools/film-cli.js');
 const flash = require('../tools/flash-cli.js');
@@ -35,10 +36,11 @@ test('a scripted session plays the rows given, for the ticks given, and replays 
   assert.equal(s.file.ticks, 12);
   assert.deepEqual(s.file.log, ROWS);
   assert.equal(s.file.seed, 1);
+  const loaded = loadExternal(PIECE, ROOT).piece;
   // The two marks dropped (the press and Enter) are in the state the session reached.
-  assert.equal(play.rerun(require(PIECE), s.file).state.marks.length, 2);
+  assert.equal(play.rerun(loaded, s.file).state.marks.length, 2);
   // Replay reads the session beside the file and runs it again: the same log, so the same digest.
-  const again = play.rerun(require(PIECE), JSON.parse(s.text)).save();
+  const again = play.rerun(loaded, JSON.parse(s.text)).save();
   assert.deepEqual(again, s.file);
   assert.equal(play.digest(again.log), play.digest(ROWS));
   assert.equal(s.film.time.duration, 13 / 60);

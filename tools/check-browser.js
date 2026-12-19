@@ -880,7 +880,7 @@ async function playFixtureSteps(report, options, { dir, edge, exportFilm, still,
   const browser = { edge: options.edge, timeoutMs: options.timeoutMs, headed: options.headed, ...(options.browserArgs && { browserArgs: options.browserArgs }) };
   const fixture = report.playFixture = {};
   const { bundle, html } = require('./build-page.js');
-  const played = await edge(html(bundle(external), { count: 1, player: true }), { ...browser, command: 'browser' }, async (client, context) => {
+  const played = await edge(html(bundle(external), { count: 1, player: true, standalone: false }), { ...browser, command: 'browser' }, async (client, context) => {
     await waitFor(client, context, 'document.readyState === "complete" && !!window.__artifex && !!window.__artifex.read().play');
     context.phase = 'play fixture';
     const opened = await evaluate(client, `(() => ({

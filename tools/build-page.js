@@ -575,7 +575,7 @@ copyEdition.onclick = async function () {
   else if (seedInput.value === '' || Number(seedInput.value) !== solved.seed) statusNode.textContent = 'Enter a seed from 0 to 4294967295.';
   else copyEdition.disabled = paramInputs.some(function (n) { return n.validity && !n.validity.valid; });
 ` : '';
-  const standalone = options.standalone || (options.player && options.count !== undefined);
+  const standalone = options.standalone !== undefined ? Boolean(options.standalone) : Boolean(options.player && options.count !== undefined);
   const withPlay = options.count === undefined || (meta ? meta.play !== false : true);
   const withFilm = options.count === undefined || withPlay || (meta ? meta.film !== false : true);
   const withPanel = options.panel !== undefined
