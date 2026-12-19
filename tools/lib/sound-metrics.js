@@ -66,7 +66,8 @@ const SOUND_HELPERS = `${soundSquares.toString()}\n${soundFft.toString()}\n`;
 // into the film page alongside soundPicture.
 function soundRises(channels, rate) {
   const hop = Math.max(1, Math.round(rate * 0.005)), candidates = [];
-  for (const channel of channels) {
+  let levelPeak = 0, changePeak = 0;
+  const tracks = channels.map((channel) => {
     const level = new Float64Array(Math.ceil(channel.length / hop));
     const change = new Float64Array(level.length);
     for (let i = 0; i < level.length; i++) {
@@ -81,20 +82,25 @@ function soundRises(channels, rate) {
       }
       level[i] = Math.sqrt(power / hop);
       change[i] = Math.sqrt(difference / hop);
+      levelPeak = Math.max(levelPeak, level[i]);
+      changePeak = Math.max(changePeak, change[i]);
     }
-    for (const envelope of [level, change]) {
-      let peak = 0;
-      for (const value of envelope) peak = Math.max(peak, value);
+    return { level, change };
+  });
+  const current = (values, i) => 0.6 * values[i] + 0.4 * (values[i + 1] || 0);
+  for (const { level, change } of tracks) {
+    for (const [envelope, peak] of [[level, levelPeak], [change, changePeak]]) {
       if (!peak) continue;
       for (let i = 0; i < envelope.length; i++) {
-        // Apply the -60 dBFS floor to the signal even for first differences.
-        if (0.6 * level[i] + 0.4 * (level[i + 1] || 0) < 0.001) continue;
+        const now = current(envelope, i);
+        // A faint channel can supply the strongest difference over bass.
+        // Require the same share of the track's level peak for both envelopes.
+        if (now < 0.001 || now <= 0.04 * peak || current(level, i) <= 0.04 * levelPeak) continue;
         let past = 0;
         for (let j = 1; j <= 10; j++) past += (envelope[i - j] || 0) / 10;
         const before = Math.max(past, 0.85 * (envelope[i - 1] || 0));
-        const now = 0.6 * envelope[i] + 0.4 * (envelope[i + 1] || 0);
         const rise = (now - before) / (before + 0.023 * peak);
-        if (rise > 0.85 && now > 0.04 * peak) {
+        if (rise > 0.85) {
           const score = Math.log1p(rise) * Math.sqrt(now / peak);
           if (score >= 0.39) candidates.push({ sample: i * hop, score });
         }

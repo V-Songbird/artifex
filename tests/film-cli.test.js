@@ -696,6 +696,30 @@ test('film: decoded rises survive opposite polarity and single-channel bursts, i
   assert.deepEqual(soundRises([left, right], rate), [0.25, 0.75]);
 });
 
+test('film: faint stereo noise cannot displace four rises in the other channel', () => {
+  const { soundRises } = require('../tools/lib/sound-metrics.js');
+  const rate = 48000, bed = new Float32Array(2 * rate), noise = new Float32Array(bed.length);
+  const hits = [0.4, 0.8, 1.2, 1.6];
+  for (let i = rate; i < rate + 960; i++) noise[i] = i % 2 ? 0.0012 : -0.0012;
+  for (const hz of [400, 100]) {
+    for (let i = 0; i < bed.length; i++) {
+      const t = i / rate;
+      const gain = hits.some((start) => t >= start && t < start + 0.05) ? 0.3 : 0.05 * Math.min(1, 5 * t);
+      bed[i] = gain * Math.sin(2 * Math.PI * hz * t);
+    }
+    assert.deepEqual(soundRises([bed, noise], rate), hits);
+    assert.deepEqual(soundRises([noise, bed], rate), hits);
+  }
+});
+
+test('film: a first difference below -60 dBFS gives no rise on a steady bed', () => {
+  const { soundRises } = require('../tools/lib/sound-metrics.js');
+  const rate = 48000, bed = new Float32Array(rate);
+  for (let i = 0; i < rate; i++) bed[i] = 0.002 * Math.min(1, 5 * i / rate);
+  for (let i = rate / 2; i < rate / 2 + 960; i++) bed[i] += i % 2 ? 0.00005 : -0.00005;
+  assert.deepEqual(soundRises([bed], rate), []);
+});
+
 test('film: a bass cutoff leaves room for four real rises, including hits over the bass', () => {
   const { soundRises } = require('../tools/lib/sound-metrics.js');
   const rate = 48000, track = new Float32Array(2 * rate);
