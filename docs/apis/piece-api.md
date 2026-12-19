@@ -1823,8 +1823,10 @@ module.exports = {
     g.fillRect(312 * t, 0, 8, 180);
   },
   sound(ctx, state, { cycleStarts, hz }) {
-    const delay = ctx.createDelay();
+    const mix = ctx.createGain(), delay = ctx.createDelay();
     delay.delayTime.value = 0.25;
+    mix.connect(ctx.destination);
+    mix.connect(delay);
     delay.connect(ctx.destination);
     for (const start of cycleStarts) {
       const at = start + 45 / hz;
@@ -1833,8 +1835,7 @@ module.exports = {
       level.gain.linearRampToValueAtTime(0.2, at + 0.01);
       level.gain.linearRampToValueAtTime(0, at + 0.1);
       tone.connect(level);
-      level.connect(ctx.destination);
-      level.connect(delay);
+      level.connect(mix);
       tone.start(at);
       tone.stop(at + 0.1);
     }

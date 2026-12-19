@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { renderVector, playheads, drawFrame, renderSound } = require('../core/render.js');
 const { fakeAudio } = require('./fake-media.js');
+const { arrivals } = require('./sound-helpers.js');
 const { validate, solve, frameT, frameCount, frameDen, frameIndex } = require('../core/piece.js');
 const { VectorSurface, svgManifest } = require('../core/surface-vector.js');
 
@@ -333,6 +334,26 @@ test('a looping film\'s soundtrack lays what rings past its end over its start, 
   assert.equal(made[2].length, 1600);
   assert.equal(tail.getChannelData(0)[599], 599 + 1599);
   assert.equal(tail.getChannelData(0)[600], 600, 'past the ring the start is untouched');
+});
+
+test('the sound preroll example mixes at most two signals per input and echoes both tones', async () => {
+  const guide = require('node:fs').readFileSync(require.resolve('../docs/apis/piece-api.md'), 'utf8');
+  const section = guide.split(/^### Sound preroll\r?$/m)[1]?.split(/^#{1,3} /m)[0];
+  const example = section?.match(/^```js\r?\n([\s\S]*?)^```\r?$/m);
+  assert.ok(example, 'expected echo.cjs in Sound preroll');
+  const mod = {};
+  require('node:vm').runInNewContext(example[1], { module: mod }, { filename: 'echo.cjs' });
+  const piece = validate(mod.exports);
+  const { Context, record } = fakeAudio();
+  await renderSound(piece, solve(piece, 1), { OfflineAudioContext: Context });
+
+  for (const [input, count] of arrivals(record)) assert.ok(count <= 2, `${input.kind} has ${count} inputs`);
+  assert.deepEqual(record.oscillators.map(tone => tone.at), [45 / 24, 2 + 45 / 24]);
+  function delays(node, seconds = 0) {
+    if (node === record.contexts[0].destination) return [seconds];
+    return node.to.flatMap(next => delays(next, seconds + (node.delayTime?.value ?? 0)));
+  }
+  for (const tone of record.oscillators) assert.deepEqual(delays(tone).sort(), [0, 0.25]);
 });
 
 test('explicitly disabling sound preroll keeps the ordinary loop timeline', async () => {
