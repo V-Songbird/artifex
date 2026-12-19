@@ -809,6 +809,66 @@ function insidePath(tag, x, y) {
   return tag.includes('fill-rule="evenodd"') ? crossings % 2 === 1 : winding !== 0;
 }
 
+test('physical pen layers skip empty moves and butt-capped points before ordering pens and measuring travel', () => {
+  const g = S();
+  g.lineCap = 'round';
+  g.strokeStyle = '#aaa';
+  g.beginPath(); g.moveTo(90, 90); g.stroke();
+  g.lineCap = 'butt';
+  line(g, 80, 80, 80, 80, '#123');
+  g.strokeStyle = '#456';
+  g.beginPath();
+  g.moveTo(70, 70);
+  g.moveTo(3, 4); g.lineTo(6, 4);
+  g.moveTo(60, 60); g.closePath();
+  g.moveTo(50, 50); g.bezierCurveTo(50, 50, 50, 50, 50, 50);
+  g.stroke();
+  line(g, 0, 2, 0, 6, '#123');
+  const source = g.toSVG();
+  assert.equal(plotSVG(source).before.strokes, 7);
+  const { svg, before, after } = plotSVG(source, { width: 21, unit: 'cm' });
+  assert.deepStrictEqual(before, { strokes: 2, penUp: 7, length: 7 });
+  assert.deepStrictEqual(after, before);
+  assert.deepStrictEqual([...svg.matchAll(/inkscape:label="([^"]+)"/g)].map(m => m[1]), ['#456', '#123']);
+  assert.deepStrictEqual(strokeTags(svg).map(dOf), ['M3 4L6 4', 'M0 2L0 6']);
+});
+
+test('physical sheets keep open and closed SVG dots only with round or square caps', () => {
+  const paper = { width: 5, unit: 'in' };
+  for (const cap of ['butt', 'round', 'square']) {
+    const g = S();
+    g.lineCap = cap;
+    g.beginPath();
+    g.moveTo(90, 90);
+    g.moveTo(1, 0); g.lineTo(1, 0);
+    g.moveTo(2, 0); g.closePath();
+    g.moveTo(3, 0); g.lineTo(3, 0); g.closePath();
+    g.moveTo(4, 0); g.bezierCurveTo(4, 0, 4, 0, 4, 0);
+    g.stroke();
+    g.beginPath(); g.arc(0, 0, 5, 0, 1e-7); g.stroke(); // Endpoints coincide at SVG precision.
+    if (cap === 'butt') {
+      assert.throws(() => plotSVG(g.toSVG(), paper), /no drawable/);
+      continue;
+    }
+    const { svg, before, after } = plotSVG(g.toSVG(), paper);
+    assert.deepStrictEqual(before, { strokes: 5, penUp: 5, length: 0 });
+    assert.deepStrictEqual(after, before);
+    const tags = strokeTags(svg);
+    assert.match(dOf(tags[4]), /^M5 0A5 5 0 0 [01] 5 0$/);
+    assert.deepStrictEqual(tags.slice(0, 4).map(dOf), ['M1 0L1 0', 'M2 0Z', 'M3 0L3 0Z', 'M4 0C4 0 4 0 4 0']);
+    assert.ok(tags.every(tag => tag.includes(`stroke-linecap="${cap}"`)));
+  }
+});
+
+test('physical sheets keep a cubic loop smaller than the length sampling tolerance', () => {
+  const g = S();
+  g.beginPath(); g.moveTo(2, 3); g.bezierCurveTo(2, 3.001, 2.001, 3, 2, 3); g.closePath(); g.stroke();
+  const source = g.toSVG();
+  const { svg, after } = plotSVG(source, { width: 21, unit: 'cm' });
+  assert.equal(after.strokes, 1);
+  assert.deepStrictEqual(strokeTags(svg), strokeTags(source));
+});
+
 test('plotSVG removes a stroke a later opaque fill covers, and keeps one drawn over it', () => {
   const g = S();
   line(g, 20, 50, 80, 50);

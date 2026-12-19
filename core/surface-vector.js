@@ -883,12 +883,14 @@ function arcPoints(p, [radiusX, radiusY, degrees, large, sweep, x, y]) {
 
 // Linear interpolation error is bounded by max |second derivative| / (8 n²).
 // Straight spans need only their endpoints, regardless of length.
-function flatten(sub) {
+function flatten(sub, physical = false) {
   const pts = [sub.at];
   for (const { c, a } of sub.segs) {
     const p = pts.at(-1);
     if (c === 'L') pts.push(a);
     else if (c === 'A') {
+      // Coincident endpoints can turn signed zeros into a phantom arc in atan2.
+      if (physical && p[0] === a[5] && p[1] === a[6]) continue;
       for (const q of arcPoints(p, a)) pts.push(q);
     } else {
       const bend = Math.max(
@@ -1055,7 +1057,7 @@ function visibleParts(sub, tag, order, near) {
 }
 
 /** Walk one pen at a time from the origin, adding up the pen-up distance. */
-function plotFigures(strokes) {
+function plotFigures(strokes, physical = false) {
   const at = new Map();
   let penUp = 0, count = 0, length = 0;
   for (const { pen, sub } of strokes) {
@@ -1063,7 +1065,7 @@ function plotFigures(strokes) {
     penUp += Math.hypot(sub.at[0] - x, sub.at[1] - y);
     at.set(pen, sub.closed ? sub.at : endOf(sub));
     count++;
-    length += polylineLength(flatten(sub));
+    length += polylineLength(flatten(sub, physical));
   }
   return { penUp, strokes: count, length };
 }
@@ -1171,6 +1173,16 @@ function penColour(pen) {
   return channels.every(number) || channels.every(percent);
 }
 
+// A short cubic can return to its start between samples of the flattened path.
+// Check the actual commands before counting a subpath as a point.
+function drawsPenMark({ at: [x, y], segs, closed }, cap) {
+  for (const { c, a } of segs) {
+    if (a.at(-2) !== x || a.at(-1) !== y) return true;
+    if (c === 'C' && (a[0] !== x || a[1] !== y || a[2] !== x || a[3] !== y)) return true;
+  }
+  return Boolean(cap) && (closed || segs.length > 0);
+}
+
 // A physical plot has no fills to hide ink and no clip groups to separate
 // passes. Accept only the exact envelope and stroke attributes we emit.
 function penLayers(svg, options) {
@@ -1198,10 +1210,13 @@ function penLayers(svg, options) {
     if (!penColour(pen)) {
       throw new Error('plotSVG: expected an opaque hex, rgb or hsl pen colour');
     }
-    for (const sub of subpathsOf(d, true)) run.push({ pen, tag, sub });
+    const cap = attrOf(tag, 'stroke-linecap');
+    for (const sub of subpathsOf(d, true)) {
+      if (drawsPenMark(sub, cap)) run.push({ pen, tag, sub });
+    }
   }
-  const before = plotFigures(run);
-  if (!Number.isFinite(before.length) || before.length <= 0) throw new Error('plotSVG: no drawable pen strokes');
+  const before = plotFigures(run, true);
+  if (!before.strokes || !Number.isFinite(before.length)) throw new Error('plotSVG: no drawable pen strokes');
   const ordered = orderRun(run, new Map());
   const out = [
     `<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" `,
@@ -1217,7 +1232,7 @@ function penLayers(svg, options) {
     out.push(tag.replace(/ d="[^"]*"/, ` d="${writeSubpath(sub)}"`));
   }
   out.push('</g></svg>');
-  return { svg: out.join(''), before, after: plotFigures(ordered) };
+  return { svg: out.join(''), before, after: plotFigures(ordered, true) };
 }
 
 /**
