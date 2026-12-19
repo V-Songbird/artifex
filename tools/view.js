@@ -8,7 +8,6 @@ const { cli, success } = require('./record.js');
 const { callerDirectory, shown } = require('./piece-input.js');
 const { timeoutArg, rasterArg } = require('./lib/edge-cdp.js');
 const { png, preparePng, wav } = require('./lib/native-read.js');
-const { decodePng } = require('./measure-reference.js');
 
 const USAGE = 'usage: artifex view <file.html|file.svg|file.png|file.wav> [--against FILE] [--out NEW.png] [--width N --height N] [--timeout-ms N] [--raster gpu|software] [--json]';
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -98,7 +97,7 @@ function format(bytes) {
 }
 
 // Keep just the checked PNG between calls, even for a long sequence of frames.
-function framePixels(bytes) { return decodePng(bytes, 'frame').rgba; }
+function framePixels(bytes) { return png(bytes).rgba(); }
 
 async function runView(file, options = {}, action, cwd = process.cwd()) {
   const input = snapshot(file, ['html', 'svg', 'png', 'wav'], cwd);
@@ -194,7 +193,7 @@ async function view(file, options = {}, action) {
 
 function parseArgs(args) {
   const fail = (message) => new Error('view: ' + message + '\n' + USAGE);
-  const flags = { json: { type: 'boolean' } };
+  const flags = { help: { type: 'boolean', short: 'h' }, json: { type: 'boolean' } };
   for (const key of ['out', 'against', 'width', 'height', 'timeout-ms', 'raster']) flags[key] = { type: 'string' };
   const normalized = [];
   for (let i = 0; i < args.length; i++) {
@@ -216,12 +215,18 @@ function parseArgs(args) {
     throw fail(error.message);
   }
   const { positionals, tokens } = parsed;
-  const endOfOptions = args.indexOf('--');
-  if ((endOfOptions < 0 ? args : args.slice(0, endOfOptions)).includes('-')) throw fail('unknown option -');
-  let json = false;
+  const endOfOptions = tokens.findIndex((t) => t.kind === 'option-terminator');
+  if (tokens.some((t, i) => (endOfOptions < 0 || i < endOfOptions) && t.kind === 'positional' && t.value === '-')) {
+    throw fail('unknown option -');
+  }
+  let help = false, json = false;
   const options = {};
   for (const token of tokens) {
     if (token.kind !== 'option') continue;
+    if (token.name === 'help') {
+      help = true;
+      continue;
+    }
     if (token.name === 'json') {
       if (json) throw fail('give --json only once');
       json = true;
@@ -243,9 +248,10 @@ function parseArgs(args) {
       options[key] = token.value;
     }
   }
+  if (help) return { help: true, json };
   if (positionals.length === 0) throw fail('name the HTML, SVG, PNG or WAV file to view');
   if (positionals.length > 1) throw fail('one file at a time, got "' + positionals.join('" and "') + '"');
-  return { file: positionals[0], options, json };
+  return { file: positionals[0], options, json, help: false };
 }
 
 function formatReport(report, cwd) {
@@ -269,16 +275,15 @@ function formatReport(report, cwd) {
 }
 
 async function main(args = process.argv.slice(2), cwd = callerDirectory(), print = console.log) {
-  const json = args.includes('--json');
-  if (args.includes('-h') || args.includes('--help')) {
-    return print(json ? success('view', { usage: USAGE }) : [USAGE,
-      'Trusted self-contained HTML or SVG runs in Edge. Save the initial image with --out. Set both dimensions for HTML only.',
-      'Compare any image to a matching PNG, or compare mono/stereo PCM16 or PCM24 WAV files. PNG and WAV need only Node.',
-      'Example: artifex view draft.svg --out draft.png --against previous.png',
-      "For clicks, keys and more captures see view() in the package README."].join('\n'));
-  }
   try {
-    const { file, options } = parseArgs(args);
+    const { help, json, file, options } = parseArgs(args);
+    if (help) {
+      return print(json ? success('view', { usage: USAGE }) : [USAGE,
+        'Trusted self-contained HTML or SVG runs in Edge. Save the initial image with --out. Set both dimensions for HTML only.',
+        'Compare any image to a matching PNG, or compare mono/stereo PCM16 or PCM24 WAV files. PNG and WAV need only Node.',
+        'Example: artifex view draft.svg --out draft.png --against previous.png',
+        'For clicks, keys and more captures see view() in docs/apis/work.md.'].join('\n'));
+    }
     const report = await runView(file, options, undefined, cwd);
     print(json ? success('view', report) : formatReport(report, cwd));
     return report;

@@ -3,13 +3,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomBytes } = require('node:crypto');
-const { spawnSync } = require('node:child_process');
+const childProcess = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { parseArgs, isDeepStrictEqual } = require('node:util');
 const { cli, success } = require('./record.js');
 const { callerDirectory, loadExternal, slash, quote, hint } = require('./piece-input.js');
 const { bundle, html, checkParses } = require('./build-page.js');
-const { replay, manifestOf } = require('./replay.js');
+const replayMod = require('./replay.js');
 const { VERSION, frameCount, frameDen, frameIndex, frameT } = require('../core/piece.js');
 
 const USAGE = 'usage: artifex edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--frame N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--studio ID] [--expect SHA256] [--fork] [--history-bytes N]] [--reference ID] [--session FILE] [--json] | artifex edition --check DIR [--expect SHA256] [--json] | artifex edition --restore DIR --expect SHA256 --out NEW_FILE [--json]';
@@ -34,7 +34,7 @@ const formats = ['svg', 'png', 'mp4'];
 const digestOf = (external) => external.piece[Symbol.for('artifex.sourceDigest')];
 
 function optionsOf(args) {
-  const options = { fork: { type: 'boolean' }, json: { type: 'boolean' }, set: { type: 'string', multiple: true } };
+  const options = { help: { type: 'boolean', short: 'h' }, fork: { type: 'boolean' }, json: { type: 'boolean' }, set: { type: 'string', multiple: true } };
   for (const name of ['out', 'format', 'seed', 'frame', 'from', 'studio', 'reference', 'check', 'restore', 'expect', 'session', 'settings', 'history-bytes']) options[name] = { type: 'string' };
   const normalized = [];
   for (let i = 0; i < args.length; i++) {
@@ -56,14 +56,17 @@ function optionsOf(args) {
     throw refuse(error.message);
   }
   const { values, positionals, tokens } = parsed;
-  const endOfOptions = args.indexOf('--');
-  if ((endOfOptions < 0 ? args : args.slice(0, endOfOptions)).includes('-')) throw refuse('unknown option -');
+  const endOfOptions = tokens.findIndex((t) => t.kind === 'option-terminator');
+  if (tokens.some((t, i) => (endOfOptions < 0 || i < endOfOptions) && t.kind === 'positional' && t.value === '-')) {
+    throw refuse('unknown option -');
+  }
   const seen = new Set();
   for (const { name, value } of tokens.filter((t) => t.kind === 'option')) {
-    if (seen.has(name) && name !== 'set') throw refuse('give --' + name + ' only once');
+    if (seen.has(name) && name !== 'set' && name !== 'help') throw refuse('give --' + name + ' only once');
     if (value === '') throw refuse('--' + name + ' needs a value');
     seen.add(name);
   }
+  if (values.help) return { help: true, json: Boolean(values.json) };
   if (values.expect) values.expect = values.expect.toLowerCase();
   if (values.restore) {
     if (positionals.length || !values.out || !/^[a-f0-9]{64}$/.test(values.expect)
@@ -409,7 +412,7 @@ async function build(opts, cwd, dir, prior, copies) {
   let base = prior?.recipe, saved, recording, settingsDigest, still;
   if (opts.settings) {
     const bytes = fs.readFileSync(path.resolve(cwd, opts.settings));
-    const { manifest, type } = manifestOf(bytes, opts.settings);
+    const { manifest, type } = replayMod.manifestOf(bytes, opts.settings);
     settingsDigest = hash(bytes);
     const archived = prior && !prior.fork && prior.history.length && settingsDigest === prior.files['previous.' + prior.format];
     const matching = manifest.sourceDigest === (prior ? base.sourceDigest : digestOf(external));
@@ -427,9 +430,14 @@ async function build(opts, cwd, dir, prior, copies) {
     if (Number(opts.frame) > frameCount(external.piece)) throw refuse('--frame must be from 1 to ' + frameCount(external.piece));
   }
   if (opts.session || prior?.recipe.session) {
-    const input = opts.session ? path.resolve(cwd, opts.session) : path.resolve(cwd, opts.from, 'recording.session.json');
+    const sessionFile = prior?.recipe.session?.file;
+    if (!opts.session && (typeof sessionFile !== 'string' || !sessionFile || path.basename(sessionFile) !== sessionFile
+        || sessionFile.includes('/') || sessionFile.includes('\\') || !Object.hasOwn(prior.files, sessionFile))) {
+      throw refuse('the previous edition names no saved recording file');
+    }
+    const input = opts.session ? path.resolve(cwd, opts.session) : path.resolve(cwd, opts.from, sessionFile);
     const bytes = fs.readFileSync(input);
-    if (prior && hash(bytes) !== prior.files['recording.session.json']) throw refuse('the recording changed while copying');
+    if (prior && hash(bytes) !== prior.files[sessionFile]) throw refuse('the recording changed while copying');
     saved = JSON.parse(bytes);
     require('../core/play.js').checkSession(external.piece, saved);
     if (saved.sourceDigest !== undefined && saved.sourceDigest !== digestOf(external)) throw refuse('recording source differs, supply the original piece');
@@ -459,12 +467,15 @@ async function build(opts, cwd, dir, prior, copies) {
   if (recording) args.push('--session', recording);
   if (format === 'mp4') args.push('--scale', '1');
   else if (external.piece.time && !saved) args.push('--at', String(frameIndex(external.piece, t) / external.piece.time.hz));
-  const result = spawnSync(process.execPath, args, { encoding: 'utf8', windowsHide: true });
+  const result = childProcess.spawnSync(process.execPath, args, { encoding: 'utf8', windowsHide: true });
   if (result.error) throw result.error;
   if (result.status !== 0) throw refuse(result.stderr.trim() || 'export failed');
-  // The film sidecar names the temporary directory. Keep the portable replay record instead.
-  if (format === 'mp4') fs.unlinkSync(path.join(dir, art + '.json'));
-  const checked = await replay(art, { piece: entry, cwd: dir });
+  // The film sidecars name the temporary directory or hold a diagnostic waveform. Keep the portable replay record instead.
+  if (format === 'mp4') {
+    fs.unlinkSync(path.join(dir, art + '.json'));
+    fs.rmSync(path.join(dir, art + '.sound.png'), { force: true });
+  }
+  const checked = await replayMod.replay(art, { piece: entry, cwd: dir });
   if (!checked.match) throw refuse('redraw differs, ' + checked.detail);
   const scope = format === 'svg' ? 'SVG matched byte for byte.'
     : format === 'png' ? 'PNG matched within pixel tolerances (up to 4 levels on 0.2% of pixels).'
@@ -508,8 +519,8 @@ async function publishStage(stage, dir) {
 }
 
 async function main(args = process.argv.slice(2), cwd = callerDirectory(), print = console.log, beforePublish) {
-  if (args.includes('--help') || args.includes('-h')) return print(args.includes('--json') ? success('edition', { usage: USAGE, examples }) : [USAGE, '', ...examples].join('\n'));
   const opts = optionsOf(args);
+  if (opts.help) return print(opts.json ? success('edition', { usage: USAGE, examples }) : [USAGE, '', ...examples].join('\n'));
   const dir = path.resolve(cwd, opts.check || opts.out);
   if (opts.restore) {
     const result = restore(path.resolve(cwd, opts.restore), opts.expect, dir);

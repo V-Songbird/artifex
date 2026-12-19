@@ -209,3 +209,94 @@ test('edition retries transient Windows EPERM and EBUSY publish errors during st
   assert.equal(fs.existsSync(file('retried/edition.json')), true);
   assert.equal((await run('--check', 'retried', '--expect', saved.id)).pinned, true);
 });
+
+test('MP4 editions omit art.mp4.sound.png, resolve prior.recipe.session.file, and guard CLI help past --', async (t) => {
+  const childProcess = require('node:child_process');
+  const replayMod = require('../tools/replay.js');
+  const { VERSION } = require('../core/piece.js');
+  const { optionsOf } = require('../tools/edition.js');
+  const { file, read, write, run } = project(t);
+
+  write('interactive.cjs', [
+    'module.exports = {',
+    "  name: 'tap', size: { w: 40, h: 40 }, outputs: ['raster'],",
+    "  params: { n: { min: 1, max: 9, value: 2, meaning: 'count' } },",
+    "  state: () => ({ hits: 0 }),",
+    '  play: {',
+    '    hz: 10,',
+    "    targets: () => [{ name: 'go', label: 'Go', x: 4, y: 4, w: 24, h: 24 }],",
+    "    step(s, inputs) { if (inputs.some((i) => i.kind === 'down')) s.hits++; },",
+    '  },',
+    '  draw(g, s) { g.fillRect(0, 0, s.params.n + s.hits, 4); },',
+    '};',
+  ].join('\n'));
+
+  const autoSession = {
+    artifex: VERSION, piece: 'tap', seed: 1, params: { n: 2 },
+    size: { w: 40, h: 40 }, hz: 10, ticks: 2, log: [[1, 'down', 16, 16]],
+  };
+  const spawned = [];
+  t.mock.method(childProcess, 'spawnSync', (cmd, args) => {
+    spawned.push(args);
+    const outFile = args[args.indexOf('--out') + 1];
+    const dir = path.dirname(outFile);
+    const sessionIdx = args.indexOf('--session');
+    fs.writeFileSync(outFile, Buffer.from('fake-mp4-' + (sessionIdx >= 0 ? 'revised' : 'auto')));
+    fs.writeFileSync(outFile + '.json', '{"file":"temp"}');
+    fs.writeFileSync(outFile + '.sound.png', Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    if (sessionIdx < 0) fs.writeFileSync(path.join(dir, 'art-auto.session.json'), JSON.stringify(autoSession));
+    return { status: 0, stdout: '', stderr: '' };
+  });
+  t.mock.method(replayMod, 'replay', async (art, { piece: entry, cwd: dir }) => {
+    const { piece } = require('../tools/piece-input.js').loadExternal(entry, dir);
+    const sessionFile = fs.existsSync(path.join(dir, 'recording.session.json')) ? 'recording.session.json' : 'art-auto.session.json';
+    const savedSession = JSON.parse(fs.readFileSync(path.join(dir, sessionFile), 'utf8'));
+    return {
+      match: true,
+      detail: 'mocked mp4 replay',
+      manifest: {
+        artifex: VERSION,
+        piece: piece.name,
+        seed: savedSession.seed,
+        params: savedSession.params,
+        size: piece.size,
+        outputs: piece.outputs,
+        sourceDigest: piece[Symbol.for('artifex.sourceDigest')],
+        session: { hz: 10, ticks: 2, digest: 'fnv1a32:00000001', file: sessionFile },
+      },
+    };
+  });
+
+  const first = await run('interactive.cjs', '--format', 'mp4', '--out', 'v1');
+  assert.equal(Object.hasOwn(first.files, 'art.mp4.sound.png'), false, 'diagnostic sound PNG is omitted from inventory');
+  assert.equal(Object.hasOwn(first.files, 'art.mp4.json'), false, 'temporary JSON sidecar is omitted from inventory');
+  assert.equal(fs.existsSync(file('v1/art.mp4.sound.png')), false, 'diagnostic sound PNG is removed from disk');
+  assert.equal(Object.hasOwn(first.files, 'art-auto.session.json'), true, 'auto session is preserved in inventory');
+  assert.equal(first.recipe.session.file, 'art-auto.session.json');
+
+  const second = await run('v1/source/interactive.cjs', '--from', 'v1', '--expect', first.id, '--set', 'n=6', '--out', 'v2');
+  assert.equal(second.recipe.params.n, 6);
+  assert.equal(second.recipe.session.file, 'recording.session.json');
+  assert.equal(Object.hasOwn(second.files, 'art.mp4.sound.png'), false);
+  assert.equal(fs.existsSync(file('v2/art.mp4.sound.png')), false);
+  assert.equal(JSON.parse(read('v2/recording.session.json')).params.n, 6);
+  assert.equal(spawned.at(-1).includes('--session'), true);
+  assert.equal((await run('--check', 'v2', '--expect', second.id)).pinned, true);
+
+  // Fail closed when prior.recipe.session.file is missing or points outside the edition.
+  for (const badFile of [undefined, '../escape.json', 'missing.session.json']) {
+    const receipt = JSON.parse(read('v1/edition.json'));
+    if (badFile === undefined) delete receipt.recipe.session.file;
+    else receipt.recipe.session.file = badFile;
+    write('v1/edition.json', JSON.stringify(receipt, null, 2) + '\n');
+    await assert.rejects(run('v1/source/interactive.cjs', '--from', 'v1', '--set', 'n=5', '--out', 'bad-session'),
+      /names no saved recording file/);
+  }
+
+  // CLI help guards: --help/-h only trigger before -- and never inside option values.
+  assert.deepEqual(optionsOf(['--help']), { help: true, json: false });
+  assert.deepEqual(optionsOf(['-h', '--json']), { help: true, json: true });
+  assert.equal(optionsOf(['my piece.cjs', '--out', 'r1', '--reference=-h']).reference, '-h');
+  assert.throws(() => optionsOf(['--', '--help']), /give one trusted piece and --out NEW_DIR/);
+  assert.throws(() => optionsOf(['my piece.cjs', '--out', '--help']), /--out needs a value/);
+});

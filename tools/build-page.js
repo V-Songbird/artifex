@@ -341,7 +341,7 @@ function __require(from) {
         return { flashReader: unbundled, flashNote: function () { return ''; } };
       }
       if (id === 'core/image.js' && from === 'core/piece.js') {
-        return { check: function (v) { return v === null ? null : unbundled(); }, solved: unbundled, manifest: unbundled };
+        return { check: function (v) { return v === null ? null : unbundled(); }, solved: unbundled, describe: unbundled };
       }
       if (id === 'core/finish.js' && (from === 'core/piece.js' || from === 'core/render.js' || from === 'core/film.js' || from === 'core/webgpu-preview.js')) {
         var checkSh = function (v, where, allowOne) {

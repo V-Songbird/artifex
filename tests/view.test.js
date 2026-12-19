@@ -370,3 +370,37 @@ test('reject mismatched operations and directory links', async t => {
   await assert.rejects(view(file('test.html'), { out: file('link/a.png') }), /links/);
   assert.equal(fs.existsSync(file('real/a.png')), false);
 });
+
+test('framePixels verifies PNG CRC32 via native-read.js and CLI help respects -- and docs/apis/work.md', async t => {
+  const viewTool = require('../tools/view.js');
+  const file = project(t);
+  const frame = pixel(42);
+  t.mock.method(browser, 'page', async () => ({ initial: frame, controls: [], result: undefined, captures: [] }));
+  const report = await view(file('test.html'), { width: 1, height: 1 });
+  assert.deepEqual(report.rgba(), new Uint8Array([42, 0, 0, 255]));
+  // Flip one bit in the IDAT chunk's CRC32: native-read.js rejects it instead of silently decoding.
+  frame[frame.length - 13] ^= 1;
+  assert.throws(() => report.rgba(), /checksum mismatch/);
+  assert.equal(fs.readFileSync(require.resolve('../tools/view.js'), 'utf8').includes('measure-reference.js'), false);
+
+  const lines = [];
+  await viewTool.main(['--help'], file('.'), line => lines.push(line));
+  assert.match(lines[0], /docs\/apis\/work\.md/);
+  assert.doesNotMatch(lines[0], /package README/);
+
+  assert.deepEqual(viewTool.parseArgs(['--help']), { help: true, json: false });
+  assert.deepEqual(viewTool.parseArgs(['-h', '--json']), { help: true, json: true });
+  assert.deepEqual(viewTool.parseArgs(['--', '--help']), { file: '--help', options: {}, json: false, help: false });
+  assert.deepEqual(viewTool.parseArgs(['--', '-h']), { file: '-h', options: {}, json: false, help: false });
+  assert.deepEqual(viewTool.parseArgs(['--', '--json']), { file: '--json', options: {}, json: false, help: false });
+  assert.deepEqual(viewTool.parseArgs(['--', '-']), { file: '-', options: {}, json: false, help: false });
+  assert.deepEqual(viewTool.parseArgs(['--out=-h.png', 'a.html']), { file: 'a.html', options: { out: '-h.png' }, json: false, help: false });
+  assert.throws(() => viewTool.parseArgs(['--out', '-h', 'a.html']), /--out needs a value/);
+
+  fs.writeFileSync(file('-h.png'), pixel(12));
+  const out = [];
+  const dashReport = await viewTool.main(['--', '-h.png'], file('.'), line => out.push(line));
+  assert.equal(dashReport.opaque, 1);
+  assert.match(out[0], /^view: -h\.png \(png, 1 x 1\)/);
+  await assert.rejects(viewTool.main(['--', '--help'], file('.'), () => {}), /give a local html or svg or png or wav file/);
+});

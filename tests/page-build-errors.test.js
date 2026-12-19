@@ -1218,3 +1218,36 @@ test('build-page memoizes wrap() by (id, strip, mtimeMs, size) with byte-identic
     assert.throws(() => wrap(rel, { strip: true }), pattern, label);
   }
 });
+
+test('omitted core/image.js stub exposes describe and throws ARTIFEX_UNBUNDLED instead of TypeError', (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const { loadExternal } = require('../tools/piece-input.js');
+  const { bundle, pageModules } = require('../tools/build-page.js');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-image-stub-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const entry = path.join(dir, 'plain.cjs');
+  fs.writeFileSync(entry, "module.exports = { name: 'plain', size: { w: 20, h: 20 }, draw(g) { g.fillRect(0, 0, 4, 4); } };");
+  const ext = loadExternal(entry);
+  assert.equal(pageModules(ext).includes('core/image.js'), false, 'plain external still omits core/image.js');
+
+  const src = bundle(ext);
+  const ctx = vm.createContext({});
+  vm.runInContext(src, ctx);
+  const imageStub = vm.runInContext("__require('core/piece.js')('./image.js')", ctx);
+  assert.equal(typeof imageStub.describe, 'function');
+  assert.equal(imageStub.check(null), null);
+  assert.throws(() => imageStub.check({}), { code: 'ARTIFEX_UNBUNDLED' });
+  assert.throws(() => imageStub.solved({}), { code: 'ARTIFEX_UNBUNDLED' });
+  assert.throws(() => imageStub.describe({}), { code: 'ARTIFEX_UNBUNDLED' });
+
+  const pieceMod = vm.runInContext("__require('')('core/piece.js')", ctx);
+  const solved = pieceMod.solve(pieceMod.validate(ext.piece));
+  assert.throws(() => pieceMod.manifest({ ...pieceMod.validate(ext.piece), images: { a: {} } }, solved), {
+    code: 'ARTIFEX_UNBUNDLED',
+    message: /module not bundled: core\/image\.js/,
+  });
+});

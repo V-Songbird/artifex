@@ -120,9 +120,10 @@ const ELEMENTS = [];
 // skills/artifex/reference/films.md#plan-intensity-with-the-story). `element`
 // names an on-screen ELEMENTS row and `changes` is a non-empty description.
 // Post-cut settle (< 6 frames at 24 fps), `asks`/`answers`/`LEFT_OPEN` matching,
-// monotonic `rise`, and > W / 3 `FOCUS` eye jumps are opt-in diagnostics
-// controlled by `LINT` (`false` records `s.cues.diagnostics` quietly, `'warn'`
-// also calls `console.warn`, `'error'` or `true` throws).
+// monotonic `rise`, > W / 3 `FOCUS` eye jumps, and missing or off-screen sound
+// causes are opt-in diagnostics controlled by `LINT` (`false` records
+// `s.cues.diagnostics` quietly, `'warn'` also calls `console.warn`, `'error'`
+// or `true` throws).
 const BEATS = [];
 const LEFT_OPEN = null;
 const LINT = false;
@@ -216,8 +217,9 @@ const BLOCKING = [];
 //   { at: 0.5, x: 640, y: 360, dolly: 1 }, { at: 3.5, x: 640, y: 360, dolly: 1.15 },
 const CAMERA = [];
 
-// THE SOUNDS: each row gives `at` (seconds), `cause` (on-screen element or shot
-// name, or `offscreen: { side, distance }` for a `voice`), optional `lead`,
+// THE SOUNDS: each row gives `at` (seconds), optional `cause` (on-screen element
+// or shot name; missing or off-screen cause is recorded under `LINT`) or
+// `offscreen: { side, distance }` (supported on every sound engine key), optional `lead`,
 // `trail`, `wet`, `pan` (-1..1 or [[dt, pan], ...]), `gain` ([[seconds, gain], ...]),
 // `role` ('music' or 'sting'), and exactly one sound engine key from core/sound.js,
 // core/instruments.js or CUSTOM_SOUNDS: `voice`, `ambience`, `pluck`, `struck`,

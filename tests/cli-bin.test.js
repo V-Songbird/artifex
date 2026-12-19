@@ -375,3 +375,25 @@ test('artifex refuses an unknown command with the closest name, and no command a
     assert.match(optFirst.stderr, /^artifex: name the command first, got --json; artifex --help lists them\nusage: /);
   });
 });
+
+test('artifex view and edition honor end-of-options guards for help flags and point view help to docs/apis/work.md', async () => {
+  const [viewHelp, viewAfterDash, viewShortAfterDash, editionAfterDash, editionShortAfterDash] = await Promise.all([
+    runAsync(CLI, 'view', '--help'),
+    runAsync(CLI, 'view', '--', '--help'),
+    runAsync(CLI, 'view', '--', '-h'),
+    runAsync(CLI, 'edition', '--', '--help'),
+    runAsync(CLI, 'edition', '--', '-h'),
+  ]);
+  assert.equal(viewHelp.status, 0, viewHelp.stderr);
+  assert.match(viewHelp.stdout, /docs\/apis\/work\.md/);
+  assert.doesNotMatch(viewHelp.stdout, /package README/);
+  for (const [label, r] of [
+    ['view -- --help', viewAfterDash],
+    ['view -- -h', viewShortAfterDash],
+    ['edition -- --help', editionAfterDash],
+    ['edition -- -h', editionShortAfterDash],
+  ]) {
+    assert.equal(r.status, 1, label);
+    assert.equal(r.stdout, '', label + ' prints no help to stdout');
+  }
+});

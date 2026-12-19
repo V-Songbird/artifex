@@ -186,10 +186,13 @@ test('the film scaffold puts entries, exits and sounds on whole frames and refus
     [{ ELEMENTS: "[{ enter: 0, exit: DUR }]", SOUNDS: "[{ at: 1, voice: { pitch: 330 } }]" }, /^element 0 has no name, got undefined: /],
     [{ ELEMENTS: "[{ name: '', enter: 0, exit: DUR }]", SOUNDS: "[{ at: 1, voice: { pitch: 330 } }]" }, /^element 0 has no name, got "": /],
     [{ ELEMENTS: "[{ name: 'a', enter: 0.5, exit: 9 }]" }, /element a must enter/],
-    [{ SOUNDS: "[{ at: 3, cause: 'a', voice: { pitch: 330 } }]" }, /no cause on screen: a/],
+    [{ LINT: 'true', SOUNDS: "[{ at: 3, cause: 'a', voice: { pitch: 330 } }]" }, /no cause on screen: a/],
   ]) {
     assert.match(solve(scaffold(t, { ...fill, ...bad })).stages.error.message, message);
   }
+  const quietMissingCause = solve(scaffold(t, { ...fill, SOUNDS: "[{ at: 3, cause: 'a', voice: { pitch: 330 } }]" }));
+  assert.equal(quietMissingCause.stages.error, null, 'default LINT = false records missing cause without blocking solve');
+  assert.ok(quietMissingCause.state.cues.diagnostics.some((d) => /no cause on screen: a/.test(d)));
 });
 
 test("the film scaffold ramps a sound row's whole level along its gain keys, and leaves a row without keys as it was", async (t) => {
@@ -251,8 +254,8 @@ test('the film scaffold plays a pluck row on its frame, dry and through the room
     ["[{ at: 1, cause: 'first', pluck: 196 }]", /^sound 0 has a pluck that is not an object, got 196: give its keys, such as \{ pitch: 196 \}$/],
     ["[{ at: 1, cause: 'first', pluck: { pitch: 196 }, voice: { pitch: 220 } }]", /^the sound at 1 s \(first\) has both a pluck and a voice: keep one, or split them into two rows$/],
     ["[{ at: 1, cause: 'first', pluck: { pitch: 196 }, ambience: { length: 1 } }]", /^the sound at 1 s \(first\) has both a pluck and an ambience: keep one, or split them into two rows$/],
-    ["[{ at: 1, cause: 'gate', offscreen: { side: 'left', distance: 0.5 }, pluck: { pitch: 196 } }]", /^the sound at 1 s must be a voice with an off-screen side/],
   ]) assert.match(solve(scaffold(t, { SOUNDS: sounds })).stages.error?.message ?? 'no refusal', message, sounds);
+  assert.equal(solve(scaffold(t, { SOUNDS: "[{ at: 1, cause: 'gate', offscreen: { side: 'left', distance: 0.5 }, pluck: { pitch: 196 } }]" })).stages.error, null);
 });
 
 test('the film scaffold refuses a row name that is not a non-blank string or is repeated, and a null row or hole, by index', async (t) => {
@@ -605,7 +608,7 @@ test('the film scaffold refuses a beat that names no row of the cue table, or ch
     /^the sound at 1 s declares its cause off screen, but Symbol\(Symbol\.iterator\) is on screen then$/,
     { BEATS: '[]', SOUNDS: `[{ at: 1, cause: Symbol.iterator, voice: ${voice}, offscreen: { side: 'left', distance: 0.5 } }]` });
   await refused('a symbol as the cause of a sound that is not on screen', sym,
-    /^the sound at 1 s has no cause on screen: Symbol\(x\)$/, { BEATS: '[]', SOUNDS: `[{ at: 1, cause: Symbol('x'), voice: ${voice} }]` });
+    /^the sound at 1 s has no cause on screen: Symbol\(x\)$/, { LINT: 'true', BEATS: '[]', SOUNDS: `[{ at: 1, cause: Symbol('x'), voice: ${voice} }]` });
   await refused('a symbol as the cause of a contact that is not on screen', sym,
     /^the contact at 1 s has no cause on screen: Symbol\(x\)$/, { BEATS: '[]', CONTACTS: "[{ at: 1, cause: Symbol('x'), x: 10, y: 10 }]" });
   await refused('a symbol as the question a beat answers that no beat asks', sym,
@@ -641,7 +644,7 @@ test('the film scaffold refuses a beat that names no row of the cue table, or ch
   await refused('a state that names a shot inside its row\'s entry and exit that the row\'s shots list leaves out', `{ name: 'thing', enter: 0, exit: DUR, shots: ['wide', 'last'], states: [{ shots: ['wide'] }, { shots: ['close'] }] }`,
     /^element thing's state 1 names a shot that the row's shots list leaves out: close$/, { BEATS: '[]' });
   await refused('a sound whose cause is not seen in the shot playing then', `{ name: 'thing', enter: 0, exit: DUR, shots: ['wide', 'last'] }`,
-    /^the sound at 2\.5 s has no cause on screen: thing$/, { BEATS: '[]', SOUNDS: "[{ at: 2.5, cause: 'thing', voice: { pitch: 220 } }]" });
+    /^the sound at 2\.5 s has no cause on screen: thing$/, { LINT: 'true', BEATS: '[]', SOUNDS: "[{ at: 2.5, cause: 'thing', voice: { pitch: 220 } }]" });
 
   await t.test('a change seen in the shot playing then, and a row painted only in its shots', () => {
     const piece = scaffold(t, {
@@ -1345,12 +1348,18 @@ test('the film scaffold lets a sound lead or trail its cause by the seconds it d
     ["{ at: 2, cause: 'a', voice: { pitch: 330 } }", /the sound at 2 s has no cause on screen: a/],
     ["{ at: 2, voice: { pitch: 330 } }", /^the sound at 2 s has no cause key: add cause: 'name' of the element on screen that makes it, or offscreen: \{ side, distance \} for one never shown$/],
     ["{ at: 2, cause: null, voice: { pitch: 330 } }", /^the sound at 2 s has no cause key: add cause: /],
+  ]) {
+    const quiet = solve(scaffold(t, { ...fill, SOUNDS: `[${row}]` }));
+    assert.equal(quiet.stages.error, null, `LINT = false allows ${row}`);
+    assert.ok(quiet.state.cues.diagnostics.some((d) => message.test(d)), `LINT = false diagnoses ${row}`);
+    assert.match(solve(scaffold(t, { ...fill, LINT: 'true', SOUNDS: `[${row}]` })).stages.error.message, message);
+  }
+  for (const [row, message] of [
     ["{ at: 0.5, cause: 'a', lead: -1, voice: { pitch: 330 } }", /the sound at 0.5 s must lead or trail by seconds/],
     ["{ at: 1.5, cause: 'a', offscreen: { side: 'left', distance: 0.5 }, voice: { pitch: 330 } }", /declares its cause off screen, but a is on screen then/],
     ["{ at: 3, cause: 'gate', offscreen: { side: 'up', distance: 0.5 }, voice: { pitch: 330 } }", /off-screen side of 'left' or 'right'/],
     ["{ at: 3, cause: 'gate', offscreen: { side: 'left', distance: 2 }, voice: { pitch: 330 } }", /a distance from 0 to 1/],
-    ["{ at: 3, cause: 'gate', offscreen: { side: 'left', distance: 0.5 }, ambience: { length: 1 } }", /must be a voice with an off-screen side/],
-    ["{ at: 3, cause: 'gate', offscreen: { side: 'left', distance: 0.5 }, voice: null, ambience: { length: 1 } }", /must be a voice with an off-screen side/],
+    ["{ at: 3, cause: 'gate', offscreen: { side: 'left', distance: null }, voice: { pitch: 330 } }", /a distance from 0 to 1/],
     ["{ at: 3, cause: 'gate', offscreen: { side: 'left', distance: 0.5 }, voice: 'loud' }", /^sound 0 has a voice that is not an object, got "loud"/],
     ["{ at: 3, cause: 'gate', lead: 1, offscreen: { side: 'left', distance: 0.5 }, voice: { pitch: 330 } }", /and no lead or trail/],
     ["{ at: 3, cause: 'gate', offscreen: 0, voice: { pitch: 330 } }", /^sound 0 has an offscreen that is not an object, got 0: give its keys, such as \{ side: 'left', distance: 0.5 \}$/],
@@ -2121,5 +2130,74 @@ test('spatial preserves off-grid and step distance knots, deduplicates 1e-9 floa
     assert.ok(errSingleNull);
     assert.match(errSingleNull.message, /^sound 0's foley cue 0 has an impact that is not an object, got null$/);
   });
+});
+
+test('the film scaffold supports offscreen across all 19 synths and gates missing-cause advice under LINT', async (t) => {
+  const all19 = [
+    { pluck: { pitch: 196 } },
+    { struck: { pitch: 220 } },
+    { subtractive: { pitch: 220 } },
+    { voice: { pitch: 220 } },
+    { ambience: { length: 0.5, fade: 0.1 } },
+    { formant: { pitch: 220, formants: 'a' } },
+    { bowed: { pitch: 220 } },
+    { reed: { pitch: 220 } },
+    { impact: { pitch: 180 } },
+    { drum: { kind: 'kick' } },
+    { shaker: { length: 0.2, rate: 40 } },
+    { friction: { length: 0.2, speed: 0.5 } },
+    { bubble: { radius: 2.5 } },
+    { wind: { length: 0.3, speed: 0.6 } },
+    { texture: { kind: 'rain', length: 0.3 } },
+    { chip: { length: 0.2, pitch: 440 } },
+    { instrument: { kind: 'pluck', pitch: 220 } },
+    { foley: [{ impact: { pitch: 180 } }] },
+    { custom: { name: 'beep' } },
+  ];
+  const CUSTOM_SOUNDS = {
+    beep(ctx, _R, _name, at) {
+      const osc = ctx.createOscillator();
+      osc.start(at);
+      osc.stop(at + 0.1);
+      return osc;
+    },
+  };
+  const rows = all19.map((spec, i) => ({
+    at: 0.1,
+    cause: `off-${i}`,
+    offscreen: { side: i % 2 === 0 ? 'left' : 'right', distance: 0.5 },
+    ...spec,
+  }));
+  const piece = direct({ SOUNDS: rows, CUSTOM_SOUNDS });
+  const solved = solve(piece);
+  assert.equal(solved.stages.error, null, 'all 19 synths solve with offscreen');
+  assert.equal(solved.state.cues.diagnostics, undefined, 'offscreen rows emit no diagnostics');
+  const { Context, record } = fakeAudio();
+  await renderSound(piece, solved, { OfflineAudioContext: Context });
+  const pans = record.nodes.filter((n) => n.kind === 'stereoPanner').map((p) => p.pan.value);
+  assert.equal(pans.length, 19, 'every offscreen synth gets its ±0.8 stereo panner');
+  assert.deepEqual(pans, all19.map((_, i) => (i % 2 === 0 ? -0.8 : 0.8)));
+  const distGain = 10 ** (-0.75 * 0.5);
+  const fold = Math.sin((2.8 * Math.PI) / 4);
+  const farWet = 0.25 + 0.75 * 0.5;
+  const gains = record.nodes.filter((n) => n.kind === 'gain').map((g) => g.gain.value);
+  assert.ok(gains.some((v) => Math.abs(v - distGain) < 1e-9), 'non-voice offscreen synths apply distance attenuation');
+  assert.ok(gains.some((v) => Math.abs(v - farWet / fold) < 1e-9), 'offscreen synths apply fold-compensated distance wet send');
+
+  // Missing-cause sound: quiet under LINT=false, warns under LINT='warn', throws under LINT='error'/true.
+  const quiet = direct({ SOUNDS: [{ at: 0.2, impact: { pitch: 180 } }] });
+  const qSolved = solve(quiet);
+  assert.equal(qSolved.stages.error, null);
+  assert.equal(qSolved.state.cues.diagnostics.length, 1);
+  assert.match(qSolved.state.cues.diagnostics[0], /has no cause key/);
+  const faQuiet = fakeAudio();
+  await renderSound(quiet, qSolved, { OfflineAudioContext: faQuiet.Context });
+
+  const warn = t.mock.method(console, 'warn', () => {});
+  const wSolved = solve(direct({ LINT: 'warn', SOUNDS: [{ at: 0.2, impact: { pitch: 180 } }] }));
+  assert.equal(wSolved.stages.error, null);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.match(warn.mock.calls[0].arguments[0], /^warning: the sound at 0\.2 s has no cause key/);
+  assert.match(solve(direct({ LINT: 'error', SOUNDS: [{ at: 0.2, impact: { pitch: 180 } }] })).stages.error.message, /has no cause key/);
 });
 });

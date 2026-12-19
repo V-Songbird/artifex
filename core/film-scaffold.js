@@ -281,7 +281,7 @@ function filmScaffold({
           if (!elements.some((e) => e.name === place)) throw new Error(`the room for ${place} has no element of that name`);
         }
         // The place whose room a sound starting on frame `f` of `cause` plays in, or null for ROOM.
-        const home = (cause, f) => (Object.hasOwn(ROOMS, cause) ? cause : elements
+        const home = (cause, f) => (cause != null && Object.hasOwn(ROOMS, cause) ? cause : elements
           .filter((e) => Object.hasOwn(ROOMS, e.name) && shows(e, f, f))
           .reduce((a, e) => (a && a.enter > e.enter ? a : e), null)?.name ?? null);
         // Whether `name` is on screen on any frame from `from` to `to`.
@@ -412,19 +412,23 @@ function filmScaffold({
             c = { ...c, ambience: { ...c.ambience, length, ...(c.ambience.fade === null && { fade: undefined }), ...(length < c.ambience.length && length < 2 * fade && { fade: length / 2 }) } };
           }
           if (!(lead >= 0 && trail >= 0 && Number.isFinite(lead + trail))) throw new Error(`the sound at ${c.at} s must lead or trail by seconds, 0 or more`);
-          let voice = c.voice;
+          let voice = c.voice, instrument = c.instrument, pan = c.pan;
           if (offscreen != null) {
             const { side, distance } = offscreen;
-            if (c.voice == null || c.lead != null || c.trail != null || !['left', 'right'].includes(side) || !(distance >= 0 && distance <= 1)) {
-              throw new Error(`the sound at ${c.at} s must be a voice with an off-screen side of 'left' or 'right' and a distance from 0 to 1, and no lead or trail`);
+            if (c.lead != null || c.trail != null || !['left', 'right'].includes(side) || !(typeof distance === 'number' && distance >= 0 && distance <= 1)) {
+              throw new Error(`the sound at ${c.at} s must have an off-screen side of 'left' or 'right' and a distance from 0 to 1, and no lead or trail`);
             }
             if (alive(c.cause, f, f)) throw new Error(`the sound at ${c.at} s declares its cause off screen, but ${causeOf(c.cause)} is on screen then`);
             // 0.8, not 1: a phone folding to mono loses 1.8 dB of it rather than 3,
             // and it still leans 16 dB to its side, with some of the room on the other.
-            voice = { ...c.voice, pan: side === 'left' ? -0.8 : 0.8, distance };
+            if (c.voice != null) voice = { ...c.voice, pan: side === 'left' ? -0.8 : 0.8, distance };
+            else {
+              pan = side === 'left' ? -0.8 : 0.8;
+              if (c.instrument != null) instrument = { ...c.instrument, pan, ...(c.instrument.kind === 'pluck' && { panned: true }) };
+            }
           } else if (!alive(c.cause, f - (trail > 0 ? frame(trail) + 1 : 0), f + frame(lead))) {
             // A trail counts from the frame its cause has gone, one after its last on screen.
-            throw new Error(c.cause == null
+            advise(c.cause == null
               ? `the sound at ${c.at} s has no cause key: add cause: 'name' of the element on screen that makes it, or offscreen: { side, distance } for one never shown`
               : `the sound at ${c.at} s has no cause on screen: ${causeOf(c.cause)}`);
           }
@@ -432,7 +436,10 @@ function filmScaffold({
           // Named by cause and frame, so adding a sound never moves another's noise.
           const key = `${causeOf(c.cause)} ${f}`;
           seen.set(key, (seen.get(key) || 0) + 1);
-          return { ...c, voice, frame: f, name: `${key} ${seen.get(key)}`, room: home(c.cause, f), ...(c.gain !== undefined && { gain }) };
+          return {
+            ...c, voice, ...(instrument !== undefined && { instrument }), ...(pan !== undefined && { pan }),
+            frame: f, name: `${key} ${seen.get(key)}`, room: home(c.cause, f), ...(c.gain !== undefined && { gain }),
+          };
         });
         let prevFrame = -1;
         const camera = Array.from(CAMERA, (k, i) => {
@@ -667,7 +674,13 @@ function filmScaffold({
         };
         // A row as it plays: its level `s` seconds after it starts times its gain keys then.
         const played = (c) => {
-          const h = heard(c);
+          const base = heard(c);
+          const h = !c.voice && c.offscreen?.distance > 0
+            ? (() => {
+              const k = 10 ** (-0.75 * c.offscreen.distance);
+              return { ...base, peak: base.peak * k, level: (s) => base.level(s) * k };
+            })()
+            : base;
           return c.gain ? { ...h, level: (s) => h.level(s) * keys(c.gain)(c.frame + s * HZ) } : h;
         };
         // A sting is music too: it adds to the beat and leaves the hit on top.
@@ -885,6 +898,13 @@ function filmScaffold({
         src.connect(g);
         return g;
       };
+      const applyScale = (src, scale) => {
+        if (scale === 1) return src;
+        const g = ctx.createGain();
+        g.gain.value = scale;
+        src.connect(g);
+        return g;
+      };
       const applyPan = (src, pan, at) => {
         const p = ctx.createStereoPanner();
         if (Array.isArray(pan)) {
@@ -916,11 +936,19 @@ function filmScaffold({
             ...sub,
             name: sub.name || `${c.name} foley ${k}`,
             at: at + (sub.dt ?? 0),
+            ...(c.offscreen && { pan: c.pan }),
             wet: sub.wet ?? c.wet ?? (sub.distance != null ? undefined : SEND),
           }));
+          if (c.offscreen && c.wet === undefined) {
+            const farWet = SEND + (1 - SEND) * c.offscreen.distance;
+            mapped.forEach((item, k) => {
+              if (c.foley[k].wet == null && c.foley[k].distance == null) item.wet = farWet;
+            });
+          }
           const renderedFoley = foley(ctx, R, mapped, { room: wetBus, roomConnected: true, duration: timeline.duration });
-          (c.role ? music : voices).push(applyGain(renderedFoley.node, c.gain));
-          (c.role ? musicSends : sends).get(c.room).push(applyGain(wetBus, c.gain));
+          const distScale = c.offscreen?.distance > 0 ? 10 ** (-0.75 * c.offscreen.distance) : 1;
+          (c.role ? music : voices).push(applyGain(applyScale(renderedFoley.node, distScale), c.gain));
+          (c.role ? musicSends : sends).get(c.room).push(applyGain(applyScale(wetBus, distScale), c.gain));
           continue;
         }
         if (c.custom && !Object.hasOwn(CUSTOM_SOUNDS, c.custom.name)) throw new Error('Missing CUSTOM_SOUNDS entry for ' + called(c.custom.name));
@@ -931,11 +959,13 @@ function filmScaffold({
               : c.custom ? CUSTOM_SOUNDS[c.custom.name](ctx, R, c.name, at, c.custom)
                 : synthEntry[1](ctx, R, c.name, at, c[synthEntry[0]]);
         const hasOwnPan = Boolean(c.voice || (c.instrument && (c.instrument.kind !== 'pluck' || c.instrument.panned === true)));
-        const v = c.pan != null && !hasOwnPan ? applyPan(raw, c.pan, at) : raw;
+        const pannedNode = c.pan != null && !hasOwnPan ? applyPan(raw, c.pan, at) : raw;
+        const v = !c.voice && c.offscreen?.distance > 0 ? applyScale(pannedNode, 10 ** (-0.75 * c.offscreen.distance)) : pannedNode;
         const level = applyGain(v, c.gain);
         const send = ctx.createGain();
         const far = c.ambience ? 0 : SEND + (1 - SEND) * (c.voice?.distance || 0);
-        send.gain.value = c.wet === undefined ? far : c.wet;
+        const offFar = !c.voice && c.offscreen ? SEND + (1 - SEND) * c.offscreen.distance : far;
+        send.gain.value = c.wet === undefined ? offFar : c.wet;
         const panned = c.voice ? (c.voice.pan ?? 0)
           : (c.pan != null && !hasOwnPan ? c.pan : (c.instrument && (c.instrument.kind !== 'pluck' || c.instrument.panned === true) && c.instrument.pan ? c.instrument.pan : null));
         if (c.voice || panned !== null) {
