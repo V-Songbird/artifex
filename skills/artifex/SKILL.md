@@ -25,14 +25,14 @@ Export a .cjs piece with `module.exports`. Use literal imports below. In Node lo
 
 ## The contract
 
-Declare `name`, `size: { w, h }` and `draw(surface, state, t, clock)`. Keep draw pure. Use `rng(state.seed)` with stable addresses and `clock.seconds` for motion. Declare params read by each build stage. See [contract](reference/contract.md) and [traps](reference/traps.md).
+Declare `name`, `size` and a pure `draw`. Use stable `rng(state.seed)` addresses and `clock.seconds` for motion. Declare params per build stage. See [contract](reference/contract.md) and [traps](reference/traps.md).
 
 ```js
 {
   name: 'kebab-case', size: { w, h }, state: () => ({}), // solve adds state.seed, state.params
   build: [['stage', (state) => { state.pts = []; }, ['n']]], // mutates state; names params read ([] none)
   draw(surface, state, t, clock),   // the built state; pure in (state, t); t in [0, 1]
-  seed: 1, time: null,              // or { duration, hz, loop? }
+  seed: 1, time: null,              // or { duration, hz, loop?, soundPreroll? }
   outputs: ['raster'],              // add 'vector' for SVG
   params: { n: { value: 8, min: 1, max: 32, meaning: 'mark count' } }, // state.params.n
   sound: null, preview: null, boxes: null, reframe: null,

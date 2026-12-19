@@ -335,6 +335,64 @@ test('a looping film\'s soundtrack lays what rings past its end over its start, 
   assert.equal(tail.getChannelData(0)[600], 600, 'past the ring the start is untouched');
 });
 
+test('explicitly disabling sound preroll keeps the ordinary loop timeline', async () => {
+  const piece = bars({
+    time: { duration: 10, hz: 10, loop: true, soundPreroll: false },
+    sound(ctx, state, timeline) {
+      assert.deepEqual(timeline, { duration: 10, hz: 10, frames: 100, loop: true });
+      assert.equal(ctx.length, 1600);
+    },
+  });
+  await renderSound(piece, solve(piece, 1), { OfflineAudioContext: fakeAudio().Context, sampleRate: 100 });
+});
+
+test('sound preroll keeps the second cycle of one shared graph, including the first echo', async () => {
+  // 19 frames at 3 Hz give 63 1/3 samples at 10 Hz. Round once per cycle.
+  for (const nativeBuffer of [true, false]) {
+    const { Context, record } = fakeAudio();
+    let calls = 0, created;
+    class Echo extends Context {
+      createBuffer(...args) { return (created = super.createBuffer(...args)); }
+      async startRendering() {
+        assert.deepEqual(record.oscillators.map((o) => o.at), [0, 6.3], 'await scheduling before rendering');
+        const rendered = await super.startRendering();
+        for (const source of record.oscillators) {
+          const i = Math.round(source.at * this.sampleRate);
+          const left = rendered.getChannelData(0), right = rendered.getChannelData(1);
+          left[i] += 0.5;
+          right[i + 62] = 0.25;
+          if (i + 63 < this.length) left[i + 63] += 0.125;
+        }
+        return rendered;
+      }
+    }
+    if (!nativeBuffer) Echo.prototype.createBuffer = undefined;
+    const piece = bars({
+      time: { duration: 6.4, hz: 3, loop: true, soundPreroll: true },
+      build: [],
+      state: () => ({ cues: { maxBoostDb: 0 } }),
+      async sound(ctx, state, timeline) {
+        calls++;
+        assert.deepEqual(timeline, { duration: 19 / 3, frames: 19, hz: 3, loop: true, cycleStarts: [0, 6.3] });
+        await Promise.resolve();
+        for (const at of timeline.cycleStarts) ctx.createOscillator().start(at);
+      },
+    });
+    const buffer = await renderSound(piece, solve(piece, 1), { OfflineAudioContext: Echo, sampleRate: 10 });
+    assert.equal(calls, 1);
+    assert.equal(record.contexts.length, 1);
+    assert.equal(record.contexts[0].length, 126, 'two whole cycles, even beyond the six-second tail limit');
+    if (nativeBuffer) assert.strictEqual(buffer, created);
+    assert.equal(buffer.length, 63);
+    assert.equal(buffer.sampleRate, 10);
+    assert.equal(buffer.duration, 6.3);
+    assert.equal(buffer.numberOfChannels, 2);
+    assert.equal(buffer.maxBoostDb, 0);
+    assert.equal(buffer.getChannelData(0)[0], 0.625, 'second attack plus the first echo, no extra fold');
+    assert.equal(buffer.getChannelData(1)[62], 0.25, 'last sample of the second cycle');
+  }
+});
+
 test('a soundtrack may be async: it is awaited before the graph renders', async () => {
   let scheduled = false;
   const p = validate({

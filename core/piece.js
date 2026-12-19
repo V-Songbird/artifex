@@ -111,22 +111,24 @@ const FIELDS = {
     check: (v) => {
       // Stills are valid pieces and do not need a timeline or increasing marks.
       if (v === null) return null;
-      if (!v || typeof v !== 'object') return 'must be null (a still) or { duration (seconds), hz (frames per second), loop? }';
+      if (!v || typeof v !== 'object') return 'must be null (a still) or { duration (seconds), hz (frames per second), loop?, soundPreroll? }';
       if (!Number.isFinite(v.duration) || v.duration <= 0) return 'time.duration must be a positive finite number of seconds';
       if (!Number.isFinite(v.hz) || v.hz <= 0) return 'time.hz must be a positive finite draw rate';
       if (v.loop !== undefined && typeof v.loop !== 'boolean') return 'time.loop must be true or false';
-      const known = ['duration', 'hz', 'loop'];
+      if (v.soundPreroll !== undefined && typeof v.soundPreroll !== 'boolean') return 'time.soundPreroll must be true or false';
+      if (v.soundPreroll && !v.loop) return 'time.soundPreroll requires time.loop: true';
+      const known = ['duration', 'hz', 'loop', 'soundPreroll'];
       const extra = Object.keys(v).filter((k) => !known.includes(k));
       if (extra.length) return `unknown key(s) in time: ${extra.join(', ')}`;
       return null;
     },
-    doc: 'null for a still, or { duration, hz, loop? }: duration in seconds (not '
+    doc: 'null for a still, or { duration, hz, loop?, soundPreroll? }: duration in seconds (not '
        + 'frames), hz in frames per second. The playhead is the only '
        + 'clock; nothing may read a wall clock. `loop` decides where the frames '
        + 'sit: a looping piece has n frames at i/n and t=1 is t=0 again, so it '
        + 'can repeat seamlessly; a piece that does not loop has n frames at '
-       + 'i/(n-1) and its last frame is the completed one. Not being able to say '
-       + 'which is how a video export came to drop its middle frame.',
+       + 'i/(n-1) and its last frame is the completed one. With loop: true and '
+       + 'sound, set soundPreroll: true to render two cycles and keep the second.',
   },
 
   outputs: {
@@ -185,8 +187,9 @@ const FIELDS = {
       ? null
       : 'must be null or a function (ctx, state, timeline)'),
     doc: 'sound(ctx, state, timeline) builds a Web Audio graph on an '
-       + 'OfflineAudioContext exactly as long as the film; it may be async, for a piece that '
-       + 'decodes recorded audio first. Pure in (seed, state): '
+       + 'OfflineAudioContext. It runs once and may be async. Only with time.soundPreroll '
+       + 'does timeline.cycleStarts give two start times in seconds. Schedule both '
+       + 'cycles through the same effects. Pure in (seed, state): '
        + 'schedule on the context clock, take noise from the seeded source, never '
        + 'an unseeded generator or a wall clock. A second of sound is the second clock.seconds '
        + 'names, so picture and sound come from one solved state.',
@@ -405,6 +408,9 @@ function validate(piece) {
   // A soundtrack is as long as the film, and a still has no film.
   if (out.sound && !out.time) {
     throw conflict('sound', 'sound: a soundtrack needs a timeline; declare time: { duration, hz }');
+  }
+  if (out.time && out.time.soundPreroll && !out.sound) {
+    throw conflict('time', 'time: time.soundPreroll requires a sound function');
   }
   // A finish models a film's process; a still keeps its texture on its marks.
   if (out.finish && !out.time && !out.play) {

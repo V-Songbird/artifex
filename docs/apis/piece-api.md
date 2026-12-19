@@ -101,7 +101,7 @@ The command writes `out/first.svg`, containing one horizontal stroke. The piece 
 | `drawFrame(surface, validatedPiece, solved, t, options)` | Draws onto a Canvas2D-shaped surface at a quantized playhead; `options.scale` controls output scale, `options.shutter` (`1` to `16`, or `{ samples, angle, jitter }`; `1` draws one instant) averages `draw` in linear light over sub-frames as [`finish.shutter`](#film-finish) describes, and `options.export: true` enables a declared `finish.shutter` while keeping live preview at `S = 1`. |
 | `renderVector(piece, options)` | Validates, solves, and renders SVG, returning `svg`, `marks`, `seed`, `t`, `stages`, and `manifest`. |
 | `playheads(piece)` | Returns the playheads of every distinct drawn frame, or `[0]` for a still. |
-| `renderSound(validatedPiece, solved, options)` | Renders a declared soundtrack on an `OfflineAudioContext`, exactly `frames / hz` seconds long; resolves to the `AudioBuffer`, or `null` without `sound`. |
+| `renderSound(validatedPiece, solved, options)` | Resolves to an `AudioBuffer` of `round((frames / hz) * sampleRate)` samples per channel or `null` without `sound`. See [soundtrack](#soundtrack). |
 | `exportFilm(validatedPiece, solved, env, options)` | Exports an H.264 MP4 film (`{ bytes, report }`) from `core/film.js`. Once `solve()` finishes, `draw` is pure in `(state, t)`, so when `bundle`, `Worker` and `OffscreenCanvas` are supplied and `solved.state` carries only structured-cloneable data (each worker gets its own copy, never shared memory), `options.workers` from `2` to `32` draws frame batches in parallel across an `OffscreenCanvas` worker pool and feeds `VideoEncoder` in strict `0 .. frames - 1` order. The calling thread draws the first two frames itself, so a film needs at least four frames for a pool; `report.workers` is the number of workers used, `1` without a pool. The default is `1`, one thread. In Edge, `readout`, `bloom` and `halation` (sRGB and `linear: true` on a page canvas, and all four on CPU for an `OffscreenCanvas` film canvas; sRGB `bloom` and `halation` still differ on a forced memory redraw pass of a page canvas while the GPU is active), a GPU-drawn canvas under a shutter, short unclipped zooms (`zoom 2 s`), moving partly off-canvas clipped layers and layers on single-use scratch canvases on CPU conversion (on GPU conversion, pooled arm 0 differed on 1 drawn-frame readback in 2 of 2 final runs while pooled arm 1 matched one thread) give the same bytes either way, and `npm run browser` requires `readout` (plus `pool-scratch` without WebGL2). Pooled films of `drift` and `growth` still differ on GPU-backed canvases even when the one-thread film repeats, while matching 0 of 240 drawn-frame readback and encoded-video differences on memory canvases, confirming Edge GPU rasterization variance ([films that do not repeat](../knowledge/output-formats.md#films-that-do-not-repeat)). The check only reports `drift`, and the default stays `1` until `drift` is a required comparison and passes. Measured pooled films also still differ for a GPU-drawn canvas drawn into a sprite on the CPU route, a clipped zoom (`g.clip()`) across fractional device edges, a 16-second unclipped zoom (GPU variance over 384 frames), a layer moving by whole pixels inside the canvas, a static layer first appearing after the first two frames (1 drawn-frame readback on GPU and CPU pool 0, 9 on CPU pool 1 with matching pooled bytes, and 48 to 71 encoded video samples from frame 48), a lead-seen layer that later holds a new scale or clipped place (7 drawn-frame readbacks on GPU and CPU, up to 15 on one GPU arm with readback variance, and 51 to 115 encoded video samples), and a still layer painted past its box at two scales or partly off the canvas; near the pixel cap, copies can also differ. [Frame workers](../knowledge/output-formats.md#frame-workers) lists what was measured on both routes. Ask for the pool when speed matters more than a byte-identical file; `npm run replay` still judges the result. `report.workerRedraws` counts the frames the calling thread drew because a worker failed or the pool stopped answering. Pieces whose `solved.state` holds functions, symbols or DOM canvases fall back to drawing sequentially on one thread; a frame whose draw throws in a worker is drawn again on the main thread, and only a throw there fails the export. |
 
 Import validation and solving from `core/piece.js`; import the rendering functions from `core/render.js`. `renderVector` accepts seed, parameter, playhead, and background options. It throws when a build stage fails or vector output is unsupported.
@@ -116,7 +116,7 @@ Do not require [`core/export.js`](../../core/export.js) from a piece. It saves f
 
 Parameters declare `{ min, max, value, meaning }`. Validated values reach drawing code through `state.params`. The short `meaning` describes the parameter's visual effect. It must be a non-empty string of at most 120 characters, or validation refuses the piece. Each declared parameter should affect the output. A `--param` sweep of the [contact-sheet tool](../knowledge/command-line-tools.md#contact-sheet-sweeps-and-metrics) reports whether it does, as `window.__sheet.sensitivity`.
 
-A piece with a timeline declares `time: { duration, hz, loop? }`: `duration` is the film's length in seconds, not a frame count, and `hz` is the number of frames drawn per second. A still declares `time: null` or leaves it out.
+A timeline declares `time: { duration, hz, loop?, soundPreroll? }` with `duration` in seconds and `hz` in frames per second. Both flags are booleans and default to false. [Sound preroll](#sound-preroll) requires `loop: true` and a `sound` function. A still declares `time: null` or leaves it out.
 
 `draw(surface, state, t, clock)` receives a normalized, quantized playhead. Use `clock.frame` for frame-indexed simulation snapshots instead of advancing state inside `draw`. `clock` also exposes `frames`, `seconds`, `duration` (the declared `time.duration`, 0 for a still), `hz`, and `loop`.
 
@@ -1779,7 +1779,7 @@ Run `node --test tests/raster3d.test.js` for the camera fit of boxes, placed cyl
 
 ## Soundtrack
 
-A piece with a timeline may declare `sound(ctx, state, timeline)`. It builds a Web Audio graph on an `OfflineAudioContext` whose length is the film's: `timeline` holds `duration` (`frames / hz` seconds), `frames`, `hz` and `loop`. The graph is rendered offline, faster than real time, and muxed with the film. For a film with `loop: true` the context runs on past the film, by up to six seconds and never more than the film's length, and what rings there is added to the film's first frames, so the seam sounds as the loop heard twice would; `ctx.length` is then longer than the film, and `timeline.duration` is still the film's. `sound` may be `async`; the render waits for it, so a piece can `await ctx.decodeAudioData(bytes)` and play a recorded track.
+A piece with a timeline may declare `sound(ctx, state, timeline)` to build a Web Audio graph on one `OfflineAudioContext`. The renderer calls `sound` once and waits for it before rendering, so an `async` callback can `await ctx.decodeAudioData(bytes)`. The film includes the rendered audio. The timeline gives `duration` (`frames / hz` seconds), `frames`, `hz` and `loop` for one pass. By default, a loop renders up to six extra seconds, capped at one pass, and adds that tail to the start. This extends `ctx.length` while `timeline.duration` stays the same.
 
 ```js
 sound(ctx, state, timeline) {
@@ -1805,6 +1805,44 @@ Installed Edge adds up three or more connections into one input in an order that
 [`examples/settle.js`](../../examples/settle.js) reads its events off the snapshots `draw` shows, through the same lookup: an edge that comes taut snaps on the frame that first stretches it that fast, two discs knock on the frame they meet, and a plucked node rings on its frame. Each event is one short voice, pitched on a whole harmonic of one root, panned to the side of the field it is on and placed as far off as it stands from the middle. Each is as hard as the motion that made it: a snap or a knock on the logarithm of its speed over the range its own kind spans, measured over many seeds, and a pluck by how far its node flies on its frame. So the opening rattle runs from soft to full, and most knocks after the first pluck sound at their own level, though about one in nine still sits at the softest.
 
 No bundled example sets a control on every frame; a piece that does gives the AudioParam each frame's value from the snapshot `draw` shows, `setValueAtTime` on the first frame and `linearRampToValueAtTime` after.
+
+### Sound preroll
+
+For a delay feeding a nonlinear effect, mixing the tail into the output can sound different from sending it through the effect with the next attack. Set `time.soundPreroll: true` on a loop with `sound` to let the graph process both together. Only this mode adds `timeline.cycleStarts`, the two start times in seconds. Schedule every source and its automation at both offsets through the same effects. Scheduling just the first pass loses the dry events in the exported cycle.
+
+Save this as `echo.cjs` and run `artifex film ./echo.cjs`. The tone at `clock.frame === 45` echoes a quarter second later, at `clock.frame === 3` of the next pass.
+
+```js
+module.exports = {
+  name: 'echo', size: { w: 320, h: 180 },
+  time: { duration: 2, hz: 24, loop: true, soundPreroll: true },
+  draw(g, state, t) {
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, 320, 180);
+    g.fillStyle = '#123';
+    g.fillRect(312 * t, 0, 8, 180);
+  },
+  sound(ctx, state, { cycleStarts, hz }) {
+    const delay = ctx.createDelay();
+    delay.delayTime.value = 0.25;
+    delay.connect(ctx.destination);
+    for (const start of cycleStarts) {
+      const at = start + 45 / hz;
+      const tone = ctx.createOscillator(), level = ctx.createGain();
+      level.gain.setValueAtTime(0, at);
+      level.gain.linearRampToValueAtTime(0.2, at + 0.01);
+      level.gain.linearRampToValueAtTime(0, at + 0.1);
+      tone.connect(level);
+      level.connect(ctx.destination);
+      level.connect(delay);
+      tone.start(at);
+      tone.stop(at + 0.1);
+    }
+  },
+};
+```
+
+With `N = Math.round(timeline.duration * ctx.sampleRate)`, the context renders `2 * N` samples per channel. Use `cycleStarts` (`[0, N / ctx.sampleRate]`) even when the cycle spans a fractional number of samples. The renderer keeps only samples `[N, 2 * N)` without folding. One warm-up pass cannot guarantee a click-free seam or settle long feedback.
 
 ### Custom Web Audio graphs and seeded AudioBuffers
 

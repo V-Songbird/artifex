@@ -318,11 +318,14 @@ async function renderSound(piece, solved, opt = {}) {
   const frames = frameCount(piece);
   const duration = frames / piece.time.hz;
   const length = Math.round(duration * rate), loop = !!piece.time.loop;
-  // A loop is heard end to start, so what rings past its last frame belongs
-  // on its first ones: render that overhang too, then lay it over the start.
-  const over = loop ? Math.min(length, Math.round(LOOP_TAIL * rate)) : 0;
-  const ctx = new Context(opt.channels || 2, length + over, rate);
-  await piece.sound(ctx, solved.state, { duration, frames, hz: piece.time.hz, loop });
+  // A loop either folds its tail onto the start or warms the same graph for
+  // a full cycle. Align the second start to the rounded sample boundary.
+  const offset = piece.time.soundPreroll ? length : 0;
+  const over = loop && !offset ? Math.min(length, Math.round(LOOP_TAIL * rate)) : 0;
+  const ctx = new Context(opt.channels || 2, offset + length + over, rate);
+  const timeline = { duration, frames, hz: piece.time.hz, loop };
+  if (offset) timeline.cycleStarts = [0, offset / rate];
+  await piece.sound(ctx, solved.state, timeline);
   const maxBoostDb = solved && solved.state && solved.state.cues && solved.state.cues.maxBoostDb !== undefined
     ? solved.state.cues.maxBoostDb
     : undefined;
@@ -331,20 +334,21 @@ async function renderSound(piece, solved, opt = {}) {
     return b;
   };
   const rendered = await ctx.startRendering();
-  if (over === 0) return tag(rendered);
-  const channels = rendered.numberOfChannels, folded = [];
-  for (let c = 0; c < channels; c++) {
-    const all = rendered.getChannelData(c), data = new Float32Array(length);
-    data.set(all.subarray(0, length));
-    for (let i = 0; i < over; i++) data[i] += all[length + i];
-    folded.push(data);
-  }
+  if (!offset && !over) return tag(rendered);
+  const channels = rendered.numberOfChannels;
+  let buffer;
   if (typeof ctx.createBuffer === 'function') {
-    const buffer = ctx.createBuffer(channels, length, rate);
-    folded.forEach((data, c) => buffer.getChannelData(c).set(data));
-    return tag(buffer);
+    buffer = ctx.createBuffer(channels, length, rate);
+  } else {
+    const planes = Array.from({ length: channels }, () => new Float32Array(length));
+    buffer = { length, duration: length / rate, sampleRate: rate, numberOfChannels: channels, getChannelData: (c) => planes[c] };
   }
-  return tag({ length, duration: length / rate, sampleRate: rate, numberOfChannels: channels, getChannelData: (c) => folded[c] });
+  for (let c = 0; c < channels; c++) {
+    const all = rendered.getChannelData(c), data = buffer.getChannelData(c);
+    data.set(all.subarray(offset, offset + length));
+    for (let i = 0; i < over; i++) data[i] += all[length + i];
+  }
+  return tag(buffer);
 }
 
 // How much of a looping film's ring past its end is kept and laid over its

@@ -394,6 +394,22 @@ test('a soundtrack is a function or nothing, and a still cannot have one', () =>
   assert.match(e.message, /sound: a soundtrack needs a timeline/);
 });
 
+test('sound preroll is opt-in and needs a loop with a soundtrack', () => {
+  const time = { duration: 1, hz: 10, loop: true, soundPreroll: true };
+  const piece = { ...minimal(), time, sound() {} };
+  assert.equal(validate(piece).time.soundPreroll, true);
+  assert.doesNotThrow(() => validate({ ...minimal(), time: { ...time, loop: false, soundPreroll: false } }));
+  for (const soundPreroll of [1, 'true', null]) {
+    assert.throws(() => validate({ ...piece, time: { ...time, soundPreroll } }), /time\.soundPreroll must be true or false/);
+  }
+  for (const loop of [false, undefined]) {
+    assert.throws(() => validate({ ...piece, time: { ...time, loop } }), /time\.soundPreroll requires time\.loop/);
+  }
+  const silent = grab(() => validate({ ...minimal(), time }));
+  assert.match(silent.message, /time\.soundPreroll requires a sound function/);
+  assert.deepEqual(silent.diagnostic, { code: 'conflict', path: 'time' });
+});
+
 /** A declared image of `w` x `h` pixels with `channels` bytes each, byte i holding i * 7 mod 256. */
 const declared = (w = 4, h = 3, channels = 3) => ({
   w, h, channels, source: 'made from code', rights: 'the tests\'',
