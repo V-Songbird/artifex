@@ -39,7 +39,9 @@ Call `report.rgba()` on a PNG or the initial browser frame, or `report.captures[
 
 To check whether a canvas drawing was restored exactly, compare the canvas pixels before and after. A screenshot includes the surrounding page and can differ even when the canvas matches.
 
-Named captures are published one file at a time. If publication or staging cleanup fails, `error.published` lists the absolute paths already saved by this call. Keep those files and choose new paths for a retry. An empty list means this call published none. Errors before staging can lack this field.
+Named captures are published one file at a time. If publication or staging cleanup fails, `error.published` lists the absolute paths already saved by this call. An empty list means this call published none. Errors before staging can lack this field.
+
+In Node, `error.frames` includes every measured frame, even those already saved. Call `error.frames[i].png()` for a fresh Buffer from this run. Index 0 is the opening image, followed by each snapshot in order, including unnamed ones. The CLI omits these frames.
 
 WAV reports include `bits` (16 or 24). Peak, RMS, loop step and maximum difference use the original integer sample units. Call `report.pcm()` for the exact signed samples in those units (`Int16Array` for PCM16, `Int32Array` for PCM24) or `report.samples()` for normalized values (`Float64Array`). Both return fresh channels in file order with all frames. Regions and ranges limit measurements only. Editing these copies leaves the report and file unchanged. JSON omits the media buffers.
 

@@ -22,6 +22,8 @@ The browser reads the initial viewport after load, fonts and repaint. Animation 
 
 Before opening the browser, `view` checks the reference PNG and regions against known dimensions. SVG intrinsic dimensions become available in the browser. Omit `out` and use `await snap()` for captures without output files. Each capture has a `sha256` and only named captures have a `path`. The initial file record is `report.out` when requested. Named and unnamed browser frames stay in memory with the report. Each call to `report.png()` or `report.captures[i].png()` copies the checked bytes into a new Buffer. JSON excludes these methods and bytes.
 
+If staging, linking or cleanup fails after measurement and input checks, `error.frames` holds the opening image followed by every `snap()` in order, including unnamed frames. The array and its records are frozen. Each record has only `sha256` and `png()`, which returns a fresh Buffer of the original PNG. JSON omits `error.frames`. Incomplete measurements and changed inputs leave it unavailable.
+
 Paths resolve from the calling directory. Before saving any PNG, the browser workflow checks the original and reference hashes again and checks all destination names. It stages all named images before exposing each complete file with an exclusive hard link. Use a local volume with hard-link support. If a later name is claimed concurrently, earlier complete files may remain.
 
 ## Compare HTML drafts

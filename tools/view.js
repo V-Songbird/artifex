@@ -68,7 +68,7 @@ function publish(pending) {
   } catch (error) {
     failure = error;
     if (error.syscall === 'link' && ['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes(error.code)) {
-      error.message += '. Choose a writable directory that permits hard links or omit PNG paths for in-memory captures.';
+      error.message += '. Choose a writable directory that permits hard links or omit PNG paths for in-memory captures. In Node, call error.frames[i].png() to recover a frame from this run.';
     }
   }
   const cleanup = [];
@@ -174,7 +174,16 @@ async function view(file, options = {}, action) {
     if (!record || !Object.hasOwn(record, 'path')) continue;
     if (read(record.path).record.sha256 !== record.sha256) throw refuse('file changed: ' + record.path);
   }
-  publish(pending);
+  try {
+    publish(pending);
+  } catch (error) {
+    const frames = [
+      { sha256: report.out?.sha256 ?? digest(initial), png: report.png },
+      ...report.captures.map(({ sha256, png }) => ({ sha256, png })),
+    ];
+    Object.defineProperty(error, 'frames', { value: Object.freeze(frames.map(Object.freeze)) });
+    throw error;
+  }
   return report;
 }
 

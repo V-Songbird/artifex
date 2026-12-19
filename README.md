@@ -97,7 +97,7 @@ npx --no-install artifex view revision.svg --against first.png --out second.png
 npx --no-install artifex view loop.wav --against take.wav --json
 ```
 
-PNG and mono or stereo PCM16 or PCM24 WAV need only Node. Use trusted, self-contained HTML or SVG with Edge. HTML runs its scripts. SVG loads as an image at intrinsic size. Choose new output names outside saved editions on a volume that permits hard links. If saving browser frames fails during publication or cleanup, `error.published` lists the files already saved by that call.
+PNG and mono or stereo PCM16 or PCM24 WAV need only Node. Use trusted, self-contained HTML or SVG with Edge. HTML runs its scripts. SVG loads as an image at intrinsic size. Choose new output names outside saved editions on a volume that permits hard links. If saving browser frames fails during publication or cleanup, `error.published` lists the files already saved by that call. In Node, `error.frames[0].png()` gives you a fresh copy of the opening PNG and `error.frames[1].png()` gives you the first snapshot, if taken.
 
 To inspect a click without writing image files, save this as `look.cjs` beside a trusted `demo.html` with a button. Run `node look.cjs`.
 

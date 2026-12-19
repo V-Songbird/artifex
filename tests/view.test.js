@@ -39,7 +39,7 @@ function project(t) {
 function mockPage(t) {
   return t.mock.method(browser, 'page', async (bytes, settings, action) => {
     const captures = [];
-    const result = await action({ snap: async out => { captures.push({ out, bytes: pixel(100) }); } });
+    const result = await action({ snap: async out => { captures.push({ out, bytes: pixel(100 + captures.length) }); } });
     return { initial: pixel(0), controls: [{ tag: 'button' }], result, captures };
   });
 }
@@ -193,7 +193,11 @@ test('refuse stale inputs before publishing the first capture', async t => {
     const out = file('new.png');
     await assert.rejects(view(file('test.html'), { out, width: 1, height: 1, against: file('before.png') }, async () => {
       fs.appendFileSync(file(name), 'changed');
-    }), /changed/);
+    }), error => {
+      assert.match(error.message, /changed/);
+      assert.equal('frames' in error, false);
+      return true;
+    });
     assert.equal(fs.existsSync(out), false);
   });
 });
@@ -248,6 +252,44 @@ test('link failure survives cleanup errors and later staging directories are cle
   assert.equal(fs.readdirSync(file('.')).filter(name => name.startsWith('.view-')).length, 1);
 });
 
+test('a failed second link keeps every measured PNG in order, including unnamed frames', async t => {
+  const file = project(t);
+  const page = mockPage(t);
+  const first = file('first.png');
+  const second = file('second.png');
+  const failure = new Error('link denied');
+  const link = fs.linkSync;
+  t.mock.method(fs, 'linkSync', (source, target) => {
+    if (target === second) throw failure;
+    link(source, target);
+  });
+  await assert.rejects(view(file('test.html'), { width: 1, height: 1 }, async ({ snap }) => {
+    await snap(first);
+    await snap();
+    await snap(second);
+  }), error => {
+    assert.equal(error, failure);
+    assert.deepEqual(error.published, [first]);
+    assert.equal(Object.hasOwn(JSON.parse(JSON.stringify(error)), 'frames'), false);
+    assert.ok(Object.isFrozen(error.frames));
+    const hashes = [0, 100, 101, 102].map(red => hash(pixel(red)));
+    assert.deepEqual(error.frames.map(frame => frame.sha256), hashes);
+    for (const frame of error.frames) {
+      assert.ok(Object.isFrozen(frame));
+      assert.deepEqual(Reflect.ownKeys(frame).sort(), ['png', 'sha256']);
+      const bytes = frame.png();
+      assert.ok(Buffer.isBuffer(bytes));
+      assert.equal(hash(bytes), frame.sha256);
+      bytes.fill(0);
+      assert.equal(hash(frame.png()), frame.sha256);
+    }
+    return true;
+  });
+  assert.equal(page.mock.callCount(), 1);
+  assert.equal(hash(fs.readFileSync(first)), hash(pixel(100)));
+  assert.equal(fs.existsSync(second), false);
+});
+
 test('a competing writer keeps the second path and only the first link is reported', async t => {
   for (const busy of [false, true]) await t.test(busy ? 'cleanup fails' : 'cleanup succeeds', async t => {
     const file = project(t);
@@ -291,6 +333,10 @@ test('unsupported links explain how to capture in memory', async t => {
     link.mock.mockImplementationOnce(() => { throw failure; });
     await assert.rejects(view(file('test.html'), { out: file('new.png'), width: 1, height: 1 }, async () => {}),
       { code, message: /cannot link.*hard links.*in-memory/, published: [] });
+    assert.ok(failure.message.includes('error.frames[i].png()'));
+    assert.equal(failure.frames.length, 1);
+    assert.equal(failure.frames[0].sha256, hash(pixel(0)));
+    assert.equal(hash(failure.frames[0].png()), hash(pixel(0)));
   }
   assert.deepEqual(fs.readdirSync(file('.')).sort(), ['before.png', 'test.html']);
 });
