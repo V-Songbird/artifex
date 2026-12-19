@@ -51,6 +51,8 @@ function packed() {
 test('package.json names the artifex bin and ships the tools, the examples and the runtime skill', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   assert.deepEqual(pkg.bin, { artifex: 'tools/cli.js' });
+  assert.equal(pkg.scripts.edition, 'node tools/edition.js');
+  assert.equal(pkg.scripts.view, 'node tools/view.js');
   const source = fs.readFileSync(CLI, 'utf8');
   assert.ok(source.startsWith('#!/usr/bin/env node\n'), 'cli.js opens with a node shebang and LF line endings');
   assert.ok(!source.includes('\r'), 'cli.js has LF line endings');

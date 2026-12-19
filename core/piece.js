@@ -849,7 +849,7 @@ function solve(piece, seed, params, opt) {
 // tools/build-page.js and that bundler carries .js modules only. A test holds
 // the two equal, so the literal cannot drift without failing.
 const SOURCE_DIGEST = Symbol.for('artifex.sourceDigest');
-const VERSION = '0.5.0';
+const VERSION = '0.6.0';
 
 /**
  * Resolved render inputs to use with the matching piece source and input data.

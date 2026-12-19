@@ -1,6 +1,6 @@
 {
   "name": "artifex-engine",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Art from code: one seeded piece draws a page, a PNG, an SVG and a film with sound, and each file carries the recipe that redraws it.",
   "license": "FSL-1.1-ALv2",
   "author": {
@@ -72,7 +72,9 @@
     "flashes": "node tools/flash-cli.js",
     "still": "node tools/still-cli.js",
     "edge": "node tools/warm-edge.js",
+    "edition": "node tools/edition.js",
     "stitch": "node tools/stitch.js",
+    "view": "node tools/view.js",
     "styles": "node tools/styles.js",
     "measure": "node tools/measure-reference.js",
     "image": "node tools/image.js",
