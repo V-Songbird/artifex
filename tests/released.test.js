@@ -12,7 +12,7 @@
 // a new RELEASE). Never edit a case to the new output to make it pass.
 //
 // The release is the last published version, so RELEASE moves only with a
-// version bump, to the commit that bump's tag names: v0.5.0 is 3e00433, v0.4.0 was b0ce726, v0.3.0 was f087fef, v0.2.0
+// version bump, to the commit that bump's tag names: v0.6.0 is 607ba83, v0.5.0 was 3e00433, v0.4.0 was b0ce726, v0.3.0 was f087fef, v0.2.0
 // was 6795a90 and 0.1.0 was e24cff7. What the test covers and what it needs from a continuous
 // integration checkout is in docs/knowledge/verification.md.
 
@@ -25,8 +25,8 @@ const { execFileSync } = require('node:child_process');
 const { fakeAudio, fakeCanvas } = require('./fake-media.js');
 const { nullSurface } = require('../tools/bench.js');
 
-const RELEASE = '3e004332c3293a0fcce85e668a0983b4ffa6130c';
-const RELEASE_NAME = 'v0.5.0';
+const RELEASE = '607ba838236941319f288765c9521ff20ef49ed1';
+const RELEASE_NAME = 'v0.6.0';
 
 const ROOT = path.join(__dirname, '..');
 // The mutation suite copies the tree without its history; every other checkout has it.
