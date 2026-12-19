@@ -1,9 +1,10 @@
 # Vector and plotter output
 
-Read with [the core skill](../SKILL.md) when declaring `outputs: ['raster', 'vector']`. Render programmatically via `renderVector(piece)` (`core/render.js`) or from the CLI via `node "<library root>/tools/still-cli.js" "./my-piece.cjs" --out "./my-piece.svg"`.
+[Core skill](../SKILL.md) · `outputs: ['raster', 'vector']` · `renderVector(piece).svg` (`core/render.js`) or `node "<library root>/tools/still-cli.js" "./my-piece.cjs" --out "./my-piece.svg"`.
 
-- **Join connected segments (`chain`).** Plotters lift the pen between subpaths; `chain(segs)` in `core/geom.js` merges exact shared numeric endpoints (`Map` keys treat `-0` and `0` as equal; avoid string-rounded coordinate keys).
-- **Compile scalar tone to strokes (`hatchField`).** Pen plotters ignore CSS/SVG gradients and translucent alpha. `hatchField(region, toneField, angleField, { spacing, rect })` in `core/field.js` compiles scalar light (`0` dark to `1` bare paper) and local stroke orientation into solid-colour polylines ([fields and paths](../../../docs/apis/fields.md#hatching-a-tone)):
+- `plotSVG(svg, { width: 21, unit: 'cm' })` (`core/surface-vector.js`) returns `{ svg, before, after }`. Positive width in `cm` or `in` sets proportional height and preserves the viewBox, recipe and design-unit metrics. [Pen layers](../../../docs/knowledge/output-formats.md#preparing-an-svg-for-a-plotter) group solid strokes (3/6-digit hex or opaque numeric RGB/HSL) by exact colour in first-use order. Crossings can change. Paper `background` is omitted. Fills (including `fillRect`), clips, gradients, dashes, transparency and raw SVG transforms throw. Omit options for ordinary route optimization.
+- `chain(segs)` (`core/geom.js`) joins exact numeric endpoints (`Map` equates ±0) to reduce pen lifts.
+- `hatchField(region, toneField, angleField, { spacing, rect })` (`core/field.js`) maps light (0 dark to 1 paper) and direction to [solid strokes](../../../docs/apis/fields.md#hatching-a-tone).
 
 ```js
 const { camera, sdfSphere, marchSdf } = require('artifex/core/solid.js');
@@ -22,5 +23,5 @@ const lines = hatchField(sheet, light, 0.7, { spacing: 6, rect: frame });
 if (!lines.length) throw new Error('expected hatch lines');
 ```
 
-- **`VectorSurface` refusals.** Raster calls (`drawImage`, `putImageData`, `fillText`, `createPattern`, `clearRect`), non-`'source-over'` `globalCompositeOperation`, `filter !== 'none'`, and non-zero `shadowBlur`/`shadowOffsetX`/`shadowOffsetY` throw by property/method name so SVG output never silently drops marks (`shadow()` in `styles/kit.js` throws unless blur and offsets are `0`).
-- **Surface reset and `finish`.** `reset()` clears prior vector subpaths (preserving `renderVector`'s initial `background` rect when given). Declared raster `finish` passes are skipped on SVG output. See [geometry and fields](geometry-fields.md) and [stills, checks and layers](library.md#stills-checks-and-layers).
+- `VectorSurface` rejects `drawImage`, `putImageData`, `fillText`, `createPattern`, `clearRect`, `globalCompositeOperation` beyond `source-over`, `filter` beyond `none` and nonzero `shadowBlur`, `shadowOffsetX` or `shadowOffsetY` (also in `styles/kit.js` `shadow()`).
+- `reset()` clears paths and keeps `background`. SVG skips raster `finish`. See [geometry](geometry-fields.md) and [stills](library.md#stills-checks-and-layers).

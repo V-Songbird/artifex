@@ -65,6 +65,10 @@ The pass does two things:
 
 A stroke never moves across a fill or a clip group, so what covers what stays the same. Dashed, translucent and gradient strokes stay whole and in place. The pass counts a colour as opaque only when it is written as 3- or 6-digit hex or as `rgb()` or `hsl()`, so a stroke in a named colour such as `black` also stays in place, and a fill in one hides nothing. Grouping by pen can change which colour lies on top where two pens cross, as plotting in passes does.
 
+For a physical sheet, pass `plotSVG(svg, { width: 21, unit: 'cm' })`. A positive finite width in `cm` or `in` sets both page dimensions at the original aspect ratio. For example, a 200 × 100 drawing at 21 cm wide is 10.5 cm high. The `viewBox` and recipe stay intact. Coordinates and travel figures remain in design units. Each top-level layer has a colour label and a stable ID (`pen-1`, `pen-2`, …) in order of first use. Exact stroke strings identify pens, so two widths of `#abc` share one layer while `#aabbcc` gets its own. At crossings a later pen can cover an earlier one even when their strokes originally alternated.
+
+Use the original, trusted `VectorSurface.toSVG()` or `renderVector(piece).svg` string. This mode accepts solid strokes in 3- or 6-digit hex, RGB (three numbers or three percentages) or HSL (a unitless hue in degrees followed by two percentages). Use decimal channels separated by commas or spaces. Optional alpha must be `1` or `100%`, separated by a fourth comma field or a slash in space-separated notation. Pass only `width` and `unit`. It skips the initial `background` rectangle as paper. A drawn `fillRect` counts as a fill. Fills, clips, gradients, dashes, transparency, named colours, empty drawings and foreign markup throw. Surface transforms are already in the coordinates. Raw SVG transforms are refused.
+
 Measured at seed 1, with pen-up travel counted per pen in file order before the pass:
 
 | Piece | Pen-up before | Pen-up after | Fall |

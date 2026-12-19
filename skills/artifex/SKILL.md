@@ -75,7 +75,7 @@ require('artifex/core/play.js') // session, rerun, checkSession, digest, film, c
 require('artifex/core/stroke-font.js') // text, width, display, metrics, glyph, missing, runCount, faces, KERN, GLYPHS, ascent, descent, leading
 require('artifex/core/captions.js') // LATIN_CPS, CJK_CPS, MIN_DURATION, readingTime, wrapCaption, fitCaption, timeCaptions, toVtt, toSrt
 require('<library root>/core/render.js') // drawFrame, renderVector, playheads, renderSound, exportShutter (with piece.js's validate and solve)
-require('artifex/core/film-scaffold.js') // filmScaffold({ SHOTS: [['first', 4]] }) returns piece fields, optional GROUND(g, state) paints the fixed background. shotDuration(SHOTS) returns seconds
+require('artifex/core/film-scaffold.js') // filmScaffold({ SHOTS: [['first', 4]] }) -> piece (optional GROUND paints the fixed background from g and state), shotDuration(SHOTS) -> seconds
 ```
 
 ## Technical references

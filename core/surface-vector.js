@@ -815,11 +815,17 @@ function attrOf(tag, key) {
 }
 
 /** Path data as subpaths. A command after Z starts a new one at the same point. */
-function subpathsOf(d) {
+function subpathsOf(d, strict = false) {
   const subs = [];
   let sub = null;
   for (const [, c, args] of d.matchAll(/([MLCAZ])([^MLCAZ]*)/g)) {
     const a = args.trim() ? args.trim().split(/\s+/).map(Number) : [];
+    if (strict) {
+      const badArc = c === 'A' && (a[0] <= 0 || a[1] <= 0 || ![0, 1].includes(a[3]) || ![0, 1].includes(a[4]));
+      if (badArc || a.length !== { M: 2, L: 2, C: 6, A: 7, Z: 0 }[c] || !a.every(Number.isFinite)) {
+        throw new Error('plotSVG: invalid VectorSurface stroke data');
+      }
+    }
     if (c === 'M') { sub = { at: a, segs: [], closed: false }; subs.push(sub); continue; }
     if (sub.closed) { sub = { at: sub.at, segs: [], closed: false }; subs.push(sub); }
     if (c === 'Z') sub.closed = true; else sub.segs.push({ c, a });
@@ -1148,12 +1154,80 @@ function orderRun(run, at) {
   return out;
 }
 
+function penColour(pen) {
+  if (!solidColour(pen)) return false;
+  if (pen.startsWith('#')) return true;
+  // A slash separates alpha only in the space-separated notation.
+  const args = pen.slice(pen.indexOf('(') + 1, -1).trim();
+  const commas = args.includes(',');
+  const channels = commas
+    ? args.split(/\s*,\s*/)
+    : args.replace(/\s*\/\s*(?:1|100%)$/, '').split(/\s+/);
+  if (commas && channels.length === 4 && /^(?:1|100%)$/.test(channels[3])) channels.pop();
+  if (channels.length !== 3) return false;
+  const number = c => /^[-+]?(?:\d*\.)?\d+$/.test(c);
+  const percent = c => c.endsWith('%') && number(c.slice(0, -1));
+  if (/^hsl/i.test(pen)) return number(channels[0]) && percent(channels[1]) && percent(channels[2]);
+  return channels.every(number) || channels.every(percent);
+}
+
+// A physical plot has no fills to hide ink and no clip groups to separate
+// passes. Accept only the exact envelope and stroke attributes we emit.
+function penLayers(svg, options) {
+  const { width, unit } = options ?? {};
+  const extra = Object.keys(options ?? {}).find(k => k !== 'width' && k !== 'unit');
+  if (extra !== undefined) throw new Error(`plotSVG: unknown option ${extra}, expected width and unit`);
+  if (!Number.isFinite(width) || width <= 0 || (unit !== 'cm' && unit !== 'in')) {
+    throw new Error('plotSVG: supply a positive finite width and unit "cm" or "in"');
+  }
+  const header = /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="(\d+(?:\.\d+)?)" height="(\d+(?:\.\d+)?)" viewBox="0 0 \1 \2">(<metadata id="artifex-manifest">[^<]*<\/metadata>)?(?:<rect width="\1" height="\2" fill="[^"<>]*"\/>)?/.exec(svg);
+  if (!header || !svg.endsWith('</svg>')) throw new Error('plotSVG: expected an unmodified VectorSurface SVG');
+  const [, w, h, manifest = ''] = header;
+  const height = width * Number(h) / Number(w);
+  if (!Number.isFinite(height) || height <= 0) throw new Error('plotSVG: invalid physical height or viewBox');
+
+  const stroke = /<path d="(M[MLCAZ0-9e+ .-]+)" fill="none" stroke="([^"<>]+)" stroke-width="(\d+(?:\.\d+)?)"(?: stroke-linecap="(?:round|square)")?(?: stroke-linejoin="(?:round|bevel)"| stroke-miterlimit="\d+(?:\.\d+)?")?\/>/y;
+  const run = [];
+  stroke.lastIndex = header[0].length;
+  while (stroke.lastIndex < svg.length - '</svg>'.length) {
+    const match = stroke.exec(svg);
+    if (!match || !(Number(match[3]) > 0)) {
+      throw new Error('plotSVG: pen layers require solid strokes only, without fills, clips, gradients, opacity, dashes or SVG transforms');
+    }
+    const [tag, d, pen] = match;
+    if (!penColour(pen)) {
+      throw new Error('plotSVG: expected an opaque hex, rgb or hsl pen colour');
+    }
+    for (const sub of subpathsOf(d, true)) run.push({ pen, tag, sub });
+  }
+  const before = plotFigures(run);
+  if (!Number.isFinite(before.length) || before.length <= 0) throw new Error('plotSVG: no drawable pen strokes');
+  const ordered = orderRun(run, new Map());
+  const out = [
+    `<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" `,
+    `width="${width}${unit}" height="${height}${unit}" viewBox="0 0 ${w} ${h}">`, manifest,
+  ];
+  let previous, layer = 0;
+  for (const { pen, tag, sub } of ordered) {
+    if (pen !== previous) {
+      if (previous) out.push('</g>');
+      out.push(`<g id="pen-${++layer}" inkscape:groupmode="layer" inkscape:label="${esc(pen)}">`);
+      previous = pen;
+    }
+    out.push(tag.replace(/ d="[^"]*"/, ` d="${writeSubpath(sub)}"`));
+  }
+  out.push('</g></svg>');
+  return { svg: out.join(''), before, after: plotFigures(ordered) };
+}
+
 /**
  * Rewrite an SVG this surface wrote for a pen plotter. Returns `{ svg, before,
  * after }`, each figure holding `penUp` (distance travelled with the pen up, per
  * pen, from the origin), `strokes` (pen-down subpaths) and `length` (drawn).
+ * Pass { width, unit } for a physical page with one layer per solid pen.
  */
-function plotSVG(svg) {
+function plotSVG(svg, options = undefined) {
+  if (options !== undefined) return penLayers(svg, options);
   const size = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg);
   if (!size) throw new Error('plotSVG: this is not an SVG a vector surface wrote; it has no viewBox');
   const defsEnd = svg.indexOf('</defs>'), metaEnd = svg.indexOf('</metadata>');
