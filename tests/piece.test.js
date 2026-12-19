@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { validate, atBox, boxAt, frameT, frameCount, clockAt, solve, summarise, PieceError } = require('../core/piece.js');
+const { validate, atBox, boxAt, frameT, frameCount, clockAt, solve, summarise, PieceError, SOURCE_DIGEST } = require('../core/piece.js');
 
 /** assert.throws() returns undefined, so catch the error to read its text. */
 function grab(fn) {
@@ -851,4 +851,110 @@ test('declared params reject reserved prototype keys and summarise keeps own __p
   assert.equal(Object.getPrototypeOf(summary), Object.prototype);
   assert.equal(Object.hasOwn(summary, '__proto__'), true);
   assert.deepEqual(summary.ok, 2);
+});
+
+test('validate enforces own 64-hex SOURCE_DIGEST and rejects invalid or inherited values', () => {
+  const validHex = '0123456789abcdef'.repeat(4);
+  const valid = validate({ ...minimal(), [SOURCE_DIGEST]: validHex });
+  assert.equal(valid[SOURCE_DIGEST], validHex);
+  assert.equal(solve(valid, 1).manifest.sourceDigest, validHex);
+
+  const unset = validate({ ...minimal(), [SOURCE_DIGEST]: undefined });
+  assert.equal(Object.hasOwn(unset, SOURCE_DIGEST), false);
+  assert.equal(solve(unset, 1).manifest.sourceDigest, undefined);
+
+  for (const bad of ['', 'abc', 'A'.repeat(64), '0'.repeat(63), '0'.repeat(65), 'g'.repeat(64), null, 123, false, {}]) {
+    const e = grab(() => validate({ ...minimal(), [SOURCE_DIGEST]: bad }));
+    assert.ok(e instanceof PieceError, `refuses invalid SOURCE_DIGEST ${JSON.stringify(bad)}`);
+    assert.deepEqual([e.diagnostic.code, e.diagnostic.path], ['invalid-field', 'sourceDigest']);
+  }
+
+  let getterCalled = false;
+  const withGetter = minimal();
+  Object.defineProperty(withGetter, SOURCE_DIGEST, {
+    enumerable: true,
+    get() { getterCalled = true; return validHex; },
+  });
+  const getterErr = grab(() => validate(withGetter));
+  assert.ok(getterErr instanceof PieceError);
+  assert.equal(getterCalled, false);
+  assert.deepEqual([getterErr.diagnostic.code, getterErr.diagnostic.path], ['invalid-field', 'sourceDigest']);
+
+  const inherited = Object.assign(Object.create({ [SOURCE_DIGEST]: validHex }), minimal());
+  const inheritedErr = grab(() => validate(inherited));
+  assert.ok(inheritedErr instanceof PieceError);
+  assert.match(inheritedErr.message, /not inherited/);
+  assert.deepEqual([inheritedErr.diagnostic.code, inheritedErr.diagnostic.path], ['invalid-field', 'sourceDigest']);
+});
+
+test('summarise handles self-cyclic and mutually cyclic arrays without overflowing while preserving DAGs', () => {
+  const self = [];
+  self.push(self);
+  const a = [];
+  const b = [a];
+  a.push(b);
+  const shared = [1, 2, 3];
+
+  const summary = summarise({ self, mutual: a, pair: [shared, shared], again: shared });
+  assert.deepEqual(summary.self, { length: 1, kind: 'array', of: { length: 1, kind: 'array', cycle: true } });
+  assert.deepEqual(summary.mutual, {
+    length: 1,
+    kind: 'array',
+    of: { length: 1, kind: 'array', of: { length: 1, kind: 'array', cycle: true } },
+  });
+  assert.deepEqual(summary.pair, { length: 2, kind: 'array', of: { length: 3, kind: 'array', min: 1, max: 3 } });
+  assert.deepEqual(summary.again, { length: 3, kind: 'array', min: 1, max: 3 });
+  assert.deepEqual(JSON.parse(JSON.stringify(summary)), summary);
+});
+
+test('getter or non-writable array slots disable solve cache reuse', () => {
+  const makeGetterArray = (counter) => {
+    const arr = [];
+    Object.defineProperty(arr, 0, {
+      enumerable: true,
+      configurable: true,
+      get() { counter.reads++; return counter.reads * 10; },
+    });
+    return arr;
+  };
+  const makeSlotArray = (desc) => {
+    const arr = [1];
+    Object.defineProperty(arr, 0, desc);
+    return arr;
+  };
+  const makeFixedLengthArray = () => {
+    const arr = [1];
+    Object.defineProperty(arr, 'length', { writable: false });
+    return arr;
+  };
+
+  for (const [label, setup] of [
+    ['getter slot', (counter) => makeGetterArray(counter)],
+    ['non-writable slot', () => makeSlotArray({ value: 5, writable: false, enumerable: true, configurable: true })],
+    ['non-configurable slot', () => makeSlotArray({ value: 5, writable: true, enumerable: true, configurable: false })],
+    ['non-enumerable slot', () => makeSlotArray({ value: 5, writable: true, enumerable: false, configurable: true })],
+    ['non-writable length', () => makeFixedLengthArray()],
+  ]) {
+    const runs = [0, 0];
+    const counter = { reads: 0 };
+    const p = validate({
+      ...minimal(),
+      params: { a: knob() },
+      build: [
+        ['make', (s) => { runs[0]++; s.arr = setup(counter); }, []],
+        ['use', (s) => { runs[1]++; s.used = s.arr[0] + s.params.a; }, ['a']],
+      ],
+    });
+    const cache = {};
+    for (const a of [0.1, 0.2, 0.2]) {
+      runs.fill(0);
+      const got = solve(p, 1, { a }, { cache });
+      assert.deepEqual(runs, [1, 1], `${label}: cache reuse disabled`);
+      assert.equal(got.stages.reused, 0, label);
+      assert.equal(got.stages.error, null, label);
+    }
+    if (label === 'getter slot') {
+      assert.equal(counter.reads, 3, 'getter runs freshly on every solve without snapshotting stale value');
+    }
+  }
 });

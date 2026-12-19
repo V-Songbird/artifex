@@ -373,7 +373,20 @@ function validate(piece) {
   // A field that is fine alone but not beside another one.
   const conflict = (path, msg) => new PieceError(msg, { code: 'conflict', path });
   const out = {};
-  if (piece[SOURCE_DIGEST]) out[SOURCE_DIGEST] = piece[SOURCE_DIGEST];
+  if (Object.hasOwn(piece, SOURCE_DIGEST)) {
+    const desc = Object.getOwnPropertyDescriptor(piece, SOURCE_DIGEST);
+    if (!('value' in desc)) {
+      throw new PieceError('sourceDigest: must be an own 64-character lowercase hex SHA-256 string', { code: 'invalid-field', path: 'sourceDigest', expected: '64-character lowercase hex SHA-256 string' });
+    }
+    if (desc.value !== undefined) {
+      if (typeof desc.value !== 'string' || !/^[0-9a-f]{64}$/.test(desc.value)) {
+        throw new PieceError('sourceDigest: must be a 64-character lowercase hex SHA-256 string', { code: 'invalid-field', path: 'sourceDigest', expected: '64-character lowercase hex SHA-256 string' });
+      }
+      out[SOURCE_DIGEST] = desc.value;
+    }
+  } else if (SOURCE_DIGEST in piece) {
+    throw new PieceError('sourceDigest: must be an own property, not inherited', { code: 'invalid-field', path: 'sourceDigest', expected: '64-character lowercase hex SHA-256 string' });
+  }
   for (const [name, f] of Object.entries(FIELDS)) {
     const present = Object.prototype.hasOwnProperty.call(piece, name);
     if (!present) {
@@ -657,11 +670,17 @@ function copyState(root, stored = false) {
     let out;
     if (Array.isArray(v)) {
       if (!stored && (Object.getPrototypeOf(v) !== Array.prototype || !Object.isExtensible(v) || Object.keys(v).length !== v.length)) throw no;
+      if (!stored && !Object.getOwnPropertyDescriptor(v, 'length').writable) throw no;
       out = new Array(v.length);
       made.set(v, out);
       for (let i = 0; i < v.length; i++) {
-        if (!stored && !(i in v)) throw no;
-        out[i] = dup(v[i]);
+        if (stored) {
+          out[i] = dup(v[i]);
+        } else {
+          const d = Object.getOwnPropertyDescriptor(v, i);
+          if (!d || !('value' in d) || !d.enumerable || !d.writable || !d.configurable) throw no;
+          out[i] = dup(d.value);
+        }
       }
     } else if (ArrayBuffer.isView(v)) {
       const kind = TYPED.find((K) => Object.getPrototypeOf(v) === K.prototype);
@@ -844,11 +863,12 @@ function solve(piece, seed, params, opt) {
   return out;
 }
 
+const SOURCE_DIGEST = Symbol.for('artifex.sourceDigest');
+
 // The library version a manifest records. A literal rather than a require of
 // package.json, because core/ is bundled into a single page file by
 // tools/build-page.js and that bundler carries .js modules only. A test holds
 // the two equal, so the literal cannot drift without failing.
-const SOURCE_DIGEST = Symbol.for('artifex.sourceDigest');
 const VERSION = '0.6.0';
 
 /**
@@ -871,7 +891,7 @@ function manifest(piece, solved) {
     outputs: piece.outputs.slice(),
     params: { ...solved.state.params },
   };
-  if (piece[SOURCE_DIGEST]) m.sourceDigest = piece[SOURCE_DIGEST];
+  if (Object.hasOwn(piece, SOURCE_DIGEST) && piece[SOURCE_DIGEST]) m.sourceDigest = piece[SOURCE_DIGEST];
   // A box timeline is part of what was drawn; a recipe without one has no key.
   if (piece.reframe) m.reframe = piece.reframe.map(keyOf);
   // So is every image it was drawn with, named by digest and never by pixels.
@@ -890,22 +910,33 @@ function manifest(piece, solved) {
  * shape of the FIRST one, because "4,812 things" does not answer what is in the
  * list. Anything else object-shaped reports its keys and is not descended into.
  */
+let shapeSeen = null;
+
 function shape(v) {
   if (v === null || ['number', 'string', 'boolean'].includes(typeof v)) return v;
   if (typeof v !== 'object') return String(v);
   if (Array.isArray(v) || ArrayBuffer.isView(v)) {
     const d = { length: v.length, kind: ArrayBuffer.isView(v) ? v.constructor.name : 'array' };
-    let lo = Infinity;
-    let hi = -Infinity;
-    let numeric = true;
-    for (let i = 0; i < v.length; i++) {
-      if (typeof v[i] !== 'number' || !Number.isFinite(v[i])) { numeric = false; break; }
-      if (v[i] < lo) lo = v[i];
-      if (v[i] > hi) hi = v[i];
+    if (Array.isArray(v) && shapeSeen && shapeSeen.has(v)) return { ...d, cycle: true };
+    const prev = shapeSeen;
+    if (!shapeSeen) shapeSeen = new Set();
+    if (Array.isArray(v)) shapeSeen.add(v);
+    try {
+      let lo = Infinity;
+      let hi = -Infinity;
+      let numeric = true;
+      for (let i = 0; i < v.length; i++) {
+        if (typeof v[i] !== 'number' || !Number.isFinite(v[i])) { numeric = false; break; }
+        if (v[i] < lo) lo = v[i];
+        if (v[i] > hi) hi = v[i];
+      }
+      if (numeric && v.length) { d.min = lo; d.max = hi; }
+      if (!numeric && v.length) d.of = shape(v[0]);
+      return d;
+    } finally {
+      if (Array.isArray(v)) shapeSeen.delete(v);
+      shapeSeen = prev;
     }
-    if (numeric && v.length) { d.min = lo; d.max = hi; }
-    if (!numeric && v.length) d.of = shape(v[0]);
-    return d;
   }
   return { keys: Object.keys(v) };
 }
