@@ -59,7 +59,7 @@ For JavaScript authors and agents, [tidal-painting.js](../../examples/tidal-pain
    npm run replay -- out/my-painting.png --piece ./examples/my-painting.cjs
    ```
 
-   Compare the two PNGs to judge the intended change. Replay checks reproducibility, not whether the painting looks good. The still command takes no parameter override flag: edit defaults in your copy, or pass overrides to `solve` in JavaScript.
+   Compare the two PNGs to judge the intended change. Replay checks reproducibility, not whether the painting looks good. To try a control without editing the copy, add `--set control=value` to the still command, such as `--set water=1.6`.
 
 ### Inspect a stage or supply parameters from code
 
@@ -636,7 +636,7 @@ reflection or an environment map. These are bounded appearance approximations.
 
 `draw(g, x = 0, y = 0, w = width, h = height, options)` renders and draws the sheet into the box `[x, y, w, h]` with smoothing. The options are `render`'s.
 
-`await sheet.stepGpu(gpuOrSession, times = 1, { fallback, timeoutMs, allowFallback })` and `await sheet.renderGpu(gpuOrSession, options)` accelerate active capillary water steps and multi-layer Kubelka-Munk plus 16-step relief lighting on WebGPU through a `createHeadlessGpu` session (from [`core/webgpu-preview.js`](../../core/webgpu-preview.js)) or `navigator.gpu`. `stepGpu` runs active watercolor steps on the GPU when no running tilt drops or wet body-paint layers are active on the sheet, delegating running drops and wet-paint transport under water to `step(times)` and updating tile masks and curing identically; `renderGpu` returns `{ width, height, format: 'rgba16float', data: Uint8ClampedArray, ...(options.readLinear && { linear: Float32Array }), totalMs }` (supporting optional `options.finish` via `developLinear`, or delegating `backdrop` compositions to `render(options)`). Passing `fallback: 'cpu'` falls back deterministically to CPU `step` and `render` when WebGPU is unavailable; otherwise invalid or missing GPU handles fail closed.
+`await sheet.stepGpu(gpuOrSession, times = 1, { fallback, timeoutMs, allowFallback })` and `await sheet.renderGpu(gpuOrSession, options)` accelerate active capillary water steps and multi-layer Kubelka-Munk plus 16-step relief lighting on WebGPU through a `createHeadlessGpu` session (from [`core/webgpu-preview.js`](../../core/webgpu-preview.js)) or `navigator.gpu`. `stepGpu` runs watercolor steps on the GPU only while no drop runs, or is about to run under the tilt, and the sheet has never held body paint; otherwise it runs `step(times)`. Both update tile masks and curing identically; `renderGpu` returns `{ width, height, format: 'rgba16float', data: Uint8ClampedArray, ...(options.readLinear && { linear: Float32Array }), totalMs }` (supporting optional `options.finish` via `developLinear`, or delegating `backdrop` compositions to `render(options)`). Passing `fallback: 'cpu'` falls back deterministically to CPU `step` and `render` when WebGPU is unavailable; otherwise invalid or missing GPU handles fail closed.
 
 `wetCells()` counts the cells holding standing water now. `total(pigment)` gives how much of a pigment the sheet holds, floating, settled, in running drops, and as wet and dry paint; 0 for a pigment never used. Water transport, settling and drying during `step` and `dry` on a flat sheet keep that total. A drop that runs off the sheet's edge takes its pigment with it, and `lift` takes some away. Paint retained by a brush is outside this total.
 

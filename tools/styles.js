@@ -586,7 +586,7 @@ function guideProblem(text) {
   return null;
 }
 
-const LIBRARY_EXAMPLE = /^examples\/[^/]+\.js$/;
+const LIBRARY_EXAMPLE = /^examples\/[^/]+\.c?js$/;
 
 /**
  * lib/<name> for the helper `file`, refused, naming `file`, when style.json

@@ -38,7 +38,7 @@ pointillism/
   lib/…          local helpers and JSON data the module or proof requires (optional)
 ```
 
-The module and the proof may require only files the pack lists, by their path from the requiring file such as `./lib/ink.js`, and `artifex/core/<file>.js`. Any other require, including a Node built-in such as `node:fs`, is refused by name when the pack is checked. When the author's module requires a built-in style as `artifex/styles/<name>.js`, `pack` copies that module into `lib/` with the helpers it requires, such as `kit.js`, and rewrites the requires to their `lib/` paths. A module can also require `artifex/styles/kit.js` for the shared helpers, such as `bristles` for a dry stroke's hairs ([the style catalog](../../skills/artifex/styles/catalog.md) describes it); `pack` copies `kit.js` into `lib/` the same way.
+The module and the proof may require only files the pack lists, by their path from the requiring file such as `./lib/ink.js`, and `artifex/core/<file>.js` (or `artifex-engine/core/<file>`). Any other require, including a Node built-in such as `node:fs`, is refused by name when the pack is checked. When the author's module requires a built-in style as `artifex/styles/<name>.js`, `pack` copies that module into `lib/` with the helpers it requires, such as `kit.js`, and rewrites the requires to their `lib/` paths. A module can also require `artifex/styles/kit.js` for the shared helpers, such as `bristles` for a dry stroke's hairs ([the style catalog](../../skills/artifex/styles/catalog.md) describes it); `pack` copies `kit.js` into `lib/` the same way.
 
 ## The proof
 

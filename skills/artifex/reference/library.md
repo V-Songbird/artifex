@@ -37,8 +37,8 @@ piece: `piece.js` validates and solves, `surface-vector.js` serves
 `renderVector`, `finish.js` draws a declared `finish`, `webgpu-preview.js`
 serves the [WebGPU preview](webgpu.md), `film.js` and `export.js` save
 films and stills, `flash.js` counts flashes in an exported film's frames for
-the export's warning and for `node "<library root>/tools/flash-cli.js"`, and modules that carry their own `<name>.LICENSE` sit behind five modules:
-`robust-predicates.js` behind `geom.js`, `earcut.js`, `delaunator.js` and
-`d3-delaunay.js` behind `mesh.js`, `kdbush.js`, `polylabel.js`, `tinyqueue.js`
-and `poisson-disk.js` behind `spatial.js`, `clipper2.js` behind `clip.js`, and
-`planck.js` behind `sim.js`.
+the export's warning and for `node "<library root>/tools/flash-cli.js"`, and ten
+modules by other authors, each with its `<name>.LICENSE`, serve the modules
+above: `robust-predicates.js`, `earcut.js`, `delaunator.js`, `d3-delaunay.js`,
+`kdbush.js`, `polylabel.js`, `tinyqueue.js`, `poisson-disk.js`, `clipper2.js`
+and `planck.js`.

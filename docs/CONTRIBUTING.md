@@ -23,7 +23,7 @@ Core helpers must work across subjects. Keep algorithms specific to one example 
 The [runtime skill](../skills/artifex/SKILL.md) describes the authoring constraints.
 
 When changing contract fields or rendering behavior, reconcile the [piece API](apis/piece-api.md), [output formats](knowledge/output-formats.md), and runtime skill.
-Keep shared plugin metadata consistent across the [root manifest](../plugin.json) and both host manifests.
+Keep shared plugin metadata consistent across the [root manifest](../plugin.json), [Claude Code's](../.claude-plugin/plugin.json), `package.json` and both marketplace catalogs.
 The [development guide](knowledge/development.md#plugin-metadata) identifies the catalogs and their source paths.
 
 ## Verify a change

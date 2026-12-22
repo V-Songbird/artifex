@@ -617,6 +617,19 @@ test('the npm run guard reads fenced code, inline code and prose, every spelling
   for (const tail of [' -- "./a.cjs"', ' ./a.cjs', ' my-piece.cjs', ' ~/a.cjs', ' C:/x/a.cjs', ' 9']) assert.deepStrictEqual(bareNpmRuns(`Use npm run still${tail} here.`), ['1: still'], `prose${tail}`);
 });
 
+/** Each npm script `text` names that `scripts` does not hold, as `line: script`. */
+const missingScripts = (text, scripts) => text.split(/\r?\n/).flatMap((line, i) => [...line.matchAll(NPM_RUN)]
+  .filter((m) => !Object.hasOwn(scripts, m[2])).map((m) => `${i + 1}: ${m[2]}`));
+
+test('every npm script the public docs name is in package.json', (t) => {
+  if (!fs.existsSync(path.join(ROOT, 'docs'))) return t.skip('no docs/ in this copy');
+  const { scripts } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.deepStrictEqual(missingScripts('`npm run film -- a.cjs`, `npm run no-such`\nnpm.cmd run toString', scripts), ['1: no-such', '2: toString']);
+  const problems = ['docs', 'README.md', 'AGENTS.md'].flatMap((dir) => markdown(dir))
+    .flatMap((rel) => missingScripts(fs.readFileSync(path.join(ROOT, rel), 'utf8'), scripts).map((p) => `${rel}:${p}`));
+  assert.strictEqual(problems.length, 0, `npm scripts package.json does not have:\n${problems.join('\n')}`);
+});
+
 /** What the public docs check judges in `dir`: every link, including one doc to another. The docs test and its fixture test both go through here. */
 function docsProblems(dir) {
   return brokenLinks(dir);

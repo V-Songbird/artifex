@@ -6,7 +6,7 @@ related_files: ["core/solid.js", "core/mesh.js", "core/geom.js", "core/field.js"
 
 # Solids drawn as lines
 
-Import helpers from `core/solid.js`. A piece models an object once, in a space where z is up, picks a perspective or orthographic camera, and gets back paths in the picture for its own marks to draw: a pen, a pencil, ink, any style. Turn the camera and the same model gives another drawing. Nothing is filled or shaded here, but [rays](#rays) cast at the same solids tell a piece how much light or sky reaches a point, for it to tone as it likes; for pixels lit by rays through signed distances, see the `render-3d` style.
+Import helpers from `core/solid.js`. A piece models an object once, in a space where z is up, picks a perspective or orthographic camera, and gets back paths in the picture for its own marks to draw: a pen, a pencil, ink, any style. Turn the camera and the same model gives another drawing. Nothing is filled or shaded here, but [rays](#rays) cast at the same solids tell a piece how much light or sky reaches a point, for it to tone as it likes; for solids filled as lit pixels, see [Filled solids](piece-api.md#filled-solids).
 
 ## Solids
 
@@ -92,7 +92,7 @@ const shape = offset(offset(union(rings), 6, { join: 'round' }), -6, { join: 'ro
 
 `ao` and `softShadow` take their directions from `R`, the piece's random source, under the entity names `'bvh-ao'` and `'bvh-shadow'`, and `id`, a whole number from 0 to 2^25 - 1 that keeps each point's directions its own: give each point you sample its own `id`, and the same seed gives the same tone. Both nudge `point` `1e-4` along `normal` so that the surface does not shadow itself; `near`, `far`, `radius` and the nudge are in the model's own units, so a model far larger or smaller than a few units wide should set them to match.
 
-A face counts from either side: a ray from inside a solid meets the face it leaves by. A face's normal is the flat one of its plane, the same for every point on it, even on a cylinder's curved side. A face of more than four points is cut along its own outline, so the hollow of a prism's ring is open, as in `outlines`; a face of four points is split along one diagonal, so keep four-point faces convex.
+A face counts from either side: a ray from inside a solid meets the face it leaves by. A face's normal is the flat one of its plane, the same for every point on it, even on a cylinder's curved side. A face of more than four points, or a concave one of four, is cut along its own outline, so the hollow of a prism's ring is open, as in `outlines`.
 
 The camera gives no ray through a pixel, so cast from the points a piece already has: a face's middle, the points along an outline, the eye.
 

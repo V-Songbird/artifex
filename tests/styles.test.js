@@ -604,9 +604,11 @@ test('pack copies a module, its proof and the files they reach into marks.cjs, p
   assert.equal(sources['lib/ink-2.js'], "const data = require(\"./data.json\");\nmodule.exports = { ink: data.ink };\n");
   assert.equal(sources['lib/kit.js'].includes('require("artifex/core/geom.js")'), true, 'the shared kit is copied, requiring core by name');
 
-  const reaching = project(t, { 'drift.js': "module.exports = require('" + LIBRARY + "/examples/drift.js');\n" });
-  assert.throws(() => styles.packSources([[path.join(reaching, 'drift.js'), 'marks.cjs']]),
-    /requires .*drift\.js, the library file examples\/drift\.js; a pack may require only its own files and artifex\/core\/<file>\.js$/);
+  for (const example of ['drift.js', 'raking-light.cjs']) {
+    const reaching = project(t, { 'reaching.js': "module.exports = require('" + LIBRARY + '/examples/' + example + "');\n" });
+    assert.throws(() => styles.packSources([[path.join(reaching, 'reaching.js'), 'marks.cjs']]),
+      (error) => error.message.endsWith(', the library file examples/' + example + '; a pack may require only its own files and artifex/core/<file>.js'), example);
+  }
 });
 
 test('a pack guide needs a title and the built-in guides\' headings in order', () => {

@@ -17,10 +17,10 @@ related_files: ["skills/artifex/styles/builtin.json", "skills/artifex/styles/kit
 Artifex can draw any subject in a named style. Each style is knowledge in two
 files, never a picture to copy:
 
-- **The guide** (`<name>.md`): what makes the style read as itself, how each
+- **The guide** (`guide.md`): what makes the style read as itself, how each
   mark is made, creative direction (framing, lighting, colour, motion, timing,
   levers), palette and pitfalls.
-- **The marks** (`<name>.js`): pure functions that draw the style's marks on any
+- **The marks** (`marks.cjs`): pure functions that draw the style's marks on any
   path, outline or area a piece supplies. The module draws nothing by itself and
   holds no subject, scene or layout.
 

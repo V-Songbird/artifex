@@ -6702,6 +6702,20 @@ const MUTATIONS = [
     expect: 'pack copies a module, its proof and the files they reach into marks.cjs, proof.cjs and lib/, rewriting their requires',
   },
   {
+    why: 'pack takes a library example whose name ends in .cjs for the author\'s own file and copies it into the pack',
+    file: 'tools/styles.js',
+    from: 'const LIBRARY_EXAMPLE = /^examples\\/[^/]+\\.c?js$/;',
+    to: 'const LIBRARY_EXAMPLE = /^examples\\/[^/]+\\.js$/;',
+    expect: 'pack copies a module, its proof and the files they reach into marks.cjs, proof.cjs and lib/, rewriting their requires',
+  },
+  {
+    why: 'a guide names an npm script that package.json does not have, so the command a reader copies is refused',
+    file: 'docs/knowledge/command-line-tools.md',
+    from: '`npm run bench` and `npm run browser` follow the same rule.',
+    to: '`npm run bench`, `npm run browser` and `npm run site` follow the same rule.',
+    expect: 'every npm script the public docs name is in package.json',
+  },
+  {
     why: 'a style pack lists a file named after a Windows device with an extension, such as lib/aux.js, which Git for Windows cannot index',
     file: 'tools/styles.js',
     from: 'const DEVICE = /^(?:(con|prn|aux|nul|conin\\$|conout\\$|com[1-9]|lpt[0-9]) *(?:\\.|$)|((?:com|lpt)[¹²³]) *$)/i;',

@@ -138,7 +138,7 @@ function specPath(spec, from) {
 }
 
 const EXT = '(?:c?js|json|jsonl|md|txt|LICENSE|yaml|png|svg)';
-const EXACT_QUALIFIED = new RegExp(`^(?:<library root>\\/|(?:\.\.?\\/)+|[\\w.-]+\\/)(?:[\\w.-]+\\/)*[\\w.-]+\\.${EXT}$`);
+const EXACT_QUALIFIED = new RegExp(`^(?:<library root>\\/|(?:\\.\\.?\\/)+|[\\w.-]+\\/)(?:[\\w.-]+\\/)*[\\w.-]+\\.${EXT}$`);
 const EXACT_BARE = new RegExp(`^[\\w.-]+\\.${EXT}$`);
 const JOINED_EXT = new RegExp(`\\.${EXT}$`);
 const REQUIRE_CALL = /(?<![\w$.])require\s*\(\s*(['"])/g;

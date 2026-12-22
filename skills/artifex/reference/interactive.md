@@ -24,7 +24,7 @@ Read with [the core skill](../SKILL.md) and [interactive pieces in the piece API
 
 ## Delivery and session verification
 
-Build the standalone player with `node "<library root>/tools/build-page.js" --player "./my-piece.cjs"` (live player with `cursor: pointer` and a `Studio` button for seed, parameters, **save session**, and live PNG/SVG/MP4/WebM exports without resetting; SVG requires `'vector'`). Exports pause stepping, resume at the same tick, and download both the `-t<ticks>` file and `<name>-<seed>-t<ticks>.session.json` for `replay`. Parameter moves re-solve and replay to the current tick (falling back to tick 0 on error or `> 500` ms step); seed, piece, or **restart** starts fresh. Declared `finish` (`shutter` included) applies only to session films and exported stills, never live play:
+Build the standalone player with `node "<library root>/tools/build-page.js" --player "./my-piece.cjs"` (live player with `cursor: pointer` and a `Studio` button for seed, parameters, **save session**, and live PNG/SVG/MP4/WebM exports without resetting; SVG requires `'vector'`). Exports pause stepping, resume at the same tick, and download both the `-t<ticks>` file and `<name>-<seed>-t<ticks>.session.json` for `replay`. Parameter moves re-solve and replay to the current tick (falling back to tick 0 on error or when that takes over 500 ms); seed, piece, or **restart** starts fresh. Declared `finish` (`shutter` included) applies only to session films and exported stills, never live play:
 
 ```shell
 node "<library root>/tools/film-cli.js" "./my-piece.cjs" --session "./run.session.json" --fps 60

@@ -6,7 +6,7 @@ Read with [the core skill](../SKILL.md) and [saving a film](../../../docs/knowle
 
 ## Camera and framing
 
-`rig(spec)` (`core/camera.js`) computes multi-plane parallax transforms, chained moves/shakes, roll and visible world `bounds` ([camera rig](../../../docs/apis/piece-api.md#camera-rig)). Under `reframe`, paint outside `clock.box` explicitly. Inspect camera bounds with `node "<library root>/tools/contact-sheet.js" "./my-piece.cjs" --plan --json`.
+`rig(spec)` (`core/camera.js`) computes multi-plane parallax transforms, chained moves, roll and visible world `bounds` ([camera rig](../../../docs/apis/piece-api.md#camera-rig)). Under `reframe`, paint outside `clock.box` explicitly. Inspect camera bounds with `node "<library root>/tools/contact-sheet.js" "./my-piece.cjs" --plan --json`.
 
 ## Pace
 
@@ -14,7 +14,7 @@ Read with [the core skill](../SKILL.md) and [saving a film](../../../docs/knowle
 
 ## Draw the drawing
 
-Index polylines in `build` via `preparePath(pts)` (`core/path.js`) and query `grow(path, length)` / `sampleAt(length)`. For large stroke counts, `stageTimes` and `Path2D`-batched `batchReveal` live in `artifex/styles/kit.js` ([style catalog](../styles/catalog.md)).
+Index polylines in `build` via `preparePath(pts)` (`core/path.js`) and query `.grow(length)` / `.sampleAt(length)` on the handle it returns. For large stroke counts, `stageTimes` and `Path2D`-batched `batchReveal` live in `artifex/styles/kit.js` ([style catalog](../styles/catalog.md)).
 
 ## Look at a film
 
