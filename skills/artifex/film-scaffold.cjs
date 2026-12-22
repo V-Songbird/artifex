@@ -78,21 +78,21 @@ const HORIZON = null;
 // that all key on the same frames move as one stiff piece, and two tracks with
 // the same frames, values and rates of their moves move as twins (the rate of
 // the last key, of a key cut on its frame or of a key that starts a hold
-// shapes no move), so the build warns of each:
-// offset the frames of some parts, and vary one of the twins. A light is a row
+// shapes no move): `LINT` notes both. Offsetting the frames of some parts, or
+// varying one of the twins, clears the note. A light is a row
 // too: its level, or where it points, is a keys track its paint and the lit
 // layers read; a sound meets a switch through a `cause` naming the row, and
 // only a switch that changes the scene's state is also a beat. Two keys on one
-// frame switch it on that frame, and the build warns, once per frame, of a
+// frame switch it on that frame, and `LINT` notes, once per frame, a
 // switch with neither a beat on its row nor a sound its row causes on that
 // frame, where the row is seen on that frame and the one before; where that
-// frame is the first the row is seen on, frame 0 included, it warns that the
+// frame is the first the row is seen on, frame 0 included, it notes that the
 // switch is never seen. A row that takes over from another of its name seen
 // on the frame before, within a shot, continues it: a track is a switch there
 // when the new row's value on that frame, after any cut of its own there,
 // differs beyond float rounding from the value the earlier row carries onto it
 // before any cut of the earlier row there. Keys round to whole frames after THE TEMPO, as
-// beats and sounds do, and these warnings read the rounded keys; two keys on
+// beats and sounds do, and these notes read the rounded keys; two keys on
 // different frames that round to one frame are refused, and so are two on one
 // frame before the film, where the first never plays. A thing that returns from scene to
 // scene and ages, breaks or grows can list its `states` in order, each with the
@@ -133,13 +133,13 @@ const LINT = false;
 // lands near where it left: the build carries each point through THE CAMERA
 // TRACK on that frame, at depth 1, and a shot whose `in` lands on screen more
 // than a third of the frame's width from where the last shot's `out` left
-// it is refused unless it is marked `jolt: true`, kept for a heavy beat. A
-// CAMERA cut inside a shot is held to the same third, for the point between
-// that shot's in and out at the cut, unless a key after its first is marked
-// `jump: true` (see THE CAMERA TRACK). A jolt in the first quarter of a second
-// after the cut before it, between SHOTS or a CAMERA cut, is refused too: the
-// eye is still finding that shot. So is a cut, between SHOTS or a CAMERA cut,
-// in the jolt's own first quarter of a second: a jolt shot holds that long.
+// it is a `LINT` note, not a refusal, unless it is marked `jolt: true`. A
+// CAMERA cut inside a shot is measured against the same third, for the point
+// between that shot's in and out at the cut, unless a key after its first is
+// marked `jump: true` (see THE CAMERA TRACK). `LINT` also notes a jolt in the
+// first quarter of a second after the cut before it, between SHOTS or a CAMERA
+// cut, while the eye is still finding that shot, and a cut of either kind in
+// the jolt's own first quarter of a second.
 // The rows go to s.cues.focus, for contact-sheet.js <piece> --cuts; a film
 // with no row keeps no focus key. A cut with a shot that has no row is not checked. `carry: 'in'` or
 // `carry: 'out'` leaves only the cut into or out of that shot unchecked, for a

@@ -28,6 +28,7 @@ related_files:
   - examples/stride.js
   - core/layer.js
   - core/sound.js
+  - core/film-scaffold.js
   - skills/artifex/film-scaffold.cjs
   - core/colour.js
   - core/finish.js

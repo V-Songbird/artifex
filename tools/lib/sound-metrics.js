@@ -214,18 +214,21 @@ function soundSummary(pic) {
 
 /**
  * The film scaffold's sound rows, `rows` (the built state's `cues.sounds`),
- * split into three stems the --sound strip renders apart: `events`, every
- * other voice; `bed`, the voices that swell in, with an attack of 0.5 s or
- * more, as the guide's bed does; and `ambience`, the rows with an `ambience`. Rows marked with a `role`
- * (music, sting) go in no stem. Null unless `rows` is a non-empty list of
- * objects, each with a `voice` or an `ambience` object. Serialized into the
- * --sound strip page, so it reads nothing beyond its argument.
+ * split into three stems the --sound strip renders apart: `ambience`, the rows
+ * with an `ambience`; `bed`, the rows that take 0.5 s or more to swell in, read
+ * from a synthesiser's `attack`, a `wind` or `texture` row's `fade` or a
+ * `custom` row's `swell`; and `events`, every other row. An `instrument` is
+ * always an event: no recipe in core/instruments.js has an attack that long,
+ * and the row cannot set one. Rows marked with a `role` (music, sting) go in no
+ * stem. Null unless `rows` is a non-empty list of objects, each with one of the
+ * scaffold's sound keys. Serialized into the --sound strip page, so it reads
+ * nothing beyond its argument.
  */
 function soundStems(rows) {
   const object = (o) => o !== null && typeof o === 'object';
   const kinds = ['voice', 'ambience', 'pluck', 'struck', 'subtractive', 'formant', 'bowed', 'reed', 'impact', 'drum', 'shaker', 'friction', 'bubble', 'wind', 'texture', 'chip', 'foley', 'instrument', 'custom'];
   if (!Array.isArray(rows) || !rows.length || !rows.every((r) => object(r) && kinds.some((k) => (k === 'foley' ? Array.isArray(r.foley) : object(r[k]))))) return null;
-  // A voice or texture that takes this long to swell in is a bed; a caused event starts faster than that.
+  // A row that takes this long to swell in is a bed; a caused event starts faster than that.
   const SWELL = 0.5;
   const stems = { events: [], bed: [], ambience: [] };
   for (const r of rows) {

@@ -32,6 +32,10 @@ Use `require('artifex-engine')` in a Node project (`work`, `observe`, `view`, `c
 
 For synchronous media encoding without browser startup, `png` and `wav` (`tools/lib/native-write.js`) are also exported on `artifex-engine`.
 
+These functions open, compare and save pieces and files. To draw a frame yourself, use the modules under `core/`: `require('artifex-engine/core/render.js')` in a project that installed the package, `require('<library root>/core/render.js')` in a checkout, and `require('artifex/core/<file>.js')` only inside a piece, where the tools resolve it. `renderVector` returns the SVG of a piece that declares `'vector'`. A raster-only piece has no `svg` or `paths` in Node, because its pixels need a browser: measure them with `observe`, or save a file with `open`, `artifex still` or `artifex film`.
+
+Frames are counted two ways. `work`, `observe` and `artifex edition --frame` count from 1. A playhead `t` runs from 0 to 1, and `clock.frame` and a film scaffold's keys count from 0. Frame `f` of a timeline of `n` frames is playhead `(f - 1) / (n - 1)`, or `(f - 1) / n` when it loops, because a loop leaves out the repeated last frame. `artifex still --at` and `artifex seeds --at` take seconds.
+
 ## Edit a piece in Node
 
 With `artifex-engine` installed locally, save [the first piece](../../README.md#write-a-piece) as `first.cjs`. Run this in a CommonJS file beside it.

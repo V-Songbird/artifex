@@ -1937,6 +1937,27 @@ test('the film scaffold supports struck, subtractive, drum, texture, new instrum
   );
 });
 
+test('no instrument swells in as slowly as a bed, whatever attack its row asks for, so soundStems counts each as an event', () => {
+  const { soundStems } = require('../tools/contact-sheet.js');
+  const { recipe, INSTRUMENTS } = require('../core/instruments.js');
+  const rows = INSTRUMENTS.flatMap((kind) => [0.5, 2, 12].map((length) => ({ instrument: { kind, pitch: 220, length, attack: 2 } })));
+  for (const { instrument } of rows) {
+    assert.ok((recipe(instrument.kind, instrument).attack ?? 0) < 0.5, `${instrument.kind} over ${instrument.length} s swells in as a bed: read its attack in soundStems`);
+  }
+  assert.equal(soundStems(rows).events.length, rows.length);
+});
+
+test('the film scaffold comments call a LINT note a note, not a refusal or a warning', () => {
+  const text = fs.readFileSync(SCAFFOLD, 'utf8').replace(/\n\/\/ /g, ' ');
+  const quiet = solve(direct({
+    SHOTS: [['a', 1], ['b', 1]], FOCUS: [{ shot: 'a', in: [100, 360], out: [100, 360] }, { shot: 'b', in: [1200, 360], out: [1200, 360] }],
+  }));
+  assert.equal(quiet.stages.error, null);
+  assert.match(quiet.state.cues.diagnostics.join(), /the eye jumps more than a third of the frame from a to b/);
+  assert.match(text, /more than a third of the frame's width from where the last shot's `out` left it is a `LINT` note, not a refusal/);
+  assert.doesNotMatch(text, /the build warns/);
+});
+
 test('the film scaffold couples foley wet sends to sub-cue distance and keeps SEND for non-distance foley', async (t) => {
   const { spatial } = require('../core/sound.js');
   const piece = scaffold(t, {
