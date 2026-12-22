@@ -23,10 +23,10 @@ function project(t) {
   return { cwd, file, write, read, run, replacement };
 }
 
-test('a pinned fork preserves state and exact approvals through later edits and moves', async (t) => {
+test('a changed program preserves state and exact approvals through later edits and moves', async (t) => {
   const { file, write, read, run } = project(t);
   const first = await run('old.cjs', '--out', 'one', '--seed', '0', '--set', 'n=8', '--frame', '4');
-  const second = await run('new.cjs', '--fork', '--from', 'one', '--expect', first.id, '--out', 'two');
+  const second = await run('new.cjs', '--from', 'one', '--expect', first.id, '--out', 'two');
   assert.equal(second.fork, true);
   assert.notEqual(second.sourceDigest, first.sourceDigest);
   assert.equal(second.recipe.seed, 0);
@@ -67,26 +67,18 @@ test('a pinned fork preserves state and exact approvals through later edits and 
   assert.ok(!fs.existsSync(file('bad.svg')));
 });
 
-test('fork rejects stale pins, lost settings and incompatible timelines before publication', async (t) => {
+test('a changed program is refused before publication for a stale pin, mixed inputs or a value it no longer takes', async (t) => {
   const { run, file, write, replacement } = project(t);
   const parent = await run('old.cjs', '--out', 'one', '--set', 'n=8');
-  const args = ['--from', 'one', '--out', 'two'];
-  await assert.rejects(run('new.cjs', ...args), /source differs/);
-  await assert.rejects(run('new.cjs', ...args, '--fork'), /--expect/);
-  args.push('--fork', '--expect', parent.id);
-  for (const flag of ['--studio', '--settings', '--session']) await assert.rejects(run('new.cjs', ...args, flag, 'x'), /--fork/);
-  await assert.rejects(run('one/source/old.cjs', ...args), /outside/);
+  const args = ['--from', 'one', '--out', 'two', '--expect', parent.id];
+  await assert.rejects(run('new.cjs', ...args, '--settings', 'one/art.svg'), /program changed too.*one\/source\/old\.cjs/);
+  // The folder's other program files are its own: this one would load the saved source a second time.
+  await assert.rejects(run('one/revision.cjs', ...args), /belongs to the saved version.*one\/source\/old\.cjs/);
   write('bad.cjs', "throw Error('must never run')");
-  await assert.rejects(run('bad.cjs', '--fork', '--from', 'one', '--out', 'two', '--expect', 'f'.repeat(64)), /separately saved/);
-  for (const [source, error] of [
-    [replacement.replace('hz:5', 'hz:4'), /timeline/],
-    [replacement.replace('n:{', 'x:{'), /drops setting/],
-    [replacement.replace('max:9', 'max:5'), /must be in/],
-  ]) {
-    write('bad.cjs', source);
-    await assert.rejects(run('bad.cjs', ...args), error);
-    assert.ok(!fs.existsSync(file('two')));
-  }
+  await assert.rejects(run('bad.cjs', '--from', 'one', '--out', 'two', '--expect', 'f'.repeat(64)), /separately saved/);
+  write('bad.cjs', replacement.replace('max:9', 'max:5'));
+  await assert.rejects(run('bad.cjs', ...args), /n must be in \[1, 5\], and the version before set it to 8/);
+  assert.ok(!fs.existsSync(file('two')));
   const next = await run('bad.cjs', ...args, '--set', 'n=4', '--seed', '9', '--frame', '3');
   assert.equal(next.recipe.seed, 9);
   assert.equal(next.recipe.params.n, 4);
@@ -96,7 +88,7 @@ test('fork rejects stale pins, lost settings and incompatible timelines before p
 test('publication waits for review and checks both inventories again', async (t) => {
   const { cwd, file, run, write } = project(t);
   const parent = await run('old.cjs', '--out', 'one');
-  const publish = (review) => main(['new.cjs', '--fork', '--from', 'one', '--expect', parent.id, '--out', 'two'], cwd, () => {}, review);
+  const publish = (review) => main(['new.cjs', '--from', 'one', '--expect', parent.id, '--out', 'two'], cwd, () => {}, review);
   await assert.rejects(publish(async ({ directory, id }) => {
     assert.equal(inspect(directory, id).fork, true);
     throw Error('cancelled');
@@ -163,7 +155,8 @@ test('legacy artwork without a receipt survives edits by its own digest alone', 
   write('two/edition.json', JSON.stringify(legacy));
   const next = await run('old.cjs', '--from', 'two', '--out', 'three');
   assert.equal(next.recipe.t, 0);
-  await run('new.cjs', '--fork', '--from', 'three', '--expect', next.id, '--out', 'four');
+  await assert.rejects(run('new.cjs', '--from', 'two', '--out', 'four'), /older folder has no saved timeline/);
+  await run('new.cjs', '--from', 'three', '--expect', next.id, '--out', 'four');
   for (const name of ['one', 'two', 'three']) fs.rmSync(file(name), { recursive: true });
   fs.renameSync(file('four'), file('moved'));
   const restore = (pin) => run('--restore', 'moved', '--expect', pin, '--out', 'original.svg');

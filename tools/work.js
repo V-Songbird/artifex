@@ -4,13 +4,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
 const { frameIndex, VERSION } = require('../core/piece.js');
-const { main, inspect, checkReceipt } = require('./edition.js');
+const { main, inspect, checkReceipt, carry } = require('./edition.js');
 const { trials } = require('./trials.js');
 
 function pinned(directory, id) {
   if (!id) throw new Error('work: supply the separately saved edition receipt SHA-256');
   const saved = inspect(directory, id);
-  if (saved.recipe.artifex !== VERSION || saved.recipe.session) throw new Error('work: use an edition from this version without a recording');
+  if (saved.recipe.session) throw new Error('work: open an edition without a recording');
+  if (saved.recipe.artifex !== VERSION) {
+    throw new Error('work: Artifex ' + saved.recipe.artifex + ' saved this edition and this is ' + VERSION + '. Save it again with artifex edition --from, which says what changed, and open that one');
+  }
   return saved;
 }
 
@@ -74,9 +77,10 @@ function work(input, pin) {
 
 function open(source, directory, parent, override) {
   const forked = override !== undefined;
-  const base = { t: 0, ...parent?.recipe };
-  if (forked) {
-    options(override, ['seed', 'frame', 'params'], 'work: fork edit');
+  if (forked) options(override, ['seed', 'frame', 'params'], 'work: fork edit');
+  const trial = trials(source, (piece) => {
+    const base = { t: 0, ...(forked ? carry(parent, piece) : parent?.recipe) };
+    if (!forked) return base;
     if (Object.hasOwn(override, 'frame')) {
       delete base.t;
       base.frame = override.frame;
@@ -91,15 +95,17 @@ function open(source, directory, parent, override) {
           || Reflect.ownKeys(params).length !== Object.keys(params).length) throw new Error('work: expected params object');
       base.params = { ...base.params, ...params };
     }
-  }
-  const trial = trials(source, base);
+    return base;
+  });
   const { info } = trial;
   if (parent && !forked && parent.sourceDigest !== info.sourceDigest) throw new Error('work: source differs from the pinned edition');
   if (forked) {
     if (parent.sourceDigest === info.sourceDigest) throw new Error('work: use the open edition for unchanged source');
     const time = info.time;
     const clock = time ? { duration: time.duration, hz: time.hz, loop: !!time.loop } : null;
-    if (!isDeepStrictEqual(clock, parent.clock)) throw new Error('work: incompatible timeline');
+    if (!isDeepStrictEqual(clock, parent.clock) && parent.recipe.t && !Object.hasOwn(override, 'frame')) {
+      throw new Error('work: the timeline changed, so name the frame with fork(file, { frame })');
+    }
   }
 
   function sample(edit) {
@@ -155,7 +161,6 @@ function open(source, directory, parent, override) {
     catch (cause) { throw new Error('work: checks require structured-cloneable sample state', { cause }); }
     const args = [source, '--out', path.resolve(dest), '--seed', String(selected.seed)];
     if (parent) args.push('--from', directory, '--expect', parent.id);
-    if (forked) args.push('--fork');
     if (format !== undefined) {
       if (!['svg', 'png', 'mp4'].includes(format)) throw new Error('work: choose svg, png or mp4');
       args.push('--format', format);

@@ -1809,7 +1809,7 @@ test('edition and view: refused arguments are named, then the usage line, and hu
   for (const [args, cause] of [
     [['--bogus'], 'edition: unknown option --bogus'],
     [['a.cjs', '-'], 'edition: unknown option -'],
-    [['a.cjs', '--fork=1', '--out', 'd'], 'edition: unknown option --fork=1'],
+    [['a.cjs', '--json=1', '--out', 'd'], 'edition: unknown option --json=1'],
     [['a.cjs', '--out'], 'edition: --out needs a value'],
     [['a.cjs', '--out', '--json'], 'edition: --out needs a value'],
     [['a.cjs', '--out', ''], 'edition: --out needs a value'],

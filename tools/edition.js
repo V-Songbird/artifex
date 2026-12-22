@@ -8,23 +8,24 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { parseArgs, isDeepStrictEqual } = require('node:util');
 const { cli, success } = require('./record.js');
 const { callerDirectory, loadExternal, slash, quote, hint } = require('./piece-input.js');
+const { compareFiles, describe } = require('./lib/changes.js');
 const { bundle, html, checkParses } = require('./build-page.js');
 const replayMod = require('./replay.js');
 const { VERSION, frameCount, frameDen, frameIndex, frameT } = require('../core/piece.js');
 
-const USAGE = 'usage: artifex edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--frame N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--studio ID] [--expect SHA256] [--fork] [--history-bytes N]] [--reference ID] [--session FILE] [--json] | artifex edition --check DIR [--expect SHA256] [--json] | artifex edition --restore DIR --expect SHA256 --out NEW_FILE [--json]';
+const USAGE = 'usage: artifex edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--frame N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--studio ID] [--expect SHA256] [--history-bytes N]] [--reference ID] [--session FILE] [--json] | artifex edition --check DIR [--expect SHA256] [--json] | artifex edition --restore DIR --expect SHA256 --out NEW_FILE [--json]';
 const examples = [
+  'Save a version. Then edit the piece, or add --set, and save the next one from it. The reply says what stayed the same.',
+  '  artifex edition ./piece.cjs --out v1',
+  '  artifex edition ./piece.cjs --from v1 --out v2',
+  '  artifex edition ./piece.cjs --from v2 --set width=160 --out v3',
   'Check the folder against a separately saved receipt SHA-256. No code runs.',
   '  artifex edition --check v1 --expect SHA256',
-  'Edit trusted source. Keep the seed, frame and other controls. Use --expect with the receipt to check v1 first.',
-  '  artifex edition ./v1/source/piece.cjs --from v1 --set width=160 --out v2',
   'In a still studio, use Copy edition command. Keep --studio to check the folder before running the piece.',
   'Match the edition number in index.html. For a timed still, --frame starts at 1.',
-  '  artifex edition ./v1/source/piece.cjs --from v1 --frame 4 --out v2',
+  '  artifex edition ./piece.cjs --from v1 --frame 4 --out v2',
   'Have just a still and the trusted code that drew it? Load its settings before changing a control.',
   '  artifex edition ./revision.cjs --settings ./art.svg --set width=160 --out v2',
-  'Fork with separately trusted replacement code and a saved parent receipt. Keep the same timeline and controls.',
-  '  artifex edition ./replacement.cjs --fork --from v1 --expect SHA256 --out v2',
   'Copy exact current or archived artwork by its saved artwork or receipt SHA-256. No code runs.',
   '  artifex edition --restore v2 --expect SHA256 --out recovered.svg',
 ];
@@ -34,7 +35,7 @@ const formats = ['svg', 'png', 'mp4'];
 const digestOf = (external) => external.piece[Symbol.for('artifex.sourceDigest')];
 
 function optionsOf(args) {
-  const options = { help: { type: 'boolean', short: 'h' }, fork: { type: 'boolean' }, json: { type: 'boolean' }, set: { type: 'string', multiple: true } };
+  const options = { help: { type: 'boolean', short: 'h' }, json: { type: 'boolean' }, set: { type: 'string', multiple: true } };
   for (const name of ['out', 'format', 'seed', 'frame', 'from', 'studio', 'reference', 'check', 'restore', 'expect', 'session', 'settings', 'history-bytes']) options[name] = { type: 'string' };
   const normalized = [];
   for (let i = 0; i < args.length; i++) {
@@ -82,9 +83,6 @@ function optionsOf(args) {
   const limit = values['history-bytes'];
   if (limit !== undefined && (!values.from || !/^[1-9]\d*$/.test(limit) || !Number.isSafeInteger(Number(limit)))) {
     throw refuse('use --history-bytes with --from and a positive whole number of bytes up to ' + Number.MAX_SAFE_INTEGER);
-  }
-  if (values.fork && (!values.from || !/^[a-f0-9]{64}$/.test(values.expect) || values.studio || values.settings || values.session)) {
-    throw refuse('use --fork with trusted replacement source, --from DIR and --expect SHA256, without --studio, --settings or --session');
   }
   if (positionals.length > 1) throw refuse('one piece per edition, got "' + positionals.join('" and "') + '"');
   if (positionals.length !== 1 || !values.out || (values.expect && !values.from)) throw refuse('give one trusted piece and --out NEW_DIR, or use --check DIR');
@@ -163,8 +161,7 @@ function ancestors(dir, saved) {
         || child.files['previous.' + format] !== files[artwork]) throw refuse('previous artwork differs from the pinned receipt');
     const row = historyRow({ ...prior, id }, child.clock === undefined);
     if (!Array.isArray(prior.history) || !isDeepStrictEqual([...prior.history, row], child.history)
-        || (child.sourceDigest !== prior.sourceDigest) !== (child.fork === true)
-        || (child.fork && !isDeepStrictEqual(child.clock, prior.clock))) throw refuse('inconsistent edition history at ' + receipt);
+        || (child.sourceDigest !== prior.sourceDigest) !== (child.fork === true)) throw refuse('inconsistent edition history at ' + receipt);
     result.push({ receipt, artwork, id, index: i });
     child = prior;
   }
@@ -203,8 +200,17 @@ function inspectArchive(dir, expected) {
   }
   for (const name of Object.keys(actual)) if (!Object.hasOwn(saved.files, name)) throw refuse('unexpected file ' + name + ' in the edition');
   const chain = ancestors(dir, saved);
-  const { version, studioId, clock, fork, format, source, sourceDigest, settingsDigest, recipe, reference, history, scope, detail, node, browser, files } = saved;
-  return { chain, saved: { version, studioId, clock, fork, format, source, sourceDigest, settingsDigest, recipe, reference, history, scope, detail, node, browser, files, id } };
+  const { version, studioId, clock, fork, format, source, sourceDigest, settingsDigest, recipe, defaults, reference, change, history, scope, detail, node, browser, files } = saved;
+  return { chain, saved: { version, studioId, clock, fork, format, source, sourceDigest, settingsDigest, recipe, defaults, reference, change, history, scope, detail, node, browser, files, id } };
+}
+
+// A version's folder holds one program to start from, its own source. Named before any code runs.
+function requireOwnCopy(file, from, source) {
+  let real;
+  try { real = fs.realpathSync(file); } catch { return; } // loadExternal names a missing piece
+  const rel = path.relative(fs.realpathSync(from), real);
+  if (slash(rel) === source || path.isAbsolute(rel) || rel.split(path.sep)[0] === '..') return;
+  throw refuse('that file belongs to the saved version. Give ' + quote(path.join(from, source)) + ' to change its settings, or edit your own copy of the program outside the folder');
 }
 
 function requireNewPath(dest) {
@@ -268,6 +274,18 @@ function snapshot(external, dir) {
   return source;
 }
 
+/**
+ * What a changed program starts from: the values someone set in the version
+ * before it. Where that version only held a default, the program's own default
+ * stands, so a value changed in the code is the value drawn. A control the
+ * program dropped is left behind.
+ */
+function carry({ recipe, defaults }, piece) {
+  const params = Object.fromEntries(Object.entries(recipe.params)
+    .filter(([key, value]) => Object.hasOwn(piece.params, key) && value !== defaults?.params[key]));
+  return { ...recipe, params, seed: recipe.seed === defaults?.seed ? piece.seed : recipe.seed };
+}
+
 function revision(piece, source, opts, base) {
   const params = Object.create(null);
   const changed = new Map();
@@ -279,13 +297,12 @@ function revision(piece, source, opts, base) {
     if (!raw.trim() || !Number.isFinite(Number(raw))) throw refuse('give a finite number for ' + key);
     changed.set(key, Number(raw));
   }
-  if (opts.fork) {
-    for (const key of Object.keys(base.params)) if (!Object.hasOwn(piece.params, key)) throw refuse('replacement source drops setting ' + key);
-  }
   for (const [key, spec] of Object.entries(piece.params)) {
-    const inherit = base && (!opts.fork || Object.hasOwn(base.params, key));
-    const value = changed.has(key) ? changed.get(key) : inherit ? base.params?.[key] : spec.value;
-    if (!Number.isFinite(value) || value < spec.min || value > spec.max) throw refuse(key + ' must be in [' + spec.min + ', ' + spec.max + ']');
+    const carried = !changed.has(key) && base && Object.hasOwn(base.params, key);
+    const value = changed.has(key) ? changed.get(key) : carried ? base.params[key] : spec.value;
+    if (!Number.isFinite(value) || value < spec.min || value > spec.max) {
+      throw refuse(key + ' must be in [' + spec.min + ', ' + spec.max + ']' + (carried ? ', and the version before set it to ' + value + '. Add --set ' + key + '=N' : ''));
+    }
     params[key] = value;
   }
   const seed = opts.seed !== undefined ? Number(opts.seed) : base ? base.seed : piece.seed;
@@ -300,6 +317,7 @@ function revision(piece, source, opts, base) {
   return { code, seed, params };
 }
 
+const changedText = ({ edits: found }) => 'Changed: ' + (found.join(', ') || 'nothing') + '.';
 const escapeHtml = (v) => String(v).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
 // Only interpolate names that are literal in a shell and in the embedded script.
@@ -308,22 +326,32 @@ function studioEntry(source, piece) {
     ? quote('./' + source) : null;
 }
 
+// A parameter named like one of the version's own settings says which it is.
+const label = (k) => ['seed', 'frame', 'playhead'].includes(k.toLowerCase()) ? 'Parameter ' + k : k;
+// Each version counts frames on the timeline its own program had.
+const onTimeline = ({ clock }, piece) => ({ time: clock === undefined ? piece.time : clock });
+const frameOf = (data, piece) => frameIndex(onTimeline(data, piece), data.recipe.t ?? 0) + 1;
+
+/** What someone changed between two versions, as short phrases. */
+function edits(record, prior, piece) {
+  const now = record.recipe, before = prior.recipe, found = [];
+  const step = (name, from, to) => { if (from !== to) found.push(name + ' ' + from + ' → ' + to); };
+  if (record.fork) found.push('the program');
+  step('Artifex', before.artifex, now.artifex);
+  if (prior.clock !== undefined && !isDeepStrictEqual(record.clock, prior.clock)) found.push('the timeline');
+  if (piece.time && record.format !== 'mp4') step('frame', frameOf(prior, piece), frameOf(record, piece));
+  step('seed', before.seed, now.seed);
+  for (const [k, v] of Object.entries(now.params)) {
+    if (Object.hasOwn(before.params, k)) step(label(k), before.params[k], v);
+    else found.push(label(k) + ' added at ' + v);
+  }
+  for (const k of Object.keys(before.params)) if (!Object.hasOwn(now.params, k)) found.push(label(k) + ' removed');
+  return found;
+}
+
 function view(record, prior, piece, digest) {
   const { recipe, format, scope, reference, source } = record;
   const timed = piece.time && format !== 'mp4';
-  const frame = (r) => frameIndex(piece, r.t ?? 0) + 1;
-  const label = (k) => ['seed', 'frame', 'playhead'].includes(k.toLowerCase()) ? 'Parameter ' + k : k;
-  const changes = [];
-  if (prior) {
-    if (record.fork) changes.push('Source changed');
-    const before = prior.recipe;
-    if (timed) changes.push(frame(before) === frame(recipe) ? 'Frame ' + frame(recipe) + ' unchanged' : 'Frame ' + frame(before) + ' → ' + frame(recipe));
-    if (before.seed !== recipe.seed) changes.push('Seed ' + before.seed + ' → ' + recipe.seed);
-    for (const [k, v] of Object.entries(recipe.params)) {
-      if (!Object.hasOwn(before.params, k)) changes.push(label(k) + ' added at ' + v);
-      else if (before.params[k] !== v) changes.push(label(k) + ' ' + before.params[k] + ' → ' + v);
-    }
-  }
   const key = Object.keys(recipe.params).find((name) => /^[a-zA-Z_][\w.-]*$/.test(name));
   const setting = key ? '--set ' + key + '=' + recipe.params[key] : recipe.session ? '' : '--seed ' + recipe.seed;
   const entry = studioEntry(source, piece);
@@ -339,7 +367,7 @@ function view(record, prior, piece, digest) {
     const rows = [['Seed', r.seed]];
     if (timed) {
       const t = r.t ?? 0, rounded = Math.round(t * 10000) / 10000;
-      rows.push(['Frame', frame(r) + ' of ' + frameCount(piece)], ['Playhead', t === rounded ? t : '≈ ' + rounded]);
+      rows.push(['Frame', frameOf(data, piece) + ' of ' + frameCount(onTimeline(data, piece))], ['Playhead', t === rounded ? t : '≈ ' + rounded]);
     }
     for (const [k, v] of Object.entries(r.params)) rows.push([label(k), v]);
     const sha = stem === 'art' ? digest : prior.files['art.' + format];
@@ -363,7 +391,7 @@ function view(record, prior, piece, digest) {
     + 'a,summary{color:#005d63;text-underline-offset:.22em}summary{cursor:pointer}details{margin:1em 0}:focus-visible{outline:3px solid}body{overflow-wrap:anywhere}'
     + 'small{letter-spacing:.15em}h2 small{font:normal .85rem monospace;color:#456066}code{display:block;padding:.8em;background:#e2ebe7;user-select:all}</style>'
     + '<small>ARTIFEX / LOCAL EDITION ' + record.studioId.slice(0, 8) + '</small><h1>' + escapeHtml(recipe.piece) + '</h1>'
-    + (changes.length ? '<strong>' + escapeHtml(changes.join(' · ')) + '</strong>' : '') + '<p>Replay of this edition · ' + escapeHtml(scope) + '</p>'
+    + (record.change ? '<strong>' + escapeHtml(changedText(record.change)) + '</strong><p>' + escapeHtml(describe(record.change, 'the previous version')) + '</p>' : '') + '<p>Replay of this edition · ' + escapeHtml(scope) + '</p>'
     + '<main>' + (prior ? panel('Previous', prior, 'previous') : '') + panel('Current', record, 'art') + '</main>'
     + (prior ? '<p>To recover a file without running code, replace SHA256 with the artwork or receipt hash saved at approval.</p>'
       + '<code>artifex edition --restore . --expect SHA256 --out ../recovered.' + format + '</code>' : '')
@@ -399,17 +427,20 @@ async function build(opts, cwd, dir, prior, copies) {
   const external = loadExternal(opts.piece, cwd);
   const time = external.piece.time;
   const clock = time ? { duration: time.duration, hz: time.hz, loop: !!time.loop } : null;
-  if (opts.fork && !isDeepStrictEqual(clock, prior.clock)) throw refuse('fork needs the same saved timeline, duration, rate and loop');
+  const changed = Boolean(prior) && prior.sourceDigest !== digestOf(external);
   const source = snapshot(external, dir);
   if (opts.session && !external.piece.play) throw refuse('--session needs an interactive piece');
+  if (changed) {
+    const own = quote(path.resolve(cwd, opts.from, prior.source));
+    if (prior.recipe.session) throw refuse('a recording keeps the program it was played on, so give ' + own + ' and --set');
+    if (opts.settings) throw refuse('the program changed too. Save it first without --settings, or give ' + own + ' with them');
+    if (prior.clock === undefined) throw refuse('this older folder has no saved timeline. Save it once from ' + own + ' before changing the program');
+  }
   if (prior) {
-    if (prior.recipe.artifex !== VERSION) throw refuse('use Artifex ' + prior.recipe.artifex + ' to revise this edition');
-    if (!opts.fork && prior.sourceDigest !== digestOf(external)) throw refuse('source differs, inspect and use the original source in the previous folder');
-    if (opts.fork && prior.sourceDigest === digestOf(external)) throw refuse('use --from without --fork for unchanged source');
     if (prior.recipe.session && (opts.seed !== undefined || opts.settings)) throw refuse('use --set to revise a recording while preserving its seed and input log');
   }
   const entry = path.join(dir, 'revision.cjs');
-  let base = prior?.recipe, saved, recording, settingsDigest, still;
+  let base = changed ? carry(prior, external.piece) : prior?.recipe, saved, recording, settingsDigest, still;
   if (opts.settings) {
     const bytes = fs.readFileSync(path.resolve(cwd, opts.settings));
     const { manifest, type } = replayMod.manifestOf(bytes, opts.settings);
@@ -452,6 +483,9 @@ async function build(opts, cwd, dir, prior, copies) {
   }
   const at = opts.frame ? (Number(opts.frame) - 1) / frameDen(external.piece) : base?.t ?? 0;
   if (!Number.isFinite(at) || at < 0 || at > 1) throw refuse('invalid saved playhead');
+  if (changed && at && !opts.frame && time && !isDeepStrictEqual(clock, prior.clock)) {
+    throw refuse('the timeline changed, so name the frame to save with --frame, from 1 to ' + frameCount(external.piece));
+  }
   const t = external.piece.time && !saved ? frameT(external.piece, at) : 0;
   const studioId = randomBytes(16).toString('hex');
   const studio = html(bundle(loadExternal(entry)), {
@@ -492,11 +526,13 @@ async function build(opts, cwd, dir, prior, copies) {
     files[to] = digest;
   }
   const record = {
-    version: 1, studioId, clock, ...(opts.fork && { fork: true }), format, source, sourceDigest: digestOf(external), recipe: checked.manifest,
+    version: 1, studioId, clock, ...(changed && { fork: true }), format, source, sourceDigest: digestOf(external), recipe: checked.manifest,
+    defaults: { seed: external.piece.seed, params: Object.fromEntries(Object.entries(external.piece.params).map(([k, v]) => [k, v.value])) },
     ...(settingsDigest && { settingsDigest }),
     reference: opts.reference ?? null, history, scope, detail: checked.detail, node: process.version,
     ...(checked.browser && { browser: checked.browser }),
   };
+  if (prior) record.change = { edits: edits(record, prior, external.piece), ...await compareFiles(format, path.join(dir, 'previous.' + format), path.join(dir, art)) };
   const page = view(record, prior, external.piece, files[art]);
   fs.writeFileSync(path.join(dir, 'index.html'), page);
   files['index.html'] = hash(page);
@@ -535,18 +571,12 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), print
     const archive = from && inspectArchive(from, opts.expect);
     const prior = archive?.saved;
     const copies = archive ? historyCopies(from, archive, Number(opts['history-bytes'] ?? 2 ** 30)) : [];
-    if (opts.fork) {
-      if (prior.clock === undefined) throw refuse('make an ordinary edit first to save the original timeline before using --fork');
-      if (prior.recipe.session || prior.files['recording.session.json']) throw refuse('cannot fork a recording');
-      const parent = fs.realpathSync(path.resolve(cwd, opts.from));
-      const rel = path.relative(parent, fs.realpathSync(require.resolve(path.resolve(cwd, opts.piece))));
-      if (!path.isAbsolute(rel) && rel.split(path.sep)[0] !== '..') throw refuse('use separately trusted replacement source outside the parent edition');
-    }
     if (opts.studio) {
       if (opts.studio !== prior.studioId) throw refuse('this command belongs to edition ' + opts.studio.slice(0, 8)
         + '. Match that number in index.html and run it in the original edition folder. For previous.html, use the earlier folder');
       if (path.resolve(cwd, opts.piece) !== path.resolve(cwd, opts.from, prior.source)) throw refuse('use the source path from the copied command in the original edition folder');
     }
+    if (prior) requireOwnCopy(path.resolve(cwd, opts.piece), from, prior.source);
     requireNewPath(dir);
     fs.mkdirSync(path.dirname(dir), { recursive: true });
     const stage = fs.mkdtempSync(path.join(path.dirname(dir), '.edition-'));
@@ -574,14 +604,16 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), print
     redraw, outputs: ['index.html', 'art.' + saved.format, 'studio.html', 'edition.json'].map((name) => ({ path: file(name), bytes: fs.statSync(file(name)).size })),
   };
   print(opts.json ? success('edition', record) : [
-    'edition: ' + summary, 'View ' + file('index.html'), 'Artwork SHA-256: ' + record.artworkDigest,
+    'edition: ' + summary,
+    ...(saved.change && !opts.check ? [changedText(saved.change), describe(saved.change, path.basename(path.resolve(cwd, opts.from)))] : []),
+    'View ' + file('index.html'), 'Artwork SHA-256: ' + record.artworkDigest,
     ...(record.previousArtworkDigest ? ['Previous artwork SHA-256: ' + record.previousArtworkDigest] : []),
     'Keep this folder private. Save the receipt SHA-256 separately: ' + saved.id,
-    'For edits use ' + quote(file(saved.source)) + ' with --from ' + quote(dir),
+    ...(opts.check ? [] : ['For a change, edit the piece or add --set key=value, then run ' + hint('edition', quote(path.resolve(cwd, opts.piece)), '--from', quote(dir), '--out', '"<new folder>"')]),
     'After reviewing the source, redraw with ' + redraw,
   ].join('\n'));
   return record;
 }
 
-module.exports = { main, inspect, checkReceipt, optionsOf, USAGE };
+module.exports = { main, inspect, checkReceipt, optionsOf, carry, USAGE };
 if (require.main === module) cli(main);

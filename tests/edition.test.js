@@ -40,7 +40,7 @@ test('a moved edition redraws using its own inputs, preserves the exact prior st
   write('helpers/size.json', '{"w":72,"h":64}');
   const trusted = 'moved/source/my piece.cjs';
   assert.equal((await replay('moved/art.svg', { cwd, piece: 'moved/revision.cjs' })).match, true);
-  await assert.rejects(run('my piece.cjs', '--from', 'moved', '--out', 'two'), /source differs/);
+  await assert.rejects(run('moved/revision.cjs', '--from', 'moved', '--out', 'two'), /belongs to the saved version/);
   await assert.rejects(run(trusted, '--from', 'moved', '--expect', 'f'.repeat(64), '--out', 'two'), /separately saved/);
   const next = await run(trusted, '--from', 'moved', '--expect', first.id, '--out', 'two', '--set', 'n=6');
   assert.equal(next.pinnedParent, first.id);

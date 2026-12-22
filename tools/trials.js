@@ -47,10 +47,12 @@ function checkSource(opened) {
   }
 }
 
+// `base` is the recipe to start from, or a function that gives it for the loaded piece.
 function trials(source, base = {}) {
   if (!path.isAbsolute(source)) throw new Error('trials requires an absolute piece path');
-  record(base, 'base');
+  if (typeof base !== 'function') record(base, 'base');
   const { entry, piece, modules, library, directory } = loadExternal(source);
+  if (typeof base === 'function') base = base(piece);
   if (piece.play || base.session) throw new Error('trials does not evaluate interactive sessions');
   const frames = frameCount(piece);
   const vector = piece.outputs.includes('vector');

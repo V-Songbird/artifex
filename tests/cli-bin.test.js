@@ -116,7 +116,7 @@ test('edition shows a time-only change for frozen source and identifies the impo
   assert.match(page, /<dt>Playhead<\/dt><dd>0.75<\/dd>/);
   assert.match(page, /<dt>Parameter frame<\/dt><dd>2<\/dd>/);
   assert.match(page, /Replay checked the new artwork/);
-  assert.match(page, /Frame 1 → 4/);
+  assert.match(page, /Changed: frame 1 → 4\./);
   assert.ok(page.includes(next.artworkDigest));
   assert.ok(page.includes(original.id));
   assert.match(next.studioId, /^[0-9a-f]{32}$/);

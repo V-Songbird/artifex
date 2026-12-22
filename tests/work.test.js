@@ -89,7 +89,7 @@ test('a timed edition without a playhead resumes and forks at frame one', async 
   assert.equal((await fork.save(file('two'), {}, visible)).recipe.t, 0);
 });
 
-test('a changed program requires an explicit fork and keeps the checked settings', async (t) => {
+test('a changed program requires an explicit fork, keeps the settings someone chose and takes its own new defaults', async (t) => {
   const { file, source } = project(t);
   const w = work(source);
   const first = await w.save(file('one'), { seed: 0, params: { n: 4 } }, visible);
@@ -102,6 +102,12 @@ test('a changed program requires an explicit fork and keeps the checked settings
   assert.equal(next.recipe.seed, 0);
   assert.equal(next.recipe.params.n, 4);
   assert.notEqual(next.sourceDigest, first.sourceDigest);
+  assert.deepEqual([next.change.unit, next.change.kept, next.change.edits], ['marks', 0, ['the program']]);
+  // The seed was chosen and stays. A default nobody chose follows the program.
+  const plain = await work(source).save(file('plain'), { seed: 3 }, visible);
+  fs.writeFileSync(source, fs.readFileSync(source, 'utf8').replace('value:2', 'value:5'));
+  const { info } = work(plain.directory, plain.id).fork(source);
+  assert.deepEqual([info.seed, { ...info.params }], [3, { n: 5 }]);
 });
 
 test('merge and selective undo respect intervening decisions', async (t) => {
