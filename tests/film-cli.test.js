@@ -90,7 +90,7 @@ test('film: --reframe reads a box timeline written t:WxH,... and atBox refuses o
   ]) assert.throws(() => parseArgs(args), why, args.join(' '));
   const cwd = path.join(ROOT, 'tests');
   assert.deepEqual(filmTarget(parseArgs(['refit', '--reframe', '0:1280x720,0.5:405x720']), cwd),
-    { name: 'refit', external: null, file: path.join(ROOT, 'out', 'refit.mp4'), reframe: keys });
+    { name: 'refit', external: null, file: path.join(ROOT, 'out', 'refit-reframe.mp4'), reframe: keys });
   for (const [list, why] of [
     ['0:1280x720,0:405x720', /film: --reframe: refit cannot play that box timeline: reframe\[1\]\.t must come after reframe\[0\]\.t/],
     ['0:1280x720,1:4000x720', /film: --reframe: refit cannot play that box timeline: box 1, 4000 x 720/],
@@ -298,9 +298,9 @@ test('film: the save lists each look npm run seeds has not drawn since the piece
   const film = async (rep, flags = [], name = 'looks-film') => {
     errors.length = 0;
     await main(['./' + name + '.cjs', ...flags], async () => ({ browser: 'Edge/1', report: rep, bytes: Buffer.from('a') }), dir);
-    // A film at another seed keeps its own file, and so its own report.
-    const seed = flags.includes('--seed') ? '-seed' + flags[flags.indexOf('--seed') + 1] : '';
-    return JSON.parse(fs.readFileSync(path.join(dir, name + seed + '.mp4.json'), 'utf8')).looks;
+    // A film at another seed or along a box timeline keeps its own file, and so its own report.
+    const own = (flags.includes('--seed') ? '-seed' + flags[flags.indexOf('--seed') + 1] : '') + (flags.includes('--reframe') ? '-reframe' : '');
+    return JSON.parse(fs.readFileSync(path.join(dir, name + own + '.mp4.json'), 'utf8')).looks;
   };
   try {
     // The piece keeps no contact list, so no contact strip is asked for.

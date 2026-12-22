@@ -101,7 +101,7 @@ test('edition shows a time-only change for frozen source and identifies the impo
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);
   };
-  const original = await edition(file('take.cjs'), '--out', file('start'));
+  const original = await edition(file('take.cjs'), '--frame', '1', '--out', file('start'));
   const { piece } = require('../tools/piece-input.js').loadExternal(file('start', 'revision.cjs'));
   const { svg } = require('../core/render.js').renderVector(piece, { seed: original.recipe.seed, t: 0.75 });
   fs.writeFileSync(file('pick.svg'), svg);
@@ -164,7 +164,7 @@ test('a still studio copies the drawn frame and exact controls into a fresh edit
     return { api: window.__artifex, button: elements.get('copyEdition'), command: elements.get('editionCommand'),
       status: elements.get('editionStatus'), width: elements.get('params').children[0].children[0] };
   }
-  const original = run(dir, source, '--out', first);
+  const original = run(dir, source, '--frame', '1', '--out', first);
   let copied;
   const { api, button, command, width } = studio(first, { async writeText(value) { copied = value; } });
   width.value = '96';
@@ -175,7 +175,7 @@ test('a still studio copies the drawn frame and exact controls into a fresh edit
   assert.match(copied, /^artifex edition "\.\/source\/diseño mío\.cjs" --from \. --studio [0-9a-f]{32} --seed 0 --frame 4 --set width=96 --out \.\.\/revision-[0-9a-f]+$/);
   const [, entry, args] = copied.match(/^artifex edition "([^"]+)" (.*)$/);
   const edition = require('../tools/edition.js');
-  const other = run(dir, source, '--out', 'other', '--reference', 'different approval');
+  const other = run(dir, source, '--frame', '1', '--out', 'other', '--reference', 'different approval');
   assert.notEqual(original.studioId, other.studioId);
   const flags = args.split(' ');
   const blocked = path.join(dir, 'blocked');

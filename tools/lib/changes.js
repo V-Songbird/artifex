@@ -41,8 +41,12 @@ function marksOf(svg) {
   return marks;
 }
 
-/** How many marks `after` shares with `before`, repeats counted, and whether the shared ones are painted in another order. */
+/** The width and height an SVG's root states, with their units. */
+const sheetOf = (svg) => { const root = /^<svg [^>]*>/.exec(svg)?.[0] ?? ''; return ['width', 'height'].map((name) => new RegExp(` ${name}="([^"]*)"`).exec(root)?.[1]); };
+
+/** How many marks `after` shares with `before`, repeats counted, whether the shared ones are painted in another order, and the sheet's size when it changed. */
 function svgChange(before, after) {
+  const size = sheetOf(after), sizeWas = sheetOf(before);
   const was = marksOf(before), now = marksOf(after);
   const count = (marks) => marks.reduce((all, mark) => all.set(mark, (all.get(mark) ?? 0) + 1), new Map());
   const inWas = count(was), inNow = count(now);
@@ -51,24 +55,24 @@ function svgChange(before, after) {
     return marks.filter((mark) => { const n = left.get(mark) ?? 0; if (n) left.set(mark, n - 1); return n > 0; });
   };
   const kept = shared(was), order = shared(now);
-  return { unit: 'marks', before: was.length, after: now.length, kept: kept.length, reordered: kept.some((mark, i) => mark !== order[i]) };
+  return { unit: 'marks', before: was.length, after: now.length, kept: kept.length, reordered: kept.some((mark, i) => mark !== order[i]), ...(size.join() !== sizeWas.join() && { size, resizedFrom: sizeWas }) };
 }
 
-/** Pixels that differ by more than PIXEL_LEVELS, and the box that holds them, [left, top, right, bottom], its last pixels included. */
+/** Pixels that differ by more than PIXEL_LEVELS, the box that holds them, [left, top, right, bottom], its last pixels included, and `near`, the pixels that differ by less. */
 function pngChange(before, after) {
   const was = png(before), now = png(after), size = [now.width, now.height];
   if (was.width !== now.width || was.height !== now.height) return { unit: 'pixels', size, resizedFrom: [was.width, was.height] };
   const a = was.rgba(), b = now.rgba();
-  let changed = 0, box = null;
+  let changed = 0, near = 0, box = null;
   for (let i = 0; i < b.length; i += 4) {
     let most = 0;
     for (let c = i; c < i + 4; c++) most = Math.max(most, Math.abs(a[c] - b[c]));
-    if (most <= PIXEL_LEVELS) continue;
+    if (most <= PIXEL_LEVELS) { if (most) near++; continue; }
     const x = (i / 4) % now.width, y = Math.floor(i / 4 / now.width);
     box = union(box, [x, y, x, y]);
     changed++;
   }
-  return { unit: 'pixels', size, changed, box };
+  return { unit: 'pixels', size, changed, near, box };
 }
 
 const union = (a, b) => (a ? [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])] : b);
@@ -140,9 +144,10 @@ function readFilm(bytes) {
  * equal bytes are an equal soundtrack or an equal frame, and the frames before
  * the first unequal one need no browser. From there on, up to FILM_FRAMES are
  * decoded and compared through `open`, check-browser's withEdge. Frames count
- * from 1, as edition --frame counts them.
+ * from 1, as edition --frame counts them. The box is in the piece's own units,
+ * `width` of them across the picture, rounded outwards.
  */
-async function filmChange(before, after, open) {
+async function filmChange(before, after, open, width) {
   const was = readFilm(before), now = readFilm(after);
   const change = {
     unit: 'frames', before: was.frames.length, after: now.frames.length, hz: now.hz,
@@ -175,6 +180,8 @@ async function filmChange(before, after, open) {
     change.changed.push(frames[i] + 1);
     change.box = union(change.box, box);
   });
+  const scale = size[0] / (width ?? size[0]);
+  if (change.box) change.box = change.box.map((v, i) => (i < 2 ? Math.floor(v / scale) : Math.ceil((v + 1) / scale) - 1));
   return change;
 }
 
@@ -183,13 +190,13 @@ async function filmChange(before, after, open) {
  * by then, so a comparison that cannot run is reported as `unknown`, with its
  * cause, and never as an error of the save.
  */
-async function compareFiles(format, before, after, { limit = COMPARE_BYTES, open = require('../warm-edge.js').freshEdge } = {}) {
+async function compareFiles(format, before, after, { limit = COMPARE_BYTES, open = require('../warm-edge.js').freshEdge, width } = {}) {
   try {
     const bytes = fs.statSync(before).size + fs.statSync(after).size;
     if (bytes > limit) return { unknown: `the two files hold ${bytes} bytes, over the limit of ${limit}` };
     const [was, now] = [before, after].map((file) => fs.readFileSync(file));
     if (format === 'svg') return svgChange(was.toString('utf8'), now.toString('utf8'));
-    return format === 'png' ? pngChange(was, now) : await filmChange(was, now, open);
+    return format === 'png' ? pngChange(was, now) : await filmChange(was, now, open, width);
   } catch (error) {
     return { unknown: error.message.split('\n')[0] };
   }
@@ -206,15 +213,17 @@ function describe(change, name) {
   if (change.unknown) return says(`UNKNOWN, the two were not measured: ${change.unknown}.`);
   if (unit === 'marks') {
     const { kept, reordered } = change;
-    const order = reordered ? ' Some are painted in another order.' : '';
-    if (kept === before && kept === after) return says(`all ${plural(after, 'mark')} are the same.${order || ' The picture did not change.'}`);
-    return says(`${kept === before ? 'all' : `${kept} of its`} ${plural(before, 'mark')} stayed exactly the same${kept === before ? '' : `, ${before - kept} removed`}${kept === after ? '' : `, ${after - kept} added`}.${order}`);
+    const order = (reordered ? ' Some are painted in another order.' : '') + (resizedFrom ? ` The sheet went from ${resizedFrom.join(' x ')} to ${size.join(' x ')}.` : '');
+    const all = before === 1 ? 'its one mark' : `all ${plural(before, 'mark')}`;
+    if (kept === before && kept === after) return says(`${all} ${before === 1 ? 'is' : 'are'} the same.${order || ' The picture did not change.'}`);
+    return says(`${kept === before ? all : `${kept} of its ${plural(before, 'mark')}`} stayed exactly the same${kept === before ? '' : `, ${before - kept} removed`}${kept === after ? '' : `, ${after - kept} added`}.${order}`);
   }
   if (resizedFrom) return says(`the picture went from ${resizedFrom.join(' x ')} to ${size.join(' x ')} pixels, so nothing in it was compared.`);
   if (unit === 'pixels') {
-    if (!change.changed) return says(`no pixel changed by more than ${PIXEL_LEVELS} levels of 255.`);
-    const kept = 100 * (1 - change.changed / (size[0] * size[1]));
-    return says(`${kept > 99.9 ? 'over 99.9' : kept.toFixed(1)}% of the pixels stayed the same, and every change is ${inside}.`);
+    const { changed, near } = change;
+    if (!changed) return says(near ? `no pixel changed by more than ${PIXEL_LEVELS} levels of 255.` : 'every pixel is exactly the same.');
+    const kept = 100 * (1 - changed / (size[0] * size[1]));
+    return says(`${kept > 99.9 ? 'over 99.9' : kept.toFixed(1)}% of the pixels stayed ${near ? `the same to within ${PIXEL_LEVELS} levels of 255` : 'exactly the same'}, and every ${near ? 'larger ' : ''}change is ${inside}.`);
   }
   const { hz, identical, compared, changed, retimedFrom } = change;
   const length = before / (retimedFrom ?? hz) === after / hz ? '' : ` It runs ${(after / hz).toFixed(2)} s instead of ${(before / (retimedFrom ?? hz)).toFixed(2)} s.`;
@@ -224,4 +233,4 @@ function describe(change, name) {
   return says(`${start} frames compared, ${changed.length ? `${changed.length} changed, ${inside}` : `none changed by more than ${TILE_LEVELS} levels of 255`}.${length}`);
 }
 
-module.exports = { svgChange, pngChange, filmChange, filmBoxes, compareFiles, describe };
+module.exports = { marksOf, svgChange, pngChange, filmChange, filmBoxes, compareFiles, describe };

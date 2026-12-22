@@ -223,13 +223,18 @@ async function filmChecks(client, context, bytes, report, sound, target) {
     if (checks.replay.error) checks.replay = { ok: false, worstDb: null, detail: checks.replay.error };
   }
   pageErrors(client, context);
-  const f = report.flashes || {};
-  checks.flashes = { general: f.general ?? null, red: f.red ?? null, ...(f.worst && f.worst.flashes > WCAG.flashes && { worst: f.worst }) };
-  if (report.sound) {
-    checks.sound = !sound || sound.error ? { error: sound ? sound.error : 'the soundtrack was not decoded' }
-      : { lufs: sound.lufs ?? null, dbtp: sound.dbtp ?? null, peakDb: sound.peakDb, silent: sound.peakDb < SILENT_DB };
-  }
+  Object.assign(checks, exportFacts(report, sound));
   return { strip, checks: { ...checks, failed: failures(checks), ms } };
+}
+
+/** What a film's export measured by itself: its flashes and its soundtrack's level, from the page's `report` and the decoded soundtrack's summary. */
+function exportFacts(report, sound) {
+  const f = report.flashes || {};
+  return {
+    flashes: { general: f.general ?? null, red: f.red ?? null, ...(f.worst && f.worst.flashes > WCAG.flashes && { worst: f.worst }) },
+    ...(report.sound && { sound: !sound || sound.error ? { error: sound ? sound.error : 'the soundtrack was not decoded' }
+      : { lufs: sound.lufs ?? null, dbtp: sound.dbtp ?? null, peakDb: sound.peakDb, silent: sound.peakDb < SILENT_DB } }),
+  };
 }
 
 /**
@@ -266,6 +271,7 @@ function emptyCells(cells, hz) {
 /** Each fact in `checks` that fails the call, as a phrase naming it. */
 function failures(checks) {
   const out = [];
+  if (checks.marks === 0) out.push('the drawing is empty: it paints no mark');
   if (checks.replay && !checks.replay.ok) out.push('replay does not match: ' + checks.replay.detail);
   const w = checks.flashes && checks.flashes.worst;
   if (w) out.push(`flashes ${w.flashes} times in the second from ${w.start} s (${w.kind}), over the ${WCAG.flashes} a second WCAG 2.3.1 allows`);
@@ -279,6 +285,7 @@ function failures(checks) {
 /** The checks as one state line after `tool`: each fact measured, then what failed, or that none did. */
 function checkLine(tool, checks, strip = null) {
   const parts = [];
+  if (checks.marks !== undefined) parts.push(`${checks.marks} mark${checks.marks === 1 ? '' : 's'}`);
   if (checks.replay) parts.push(checks.replay.ok ? `replay matches (worst ${checks.replay.worstDb} dB)` : 'replay does not match');
   if (checks.flashes) parts.push(`flashes ${checks.flashes.general} general, ${checks.flashes.red} red`);
   if (checks.frames && !checks.frames.error) parts.push(`${checks.frames.empty.length} of ${checks.frames.shown} strip frames empty`);
@@ -287,4 +294,4 @@ function checkLine(tool, checks, strip = null) {
   return `${tool}: checks: ${parts.join('; ')}${where}. ${checks.failed.length ? 'Failed: ' + checks.failed.join('; ') : 'None failed'}.`;
 }
 
-module.exports = { parseCheck, stripFrames, cueFrames, stripInPage, sendBytes, drawStrip, replayFilm, replayPng, filmChecks, stillChecks, emptyCells, failures, checkLine, CHECKS, SILENT_DB, CELL, MEASURE, MAX_CELLS };
+module.exports = { parseCheck, stripFrames, cueFrames, stripInPage, sendBytes, drawStrip, replayFilm, replayPng, filmChecks, stillChecks, exportFacts, emptyCells, failures, checkLine, CHECKS, SILENT_DB, CELL, MEASURE, MAX_CELLS };

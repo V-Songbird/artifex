@@ -31,11 +31,11 @@ const path = require('node:path');
 const { validate, atBox, VERSION } = require('../core/piece.js');
 const { renderVector, playheads } = require('../core/render.js');
 const { readMp4 } = require('../core/film.js');
-const { svgManifest } = require('../core/surface-vector.js');
+const { svgManifest, plotSVG } = require('../core/surface-vector.js');
 const { describe } = require('../core/image.js');
 const { film: playFilm, digest } = require('../core/play.js');
 const EXAMPLES = require('../examples/index.js');
-const { loadExternal, callerDirectory, inLibrary, slash, outRoot } = require('./piece-input.js');
+const { loadExternal, callerDirectory, inLibrary, slash, outRoot, editionAround } = require('./piece-input.js');
 const { bundle, html } = require('./build-page.js');
 const { pngManifest, webmManifest, webmBlockTimes, ebmlHead } = require('../core/export.js');
 const { waitFor, evaluate, evaluateInPieces, pageErrors, saveReport, TIMEOUT_MS, timeoutArg, rasterArg, withRaster } = require('./lib/edge-cdp.js');
@@ -196,17 +196,32 @@ function imageChange(saved, piece) {
   return null;
 }
 
-/** An SVG drawn again from its recipe, compared byte for byte. */
+/** The redraw `svg` as plotSVG prepares it for a plotter, or null when it cannot. */
+function plotted(svg, page) {
+  try { return Buffer.from(plotSVG(svg, page).svg, 'utf8'); } catch { return null; }
+}
+
+/**
+ * An SVG drawn again from its recipe, compared byte for byte. A sheet plotSVG
+ * prepared is compared with the redraw prepared the same way: one in
+ * centimetres or inches names its page, and any other must equal it.
+ */
 function replaySvg(bytes, manifest, piece) {
   // Older SVG files compare byte for byte, including their pre-digest metadata.
   if (manifest.sourceDigest === undefined) piece = { ...piece, [Symbol.for('artifex.sourceDigest')]: undefined };
-  const again = Buffer.from(renderVector(piece, { seed: manifest.seed, params: manifest.params, t: manifest.t }).svg, 'utf8');
+  const { svg } = renderVector(piece, { seed: manifest.seed, params: manifest.params, t: manifest.t });
   const saved = Buffer.from(bytes);
+  const page = /^<svg [^>]*? width="([\d.e+-]+)(cm|in)"/.exec(saved.subarray(0, 512).toString('utf8'));
+  let again = Buffer.from(svg, 'utf8'), prepared = '';
+  if (!saved.equals(again)) {
+    const sheet = plotted(svg, page ? { width: Number(page[1]), unit: page[2] } : undefined);
+    if (sheet && (page || saved.equals(sheet))) { again = sheet; prepared = ' prepared for a plotter'; }
+  }
   let at = 0;
   while (at < saved.length && at < again.length && saved[at] === again[at]) at++;
-  if (at === saved.length && at === again.length) return { match: true, detail: `${saved.length} bytes, identical to the replay` };
+  if (at === saved.length && at === again.length) return { match: true, detail: `${saved.length} bytes, identical to the replay${prepared}` };
   const around = (b) => JSON.stringify(b.subarray(Math.max(0, at - 24), at + 40).toString('utf8'));
-  return { match: false, detail: `byte ${at} of ${saved.length} differs: the file has ${around(saved)} where the replay draws ${around(again)}` };
+  return { match: false, detail: `byte ${at} of ${saved.length} differs: the file has ${around(saved)} where the replay${prepared} draws ${around(again)}` };
 }
 
 // A film is compared at most this many frames, first and last included, each
@@ -1639,13 +1654,11 @@ function parseArgs(args) {
   return out;
 }
 
-/** Keep generated reports and frame grabs out of an edition's checked inventory. */
+/** Where reports and frame grabs go: beside the file, and beside the whole folder for a file an edition keeps (see outputDirectory). */
 function reportDirectory(file, cwd = callerDirectory()) {
   const where = path.resolve(cwd, file);
-  const folder = path.dirname(where);
-  if (fs.existsSync(path.join(folder, 'edition.json'))) {
-    return fs.mkdtempSync(path.join(path.dirname(fs.realpathSync(folder)), 'replay-'));
-  }
+  const edition = editionAround(path.dirname(where));
+  if (edition) return edition + '-out';
   return inLibrary(where) === null ? path.dirname(where) : undefined;
 }
 

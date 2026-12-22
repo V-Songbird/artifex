@@ -153,7 +153,32 @@ test('still: --set draws the piece at that setting and records it, in a file nam
       [['--set', 'widht=25'], /^still: unknown setting widht=25, available keys are width\n/],
       [['--set', 'width=31'], /^still: width must be in \[1, 30\]\n/],
       [['--set', 'width='], /^still: give a finite number for width\n/],
+      [['--set', 'width=25px'], /^still: give a finite number for width\n/],
       [['--set', 'width=2', '--session', 'x.session.json'], /^still: give --set only for a frame drawn without a session/],
     ]) assert.throws(() => at(...args), (e) => why.test(e.message), args.join(' '));
   });
+});
+
+test('still: --plot saves a pen plotter page of that width, and refuses, with nothing written, what pens cannot draw', async (t) => {
+  const dir = scratch(t);
+  const write = (name, draw) => fs.writeFileSync(path.join(dir, name + '.cjs'), `module.exports = { name: '${name}', size: { w: 200, h: 100 }, outputs: ['raster', 'vector'], draw(g) { ${draw} } };`);
+  write('pens', "for (const [pen, x] of [['#111111', 110], ['#b3402e', 60], ['#111111', 10]]) { g.strokeStyle = pen; g.beginPath(); g.moveTo(x, 10); g.lineTo(x + 30, 80); g.stroke(); }");
+  write('disc', "g.fillStyle = '#111111'; g.beginPath(); g.arc(100, 50, 20, 0, Math.PI * 2); g.fill();");
+  const said = [];
+  t.mock.method(console, 'error', (line) => said.push(line));
+  const run = (...args) => main([...args, '--json'], drawStill, dir, () => {});
+  const { outputs: [saved] } = await run('./pens.cjs', '--out', 'sheet.svg', '--plot', '21cm');
+  assert.match(fs.readFileSync(path.join(dir, 'sheet.svg'), 'utf8'), /^<svg [^>]*width="21cm" height="10\.5cm"/);
+  assert.deepEqual([saved.plot.width, saved.plot.unit, saved.plot.pens, saved.plot.after.strokes], [21, 'cm', 2, 3]);
+  assert.ok(saved.plot.after.penUp < saved.plot.before.penUp);
+  assert.match(said[0], /, 21 cm wide for a pen plotter, 2 pens, pen-up travel \d+ to \d+ units\. Check it with /);
+  for (const [args, why] of [
+    [['./disc.cjs', '--out', 'no.svg', '--plot', '21cm'], /^still: --plot: .*nothing was written/],
+    [['./pens.cjs', '--out', 'no.png', '--plot', '21cm'], /^still: --plot prepares an SVG for a pen plotter; name it with --out file\.svg\n/],
+    [['./pens.cjs', '--plot', '21cm'], /^still: --plot prepares an SVG/],
+    [['./pens.cjs', '--out', 'no.svg', '--plot', '21mm'], /^still: --plot takes the width of the paper in cm or in, such as 21cm or 8\.5in, got 21mm\n/],
+    [['./pens.cjs', '--out', 'no.svg', '--plot', '0cm'], /^still: --plot takes the width/],
+    [['./pens.cjs', '--out', 'no.svg', '--plot', '21cm', '--plot', '8in'], /^still: give --plot only once\n/],
+  ]) await assert.rejects(run(...args), (error) => why.test(error.message), args.join(' '));
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['disc.cjs', 'pens.cjs', 'sheet.svg']);
 });

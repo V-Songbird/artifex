@@ -417,6 +417,28 @@ function outRoot(cwd = callerDirectory()) {
   return path.join(inLibrary(cwd) === null ? cwd : ROOT, 'out');
 }
 
+/** The edition folder that holds `dir`, at any depth, or null. */
+function editionAround(dir) {
+  for (let folder = path.resolve(dir); ; folder = path.dirname(folder)) {
+    if (fs.existsSync(path.join(folder, 'edition.json'))) return folder;
+    if (folder === path.dirname(folder)) return null;
+  }
+}
+
+/**
+ * What sets a file apart from the piece's own, as the end of its name: `-seed<n>`,
+ * each `--set` as `-<control><value>`, `-at<seconds>`, a box as `-<w>x<h>`,
+ * `-reframe`, then `-scale<k>` and the other options that change the picture,
+ * as npm run seeds names a strip. So changing one of them writes another file.
+ * Two box timelines, or two scripted sessions, still share one name.
+ */
+function variant({ seed, set, at, box, reframe, scale, fps, shutter, from, to, film }) {
+  return (seed != null ? '-seed' + seed : '')
+    + (set || []).map((item) => '-' + item.replace('=', '').replace(/[^\p{L}\p{M}\p{N}_.-]+/gu, '_')).join('')
+    + (typeof at === 'number' && at > 0 ? '-at' + at : '') + (box ? '-' + box.w + 'x' + box.h : '') + (reframe ? '-reframe' : '')
+    + Object.entries({ scale, fps, shutter, from, to, ...film }).filter(([, value]) => value != null).map(([name, value]) => '-' + name + value).join('');
+}
+
 /**
  * The folder a command writes `external`'s files to: out/ (see outRoot) for a
  * registered example, beside an external piece, and under
@@ -424,10 +446,13 @@ function outRoot(cwd = callerDirectory()) {
  * such as a test fixture, so no output lands in a tracked folder. A piece
  * in a folder under out/ or in a folder Git ignores writes beside itself; one
  * at the top of out/ writes to out/pieces/, so it never replaces a registered
- * example's output.
+ * example's output. A piece kept in an edition writes beside that folder, in
+ * <folder>-out/, because a file added to an edition stops it matching its receipt.
  */
 function outputDirectory(external, cwd = callerDirectory()) {
   if (!external) return outRoot(cwd);
+  const edition = editionAround(external.directory);
+  if (edition) return edition + '-out';
   const within = inLibrary(external.directory);
   if (within === null) return external.directory;
   if (fold(within) === 'out') return path.join(outRoot(cwd), 'pieces');
@@ -444,9 +469,8 @@ function outputDirectory(external, cwd = callerDirectory()) {
  * beside its module and one in a tracked folder of the library under
  * out/pieces/<its folder>/; one at the top of out/ also writes to out/pieces/
  * (see outputDirectory). `--out` names the file, relative to `cwd`.
- * Without `--out`, a `--seed` joins the name as `-seed<n>`, as npm run seeds
- * names a strip, and each `--set` as `-<control><value>`, so a file at another
- * seed or setting never replaces the piece's own.
+ * Without `--out`, the options that change the picture join the name (see
+ * variant).
  */
 function resolvePiece(options, cwd, refuse, extension) {
   installPath2D();
@@ -456,9 +480,8 @@ function resolvePiece(options, cwd, refuse, extension) {
   if (isPiecePath(name)) external = loadExternal(name, cwd);
   else if (!Object.hasOwn(EXAMPLES, name)) throw refuse(`no example called "${name}". Known: ${Object.keys(EXAMPLES).join(', ')}. ${require('./styles.js').pieceHint(name)}`);
   if (external) name = external.names[0];
-  const at = (options.seed != null ? '-seed' + options.seed : '') + (options.set || []).map((item) => '-' + item.replace('=', '').replace(/[^\p{L}\p{M}\p{N}_.-]+/gu, '_')).join('');
   const file = options.out !== null ? path.resolve(cwd, options.out)
-    : path.join(outputDirectory(external, cwd), (external ? external.stem : name) + at + extension);
+    : path.join(outputDirectory(external, cwd), (external ? external.stem : name) + variant(options) + extension);
   return { name, external, file };
 }
 
@@ -471,7 +494,8 @@ function resolvePiece(options, cwd, refuse, extension) {
  * core/play.js), and `beside` where the session must sit for replay to find
  * it, next to `output`. Without --out the output is named after the session,
  * `<stem>` of `<stem>.session.json` with `file`'s extension, so two sessions
- * never share a file. A session at a seed, another file of the session's name
+ * never share a file, with the options that change the picture (see variant).
+ * A session at a seed, another file of the session's name
  * already beside the output, or a file that is no session of the piece is
  * refused through `refuse(cause)`.
  */
@@ -491,7 +515,7 @@ function sessionInput(options, cwd, refuse, piece, file) {
     if (e.name !== 'PieceError') throw e;
     throw refuse('--session: ' + e.message);
   }
-  const output = options.out !== null ? file : path.join(path.dirname(file), name.replace(/(\.session)?\.json$/i, '') + path.extname(file));
+  const output = options.out !== null ? file : path.join(path.dirname(file), name.replace(/(\.session)?\.json$/i, '') + variant(options) + path.extname(file));
   const beside = path.join(path.dirname(output), name);
   if (fold(beside) !== fold(where) && fs.existsSync(beside) && fs.readFileSync(beside, 'utf8') !== text) {
     throw refuse(`--session: ${shown(beside)} already holds another session, and replay reads the session beside the file it checks; move it, or write the file elsewhere with --out`);
@@ -1040,4 +1064,4 @@ function errorAt(text) {
   return null;
 }
 
-module.exports = { mapBundleStack, errorAt, closest, callerDirectory, isPiecePath, outputStem, imports, loadExternal, inLibrary, realPath, slash, quote, quoteWord, hint, shown, outRoot, outputDirectory, resolvePiece, sessionInput, autoSessionInput, scriptArg, scriptedSession, scriptedSessionInput, smallTargetsLine, keepSessionBeside, PATH2D_OPS, isPath2D, installPath2D, browserPath2D };
+module.exports = { mapBundleStack, errorAt, closest, callerDirectory, isPiecePath, outputStem, imports, loadExternal, inLibrary, realPath, slash, quote, quoteWord, hint, shown, outRoot, editionAround, variant, outputDirectory, resolvePiece, sessionInput, autoSessionInput, scriptArg, scriptedSession, scriptedSessionInput, smallTargetsLine, keepSessionBeside, PATH2D_OPS, isPath2D, installPath2D, browserPath2D };

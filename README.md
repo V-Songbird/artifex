@@ -22,7 +22,7 @@ Then correct it, one thing at a time:
 
 ![The same watercolour of a yellow quince on blue cloth twice: in the second its branch is raised, and the fruit, the cloth and the paper are unchanged](assets/one-change.jpg)
 
-The reply that came with the second picture: `96.1% of the pixels stayed the same, and every change is inside x 242 to 588, y 97 to 330.`
+The reply that came with the second picture: `96.1% of the pixels stayed the same to within 4 levels of 255, and every larger change is inside x 242 to 588, y 97 to 330.`
 
 ## What changes
 
@@ -30,7 +30,7 @@ The reply that came with the second picture: `96.1% of the pixels stayed the sam
 | --- | --- | --- |
 | **You ask** | writes code, then has to invent a way to look at it and export it | looks at its own frames, measures them and hands you a PNG, SVG, MP4 or HTML file |
 | **You correct it** | draws again, and one running list of random numbers moves everything | changes what you named and says what stayed: `82 of its 83 marks stayed exactly the same` |
-| **You come back** | has only the old file | brings back any version you kept, byte for byte, and continues from it |
+| **You come back** | has only the old file | brings back any version it saved, picture and program, byte for byte, and continues from it |
 | **You doubt the file** | can only tell you it is right | redraws it from the recipe inside the file and compares the two |
 
 Taste stays yours. Artifex assumes no subject, brings no house style and never scores a picture. [What Artifex is](docs/knowledge/artifex.md) says why it exists, what it refuses to do and how each promise is judged.
@@ -59,7 +59,7 @@ Antigravity CLI:
 agy plugin install https://github.com/V-Songbird/artifex
 ```
 
-Then ask for a picture. The [Artifex skill](skills/artifex/SKILL.md) loads when the request calls for it, or you can name it: “Use the Artifex skill to draw a tide chart for tomorrow as a poster.” What you receive is the finished file and the small program that draws it, called a *piece*. Installing runs nothing by itself; a piece is code, so open and run only pieces you trust.
+Then ask for a picture. The [Artifex skill](skills/artifex/SKILL.md) loads when the request calls for it, or you can name it: “Use the Artifex skill to draw a tide chart for tomorrow as a poster.” What you receive is the finished file and the small program that draws it, called a *piece*. Ask your agent to save versions and each one is a folder beside your work, holding the picture, its program, a page to look at it and every version before it, so the last folder is the only one to keep. Installing runs nothing by itself; a piece is code, so open and run only pieces you trust.
 
 ## What you can receive
 
@@ -70,7 +70,7 @@ Then ask for a picture. The [Artifex skill](skills/artifex/SKILL.md) loads when 
 | **MP4** with sound | `artifex film <piece>` | Edge or Chrome | Up to 24 frames at 240 px wide, at 30 dB or better, and the sound block by block |
 | **HTML page** | `artifex page <piece> [--player]` | Node | The files saved from the page carry their own recipe |
 
-A plotter sheet is an SVG in centimetres with one layer per pen. A 3D object can also leave as a GLB model. An interactive piece leaves as a page, and a recorded session as a film. [Output formats](docs/knowledge/output-formats.md) holds the details and limits of each.
+`--plot 21cm` makes the SVG a pen plotter's page of that width, one layer per pen. A 3D object can also leave as a GLB model. An interactive piece leaves as a page, and a recorded session as a film. [Output formats](docs/knowledge/output-formats.md) holds the details and limits of each.
 
 ## Quick start
 
@@ -119,14 +119,14 @@ Changed: the program.
 Compared with v1: 1 of its 2 marks stayed exactly the same, 1 removed, 1 added.
 ```
 
-Bring the first version back, and ask whether a file is what its recipe draws:
+Bring the first version back from the folder of the second, and ask whether a file is what its recipe draws:
 
 ```shell
-node "/path/to/artifex/tools/cli.js" edition --restore ./v2 --version 1 --out ./blue.svg
+node "/path/to/artifex/tools/cli.js" edition --restore ./v2 --version 1 --out ./blue
 node "/path/to/artifex/tools/cli.js" replay ./v2/art.svg --piece ./v2/revision.cjs
 ```
 
-Each version folder holds the artwork, its source and a page with its controls ([editable editions](docs/knowledge/command-line-tools.md#editable-editions)). `node "/path/to/artifex/tools/cli.js" --help` lists every command in one line each: contact sheets across seeds and settings, films, flash counts, replays and joins.
+`blue` is the first version's whole folder again, so the next change can start from it with `--from ./blue`. Name a new `.svg` file instead to copy only the picture ([editable editions](docs/knowledge/command-line-tools.md#editable-editions)). `node "/path/to/artifex/tools/cli.js" --help` lists every command in one line each: contact sheets across seeds and settings, films, flash counts, replays and joins.
 
 A fixed source, seed, set of controls and machine give the same frame at the same playhead. Your drawing code has to keep that true, and other browsers may differ. The [piece API](docs/apis/piece-api.md) is the full contract, and [external pieces](docs/knowledge/command-line-tools.md#external-pieces) says what a piece may require.
 

@@ -90,7 +90,11 @@ test('flashes: flashTarget resolves paths, ranges, sessions, and refuses stills,
   assert.equal(flashFixture.range.endFrame, 48);
   assert.equal(flashFixture.range.from, 1);
   assert.equal(flashFixture.range.to, 2);
-  assert.equal(flashFixture.markFile, path.join(ROOT, 'out', 'pieces', 'tools', 'fixtures', 'flash-film-flashes.png'));
+  assert.equal(flashFixture.markFile, path.join(ROOT, 'out', 'pieces', 'tools', 'fixtures', 'flash-film-from1-to2-flashes.png'));
+
+  // Each option that changes the map names another file.
+  const names = [['--seed', '7'], ['--scale', '2'], ['--shutter', '4'], ['--from', '2']].map((args) => path.basename(flashTarget(parseArgs(['readout', '--mark', ...args]), ROOT).markFile));
+  assert.deepEqual(names, ['readout-seed7-flashes.png', 'readout-scale2-flashes.png', 'readout-shutter4-flashes.png', 'readout-from2-flashes.png']);
 
   // External piece outside library writes mark beside itself.
   const extPiece = path.join(dir, 'my-film.cjs');

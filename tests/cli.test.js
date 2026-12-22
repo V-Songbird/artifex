@@ -446,7 +446,7 @@ test('film and still: --session plays a saved session, checked before Edge start
   });
   await t.test('a still reads --at in the session\'s seconds', () => {
     const target = stillOf('--session', file, '--at', String(2 / 60));
-    assert.equal(path.basename(target.file), 'round-4.png');
+    assert.equal(path.basename(target.file), 'round-4-at' + 2 / 60 + '.png');
     assert.equal(target.t, 1);
   });
   fs.writeFileSync(path.join(dir, 'broken.session.json'), '{');
@@ -474,10 +474,23 @@ test('film and still: --session plays a saved session, checked before Edge start
   assert.throws(() => filmOf('--session', file, '--out', path.join(elsewhere, 'film.mp4')), /round-4\.session\.json already holds another session, and replay reads the session beside the file it checks; move it, or write the file elsewhere with --out/);
 });
 
-test('still: without --out the file name carries --seed, so two seeds stay apart', () => {
-  const { parseArgs, stillTarget } = require('../tools/still-cli.js');
-  const name = (...args) => path.basename(stillTarget(parseArgs(['specimen', ...args])).file);
-  assert.deepEqual([name(), name('--seed', '7'), name('--seed', '7', '--out', 'kept.png')], ['specimen.png', 'specimen-seed7.png', 'kept.png']);
+test('still and film: without --out the file name carries the options that change the picture, so one never replaces another', async (t) => {
+  const { film, still } = { film: require('../tools/film-cli.js'), still: require('../tools/still-cli.js') };
+  for (const [tool, args, name] of [
+    ['still', ['specimen'], 'specimen.png'],
+    ['still', ['specimen', '--seed', '7'], 'specimen-seed7.png'],
+    ['still', ['specimen', '--seed', '7', '--out', 'kept.png'], 'kept.png'],
+    ['still', ['readout', '--at', '0'], 'readout.png'],
+    ['still', ['readout', '--at', '2'], 'readout-at2.png'],
+    ['still', ['refit', '--box', '405x720', '--scale', '2'], 'refit-405x720-scale2.png'],
+    ['film', ['readout', '--scale', '2', '--shutter', '4'], 'readout-scale2-shutter4.mp4'],
+    ['film', ['refit', '--reframe', '0:1280x720,1:405x720'], 'refit-reframe.mp4'],
+  ]) {
+    await t.test(tool + ' ' + args.join(' '), () => {
+      const target = tool === 'film' ? film.filmTarget(film.parseArgs(args)) : still.stillTarget(still.parseArgs(args));
+      assert.equal(path.basename(target.file), name);
+    });
+  }
 });
 
 test('still: a medium sheet\'s monotony report follows the file line, one line per sheet, and a piece without one prints only that line', async (t) => {
@@ -923,6 +936,18 @@ test('library paths: a miscased path is inside the library, in its own spelling,
   assert.equal(inLibrary(ROOT, 'darwin'), '');
   // reportDirectory (replay) and shown (every tool) ask inLibrary; outputDirectory also names the out/ folder.
   assert.equal(outputDirectory({ directory: path.join(ROOT, process.platform === 'win32' ? 'OUT' : 'out') }), path.join(ROOT, 'out', 'pieces'));
+});
+
+test('a piece kept in an edition writes beside that folder, since one more file in it stops it matching its receipt', (t) => {
+  const { outputDirectory } = require('../tools/piece-input.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-kept-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'v1', 'source', 'helpers'), { recursive: true });
+  const from = (...names) => outputDirectory({ directory: path.join(dir, ...names) });
+  assert.equal(from('v1', 'source'), path.join(dir, 'v1', 'source'));
+  fs.writeFileSync(path.join(dir, 'v1', 'edition.json'), '{}');
+  for (const inside of [['v1'], ['v1', 'source'], ['v1', 'source', 'helpers']]) assert.equal(from(...inside), path.join(dir, 'v1-out'), inside.join('/'));
+  assert.equal(from(), dir);
 });
 
 test('hint: a path holding $, !, a backtick or a double quote is single-quoted, and one holding a single quote too says to quote it by hand', () => {

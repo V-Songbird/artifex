@@ -122,6 +122,40 @@ test('an SVG whose drawing or recipe differs is named by its first differing byt
   assert.equal((await replay(seeded)).match, false, 'another seed draws another SVG');
 });
 
+test('a sheet prepared for a plotter replays against its own redraw prepared the same way, and an altered one does not', async (t) => {
+  const { plotSVG } = require('../core/surface-vector.js');
+  const dir = scratch(t), piece = path.join(dir, 'pens.cjs'), file = path.join(dir, 'sheet.svg');
+  fs.writeFileSync(piece, `module.exports = { name: 'pens', size: { w: 200, h: 100 }, outputs: ['raster', 'vector'],
+    draw(g) { for (const [pen, x] of [['#111111', 110], ['#b3402e', 60], ['#111111', 10]]) { g.strokeStyle = pen; g.beginPath(); g.moveTo(x, 10); g.lineTo(x + 30, 80); g.stroke(); } } };`);
+  const { svg } = renderVector(loadExternal(piece, dir).piece);
+  for (const page of [undefined, { width: 21, unit: 'cm' }, { width: 8.5, unit: 'in' }]) {
+    const sheet = plotSVG(svg, page).svg;
+    assert.notEqual(sheet, svg);
+    fs.writeFileSync(file, sheet);
+    const result = await replay(file, { piece });
+    assert.equal(result.match, true, result.detail);
+    assert.match(result.detail, /identical to the replay prepared for a plotter$/);
+    fs.writeFileSync(file, sheet.replace('80"', '81"'));
+    assert.equal((await replay(file, { piece })).match, false, 'one end moved by a unit');
+  }
+  // A page the redraw was never prepared for is no match either, and the difference is named on that page.
+  fs.writeFileSync(file, plotSVG(svg, { width: 21, unit: 'cm' }).svg.replace('height="10.5cm"', 'height="11cm"'));
+  assert.match((await replay(file, { piece })).detail, /where the replay prepared for a plotter draws/);
+});
+
+test('a report on a file an edition keeps goes beside the edition, from any folder in it', async (t) => {
+  const dir = scratch(t), svg = renderVector(EXAMPLES.inversion).svg;
+  fs.mkdirSync(path.join(dir, 'v2', 'archive'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'v2', 'edition.json'), '{}');
+  t.mock.method(console, 'log', () => {});
+  for (const file of ['v2/art.svg', 'v2/archive/0.svg']) {
+    fs.writeFileSync(path.join(dir, file), svg);
+    await main([path.join(dir, file)]);
+  }
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'v2-out')).sort(), ['replay-0.svg.json', 'replay-art.svg.json']);
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'v2', 'archive')), ['0.svg'], 'nothing is added to the edition');
+});
+
 test('a file made by another version, for another piece, box or outputs is refused, never compared', async (t) => {
   const dir = scratch(t);
   const { svg, manifest } = renderVector(EXAMPLES.inversion);

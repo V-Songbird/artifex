@@ -165,6 +165,7 @@ test('check: the facts that fail a call are the replay, a flash over the limit, 
     'the declared soundtrack renders silent: peak -240 dBFS, under -90',
   ]);
   assert.deepEqual(check.failures({ frames: { error: 'no frame' }, sound: { error: 'no decoder' } }), ['strip not drawn: no frame', 'soundtrack not decoded: no decoder']);
+  assert.deepEqual([check.failures({ marks: 0 }), check.failures({ marks: 1 })], [['the drawing is empty: it paints no mark'], []]);
   assert.deepEqual(check.emptyCells([{ frame: 0, detail: STRIP_RULES.floor }, { frame: 12, detail: STRIP_RULES.floor - 0.0001 }], 24), [{ frame: 12, seconds: 0.5, detail: 0.0049 }]);
   assert.deepEqual(check.emptyCells([{ frame: 0, detail: 0 }], null), [{ frame: 0, detail: 0 }]);
 });
@@ -173,6 +174,7 @@ test('check: the check line states what was measured and what failed, and tells 
   const line = check.checkLine('film', { replay: { ok: true, worstDb: 50.37 }, flashes: { general: 0, red: 0 }, frames: { shown: 9, empty: [] }, sound: { lufs: -20.45, dbtp: -2, peakDb: -2 }, failed: [] }, { path: 'out/a.mp4.strip.png', width: 1920, height: 392 });
   assert.equal(line, 'film: checks: replay matches (worst 50.37 dB); flashes 0 general, 0 red; 0 of 9 strip frames empty; sound -20.45 LUFS, -2 dBTP, peak -2 dBFS. Strip: out/a.mp4.strip.png (1920 x 392). None failed.');
   assert.equal(check.checkLine('still', { replay: { ok: false }, failed: ['replay does not match: x'] }), 'still: checks: replay does not match. Failed: replay does not match: x.');
+  assert.equal(check.checkLine('edition', { marks: 1, failed: [] }), 'edition: checks: 1 mark. None failed.');
   assert.doesNotMatch(line, /\b(look at|open (it|this|these)|LOOK\b|review|should)/i);
 });
 

@@ -27,7 +27,7 @@ const { bundle } = require('./build-page.js');
 const { validate, atBox, parseReframe } = require('../core/piece.js');
 const { playheads } = require('../core/render.js');
 const { withEdge, waitFor, evaluateInPieces, pageErrors, timeoutArg } = require('./check-browser.js');
-const { callerDirectory, shown, slash, resolvePiece, autoSessionInput, scriptArg, scriptedSessionInput, smallTargetsLine } = require('./piece-input.js');
+const { callerDirectory, shown, slash, variant, resolvePiece, autoSessionInput, scriptArg, scriptedSessionInput, smallTargetsLine } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
 
 const USAGE = 'usage: artifex flashes <piece | ./piece.cjs> [--from s] [--to s] [--seed n] [--scale n] [--shutter n]'
@@ -147,7 +147,7 @@ function readSession(options, cwd, piece, file) {
     if (e.name !== 'PieceError') throw e;
     throw refuse('--session: ' + e.message);
   }
-  const output = options.out !== null ? file : path.join(path.dirname(file), name.replace(/(\.session)?\.json$/i, '') + '-flashes.png');
+  const output = options.out !== null ? file : path.join(path.dirname(file), name.replace(/(\.session)?\.json$/i, '') + variant(options) + '-flashes.png');
   return { file: session, name, film, output };
 }
 

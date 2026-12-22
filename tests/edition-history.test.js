@@ -20,11 +20,12 @@ function project(t) {
   return { file, write, read, run };
 }
 
-test('the portable copy budget includes all pairs and the studio before any copying', async (t) => {
+test('the portable copy budget includes everything the earlier folder holds before any copying', async (t) => {
   const { file, run } = project(t);
-  const first = await run('old.cjs', '--out', 'one');
+  const first = await run('old.cjs', '--out', 'one', '--frame', '1');
   const second = await run('old.cjs', '--from', 'one', '--out', 'two');
-  const names = ['studio.html', 'edition.json', 'art.svg', 'previous.json', 'previous.svg'];
+  // Each content counts once, and the artwork beside its earlier copy even when they are equal.
+  const names = [...new Map(Object.entries(second.files).map(([name, digest]) => [name === 'previous.svg' ? name : digest, name])).values(), 'edition.json'];
   const bytes = names.reduce((n, name) => n + fs.statSync(file('two/' + name)).size, 0);
   const edit = (limit) => run('old.cjs', '--from', 'two', '--expect', second.id, '--out', 'three', '--history-bytes', String(limit));
   const copy = t.mock.method(fs, 'copyFileSync');
@@ -42,7 +43,7 @@ test('the portable copy budget includes all pairs and the studio before any copy
 
 test('large approvals survive bounded reads and corrupted copies never pass', async (t) => {
   const { file, run, read, write } = project(t);
-  await run('old.cjs', '--out', 'one');
+  await run('old.cjs', '--out', 'one', '--frame', '1');
   const bytes = Buffer.concat([read('one/art.svg'), Buffer.alloc(1024 * 1024 + 17, 32)]);
   const receipt = JSON.parse(read('one/edition.json'));
   receipt.files['art.svg'] = createHash('sha256').update(bytes).digest('hex');

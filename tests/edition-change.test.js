@@ -127,6 +127,14 @@ test('marks are matched by what they paint, whatever number their gradient or cl
   assert.deepEqual([twice.before, twice.after, twice.kept], [2, 1, 1]);
 });
 
+test('a sheet that changed size is said to have changed, though every mark on it stayed', () => {
+  const sheet = (w, h) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><path d="M1 1L9 9"/></svg>`;
+  const change = svgChange(sheet(60, 80), sheet(60, 90));
+  assert.deepEqual([change.kept, change.resizedFrom, change.size], [1, ['60', '80'], ['60', '90']]);
+  assert.equal(describe(change, 'v1'), 'Compared with v1: its one mark is the same. The sheet went from 60 x 80 to 60 x 90.');
+  assert.equal(describe(svgChange(sheet(60, 80), sheet(60, 80)), 'v1'), 'Compared with v1: its one mark is the same. The picture did not change.');
+});
+
 test('pixels are compared past the noise of a redraw, and the box holds every change', () => {
   const picture = (w, h, set) => {
     const rgba = new Uint8Array(w * h * 4).fill(255);
@@ -134,10 +142,15 @@ test('pixels are compared past the noise of a redraw, and the box holds every ch
     return png(w, h, { rgba });
   };
   const before = picture(20, 10, []);
-  assert.deepEqual(pngChange(before, picture(20, 10, [[3, 2, 251], [9, 9, 252]])), { unit: 'pixels', size: [20, 10], changed: 0, box: null });
+  assert.deepEqual(pngChange(before, picture(20, 10, [[3, 2, 251], [9, 9, 252]])), { unit: 'pixels', size: [20, 10], changed: 0, near: 2, box: null });
   const change = pngChange(before, picture(20, 10, [[3, 2, 250], [11, 7, 0]]));
-  assert.deepEqual(change, { unit: 'pixels', size: [20, 10], changed: 2, box: [3, 2, 11, 7] });
-  assert.equal(describe(change, 'v1'), 'Compared with v1: 99.0% of the pixels stayed the same, and every change is inside x 3 to 11, y 2 to 7.');
+  assert.deepEqual(change, { unit: 'pixels', size: [20, 10], changed: 2, near: 0, box: [3, 2, 11, 7] });
+  // "exactly" is said only when it is so: one pixel that moved by a level or two makes it a tolerance, which the reply names.
+  assert.equal(describe(change, 'v1'), 'Compared with v1: 99.0% of the pixels stayed exactly the same, and every change is inside x 3 to 11, y 2 to 7.');
+  assert.equal(describe(pngChange(before, picture(20, 10, [[3, 2, 250], [9, 9, 252]])), 'v1'),
+    'Compared with v1: 99.5% of the pixels stayed the same to within 4 levels of 255, and every larger change is inside x 3 to 3, y 2 to 2.');
+  assert.equal(describe(pngChange(before, picture(20, 10, [[9, 9, 252]])), 'v1'), 'Compared with v1: no pixel changed by more than 4 levels of 255.');
+  assert.equal(describe(pngChange(before, picture(20, 10, [])), 'v1'), 'Compared with v1: every pixel is exactly the same.');
   const resized = pngChange(before, picture(10, 20, []));
   assert.equal(describe(resized, 'v1'), 'Compared with v1: the picture went from 20 x 10 to 10 x 20 pixels, so nothing in it was compared.');
 });
@@ -170,6 +183,8 @@ test('films say how much is byte for byte the same before a browser is asked for
   assert.deepEqual([asked[0].frames[0], asked[0].frames.at(-1), asked[0].bytes], [20, 59, film().length + film({ from: 20, tone: 2 }).length]);
   assert.ok(change.changed.every((f) => f > 40) && change.changed.includes(60));
   assert.equal(describe(change, 'v1'), `Compared with v1: the first 20 frames are identical. Of 24 later frames compared, ${change.changed.length} changed, inside x 16 to 23, y 8 to 15. The soundtrack changed.`);
+  // A film drawn at 2.5 pixels for each of the piece's own units names the place in those units, rounded outwards.
+  assert.deepEqual((await filmChange(film(), film({ from: 20 }), open, 25.6)).box, [6, 3, 9, 6]);
   assert.equal(describe({ ...change, identical: 0, compared: 3, changed: [], box: null, sound: 'none' }, 'v1'), 'Compared with v1: of 3 frames compared, none changed by more than 6 levels of 255.');
 });
 

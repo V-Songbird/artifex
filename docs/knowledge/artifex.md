@@ -35,8 +35,8 @@ Asking for art becomes as dependable as asking for code: you can review it, corr
 | --- | --- | --- |
 | **You ask** | A finished file in the format you wanted, looked at and measured before you open it | A new agent, given one sentence and no manual, delivers it on the first try |
 | **You correct it** | What you named changes, and the reply says what stayed the same | The marks, pixels, frames and sound outside the change are equal |
-| **You come back** | Any version you kept, byte for byte, ready to continue from | The restored file equals the saved one |
-| **You doubt it** | A file that holds its own recipe, and a redraw that tests it | A file that was altered fails `artifex replay` |
+| **You come back** | Any version you saved, the picture and its program, ready to continue from | The restored folder equals the saved one, file by file |
+| **You doubt it** | A file that holds its own recipe, and a redraw that tests it | An altered file fails `artifex replay`, which compares every byte of an SVG, every pixel of a PNG within a small tolerance and [a sample of a film](output-formats.md#replaying-a-saved-file) |
 
 These four are the whole product. A feature that improves none of them does not belong here, however good it is.
 
@@ -52,7 +52,9 @@ These four are the whole product. A feature that improves none of them does not 
 | Interactive piece | One HTML file, and a film of a recorded session |
 | 3D object | Any of the above, or a GLB model |
 
-[`tests/promise.test.js`](../../tests/promise.test.js) makes each of these from a folder outside the library, lives the four promises and plants the fault each one prevents. A browser draws the PNG and MP4 files, so `npm run browser` checks those.
+A GLB model holds no recipe, so keep the piece that wrote it.
+
+[`tests/promise.test.js`](../../tests/promise.test.js) works from a folder outside the library: it makes each of these that Node can draw alone, lives the four promises and plants the fault each one prevents. `npm run browser` makes PNG and MP4 files in a real browser and checks them.
 
 ## What it does not do
 

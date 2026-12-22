@@ -64,7 +64,7 @@ test('a studio export carries back both the seed and a separately named seed par
   const { run, file, read, write } = project(t);
   const name = 'my piece.cjs';
   write(name, read(name).replace('params:{', "time:{duration:1,hz:5,loop:false},params:{seed:{min:1,max:10,value:5,meaning:'spacing'},"));
-  await run(name, '--out', 'first', '--seed', '7');
+  await run(name, '--out', 'first', '--seed', '7', '--frame', '1');
   const { piece } = require('../tools/piece-input.js').loadExternal(file('first/revision.cjs'));
   const chosen = require('../core/render.js').renderVector(piece, { seed: 31, t: 0.75, params: { seed: 8, n: 4 } });
   write('selected.svg', chosen.svg);
@@ -210,7 +210,63 @@ test('edition retries transient Windows EPERM and EBUSY publish errors during st
   assert.equal((await run('--check', 'retried', '--expect', saved.id)).pinned, true);
 });
 
-test('MP4 editions omit art.mp4.sound.png, resolve prior.recipe.session.file, and guard CLI help past --', async (t) => {
+test('an edition says what its export measured, keeps the strip to look at, and never drops finished work over a fact', async (t) => {
+  const childProcess = require('node:child_process');
+  const replayMod = require('../tools/replay.js');
+  const { file, read, write, run } = project(t);
+  write('dusk.cjs', "module.exports = { name: 'dusk', size: { w: 40, h: 40 }, outputs: ['raster'], time: { duration: 1, hz: 10 }, draw(g, s, t) { g.fillRect(0, 0, 40 * t, 4); } };");
+  const empty = 'frame 0 (0 s) is empty: detail 0 under 0.005';
+  const checks = { frames: { shown: 9, empty: [{ frame: 0, seconds: 0, detail: 0 }] }, flashes: { general: 0, red: 0 }, failed: [empty], ms: { strip: 12 } };
+  let reply, spawned;
+  t.mock.method(childProcess, 'spawnSync', (cmd, args) => {
+    spawned = args;
+    const art = args[args.indexOf('--out') + 1];
+    fs.writeFileSync(art, 'film');
+    fs.writeFileSync(art + '.json', '{}');
+    fs.writeFileSync(art + '.strip.png', 'its frames');
+    return reply;
+  });
+  t.mock.method(replayMod, 'replay', async () => ({ match: true, detail: 'mocked', manifest: { artifex: '0', piece: 'dusk', seed: 1, params: {} } }));
+  // The piece's own console.log comes before the record, and a failed fact exits 1.
+  reply = { status: 1, stdout: 'drawing\n' + JSON.stringify({ ok: false, tool: 'film', outputs: [], checks }) + '\n', stderr: '' };
+  const said = [];
+  // A piece with a timeline is saved as its film, the one `artifex film` draws, without being asked.
+  const saved = await main(['dusk.cjs', '--out', 'v1'], path.dirname(file('x')), (text) => said.push(text));
+  assert.deepEqual([path.basename(spawned[0]), spawned.includes('--check=strip'), spawned.includes('--scale')], ['film-cli.js', true, false]);
+  // Its studio copies a command for the next film, which has no frame to name.
+  assert.deepEqual([read('v1/studio.html').includes('id="copyEdition"'), read('v1/studio.html').includes(' --frame ')], [true, false]);
+  const { ms, ...facts } = checks;
+  assert.deepEqual(saved.checks, facts, 'the facts without the milliseconds of one run');
+  assert.deepEqual([read('v1/strip.png'), Object.hasOwn(saved.files, 'strip.png')], ['its frames', true]);
+  assert.ok(saved.outputs.some((output) => output.path === file('v1/strip.png')));
+  assert.ok(said[0].includes('\nedition: checks: flashes 0 general, 0 red; 1 of 9 strip frames empty. Failed: ' + empty + '.\nIts frames: ' + file('v1/strip.png') + '\n'), said[0]);
+  assert.deepEqual((await run('--check', 'v1')).checks, facts, 'the receipt holds them');
+  // A call that failed for any other reason saves nothing.
+  for (const [stdout, why] of [['', /edition: no Edge here/], [JSON.stringify({ ok: false, error: { message: 'no Edge here' } }), /edition: no Edge here/], [JSON.stringify({ ok: true, outputs: [] }), /edition: no Edge here/]]) {
+    reply = { status: 1, stdout, stderr: 'no Edge here\n' };
+    await assert.rejects(run('dusk.cjs', '--format', 'mp4', '--out', 'v2'), why);
+    assert.equal(fs.existsSync(file('v2')), false);
+  }
+});
+
+test('an edition of an SVG counts its marks, and names a size it did not take from an imported file', async (t) => {
+  const { read, write, run } = project(t);
+  const saved = await run('my piece.cjs', '--out', 'one');
+  assert.deepEqual(saved.checks, { marks: 2, failed: [] });
+  write('blank.cjs', "module.exports = { name: 'blank', size: { w: 64, h: 64 }, outputs: ['raster', 'vector'], draw() {} };");
+  const blank = await run('blank.cjs', '--out', 'blank');
+  assert.deepEqual(blank.checks, { marks: 0, failed: ['the drawing is empty: it paints no mark'] });
+  // The manifest of a still drawn twice as large, on the same drawing.
+  const { withManifest } = require('./svg-manifest.js');
+  const svg = read('one/art.svg'), { manifest } = require('../tools/replay.js').manifestOf(Buffer.from(svg), 'art.svg');
+  write('large.svg', withManifest(svg, { ...manifest, scale: 2 }));
+  const imported = await run('one/revision.cjs', '--settings', 'large.svg', '--set', 'n=3', '--out', 'two');
+  assert.equal(imported.note, "The imported file was drawn at 128 x 128. An edition's still is drawn at the piece's own size, 64 x 64.");
+  write('same.svg', svg);
+  assert.equal((await run('one/revision.cjs', '--settings', 'same.svg', '--out', 'three')).note, undefined);
+});
+
+test('MP4 editions keep the picture of their soundtrack, revise the session a film played by itself, and guard CLI help past --', async (t) => {
   const childProcess = require('node:child_process');
   const replayMod = require('../tools/replay.js');
   const { VERSION } = require('../core/piece.js');
@@ -244,8 +300,11 @@ test('MP4 editions omit art.mp4.sound.png, resolve prior.recipe.session.file, an
     fs.writeFileSync(outFile, Buffer.from('fake-mp4-' + (sessionIdx >= 0 ? 'revised' : 'auto')));
     fs.writeFileSync(outFile + '.json', '{"file":"temp"}');
     fs.writeFileSync(outFile + '.sound.png', Buffer.from([0x89, 0x50, 0x4e, 0x47]));
-    if (sessionIdx < 0) fs.writeFileSync(path.join(dir, 'art-auto.session.json'), JSON.stringify(autoSession));
-    return { status: 0, stdout: '', stderr: '' };
+    // A session played for the film names the program it was played on, which is the folder's own revision.cjs.
+    const { piece } = require('../tools/piece-input.js').loadExternal(args[1], dir);
+    if (sessionIdx < 0) fs.writeFileSync(path.join(dir, 'art-auto.session.json'), JSON.stringify({ ...autoSession, sourceDigest: piece[Symbol.for('artifex.sourceDigest')] }));
+    const record = { ok: true, tool: 'film', outputs: [], flashes: { general: 0, red: 0 }, sound: { codec: 'aac' }, decoded: { lufs: -20, dbtp: -3, peakDb: -3.5 } };
+    return { status: 0, stdout: JSON.stringify(record) + '\n', stderr: '' };
   });
   t.mock.method(replayMod, 'replay', async (art, { piece: entry, cwd: dir }) => {
     const { piece } = require('../tools/piece-input.js').loadExternal(entry, dir);
@@ -268,19 +327,22 @@ test('MP4 editions omit art.mp4.sound.png, resolve prior.recipe.session.file, an
   });
 
   const first = await run('interactive.cjs', '--format', 'mp4', '--out', 'v1');
-  assert.equal(Object.hasOwn(first.files, 'art.mp4.sound.png'), false, 'diagnostic sound PNG is omitted from inventory');
-  assert.equal(Object.hasOwn(first.files, 'art.mp4.json'), false, 'temporary JSON sidecar is omitted from inventory');
-  assert.equal(fs.existsSync(file('v1/art.mp4.sound.png')), false, 'diagnostic sound PNG is removed from disk');
+  assert.equal(Object.hasOwn(first.files, 'art.mp4.json'), false, 'the report, which names the temporary folder, is left out');
+  assert.equal(Object.hasOwn(first.files, 'art.mp4.sound.png'), false);
+  assert.equal(Object.hasOwn(first.files, 'sound.png'), true, 'the picture of the soundtrack is kept to look at');
+  assert.equal(spawned.at(-1).includes('--check=strip'), false, 'a session film is checked by its replay alone');
+  assert.deepEqual(first.checks, { flashes: { general: 0, red: 0 }, sound: { lufs: -20, dbtp: -3, peakDb: -3.5, silent: false }, failed: [] });
   assert.equal(Object.hasOwn(first.files, 'art-auto.session.json'), true, 'auto session is preserved in inventory');
   assert.equal(first.recipe.session.file, 'art-auto.session.json');
 
   const second = await run('v1/source/interactive.cjs', '--from', 'v1', '--expect', first.id, '--set', 'n=6', '--out', 'v2');
   assert.equal(second.recipe.params.n, 6);
   assert.equal(second.recipe.session.file, 'recording.session.json');
-  assert.equal(Object.hasOwn(second.files, 'art.mp4.sound.png'), false);
-  assert.equal(fs.existsSync(file('v2/art.mp4.sound.png')), false);
   assert.equal(JSON.parse(read('v2/recording.session.json')).params.n, 6);
   assert.equal(spawned.at(-1).includes('--session'), true);
+  const third = await run('v2/source/interactive.cjs', '--from', 'v2', '--set', 'n=8', '--out', 'v3');
+  assert.deepEqual(third.change.edits, ['n 6 → 8']);
+  assert.deepEqual([JSON.parse(read('v3/recording.session.json')).params.n, JSON.parse(read('v3/recording.session.json')).log], [8, autoSession.log]);
   assert.equal((await run('--check', 'v2', '--expect', second.id)).pinned, true);
 
   // Fail closed when prior.recipe.session.file is missing or points outside the edition.
@@ -292,6 +354,10 @@ test('MP4 editions omit art.mp4.sound.png, resolve prior.recipe.session.file, an
     await assert.rejects(run('v1/source/interactive.cjs', '--from', 'v1', '--set', 'n=5', '--out', 'bad-session'),
       /names no saved recording file/);
   }
+
+  // A recording played on another program is refused, whoever recorded it.
+  write('foreign.session.json', JSON.stringify({ ...autoSession, sourceDigest: 'f'.repeat(64) }));
+  await assert.rejects(run('interactive.cjs', '--session', 'foreign.session.json', '--out', 'foreign'), /recording source differs, supply the original piece/);
 
   // CLI help guards: --help/-h only trigger before -- and never inside option values.
   assert.deepEqual(optionsOf(['--help']), { help: true, json: false });

@@ -46,7 +46,7 @@ test('edition recovers exact files by saved hashes without executing source or t
   };
   refused('f'.repeat(64), 'stale.svg', /no version there matches/);
   refused(first.id, 'moved/source/new.svg', /outside the existing edition/);
-  refused(first.id, 'wrong.png', /extension/);
+  refused(first.id, 'wrong.png', /--out takes a new folder, its name without an extension, for the whole version, or a \.svg file for its artwork alone, got wrong\.png/);
   assert.equal(run(...restore(first.id, '2-artwork.svg')).status, 1);
   assert.equal(hash(read('2-artwork.svg')), second.artworkDigest);
 
@@ -64,6 +64,69 @@ test('edition recovers exact files by saved hashes without executing source or t
   fs.unlinkSync(file('moved', 'previous.json'));
   fs.writeFileSync(file('moved', 'edition.json'), JSON.stringify(receipt));
   refused(first.id, 'history.svg', /no current or previous match/);
+});
+
+/** Every file under `dir` by its name there, in base64. */
+const contents = (dir) => Object.fromEntries(fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((item) => item.isFile())
+  .map((item) => path.join(item.parentPath, item.name)).sort().map((file) => [path.relative(dir, file), fs.readFileSync(file, 'base64')]));
+
+test('the last folder alone brings any version back whole, and work goes on from it', async (t) => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'artifex-whole-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { main, inspect } = require('../tools/edition.js');
+  const at = (...names) => path.join(dir, ...names);
+  const said = [];
+  const run = (...args) => main(args, dir, (text) => said.push(text));
+  const draw = (helper) => `const { side } = require('./side.cjs'); module.exports = { name: 'square', size: { w: 12, h: 12 }, outputs: ['raster', 'vector'],
+    params: { side: { min: 1, max: 9, value: 4, meaning: 'square width' } }, draw(g, s) { g.fillRect(1, 1, s.params.side, side + ${helper}); } };`;
+  fs.writeFileSync(at('side.cjs'), 'module.exports = { side: 3 };');
+  fs.writeFileSync(at('square.cjs'), draw(0));
+  await run('square.cjs', '--out', 'v1');
+  await run('square.cjs', '--from', 'v1', '--set', 'side=6', '--out', 'v2');
+  fs.writeFileSync(at('square.cjs'), draw(2));
+  await run('square.cjs', '--from', 'v2', '--out', 'v3');
+  await run('square.cjs', '--from', 'v3', '--set', 'side=8', '--out', 'v4');
+  const originals = [1, 2, 3, 4].map((n) => contents(at('v' + n)));
+  // Only the last folder is kept, and the working copy of the program is gone.
+  for (const lost of ['v1', 'v2', 'v3', 'square.cjs', 'side.cjs']) fs.rmSync(at(lost), { recursive: true });
+  assert.deepEqual((await run('--check', 'v4')).versions.map(({ version, whole }) => [version, whole]), [[4, true], [3, true], [2, true], [1, true]]);
+
+  await t.test('each folder returns file by file, its program and studio included, and passes its own check', async () => {
+    for (const n of [1, 2, 3, 4]) {
+      const back = await run('--restore', 'v4', '--version', String(n), '--out', 'back' + n);
+      assert.deepEqual(contents(at('back' + n)), originals[n - 1]);
+      assert.equal(back.directory, at('back' + n));
+      inspect(at('back' + n));
+    }
+    assert.match(said.at(-1), /copied version 4 of 4 to .*, its whole folder, as the folder recorded it\. No piece code ran\.[^]*\nTo change it, run node ".*edition\.js" ".*square\.cjs" --from ".*back4" --set key=value --out "<new folder>"/);
+  });
+  await t.test('the next version is saved from the one brought back, with what stayed the same', async () => {
+    const next = await run('back1/source/square.cjs', '--from', 'back1', '--set', 'side=2', '--out', 'other');
+    assert.deepEqual(next.change.edits, ['side 4 → 2']);
+    assert.equal(next.history.length, 1);
+  });
+  await t.test('a folder that names a file outside itself, or holds one no version recorded, writes nothing', async () => {
+    const receipt = JSON.parse(fs.readFileSync(at('v4', 'edition.json')));
+    const hash = (bytes) => require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+    const stray = Buffer.from('nobody recorded this');
+    fs.writeFileSync(at('v4', 'archive', 'files', hash(stray)), stray);
+    receipt.files['archive/files/' + hash(stray)] = hash(stray);
+    fs.writeFileSync(at('v4', 'edition.json'), JSON.stringify(receipt));
+    await assert.rejects(run('--restore', 'v4', '--version', '1', '--out', 'stray'), /unexpected edition history/);
+    // A first version whose own receipt, rewritten together with every hash above it, names a path outside.
+    fs.cpSync(at('back1'), at('evil'), { recursive: true });
+    const own = JSON.parse(fs.readFileSync(at('evil', 'edition.json')));
+    own.files['../../escaped.txt'] = own.files['art.svg'];
+    const bytes = JSON.stringify(own), id = hash(bytes);
+    fs.rmSync(at('evil'), { recursive: true });
+    fs.cpSync(at('back2'), at('evil'), { recursive: true });
+    const outer = JSON.parse(fs.readFileSync(at('evil', 'edition.json')));
+    fs.writeFileSync(at('evil', 'previous.json'), bytes);
+    outer.files['previous.json'] = outer.history[0].id = id;
+    fs.writeFileSync(at('evil', 'edition.json'), JSON.stringify(outer));
+    await assert.rejects(run('--restore', 'evil', '--version', '1', '--out', 'deep/taken'), /the receipt names a file outside the edition, \.\.\/\.\.\/escaped\.txt/);
+    assert.deepEqual([fs.existsSync(at('escaped.txt')), fs.existsSync(at('stray')), fs.existsSync(at('deep', 'taken'))], [false, false, false]);
+  });
 });
 
 test('a folder lists the versions it keeps and copies any of them out by number', async (t) => {
@@ -86,7 +149,7 @@ test('a folder lists the versions it keeps and copies any of them out by number'
     const checked = await run('--check', 'v3');
     assert.deepEqual(checked.versions.map(({ version, edits }) => [version, edits]), [[3, ['the program']], [2, ['side 4 → 6']], [1, undefined]]);
     assert.match(checked.text, /Versions in this folder, newest first:\n  3  [0-9a-f]{12}  the program\n  2  [0-9a-f]{12}  side 4 → 6\n  1  [0-9a-f]{12}  the first\n/);
-    assert.match(checked.text, /To copy an earlier version out, run .*--restore .*--version 2 --out "<new file>\.svg"/);
+    assert.match(checked.text, /To bring an earlier version back whole, run .*--restore .*--version 2 --out "<new folder>"\. For its artwork alone, name a new \.svg file/);
   });
   await t.test('each number returns its own bytes, though the older folders are gone', async () => {
     for (const version of [1, 2, 3]) {

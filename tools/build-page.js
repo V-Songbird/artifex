@@ -553,8 +553,8 @@ copyEdition.onclick = async function () {
     return;
   }
   var text = 'artifex edition ' + ${JSON.stringify(edition)} + ' --from . --studio ${options.studioId} --seed ' + shown.seed;
-  if (current.time) text += ' --frame ' + (piece.frameIndex(current, shown.t) + 1);
-  Object.keys(shown.params).forEach(function (k) { text += ' --set ' + k + '=' + shown.params[k]; });
+${options.editionFilm ? '' : `  if (current.time) text += ' --frame ' + (piece.frameIndex(current, shown.t) + 1);
+`}  Object.keys(shown.params).forEach(function (k) { text += ' --set ' + k + '=' + shown.params[k]; });
   var id = Array.from(crypto.getRandomValues(new Uint8Array(8)), function (v) { return v.toString(16).padStart(2, '0'); });
   text += ' --out ../revision-' + id.join('');
   command.value = text;

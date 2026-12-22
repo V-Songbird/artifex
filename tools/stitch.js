@@ -388,7 +388,7 @@ function parseArgs(args) {
     else out.films.push(a);
   }
   if (!out.out) throw refuse('name the joined film with -o <out.mp4>');
-  if (!/\.mp4$/i.test(out.out)) throw new Error('stitch: -o must name an .mp4 file, got ' + out.out);
+  if (!/\.mp4$/i.test(out.out)) throw refuse('-o must name an .mp4 file, got ' + out.out);
   if (out.films.length < 2) throw refuse('name at least two films to join');
   return out;
 }

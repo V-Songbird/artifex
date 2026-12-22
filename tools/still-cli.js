@@ -10,6 +10,7 @@
 //
 //   npm run still -- specimen                        out/specimen.png
 //   npm run still -- drift --out drift.svg           an SVG, beside the caller
+//   npm run still -- ./heron.cjs --out heron.svg --plot 21cm   an SVG for a pen plotter, one layer per pen
 //   npm run still -- readout --at 2 --seed 7         the frame holding 2 s of a film, at seed 7
 //   npm run still -- readout --at 0,0.5,1            three frames on one loaded page: out/readout-at0.png, -at0.5.png, -at1.png
 //   npm run still -- refit --box 405x720             at another box the piece declares
@@ -26,6 +27,7 @@ const path = require('node:path');
 const EXAMPLES = require('../examples/index.js');
 const { validate, atBox, solve } = require('../core/piece.js');
 const { renderVector, playheads } = require('../core/render.js');
+const { plotSVG } = require('../core/surface-vector.js');
 const { targetsAt, smallTargets } = require('../core/play.js');
 const { timeoutArg, rasterArg, withRaster, TIMEOUT_MS } = require('./check-browser.js');
 const { callerDirectory, shown, quote, hint, resolvePiece, sessionInput, autoSessionInput, scriptArg, scriptedSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
@@ -33,7 +35,7 @@ const { settings, settingsText } = require('./lib/settings.js');
 const { success, cli } = require('./record.js');
 const { parseCheck, stillChecks, checkLine } = require('./check-run.js');
 
-const USAGE = 'usage: artifex still <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--set control=value ...] [--at s[,s...]] [--scale k] [--box WxH]'
+const USAGE = 'usage: artifex still <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--set control=value ...] [--at s[,s...]] [--scale k] [--box WxH] [--plot 21cm|8.5in]'
   + ' [--session file.session.json | --events rows.json --ticks N] [--check[=strip,replay]] [--edge PATH] [--raster gpu|software] [--timeout-ms N] [--headed] [--json]';
 /** A refused argument: its cause, then the usage line. */
 const refuse = (cause) => new Error('still: ' + cause + '\n' + USAGE);
@@ -91,6 +93,13 @@ function parseArgs(args) {
       if (!m) throw refuse('--box needs a box as WIDTHxHEIGHT, such as 405x720');
       out.box = { w: Number(m[1]), h: Number(m[2]) };
     }
+    // An SVG's page for a pen plotter, as wide as this; plotSVG makes the layers.
+    else if (a === '--plot') {
+      if (out.plot) throw refuse('give --plot only once');
+      const text = value(i++), m = /^(\d+(?:\.\d+)?)(cm|in)$/.exec(text);
+      if (!m || !(Number(m[1]) > 0)) throw refuse('--plot takes the width of the paper in cm or in, such as 21cm or 8.5in, got ' + text);
+      out.plot = { width: Number(m[1]), unit: m[2] };
+    }
     // An interactive piece's saved session; stillTarget reads and checks it.
     else if (a === '--session') {
       if (out.session) throw refuse('give --session only once');
@@ -128,6 +137,7 @@ function parseArgs(args) {
   if (out.out !== null && !/\.(png|svg)$/i.test(out.out)) throw refuse('--out must name a .png or .svg file, got ' + out.out);
   out.svg = out.out !== null && /\.svg$/i.test(out.out);
   if (out.svg && out.scale !== null) throw refuse('--scale sets a PNG\'s pixels; an SVG is drawn at the design box');
+  if (out.plot && !out.svg) throw refuse('--plot prepares an SVG for a pen plotter; name it with --out file.svg');
   if (out.svg && out.raster) throw refuse('--raster chooses where Edge draws a PNG, and an SVG is drawn in Node');
   out.browser = withRaster(out.browser, out.raster);
   if (out.check && out.svg) throw refuse('--check draws and replays a PNG in Edge, and an SVG is drawn in Node; check the SVG with artifex replay');
@@ -202,6 +212,14 @@ function stillTarget(options, cwd = callerDirectory()) {
   return { name, external, piece, file, t: frames.map((f) => heads[f.frame]), ...(params && { params }), frames: frames.map((f) => ({ ...f, file: stem + '-at' + f.at + ext })) };
 }
 
+/** A drawn SVG as a pen plotter's page: `plot` holds the page, its pens and plotSVG's figures before and after. */
+function plotterPage(svg, page) {
+  try {
+    const { svg: sheet, before, after } = plotSVG(svg, page);
+    return { svg: sheet, plot: { ...page, pens: sheet.split('inkscape:groupmode="layer"').length - 1, before, after } };
+  } catch (e) { throw refuse('--plot: ' + e.message.replace(/^plotSVG: /, '') + '; nothing was written'); }
+}
+
 /**
  * Draw `target`'s frame: resolves to { bytes, manifest }, or one such record a
  * frame when `target.t` holds several. `edge` stands in for withEdge in tests.
@@ -209,7 +227,11 @@ function stillTarget(options, cwd = callerDirectory()) {
 async function drawStill(target, options, edge) {
   const seed = options.seed ?? target.piece.seed;
   if (options.svg) {
-    const vector = (t) => { const r = renderVector(target.piece, { seed, t, params: target.params }); return { bytes: Buffer.from(r.svg, 'utf8'), manifest: r.manifest }; };
+    const vector = (t) => {
+      const drawn = renderVector(target.piece, { seed, t, params: target.params });
+      const { svg, plot } = options.plot ? plotterPage(drawn.svg, options.plot) : drawn;
+      return { bytes: Buffer.from(svg, 'utf8'), manifest: drawn.manifest, ...(plot && { plot }) };
+    };
     return Array.isArray(target.t) ? target.t.map(vector) : vector(target.t);
   }
   // Several frames on one page: the browser's time limit for each, up to the longest timer Node keeps.
@@ -231,6 +253,8 @@ async function drawStill(target, options, edge) {
   }
   return require('./styles.js').pngInEdge(target.external, target.name, seed, target.t, width, browser, options.box, inEdge, 'still', session, true, target.params);
 }
+
+const plotText = (plot) => (plot ? `, ${plot.width} ${plot.unit} wide for a pen plotter, ${plot.pens} pen${plot.pens === 1 ? '' : 's'}, pen-up travel ${Math.round(plot.before.penUp)} to ${Math.round(plot.after.penUp)} units` : '');
 
 // One line per painting-medium sheet: how alike its marks are, as numbers.
 function monotonyLines(reports = []) {
@@ -256,11 +280,11 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   // Under --json stdout holds only the record, so the prose goes to stderr.
   const say = options.json ? console.error : console.log;
   // Write one frame's file and say what it holds: a film's frame says which one it is and where the whole film comes from.
-  const keep = (file, { bytes, manifest, monotony }, at) => {
+  const keep = (file, { bytes, manifest, monotony, plot }, at) => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, bytes);
     const frame = target.piece.time ? `, the frame at ${at} s; artifex film saves the whole film` : '';
-    say(`still: ${shown(file)}: ${manifest.piece} seed ${manifest.seed}${target.params ? ' with ' + settingsText(target.params) : ''}${options.box ? ` at box ${manifest.size.w}x${manifest.size.h}` : ''}${manifest.scale ? ' at scale ' + manifest.scale : ''}${frame}. Check it with ${hint('replay', quote(here(file)), ...from)}`);
+    say(`still: ${shown(file)}: ${manifest.piece} seed ${manifest.seed}${target.params ? ' with ' + settingsText(target.params) : ''}${options.box ? ` at box ${manifest.size.w}x${manifest.size.h}` : ''}${manifest.scale ? ' at scale ' + manifest.scale : ''}${plotText(plot)}${frame}. Check it with ${hint('replay', quote(here(file)), ...from)}`);
     for (const line of monotonyLines(monotony)) say(line);
   };
   // --raster in the record: software was confirmed in the page to draw in memory.
@@ -272,14 +296,14 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
     const outputs = target.frames.map((f, i) => {
       keep(f.file, drawn[i], f.at);
       const monotony = drawn[i].monotony;
-      return { path: f.file, at: f.at, frame: f.frame, bytes: drawn[i].bytes.length, ...size, ...(monotony && monotony.length && { monotony }) };
+      return { path: f.file, at: f.at, frame: f.frame, bytes: drawn[i].bytes.length, ...size, ...(drawn[i].plot && { plot: drawn[i].plot }), ...(monotony && monotony.length && { monotony }) };
     });
     if (!options.json) return undefined;
     const record = success('still', { piece: drawn[0].manifest.piece, seed: drawn[0].manifest.seed, ...(target.params && { params: drawn[0].manifest.params }), at: options.at, ...rastered, outputs, ms: { total: Date.now() - started } });
     print(record);
     return JSON.parse(record);
   }
-  const { bytes, manifest, monotony, checked = null } = drawn;
+  const { bytes, manifest, monotony, plot, checked = null } = drawn;
   keep(target.file, drawn, options.at);
   // Replay reads a session's frame beside the session it was played from.
   if (target.session) keepSessionBeside(target.session);
@@ -303,7 +327,7 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   const record = success('still', {
     ok: !(checked && checked.checks.failed.length),
     piece: manifest.piece, seed: manifest.seed, ...(target.params && { params: manifest.params }), at: options.at, ...rastered,
-    outputs: [{ path: target.file, bytes: bytes.length, ...size },
+    outputs: [{ path: target.file, bytes: bytes.length, ...size, ...(plot && { plot }) },
       ...(strip ? [{ path: stripFile, bytes: fs.statSync(stripFile).size, width: strip.width, height: strip.height }] : [])],
     ms: { total: Date.now() - started },
     ...(monotony && monotony.length && { monotony }),

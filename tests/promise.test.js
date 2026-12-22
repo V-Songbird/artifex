@@ -53,9 +53,14 @@ test('the README commands keep the four promises from a folder outside the libra
     assert.ok(fs.readFileSync(at('v2', 'art.svg'), 'utf8').includes(red));
   });
   const [restore, replay] = after.split('\n');
-  await t.test('you come back: the first version returns byte for byte', () => {
+  await t.test('you come back: the first version returns byte for byte from the last folder alone, and the next change starts from it', () => {
+    fs.renameSync(at('v1'), at('kept-elsewhere'));
     ok(restore);
-    assert.ok(fs.readFileSync(at('blue.svg')).equals(fs.readFileSync(at('v1', 'art.svg'))));
+    const files = (dir) => Object.fromEntries(fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((item) => item.isFile())
+      .map((item) => path.join(item.parentPath, item.name)).map((file) => [path.relative(dir, file), fs.readFileSync(file, 'base64')]));
+    assert.deepEqual(files(at('blue')), files(at('kept-elsewhere')));
+    const next = run(CLI, 'edition', './blue/source/first.cjs', '--from', './blue', '--set', 'width=160', '--out', './v3');
+    assert.match(next.stdout, /\nChanged: width 100 → 160\.\nCompared with blue: 1 of its 2 marks stayed exactly the same/);
   });
   await t.test('you doubt it: the file passes its redraw, and a copy with one mark moved does not', () => {
     ok(replay);
@@ -121,10 +126,13 @@ test('everything the identity page says Artifex makes is made here', async (t) =
     made.push('Pen plotter sheet');
     ok('still', piece('pens.cjs', `module.exports = { name: 'pens', size: { w: 200, h: 100 }, outputs: ['raster', 'vector'],
       draw(g) { for (const [pen, x] of [['#111111', 10], ['#b3402e', 60], ['#111111', 110]]) {
-        g.strokeStyle = pen; g.beginPath(); g.moveTo(x, 10); g.lineTo(x + 30, 80); g.stroke(); } } };`), '--out', './pens.svg');
-    const { svg } = require('../core/surface-vector.js').plotSVG(text('pens.svg'), { width: 21, unit: 'cm' });
+        g.strokeStyle = pen; g.beginPath(); g.moveTo(x, 10); g.lineTo(x + 30, 80); g.stroke(); } } };`), '--out', './pens.svg', '--plot', '21cm');
+    const svg = text('pens.svg');
     assert.match(svg, /width="21cm" height="10\.5cm"/);
     assert.deepEqual([...svg.matchAll(/inkscape:groupmode="layer" inkscape:label="(#\w+)"/g)].map(([, pen]) => pen), ['#111111', '#b3402e']);
+    ok('replay', './pens.svg', '--piece', './pens.cjs');
+    fs.writeFileSync(at('bent.svg'), svg.replace('L40 80', 'L41 80'));
+    assert.equal(artifex('replay', './bent.svg', '--piece', './pens.cjs').status, 1);
   });
   await t.test('Animation', () => {
     made.push('Animation');

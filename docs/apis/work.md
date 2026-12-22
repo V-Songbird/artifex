@@ -81,7 +81,7 @@ For a program change, use `const revised = w.fork('./replacement.cjs')` from a p
 
 `await w.save(newDirectory, edit, checks, format)` saves a new edition. Pass `{}` for unchanged settings. A new piece defaults to SVG when available and PNG otherwise. Choose `'svg'`, `'png'` or `'mp4'` as supported. A revision keeps the edition format. Films cover the entire timeline. Leave the frame at 1. PNG and MP4 need a [supported browser](../knowledge/command-line-tools.md).
 
-Supply one or more named functions in `checks`. Each receives `(sample, stage)` before publication and must return or resolve to exactly `true`. A throw, rejection or any other return stops the save. Checks receive separate copies, so use state that supports structured cloning. The temporary `stage.directory` contains `art.svg`, `art.png` or `art.mp4`. Inspect those bytes for checks on the delivered file. The sample describes one solved frame. It cannot establish final pixels, audio or every frame of a film.
+Supply one or more named functions in `checks`. Each receives `(sample, stage)` before publication and must return or resolve to exactly `true`. A throw, rejection or any other return stops the save. Checks receive separate copies, so use state that supports structured cloning. The temporary `stage.directory` contains `art.svg`, `art.png` or `art.mp4`. Inspect those bytes for checks on the delivered file. `stage.checks` holds [what the export measured](../knowledge/command-line-tools.md#editable-editions). The sample describes one solved frame. It cannot establish final pixels, audio or every frame of a film.
 
 The result includes `directory`, `id`, `recipe`, replay `scope`, the names of passed `checks` and, for a revision, `change`: the `edits` made and what stayed the same in the marks, pixels or frames. Replay measures reproducibility. The checks cover only the properties you tested. Keep the functions separately to run them again. Reopen the new folder with its id to continue from there.
 
@@ -137,7 +137,7 @@ Save [your first piece](../../README.md#write-a-piece) as `first.cjs`. With the 
 node tools/cli.js edition ./first.cjs --out out/first --seed 7
 node tools/cli.js edition ./first.cjs --from out/first --set width=160 --out out/wider
 node tools/cli.js edition --check out/first
-node tools/cli.js edition --restore out/wider --version 1 --out out/first.svg
+node tools/cli.js edition --restore out/wider --version 1 --out out/first-again
 ```
 
 See [editable editions](../knowledge/command-line-tools.md#editable-editions) for loose stills (`--settings`), what each new version is compared by, history limits, and studio recovery.

@@ -69,7 +69,7 @@ test('a changed program preserves state and exact approvals through later edits 
 
 test('a changed program is refused before publication for a stale pin, mixed inputs or a value it no longer takes', async (t) => {
   const { run, file, write, replacement } = project(t);
-  const parent = await run('old.cjs', '--out', 'one', '--set', 'n=8');
+  const parent = await run('old.cjs', '--out', 'one', '--frame', '1', '--set', 'n=8');
   const args = ['--from', 'one', '--out', 'two', '--expect', parent.id];
   await assert.rejects(run('new.cjs', ...args, '--settings', 'one/art.svg'), /program changed too.*one\/source\/old\.cjs/);
   // The folder's other program files are its own: this one would load the saved source a second time.
@@ -87,7 +87,7 @@ test('a changed program is refused before publication for a stale pin, mixed inp
 
 test('publication waits for review and checks both inventories again', async (t) => {
   const { cwd, file, run, write } = project(t);
-  const parent = await run('old.cjs', '--out', 'one');
+  const parent = await run('old.cjs', '--out', 'one', '--frame', '1');
   const publish = (review) => main(['new.cjs', '--from', 'one', '--expect', parent.id, '--out', 'two'], cwd, () => {}, review);
   await assert.rejects(publish(async ({ directory, id }) => {
     assert.equal(inspect(directory, id).fork, true);
@@ -102,7 +102,7 @@ test('publication waits for review and checks both inventories again', async (t)
 
 test('restore keeps an unchecked copy private and leaves a competing output intact', async (t) => {
   const { file, run, read } = project(t);
-  const first = await run('old.cjs', '--out', 'one');
+  const first = await run('old.cjs', '--out', 'one', '--frame', '1');
   const dest = file('exports/result.svg');
   const restore = () => run('--restore', 'one', '--expect', first.id, '--out', dest);
   const { copyFileSync, linkSync } = fs;
@@ -127,7 +127,7 @@ test('restore keeps an unchecked copy private and leaves a competing output inta
 
 test('restore reports the checked bytes even when the destination is replaced after publication', async (t) => {
   const { file, run, read, write } = project(t);
-  const first = await run('old.cjs', '--out', 'one');
+  const first = await run('old.cjs', '--out', 'one', '--frame', '1');
   const original = read('one/art.svg');
   const { linkSync } = fs;
   t.mock.method(fs, 'linkSync', (copy, target) => {
@@ -152,6 +152,8 @@ test('legacy artwork without a receipt survives edits by its own digest alone', 
   delete legacy.history[0].sourceDigest;
   delete legacy.files['previous.json'];
   fs.unlinkSync(file('two/previous.json'));
+  // Nor did a folder that old keep the rest of the version before it.
+  for (const name of Object.keys(legacy.files).filter((name) => name.startsWith('archive/files/'))) { delete legacy.files[name]; fs.unlinkSync(file('two/' + name)); }
   write('two/edition.json', JSON.stringify(legacy));
   const next = await run('old.cjs', '--from', 'two', '--out', 'three');
   assert.equal(next.recipe.t, 0);
@@ -165,4 +167,9 @@ test('legacy artwork without a receipt survives edits by its own digest alone', 
   assert.equal(result.matchedBy, 'artwork');
   assert.equal(result.version, 1);
   assert.ok(read('original.svg').equals(original));
+  // Its program is gone, so the folder says so and returns no half of a version.
+  const { versions } = await run('--check', 'moved');
+  assert.deepEqual(versions.map(({ version, whole }) => [version, whole]), [[4, true], [3, true], [2, true], [1, false]]);
+  await assert.rejects(run('--restore', 'moved', '--version', '1', '--out', 'whole'), /^Error: edition: that folder keeps only the artwork of version 1, so give --out a \.svg file\n/);
+  assert.equal(fs.existsSync(file('whole')), false);
 });
