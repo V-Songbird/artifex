@@ -119,3 +119,41 @@ test('still: parseArgs refuses empty/blank numeric values and duplicate flags, a
   assert.equal(rec.tool, 'still');
   assert.match(rec.usage, /^usage: artifex still /);
 });
+
+test('still: --set draws the piece at that setting and records it, in a file named by it', async (t) => {
+  const dir = scratch(t);
+  fs.writeFileSync(path.join(dir, 'bar.cjs'), `module.exports = { name: 'bar', size: { w: 40, h: 20 }, outputs: ['raster', 'vector'],
+    params: { width: { min: 1, max: 30, value: 10, meaning: 'bar width' } }, draw(g, s) { g.fillRect(2, 2, s.params.width, 8); } };`);
+  const at = (...args) => stillTarget(parseArgs(['./bar.cjs', ...args]), dir);
+
+  await t.test('the SVG and its recipe hold the setting', async () => {
+    const target = at('--set', 'width=25', '--out', 'bar.svg');
+    const { bytes, manifest } = await drawStill(target, parseArgs(['./bar.cjs', '--set', 'width=25', '--out', 'bar.svg']));
+    assert.match(bytes.toString(), /M2 2L27 2L27 10L2 10Z/);
+    assert.deepEqual(manifest.params, { width: 25 });
+  });
+  await t.test('the PNG page is given the setting, and no argument when there is none', async () => {
+    const asked = [];
+    const edge = async (page, browser, work) => work({ send: async (_, { expression }) => {
+      if (expression.includes('drawPng')) asked.push(expression.slice(expression.lastIndexOf('("bar"')));
+      if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value: JSON.stringify({ png: Buffer.from('89504e470d0a1a0a0000000049454e44ae426082', 'hex').toString('base64'), manifest: { piece: 'bar' }, monotony: [] }) } };
+      return { result: { value: expression.startsWith('(async () => (globalThis.__artifexValue') ? 1 : true } };
+    } }, { errors: [], phase: '' });
+    for (const args of [['--set', 'width=25'], []]) await drawStill(at(...args), parseArgs(['./bar.cjs', ...args]), edge).catch(() => {});
+    assert.match(asked[0], /^\("bar", 1, 0, 40, null, "still", \{"width":25\}\)/);
+    assert.match(asked[1], /^\("bar", 1, 0, 40, null, "still"\)/);
+  });
+  await t.test('the file is named by the setting, so it never replaces the piece\'s own', () => {
+    assert.equal(path.basename(at('--set', 'width=25').file), 'bar-width25.png');
+    assert.equal(path.basename(at('--seed', '3', '--set', 'width=2.5').file), 'bar-seed3-width2.5.png');
+    assert.equal(path.basename(at().file), 'bar.png');
+  });
+  await t.test('a misspelt control, a value out of range and a session are refused by name', () => {
+    for (const [args, why] of [
+      [['--set', 'widht=25'], /^still: unknown setting widht=25, available keys are width\n/],
+      [['--set', 'width=31'], /^still: width must be in \[1, 30\]\n/],
+      [['--set', 'width='], /^still: give a finite number for width\n/],
+      [['--set', 'width=2', '--session', 'x.session.json'], /^still: give --set only for a frame drawn without a session/],
+    ]) assert.throws(() => at(...args), (e) => why.test(e.message), args.join(' '));
+  });
+});

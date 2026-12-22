@@ -53,7 +53,7 @@ test('a changed program preserves state and exact approvals through later edits 
       const dest = kind + i + '.svg';
       const result = await run('--restore', 'moved', '--expect', pin, '--out', dest);
       assert.equal(result.matchedBy, kind);
-      assert.equal(result.slot, 'ancestor');
+      assert.equal(result.version, i + 1);
       assert.ok(read(dest).equals(originals[i]));
     }
   }
@@ -160,9 +160,9 @@ test('legacy artwork without a receipt survives edits by its own digest alone', 
   for (const name of ['one', 'two', 'three']) fs.rmSync(file(name), { recursive: true });
   fs.renameSync(file('four'), file('moved'));
   const restore = (pin) => run('--restore', 'moved', '--expect', pin, '--out', 'original.svg');
-  await assert.rejects(restore(first.id), /no current or previous match/);
+  await assert.rejects(restore(first.id), /no version there matches/);
   const result = await restore(first.artworkDigest);
   assert.equal(result.matchedBy, 'artwork');
-  assert.equal(result.slot, 'ancestor');
+  assert.equal(result.version, 1);
   assert.ok(read('original.svg').equals(original));
 });

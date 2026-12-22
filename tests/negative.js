@@ -665,8 +665,8 @@ const MUTATIONS = [
   {
     why: 'a software film suggests no replay with --raster software, and drift then fails on the GPU at 27.9 dB',
     file: 'tools/film-cli.js',
-    from: "filmNote(report) + drawn + replayNote + crashNote",
-    to: "filmNote(report) + drawn + crashNote",
+    from: "+ drawn + replayNote + crashNote",
+    to: "+ drawn + crashNote",
     expect: 'film --raster software: the record says the frames were drawn in memory where the film\'s own probe read null, and the line suggests replay with --raster software',
   },
   {
@@ -6284,14 +6284,14 @@ const MUTATIONS = [
   {
     why: 'a confined piece requires a package or another library path, and Node resolves it',
     file: 'tools/piece-input.js',
-    from: "          if (bound && dependency.spec[0] !== '.') throw outside(file, dependency.spec);",
+    from: "          if (confine && dependency.spec[0] !== '.') throw outside(file, dependency.spec);",
     to: '',
     expect: 'external piece confined to its listed files refuses every other require by name',
   },
   {
     why: 'a confined piece requires a file outside its folder or one it does not list',
     file: 'tools/piece-input.js',
-    from: '          if (bound && !listed(resolved)) throw',
+    from: '          if (confine && !listed(resolved)) throw',
     to: '          if (false) throw',
     expect: 'external piece confined to its listed files refuses every other require by name',
   },
@@ -12386,6 +12386,34 @@ const MUTATIONS = [
     from: "  if (argv.includes('--help') || argv.includes('-h')) return print(argv.includes('--all') ? HELP_ALL : USAGE);",
     to: "  if (argv.includes('--help') || argv.includes('-h')) return print(USAGE);",
     expect: 'contact sheet: --help prints compact usage and --help --all groups specialist inspection flags',
+  },
+  {
+    why: 'edition --restore --version N copies out a later version than the one asked for',
+    file: 'tools/edition.js',
+    from: 'kept.filter((item) => item.version === Number(version))',
+    to: 'kept.filter((item) => item.version >= Number(version))',
+    expect: 'a folder lists the versions it keeps and copies any of them out by number',
+  },
+  {
+    why: 'a history row stands in for the receipt that is gone, so an approval is tied to artwork nobody can prove it listed',
+    file: 'tools/edition.js',
+    from: '        result.push({ artwork, index: i });',
+    to: '        result.push({ artwork, id: history[i].id, index: i });',
+    expect: 'legacy artwork without a receipt survives edits by its own digest alone',
+  },
+  {
+    why: '--set takes a value outside the range its control declares',
+    file: 'tools/lib/settings.js',
+    from: '    if (value < min || value > max) throw',
+    to: '    if (false) throw',
+    expect: 'still: --set draws the piece at that setting and records it, in a file named by it',
+  },
+  {
+    why: 'film --set is checked and named in the file, but the page films the piece at its defaults',
+    file: 'tools/film-cli.js',
+    from: '  if (params) api.setParams(params);',
+    to: '',
+    expect: 'film: --set films at that setting: checked before Edge starts, sent to the page after select, and named in the file',
   },
 
 ];

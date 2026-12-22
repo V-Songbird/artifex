@@ -2582,6 +2582,8 @@ window.__artifex = {
   filmOffer: function () { return filmOffer.then(function (choice) { return { format: choice.format, reason: choice.reason }; }); },
   examples: EXAMPLES,
   setSeed: function (s) { document.getElementById('seed').value = s; resolve(); },
+  // Move controls by name, { width: 160 }, each value already checked against what the piece declares.
+  setParams: function (values) { Object.assign(overrides, values); buildParams(); resolve(); },
   // Draw the selected piece at another box it declares; throws by name otherwise.
   setBox: function (w, h) { setBox({ w: w, h: h }); buildBox(); },
   // Play the selected piece along a box timeline, [{ t, w, h }, ...]; throws by name otherwise.

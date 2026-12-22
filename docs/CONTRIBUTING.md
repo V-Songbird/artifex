@@ -6,8 +6,16 @@ related_files: ["core/piece.js", "core/render.js", "tests/negative.js", "tests/c
 
 # Contributing to Artifex
 
+Read [What Artifex is](knowledge/artifex.md) first. It says what the project promises, what it refuses to do and [what may be added](knowledge/artifex.md#what-may-be-added), and a change is reviewed against it.
+
 Use the runtime pinned in [`.nvmrc`](../.nvmrc). No dependency installation or compilation step is required.
-Start with the [development guide](knowledge/development.md) for source entry points and commands.
+The [development guide](knowledge/development.md) has the source entry points and commands.
+
+## Propose a change
+
+Say which promise it improves and show the difference: the same request, picture or command before and after. For a new function, name the finished pieces whose fault it fixes. For a new check, include the planted fault it catches.
+
+Open the pull request against `main`, the only branch. A style is not a change to the library: make it a [style pack](apis/style-packs.md#make-a-pack) and share its folder.
 
 ## Change the contract
 
@@ -26,19 +34,6 @@ When changing a check, contract key, or invariant, also run `npm run negative` t
 For browser and export changes, inspect rendered output and saved files in the target browser.
 The Node suite does not establish visual quality or browser compatibility.
 If a change claims better performance, compare measurements with `npm run bench`; see its [measurement limits](knowledge/development.md#commands).
-
-## Submit a style to the gallery
-
-The gallery collects community style packs. To add yours:
-
-1. Make the pack with `npm run styles -- pack` ([make a pack](apis/style-packs.md#make-a-pack)), under the gallery's licence: `--license MIT`.
-2. Write `card.json` and `demo.cjs` beside the pack folder, as [the gallery](apis/style-packs.md#the-gallery) describes.
-3. Run `npm run gallery -- <folder holding your item>`.
-4. Open a pull request that adds only your item's folder, with **`gallery` as the base branch**, not `main`. The `gallery` branch's contribution guide repeats these steps.
-
-CI runs the same check on the pull request. The owner then reviews the art and merges it.
-
-A reviewer refuses any pull request to `gallery` that changes `.github/` or an item already there.
 
 ## Messages and terms
 

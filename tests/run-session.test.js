@@ -52,6 +52,12 @@ test('options become the command line: camelCase flags, true bare, lists joined,
   assert.throws(() => argsOf('still', 'drift', { box: { w: 1, h: 2 } }), /box takes a number, a string, a list or true/);
 });
 
+test('settings by name become one flag each, and a list of them is still refused as one setting', () => {
+  assert.deepEqual(argsOf('still', './p.cjs', { set: { width: 160, n: 6 }, seed: 2 }), ['./p.cjs', '--set', 'width=160', '--set', 'n=6', '--seed', '2']);
+  assert.deepEqual(argsOf('film', 'drift', { set: {} }), ['drift']);
+  assert.throws(() => argsOf('still', 'drift', { box: { w: 1, h: 1 } }), /still: box takes a number, a string, a list or true/);
+});
+
 test('one launch serves every call: still draws on the session\'s browser and returns the record the command prints', async (t) => {
   const dir = scratch(t);
   const real = require('../tools/still-cli.js');

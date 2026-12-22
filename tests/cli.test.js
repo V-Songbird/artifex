@@ -35,7 +35,7 @@ const refusal = (cause, rest = '') => ({ message: new RegExp('^' + escape(cause)
 
 test('every tool prints its usage and exits 0 for --help and -h', async () => {
   const tools = ['tools/build-page.js', 'tools/contact-sheet.js', 'tools/film-cli.js', 'tools/flash-cli.js', 'tools/still-cli.js', 'tools/replay.js', 'tools/styles.js',
-    'tools/check-browser.js', 'tools/gallery.js', 'tests/negative.js',
+    'tools/check-browser.js', 'tests/negative.js',
     'tools/bench.js', 'tools/bench-sim.js', 'tools/render-examples.js', 'tools/lint-unread.js', 'tools/stitch.js', 'tools/measure-reference.js', 'tools/image.js'];
   const runs = await Promise.all(tools.flatMap((file) => ['--help', '-h'].map((flag) => run(file, flag).then((r) => ({ file, flag, ...r })))));
   for (const r of runs) {
@@ -66,22 +66,6 @@ test('page: a refused argument is named, then the usage line', async () => {
     assert.equal(runs[i].status, 1, args.join(' '));
     assert.match(runs[i].stderr.trimEnd(), refusal(cause).message, args.join(' '));
   });
-});
-
-test('gallery: a refused argument is named, then the usage line', async (t) => {
-  const cases = [
-    ['tools/gallery.js', [], 'gallery: name the gallery folder'],
-    ['tools/gallery.js', ['--bogus'], 'gallery: unknown option --bogus'],
-    ['tools/gallery.js', ['a', 'b'], 'gallery: one gallery folder, got "a" and "b"'],
-    ['tools/gallery.js', ['a', '--base'], 'gallery: --base needs a value'],
-  ];
-  for (const [file, args, cause] of cases) {
-    await t.test(file + ' ' + args.join(' '), async () => {
-      const r = await run(file, ...args);
-      assert.equal(r.status, 1, r.stderr);
-      assert.match(r.stderr.trimEnd(), refusal(cause).message);
-    });
-  }
 });
 
 test('bench, examples and lint: a refused argument is named, then the usage line, and nothing runs', async () => {
@@ -1868,7 +1852,7 @@ test('edition and view: refused arguments are named, then the usage line, and hu
     const saved = await edition.main(['p.cjs', '--out', 'ed', '--json'], dir, () => {});
     const restoreOut = [];
     await edition.main(['--restore', 'ed', '--expect', saved.id, '--out', 'out.svg'], dir, (line) => restoreOut.push(line));
-    assert.match(restoreOut[0], /^edition: recovered the current artwork at /);
+    assert.match(restoreOut[0], /^edition: copied version 1 of 1 to /);
   });
 });
 

@@ -2,41 +2,89 @@
 
 [![A cream swift climbing over a vermilion underwing on an obsidian ground, drawn by code](assets/icon.png)](assets/icon.cjs)
 
-**Art from code: one seeded piece draws a page, a PNG, an SVG and a film with sound, and each file carries the recipe that redraws it.**
+**Ask your coding agent for a picture, an animation or a film with sound. Get a finished, checked file. Then change one thing and keep the rest.**
 
-The picture above is the plugin's icon, drawn by [`assets/icon.cjs`](assets/icon.cjs): every mark in it was drawn by code. The same seed draws the same picture again, a declared parameter changes one thing in a piece, and `npm run replay` compares the file with a redraw. For your own pieces, keep the source and its helpers too.
+Your agent can already draw with code. Left to itself it works blind, stops at a script where you wanted a file, and moves everything when you correct one thing. Artifex is the workshop it was missing: a plugin for Claude Code, Codex and Antigravity, and a JavaScript library with no dependencies.
 
-Artifex is a JavaScript library and agent skill for making art from code. A piece can produce a page, PNG, an MP4 film with its own soundtrack (WebM where a browser cannot encode that film), or supported SVG.
+## Ask for it
 
-Use it for seeded compositions, animation with sound, and vector artwork. It does not generate images from text or judge artistic quality.
+> Draw a heron standing in the reeds, as a line drawing for my pen plotter, 21 cm wide.
+
+> Make a twelve-second film of how a heat pump works, with labels and a soft tick at each step.
+
+> I need a loop for the screen behind my talk: paper boats on dark water, nothing that flashes.
+
+> Turn this table into a poster, and give me a page where people can play with the numbers.
+
+Then correct it, one thing at a time:
+
+> Raise the branch, and leave the rest alone.
+
+![The same watercolour of a yellow quince on blue cloth twice: in the second its branch is raised, and the fruit, the cloth and the paper are unchanged](assets/one-change.jpg)
+
+The reply that came with the second picture: `96.1% of the pixels stayed the same, and every change is inside x 242 to 588, y 97 to 330.`
+
+## What changes
+
+| | On its own, your agent | With Artifex |
+| --- | --- | --- |
+| **You ask** | writes code, then has to invent a way to look at it and export it | looks at its own frames, measures them and hands you a PNG, SVG, MP4 or HTML file |
+| **You correct it** | draws again, and one running list of random numbers moves everything | changes what you named and says what stayed: `82 of its 83 marks stayed exactly the same` |
+| **You come back** | has only the old file | brings back any version you kept, byte for byte, and continues from it |
+| **You doubt the file** | can only tell you it is right | redraws it from the recipe inside the file and compares the two |
+
+Taste stays yours. Artifex assumes no subject, brings no house style and never scores a picture. [What Artifex is](docs/knowledge/artifex.md) says why it exists, what it refuses to do and how each promise is judged.
+
+## Install
+
+You need Node.js 22 or later. SVG files and pages need nothing else; PNG and MP4 files are drawn in the Microsoft Edge, Chrome or Chromium already on your machine. There is no account, no service and no package to install.
+
+Claude Code:
+
+```shell
+claude plugin marketplace add V-Songbird/artifex --sparse .claude-plugin core skills tools examples assets docs
+claude plugin install artifex@artifex
+```
+
+Codex CLI:
+
+```shell
+codex plugin marketplace add V-Songbird/artifex --sparse .agents --sparse core --sparse skills --sparse tools --sparse examples --sparse assets --sparse docs
+codex plugin add artifex@artifex
+```
+
+Antigravity CLI:
+
+```shell
+agy plugin install https://github.com/V-Songbird/artifex
+```
+
+Then ask for a picture. The [Artifex skill](skills/artifex/SKILL.md) loads when the request calls for it, or you can name it: “Use the Artifex skill to draw a tide chart for tomorrow as a poster.” What you receive is the finished file and the small program that draws it, called a *piece*. Installing runs nothing by itself; a piece is code, so open and run only pieces you trust.
+
+## What you can receive
+
+| File | Made by | Needs | How a redraw is judged (`artifex replay`) |
+| --- | --- | --- | --- |
+| **PNG** | `artifex still <piece>` | Edge or Chrome | At most 4 levels of 255 apart, on at most 0.2% of the pixels |
+| **SVG** | `artifex still <piece> --out file.svg` | Node | Byte for byte |
+| **MP4** with sound | `artifex film <piece>` | Edge or Chrome | Up to 24 frames at 240 px wide, at 30 dB or better, and the sound block by block |
+| **HTML page** | `artifex page <piece> [--player]` | Node | The files saved from the page carry their own recipe |
+
+A plotter sheet is an SVG in centimetres with one layer per pen. A 3D object can also leave as a GLB model. An interactive piece leaves as a page, and a recorded session as a film. [Output formats](docs/knowledge/output-formats.md) holds the details and limits of each.
 
 ## Quick start
 
-Requires Node.js 22 or later (pinned in [`.nvmrc`](.nvmrc)); no dependency install, build step, account, or network service is required:
+To look around without an agent, run these from a checkout:
 
 ```shell
-node tools/doctor.js --human                                # or: artifex doctor --human
-node tools/still-cli.js automaton --out out/automaton.svg   # Node-only SVG
-npm run page                                                # Node-only HTML gallery (out/index.html)
+node tools/doctor.js --human                                # what this machine can make
+node tools/still-cli.js automaton --out out/automaton.svg   # one registered example, as an SVG
+npm run page                                                # every example with its controls, in out/index.html
 ```
-
-Open `out/index.html` in a browser to explore examples and export artwork.
-
-| Format | Command | Runtime required | Limits & exclusions | Replay verification (`artifex replay`) |
-| --- | --- | --- | --- | --- |
-| **HTML page** | `artifex page [--player]` / `npm run page` | Node 22+ only | Self-contained bundle; external pieces bundle only reached modules (`reach()`), and `--player` builds a full-window player without studio controls or exports. | N/A (exported files carry replay manifests) |
-| **SVG** | `artifex still <piece> --out out.svg` | Node 22+ only | Requires `'vector'` in `outputs`; `VectorSurface` refuses raster calls/text (`use core/stroke-font.js`) and shadows/filters. | Byte-for-byte SVG redraw in Node |
-| **PNG** | `artifex still <piece>` · `artifex seeds ... --png` | Node 22+ & Edge/Chrome | Full Canvas2D raster surface at any positive finite `--scale`. | Edge redraw with bounded GPU noise (<= 4 levels on 0.2% of pixels) |
-| **MP4 + audio** | `artifex film <piece>` | Node 22+ & Edge/Chrome (WebCodecs H.264 + AAC/Opus) | Animated pieces (`time`); WebM video-only browser fallback without H.264. | Up to **24 evenly spaced frames** at **240 px wide** (>= 30 dB PSNR) + block audio check |
-
-See [output formats](docs/knowledge/output-formats.md) for colour routes, plotter SVG (`plotSVG`), and full tolerances.
 
 ## Write a piece
 
-The [piece API](docs/apis/piece-api.md) provides a copyable example that writes one horizontal stroke to `out/first.svg`.
-Use `validate` and `solve` to build state, `drawFrame` for a canvas surface, or `renderVector` for SVG.
-
-Save a CommonJS piece as `first.cjs` in your own project:
+A piece is one CommonJS file. Save this as `first.cjs` in a folder of your own:
 
 ```javascript
 module.exports = {
@@ -53,62 +101,44 @@ module.exports = {
 };
 ```
 
-From that project, replace `/path/to/artifex` with the absolute library or installed-plugin directory, keeping quotes around paths:
+Draw it and keep that version. Replace `/path/to/artifex` with the folder of the plugin or the checkout:
 
 ```shell
-npm --prefix "/path/to/artifex" run page -- "./first.cjs"
-npm --prefix "/path/to/artifex" run seeds -- "./first.cjs" 9 0.5
+node "/path/to/artifex/tools/cli.js" still ./first.cjs --out ./first.svg
+node "/path/to/artifex/tools/cli.js" edition ./first.cjs --out ./v1
 ```
 
-Open `first-page.html` or `first-seeds.html` beside your source file. Neither command changes the example registry or writes into the installed plugin.
-Relative piece paths use the directory where you invoked npm. Direct `node` invocations use their current directory.
-
-External bundles support direct, unshadowed literal `require(...)` calls. Helpers must use browser-compatible CommonJS `.js`/`.cjs` or JSON.
-Imports inside template interpolation and any template literal containing literal `</script` text are unsupported. Use ordinary quoted strings or JSON for that data.
-Loading a piece executes trusted local code; Node builtins and dynamic imports are unsupported in the browser bundle.
-See [external-piece behavior](docs/knowledge/command-line-tools.md#external-pieces) for naming, dependencies and parameter sweeps.
-
-For fixed source, data, parameters, rendering configuration, and execution environment, repeated seed/playhead pairs should reproduce the same frame.
-Arbitrary drawing code must uphold that requirement; cross-browser pixel equality is not guaranteed.
-
-## Use the agent skill
-
-The plugin bundles the library with [the Artifex skill](skills/artifex/SKILL.md). It guides an agent through authoring a piece, rendering it, and reviewing multiple seeds.
-
-Install it from this repository. Each host clones it, so the installed copy holds the repository's files and nothing else. The `--sparse` folders below are the ones the plugin uses, so Claude Code and Codex leave out the tests.
-
-With Claude Code installed:
+Now make the rectangle red (`#b3402e`) in the file, and save the next version from the first:
 
 ```shell
-claude plugin marketplace add V-Songbird/artifex --sparse .claude-plugin core skills tools examples assets docs
-claude plugin install artifex@artifex
+node "/path/to/artifex/tools/cli.js" edition ./first.cjs --from ./v1 --out ./v2
 ```
 
-With Codex CLI installed:
+```text
+Changed: the program.
+Compared with v1: 1 of its 2 marks stayed exactly the same, 1 removed, 1 added.
+```
+
+Bring the first version back, and ask whether a file is what its recipe draws:
 
 ```shell
-codex plugin marketplace add V-Songbird/artifex --sparse .agents --sparse core --sparse skills --sparse tools --sparse examples --sparse assets --sparse docs
-codex plugin add artifex@artifex
+node "/path/to/artifex/tools/cli.js" edition --restore ./v2 --version 1 --out ./blue.svg
+node "/path/to/artifex/tools/cli.js" replay ./v2/art.svg --piece ./v2/revision.cjs
 ```
 
-With the Antigravity CLI installed:
+Each version folder holds the artwork, its source and a page with its controls ([editable editions](docs/knowledge/command-line-tools.md#editable-editions)). `node "/path/to/artifex/tools/cli.js" --help` lists every command in one line each: contact sheets across seeds and settings, films, flash counts, replays and joins.
 
-```shell
-agy plugin install https://github.com/V-Songbird/artifex
-```
-
-Antigravity has no sparse option, so its copy holds every file in the repository.
-
-To try a change of your own, give the first command of each host the path of your checkout instead of `V-Songbird/artifex`, without the `--sparse` folders: both hosts refuse `--sparse` for a local path. A local-path install can copy files Git does not track, so use it for development only.
-
-Ask your host: “Use the Artifex skill to make a seeded SVG poster and render nine variations.”
-The expected result is piece source and rendered artwork for review; the skill is guidance, not a standalone renderer.
-
-The repository contains manifests for these hosts. Installation and skill discovery depend on the installed client; manifest consistency alone does not establish host compatibility.
+A fixed source, seed, set of controls and machine give the same frame at the same playhead. Your drawing code has to keep that true, and other browsers may differ. The [piece API](docs/apis/piece-api.md) is the full contract, and [external pieces](docs/knowledge/command-line-tools.md#external-pieces) says what a piece may require.
 
 ## Use the engine from npm or a CDN
 
-The engine (`core/` and `skills/artifex/styles/kit.js`) is published on npm as `artifex-engine`. Browser pages and chat artifacts can load its modules from an ES module CDN with no install step:
+`artifex-engine` on npm holds the engine, the command-line tools, the registered examples and the skill. In a Node.js 22 project, `npm install artifex-engine` gives you:
+
+- `npx --no-install artifex --help`, every command above. `--no-install` keeps npx from fetching another package named `artifex`.
+- `require('artifex-engine')`, the workbench: open a piece, sample it, save versions and compare files. See [work on a piece in Node](docs/apis/work.md).
+- `require('artifex-engine/core/<file>.js')`, the drawing, geometry, colour, time and sound modules.
+
+A browser page can load the modules from an ES module CDN with no install step:
 
 ```html
 <canvas id="art" width="400" height="300"></canvas>
@@ -130,66 +160,21 @@ The engine (`core/` and `skills/artifex/styles/kit.js`) is published on npm as `
 </script>
 ```
 
-Opening the HTML file draws a blue rectangle on a cream 400-by-300 canvas.
+## When something is refused
 
-To install the engine in a Node.js 22 or later project:
+Every refusal names what was wrong and what to do next. Three that are by design:
 
-```shell
-npm install artifex-engine
-```
-
-Import modules as `artifex-engine/core/<file>.js` or `artifex-engine/styles/kit.js`. The package built from this repository also carries the command-line tools, the registered examples and the agent skill behind one command. In a project that installed it, `npx --no-install artifex --help` lists every command in one line each (`--help --json` prints each command's summary and usage as JSON), and `npx --no-install artifex still automaton --out automaton.svg` saves an example's frame in the current folder; `--no-install` keeps npx from fetching another package named `artifex`.
-
-With a local install, use `require('artifex-engine')` in Node (`work`, `observe`, `view`, `compare`, `open`, `png`, `wav`) — see [Work on a piece in Node](docs/apis/work.md) for tutorials, [Editable editions](docs/knowledge/command-line-tools.md#editable-editions) for `artifex edition` (`npm run edition` in a checkout), and [View a local file](docs/knowledge/command-line-tools.md#view-a-local-file) for `artifex view` (`npm run view` in a checkout). Use only trusted code.
-
-## Render and compare
-
-From the checkout root, render all registered vector examples:
-
-```shell
-npm run examples
-```
-
-This writes SVG files under `out/` and reports raster-only examples as skipped. Compare one example across nine seeds:
-
-```shell
-npm run seeds -- drift 9 0.5
-```
-
-Open `out/drift-seeds.html` to inspect seeds 1 through 9 at playhead 0.5. Names come from [the example registry](examples/index.js).
-
-The library has no required configuration file or environment variables. Piece definitions set dimensions, seed, parameters, outputs, and timeline.
-
-## Output limits
-
-SVG requires a piece that declares vector support and uses supported drawing operations. Raster-only pieces are valid.
-MP4 export requires an animated piece and a browser with WebCodecs H.264 encoding. WebCodecs is the browser's built-in video and audio encoder; H.264 is the usual MP4 video format.
-A piece that declares sound also needs AAC or Opus encoding, two common audio formats. It gets AAC wherever the browser encodes it. It keeps every frame however slowly the piece draws. The page offers WebM export only where the browser cannot encode that MP4. WebM records in real time, so it needs frames cheaper than their frame budget, and carries no sound. See [format behavior and export checks](docs/knowledge/output-formats.md).
-
-## Troubleshooting
-
-If the seed tool reports `no example called`, use a name from [the registry](examples/index.js) or an explicit path such as `./first.cjs`.
-If a tool refuses `--style <name>`, that is expected. A style, installed as a [style pack](docs/apis/style-packs.md), is a guide and mark functions for your own piece, not a picture. For a known style, the refusal names both files; for an unknown name, it lists the styles available.
-An external module error identifies the missing file, invalid piece field or unsupported dependency; use CommonJS code that can run in a browser.
-An SVG error naming an unsupported operation means the drawing needs a supported vector operation or raster output.
-
-## Development
-
-From the repository root:
-
-```shell
-npm run check
-```
-
-This runs lint and the Node test suite (`npm run lint` for unread declarations and contract keys; `npm run test:changed` for change-scoped tests). Pass `--json` to supported CLI tools for one compact machine-readable record per run, or `--help --json` for usage records. See [contributing](docs/CONTRIBUTING.md) for change guidance, [command-line tools](docs/knowledge/command-line-tools.md) for CLI flags and JSON schemas, and [development](docs/knowledge/development.md) for all commands.
+- **An SVG error names an operation.** SVG holds paths, not pixels or browser text. Use a path operation or `core/stroke-font.js`, or save a PNG.
+- **`--style <name>` is refused.** A style is a guide and mark functions for your own piece, installed as a [style pack](docs/apis/style-packs.md), not a finished picture.
+- **A page offers WebM.** The browser could not encode the film as MP4. `artifex doctor --human` says why; the command line uses Edge or Chrome for the MP4.
 
 ## Support
 
-- Learn what Artifex produces: [Artifex](docs/knowledge/artifex.md).
+- Know what belongs in the project and what does not: [What Artifex is](docs/knowledge/artifex.md).
 - Learn the contract: [piece API](docs/apis/piece-api.md).
-- Change the project: [contributing](docs/CONTRIBUTING.md).
-- Report a reproducible bug or ask a usage question: use [GitHub issues](https://github.com/V-Songbird/artifex/issues).
-- Report a vulnerability privately through the [security policy](docs/SECURITY.md).
+- Change the project: [contributing](docs/CONTRIBUTING.md) and [development](docs/knowledge/development.md).
+- Report a bug or ask a question: [GitHub issues](https://github.com/V-Songbird/artifex/issues).
+- Report a vulnerability in private: [security policy](docs/SECURITY.md).
 
 ## License
 

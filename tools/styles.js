@@ -663,7 +663,7 @@ function packSources(entries) {
 // Serialized into the page: what the page's PNG button does, at `scale`, for
 // the one piece the page holds. Resolves to the recipe and the PNG as base64.
 // Its refusals open with `tool`, the command the user ran.
-async function drawPng(name, seed, t, width, box, tool = 'styles') {
+async function drawPng(name, seed, t, width, box, tool = 'styles', params = {}) {
   const api = window.__artifex;
   const refuse = (cause) => new Error(tool + ': ' + cause + '; nothing was written');
   // A PieceError is a refusal; a piece's own Error keeps its stack, wrapped so evaluate never shows it as a tool's refusal.
@@ -674,7 +674,7 @@ async function drawPng(name, seed, t, width, box, tool = 'styles') {
   try {
     const declared = api.piece.validate(api.examples[name]);
     p = box ? api.piece.validate(api.piece.atBox(declared, box)) : declared;
-    solved = api.piece.solve(p, seed, {});
+    solved = api.piece.solve(p, seed, params);
   } catch (e) { throw failed(e); }
   if (solved.stages.error) throw refuse('build stage ' + solved.stages.error.stage + ' threw: ' + solved.stages.error.message);
   const scale = width / p.size.w;
@@ -717,11 +717,12 @@ const STROKE_LOG = `(function () {
  * manifest, and the manifest. A `box` ({ w, h }) draws the piece's copy at
  * that box; `edge` stands in for withEdge in tests; `tool` opens its refusals;
  * a `session` ({ file, name }) draws a frame of that saved session's film;
- * `strokeLog` adds `monotony`, one report per painting-medium sheet. An
+ * `strokeLog` adds `monotony`, one report per painting-medium sheet;
+ * `params` holds the controls to draw it at instead of their defaults. An
  * array `t` draws each playhead on the one loaded page and resolves to one
  * such record each.
  */
-async function pngInEdge(external, name, seed, t, width, browser = {}, box = null, edge = withEdge, tool = 'styles', session = null, strokeLog = false) {
+async function pngInEdge(external, name, seed, t, width, browser = {}, box = null, edge = withEdge, tool = 'styles', session = null, strokeLog = false, params = null) {
   const code = bundle(external) + (strokeLog ? '\n' + STROKE_LOG : '');
   const drawn = await edge(html(code, external ? { count: 1 } : {}), { ...browser, command: tool }, async (client, context) => {
     await waitFor(client, context, 'document.readyState === "complete" && !!window.__artifex');
@@ -730,7 +731,7 @@ async function pngInEdge(external, name, seed, t, width, browser = {}, box = nul
     // An array of playheads draws each, in order, on the one loaded page.
     const values = [];
     // evaluate() shows a page refusal of `tool` ("still: ...") as its message alone.
-    for (const head of [].concat(t)) values.push(await evaluateInPieces(client, '(' + drawPng.toString() + ')(' + [name, seed, head, width, box, tool].map((v) => JSON.stringify(v)).join(', ') + ')'));
+    for (const head of [].concat(t)) values.push(await evaluateInPieces(client, '(' + drawPng.toString() + ')(' + [name, seed, head, width, box, tool, ...(params ? [params] : [])].map((v) => JSON.stringify(v)).join(', ') + ')'));
     pageErrors(client, context);
     return Array.isArray(t) ? values : values[0];
   });

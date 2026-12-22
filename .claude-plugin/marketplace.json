@@ -1,6 +1,6 @@
 {
   "name": "artifex",
-  "description": "Art from code: one seeded piece draws a page, a PNG, an SVG and a film with sound, and each file carries the recipe that redraws it.",
+  "description": "Ask your coding agent for a picture, an animation or a film with sound. Get a finished, checked file. Then change one thing and keep the rest.",
   "owner": {
     "name": "Songbird",
     "email": "songbird@tuta.com"
@@ -10,7 +10,7 @@
       "name": "artifex",
       "source": "./",
       "version": "0.6.0",
-      "description": "Art from code: one seeded piece draws a page, a PNG, an SVG and a film with sound, and each file carries the recipe that redraws it."
+      "description": "Ask your coding agent for a picture, an animation or a film with sound. Get a finished, checked file. Then change one thing and keep the rest."
     }
   ]
 }

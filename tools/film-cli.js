@@ -28,6 +28,7 @@ const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const { receiveBinary } = require('./lib/edge-cdp.js');
+const { settings, settingsText } = require('./lib/settings.js');
 const EXAMPLES = require('../examples/index.js');
 const { bundle, html } = require('./build-page.js');
 const { filmNote, captionSidecar } = require('../core/export.js');
@@ -39,7 +40,7 @@ const { contactList } = require('./contact-sheet.js');
 const { SOUND_HELPERS, soundSquares, soundPicture, soundSummary, soundRises, drawSound, silentSpans, SOUND_WAVE, SOUND_ROWS } = require('./lib/sound-metrics.js');
 const { parseCheck, cueFrames, filmChecks, checkLine } = require('./check-run.js');
 
-const USAGE = 'usage: artifex film <piece | ./piece.cjs> [--out file.mp4] [--seed n] [--scale n, default 1920 / long edge, at least 1] [--bitrate bit/s] [--shutter n] [--reframe t:WxH,t:WxH,...]'
+const USAGE = 'usage: artifex film <piece | ./piece.cjs> [--out file.mp4] [--seed n] [--set control=value ...] [--scale n, default 1920 / long edge, at least 1] [--bitrate bit/s] [--shutter n] [--reframe t:WxH,t:WxH,...]'
   + ' [--session file.session.json | --events rows.json --ticks N] [--fps n] [--captions vtt|srt|both] [--force no-aac|no-webgl2] [--crash-gpu ms] [--check[=strip,replay]] [--edge PATH] [--raster gpu|software] [--timeout-ms N] [--headed] [--json]';
 // A long film takes minutes to draw and encode; the deadline still ends a hung export.
 const TIMEOUT_MS = 600000, MAX_TIMEOUT_MS = 3600000;
@@ -77,6 +78,8 @@ function parseArgs(args) {
       if (!/^\d+$/.test(text) || n > 0xffffffff) throw refuse('--seed takes a whole number from 0 to 4294967295, got ' + text);
       out.seed = n;
     }
+    // Checked by filmTarget, which knows the controls the piece declares.
+    else if (a === '--set') (out.set ??= []).push(value(i++));
     else if (a === '--scale' || a === '--bitrate') {
       const key = a.slice(2);
       if (out.film[key] !== undefined) throw refuse('give ' + a + ' only once');
@@ -184,7 +187,7 @@ function captionSidecars(target, want) {
   if (!own.time) throw refuse(`${target.name} declares no timeline, so it has no film or caption sidecar; nothing was written`);
   const piece = target.reframe ? atBox(own, target.reframe) : own;
   const seed = target.seed ?? piece.seed;
-  const solved = solve(piece, seed);
+  const solved = solve(piece, seed, target.params);
   if (solved.stages.error) {
     throw refuse(`--captions: build stage "${solved.stages.error.stage}" failed: ${solved.stages.error.message}; nothing was written`);
   }
@@ -216,8 +219,12 @@ function captionSidecars(target, want) {
  */
 function filmTarget(options, cwd = callerDirectory()) {
   const { name, external, file } = resolvePiece(options, cwd, refuse, '.mp4');
-  const target = { name, external, file, ...(options.seed !== undefined && { seed: options.seed }) };
   const own = validate(external ? external.piece : EXAMPLES[name]);
+  const params = options.set ? settings(own, options.set, refuse) : null;
+  if (params && (options.session || options.events != null || options.ticks != null || own.play)) {
+    throw refuse('give --set only for a timed piece: a session plays at the settings it was played at');
+  }
+  const target = { name, external, file, ...(options.seed !== undefined && { seed: options.seed }), ...(params && { params }) };
   // A session scripted from log rows is played here and kept beside the film as <stem>-auto.session.json.
   if (options.events != null || options.ticks != null) {
     if (options.reframe) throw refuse('give --reframe or --events and --ticks, not both: a session plays at the box it was played at');
@@ -254,14 +261,14 @@ function filmTarget(options, cwd = callerDirectory()) {
 }
 
 // Serialized into the page. The page's own export of `name`, along the box
-// timeline `reframe` when one is given, at `seed` when one is given, or the
-// film of the saved `session` ({ file, name }) when one is given, with
-// `opts` ({ scale, bitrate }) passed through. The film's bytes stay in
+// timeline `reframe`, at `seed` and with the controls in `params` when those are
+// given, or the film of the saved `session` ({ file, name }) when one is given,
+// with `opts` ({ scale, bitrate }) passed through. The film's bytes stay in
 // `globalThis.__artifexFilmBytes` for readFilmBytes to carry back by POST,
 // avoiding a whole-file string past V8's string limit. A film with sound also
 // returns `picture(bytes, report)`, the picture of its decoded soundtrack, as
 // `sound`.
-async function exportInPage(name, opts, reframe = null, picture = null, seed = null, session = null) {
+async function exportInPage(name, opts, reframe = null, picture = null, seed = null, session = null, params = null) {
   const api = window.__artifex;
   if (session) {
     if (session.fps !== undefined) api.session(session.file, session.name, { fps: session.fps });
@@ -271,6 +278,7 @@ async function exportInPage(name, opts, reframe = null, picture = null, seed = n
   if (reframe) api.setReframe(reframe);
   // After select, which resets the seed to the piece's own.
   if (seed !== null) api.setSeed(seed);
+  if (params) api.setParams(params);
   const report = await api.film(opts);
   // Read by crashAfter: past here, a crash would land on the transfer, not the export.
   globalThis.__artifexFilmEnded = true;
@@ -354,7 +362,7 @@ async function exportFilm(target, film = {}, browser = {}, crashGpu, edge = with
     const picture = '(bytes, report) => (' + soundInPage + ')(bytes, report, ' + [SOUND_WIDTH, SOUND_WAVE, SOUND_ROWS] + ', report.shots)';
     const exported = evaluateInPieces(client, '(() => {\n' + SOUND_HELPERS + soundPicture + '\n' + soundSummary + '\n' + soundRises + '\n' + drawSound + '\n' + silentSpans + '\nreturn (' + exportInPage.toString() + ')('
       + JSON.stringify(target.name) + ', ' + JSON.stringify(film) + ', ' + JSON.stringify(target.reframe || null) + ', ' + picture + ', ' + JSON.stringify(target.seed ?? null)
-      + ', ' + JSON.stringify(target.session ? { file: target.session.file, name: target.session.name, ...(target.session.fps !== undefined && { fps: target.session.fps }) } : null) + ');\n})()');
+      + ', ' + JSON.stringify(target.session ? { file: target.session.file, name: target.session.name, ...(target.session.fps !== undefined && { fps: target.session.fps }) } : null) + ', ' + JSON.stringify(target.params ?? null) + ');\n})()');
     const crashed = crashGpu === undefined ? undefined : await crashAfter(client, context, exported, crashGpu);
     const { report, length = 0, sound } = await exported;
     pageErrors(client, context);
@@ -385,7 +393,7 @@ function contactKeys(target) {
   const p = target.reframe ? atBox(own, target.reframe) : own;
   const seed = target.seed ?? p.seed, keys = [];
   // Built once; a piece that fails to build keeps no list npm run seeds --contacts would draw.
-  const solved = solve(p, seed);
+  const solved = solve(p, seed, target.params);
   if (solved.stages.error) return keys;
   const walk = (v, key, depth) => {
     if (Array.isArray(v)) {
@@ -450,7 +458,7 @@ function checkCues(target) {
   const declared = validate(target.external ? target.external.piece : EXAMPLES[target.name]);
   const built = target.reframe ? atBox(declared, target.reframe) : declared;
   if (!built.time) return [];
-  const solved = solve(built, target.seed ?? built.seed);
+  const solved = solve(built, target.seed ?? built.seed, target.params);
   return solved.stages.error ? [] : cueFrames(solved.state, built.time.hz);
 }
 
@@ -527,7 +535,7 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   const sessionNote = target.session ? ' Played from ' + shown(target.session.beside) + ', which replay reads beside it.' : '';
   // Under --json stdout holds only the record, so the prose goes to stderr.
   const say = options.json ? console.error : console.log;
-  say('film' + (forced ? ' with ' + FORCED[forced].means : '') + ': ' + shown(target.file) + ': ' + filmNote(report) + drawn + replayNote + crashNote + soundNote + captionsNote + sessionNote + ' Report: ' + shown(reportFile));
+  say('film' + (forced ? ' with ' + FORCED[forced].means : '') + ': ' + shown(target.file) + ': ' + filmNote(report) + (target.params ? ' With ' + settingsText(target.params) + '.' : '') + drawn + replayNote + crashNote + soundNote + captionsNote + sessionNote + ' Report: ' + shown(reportFile));
   const smallLine = autoReport && smallTargetsLine(autoReport.smallTargets);
   if (smallLine) say(smallLine);
   if (checked) say(checkLine('film', checked.checks, strip && { ...strip, path: shown(stripFile) }));

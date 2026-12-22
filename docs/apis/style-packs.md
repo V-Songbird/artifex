@@ -197,37 +197,6 @@ To work in a style, read its guide, then draw your own piece and call the style'
 
 The tools that load a piece resolve `artifex/styles/<name>.js` to the library's own module of that name when there is one, else to the installed pack named `<name>`. Before any of the pack's code is read, the pack must match its `style.json` as [trust](#trust-a-pack) verifies it, and be trusted as it is now; otherwise the piece is refused with the reason, and an untrusted or changed pack with the command that trusts it. The pack's files may require only files the pack lists, by their path from the requiring file, and `artifex/core/<file>.js`; any other require is refused by name. The piece's page bundles the module and the files it requires, so the page needs no pack installed. A piece loaded confined to its own listed files cannot require a pack.
 
-## The gallery
-
-The gallery collects community style packs. Each one is an item on the `gallery` branch of the repository, which shares no history with `main`, so installing the plugin never copies the items.
-
-An item is one folder, named after its pack:
-
-```
-dots/
-  card.json      the item's name, title, summary, author and licence
-  demo.cjs       the gallery's bird drawn with the pack's marks
-  dots/          the pack, exactly as npm run styles -- pack installs it
-```
-
-- **`card.json`** holds `name`, `title`, `summary`, `author` and `license`, each a nonempty line of text, and no other key. `name` equals the folder name. `title` and `summary` equal the pack's `style.json`. `license` is the gallery's licence, `MIT`, in both files, whatever licence the engine carries.
-- **`demo.cjs`** is a piece that draws the gallery's bird ([`tools/gallery-subject.js`](../../tools/gallery-subject.js)) with the pack's mark functions. It may require only its pack's listed files, `artifex/core/<file>.js`, `artifex/site/subject.js` (the bird) and `artifex/styles/kit.js` (the shared helpers). Declare one or two parameters, so a page that shows it has sliders.
-- **The pack folder** passes `npm run styles -- check`.
-
-An item holds nothing else. It has no picture, because the card draws the bird with the pack's marks. No file in an item may name a private working record; `npm run gallery` refuses one and names the path it found. No code or data file may hold an address with a scheme such as `https://`, or call a loading API such as `fetch` or `import()`. An address in a comment is allowed.
-
-`npm run gallery -- <folder>` checks a gallery folder, and stops at the first failure with its reason:
-
-1. With `--base <revision>`, the change since that revision adds exactly one new item, a folder of its own, and touches nothing else.
-2. Every item follows the rules above, its pack matches its hashes, and its demo loads within its own files.
-3. Each pack is trusted and checked in a temporary `ARTIFEX_HOME`, as `npm run styles -- trust` and `check` would run on your machine. This runs the proof.
-
-Steps 2 and 3 run the item's code with the rights of whoever runs the check. Run `npm run gallery` only on an item whose files you have read; CI runs it on a throwaway runner.
-
-The [contribution guide](../CONTRIBUTING.md#submit-a-style-to-the-gallery) says how to submit one.
-
 ## Checks
-
-`node --test tests/gallery.test.js` checks the gallery's refusals, the one-new-item rule and a failing proof against the fixture gallery in `tests/fixtures/gallery/`.
 
 `node --test tests/styles.test.js` checks that `builtin.json` is empty in the open library and that the styles folder holds no subject, scene or example image; each `style.json` rule; the scan and its broken and refused folders; the unknown-name error; trust records; every refusal of `check` and `trust`; a piece's require of a trusted installed pack, bundled with its files, and each refusal of one; links; confined loading; every refusal of a proof; the command line; and the `--style` refusal in `page` and `seeds`, all under a temporary `ARTIFEX_HOME`. It also checks `pack`'s rewriting of requires, the guide headings, `style.json` and trust output, every refusal, the removal of its own output and the keeping of a replaced pack when a mark is not proved, and the return of a replaced pack and its trust when moving the new pack into place or trusting it fails. `tests/cli.test.js` checks the `--style` refusal in `film` and `still`, and `tests/replay.test.js` in `replay`.

@@ -147,10 +147,36 @@ test('film: --seed films at that seed: the page sets it after select, which rese
   } };
   const edge = async (page, browser, work) => work(client, { errors: [], version: { Browser: 'stub' } });
   await exportFilm({ name: 'readout', external: { piece: EXAMPLES.readout, source: '' }, seed: 7 }, {}, {}, undefined, edge);
-  assert.ok(sent.some((e) => /, 7, null\);\n\}\)\(\)/.test(e)), 'the seed is the page function\'s argument before the session, which is null without --session');
+  assert.ok(sent.some((e) => /, 7, null, null\);\n\}\)\(\)/.test(e)), 'the seed is the page function\'s argument before the session and the settings, both null here');
 });
 
-test('film: a saved session goes to the page before select, so the film is the session\'s, and exportFilm carries it as the last argument', async () => {
+test('film: --set films at that setting: checked before Edge starts, sent to the page after select, and named in the file', async () => {
+  const cwd = path.join(ROOT, 'tests');
+  const target = filmTarget(parseArgs(['drift', '--set', 'reach=200.5', '--set', 'turn=0.25']), cwd);
+  assert.deepEqual(target.params, { reach: 200.5, turn: 0.25 });
+  assert.equal(path.basename(target.file), 'drift-reach200.5-turn0.25.mp4', 'a film at another setting never replaces the piece\'s own');
+  assert.equal('params' in filmTarget(parseArgs(['drift']), cwd), false, 'no setting, no key');
+  for (const [args, why] of [
+    [['drift', '--set', 'raech=1'], /^film: unknown setting raech=1, available keys are strokes, reach, turn\n/],
+    [['drift', '--set', 'reach=9'], /^film: reach must be in \[/],
+    [['drift', '--set', 'reach=100', '--set', 'reach=200'], /^film: give reach only once\n/],
+    [['automaton', '--set', 'nope=1', '--session', 'x.session.json'], /^film: unknown setting nope=1/],
+    [['drift', '--set', 'reach=100', '--session', 'x.session.json'], /^film: give --set only for a timed piece/],
+  ]) assert.throws(() => filmTarget(parseArgs(args), cwd), (e) => why.test(e.message), args.join(' '));
+  const calls = [];
+  globalThis.window = { __artifex: {
+    select: (name) => calls.push(['select', name]),
+    setSeed: (s) => calls.push(['setSeed', s]),
+    setParams: (values) => calls.push(['setParams', values]),
+    film: async () => { calls.push(['film']); return { bytes: 1, blob: new Blob([new Uint8Array(1)]) }; },
+  } };
+  try {
+    await exportInPage('drift', {}, null, null, 7, null, target.params);
+    assert.deepEqual(calls, [['select', 'drift'], ['setSeed', 7], ['setParams', { reach: 200.5, turn: 0.25 }], ['film']]);
+  } finally { delete globalThis.window; delete globalThis.__artifexFilmBytes; }
+});
+
+test('film: a saved session goes to the page before select, so the film is the session\'s, and exportFilm carries it to the page', async () => {
   const calls = [];
   globalThis.window = { __artifex: {
     session: (file, name) => calls.push(['session', file.piece, name]),
@@ -173,7 +199,7 @@ test('film: a saved session goes to the page before select, so the film is the s
   const edge = async (page, browser, work) => work(client, { errors: [], version: { Browser: 'stub' } });
   const session = { file: { piece: 'play-piece', ticks: 2 }, name: 'round.session.json', text: 'kept out of the page' };
   await exportFilm({ name: 'play-piece', external: { piece: EXAMPLES.readout, source: '' }, session }, {}, {}, undefined, edge);
-  assert.ok(sent.some((e) => e.includes(', null, {"file":{"piece":"play-piece","ticks":2},"name":"round.session.json"});\n})()')), 'the session, its file and name only, is the page function\'s last argument');
+  assert.ok(sent.some((e) => e.includes(', null, {"file":{"piece":"play-piece","ticks":2},"name":"round.session.json"}, null);\n})()')), 'the session, its file and name only, reaches the page function');
 });
 
 test('film: the page function selects the piece, passes the options to the page\'s film() and retains its file for binary transfer', async () => {

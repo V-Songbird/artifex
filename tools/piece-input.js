@@ -445,7 +445,8 @@ function outputDirectory(external, cwd = callerDirectory()) {
  * out/pieces/<its folder>/; one at the top of out/ also writes to out/pieces/
  * (see outputDirectory). `--out` names the file, relative to `cwd`.
  * Without `--out`, a `--seed` joins the name as `-seed<n>`, as npm run seeds
- * names a strip, so a file at another seed never replaces the piece's own.
+ * names a strip, and each `--set` as `-<control><value>`, so a file at another
+ * seed or setting never replaces the piece's own.
  */
 function resolvePiece(options, cwd, refuse, extension) {
   installPath2D();
@@ -455,8 +456,9 @@ function resolvePiece(options, cwd, refuse, extension) {
   if (isPiecePath(name)) external = loadExternal(name, cwd);
   else if (!Object.hasOwn(EXAMPLES, name)) throw refuse(`no example called "${name}". Known: ${Object.keys(EXAMPLES).join(', ')}. ${require('./styles.js').pieceHint(name)}`);
   if (external) name = external.names[0];
+  const at = (options.seed != null ? '-seed' + options.seed : '') + (options.set || []).map((item) => '-' + item.replace('=', '').replace(/[^\p{L}\p{M}\p{N}_.-]+/gu, '_')).join('');
   const file = options.out !== null ? path.resolve(cwd, options.out)
-    : path.join(outputDirectory(external, cwd), (external ? external.stem : name) + (options.seed != null ? '-seed' + options.seed : '') + extension);
+    : path.join(outputDirectory(external, cwd), (external ? external.stem : name) + at + extension);
   return { name, external, file };
 }
 
@@ -781,10 +783,8 @@ function escapeScriptData(source) {
 // trusted, bundled with its listed files as the piece's own modules.
 // `confine: { root, files }` refuses every piece and require other than those
 // files (paths relative to root, forward slashes) and artifex/core modules.
-// `aliases: { <spec>: <file> }` resolves a require of `<spec>` to that file,
-// under confine too: the caller vouches for the file and what it requires.
 // Node runs the pieces from the same module table and sources the page gets.
-function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } = {}) {
+function loadExternal(input, cwd = callerDirectory(), { confine } = {}) {
   installPath2D();
   const list = Array.isArray(input);
   if (list && !input.length) throw new Error('piece: loadExternal needs at least one piece');
@@ -798,8 +798,6 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
     return fold(real) === fold(given) ? slash(path.relative(root, real)) : name;
   }));
   const listed = (file) => files.has(slash(path.relative(root, realPath(file))));
-  // Aliased files and what they reach, which confine leaves alone.
-  const vouched = new Set();
   const outside = (file, spec) => new Error('piece: ' + file + ' requires ' + spec + ', which is not a listed file of ' + root + ' or artifex/core/<file>.js');
   // Installed style packs this call reached, by real folder: a pack's own files require only its listed files and artifex/core.
   const packs = [];
@@ -849,7 +847,6 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
       catch (error) { throw new Error('piece: expected browser-compatible CommonJS in ' + file + ': ' + error.message); }
       const localRequire = createRequire(file);
       const dependencies = imports(source, file);
-      const bound = confine && !vouched.has(real);
       const pack = packOf(real), own = pack && slash(path.relative(pack.real, real));
       for (const dependency of dependencies) {
         if (isBuiltin(dependency.spec)) throw new Error('piece: Node builtin ' + dependency.spec + ' cannot run in the browser (' + file + ')');
@@ -866,10 +863,6 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
           resolved = path.join(pack.real, target);
           depStyle = fromStyle;
         }
-        else if (Object.hasOwn(aliases, dependency.spec)) {
-          resolved = path.resolve(aliases[dependency.spec]);
-          vouched.add(realPath(resolved));
-        }
         else if (core) {
           if (!CORE.includes(core[1])) {
             const closest = closestCore(core[1]);
@@ -883,11 +876,10 @@ function loadExternal(input, cwd = callerDirectory(), { confine, aliases = {} } 
           depStyle = true;
         }
         else {
-          if (bound && dependency.spec[0] !== '.') throw outside(file, dependency.spec);
+          if (confine && dependency.spec[0] !== '.') throw outside(file, dependency.spec);
           try { resolved = localRequire.resolve(dependency.spec); }
           catch (error) { throw new Error('piece: cannot resolve ' + dependency.spec + ' from ' + file + ': ' + error.message); }
-          if (bound && !listed(resolved)) throw outside(file, dependency.spec + ' (' + resolved + ')');
-          if (confine && !bound) vouched.add(realPath(resolved));
+          if (confine && !listed(resolved)) throw outside(file, dependency.spec + ' (' + resolved + ')');
           if (fromStyle && dependency.spec[0] === '.') {
             const depRel = inLibrary(realPath(resolved)) ?? inLibrary(resolved);
             if (depRel && slash(depRel).startsWith('skills/artifex/styles/')) depStyle = true;

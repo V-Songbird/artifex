@@ -10,6 +10,11 @@ This page says which checks cover each area and what each kind of check establis
 
 ## Focused checks by area
 
+After changing the README's commands, [What Artifex is](artifex.md) or a reply
+that `artifex edition` prints, run `node --test tests/promise.test.js`. It runs
+those commands as printed, from a folder outside the library, and makes each kind
+of work the page lists. The PNG and MP4 files are `npm run browser`'s.
+
 `examples/pixel-field.js` is the authored CPU/WGSL reference for optional pixel
 previews. Run `node --test tests/piece.test.js tests/webgpu-preview.test.js tests/page-preview.test.js tests/pixel-field.test.js`
 for its contract, lifecycle, recipe freshness and CPU pixel checks. GPU tests in

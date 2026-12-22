@@ -69,7 +69,6 @@ Each `npm run` command below that makes or checks artwork is also a command of t
 | `npm run doctor` | Reports Node version, detected browser, and `svg`/`page`/`png`/`mp4` readiness (`--human`, `--need`, `--json`); see [what this machine can produce](command-line-tools.md#what-this-machine-can-produce). |
 | `npm run bench` | Measures build, draw, and vector emission costs. |
 | `npm run bench:sim -- --pile bimodal --runs 5 --frames 24` | Times [`simulate`](../../core/sim.js) on seeded piles of discs (`uniform`, `bimodal`, `mixed`, `pegboard`; all four by default), each run in a fresh process, alternating the broad phase with `everyPair`. Prints each variant's median, range, machine CPU load and result digest, and exits 1 if the digests differ. Only `pegboard`, 600 discs falling onto 231 pegs, has enough walls for `simulate` to file them in a grid, so it is the pile that times wall lookups. It is separate from `npm run bench` and writes no baseline. |
-| `npm run gallery -- DIR` | Checks a community gallery folder as the `gallery` branch's CI does: each item's rules, its pack's proof and its demo loaded within its own files. See [the gallery](../apis/style-packs.md#the-gallery). |
 | `npm run parity -- --a edge --b edge --json` | Compares two raster backends across examples and `tests/fixtures/parity/`, reporting pixel deltas and unsupported calls. |
 | `npm run ax -- <transcript.jsonl>` | Scores an agent host JSONL transcript's Artifex tool calls, reads, and refusals (`--compare` compares two scores). |
 
@@ -136,7 +135,6 @@ Read [verifying changes](verification.md#focused-checks-by-area) for the tests t
 | [`tools/film-cli.js`](../../tools/film-cli.js) | `npm run film`: the page's own MP4 export driven in installed Edge, written with its report. |
 | [`tools/flash-cli.js`](../../tools/flash-cli.js) | `npm run flashes`: counting a piece's flashes in installed Edge through `core/flash.js` without encoding a film, with time ranges, sessions and optional `--mark` heatmap PNGs. |
 | [`tools/stitch.js`](../../tools/stitch.js) | `npm run stitch`: scene films joined into one MP4 through `core/film.js`'s reader and writer, with each scene's recipe, frame range and sound position. |
-| [`tools/gallery.js`](../../tools/gallery.js), [`tools/gallery-subject.js`](../../tools/gallery-subject.js) | The community gallery's check and the bird each item's demo draws. |
 | [`tests`](../../tests) | Contract, geometry, rendering, examples, and mutation coverage. |
 
 ## Detailed guides
@@ -160,7 +158,11 @@ The version is stated in both manifests, in `package.json` and in each skill's `
 
 The icon is an Artifex piece, [`assets/icon.cjs`](../../assets/icon.cjs), saved as `assets/icon.png` (1024 px) and `assets/icon.svg`. Claude Code finds `assets/icon.png` by its path, and Codex reads the `logo` and `composerIcon` paths in its interface block. Antigravity shows a generic icon: it takes one only from a `logo` field, which the Agent Plugins 1.0 schema of the root manifest does not allow. After changing the piece, draw both files again with `npm run still -- assets/icon.cjs --out assets/icon.png` and the same command with `assets/icon.svg`, then check each with `npm run replay -- assets/icon.png --piece assets/icon.cjs`.
 
-The skills need the whole plugin: they find the library as the nearest folder above `SKILL.md` that holds `core/piece.js`, and a skill folder copied alone has none. Plugin distribution is the Git repository, while npm ships `artifex-engine`: the engine in `core/`, the registered `examples/` the tools name, the runtime skill in `skills/artifex/`, and `tools/` without its development-only files (the test runner, lint, benchmarks, gallery check and example renderer), with the `artifex` bin. `node --test tests/cli-bin.test.js` runs `npm pack --dry-run` and fails when a shipped module requires a file the package leaves out. A local-path install is for development, because a host may copy files Git does not track.
+The README's before-and-after picture, `assets/one-change.jpg`, is `examples/quince-and-shadow.js` saved by `artifex edition` and saved again with `--set branchAngle=6`, the two PNGs cropped and set side by side.
+
+The skills need the whole plugin: they find the library as the nearest folder above `SKILL.md` that holds `core/piece.js`, and a skill folder copied alone has none. Plugin distribution is the Git repository, while npm ships `artifex-engine`: the engine in `core/`, the registered `examples/` the tools name, the runtime skill in `skills/artifex/`, and `tools/` without its development-only files (the test runner, lint, benchmarks and example renderer), with the `artifex` bin. `node --test tests/cli-bin.test.js` runs `npm pack --dry-run` and fails when a shipped module requires a file the package leaves out. A local-path install is for development, because a host may copy files Git does not track. To try a change in a host, give the first install command of the README the path of your checkout instead of `V-Songbird/artifex`, without the `--sparse` folders, which both hosts refuse for a local path.
+
+The README installs Claude Code and Codex with a sparse checkout of the folders the plugin uses: `core/`, `skills/`, `tools/`, `examples/`, `assets/`, `docs/` and the host's catalog folder, plus the files at the root. Antigravity has no sparse option, so its copy holds every file. Anything a command the skills name reads at run time belongs in one of those folders, which is why the fixtures `npm run browser` draws live in `tools/fixtures/`, not `tests/fixtures/`.
 
 Parsing these files proves their structure, not installation or discovery in a running host.
 

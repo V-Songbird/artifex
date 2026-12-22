@@ -1,7 +1,7 @@
 {
   "name": "artifex-engine",
   "version": "0.6.0",
-  "description": "Art from code: one seeded piece draws a page, a PNG, an SVG and a film with sound, and each file carries the recipe that redraws it.",
+  "description": "Ask your coding agent for a picture, an animation or a film with sound. Get a finished, checked file. Then change one thing and keep the rest.",
   "license": "FSL-1.1-ALv2",
   "author": {
     "name": "Songbird",
@@ -37,8 +37,6 @@
     "!tools/lint-unread.js",
     "!tools/bench.js",
     "!tools/bench-sim.js",
-    "!tools/gallery.js",
-    "!tools/gallery-subject.js",
     "!tools/render-examples.js",
     "!tools/markdown-samples.js",
     "!tools/ax.js",
@@ -86,7 +84,6 @@
     "examples": "node tools/render-examples.js",
     "bench": "node tools/bench.js",
     "bench:sim": "node tools/bench-sim.js",
-    "gallery": "node tools/gallery.js",
     "ax": "node tools/ax.js",
     "parity": "node tools/parity.js"
   },

@@ -56,6 +56,11 @@ function argsOf(tool, piece, options = {}) {
     if (!/^[a-z][a-zA-Z]*$/.test(key)) throw refuse('unknown option ' + key);
     if (value === false || value === null || value === undefined) continue;
     const flag = '--' + key.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
+    // Controls by name, { set: { width: 160 } }, one flag each.
+    if (key === 'set' && typeof value === 'object' && !Array.isArray(value)) {
+      for (const [name, number] of Object.entries(value)) args.push(flag, name + '=' + number);
+      continue;
+    }
     if (!['string', 'number', 'boolean'].includes(typeof value) && !Array.isArray(value)) throw refuse(key + ' takes a number, a string, a list or true');
     const text = Array.isArray(value) ? value.join(',') : String(value);
     // --check takes its looks after an equals sign, as on the command line.

@@ -1,7 +1,7 @@
 interface:
   display_name: "Artifex"
-  short_description: "Make seeded art from code: a page, PNG, SVG and an MP4 film with sound"
-  default_prompt: "Use $artifex to make a seeded piece from code and render it to a page and a film"
+  short_description: "Pictures, animations and films with sound, finished and easy to change"
+  default_prompt: "Use $artifex to draw a tide chart for tomorrow as a poster, and give me the finished file"
   icon_small: "./assets/icon.png"
   icon_large: "./assets/icon.png"
 

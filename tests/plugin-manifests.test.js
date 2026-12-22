@@ -70,6 +70,11 @@ test('the root manifest is Agent Plugins 1.0 with only the fields its closed sch
   assert.match(manifest.name, /^(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/);
 });
 
+test('the README opens with the one line every host shows', () => {
+  const line = /^\*\*(.+)\*\*$/m.exec(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8'));
+  assert.strictEqual(line && line[1], JSON.parse(fs.readFileSync(path.join(ROOT, 'plugin.json'), 'utf8')).description);
+});
+
 test('the icon is a square PNG every host takes, where each host looks for it', () => {
   // Claude Code finds assets/icon.png by its path and takes a square PNG of 512 to 2048 px under 2 MB; Codex reads the paths in its interface block.
   const png = fs.readFileSync(path.join(ROOT, 'assets', 'icon.png'));

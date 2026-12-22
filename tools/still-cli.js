@@ -29,10 +29,11 @@ const { renderVector, playheads } = require('../core/render.js');
 const { targetsAt, smallTargets } = require('../core/play.js');
 const { timeoutArg, rasterArg, withRaster, TIMEOUT_MS } = require('./check-browser.js');
 const { callerDirectory, shown, quote, hint, resolvePiece, sessionInput, autoSessionInput, scriptArg, scriptedSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
+const { settings, settingsText } = require('./lib/settings.js');
 const { success, cli } = require('./record.js');
 const { parseCheck, stillChecks, checkLine } = require('./check-run.js');
 
-const USAGE = 'usage: artifex still <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--at s[,s...]] [--scale k] [--box WxH]'
+const USAGE = 'usage: artifex still <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--set control=value ...] [--at s[,s...]] [--scale k] [--box WxH]'
   + ' [--session file.session.json | --events rows.json --ticks N] [--check[=strip,replay]] [--edge PATH] [--raster gpu|software] [--timeout-ms N] [--headed] [--json]';
 /** A refused argument: its cause, then the usage line. */
 const refuse = (cause) => new Error('still: ' + cause + '\n' + USAGE);
@@ -60,6 +61,8 @@ function parseArgs(args) {
       if (!/^\d+$/.test(text) || n > 0xffffffff) throw refuse('--seed takes a whole number from 0 to 4294967295, got ' + text);
       out.seed = n;
     }
+    // Checked by stillTarget, which knows the controls the piece declares.
+    else if (a === '--set') (out.set ??= []).push(value(i++));
     else if (a === '--at' || a === '--scale') {
       if (a === '--at') {
         if (sawAt) throw refuse('give --at only once');
@@ -147,6 +150,10 @@ function stillTarget(options, cwd = callerDirectory()) {
   const resolved = resolvePiece(options, cwd, refuse, '.png');
   const { name, external } = resolved;
   let piece = validate(external ? external.piece : EXAMPLES[name]), file = resolved.file, session = null;
+  const params = options.set ? settings(piece, options.set, refuse) : null;
+  if (params && (options.session || options.events != null || options.ticks != null || (piece.play && options.at !== 0))) {
+    throw refuse('give --set only for a frame drawn without a session: a session plays at the settings it was played at');
+  }
   if (Array.isArray(options.at) && piece.play) throw refuse(`${name} is interactive, so its frames come from a session one --at at a time`);
   // A saved session's frame is a frame of its film, one a tick, named after the session.
   if (options.session && options.events == null && options.ticks == null) {
@@ -183,7 +190,7 @@ function stillTarget(options, cwd = callerDirectory()) {
     if (frame >= heads.length) throw refuse(`--at ${at} is outside ${name}'s ${heads.length / piece.time.hz} s`);
     return frame;
   };
-  if (!Array.isArray(options.at)) return { name, external, piece, file, t: heads[frameOf(options.at)], ...(session && { session }) };
+  if (!Array.isArray(options.at)) return { name, external, piece, file, t: heads[frameOf(options.at)], ...(params && { params }), ...(session && { session }) };
   // Several seconds: every one checked before Edge starts, each frame once, each
   // in a file named by its second beside the one a single --at writes.
   const ext = path.extname(file), stem = file.slice(0, -ext.length);
@@ -192,7 +199,7 @@ function stillTarget(options, cwd = callerDirectory()) {
     const first = frames.findIndex((o) => o.frame === f.frame);
     if (first < i) throw refuse(`--at ${frames[first].at} and ${f.at} fall in the same frame ${f.frame} of ${name}; give each frame once`);
   });
-  return { name, external, piece, file, t: frames.map((f) => heads[f.frame]), frames: frames.map((f) => ({ ...f, file: stem + '-at' + f.at + ext })) };
+  return { name, external, piece, file, t: frames.map((f) => heads[f.frame]), ...(params && { params }), frames: frames.map((f) => ({ ...f, file: stem + '-at' + f.at + ext })) };
 }
 
 /**
@@ -202,7 +209,7 @@ function stillTarget(options, cwd = callerDirectory()) {
 async function drawStill(target, options, edge) {
   const seed = options.seed ?? target.piece.seed;
   if (options.svg) {
-    const vector = (t) => { const r = renderVector(target.piece, { seed, t }); return { bytes: Buffer.from(r.svg, 'utf8'), manifest: r.manifest }; };
+    const vector = (t) => { const r = renderVector(target.piece, { seed, t, params: target.params }); return { bytes: Buffer.from(r.svg, 'utf8'), manifest: r.manifest }; };
     return Array.isArray(target.t) ? target.t.map(vector) : vector(target.t);
   }
   // Several frames on one page: the browser's time limit for each, up to the longest timer Node keeps.
@@ -219,10 +226,10 @@ async function drawStill(target, options, edge) {
       checked = await stillChecks(client, context, drawn, { ...target, check: options.check });
       return drawn;
     });
-    const out = await require('./styles.js').pngInEdge(target.external, target.name, seed, target.t, width, options.browser, options.box, open, 'still', null, true);
+    const out = await require('./styles.js').pngInEdge(target.external, target.name, seed, target.t, width, options.browser, options.box, open, 'still', null, true, target.params);
     return { ...out, checked };
   }
-  return require('./styles.js').pngInEdge(target.external, target.name, seed, target.t, width, browser, options.box, inEdge, 'still', session, true);
+  return require('./styles.js').pngInEdge(target.external, target.name, seed, target.t, width, browser, options.box, inEdge, 'still', session, true, target.params);
 }
 
 // One line per painting-medium sheet: how alike its marks are, as numbers.
@@ -253,7 +260,7 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, bytes);
     const frame = target.piece.time ? `, the frame at ${at} s; artifex film saves the whole film` : '';
-    say(`still: ${shown(file)}: ${manifest.piece} seed ${manifest.seed}${options.box ? ` at box ${manifest.size.w}x${manifest.size.h}` : ''}${manifest.scale ? ' at scale ' + manifest.scale : ''}${frame}. Check it with ${hint('replay', quote(here(file)), ...from)}`);
+    say(`still: ${shown(file)}: ${manifest.piece} seed ${manifest.seed}${target.params ? ' with ' + settingsText(target.params) : ''}${options.box ? ` at box ${manifest.size.w}x${manifest.size.h}` : ''}${manifest.scale ? ' at scale ' + manifest.scale : ''}${frame}. Check it with ${hint('replay', quote(here(file)), ...from)}`);
     for (const line of monotonyLines(monotony)) say(line);
   };
   // --raster in the record: software was confirmed in the page to draw in memory.
@@ -268,7 +275,7 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
       return { path: f.file, at: f.at, frame: f.frame, bytes: drawn[i].bytes.length, ...size, ...(monotony && monotony.length && { monotony }) };
     });
     if (!options.json) return undefined;
-    const record = success('still', { piece: drawn[0].manifest.piece, seed: drawn[0].manifest.seed, at: options.at, ...rastered, outputs, ms: { total: Date.now() - started } });
+    const record = success('still', { piece: drawn[0].manifest.piece, seed: drawn[0].manifest.seed, ...(target.params && { params: drawn[0].manifest.params }), at: options.at, ...rastered, outputs, ms: { total: Date.now() - started } });
     print(record);
     return JSON.parse(record);
   }
@@ -278,7 +285,7 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   if (target.session) keepSessionBeside(target.session);
   let small = target.session && target.session.smallTargets ? target.session.smallTargets : null;
   if (!small && target.piece.play && target.piece.play.targets) {
-    const solved = solve(target.piece, options.seed ?? target.piece.seed);
+    const solved = solve(target.piece, options.seed ?? target.piece.seed, target.params);
     if (!solved.stages.error) small = smallTargets(targetsAt(target.piece, solved.state, 0));
   }
   const smallLine = smallTargetsLine(small);
@@ -295,7 +302,7 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   // The record as printed, returned to a caller that drives main itself (tools/run.js).
   const record = success('still', {
     ok: !(checked && checked.checks.failed.length),
-    piece: manifest.piece, seed: manifest.seed, at: options.at, ...rastered,
+    piece: manifest.piece, seed: manifest.seed, ...(target.params && { params: manifest.params }), at: options.at, ...rastered,
     outputs: [{ path: target.file, bytes: bytes.length, ...size },
       ...(strip ? [{ path: stripFile, bytes: fs.statSync(stripFile).size, width: strip.width, height: strip.height }] : [])],
     ms: { total: Date.now() - started },

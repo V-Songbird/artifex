@@ -87,6 +87,11 @@ for (const folder of folders) {
   });
 }
 
+test('AGENTS.md cites the budget this file enforces', () => {
+  const cited = /under ([\d,]+) bytes of Markdown/.exec(fs.readFileSync(path.join(ROOT, 'AGENTS.md'), 'utf8'));
+  assert.strictEqual(cited && Number(cited[1].replaceAll(',', '')), RUNTIME_HEADROOM_BYTES);
+});
+
 test('skills/artifex total Markdown stays under the 60 kB pure-tool budget', () => {
   assert.deepStrictEqual(runtimeTotalProblems(runtimeSkillBytes(path.join(ROOT, 'skills', 'artifex'))), []);
 });

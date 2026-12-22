@@ -137,7 +137,7 @@ Save [your first piece](../../README.md#write-a-piece) as `first.cjs`. With the 
 node tools/cli.js edition ./first.cjs --out out/first --seed 7
 node tools/cli.js edition ./first.cjs --from out/first --set width=160 --out out/wider
 node tools/cli.js edition --check out/first
-node tools/cli.js edition --restore out/wider --expect SHA256 --out out/recovered.svg
+node tools/cli.js edition --restore out/wider --version 1 --out out/first.svg
 ```
 
 See [editable editions](../knowledge/command-line-tools.md#editable-editions) for loose stills (`--settings`), what each new version is compared by, history limits, and studio recovery.

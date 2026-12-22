@@ -1,7 +1,7 @@
 ---
 name: artifex
-description: "Compiles, simulates, scores, verifies, and exports deterministic JavaScript visuals, 3D solids, plotter SVGs, interactive canvases, and frame-exact MP4 films with offline Web Audio from one seeded .cjs piece to standalone HTML, PNG, SVG, or MP4. Use when building, inspecting, profiling, replaying, or exporting seeded procedural drawings, animations, vector/plotter art, physical-synthesis soundtracks, or interactive canvas pieces. Not for packaging reusable mark libraries (style-pack), standard CRUD UI dashboards, or prompt-to-image diffusion."
-argument-hint: "[piece goal — optional seed, size, output format or style pack]"
+description: "Makes pictures, animations, films with sound, pen plotter sheets, self-contained pages, interactive pieces and 3D objects from code, and delivers a finished, checked PNG, SVG, MP4 or HTML file. Use when asked to draw, illustrate, animate or design something to look at or listen to, such as a poster, illustration, diagram, pattern, logo in motion, explainer or short film; to score it or fit sound to it; to change one thing in an existing piece and keep the rest; to bring back an earlier version; or to check, replay or export one. Not for generating images from a prompt with a model, editing filmed footage, app or dashboard interfaces, or packaging a reusable style (style-pack)."
+argument-hint: "[what to make or change — optional size, format, seed or style pack]"
 license: FSL-1.1-ALv2
 compatibility: Requires Node 22+ and the full Artifex plugin or repository clone. PNG stills, films, --png strips, flash checks and PNG/MP4 replay draw in installed Microsoft Edge (or Chrome/Chromium); doctor says what this machine can export. Zero npm dependencies; no network access required.
 metadata:
@@ -11,6 +11,17 @@ metadata:
 # Artifex
 
 Subject-neutral engine ([subject neutrality](../../docs/knowledge/subject-neutrality.md), [verification limits](../../docs/knowledge/verification-culture.md)). Art direction comes only from the brief or a requested [style pack](#named-styles).
+
+## From a request to a file
+
+Every command is `node "<library root>/tools/…"`; `<library root>` is defined under Core invariants.
+
+| Moment | Commands |
+|---|---|
+| A new piece | Write `my-piece.cjs`, then `still-cli.js "./my-piece.cjs" --check` or `film-cli.js "./my-piece.cjs" --check` saves the file, measures it and names a strip of its frames to open and look at |
+| A change | `edition.js "./my-piece.cjs" --out "./v1"` before it. Edit the piece, then `edition.js "./my-piece.cjs" --from "./v1" --out "./v2"` says what changed and what stayed the same. `--set key=value` moves a control instead, in `still-cli.js` and `film-cli.js` too |
+| An earlier version | `edition.js --check "./v2"` lists the versions a folder keeps; `edition.js --restore "./v2" --version 1 --out "./first.svg"` copies one out byte for byte |
+| A doubted file | `replay.js "./my-piece.png" --piece "./my-piece.cjs"` redraws it from the recipe inside it |
 
 ## Core invariants
 
@@ -44,7 +55,6 @@ Run `node "<library root>/tools/cli.js" --help --json` for all commands; each to
 | PNG still or SVG | `still-cli.js "./my-piece.cjs" --scale 8` or `--out "./my-piece.svg"` (`--check`; run `plotSVG` post-`replay`; [stills, checks, layers](reference/library.md#stills-checks-and-layers)) |
 | Frame-exact MP4 + audio | `film-cli.js "./my-piece.cjs" --check` (long edge 1920 px unless `--scale`) |
 | Sweeps, strips & metrics | `contact-sheet.js "./my-piece.cjs" --inspect` · `contact-sheet.js "./my-piece.cjs" 9 0.5 --png --json` |
-| Editable local folder | `edition.js "./my-piece.cjs" --out "./v1"` (`--from`, `--set`, `--settings`, `--check`, `--restore`, `--expect`) |
 | View HTML/SVG/PNG/WAV | `view.js "./file.png" --json` (`--against`, `--out`; [Node API](../../docs/apis/work.md#view-an-existing-file)) |
 | Flash / stitch / replay | `flash-cli.js "./my-piece.cjs"` · `stitch.js "./s1.mp4" "./s2.mp4" -o "./full.mp4" --joins` · `replay.js "./out.png" --piece "./my-piece.cjs"` |
 | Core export signature | `api.js field evenStreamlines` (`api.js field` lists exports) |

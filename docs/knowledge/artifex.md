@@ -1,48 +1,98 @@
 ---
 type: knowledge
-summary: "Explains what Artifex produces and how to render a first piece from a local checkout."
-related_files: ["package.json", "core/render.js", "tools/contact-sheet.js", "examples/index.js", "skills/artifex/SKILL.md"]
+summary: "Says what Artifex is for: why it exists, its mission and vision, the four promises and how each is judged, what it makes, what it refuses to do, and the rule for adding anything; read before proposing, adding or removing a feature."
+related_files: ["README.md", "AGENTS.md", "skills/artifex/SKILL.md", "docs/CONTRIBUTING.md", "docs/knowledge/subject-neutrality.md", "docs/knowledge/verification-culture.md", "tests/promise.test.js"]
 ---
 
-# Artifex
+# What Artifex is
 
-Artifex is a CommonJS library and agent skill for creating art from code. One piece can produce an interactive page, a PNG, an MP4 film (WebM where a browser cannot encode that film), or an SVG when its drawing operations support that output.
+Artifex is the workshop where a coding agent makes pictures, animations and films. You ask in a sentence and receive a finished, checked file. When you ask for a change, what you named changes and the rest stays.
 
-The library supplies deterministic randomness, geometry, colour, a piece contract, and rendering tools. It has no runtime dependencies or required network service. It does not generate images from text or judge artistic quality.
+This page says why it exists, what belongs in it and how to judge it. The rest of the repository answers to it.
 
-## Render a first piece
+## Why it exists
 
-The [README quick start](../../README.md#quick-start) gives the requirements and the first command, `npm run page`, which writes `out/index.html`. Open that file in a browser to select an example, change its seed and parameters, scrub animated pieces, and export artwork. A successful build does not establish browser compatibility; see [output formats](output-formats.md). Run these commands from the repository root. The project's full checks, `npm run check`, take several minutes; see [development](development.md).
+A coding agent can already draw with code. Working alone, it runs into the same four walls:
 
-For SVG output from the registered vector examples:
+- **It works blind.** It writes the drawing and never sees or hears the result, so the first one to look is you.
+- **It stops at code.** You asked for a film and got a script, or a page to record yourself.
+- **A correction moves everything.** Ask for twenty more leaves and every bird in the sky jumps, because one running list of random numbers fed them all.
+- **Nobody can bring it back.** The picture you approved last month is a file, and no one can make it again or make it slightly different.
 
-```shell
-npm run examples
-```
+Artifex exists to take those four walls down. What to draw, and whether it is any good, stays with the person who asked.
 
-This writes one SVG per vector example under `out/` and reports raster-only examples explicitly. To compare one example across seeds:
+## Mission
 
-```shell
-npm run seeds -- drift 9 0.5
-```
+Let anyone who can describe a picture, an animation or a film get it finished by their agent, and stay in control of it afterwards.
 
-Open `out/drift-seeds.html` to inspect seeds 1 through 9 at playhead 0.5. The command accepts a name from [`examples/index.js`](../../examples/index.js) or a path to your own piece such as `./first.cjs`.
+## Vision
 
-To compare a parameter range while holding the piece's seed fixed:
+Asking for art becomes as dependable as asking for code: you can review it, correct one thing, and make it again years later.
 
-```shell
-npm run seeds -- drift 5 0.5 --param reach
-npm run seeds -- drift 3 0.5 --param reach,turn
-```
+## The four promises
 
-Open `out/drift-param-reach.html` for a five-value strip, or `out/drift-param-reach-turn.html` for a 3-by-3 grid. Values include the declared range endpoints; the first parameter varies across columns and the second down rows. Cells show their values, paint-call count, painted-pixel bounding-box coverage (including backgrounds), and build time. See [contact-sheet metrics](command-line-tools.md#contact-sheet-sweeps-and-metrics) for their definitions and the `window.__sheet.cells` inspection data.
+| When | What you get | How it is judged |
+| --- | --- | --- |
+| **You ask** | A finished file in the format you wanted, looked at and measured before you open it | A new agent, given one sentence and no manual, delivers it on the first try |
+| **You correct it** | What you named changes, and the reply says what stayed the same | The marks, pixels, frames and sound outside the change are equal |
+| **You come back** | Any version you kept, byte for byte, ready to continue from | The restored file equals the saved one |
+| **You doubt it** | A file that holds its own recipe, and a redraw that tests it | A file that was altered fails `artifex replay` |
 
-## Make a piece
+These four are the whole product. A feature that improves none of them does not belong here, however good it is.
 
-Read the [piece API](../apis/piece-api.md) for a runnable custom piece. The [Artifex skill](../../skills/artifex/SKILL.md) explains drawing constraints, example idioms, and visual review.
+## What it makes
 
-For fixed code, data, parameters, and rendering configuration, a seed and playhead must reproduce the same frame in the same execution environment. This is an authoring requirement; the library cannot prove that arbitrary user drawing code is pure. Cross-browser pixel equality is not guaranteed.
+| Work | Delivered as |
+| --- | --- |
+| Picture | PNG or SVG |
+| Pen plotter sheet | SVG in centimetres or inches, one layer per pen |
+| Animation | MP4, or a page that plays it |
+| Film with sound | MP4 |
+| Self-contained page | One HTML file that loads nothing else |
+| Interactive piece | One HTML file, and a film of a recorded session |
+| 3D object | Any of the above, or a GLB model |
 
-The root and host-specific plugin manifests describe the same library. The Claude and Codex marketplace catalogs both use the repository root as their source. A plugin installation needs the library files alongside the skill; copying `SKILL.md` alone is insufficient. The README installs Claude Code and Codex with a sparse checkout of the folders the plugin uses: `core/`, `skills/`, `tools/`, `examples/`, `assets/`, `docs/` and the host's catalog folder, plus the files at the root. Anything a command the skills name reads at run time belongs in one of them, which is why the two fixtures `npm run browser` draws live in `tools/fixtures/`, not `tests/fixtures/`.
+[`tests/promise.test.js`](../../tests/promise.test.js) makes each of these from a folder outside the library, lives the four promises and plants the fault each one prevents. A browser draws the PNG and MP4 files, so `npm run browser` checks those.
 
-See [development](development.md) for checks and source entry points, and [LICENSE](../../LICENSE) for the Functional Source License (FSL-1.1-ALv2).
+## What it does not do
+
+- **Generate images with a model.** Every mark comes from code you can read and change.
+- **Edit footage.** It makes films. It does not cut, grade or caption video that somebody recorded.
+- **Give you an editor to click in.** You talk to your agent. The controls on a page are for looking and for choosing values.
+- **Decide taste.** It assumes no subject and prescribes no composition, palette, story or mood; see [subject neutrality](subject-neutrality.md). A style worth keeping is packed and installed as a [style pack](../apis/style-packs.md), never built in.
+- **Promise cheaper, faster or prettier.** Those depend on the agent, the request and the eye of whoever looks.
+
+## How it is built
+
+1. **The agent is the user.** One command carries the whole intent. Its reply shows the effect, says what was not checked and names the next step.
+2. **The same recipe draws the same picture.** Every random number has an address, so adding one thing never moves another.
+3. **Tools check facts, people judge art.** A tool may say that a frame is empty, a film flashes or a file does not match its recipe. It never scores a picture.
+4. **Unknown is not a pass.** What could not be measured is reported as unknown.
+5. **Nothing to install and nothing sent away.** Node and the browser already on the machine, with no account, service or dependency.
+6. **A delivery carries only what it uses.** A page holds the modules its piece reaches and no more.
+
+## What may be added
+
+Name the promise it improves and show the improvement against doing without it. Then:
+
+- **A function in `core/`** needs all four: the fault it fixes appears in at least three finished pieces; no existing function solves it in about ten lines; writing it correctly by hand is long or has a known trap; and an agent uses it when one line names it.
+- **A command or an option** replaces steps that agents already take by hand.
+- **A check** measures a fact and fails on a planted fault.
+- **A style** is never added to the library. It is a style pack.
+
+An idea that does not pass is dropped with its reason and with what would reopen it.
+
+`main` is the only line of development. An experiment stays out of the repository until it passes; then it lands whole, with its tests and its documentation.
+
+## Limits to know before you rely on it
+
+- A piece is a program, and the library cannot prove that arbitrary drawing code is pure. `artifex replay` tests the file instead.
+- The same source, machine and browser draw the same picture; a GPU may move a few pixels by a few levels. Other browsers can differ. See [verification limits](verification-culture.md).
+- SVG files and pages need only Node. PNG and MP4 files need Microsoft Edge, Chrome or Chromium on the machine.
+- The checks find empty frames, flashes, broken recipes and faults in the contract. They cannot say whether the picture is good, so look at it.
+
+## Where to go next
+
+- Use it: the [README](../../README.md).
+- Write a piece: the [piece API](../apis/piece-api.md).
+- Change the project: [contributing](../CONTRIBUTING.md).

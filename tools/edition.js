@@ -9,11 +9,12 @@ const { parseArgs, isDeepStrictEqual } = require('node:util');
 const { cli, success } = require('./record.js');
 const { callerDirectory, loadExternal, slash, quote, hint } = require('./piece-input.js');
 const { compareFiles, describe } = require('./lib/changes.js');
+const { settings } = require('./lib/settings.js');
 const { bundle, html, checkParses } = require('./build-page.js');
 const replayMod = require('./replay.js');
 const { VERSION, frameCount, frameDen, frameIndex, frameT } = require('../core/piece.js');
 
-const USAGE = 'usage: artifex edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--frame N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--studio ID] [--expect SHA256] [--history-bytes N]] [--reference ID] [--session FILE] [--json] | artifex edition --check DIR [--expect SHA256] [--json] | artifex edition --restore DIR --expect SHA256 --out NEW_FILE [--json]';
+const USAGE = 'usage: artifex edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--frame N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--studio ID] [--expect SHA256] [--history-bytes N]] [--reference ID] [--session FILE] [--json] | artifex edition --check DIR [--expect SHA256] [--json] | artifex edition --restore DIR [--version N] [--expect SHA256] --out NEW_FILE [--json]';
 const examples = [
   'Save a version. Then edit the piece, or add --set, and save the next one from it. The reply says what stayed the same.',
   '  artifex edition ./piece.cjs --out v1',
@@ -26,8 +27,9 @@ const examples = [
   '  artifex edition ./piece.cjs --from v1 --frame 4 --out v2',
   'Have just a still and the trusted code that drew it? Load its settings before changing a control.',
   '  artifex edition ./revision.cjs --settings ./art.svg --set width=160 --out v2',
-  'Copy exact current or archived artwork by its saved artwork or receipt SHA-256. No code runs.',
-  '  artifex edition --restore v2 --expect SHA256 --out recovered.svg',
+  'See the versions a folder keeps, then copy one out byte for byte. No code runs.',
+  '  artifex edition --check v3',
+  '  artifex edition --restore v3 --version 1 --out first.svg',
 ];
 const refuse = (message) => new Error('edition: ' + message + '\n' + USAGE);
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -36,7 +38,7 @@ const digestOf = (external) => external.piece[Symbol.for('artifex.sourceDigest')
 
 function optionsOf(args) {
   const options = { help: { type: 'boolean', short: 'h' }, json: { type: 'boolean' }, set: { type: 'string', multiple: true } };
-  for (const name of ['out', 'format', 'seed', 'frame', 'from', 'studio', 'reference', 'check', 'restore', 'expect', 'session', 'settings', 'history-bytes']) options[name] = { type: 'string' };
+  for (const name of ['out', 'format', 'seed', 'frame', 'from', 'studio', 'reference', 'check', 'restore', 'version', 'expect', 'session', 'settings', 'history-bytes']) options[name] = { type: 'string' };
   const normalized = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -70,12 +72,15 @@ function optionsOf(args) {
   if (values.help) return { help: true, json: Boolean(values.json) };
   if (values.expect) values.expect = values.expect.toLowerCase();
   if (values.restore) {
-    if (positionals.length || !values.out || !/^[a-f0-9]{64}$/.test(values.expect)
-        || [...seen].some((k) => !['restore', 'out', 'expect', 'json'].includes(k))) {
-      throw refuse('use --restore DIR with a saved --expect SHA256 and --out NEW_FILE only');
+    if (positionals.length || [...seen].some((k) => !['restore', 'version', 'out', 'expect', 'json'].includes(k))) {
+      throw refuse('--restore copies one version out of a folder and takes only --version, --expect and --out');
     }
+    if (!values.out) throw refuse('name the file to write with --out NEW_FILE');
+    if (values.version && !/^[1-9]\d*$/.test(values.version)) throw refuse('--version takes the number of a version, 1 for the first, got ' + values.version);
+    if (values.expect && !/^[a-f0-9]{64}$/.test(values.expect)) throw refuse('--expect takes the 64 characters of a saved SHA-256. To choose by number, use --version N');
     return values;
   }
+  if (values.version) throw refuse('--version chooses what --restore DIR copies');
   if (values.check !== undefined) {
     if (positionals.length || [...seen].some((k) => !['check', 'expect', 'json'].includes(k))) throw refuse('--check only reads a folder, optionally with --expect');
     return values;
@@ -162,7 +167,7 @@ function ancestors(dir, saved) {
     const row = historyRow({ ...prior, id }, child.clock === undefined);
     if (!Array.isArray(prior.history) || !isDeepStrictEqual([...prior.history, row], child.history)
         || (child.sourceDigest !== prior.sourceDigest) !== (child.fork === true)) throw refuse('inconsistent edition history at ' + receipt);
-    result.push({ receipt, artwork, id, index: i });
+    result.push({ receipt, artwork, id, index: i, edits: prior.change?.edits });
     child = prior;
   }
   if (Object.keys(files).filter((name) => name.startsWith('archive/')).length !== result.slice(1).reduce((count, item) => count + (item.receipt ? 2 : 1), 0)
@@ -224,16 +229,26 @@ function requireNewPath(dest) {
   }
 }
 
-// Only a saved receipt's actual bytes can bind an approval to the artwork it listed.
-function restore(dir, expected, dest) {
-  const { saved, chain } = inspectArchive(dir);
-  const { id, files, format } = saved;
-  const art = 'art.' + format, previous = 'previous.' + format;
+/**
+ * The versions a folder keeps, newest first, numbered from 1 for the first one ever saved.
+ * One whose receipt is gone has no `id`: only a receipt's actual bytes tie an approval to its artwork.
+ */
+function versionsOf({ saved, chain }) {
+  const { id, files, format, history, change } = saved;
+  return [{ id, artwork: 'art.' + format, index: history.length, edits: change?.edits }, ...chain]
+    .map(({ id, artwork, index, edits }) => ({ version: index + 1, ...(id && { id }), artworkDigest: files[artwork], file: artwork, ...(edits && { edits }) }));
+}
+
+// Without --version or --expect it is the folder's own version. A saved SHA-256 binds the copy to what was approved.
+function restore(dir, { version, expect }, dest) {
+  const archive = inspectArchive(dir), kept = versionsOf(archive);
+  const { files, format, history } = archive.saved;
   if (path.extname(dest).toLowerCase() !== '.' + format) throw refuse('give the recovered file a .' + format + ' extension');
-  const candidates = [{ id, artwork: art }, ...chain];
-  const match = candidates.find((item) => expected === item.id || expected === files[item.artwork]);
-  if (!match) throw refuse('no current or previous match, use the saved artwork SHA-256 or check the original folder');
-  const file = match.artwork, matchedBy = expected === match.id ? 'receipt' : 'artwork';
+  const pool = version ? kept.filter((item) => item.version === Number(version)) : expect ? kept : kept.slice(0, 1);
+  if (!pool.length) throw refuse('version ' + version + ' is not in that folder, which keeps ' + kept.map((item) => item.version).reverse().join(', '));
+  const match = expect ? pool.find((item) => expect === item.id || expect === item.artworkDigest) : pool[0];
+  if (!match) throw refuse('no version there matches that SHA-256, use the saved artwork SHA-256 or check the original folder');
+  const { file } = match, matchedBy = !expect ? 'number' : expect === match.id ? 'receipt' : 'artwork';
   requireNewPath(dest);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   const stage = fs.mkdtempSync(path.join(path.dirname(dest), '.edition-'));
@@ -244,8 +259,7 @@ function restore(dir, expected, dest) {
     if (digest !== files[file]) throw refuse('artwork changed while reading');
     // A hard link publishes the checked file in one step and cannot replace a competing output.
     fs.linkSync(copy, dest);
-    return { check: 'restore', slot: file === art ? 'current' : file === previous ? 'previous' : 'ancestor', matchedBy,
-      artworkDigest: digest, outputs: [{ path: dest, bytes }] };
+    return { check: 'restore', version: match.version, versions: history.length + 1, matchedBy, artworkDigest: digest, outputs: [{ path: dest, bytes }] };
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }
@@ -288,20 +302,12 @@ function carry({ recipe, defaults }, piece) {
 
 function revision(piece, source, opts, base) {
   const params = Object.create(null);
-  const changed = new Map();
-  for (const item of opts.set || []) {
-    const at = item.lastIndexOf('=');
-    const key = item.slice(0, at), raw = item.slice(at + 1);
-    if (at < 1 || !Object.hasOwn(piece.params, key)) throw refuse('unknown setting ' + item + ', available keys are ' + Object.keys(piece.params).join(', '));
-    if (changed.has(key)) throw refuse('give ' + key + ' only once');
-    if (!raw.trim() || !Number.isFinite(Number(raw))) throw refuse('give a finite number for ' + key);
-    changed.set(key, Number(raw));
-  }
+  const changed = settings(piece, opts.set || [], refuse);
   for (const [key, spec] of Object.entries(piece.params)) {
-    const carried = !changed.has(key) && base && Object.hasOwn(base.params, key);
-    const value = changed.has(key) ? changed.get(key) : carried ? base.params[key] : spec.value;
-    if (!Number.isFinite(value) || value < spec.min || value > spec.max) {
-      throw refuse(key + ' must be in [' + spec.min + ', ' + spec.max + ']' + (carried ? ', and the version before set it to ' + value + '. Add --set ' + key + '=N' : ''));
+    const set = Object.hasOwn(changed, key), carried = !set && base && Object.hasOwn(base.params, key);
+    const value = set ? changed[key] : carried ? base.params[key] : spec.value;
+    if (carried && !(value >= spec.min && value <= spec.max)) {
+      throw refuse(key + ' must be in [' + spec.min + ', ' + spec.max + '], and the version before set it to ' + value + '. Add --set ' + key + '=N');
     }
     params[key] = value;
   }
@@ -393,8 +399,8 @@ function view(record, prior, piece, digest) {
     + '<small>ARTIFEX / LOCAL EDITION ' + record.studioId.slice(0, 8) + '</small><h1>' + escapeHtml(recipe.piece) + '</h1>'
     + (record.change ? '<strong>' + escapeHtml(changedText(record.change)) + '</strong><p>' + escapeHtml(describe(record.change, 'the previous version')) + '</p>' : '') + '<p>Replay of this edition · ' + escapeHtml(scope) + '</p>'
     + '<main>' + (prior ? panel('Previous', prior, 'previous') : '') + panel('Current', record, 'art') + '</main>'
-    + (prior ? '<p>To recover a file without running code, replace SHA256 with the artwork or receipt hash saved at approval.</p>'
-      + '<code>artifex edition --restore . --expect SHA256 --out ../recovered.' + format + '</code>' : '')
+    + (prior ? '<p>To copy the previous version out byte for byte, without running code. Add --expect with the artwork or receipt SHA-256 saved at approval to prove it is the one approved.</p>'
+      + '<code>artifex edition --restore . --version ' + record.history.length + ' --out ../version-' + record.history.length + '.' + format + '</code>' : '')
     + (edit || '')
     + (record.settingsDigest ? '<p>The imported file provided settings. Replay checked the new artwork. Its embedded source details may differ from the imported file.</p>' : '')
     + (recipe.session ? '<p>Revise a recording with --set to keep the input log and seed.</p>'
@@ -559,14 +565,18 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), print
   if (opts.help) return print(opts.json ? success('edition', { usage: USAGE, examples }) : [USAGE, '', ...examples].join('\n'));
   const dir = path.resolve(cwd, opts.check || opts.out);
   if (opts.restore) {
-    const result = restore(path.resolve(cwd, opts.restore), opts.expect, dir);
-    print(opts.json ? success('edition', result) : 'edition: recovered the ' + result.slot + ' artwork at ' + dir
-      + ' by ' + result.matchedBy + ' SHA-256. No piece code ran.\nArtwork SHA-256: ' + result.artworkDigest);
+    const result = restore(path.resolve(cwd, opts.restore), opts, dir);
+    print(opts.json ? success('edition', result) : 'edition: copied version ' + result.version + ' of ' + result.versions + ' to ' + dir
+      + (result.matchedBy === 'number' ? ', as the folder recorded it' : ', matching the ' + result.matchedBy + ' SHA-256 you gave')
+      + '. No piece code ran.\nArtwork SHA-256: ' + result.artworkDigest);
     return result;
   }
-  let saved;
-  if (opts.check) saved = inspect(dir, opts.expect);
-  else {
+  let saved, versions;
+  if (opts.check) {
+    const archive = inspectArchive(dir, opts.expect);
+    saved = archive.saved;
+    versions = versionsOf(archive);
+  } else {
     const from = opts.from && path.resolve(cwd, opts.from);
     const archive = from && inspectArchive(from, opts.expect);
     const prior = archive?.saved;
@@ -596,20 +606,23 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), print
     }
   }
   const file = (name) => path.join(dir, name);
+  const back = saved.history.length && hint('edition', '--restore', quote(dir), '--version', String(saved.history.length), '--out', '"<new file>.' + saved.format + '"');
   const redraw = hint('replay', quote(file('art.' + saved.format)), '--piece', quote(file('revision.cjs')), '--json');
   const summary = opts.check ? 'Inventory matches' + (opts.expect ? ' the pinned receipt' : ' the local receipt') + '. No piece code ran. Artwork was not redrawn.' : saved.scope;
   const record = {
     artworkDigest: saved.files['art.' + saved.format], previousArtworkDigest: saved.files['previous.' + saved.format],
-    ...saved, directory: dir, check: opts.check ? 'inventory' : 'replay', pinned: Boolean(opts.check && opts.expect), ...(opts.from && opts.expect && { pinnedParent: opts.expect }), summary,
+    ...saved, ...(versions && { versions }), directory: dir, check: opts.check ? 'inventory' : 'replay', pinned: Boolean(opts.check && opts.expect), ...(opts.from && opts.expect && { pinnedParent: opts.expect }), summary,
     redraw, outputs: ['index.html', 'art.' + saved.format, 'studio.html', 'edition.json'].map((name) => ({ path: file(name), bytes: fs.statSync(file(name)).size })),
   };
   print(opts.json ? success('edition', record) : [
     'edition: ' + summary,
     ...(saved.change && !opts.check ? [changedText(saved.change), describe(saved.change, path.basename(path.resolve(cwd, opts.from)))] : []),
     'View ' + file('index.html'), 'Artwork SHA-256: ' + record.artworkDigest,
-    ...(record.previousArtworkDigest ? ['Previous artwork SHA-256: ' + record.previousArtworkDigest] : []),
+    ...(versions ? ['Versions in this folder, newest first:', ...versions.map(({ version, artworkDigest, edits }) =>
+      '  ' + version + '  ' + artworkDigest.slice(0, 12) + '  ' + (edits ? edits.join(', ') || 'no change' : version === 1 ? 'the first' : 'changes not recorded'))] : []),
     'Keep this folder private. Save the receipt SHA-256 separately: ' + saved.id,
     ...(opts.check ? [] : ['For a change, edit the piece or add --set key=value, then run ' + hint('edition', quote(path.resolve(cwd, opts.piece)), '--from', quote(dir), '--out', '"<new folder>"')]),
+    ...(back ? ['To copy an earlier version out, run ' + back] : []),
     'After reviewing the source, redraw with ' + redraw,
   ].join('\n'));
   return record;
