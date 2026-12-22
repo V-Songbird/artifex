@@ -27,7 +27,7 @@ Or, from a terminal with the GitHub CLI signed in:
 gh workflow run check.yml --ref <branch>
 ```
 
-A manual run starts the thirty `Mutations (<k>/30)` jobs and `Check (ubuntu-latest)` side by side. The run passes only when every shard passes. Starting it again on the same branch cancels the earlier run, and so does a push to `main` while it runs on `main`, because the workflow cancels an older run for the same ref.
+A manual run starts the ten `Mutations (<k>/10)` jobs and `Check (ubuntu-latest)` side by side. The run passes only when every shard passes. Starting it again on the same branch cancels the earlier run, and so does a push to `main` while it runs on `main`, because the workflow cancels an older run for the same ref.
 
 A manual run is expensive. Its cost grows with the number of registered mutations. Each mutation in `tests/negative.js` has one `expect:` line, so this command counts them:
 
@@ -35,24 +35,24 @@ A manual run is expensive. Its cost grows with the number of registered mutation
 grep -c "^    expect:" tests/negative.js
 ```
 
-In PowerShell, use `(Select-String -Path tests/negative.js -Pattern '^    expect:').Count`. A filtered run of `npm run negative` also names the total in its control line, as `<n> of <total> mutations selected`, after it has run the whole suite once. The first full run on the hosted Linux runner, on 2026-11-17 with 1,249 mutations, measured 49 to 108 seconds per mutation by shard and 18 to 34 minutes of control in each shard, so a whole run takes roughly 17 to 37 runner hours across its shards. To run a subset locally instead, use `npm run negative -- --file <path>` or `--expect <text>`, described in [the mutation suite](verification.md#the-mutation-suite).
+In PowerShell, use `(Select-String -Path tests/negative.js -Pattern '^    expect:').Count`. A filtered run of `npm run negative` also names the total in its control line, as `<n> of <total> mutations selected`, after it has run the whole suite once. To run a subset locally instead, use `npm run negative -- --file <path>` or `--expect <text>`, described in [the mutation suite](verification.md#the-mutation-suite).
 
 ## Shards
 
-Each `Mutations (<k>/30)` job has a 180-minute cap. A shard holds every thirtieth mutation in registry order, so its size is the registry's count divided by thirty, rounded up. Each shard first runs the whole suite as its control, then runs each test file that its mutations need alone, once, a few minutes more. Each mutation then runs only the file that holds its expected test.
+Each `Mutations (<k>/10)` job has a 60-minute cap. A shard holds every tenth mutation in registry order, so its size is the registry's count divided by ten, rounded up. Each shard first runs the whole suite as its control, then runs each test file that its mutations need alone, once. It then judges its mutations on four copies at a time (`--jobs 4`), trying each one's expected test alone before anything wider.
 
-To size shards, take the rates the first full run measured: up to 34 minutes of control, then up to 108 seconds per mutation on the slowest runner. At those rates a 180-minute shard fits about 80 mutations, or about 2,400 across thirty shards. Six shards of 90 minutes judged 456 of 1,249 mutations on that run before every shard hit its cap, and twenty shards of 180 minutes judged 1,160 of 1,657 on 2026-12-09: six shards of 83 mutations hit the cap. The time per mutation grows with the slowest test files that hold expected tests, such as `tests/replay.test.js` and `tests/examples.test.js`. Add shards, in the matrix, the job name and the run step, when the longest shard job nears its cap. Each mutation-suite subprocess also keeps the finite runner deadline described in [the mutation suite](verification.md#the-mutation-suite). The workflow sets `ARTIFEX_NEGATIVE_TIMEOUT_MS` to 900000 for that job: the first manual run, on 2026-11-16, stopped in every shard because one whole-suite run takes about six minutes on a hosted runner, over the 300-second default.
+Add shards, in the matrix, the job name and the run step, when the longest shard job nears its cap. The time per mutation grows with the slowest expected tests, such as those of `tests/replay.test.js` and `tests/examples.test.js`. Each mutation-suite subprocess also keeps the finite runner deadline described in [the mutation suite](verification.md#the-mutation-suite). The workflow sets `ARTIFEX_NEGATIVE_TIMEOUT_MS` to 900000 for that job: the first manual run, on 2026-11-16, stopped in every shard because one whole-suite run takes about six minutes on a hosted runner, over the 300-second default.
 
 ## Checking a workflow change
 
-The project has no YAML parser, so no local check reads `.github/workflows/check.yml`. GitHub parses it when you push it, and a file it cannot parse fails its run before any job starts. To see the jobs GitHub parsed from the file, open a run of it:
+`tests/negative-runner.test.js` fails when this page and the workflow name different shards, parallel copies or caps. The project has no YAML parser, so no local check reads the rest of `.github/workflows/check.yml`. GitHub parses it when you push it, and a file it cannot parse fails its run before any job starts. To see the jobs GitHub parsed from the file, open a run of it:
 
 ```bash
 gh run list --workflow check.yml --limit 1
 gh run view <run id>
 ```
 
-`gh run view` lists the jobs of the run, including jobs the run skipped. On a push, the skipped mutation shards appear as one job, under the unexpanded name `Mutations (${{ matrix.shard }}/20)`. `gh workflow view check.yml` shows only recent runs, and `--yaml` shows the file as written, not as parsed.
+`gh run view` lists the jobs of the run, including jobs the run skipped. On a push, the skipped mutation shards appear as one job, under the unexpanded name `Mutations (${{ matrix.shard }}/10)`. `gh workflow view check.yml` shows only recent runs, and `--yaml` shows the file as written, not as parsed.
 
 ## Branch rules
 

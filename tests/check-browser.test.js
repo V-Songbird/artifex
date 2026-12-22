@@ -950,7 +950,7 @@ test('a one-thread export hashes the frames and samples of the pass that made th
   assert.deepEqual(await run(() => pass(frames, samples)), first);
 });
 
-test('a browser run compares its pool pieces from one thread and from a pool, requires all but drift\'s, and other forced runs compare none', async (t) => {
+test('a browser run compares its pool pieces from one thread and from a pool, requires each film to repeat, and other forced runs compare none', async (t) => {
   const films = (conversion) => ({ readout: { offered: 'mp4', frames: 48, conversion, rasterizer: conversion === 'cpu' ? 'gpu' : null, contextLost: true } });
   const phases = [], asked = [];
   const context = () => ({
@@ -978,22 +978,29 @@ test('a browser run compares its pool pieces from one thread and from a pool, re
   const film = { conversion: 'encoder', bytes: 9, sha: 'a'.repeat(64) };
 
   const report = await run({}, {});
-  assert.deepEqual(POOL_PIECES[''], [{ name: 'readout', required: true }, { name: 'drift', required: false }]);
+  assert.deepEqual(POOL_PIECES[''], [{ name: 'readout', required: true }, { name: 'drift', required: true }]);
   assert.deepEqual(asked, four(['readout', 'drift']).map((call) => [...call, undefined]));
   assert.deepEqual(phases.filter((phase) => phase.startsWith('pool')), ['readout', 'drift'].flatMap((name) =>
     ['one thread', '8 workers', 'one thread', '8 workers'].map((arm) => 'pool comparison ' + name + ', ' + arm)), 'each export gets its own phase');
   assert.deepEqual(report.poolComparison, POOL_PIECES[''].map((p) => ({ ...p, workers: 8, result: 'matches', why: null, films: [film, film, film, film] })));
-  assert.match(await summary(report), /; readout's film held the same bytes from one thread and from 8 frame workers; drift's film, reported but not required, held the same bytes from one thread and from 8 frame workers; owned browser/);
+  assert.match(await summary(report), /; readout's film held the same bytes from one thread and from 8 frame workers; drift's film held the same bytes from one thread and from 8 frame workers; owned browser/);
   await assert.rejects(run({}, {}, 'readout', pool, B), { message: /^browser: readout: film 2 of 4, from 8 frame workers, holds 9 bytes, sha256 b+, and the one-thread film/ });
   await assert.rejects(run({}, {}, 'readout', second, B), { message: /^browser: readout: its one-thread film does not repeat/ });
 
-  // drift's bytes fail nothing, whatever they are, but a pool that did not draw its film does.
+  // A failure on the second film retains the passing film and the four failing hashes.
   for (const [at, result, said] of [
-    [pool, 'differs', /; drift's film, reported but not required, differed between one thread, which repeated, and 8 frame workers; owned/],
-    [second, 'control did not repeat', /; drift's film, reported but not required, was not compared with 8 frame workers \(drift: its one-thread film does not repeat \(.*\), so a pool cannot be compared with it: the frames handed to the encoder differ, 1 of 2 from frame 1, and its encoded video from sample 1\); owned/],
+    [pool, 'differs', /; drift's film differed between one thread, which repeated, and 8 frame workers; owned/],
+    [second, 'control did not repeat', /; drift's film was not compared with 8 frame workers \(drift: its one-thread film does not repeat \(.*\), so a pool cannot be compared with it: the frames handed to the encoder differ, 1 of 2 from frame 1, and its encoded video from sample 1\); owned/],
   ]) {
     const hashed = (last) => ({ frames: ['0', last], video: ['p', last] });
-    const odd = await run({}, hashed('q'), 'drift', at, { ...B, ...hashed('x') });
+    let odd;
+    await assert.rejects(run({}, hashed('q'), 'drift', at, { ...B, ...hashed('x') }), (error) => {
+      assert.match(error.message, /^browser: drift: /);
+      assert.equal(error.poolFailed, true);
+      odd = error.report;
+      return true;
+    });
+    assert.equal(odd.poolComparison[0].result, 'matches');
     assert.equal(odd.poolComparison[1].result, result);
     assert.match(odd.poolComparison[1].why, /^drift: /);
     assert.deepEqual(odd.poolComparison.flatMap((p) => p.films.map((f) => Object.keys(f).join())), Array(8).fill('conversion,bytes,sha'), 'no list of hashes is in the report');
@@ -2784,7 +2791,7 @@ test('a run whose page or fixture Edge failed only to clean up still replays eve
   t.mock.method(console, 'log', (line) => logged.push(line));
   await assert.rejects(main([], () => runBrowserCheck({ pagePath }, { edge: async () => { throw stuck('page', await checked()); }, replay, dir }), dir),
     { message: /^browser: stride: its film DIFFERS on replay: frame 3 .*\nbrowser: cleanup failed: profile page: EBUSY$/ });
-  assert.match(logged[0], /and DIFFERS on replay; readout's film held the same bytes from one thread and from 8 frame workers; drift's film, .*; cleanup failed$/);
+  assert.match(logged[0], /and DIFFERS on replay; readout's film held the same bytes from one thread and from 8 frame workers; drift's film held the same bytes from one thread and from 8 frame workers; cleanup failed$/);
 });
 
 test('checkPlayFixture records parameter-slider session preservation and fails when moving a slider resets or mismatches', async (t) => {

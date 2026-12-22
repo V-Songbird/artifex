@@ -141,7 +141,8 @@ A pooled film is the same film drawn by one thread and by eight workers, on the 
 | A layer clipped to its box (`g.clip()`) drawn at a new scale on every frame (`exact zoom 2 s`) | No, on GPU and CPU; `HTMLCanvasElement` and `OffscreenCanvas` can rasterize a fractional `g.clip()` edge differently |
 | A layer that moves by whole pixels inside the canvas, clipped or painted past its box | No, on GPU and CPU |
 | A still layer painted past its box, at two scales in every frame or partly off the canvas | No, on GPU and CPU |
-| `drift` and `growth` | No on GPU-backed canvases; Yes on canvases kept in memory |
+| `drift` | Yes; it paints on a memory canvas of its own |
+| `growth` | No on GPU-backed canvases; Yes on canvases kept in memory |
 
 Neither a match nor a repeat is certain on GPU-backed canvases. A film that matches can still differ in a single frame now and then, and a pooled film that does not match one thread may also differ from another pooled film of the same recipe (see [the earlier one-off differences](#the-earlier-one-off-differences)).
 
@@ -158,8 +159,7 @@ Neither a match nor a repeat is certain on GPU-backed canvases. A film that matc
 
 | Run | Film | What the check does |
 | --- | --- | --- |
-| Default | `readout` | Requires the same bytes all four times. |
-| Default | `drift` | Reports `matches`, `differs` or `control did not repeat`. Different bytes don't fail the run. |
+| Default | `readout` and `drift` | Requires the same bytes all four times for each film. |
 | `--force no-webgl2` | `readout`, and a built-in test film made of sprites, a soft patch and a shown image | Requires the same bytes all four times for each film. |
 
 The check hashes the frames that each one-thread export hands to the encoder, after conversion, and the video samples it returns. If the two one-thread films differ, the reason in `poolComparison` and the summary line says which of these applies:
@@ -175,7 +175,9 @@ Films with the same bytes count as a repeat even if their frames differ, because
 
 Other `--force` runs skip the comparison. With `--allow-fallback`, a film that fell back, or whose exports took different routes, is reported as `not comparable`, which neither fails the run nor counts as a match. Without it, either one fails the run. A pool that didn't start, or whose frames the page drew again, always fails.
 
-Pooled films of `drift` and `growth` differ from one thread on GPU-backed canvases even when the one-thread film repeats, and `drift`'s one-thread film also sometimes fails to repeat. On a canvas kept in memory (`willReadFrequently: true` without GPU promotion), both match byte for byte, and direct draws on `HTMLCanvasElement` and `OffscreenCanvas` give the same pixels. So the pooled differences on `drift` and `growth` come from Edge's GPU 2D rasterizer not repeating ([films that do not repeat](#films-that-do-not-repeat)), not from a worker. The default stays at one thread and `drift` stays reported-only until `drift` can pass as a required comparison: moving canvases to memory would change one-thread output and give up the GPU drawing speedup described in [colour routes and recovery](#colour-routes-and-recovery).
+`drift` paints its paper and overlapping washes on a memory canvas at the size asked for, then copies the finished frame, on the page and in a worker alike. That canvas takes width x height x 4 bytes, about 2.8 MB at 1000 x 700. An export of `drift` saved by 0.5.0 or earlier was drawn on the GPU and can differ from a fresh one.
+
+Other pieces keep their own route. A pooled film of `growth` differs from one thread on GPU-backed canvases even when the one-thread film repeats, and matches byte for byte on a canvas kept in memory (`willReadFrequently: true` without GPU promotion), so the difference comes from Edge's GPU 2D rasterizer not repeating ([films that do not repeat](#films-that-do-not-repeat)), not from a worker. The default stays at one thread, because moving every canvas to memory would change one-thread output and give up the GPU drawing speedup described in [colour routes and recovery](#colour-routes-and-recovery).
 
 ### Which failures the report names
 
@@ -214,7 +216,7 @@ Films of one recipe that differ in their bytes for these reasons still match on 
 
 #### The earlier one-off differences
 
-A pooled or one-thread film that normally repeats can differ from its own earlier export in a single frame now and then, on the GPU conversion and occasionally on the CPU conversion. Such a one-off changes the drawn frame, and the video differs from that frame on when the change is large enough for the encoder to keep. Most one-offs change a single drawn frame and the encoder rounds it away, leaving the film bytes unchanged. `drift` differs most often, and a long unclipped zoom can too. The cause is the GPU drawing, as in [films that do not repeat](#films-that-do-not-repeat); a rare one-off cannot be ruled out in any film drawn on a GPU-backed canvas.
+A pooled or one-thread film that normally repeats can differ from its own earlier export in a single frame now and then, on the GPU conversion and occasionally on the CPU conversion. Such a one-off changes the drawn frame, and the video differs from that frame on when the change is large enough for the encoder to keep. Most one-offs change a single drawn frame and the encoder rounds it away, leaving the film bytes unchanged. `drift` did most often while it drew on the GPU, and a long unclipped zoom can too. The cause is the GPU drawing, as in [films that do not repeat](#films-that-do-not-repeat); a rare one-off cannot be ruled out in any film drawn on a GPU-backed canvas.
 
 ### Drawing without the GPU
 
@@ -224,12 +226,12 @@ A pooled or one-thread film that normally repeats can differ from its own earlie
 | --- | --- |
 | `software`, 5 launches | Every frame the same bytes in all 5 |
 | `gpu`, 2 launches | Within 1 level; 3 frames differ |
-| `software` against `gpu` | Up to 255 levels, mean 0.69; lowest PSNR 29.15 dB (`drift`), 20 of 63 frames under 40 dB |
+| `software` against `gpu` | Up to 255 levels, mean 0.69; lowest PSNR 29.15 dB (`drift`, while it drew on the GPU), 20 of 63 frames under 40 dB |
 | `software` with and without `--disable-gpu` as well | Identical |
 
 Two `software` exports of `settle` gave the same MP4 bytes, and so did two of `stride`, where two `gpu` exports of each differed. It costs time, almost all of it in the flash count: `settle` (6 s, 1788 x 1920) exported at 1.4 times real time against 2.6, and `stride` (8 s, 1920 x 1080) at 0.67 against 3.1, its flash count taking 8 to 9 s against 0.06.
 
-Software and GPU frames are not interchangeable under replay. A `drift` PNG drawn with `software` replays identical with `--raster software` and fails on the GPU at 29.26 dB, under the 40 dB PNG floor. A `drift` film drawn with `software` replays within 48.6 dB with `--raster software` and fails on the GPU at 27.9 dB, under the 30 dB film floor; a `stride` film passes either way. So `npm run still` and `npm run film` with `--raster software` suggest the replay with `--raster software`.
+Software and GPU frames are not interchangeable under replay. While `drift` drew on the GPU, its PNG drawn with `software` replayed identical with `--raster software` and failed on the GPU at 29.26 dB, under the 40 dB PNG floor. Its film drawn with `software` replayed within 48.6 dB with `--raster software` and failed on the GPU at 27.9 dB, under the 30 dB film floor; a `stride` film passes either way. So `npm run still` and `npm run film` with `--raster software` suggest the replay with `--raster software`.
 
 These are measurements on one machine. Whether `software` gives the same bytes on a second machine with the same Edge was not measured: draw the same still with `npm run still -- <piece> --raster software` on each machine and compare the PNG files' hashes, or replay one machine's PNG on the other with `--raster software`, which says "identical to the redraw" when every pixel matches.
 

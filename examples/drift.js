@@ -133,7 +133,8 @@ module.exports = {
     }],
   ],
 
-  draw(g, s, t) {
+  draw(surface, s, t) {
+    const g = paperFor(surface);
     const R = rng(s.seed);
 
     // The paper and its ground are the same on every frame: one static layer.
@@ -237,8 +238,35 @@ module.exports = {
     }
 
     g.globalAlpha = 1;
+    if (g !== surface) {
+      surface.save();
+      try {
+        surface.resetTransform();
+        surface.drawImage(g.canvas, 0, 0);
+      } finally { surface.restore(); }
+    }
   },
 };
+
+// Edge can rasterize these overlapping washes differently even on two passes
+// of the same frame. Paint them together with their paper in memory, at the
+// destination's device resolution, then copy once. Keep the canvas across
+// frames so the ground layer still caches. Recorders receive the marks directly.
+const papers = new WeakMap();
+function paperFor(surface) {
+  if (typeof OffscreenCanvas !== 'function' || surface.canvas?.getContext?.('2d') !== surface) return surface;
+  const { width, height } = surface.canvas;
+  if (!width || !height) return surface;
+  let g = papers.get(surface);
+  if (!g || g.canvas.width !== width || g.canvas.height !== height) {
+    g = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
+    papers.set(surface, g);
+  }
+  g.resetTransform();
+  g.clearRect(0, 0, width, height);
+  g.setTransform(surface.getTransform());
+  return g;
+}
 
 /** One filled outline through a stroke's laid points `[x, y, r, a, k]`, `a` the
  *  normal at each and `k` its index on the path, `width(r, k)` its half-width,

@@ -1194,13 +1194,11 @@ async function crashPartway(client, context, exported) {
 // installs ('' for none); any other forced run compares none. A required film
 // must hold the same bytes either way: readout draws through a static layer,
 // and on the CPU route scratchExamples' piece through every other kind of scratch
-// canvas that takes its surface's attributes. drift's is only reported. In Edge
-// its pooled films, and growth's, differ even where the one-thread film
-// repeats, and drift's one-thread film sometimes does not repeat. Frame workers
-// cannot become the default until drift is required here and passes.
+// canvas that takes its surface's attributes. drift paints overlapping washes
+// on its own canvas before compositing them onto the film.
 const POOL_SCRATCH = 'pool-scratch';
 const POOL_PIECES = {
-  '': [{ name: 'readout', required: true }, { name: 'drift', required: false }],
+  '': [{ name: 'readout', required: true }, { name: 'drift', required: true }],
   'no-webgl2': [{ name: 'readout', required: true }, { name: POOL_SCRATCH, required: true }],
 };
 const POOL_WORKERS = 8;

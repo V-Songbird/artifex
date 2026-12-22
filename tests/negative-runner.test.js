@@ -988,3 +988,16 @@ test('--changed filters mutations to files changed in git against main', async (
   assert.doesNotMatch(run.output, /b mut/);
   assert.match(run.output, /^partial run, 1 of 2 mutations by --changed: 1 caught/m);
 });
+
+test('the CI guide names the shards, parallel copies and time cap the workflow gives the mutation suite', () => {
+  const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'check.yml'), 'utf8');
+  const guide = fs.readFileSync(path.join(__dirname, '..', 'docs', 'knowledge', 'continuous-integration.md'), 'utf8');
+  const [job] = workflow.replace(/\r\n/g, '\n').match(/\n  mutations:\n[\s\S]*?(?=\n  \w+:\n)/);
+  const shards = String(job.match(/shard: \[([^\]]+)\]/)[1].split(',').length);
+  const [, total, copies] = job.match(/--shard \$\{\{ matrix\.shard \}\}\/(\d+) --jobs (\d+)/);
+  const [, minutes] = job.match(/timeout-minutes: (\d+)/);
+  const totals = (text) => [...new Set([...text.matchAll(/Mutations \([^)]*\/(\d+)\)/g)].map(([, n]) => n))];
+  assert.deepEqual([total, totals(job), totals(guide)], [shards, [shards], [shards]]);
+  assert.ok(guide.includes(`has a ${minutes}-minute cap`), `the guide does not name the ${minutes}-minute cap`);
+  assert.ok(guide.includes(`(\`--jobs ${copies}\`)`), `the guide does not name --jobs ${copies}`);
+});
