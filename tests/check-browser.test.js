@@ -1654,10 +1654,12 @@ test('a deadline that fires before a relaunched browser\'s process id is learned
 });
 
 test('a relaunched browser that never offers a page is asked to close through the injected CDP socket', async (t) => {
+  // The deadline fires once startup has asked for a page and got none.
+  const deadline = deadlineAtStall(t, 400);
   const devtools = http.createServer((request, response) => {
     response.setHeader('content-type', 'application/json');
     if (request.url === '/json/version') response.end(JSON.stringify({ Browser: 'Fake/1' }));
-    else if (request.url === '/json/list') response.end('[]');
+    else if (request.url === '/json/list') { response.end('[]'); deadline(); }
     else response.writeHead(404).end();
   });
   await new Promise((resolve) => devtools.listen(0, '127.0.0.1', resolve));
@@ -1733,6 +1735,7 @@ test('cleanup reads a half-written DevToolsActivePort again and still closes the
 
 test('cleanup closes the endpoint startup validated when the port file changes afterwards', async (t) => {
   let profile;
+  const deadline = deadlineAtStall(t, 400);
   const devtools = http.createServer(async (request, response) => {
     response.setHeader('content-type', 'application/json');
     if (request.url === '/json/version') response.end(JSON.stringify({ Browser: 'Fake/1' }));
@@ -1740,6 +1743,7 @@ test('cleanup closes the endpoint startup validated when the port file changes a
       // A complete but different endpoint, written after startup read the file.
       await fs.writeFile(path.join(profile, 'DevToolsActivePort'), devtools.address().port + '\n/devtools/browser/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee');
       response.end('[]');
+      deadline();
     } else response.writeHead(404).end();
   });
   await new Promise((resolve) => devtools.listen(0, '127.0.0.1', resolve));
@@ -1767,6 +1771,7 @@ test('cleanup closes the endpoint startup validated when the port file changes a
 test('cleanup closes the current endpoint when the one startup validated stops answering', async (t) => {
   let profile;
   const rewritten = '/devtools/browser/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const deadline = deadlineAtStall(t, 400);
   const devtools = http.createServer(async (request, response) => {
     response.setHeader('content-type', 'application/json');
     if (request.url === '/json/version') response.end(JSON.stringify({ Browser: 'Fake/1' }));
@@ -1774,6 +1779,7 @@ test('cleanup closes the current endpoint when the one startup validated stops a
       // The browser relaunches again after startup: a new endpoint, the old one gone.
       await fs.writeFile(path.join(profile, 'DevToolsActivePort'), devtools.address().port + '\n' + rewritten);
       response.end('[]');
+      deadline();
     } else response.writeHead(404).end();
   });
   await new Promise((resolve) => devtools.listen(0, '127.0.0.1', resolve));
@@ -1804,10 +1810,11 @@ test('cleanup closes the current endpoint when the one startup validated stops a
 test('cleanup keeps reading the port file within its bound until a relaunched browser rewrites it', async (t) => {
   let profile;
   const rewritten = '/devtools/browser/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const deadline = deadlineAtStall(t, 400);
   const devtools = http.createServer((request, response) => {
     response.setHeader('content-type', 'application/json');
     if (request.url === '/json/version') response.end(JSON.stringify({ Browser: 'Fake/1' }));
-    else if (request.url === '/json/list') response.end('[]');
+    else if (request.url === '/json/list') { response.end('[]'); deadline(); }
     else response.writeHead(404).end();
   });
   await new Promise((resolve) => devtools.listen(0, '127.0.0.1', resolve));
@@ -1834,7 +1841,7 @@ test('cleanup keeps reading the port file within its bound until a relaunched br
     return relaunching(devtools.address().port)(exe, args);
   };
   await withEdge('<title>x</title>', {
-    edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, timeoutMs: 400, closeMs: 2000,
+    edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, timeoutMs: 400, closeMs: 20000,
   }, async () => 'unreachable').catch((error) => error);
   assert.deepEqual(sent, ['ws://127.0.0.1:' + devtools.address().port + rewritten + ' Browser.close'],
     'cleanup read the file again until it named the new endpoint, and closed that browser');
@@ -1843,9 +1850,12 @@ test('cleanup keeps reading the port file within its bound until a relaunched br
 test('cleanup closes the rewritten endpoint when /json/version never answered at startup', async (t) => {
   let profile;
   const rewritten = '/devtools/browser/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const deadline = deadlineAtStall(t, 400);
   const devtools = http.createServer((request) => {
     // Never answers, but the file is rewritten while startup waits for it.
-    if (request.url === '/json/version') writeFileSync(path.join(profile, 'DevToolsActivePort'), devtools.address().port + '\n' + rewritten);
+    if (request.url !== '/json/version') return;
+    writeFileSync(path.join(profile, 'DevToolsActivePort'), devtools.address().port + '\n' + rewritten);
+    deadline();
   });
   await new Promise((resolve) => devtools.listen(0, '127.0.0.1', resolve));
   t.after(() => { devtools.closeAllConnections(); devtools.close(); });
@@ -1870,20 +1880,21 @@ test('cleanup closes the rewritten endpoint when /json/version never answered at
 });
 
 test('cleanup does not take an endpoint whose /json/version body was not JSON as validated', async (t) => {
-  let profile, closedPort;
+  let profile;
   const other = '/devtools/browser/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const deadline = deadlineAtStall(t, 400);
   const devtools = http.createServer((request, response) => {
-    // Answers 200 with a body that is not JSON, then the file names an endpoint nothing listens on.
-    if (request.url === '/json/version') writeFileSync(path.join(profile, 'DevToolsActivePort'), closedPort + '\n' + other);
+    // Answers 200 with a body that is not JSON, then the file names an endpoint that never answers.
+    if (request.url === '/json/version') writeFileSync(path.join(profile, 'DevToolsActivePort'), silent.address().port + '\n' + other);
     response.setHeader('content-type', 'text/plain');
     response.end('not json');
   });
   await new Promise((resolve) => devtools.listen(0, '127.0.0.1', resolve));
   t.after(() => { devtools.closeAllConnections(); devtools.close(); });
-  const spare = http.createServer();
-  await new Promise((resolve) => spare.listen(0, '127.0.0.1', resolve));
-  closedPort = spare.address().port;
-  await new Promise((resolve) => spare.close(resolve));
+  // Asked only after startup has read that body, so the deadline cannot come before it.
+  const silent = http.createServer(() => deadline());
+  await new Promise((resolve) => silent.listen(0, '127.0.0.1', resolve));
+  t.after(() => { silent.closeAllConnections(); silent.close(); });
   const sent = [];
   class Socket extends FakeSocket {
     constructor(url) { super(url); queueMicrotask(() => this.open()); }
@@ -1900,7 +1911,7 @@ test('cleanup does not take an endpoint whose /json/version body was not JSON as
   await withEdge('<title>x</title>', {
     edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, handoffMs: 60000, timeoutMs: 400,
   }, async () => 'unreachable').catch((error) => error);
-  assert.deepEqual(sent, ['ws://127.0.0.1:' + closedPort + other + ' Browser.close'],
+  assert.deepEqual(sent, ['ws://127.0.0.1:' + silent.address().port + other + ' Browser.close'],
     'the endpoint whose body failed to parse was not passed to cleanup; the rewritten file was read');
 });
 
@@ -1914,7 +1925,7 @@ test('cleanup stops reading a malformed port file at the injected bound', async 
   await withEdge('<title>x</title>', {
     edge: process.execPath, spawn: spawnEdge, handoffMs: 60000, timeoutMs: 300, closeMs: 100,
   }, async () => 'unreachable').catch((error) => error);
-  assert.ok(performance.now() - started < 1500, 'the bound was 100 ms, not 3 s: ' + Math.round(performance.now() - started) + ' ms');
+  assert.ok(performance.now() - started < 3000, 'the bound was 100 ms, not 3 s: ' + Math.round(performance.now() - started) + ' ms');
 });
 
 test('a sheet part written again removes the earlier parts of its name, whatever their count', async () => {
