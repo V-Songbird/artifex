@@ -13,7 +13,7 @@ const { execFile, spawnSync } = require('node:child_process');
 const ROOT = path.join(__dirname, '..');
 const CLI = path.join(ROOT, 'tools', 'cli.js');
 const DEV_ONLY = ['run-tests.js', 'lint-unread.js', 'bench.js', 'bench-sim.js', 'gallery.js', 'gallery-subject.js', 'render-examples.js', 'markdown-samples.js', 'ax.js', 'parity.js'];
-const COMMANDS = ['still', 'film', 'page', 'seeds', 'inspect', 'flashes', 'replay', 'edition', 'view', 'stitch', 'image', 'measure', 'styles', 'api', 'doctor'];
+const COMMANDS = ['still', 'film', 'page', 'seeds', 'inspect', 'flashes', 'replay', 'edition', 'view', 'stitch', 'image', 'measure', 'styles', 'api', 'doctor', 'edge'];
 
 /** `node <file> ...args` from the library root with closed stdin, resolving `{ status, stdout, stderr }`. */
 const runAsync = (file, ...args) => new Promise((resolve, reject) => {
@@ -376,13 +376,17 @@ test('artifex refuses an unknown command with the closest name, and no command a
   });
 });
 
-test('artifex view and edition honor end-of-options guards for help flags and point view help to docs/apis/work.md', async () => {
-  const [viewHelp, viewAfterDash, viewShortAfterDash, editionAfterDash, editionShortAfterDash] = await Promise.all([
+test('artifex view and edition honor end-of-options guards for shared flags and point view help to docs/apis/work.md', async () => {
+  const { commonArgs } = require('../tools/cli.js');
+  assert.deepEqual(commonArgs(['view', '--help', '--json', '--', 'x']), { help: true, json: true });
+  assert.deepEqual(commonArgs(['view', '--', '--help', '--json']), { help: false, json: false });
+  const [viewHelp, viewAfterDash, viewShortAfterDash, editionAfterDash, editionShortAfterDash, viewJsonAfterDash] = await Promise.all([
     runAsync(CLI, 'view', '--help'),
     runAsync(CLI, 'view', '--', '--help'),
     runAsync(CLI, 'view', '--', '-h'),
     runAsync(CLI, 'edition', '--', '--help'),
     runAsync(CLI, 'edition', '--', '-h'),
+    runAsync(CLI, 'view', '--', '--json'),
   ]);
   assert.equal(viewHelp.status, 0, viewHelp.stderr);
   assert.match(viewHelp.stdout, /docs\/apis\/work\.md/);
@@ -392,8 +396,9 @@ test('artifex view and edition honor end-of-options guards for help flags and po
     ['view -- -h', viewShortAfterDash],
     ['edition -- --help', editionAfterDash],
     ['edition -- -h', editionShortAfterDash],
+    ['view -- --json', viewJsonAfterDash],
   ]) {
     assert.equal(r.status, 1, label);
-    assert.equal(r.stdout, '', label + ' prints no help to stdout');
+    assert.equal(r.stdout, '', label + ' prints neither help nor a record to stdout');
   }
 });

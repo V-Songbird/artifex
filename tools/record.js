@@ -19,6 +19,9 @@ function distance(a, b) {
   return row[b.length];
 }
 
+/** The arguments before `--`, where options end: what follows names a file, even one called --json. */
+const optionArgs = (args) => (args.includes('--') ? args.slice(0, args.indexOf('--')) : args);
+
 let errorAtHook = null;
 
 /** Register a stack-to-location resolver without coupling record.js to piece-input.js. */
@@ -68,10 +71,10 @@ function failure(error, { errorAt = errorAtHook } = {}) {
 function cli(main, args = process.argv.slice(2), write = console.log) {
   const fail = (error) => {
     console.error(String(error && error.message !== undefined ? error.message : error));
-    if (args.includes('--json')) write(JSON.stringify({ ok: false, error: failure(error) }));
+    if (optionArgs(args).includes('--json')) write(JSON.stringify({ ok: false, error: failure(error) }));
     process.exitCode = 1;
   };
   try { return Promise.resolve(main(args)).catch(fail); } catch (error) { return fail(error); }
 }
 
-module.exports = { success, failure, cli, distance, setErrorAt };
+module.exports = { success, failure, cli, distance, optionArgs, setErrorAt };

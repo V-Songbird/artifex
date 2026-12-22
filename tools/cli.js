@@ -9,11 +9,11 @@
 const { parseArgs } = require('node:util');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { success, failure, distance } = require('./record.js');
+const { success, failure, distance, optionArgs } = require('./record.js');
 
 const USAGE = 'usage: artifex <command> [args] | artifex <command> --help | artifex --help [--json]';
 
-// name, tool file, arguments put after the caller's, summary
+// name, tool file, arguments put before the caller's, summary
 const COMMANDS = [
   ['still', 'still-cli.js', [], 'One frame of a piece as PNG or SVG.'],
   ['film', 'film-cli.js', [], 'The piece\'s MP4 film with its soundtrack.'],
@@ -30,6 +30,7 @@ const COMMANDS = [
   ['styles', 'styles.js', [], 'Lists, checks, trusts and packs style packs.'],
   ['api', 'api.js', [], 'What a core export takes, read from its source.'],
   ['doctor', 'doctor.js', [], 'What this machine can export, and why not.'],
+  ['edge', 'warm-edge.js', [], 'Keeps one browser open, so a run of stills starts faster.'],
 ].map(([name, file, extra, summary]) => ({ name, file, extra, summary }));
 
 /**
@@ -58,13 +59,13 @@ const index = () => [USAGE, ...COMMANDS.map((c) => '  ' + c.name.padEnd(9) + c.s
 function refuse(args, message, fields = {}) {
   const error = new Error('artifex: ' + message + '\n' + USAGE);
   console.error(error.message);
-  if (args.includes('--json')) console.log(JSON.stringify({ ok: false, error: { ...failure(error), ...fields } }));
+  if (optionArgs(args).includes('--json')) console.log(JSON.stringify({ ok: false, error: { ...failure(error), ...fields } }));
   return 1;
 }
 
-// Parse shared flags here. Command-specific flags and values stay in their original order.
+// Parse the shared flags before any `--`. Command-specific flags and values stay in their original order.
 function commonArgs(args) {
-  const flags = args.filter((arg) => ['-h', '--help', '--json'].includes(arg));
+  const flags = optionArgs(args).filter((arg) => ['-h', '--help', '--json'].includes(arg));
   const { values } = parseArgs({ args: flags, options: {
     help: { type: 'boolean', short: 'h' }, json: { type: 'boolean' },
   } });
@@ -91,8 +92,8 @@ function main(args = process.argv.slice(2)) {
     console.log(json ? success(name, { usage }) : usage);
     return 0;
   }
-  const extra = command.extra.filter((a) => !rest.includes(a));
-  const r = spawnSync(process.execPath, [path.join(__dirname, command.file), ...rest, ...extra], { stdio: 'inherit' });
+  const extra = command.extra.filter((a) => !optionArgs(rest).includes(a));
+  const r = spawnSync(process.execPath, [path.join(__dirname, command.file), ...extra, ...rest], { stdio: 'inherit' });
   if (r.error) return refuse(args, `${name}: cannot start node: ${r.error.message}`);
   return r.status ?? 1;
 }

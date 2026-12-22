@@ -26,9 +26,9 @@ const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const B = require('./lib/edge-cdp.js');
-const { success, cli } = require('./record.js');
+const { success, cli, optionArgs } = require('./record.js');
 
-const USAGE = 'usage: node tools/warm-edge.js start [--idle-ms N] [--json] | status [--json] | stop [--json]';
+const USAGE = 'usage: artifex edge start [--idle-ms N] [--json] | status [--json] | stop [--json]';
 const ROOT = path.resolve(__dirname, '..');
 // One warm Edge per checkout, found by this file in the temporary directory.
 const STATE = path.join(os.tmpdir(), 'artifex-warm-edge-' + crypto.createHash('sha256').update(ROOT.toLowerCase()).digest('hex').slice(0, 12) + '.json');
@@ -250,7 +250,7 @@ async function start(idleMs = IDLE_MS, file = STATE) {
   // The watcher outlives this command, as the browser does, and stops it when idle.
   spawn(process.execPath, [__filename, 'watch', String(idleMs)], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
   return {
-    text: 'edge: running, process ' + state.pid + '; npm run still reuses it until npm run edge -- stop, or ' + idleMs + ' ms without a call',
+    text: 'edge: running, process ' + state.pid + '; artifex still reuses it until artifex edge stop, or ' + idleMs + ' ms without a call',
     record: { running: true, alreadyRunning: false, pid: state.pid, port: Number(state.port) || state.port, profile: state.profile, idleMs: state.idleMs },
   };
 }
@@ -334,8 +334,9 @@ function idleArg(text) {
 }
 
 async function main(args = process.argv.slice(2), { file = STATE, log = console.log } = {}) {
-  if (args.includes('--help') || args.includes('-h')) {
-    return log(args.includes('--json') ? success('edge', { usage: USAGE }) : USAGE);
+  const options = optionArgs(args);
+  if (options.includes('--help') || options.includes('-h')) {
+    return log(options.includes('--json') ? success('edge', { usage: USAGE }) : USAGE);
   }
   if (!args.length) throw new Error('edge: name a command\n' + USAGE);
   const command = args[0];
