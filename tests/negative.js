@@ -5890,6 +5890,27 @@ const MUTATIONS = [
     expect: 'a warm Edge takes only the calls whose environment chooses the browser it was started as',
   },
   {
+    why: 'a warm browser keeps the folder it was started from as its own',
+    file: 'tools/warm-edge.js',
+    from: 'await launch({ cwd })',
+    to: 'await launch({})',
+    expect: 'edge start leaves the folder it was run in free to rename or delete',
+  },
+  {
+    why: 'a browser does not run in the folder it is given',
+    file: 'tools/warm-edge.js',
+    from: '{ cwd, detached: true, stdio: \'ignore\', windowsHide: true });\n    } catch',
+    to: '{ detached: true, stdio: \'ignore\', windowsHide: true });\n    } catch',
+    expect: 'edge start leaves the folder it was run in free to rename or delete',
+  },
+  {
+    why: 'the idle watcher keeps the folder that edge start was run in',
+    file: 'tools/warm-edge.js',
+    from: "String(idleMs)], { cwd, detached: true",
+    to: "String(idleMs)], { detached: true",
+    expect: 'edge start leaves the folder it was run in free to rename or delete',
+  },
+  {
     why: 'a call looks for a warm browser that an earlier call closed',
     file: 'tools/warm-edge.js',
     from: '  if (isClosed(profile)) return null;\n',

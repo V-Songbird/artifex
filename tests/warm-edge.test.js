@@ -331,7 +331,7 @@ test('a call ends its connections to a warm Edge it closes, and leaves those to 
 });
 
 // What launchEdge resolves to with a stand-in browser that opens its port; `asked` lists what that port was asked for. A `silent` one never answers.
-async function launched(t, { silent = false, ...options } = {}) {
+async function launched(t, { silent = false, spawnIn, ...options } = {}) {
   const asked = [], server = http.createServer((request, res) => { asked.push(request.url); if (!silent) res.end(JSON.stringify({ Browser: 'Edg/1', webSocketDebuggerUrl: 'ws://127.0.0.1:1/browser' })); });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.close(); server.closeAllConnections(); });
@@ -340,6 +340,7 @@ async function launched(t, { silent = false, ...options } = {}) {
     connectCDP: async () => ({ send: async () => ({ processInfo: [{ type: 'browser', id: process.pid }] }), close() {} }),
     spawnEdge: (bin, args, opts) => {
       const profile = args.find((arg) => arg.startsWith('--user-data-dir=')).slice('--user-data-dir='.length);
+      spawnIn?.(opts.cwd);
       t.after(() => fs.rmSync(profile, { recursive: true, force: true }));
       fs.writeFileSync(path.join(profile, 'DevToolsActivePort'), server.address().port + '\n/devtools/browser/x');
       const child = spawn(bin, ['-e', 'setInterval(() => {}, 1000)'], opts);
@@ -374,6 +375,18 @@ test('a warm Edge takes only the calls whose environment chooses the browser it 
     try { assert.equal(await looks(), false, name); } finally { if (before === undefined) delete process.env[name]; else process.env[name] = before; }
   }
   assert.equal(await looks(), true, 'the same settings again');
+});
+
+test('edge start leaves the folder it was run in free to rename or delete', async (t) => {
+  const { state } = await launched(t, { cwd: os.homedir(), spawnIn: (cwd) => assert.equal(cwd, os.homedir()) });
+  const file = path.join(state.profile, 'state.json'), ran = [], said = [];
+  await main(['start'], {
+    file, log: (line) => said.push(line),
+    launch: async ({ cwd }) => { ran.push(['the browser', cwd]); return state; },
+    run: (exe, args, { cwd }) => { ran.push([args[1], cwd]); return { unref() {} }; },
+  });
+  assert.match(said.join(), /^edge: running, process /);
+  assert.deepEqual(ran, [['the browser', os.tmpdir()], ['watch', os.tmpdir()]]);
 });
 
 test('launchEdge names its profile by its owner, and on a launch timeout stops its detached child and removes that profile', async (t) => {

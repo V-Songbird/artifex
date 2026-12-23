@@ -226,10 +226,12 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
  * `edge` and `browserArgs` choose the browser as withEdge's options do. `owner`
  * is the id of the process the browser ends with, a script's: it names the
  * profile as withEdge names one, so removeLeft may remove what is left of it.
+ * The browser runs in the folder `cwd`, the caller's when not given.
  */
 async function launchEdge({
   edge,
   browserArgs,
+  cwd,
   owner = 'warm',
   timeoutMs = 15000,
   findEdge = B.findEdge,
@@ -248,7 +250,7 @@ async function launchEdge({
     try {
       child = spawnEdge(found, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--user-data-dir=' + profile,
         '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--headless=new', ...B.browserArgs({ browserArgs }), 'about:blank'],
-      { detached: true, stdio: 'ignore', windowsHide: true });
+      { cwd, detached: true, stdio: 'ignore', windowsHide: true });
     } catch (error) { throw failed(error); }
     child.once('error', (error) => { spawnError = failed(error); });
     child.unref?.();
@@ -281,7 +283,7 @@ async function launchEdge({
   }
 }
 
-async function start(idleMs = IDLE_MS, file = STATE) {
+async function start(idleMs = IDLE_MS, file = STATE, { launch = launchEdge, run = spawn } = {}) {
   const old = warmState(file);
   if (old) {
     return {
@@ -290,13 +292,14 @@ async function start(idleMs = IDLE_MS, file = STATE) {
     };
   }
   await stopOld(file);
-  const state = { ...await launchEdge(), idleMs };
+  // Windows lets no one rename or delete a folder that a program runs in, so neither runs in the caller's.
+  const cwd = os.tmpdir(), state = { ...await launch({ cwd }), idleMs };
   touch(state.profile);
   const tmp = file + '.' + process.pid + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(state));
   fs.renameSync(tmp, file);
   // The watcher outlives this command, as the browser does, and stops it when idle.
-  spawn(process.execPath, [__filename, 'watch', String(idleMs)], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  run(process.execPath, [__filename, 'watch', String(idleMs)], { cwd, detached: true, stdio: 'ignore', windowsHide: true }).unref();
   return {
     text: 'edge: running, process ' + state.pid + '; artifex still reuses it until artifex edge stop, or ' + idleMs + ' ms without a call',
     record: { running: true, alreadyRunning: false, pid: state.pid, port: Number(state.port) || state.port, profile: state.profile, idleMs: state.idleMs },
@@ -386,7 +389,7 @@ function idleArg(text) {
   return Number(text);
 }
 
-async function main(args = process.argv.slice(2), { file = STATE, log = console.log } = {}) {
+async function main(args = process.argv.slice(2), { file = STATE, log = console.log, ...deps } = {}) {
   const options = optionArgs(args);
   if (options.includes('--help') || options.includes('-h')) {
     return log(options.includes('--json') ? success('edge', { usage: USAGE }) : USAGE);
@@ -413,7 +416,7 @@ async function main(args = process.argv.slice(2), { file = STATE, log = console.
     }
   }
   const verbs = {
-    start: () => start(idleMs, file),
+    start: () => start(idleMs, file, deps),
     stop: () => stop(file),
     status: async () => {
       const s = warmState(file);
