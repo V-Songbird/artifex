@@ -23,6 +23,7 @@ const { VectorSurface } = require('../core/surface-vector.js');
 const { nullSurface } = require('../tools/bench.js');
 const { blank } = require('../tools/js-comments.js');
 const { fakeCanvas } = require('./fake-media.js');
+const { same } = require('./same.js');
 const font = require('../examples/stroke-font.js');
 const EXAMPLES = require('../examples/index.js');
 
@@ -798,7 +799,7 @@ test('the attractor keeps its densest folds apart when highlights is raised, and
   const curve = solve(p, 7, { tones: 20, highlights: 1 }).state;
   assert.equal(topTones(log), 1, 'the logarithm was expected to clip its densest cells to one tone');
   assert.ok(topTones(curve) > 1, 'at highlights 1 the densest cells still share one tone');
-  assert.deepEqual(solve(p, 7, { highlights: 0 }).state.runs, sharedSolve(EXAMPLES.attractor, 7).state.runs);
+  same(solve(p, 7, { highlights: 0 }).state.runs, sharedSolve(EXAMPLES.attractor, 7).state.runs, 'highlights 0 is the default');
 });
 
 test('an undeclared parameter is refused by name', () => {
@@ -1719,7 +1720,7 @@ test('a soundtrack of seeded noise renders in the audio fake, and its record rea
   // The noise is the seed's: the same seed fills the same samples, another seed others.
   const samples = (record) => Array.from(record.nodes[0].buffer.getChannelData(0));
   assert.ok(samples(a).every((v) => v >= -1 && v <= 1) && new Set(samples(a)).size > 1000, 'the buffer holds noise');
-  assert.deepEqual(samples(await listen(3)), samples(a), 'one seed, one noise');
+  same(samples(await listen(3)), samples(a), 'one seed, one noise');
   assert.notDeepEqual(samples(await listen(4)), samples(a), 'another seed, other noise');
 });
 
@@ -3122,7 +3123,7 @@ test('growth: every generation follows from the one before by its rule, and a li
     for (let g = 1; g < s.gens; g++) {
       const before = Array.from(s.cells.subarray((g - 1) * n, g * n));
       const now = Array.from(s.cells.subarray(g * n, (g + 1) * n));
-      assert.deepEqual(now, lifeStep(before, s.cols, s.rows, s.rule, s.edge),
+      same(now, lifeStep(before, s.cols, s.rows, s.rule, s.edge),
         `${s.rule}: generation ${g} is not the rule applied to generation ${g - 1}`);
       for (let i = 0; i < n; i++) {
         if (before[i] !== now[i]) moved++;
@@ -3468,7 +3469,7 @@ test('a bundle of a module list holds what the list reaches, and refuses a list 
   const { bundle, reach, MODULES } = require('../tools/build-page.js');
   const defined = (source) => [...source.matchAll(/^__def\("([^"]+)"/gm)].map((m) => m[1]);
   assert.deepEqual(defined(bundle()), MODULES, 'the default bundle is the whole library, in order');
-  assert.equal(bundle(), bundle(null, MODULES));
+  same(bundle(), bundle(null, MODULES), 'the default bundle');
   assert.deepEqual(reach(MODULES), MODULES);
 
   const render = reach(['core/render.js']);

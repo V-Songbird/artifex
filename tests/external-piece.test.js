@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { same } = require('./same.js');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -753,8 +754,8 @@ test('html options.script seam injects validated optional scripts and lint-unrea
 
   // Omitted, null, or empty options.script emits identical zero-overhead HTML.
   const baseHtml = html(b, { count: 1 });
-  assert.equal(html(b, { count: 1, script: '' }), baseHtml);
-  assert.equal(html(b, { count: 1, script: null }), baseHtml);
+  same(html(b, { count: 1, script: '' }), baseHtml, 'the page with an empty script');
+  same(html(b, { count: 1, script: null }), baseHtml, 'the page with a null script');
 
   // Valid options.script stays inside the single script block, preserves its comments, and parses cleanly.
   const hook = '/* keep optional hook comment */\nwindow.__optionalHook = typeof window.__artifex;';

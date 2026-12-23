@@ -7,6 +7,7 @@ const assert = require('node:assert');
 const { sumInto, voice, room, hertz, ambience, ducking } = require('../core/sound.js');
 const { rng } = require('../core/rand.js');
 const { fakeAudio } = require('./fake-media.js');
+const { same } = require('./same.js');
 const { RATE, arrivals, graph, built, hear, tone, dB, plucked, fundamental, rmsAt } = require('./sound-helpers.js');
 
 const layered = { pitch: 220, partials: [[1, 1], [2.76, 0.5], [5.4, 0.25]], detune: 7, attack: 0.01, hold: 0.2, decay: 1.2,
@@ -153,7 +154,7 @@ test('voice noise comes from the seed and the name, and fades to nothing', () =>
     return record.nodes.filter((n) => n.kind === 'bufferSource').map((s) => s.buffer.getChannelData(0));
   };
   const [strike, tail] = noise(1, 'a');
-  assert.deepEqual(noise(1, 'a'), [strike, tail], 'one seed and name make one noise');
+  same(noise(1, 'a'), [strike, tail], 'one seed and name make one noise');
   assert.notDeepEqual(noise(2, 'a')[0], strike, 'another seed makes another noise');
   assert.notDeepEqual(noise(1, 'b')[0], strike, 'another voice makes another noise');
   assert.equal(strike.length, Math.ceil((0.02 + 0.08) * RATE));
@@ -257,7 +258,7 @@ test('room is a seeded convolver that falls to -60 dB and darkens as it falls', 
   let lr = 0, ll = 0, rr = 0;
   for (let i = Math.round(0.09 * RATE); i < left.length; i++) { lr += left[i] * right[i]; ll += left[i] ** 2; rr += right[i] ** 2; }
   assert.ok(Math.abs(lr / Math.sqrt(ll * rr)) < 0.2, 'the two sides are independent');
-  assert.deepEqual(impulse(1, { size: 1.5, predelay: 0.02 }).getChannelData(0), left, 'one seed makes one room');
+  same(impulse(1, { size: 1.5, predelay: 0.02 }).getChannelData(0), left, 'one seed makes one room');
   assert.notDeepEqual(impulse(2, { size: 1.5, predelay: 0.02 }).getChannelData(0), left, 'another seed makes another room');
 
   const tenth = Math.floor(left.length / 10);
@@ -500,7 +501,7 @@ test('ambience is a seeded bed, its own noise each side, at its level and colour
   };
   const [left, right] = bed(1, 'wind', { level: 0.05 });
   assert.equal(left.length, 4 * RATE);
-  assert.deepEqual(bed(1, 'wind', { level: 0.05 })[0], left, 'one seed and name make one bed');
+  same(bed(1, 'wind', { level: 0.05 })[0], left, 'one seed and name make one bed');
   assert.notDeepEqual(bed(2, 'wind', { level: 0.05 })[0], left, 'another seed makes another bed');
   assert.notDeepEqual(bed(1, 'rain', { level: 0.05 })[0], left, 'another name makes another bed');
 
@@ -669,7 +670,7 @@ test('ambience grains are seeded events in the band that rise as they close, fal
 
   const rain = { rate: 200, length: 0.01, chirp: 0.5, level: 0.05, spread: 20 };
   const [a, b] = texture(1, 'rain', rain);
-  assert.deepEqual(texture(1, 'rain', rain)[0], a, 'one seed and name make one texture');
+  same(texture(1, 'rain', rain)[0], a, 'one seed and name make one texture');
   assert.notDeepEqual(texture(2, 'rain', rain)[0], a, 'another seed makes another texture');
   assert.notDeepEqual(b, a, 'events land across the two sides');
   for (const d of [a, b]) {
@@ -732,7 +733,7 @@ test('noise grains are seeded band-passed noise at a sine grain\'s times, power 
 
   const shower = { rate: 200, length: 0.05, level: 0.1, spread: 0 };
   const [left, right] = texture(1, { ...shower, noise: true }, { colour: 1000, band: 0.01 }, 4);
-  assert.deepEqual(texture(1, { ...shower, noise: true }, { colour: 1000, band: 0.01 }, 4)[0], left, 'one seed and name make one texture');
+  same(texture(1, { ...shower, noise: true }, { colour: 1000, band: 0.01 }, 4)[0], left, 'one seed and name make one texture');
   assert.notDeepEqual(texture(2, { ...shower, noise: true }, { colour: 1000, band: 0.01 }, 4)[0], left, 'another seed makes another texture');
   // One event: the same seeded time as a sine grain's, over 5 ms after its -60 dB.
   const one = { rate: 0.5, length: 0.05, level: 0.1, spread: 0 };
@@ -925,7 +926,7 @@ test('impact rings each mode at its frequency for its own time, duller for a sof
   assert.equal(hit.length, Math.round(0.002 * RATE) + Math.ceil((0.8 + 0.08) * RATE), 'the push, the longest mode and the fade');
   assert.ok(Math.abs(peak(hit) - 0.5) < 1e-6, `it peaks at its level, got ${peak(hit)}`);
   assert.equal(hit[hit.length - 1], 0, 'it ends on silence');
-  assert.deepEqual(made(impact, 1, 'a', bar), hit, 'one seed and name make one hit');
+  same(made(impact, 1, 'a', bar), hit, 'one seed and name make one hit');
   assert.notDeepEqual(made(impact, 2, 'a', bar), hit);
   assert.ok(tone(hit, 400, 0.05, 0.15) > 10 * tone(hit, 700, 0.05, 0.15), 'it rings at a mode, not between modes');
   // Each mode dies over its own time: 400 Hz falls 60 dB in 0.8 s, so 30 dB between 0.1 and 0.5 s.
@@ -949,7 +950,7 @@ test('impact rings each mode at its frequency for its own time, duller for a sof
   assert.equal(fall.length, 2 * RATE);
   assert.ok(Math.abs(peak(fall) - 0.3) < 1e-6);
   assert.equal(fall[fall.length - 1], 0);
-  assert.deepEqual(made(shaker, 1, 'r', rain), fall);
+  same(made(shaker, 1, 'r', rain), fall, 'one seed and name make one shaker');
   assert.notDeepEqual(made(shaker, 2, 'r', rain), fall);
   // More collisions hold more sound; energy and rate curves shape it in time.
   const even = (spec) => { const a = made(shaker, 1, 'r', { ...rain, ...spec }); return rms(a, 0.1, 1.9) / peak(a); };

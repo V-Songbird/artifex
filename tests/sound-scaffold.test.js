@@ -13,6 +13,7 @@ const { drawFrame, renderSound } = require('../core/render.js');
 const { voice, room, ambience, ducking, duck, impact } = require('../core/sound.js');
 const { rng } = require('../core/rand.js');
 const { fakeAudio } = require('./fake-media.js');
+const { same } = require('./same.js');
 const { RATE, arrivals, near, built, dB } = require('./sound-helpers.js');
 
 const SCAFFOLD = path.join(__dirname, '..', 'skills', 'artifex', 'film-scaffold.cjs');
@@ -1512,7 +1513,7 @@ test('the film scaffold plays each sound in the room of its place, and in ROOM o
   for (const [node, k] of arrivals(record)) assert.ok(k <= 2, `a ${node.kind} takes ${k} inputs`);
   const rooms = record.nodes.filter((n) => n.kind === 'convolver');
   const seeded = (name, opts) => room(new Context(2, RATE, RATE), rng(1), name, opts).buffer.getChannelData(0);
-  assert.deepEqual(rooms.map((c) => c.buffer.getChannelData(0)),
+  same(rooms.map((c) => c.buffer.getChannelData(0)),
     [seeded('room', { size: 1.6 }), seeded('room hall', { size: 2.4 }), seeded('room yard', { size: 0.4 }), seeded('room porch', { size: 0.8 })],
     "ROOM keeps its name, and each place's room is named by its place");
   const reach = (n) => (n.kind === 'convolver' ? n : reach(n.to[0]));

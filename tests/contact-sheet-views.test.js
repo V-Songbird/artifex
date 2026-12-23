@@ -604,7 +604,7 @@ test('contact sheet: cellViews\' print-gamut view flags colours outside an appro
   for (const [image, outside] of grids) assert.deepEqual({ ...cellViews(image, only).outside }, outside, `a ${image.width}x${image.height} grid`);
   const edges = cellViews.gamutEdges;
   cellViews(grids[0][0], only);
-  assert.equal(cellViews.gamutEdges, edges, 'the edges are built once and reused');
+  assert.ok(cellViews.gamutEdges === edges, 'the edges are built once and reused');
   // Other data builds other edges, and the first data's come back with it.
   const darker = { ...PRINT, blacks: PRINT.blacks.map((pair) => pair.map(([L, a, b]) => [L * 0.9, a, b])) };
   assert.notDeepEqual({ ...cellViews(grids[0][0], { gamut: darker }).outside }, grids[0][1], 'darker solids with black give the grid another share');
@@ -659,7 +659,7 @@ test('contact sheet: the print-gamut view refuses rings that do not rise in hue 
   const lifted = { ...PRINT, blacks: [[k20, [k20[0] + 18, a, b]], ...PRINT.blacks.slice(1)] };
   assert.throws(() => cellViews(pixel, { gamut: lifted }), /^Error: seeds: print-gamut level 7 is not darker than level 6 at hue [\d.]+ degrees \(L [\d.]+ under [\d.]+\); each ring must be darker than the one before it at every hue, so the --gamut view has no edge to test against$/);
   assert.ok(L < k20[0], 'the data\'s own cyan with 40% black is darker than with 20%');
-  assert.equal(cellViews.gamutEdges, edges, 'a refused build keeps the edges it found');
+  assert.ok(cellViews.gamutEdges === edges, 'a refused build keeps the edges it found');
 });
 
 test('contact sheet: printData reads the patches the print-gamut view needs from FOGRA39L.txt\'s layout, and refuses what it cannot read', async (t) => {

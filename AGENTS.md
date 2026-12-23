@@ -67,7 +67,7 @@ In code it is a library, a command line and an agent skill around one idea, the 
 
 - **Other agents may be working in this checkout.** Stage and commit by path (`git commit -- <paths>`), leave a file someone else has modified, and never run `git stash`, `git checkout .`, `git reset --hard` or `git clean`.
 - **Only one test run at a time per machine.** `test:changed` and `test:all` take a lock in the system temp directory, so a second run waits instead of failing.
-- **A test a mutation expects must fail in well under 1 MiB of output.** Compare large arrays by a count or the first differing index, not `deepEqual`, or the mutation reports as infrastructure (`ENOBUFS`).
+- **A test must fail cheaply.** Compare thousands of values with `same` from `tests/same.js`, which names the first difference, never with `deepEqual` or `equal`: a failed one takes memory that grows with the square of their number, enough to stop the machine, and over 1 MiB of output makes a mutation report as infrastructure (`ENOBUFS`).
 - **Editing a line that `tests/negative.js` patches makes that mutation stale.** Run `node --test tests/mutation-patches.test.js`; it names each stale patch in under a second.
 - **`--style <name>` draws nothing.** Every style pack is a guide and mark functions with no picture; each tool refuses `--style` with the style's guide and module paths.
 - **A `node --test` run that stops names only the file.** To find a hanging test, run each title alone with `--test-name-pattern` under a timeout.

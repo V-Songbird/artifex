@@ -108,7 +108,8 @@ async function cli(t, tool, args) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   for (const name of fs.readdirSync(FIXTURES)) fs.copyFileSync(path.join(FIXTURES, name), path.join(dir, name));
   return new Promise((resolve) => {
-    execFile(process.execPath, [path.join(ROOT, 'tools', tool), ...args], { cwd: dir, maxBuffer: 1 << 24, windowsHide: true },
+    // A hosted runner's first browser took 33 seconds to start by itself, half the tools' own limit.
+    execFile(process.execPath, [path.join(ROOT, 'tools', tool), ...args, '--timeout-ms', '180000'], { cwd: dir, maxBuffer: 1 << 24, windowsHide: true },
       (error, stdout, stderr) => resolve({ dir, status: error ? error.code : 0, stdout, stderr }));
   });
 }

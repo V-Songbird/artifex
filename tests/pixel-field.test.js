@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { same } = require('./same.js');
 const { validate, solve, clockAt, frameCount } = require('../core/piece.js');
 const { drawFrame, renderVector } = require('../core/render.js');
 const { uniformData } = require('../core/webgpu-preview.js');
@@ -103,14 +104,14 @@ test('pixel-field repeats exact pixels after arbitrary playhead visits without c
   Object.freeze(solved.state);
   const surface = rasterSurface();
   for (const t of [0.5, 0, 1, 0.25, 0.5]) drawFrame(surface, piece, solved, t, { scale: 1 / 15 });
-  assert.deepEqual(surface.images[0], surface.images[4]);
+  same(surface.images[0], surface.images[4], 'the same second drawn twice');
   assert.notStrictEqual(surface.images[0].data, surface.images[4].data);
   assert.deepEqual(solved.state, before);
-  assert.deepEqual(render(27, 0.5, before.params), surface.images[0]);
+  same(render(27, 0.5, before.params), surface.images[0], 'a fresh solve');
 });
 
 test('pixel-field quantizes time and visibly responds to different drawn frames', () => {
-  assert.deepEqual(render(1, 0), render(1, 0.0001));
+  same(render(1, 0), render(1, 0.0001), 'two seconds inside one frame');
   assertMeaningfulChange(render(1, 0), render(1, 0.5), 'animation');
   assertMeaningfulChange(render(1, 0.5), render(1, 1), 'animation endpoint');
 });
@@ -174,7 +175,7 @@ test('pixel-field fills actual backing dimensions when rounding differs from sur
   assert.equal(image.data[3], 255);
   assert.equal(image.data[image.data.length - 1], 255);
   const repeated = render(1, 0.5, undefined, 1 / 15, { width: 65, height: 37 });
-  assert.deepEqual(image, repeated);
+  same(image, repeated, 'a box drawn twice');
 });
 
 test('pixel-field uses the same normalized seeds and controls as the GPU uniform ABI', () => {
@@ -189,7 +190,7 @@ test('pixel-field uses the same normalized seeds and controls as the GPU uniform
     assert.deepEqual(Array.from(floats.subarray(8, 20)),
       [Math.fround(7.25), Math.fround(1.3), 0.9375, 0, 0.5, 0.25, 0.125, 0.0625, 1, 2, 4, 8]);
     assert.ok(floats.subarray(20).every((value) => value === 0));
-    assert.deepEqual(render(seed, 0.456, solved.state.params), render(seed >>> 0, 0.456, solved.state.params));
+    same(render(seed, 0.456, solved.state.params), render(seed >>> 0, 0.456, solved.state.params), 'a seed and its unsigned form');
   }
   assertMeaningfulChange(render(0), render(0xffffffff), 'unsigned edge seeds');
 });

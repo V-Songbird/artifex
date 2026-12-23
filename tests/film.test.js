@@ -16,6 +16,7 @@ const {
 const { filmSaved } = require('../core/export.js');
 const { nullSurface } = require('../tools/bench.js');
 const { fakeAudio, fakeCodecs, fakeCanvas, opusHead, EDGE_AVCC } = require('./fake-media.js');
+const { same } = require('./same.js');
 
 const BT709 = { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false };
 const AVCC = EDGE_AVCC;
@@ -1907,7 +1908,7 @@ test('the limiter meets every peak on both channels from the first sample, ahead
   // The same soundtrack is levelled to the same bits every time.
   const again = x.slice();
   normalizeLoudness(planar([again]), 'mp4a');
-  assert.deepEqual(new Uint32Array(again.buffer), new Uint32Array(out.buffer), 'two levellings are the same bits');
+  same(new Uint32Array(again.buffer), new Uint32Array(out.buffer), 'two levellings are the same bits');
 });
 
 test('the limiter reports its deepest cut per beat or 400 ms block, and each planned event its height over the bed before it', () => {
@@ -1933,7 +1934,7 @@ test('the limiter reports its deepest cut per beat or 400 ms block, and each pla
   // Measuring changes no sample.
   const plain = x.slice();
   normalizeLoudness(planar([plain]), 'mp4a');
-  assert.deepEqual(new Uint32Array(levelled.buffer), new Uint32Array(plain.buffer), 'the same bits with marks or without');
+  same(new Uint32Array(levelled.buffer), new Uint32Array(plain.buffer), 'the same bits with marks or without');
   // A quiet tone that needs no limiting reports no spans, and still its events.
   const quiet = normalizeLoudness(planar([tone([[2, -30]])]), 'mp4a', { beats: [], events: [1] });
   assert.ok(quiet.blocks === undefined && quiet.beats === undefined && quiet.events.length === 1 && quiet.buried === 1);
@@ -3173,8 +3174,8 @@ test('normalizeLoudness, renderSound and exportFilm enforce maxBoostDb upward ca
     const hotTry = makeHot();
     const rep = normalizeLoudness(planar(hotTry), 'mp4a', { maxBoostDb: capVal });
     assert.ok(rep.gain < 0 && rep.dbtp <= LOUDNESS.ceiling.mp4a + 0.01);
-    assert.deepEqual(hotTry[0], hotRef[0], `hot mix L bit-identical under maxBoostDb: ${capVal}`);
-    assert.deepEqual(hotTry[1], hotRef[1], `hot mix R bit-identical under maxBoostDb: ${capVal}`);
+    same(hotTry[0], hotRef[0], `hot mix L bit-identical under maxBoostDb: ${capVal}`);
+    same(hotTry[1], hotRef[1], `hot mix R bit-identical under maxBoostDb: ${capVal}`);
   }
 
   // 4. renderSound propagates state.cues.maxBoostDb onto rendered buffer so api.level(rendered, codec) matches soundMarks levelling

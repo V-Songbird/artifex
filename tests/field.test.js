@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { same } = require('./same.js');
 const { sampleGrid, gradient, curl, warp, threshold, isolines, streamline, streamlines, evenStreamlines, hatchField, gabor } = require('../core/field.js');
 const { rng, gradient2, fbm } = require('../core/rand.js');
 const { lengthOf, closestPointOnSegment } = require('../core/geom.js');
@@ -238,7 +239,7 @@ test('evenStreamlines fills its bounds with lines walked both ways from their se
 test('evenStreamlines keeps lines gap apart, covers the bounds and is deterministic', () => {
   const bounds = [0, 0, 6, 6], separation = 0.3;
   const lines = evenStreamlines(flow, bounds, { separation });
-  assert.deepEqual(evenStreamlines(flow, bounds, { separation }), lines);
+  same(evenStreamlines(flow, bounds, { separation }), lines, 'one flow makes one set of lines');
   const limit = (separation / 2) ** 2 * (1 - 1e-12);
   let close = 0;
   for (let a = 0; a < lines.length; a++) {

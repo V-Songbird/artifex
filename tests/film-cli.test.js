@@ -233,7 +233,7 @@ test('film: readFilmBytes accepts one authenticated binary POST, rejects incompl
       return { result: { value: await vm.runInContext(expression, page) } };
     } };
     try { return await readFilmBytes(client, length); }
-    finally { assert.equal(page.__artifexFilmBytes, undefined); }
+    finally { assert.equal('__artifexFilmBytes' in page, false, 'the page lets go of the film'); }
   };
   const got = await transfer(payload, payload.length, async (url, opts) => {
     assert.equal(new URL(url).hostname, '127.0.0.1');

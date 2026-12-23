@@ -6,6 +6,7 @@ const zlib = require('node:zlib');
 const { pngWithManifest, pngManifest } = require('../core/export.js');
 const { fakeAudio, fakeCodecs } = require('./fake-media.js');
 const { fakePage } = require('./fake-page.js');
+const { same } = require('./same.js');
 const { measureLoudness, normalizeLoudness } = require('../core/film.js');
 
 // A real PNG, one opaque pixel, built with Node's own zlib and CRC-32 so the
@@ -1165,12 +1166,12 @@ test('build-page memoizes wrap() by (id, strip, mtimeMs, size) with byte-identic
   }
   times.sort((a, b) => a - b);
   const medianMs = times[times.length >> 1];
-  assert.equal(repeated, first, 'repeated stripped bundle() must be byte-identical');
+  same(repeated, first, 'repeated stripped bundle() must be byte-identical');
   assert.ok(medianMs < 30, `repeated bundle() median ${medianMs.toFixed(2)} ms must stay under 30 ms`);
 
   const unstripped1 = bundle(null, MODULES, { strip: false });
   const unstripped2 = bundle(null, MODULES, { strip: false });
-  assert.equal(unstripped2, unstripped1, 'repeated unstripped bundle() must be byte-identical');
+  same(unstripped2, unstripped1, 'repeated unstripped bundle() must be byte-identical');
   assert.notEqual(unstripped1, first, 'strip: false and strip: true must keep distinct cache entries');
 
   // Verify cache invalidation on size change, same-size mtime change, and sibling .LICENSE addition/removal.

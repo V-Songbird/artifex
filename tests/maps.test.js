@@ -3,6 +3,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { same } = require('./same.js');
 const { fill, noise, cells, warp, levels, steps, blur, guidedFilter, slopeBlur, combine, shade, relief, inflateOutline, shadeNormal, distance, summedArea, coc, variableBlur, toImage, over, inpaintMask } = require('../core/maps.js');
 const { rng } = require('../core/rand.js');
 const { toLinear, toSRGB } = require('../core/colour.js');
@@ -24,7 +25,7 @@ test('noise stays in [0, 1), follows its seed and name, and is a window on one f
   const [lo, hi] = range(a);
   assert.ok(lo >= 0 && hi < 1 && hi - lo > 0.35, `range ${lo} to ${hi}`);
   assert.ok(Math.abs(mean(a) - 0.5) < 0.05, `it lies about 0.5, mean ${mean(a)}`);
-  assert.deepEqual(noise(rng(3), 96, 64, { scale: 16, octaves: 4 }), a);
+  same(noise(rng(3), 96, 64, { scale: 16, octaves: 4 }), a, 'one seed and name make one noise');
   assert.notDeepEqual(noise(rng(4), 96, 64, { scale: 16, octaves: 4 }).data, a.data);
   assert.notDeepEqual(noise(R, 96, 64, { scale: 16, octaves: 4, name: 'other' }).data, a.data);
   const big = noise(R, 128, 100, { scale: 16, octaves: 4 });
@@ -84,7 +85,7 @@ test('blur keeps the mean, spreads a point about as a Gaussian of its sigma, and
   for (let x = 0; x < 101; x++) row += soft.data[50 * 101 + x];
   assert.ok(Math.abs(Math.sqrt(spread / row) - 6) < 0.4, `the spread is ${Math.sqrt(spread / row)} cells`);
   assert.deepEqual(blur(fill(9, 9, 0.3), 4), fill(9, 9, 0.3), 'a flat map stays flat to its edges');
-  assert.deepEqual(blur(point, 0), point);
+  same(blur(point, 0), point, 'a blur of 0');
   assert.notEqual(blur(point, 0).data, point.data, 'a new map even when nothing moves');
   assert.throws(() => blur(point, -1), /blur: sigma must be a finite number of cells, 0 or more, got -1/);
 });
@@ -213,7 +214,7 @@ test('cells cuts the map into cells with one value each, a distance to the borde
     near(c.y.data[p + 1] - c.y.data[p], 0);
   }
   assert.ok(Math.max(...c.x.data.map(Math.abs)) < 2 && Math.max(...c.y.data.map(Math.abs)) < 2, 'a place lies near its own point');
-  assert.deepEqual(cells(rng(5), 160, 120, { scale: 40 }), c);
+  same(cells(rng(5), 160, 120, { scale: 40 }), c, 'one seed and name make one set of cells');
   assert.notDeepEqual(cells(R, 160, 120, { scale: 40, name: 'other' }).value.data, c.value.data);
   const big = cells(R, 200, 150, { scale: 40 });
   let off = 0;

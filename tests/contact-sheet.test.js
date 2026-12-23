@@ -18,6 +18,7 @@ const EXAMPLES = require('../examples/index.js');
 const { nullSurface } = require('../tools/bench.js');
 const { fakeCanvas, fakeAudio } = require('./fake-media.js');
 const { PRINT_FILE, greyImage, near, runStrip, touchingExternal } = require('./contact-sheet-helpers.js');
+const { same } = require('./same.js');
 
 const stateDigest = (state) => createHash('sha256').update(JSON.stringify(state)).digest('hex');
 
@@ -640,7 +641,7 @@ test('contact sheet: an --at strip written after a --frames strip of the same pi
   const [atFile] = paths(at);
   assert.notEqual(atFile, framesFile, 'the two strips are written to different files');
   assert.ok(fs.existsSync(framesFile) && fs.existsSync(atFile), 'both strips exist afterwards');
-  assert.equal(fs.readFileSync(framesFile, 'utf8'), before, 'the --frames strip is unchanged');
+  same(fs.readFileSync(framesFile, 'utf8'), before, 'the --frames strip is unchanged');
 });
 
 test('contact sheet: a still takes --at 0, and with it --scale and --loupe, as a strip of its one frame', () => {

@@ -82,6 +82,6 @@ test('later painting stages cannot modify published stage snapshots', () => {
   for (const t of [0, 1, 0.4, 0]) drawFrame(g, piece, partial, t);
   assert.equal(calls.length, 4);
   for (const call of calls) assert.deepEqual(call, { width: 480, height: 360, box: [0, 0, 720, 540] });
-  assert.equal(partial.state.image, finalImage);
+  assert.ok(partial.state.image === finalImage, 'drawing keeps the image it was built with');
   assert.equal(hash(finalImage), digest, 'repeated and out-of-order draws are pure queries');
 });
