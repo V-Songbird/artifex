@@ -11,6 +11,7 @@ const path = require('node:path');
 const os = require('node:os');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
+const diagnostics = require('node:diagnostics_channel');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const { callerDirectory, outRoot, mapBundleStack, errorAt } = require('../piece-input.js');
@@ -369,6 +370,10 @@ async function servePage(page, file = null) {
 // Under heavy CPU load an owned Edge has taken over two minutes to exit after
 // taskkill, and files in its profile stayed locked for another minute.
 const STOP_MS = 180000, PROFILE_MS = 120000;
+// A command cannot wait that long: an agent host stops one after a minute or
+// two, and its answer is lost with it. So on Windows a command gives its killed
+// browser, and then that browser's profile, this long.
+const LET_GO_MS = 1000;
 
 /** Stop the child's own tree; reject only when the stop cannot start. */
 function killTree(child, deadline) {
@@ -424,6 +429,9 @@ async function stopRelaunched(pid) {
   } finally { watch.abort(); }
 }
 
+// What removing a profile fails with while stopped processes still hold its files.
+const HELD = ['EBUSY', 'EPERM', 'ENOTEMPTY'];
+
 /** Remove only the owned artifex-browser-* profile, retrying while stopped processes still hold its files. */
 async function removeProfile(profile, { limitMs = PROFILE_MS, rm = fs.rm } = {}) {
   const tempRoot = await fs.realpath(os.tmpdir());
@@ -432,9 +440,27 @@ async function removeProfile(profile, { limitMs = PROFILE_MS, rm = fs.rm } = {})
   const deadline = performance.now() + limitMs;
   for (;;) {
     try { await rm(profile, { recursive: true, force: true }); return; } catch (error) {
-      if (!['EBUSY', 'EPERM', 'ENOTEMPTY'].includes(error.code) || performance.now() >= deadline) throw error;
+      if (!HELD.includes(error.code) || performance.now() >= deadline) throw error;
       await delay(200);
     }
+  }
+}
+
+/**
+ * Remove up to two profiles that commands since ended left behind, whose names
+ * give those commands' process ids. Only on Windows, which alone holds a killed
+ * browser's files; elsewhere the temporary folder may be shared with a
+ * container whose processes have ids of their own.
+ */
+async function removeLeft({ platform = process.platform } = {}) {
+  if (platform !== 'win32') return;
+  const tempRoot = await fs.realpath(os.tmpdir());
+  let removed = 0;
+  for (const name of await fs.readdir(tempRoot)) {
+    const [, owner] = /^artifex-browser-(\d+)-/.exec(name) ?? [];
+    if (!owner || running(Number(owner))) continue;
+    try { await removeProfile(path.join(tempRoot, name), { limitMs: 0 }); } catch { continue; /* still held: a later launch tries again */ }
+    if (++removed === 2) return;
   }
 }
 
@@ -477,16 +503,14 @@ async function readDevtoolsPort(profile) {
 }
 
 /**
- * Ask the browser that owns `profile` to close. `found` is the port and endpoint
+ * Connect to the browser that owns `profile`. `found` is the port and endpoint
  * of a startup read whose `/json/version` fetch succeeded, tried first. Without
  * one, or once the endpoint tried refuses, the profile's DevToolsActivePort is
  * read again every 50 ms until it names a valid endpoint other than the one
  * that refused, and that one is tried. A missing or half-written file is read
- * again too, because a relaunched browser may write it late. Reading, connecting
- * and Browser.close all end at `boundMs`. Only this profile's browser is asked.
+ * again too, because a relaunched browser may write it late.
  */
-async function closeOwned(profile, WebSocket, found, boundMs = 3000) {
-  const signal = AbortSignal.timeout(boundMs);
+async function connectOwned(profile, WebSocket, found, signal) {
   const url = (target) => 'ws://127.0.0.1:' + target.port + target.endpoint;
   let client, refused, failure;
   while (!client) {
@@ -502,8 +526,65 @@ async function closeOwned(profile, WebSocket, found, boundMs = 3000) {
     if (signal.aborted) throw failure;
     await delay(50, undefined, { signal }).catch(() => {});
   }
+  return client;
+}
+
+/** Ask the browser that owns `profile`, and only it, to close: reading, connecting and Browser.close all end at `boundMs`. */
+async function closeOwned(profile, WebSocket, found, boundMs = 3000) {
+  const signal = AbortSignal.timeout(boundMs), client = await connectOwned(profile, WebSocket, found, signal);
   try { await untilAbort(client.send('Browser.close'), signal); } catch { /* the socket closes with the browser */ }
   client.close();
+}
+
+/**
+ * End the browser that owns `profile` and remove the profile, waiting for
+ * neither longer than `limitMs`. The browser names every process it runs, and
+ * each is killed in that moment: none keeps drawing a page that hangs, and none
+ * is another program's. One that gives no answer is ended through `own()`, the
+ * id of the browser process this one started, while it still runs. A profile
+ * that Windows still holds is left to removeLeft. Rejects with what may still
+ * run. `own` is null when no browser is left to end.
+ */
+async function dropBrowser(profile, own, { WebSocket, found, boundMs = 1500, limitMs = LET_GO_MS } = {}) {
+  let ids = [], left = null;
+  if (own) {
+    try {
+      const signal = AbortSignal.timeout(boundMs), browser = await connectOwned(profile, WebSocket, found, signal);
+      try { ids = (await untilAbort(browser.send('SystemInfo.getProcessInfo'), signal)).processInfo.map(({ id }) => id).filter((id) => id > 0); } finally { browser.close(); }
+    } catch { /* it never opened its port, or is too busy to answer */ }
+    const pid = ids.length ? undefined : own();
+    if (pid) {
+      ids = [pid];
+      await killTree({ pid, kill: (signal) => process.kill(pid, signal) }, performance.now() + limitMs).catch(() => {});
+    }
+    for (const id of ids) { try { process.kill(id, 'SIGKILL'); } catch { /* already gone */ } }
+    for (const until = performance.now() + limitMs; ids.some(running) && performance.now() < until;) await delay(20);
+    if (!ids.length) left = 'its browser gave no answer and may still run on ' + profile;
+    else if (ids.some(running)) left = 'could not stop its browser, process ' + ids.filter(running).join(', ');
+  }
+  // A profile that can be removed has no browser running on it.
+  try { await removeProfile(profile, { limitMs }); } catch (error) {
+    if (!HELD.includes(error.code)) throw error;
+    if (left) throw new Error(left);
+  }
+}
+
+/**
+ * Keep every connection this process opens from here on, so that `cut(port)`
+ * can end the ones to `port`. A WebSocket's own close waits for the other side
+ * to answer, and Windows can hold a killed browser's side open for minutes,
+ * which would hold a finished command open too.
+ */
+function keepConnections() {
+  const sockets = new Set();
+  const keep = ({ socket }) => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); };
+  diagnostics.subscribe('net.client.socket', keep);
+  return {
+    cut(port) {
+      diagnostics.unsubscribe('net.client.socket', keep);
+      for (const socket of sockets) if (socket.remotePort === Number(port)) socket.destroy();
+    },
+  };
 }
 
 /**
@@ -512,7 +593,11 @@ async function closeOwned(profile, WebSocket, found, boundMs = 3000) {
  * temporary profile over CDP, and run `work(client, context)`. Then stop only
  * that Edge and remove only its profile. Page exceptions and console errors
  * collect in `context.errors`; `context.phase` names the step a failure
- * reports. A cleanup-only failure keeps work's result on the error as `report`.
+ * reports. On Windows, which can hold a killed browser for minutes, neither the
+ * result nor this process waits for that: dropBrowser ends the browser. What
+ * cleanup could not end or remove is said on standard error, never thrown. With
+ * `options.mustCleanUp`, which the browser check gives, the whole cleanup is
+ * waited for and its failure is thrown, with work's result as `report`.
  * `options.listen(client, context)`, when given, runs once connected and
  * before navigation, so the listeners it adds hear the page from its start.
  * `options.command` names the tool the user ran ("posters", "site check"); the
@@ -520,7 +605,8 @@ async function closeOwned(profile, WebSocket, found, boundMs = 3000) {
  * refuse that tool's page refusals as its own. `options.spawn`,
  * `options.handoffMs`, `options.closeMs` and `options.WebSocket` stand in for the launch, its hand-off window, the bound on cleanup's
  * hand-off close (reading the port file, connecting and Browser.close share one
- * signal) and the CDP socket in tests.
+ * signal) and the CDP socket in tests, and `options.platform` for the platform
+ * whose cleanup is used.
  */
 async function withEdge(page, options, work) {
   if (typeof globalThis.WebSocket !== 'function' || typeof globalThis.fetch !== 'function') {
@@ -535,6 +621,7 @@ async function withEdge(page, options, work) {
   process.once('SIGINT', interrupt); process.once('SIGTERM', interrupt);
   let server, profile, child, exited, client, result, failure, browserPid, started;
   let browserLog = '', handedOff = 0;
+  const connections = keepConnections();
   const context = { signal, errors: [], phase: 'startup', version: null };
   // With `options.phaseDeadline` the deadline starts again at each phase, so a
   // run of many quick phases is never cut short by their sum, and a phase that
@@ -551,6 +638,7 @@ async function withEdge(page, options, work) {
     server = await servePage(page, options.file);
     const tempRoot = await fs.realpath(os.tmpdir());
     profile = await fs.mkdtemp(path.join(tempRoot, 'artifex-browser-' + process.pid + '-'));
+    removeLeft(options).catch(() => {}); // beside the command's own work
     try {
       child = (options.spawn ?? spawn)(edge, [
         '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
@@ -640,7 +728,15 @@ async function withEdge(page, options, work) {
   } finally {
     clearTimeout(timer);
     process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', interrupt);
-    if (client) {
+    const cleanupErrors = [];
+    const drop = !options.mustCleanUp && (options.platform ?? process.platform) === 'win32';
+    if (drop) {
+      client?.close();
+      const own = () => (child && child.exitCode === null && child.signalCode === null ? child.pid : undefined);
+      if (profile) {
+        try { await dropBrowser(profile, own() || handedOff ? own : null, { WebSocket: options.WebSocket, found: started }); } catch (error) { cleanupErrors.push(error.message); }
+      }
+    } else if (client) {
       // Browser.close may close the socket before its reply reaches the client.
       try { await untilAbort(client.send('Browser.close'), AbortSignal.timeout(1500)); } catch { /* force-close below */ }
       client.close();
@@ -648,9 +744,8 @@ async function withEdge(page, options, work) {
       // No connection was made, and the started process is no longer ours to kill.
       try { await closeOwned(profile, options.WebSocket, started, options.closeMs); } catch { /* it never opened its port */ }
     }
-    const cleanupErrors = [];
-    try { await stopBrowser(child, exited); } catch (error) { cleanupErrors.push(error.message); }
-    const browserUrl = context.version?.webSocketDebuggerUrl;
+    if (!drop) { try { await stopBrowser(child, exited); } catch (error) { cleanupErrors.push(error.message); } }
+    const browserUrl = !drop && context.version?.webSocketDebuggerUrl;
     if (browserUrl && browserPid !== child?.pid) {
       // Kill by an id only while the browser's own endpoint still reports it:
       // once that browser is gone, an id learned earlier may name another
@@ -664,10 +759,15 @@ async function withEdge(page, options, work) {
       }
     }
     if (server) { try { await server.close(); } catch (error) { cleanupErrors.push(error.message); } }
-    if (profile) {
+    if (profile && !drop) {
       try { await removeProfile(profile); } catch (error) { cleanupErrors.push('profile ' + profile + ': ' + error.message); }
     }
-    if (cleanupErrors.length) {
+    // Nothing the browser's processes still hold, or have yet to report, keeps this process from ending.
+    connections.cut(started?.port);
+    child?.stderr.destroy();
+    child?.unref();
+    if (cleanupErrors.length && !options.mustCleanUp) console.error((options.command ?? 'browser') + ': ' + cleanupErrors.join('; '));
+    else if (cleanupErrors.length) {
       const prev = failure;
       failure = new Error((prev ? prev.message + '\n' : '') + 'browser: cleanup failed: ' + cleanupErrors.join('; '));
       // Work that finished keeps its result; a pool failure keeps its report and tag too.
@@ -763,6 +863,6 @@ module.exports = {
   receiveBinary,
   FORCED, TIMEOUT_MS, RASTER, rasterArg, withRaster, SAME_RASTER, confirmRaster, timeoutArg,
   browserCandidates, findEdge, browserArgs, connectCDP, exceptionText, pageRefusal, evaluate,
-  PIECE_CHARS, evaluateInPieces, servePage, stopBrowser, stopRelaunched, removeProfile,
+  PIECE_CHARS, evaluateInPieces, servePage, stopBrowser, stopRelaunched, removeProfile, removeLeft, dropBrowser, keepConnections,
   withEdge, pageErrors, waitFor, saveReport,
 };

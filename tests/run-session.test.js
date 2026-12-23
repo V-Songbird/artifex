@@ -8,8 +8,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { once } = require('node:events');
 const { execFile } = require('node:child_process');
 const { open, argsOf } = require('../tools/run.js');
 
@@ -27,7 +29,7 @@ async function session(tools = {}, options = {}) {
   const log = [];
   const s = await open(options, {
     launch: async (browser) => { log.push(['launch', browser]); return STATE; },
-    close: async (state) => { log.push(['close', state]); },
+    close: async (state, options) => { log.push(['close', state, options]); },
     warm: async (page, opts, work, extra) => { log.push(['warm', opts, extra.state]); return 'warm'; },
     cold: async (page, opts) => { log.push(['cold', opts]); return 'cold'; },
     tools,
@@ -70,7 +72,7 @@ test('one launch serves every call: still draws on the session\'s browser and re
   const out = path.join(dir, 'a.png');
   const first = await s.still('specimen', { seed: 4, scale: 2, out });
   const second = await s.still('specimen', { seed: 5, out });
-  assert.deepEqual(log, [['launch', { edge: 'C:/e.exe' }]], 'one browser launched, by open()');
+  assert.deepEqual(log, [['launch', { edge: 'C:/e.exe', owner: process.pid }]], 'one browser launched, by open()');
   assert.equal(edges.length, 2);
   // Each call's browser is the session's warm one, with the session's deadline.
   assert.equal(await edges[0]('<p>', { timeoutMs: 5000 }, null), 'warm');
@@ -86,7 +88,7 @@ test('one launch serves every call: still draws on the session\'s browser and re
   assert.deepEqual([first.ok, first.tool, first.seed, first.outputs[0].bytes], [true, 'still', 4, 3]);
   assert.equal(second.seed, 5);
   await s.close();
-  assert.deepEqual(log.at(-1), ['close', STATE]);
+  assert.deepEqual(log.at(-1), ['close', STATE, { soon: true }]);
 });
 
 test('calls run one at a time in the order made, and a refusal does not stop the next', async () => {
@@ -266,8 +268,32 @@ test('close waits for the calls made, closes the browser once, and later calls a
   assert.deepEqual(await pending, { ok: true });
   await closing;
   await s.close();
-  assert.deepEqual(log.filter(([kind]) => kind === 'close'), [['close', STATE]]);
+  assert.deepEqual(log.filter(([kind]) => kind === 'close'), [['close', STATE, { soon: true }]]);
   await assert.rejects(s.still('drift'), (e) => e.ok === false && e.error.message === 'run: the session is closed; open() another');
+});
+
+test('close never costs the script what it drew: what it cannot end is said, and no connection to the browser holds the script open', async (t) => {
+  // The browser's port and another one: neither side of a connection ever ends it.
+  const ports = await Promise.all([0, 1].map(async () => {
+    const server = net.createServer({ allowHalfOpen: true }, (socket) => { t.after(() => socket.destroy()); });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    return server.address().port;
+  }));
+  const said = [], sockets = [];
+  t.mock.method(console, 'error', (line) => said.push(line));
+  const s = await open({}, {
+    launch: async () => ({ ...STATE, port: ports[0] }), close: async () => { throw new Error('could not stop its browser, process 7'); },
+    tools: { still: { main: async () => {
+      for (const port of ports) { const socket = net.connect(port, '127.0.0.1'); sockets.push(socket); await once(socket, 'connect'); }
+      return { ok: true };
+    } } },
+  });
+  assert.deepEqual(await s.still('drift'), { ok: true });
+  await s.close();
+  assert.deepEqual(said, ['run: could not stop its browser, process 7']);
+  assert.deepEqual(sockets.map((socket) => socket.destroyed), [true, false], 'only the ones to the browser are ended');
+  sockets[1].destroy();
 });
 
 test('open refuses an option it does not take, and a launch that fails rejects with its record', async () => {

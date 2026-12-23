@@ -20,6 +20,10 @@ const {
   withEdge, pageErrors, waitFor, saveReport,
 } = require('./lib/edge-cdp.js');
 
+// The browser a run's options choose for its replays, stills and fixtures. The
+// summary says every browser the check opened was cleaned up, so each one must be.
+const browserOf = ({ edge, timeoutMs, headed, browserArgs }) => ({ edge, timeoutMs, headed, ...(browserArgs && { browserArgs }), mustCleanUp: true });
+
 const ROOT = path.resolve(__dirname, '..');
 const OUT = outRoot(); // the library's out/ in a clone, the caller's from outside it
 // A film that flashes on purpose, both ways, so the count is seen to work.
@@ -615,7 +619,7 @@ async function runBrowserCheck(options = {}, { edge = withEdge, exportFilm, repl
     });
     // Each example and each film export gets the whole deadline: together they
     // pass a minute on a loaded machine, and the list grows with the examples.
-    report = await edge(page, { ...options, command: 'browser', phaseDeadline: true }, (client, context) => checkPage(client, context, options))
+    report = await edge(page, { ...options, command: 'browser', phaseDeadline: true, mustCleanUp: true }, (client, context) => checkPage(client, context, options))
     .catch((error) => { if (!error.report || error.poolFailed) throw error; cleanup = error; return error.report; });
   }
   try {
@@ -679,7 +683,7 @@ async function replayFilm(holder, name, file, bytes, report, options, { replay, 
   // Required here: tools/replay.js requires this module.
   const replayer = require('./replay.js');
   replay ??= replayer.replay;
-  const browser = { edge: options.edge, timeoutMs: options.timeoutMs, headed: options.headed, ...(options.browserArgs && { browserArgs: options.browserArgs }) };
+  const browser = browserOf(options);
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, bytes);
   const started = performance.now();
@@ -722,7 +726,7 @@ async function replayFilm(holder, name, file, bytes, report, options, { replay, 
 async function checkFlashFixture(options, exportFilm = require('./film-cli.js').exportFilm) {
   const external = loadExternal(FLASH_FIXTURE, ROOT);
   let cleanup;
-  const exported = exportFilm({ name: external.names[0], external }, { scale: 1 }, options);
+  const exported = exportFilm({ name: external.names[0], external }, { scale: 1 }, { ...options, mustCleanUp: true });
   const { report, bytes } = await exported.catch((error) => { if (!error.report) throw error; cleanup = error; return error.report; });
   const { flashes } = report;
   if (!flashes || !(flashes.general > WCAG.flashes) || !(flashes.red > WCAG.flashes) || !flashNote(flashes)) {
@@ -781,7 +785,7 @@ async function checkImageFixture(report, options, deps = {}) {
 async function imageFixtureSteps(report, options, { dir = OUT, edge: inEdge = withEdge, still, exportFilm, replay, decode }) {
   const external = loadExternal(IMAGE_FIXTURE, ROOT);
   const [name] = external.names, { piece } = external;
-  const browser = { edge: options.edge, timeoutMs: options.timeoutMs, headed: options.headed, ...(options.browserArgs && { browserArgs: options.browserArgs }) };
+  const browser = browserOf(options);
   const fixture = report.imageFixture = {};
   const fail = (message) => Object.assign(new Error('browser: the image fixture\'s PNG ' + message), { report });
   // The page's credit, read once the PNG is drawn in the same page.
@@ -805,7 +809,7 @@ async function imageFixtureSteps(report, options, { dir = OUT, edge: inEdge = wi
   const shown = await (replay ?? require('./replay.js').replay)(file, { browser, piece: IMAGE_FIXTURE });
   Object.assign(fixture.png, { match: shown.match, file: slash(file), detail: shown.detail });
   if (!shown.match) throw fail('DIFFERS on replay: ' + shown.detail);
-  const exported = await (exportFilm ?? require('./film-cli.js').exportFilm)({ external, name }, { scale: 1 }, options);
+  const exported = await (exportFilm ?? require('./film-cli.js').exportFilm)({ external, name }, { scale: 1 }, { ...options, mustCleanUp: true });
   await replayFilm(fixture, 'the image fixture', path.join(dir, 'browser-image-piece.mp4'), exported.bytes, report, options, { replay, piece: IMAGE_FIXTURE });
   // npm run image's Edge route, which every photo and every profile- or gamma-tagged PNG takes.
   const decoded = await (decode ?? require('./image.js').decode)(new Uint8Array(Buffer.from(GAMMA_PNG, 'base64')), 'gamma.png', browser);
@@ -877,7 +881,7 @@ async function checkPlayFixture(report, options, { dir = OUT, edge = withEdge, e
 async function playFixtureSteps(report, options, { dir, edge, exportFilm, still, replay }) {
   const external = loadExternal(PLAY_FIXTURE, ROOT);
   const [name] = external.names;
-  const browser = { edge: options.edge, timeoutMs: options.timeoutMs, headed: options.headed, ...(options.browserArgs && { browserArgs: options.browserArgs }) };
+  const browser = browserOf(options);
   const fixture = report.playFixture = {};
   const { bundle, html } = require('./build-page.js');
   const played = await edge(html(bundle(external), { count: 1, player: true, standalone: false }), { ...browser, command: 'browser' }, async (client, context) => {
@@ -1114,7 +1118,7 @@ async function playFixtureSteps(report, options, { dir, edge, exportFilm, still,
   await fs.mkdir(dir, { recursive: true });
   await fs.writeFile(path.join(dir, sessionName), JSON.stringify(session));
   const target = { name, external, session: { file: session, name: sessionName } };
-  const exported = await (exportFilm ?? require('./film-cli.js').exportFilm)(target, { scale: 1 }, options);
+  const exported = await (exportFilm ?? require('./film-cli.js').exportFilm)(target, { scale: 1 }, { ...options, mustCleanUp: true });
   fixture.film = {};
   await replayFilm(fixture.film, 'the play fixture', path.join(dir, 'browser-play-piece.mp4'), exported.bytes, report, options, { replay, piece: PLAY_FIXTURE });
   const middle = Math.round(session.ticks / 2);

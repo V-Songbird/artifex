@@ -155,6 +155,23 @@ test('closeEdge spares a recycled PID, kills a hung Edge that still owns its pro
   assert.deepEqual(keptRemoved, [], 'profile must not be deleted while browser still holds it');
 });
 
+test('closeEdge ends a script\'s own browser on Windows as a command\'s is ended, by its process id only while it owns the profile', async () => {
+  const { closeEdge } = require('../tools/warm-edge.js');
+  const state = { pid: process.pid, profile: 'mock-profile', version: { webSocketDebuggerUrl: 'ws://127.0.0.1:1/devtools/browser/gone' } };
+  const dropped = [], removed = [];
+  let owned = true;
+  const options = { soon: true, platform: 'win32', drop: async (profile, own) => { dropped.push([profile, own()]); }, owns: () => owned,
+    cdp: async () => { throw new Error('ECONNREFUSED'); }, kill: async () => {}, remove: async (profile) => { removed.push(profile); }, waitMs: 10 };
+  await closeEdge(state, options);
+  owned = false;
+  await closeEdge(state, options);
+  assert.deepEqual([dropped, removed], [[['mock-profile', process.pid], ['mock-profile', undefined]], []]);
+  // Elsewhere, and for a warm browser, the whole closing is waited for.
+  await closeEdge(state, { ...options, platform: 'linux' });
+  await closeEdge(state, { ...options, soon: false });
+  assert.deepEqual([dropped.length, removed], [2, ['mock-profile', 'mock-profile']]);
+});
+
 test('watchIdle releases its tab lock in try/finally when close throws', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -208,7 +225,7 @@ test('warmEdge null-guards empty or non-page /json/list responses and falls back
   }
 });
 
-test('launchEdge stops its detached child and removes its profile on launch timeout', async (t) => {
+test('launchEdge names its profile by its owner, and on a launch timeout stops its detached child and removes that profile', async (t) => {
   let spawnedPid = null;
   let capturedProfile = null;
   const childPids = [];
@@ -217,24 +234,29 @@ test('launchEdge stops its detached child and removes its profile on launch time
       try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
     }
   });
-  await assert.rejects(
-    launchEdge({
-      timeoutMs: 120,
-      findEdge: async () => process.execPath,
-      spawnEdge: (_bin, args, opts) => {
-        const profArg = args.find((a) => a.startsWith('--user-data-dir='));
-        capturedProfile = profArg.slice('--user-data-dir='.length);
-        const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], opts);
-        spawnedPid = child.pid;
-        childPids.push(child.pid);
-        return child;
-      },
-    }),
-    /did not open its debugging port within 120 ms/,
-  );
-  assert.ok(spawnedPid, 'a detached child was spawned');
-  assert.throws(() => process.kill(spawnedPid, 0), { code: 'ESRCH' }, 'timed-out detached child must be terminated');
-  assert.equal(fs.existsSync(capturedProfile), false, 'temporary profile must be removed after timeout');
+  for (const [owner, name] of [[undefined, /^artifex-browser-warm-/], [4242, /^artifex-browser-4242-/]]) {
+    spawnedPid = null;
+    await assert.rejects(
+      launchEdge({
+        owner,
+        timeoutMs: 120,
+        findEdge: async () => process.execPath,
+        spawnEdge: (_bin, args, opts) => {
+          const profArg = args.find((a) => a.startsWith('--user-data-dir='));
+          capturedProfile = profArg.slice('--user-data-dir='.length);
+          const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], opts);
+          spawnedPid = child.pid;
+          childPids.push(child.pid);
+          return child;
+        },
+      }),
+      /did not open its debugging port within 120 ms/,
+    );
+    assert.match(path.basename(capturedProfile), name);
+    assert.ok(spawnedPid, 'a detached child was spawned');
+    assert.throws(() => process.kill(spawnedPid, 0), { code: 'ESRCH' }, 'timed-out detached child must be terminated');
+    assert.equal(fs.existsSync(capturedProfile), false, 'temporary profile must be removed after timeout');
+  }
 });
 
 test('warm-edge CLI supports -h, --help, and --json records on success and refusal', async (t) => {

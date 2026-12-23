@@ -183,11 +183,14 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
 /**
  * Launch headless Edge on a profile of its own with its debugging port open:
  * resolves to the state warmEdge takes, { pid, port, profile, version }.
- * `edge` and `browserArgs` choose the browser as withEdge's options do.
+ * `edge` and `browserArgs` choose the browser as withEdge's options do. `owner`
+ * is the id of the process the browser ends with, a script's: it names the
+ * profile as withEdge names one, so removeLeft may remove what is left of it.
  */
 async function launchEdge({
   edge,
   browserArgs,
+  owner = 'warm',
   timeoutMs = 15000,
   findEdge = B.findEdge,
   spawnEdge = spawn,
@@ -197,7 +200,7 @@ async function launchEdge({
   wait = delay,
 } = {}) {
   const found = await findEdge(edge);
-  const profile = await fsp.mkdtemp(path.join(await fsp.realpath(os.tmpdir()), 'artifex-browser-warm-'));
+  const profile = await fsp.mkdtemp(path.join(await fsp.realpath(os.tmpdir()), 'artifex-browser-' + owner + '-'));
   let child, port, version, pid;
   let spawnError = null;
   try {
@@ -286,8 +289,13 @@ function ownsProfile(state) {
   } catch { return false; }
 }
 
-/** Close launchEdge's browser, if it runs, and remove its profile once no browser holds it. */
-async function closeEdge(state, { cdp = B.connectCDP, kill = B.stopRelaunched, remove = B.removeProfile, owns = ownsProfile, alive = running, waitMs = 10000 } = {}) {
+/**
+ * Close launchEdge's browser, if it runs, and remove its profile once no
+ * browser holds it. A script's own browser is closed `soon`: on Windows, which
+ * can hold a closed browser for minutes, it is ended as a command's is.
+ */
+async function closeEdge(state, { soon = false, platform = process.platform, drop = B.dropBrowser, cdp = B.connectCDP, kill = B.stopRelaunched, remove = B.removeProfile, owns = ownsProfile, alive = running, waitMs = 10000 } = {}) {
+  if (soon && platform === 'win32') return drop(state.profile, () => (owns(state) ? state.pid : undefined));
   let profileBusy = false;
   if (state && alive(state.pid)) {
     let confirmed = false, mismatch = false;

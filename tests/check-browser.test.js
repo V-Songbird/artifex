@@ -3,12 +3,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
-const { writeFileSync } = require('node:fs');
+const { readFileSync, writeFileSync } = require('node:fs');
+const { createHash } = require('node:crypto');
 const path = require('node:path');
 const os = require('node:os');
 const net = require('node:net');
 const http = require('node:http');
-const { EventEmitter } = require('node:events');
+const { EventEmitter, once } = require('node:events');
+const { PassThrough } = require('node:stream');
 const { spawn, spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const {
@@ -17,6 +19,7 @@ const {
   SHOT_BYTES, bandRows, sheetPieces, sheetCuts, writePieces, removeGoneSections, sheetParts, sheetClip, withEdge, crashPartway,
   exportBytes, poolSource, poolVerdict, POOL_PIECES, POOL_SCRATCH, POOL_WORKERS,
 } = require('../tools/check-browser.js');
+const { dropBrowser, removeLeft } = require('../tools/lib/edge-cdp.js');
 const { loadExternal } = require('../tools/piece-input.js');
 const { bundle, html } = require('../tools/build-page.js');
 const { muxMp4 } = require('../core/film.js');
@@ -313,7 +316,7 @@ test('browser launch failure closes owned resources without changing signal list
 const BROWSER_ENDPOINT = '/devtools/browser/3f2a9c1e-7b4d-4e8a-9d56-0c1b2a3d4e5f';
 function relaunching(opened) {
   return (exe, args) => {
-    const child = Object.assign(new EventEmitter(), { stderr: new EventEmitter(), pid: 424242, exitCode: null, signalCode: null });
+    const child = Object.assign(new EventEmitter(), { stderr: new PassThrough(), unref() {}, pid: 424242, exitCode: null, signalCode: null });
     const profile = args.find((arg) => arg.startsWith('--user-data-dir=')).slice('--user-data-dir='.length);
     Promise.resolve(opened && fs.writeFile(path.join(profile, 'DevToolsActivePort'), opened + '\n' + BROWSER_ENDPOINT))
       .then(() => { child.exitCode = 0; child.emit('exit', 0, null); });
@@ -361,9 +364,9 @@ test('an Edge launcher that exits 0 hands the browser over: the run goes on to i
   const before = (await fs.readdir(tempRoot)).filter((name) => name.startsWith(prefix));
   // The stand-in's port answers, its socket refuses: the run reaches the CDP connection, not "Edge exited".
   await assert.rejects(
-    withEdge('<title>x</title>', { edge: process.execPath, spawn: relaunching(devtools.address().port), timeoutMs: 20000 }, async () => 'unreachable'),
+    withEdge('<title>x</title>', { edge: process.execPath, spawn: relaunching(devtools.address().port), timeoutMs: 20000, mustCleanUp: true }, async () => 'unreachable'),
     /CDP WebSocket failed|CDP connection closed/);
-  assert.deepEqual((await fs.readdir(tempRoot)).filter((name) => name.startsWith(prefix)), before, 'the profile is removed');
+  assert.deepEqual((await fs.readdir(tempRoot)).filter((name) => name.startsWith(prefix) && !before.includes(name)), [], 'the profile is removed');
 });
 
 test('an Edge launcher that exits 0 and never opens a port fails after the hand-off window', async () => {
@@ -396,7 +399,7 @@ test('an Edge that exits 0 and hands over to a browser that opens its port runs 
 test('withEdge names a command sandbox as the likely cause when Edge is stopped the way one stops it', async (t) => {
   const hint = '\nbrowser: Edge could not run here, and a command sandbox such as an agent host\'s is the likely cause; run this command outside the sandbox';
   const exiting = (code, log = '') => () => {
-    const child = Object.assign(new EventEmitter(), { stderr: new EventEmitter(), pid: 424242, exitCode: null, signalCode: null });
+    const child = Object.assign(new EventEmitter(), { stderr: new PassThrough(), unref() {}, pid: 424242, exitCode: null, signalCode: null });
     setImmediate(() => {
       if (log) child.stderr.emit('data', log);
       child.exitCode = code; child.emit('exit', code, null);
@@ -503,6 +506,258 @@ test('browser profile removal retries a busy owned profile and refuses anything 
   for (const outside of [path.join(tempRoot, 'other-profile'), path.join(tempRoot, 'artifex-browser-x', 'nested'), os.homedir()]) {
     await assert.rejects(removeProfile(outside, { rm: () => assert.fail('removed ' + outside) }), /refusing cleanup outside/);
   }
+});
+
+/** withEdge on a stand-in browser that answers every command: `run(work, options)`. */
+async function standInBrowser(t) {
+  const devtools = http.createServer((request, response) => {
+    response.setHeader('content-type', 'application/json');
+    if (request.url === '/json/version') response.end(JSON.stringify({ Browser: 'Fake/1' }));
+    else if (request.url === '/json/list') response.end(JSON.stringify([{ type: 'page', url: 'about:blank', webSocketDebuggerUrl: 'ws://127.0.0.1:1/devtools/page/fake' }]));
+    else response.writeHead(404).end();
+  });
+  await new Promise((resolve) => devtools.listen(0, '127.0.0.1', resolve));
+  t.after(() => devtools.close());
+  class Socket extends FakeSocket {
+    constructor(url) { super(url); queueMicrotask(() => this.open()); }
+    send(data) { this.reply({ id: JSON.parse(data).id, result: {} }); }
+  }
+  return (work, options) => withEdge('<title>x</title>', {
+    edge: process.execPath, spawn: relaunching(devtools.address().port), WebSocket: Socket, timeoutMs: 20000, ...options,
+  }, work);
+}
+const failing = (code) => Object.assign(new Error(code + ': the profile cannot be removed'), { code });
+/** A temporary directory of the test's own, which os.tmpdir() gives until the test ends. */
+async function ownTemp(t) {
+  const { rm } = fs; // a test's own mock is still in place when its hooks run
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-temp-')));
+  for (const name of ['TEMP', 'TMP', 'TMPDIR']) {
+    const before = process.env[name];
+    process.env[name] = dir;
+    t.after(() => { if (before === undefined) delete process.env[name]; else process.env[name] = before; });
+  }
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10 }));
+  return dir;
+}
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const IDLE = ['-e', 'setInterval(() => {}, 1000)'];
+
+/**
+ * A browser's debugging port that goes on holding every connection, and answers
+ * no request to close one, as Windows leaves a killed browser's. `processes()`
+ * is what the browser says it runs; `asked` lists the commands it was sent.
+ */
+async function silentPort(t, processes) {
+  const asked = [], sockets = new Set();
+  const server = http.createServer((request, response) => {
+    const at = 'ws://127.0.0.1:' + server.address().port;
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify(request.url === '/json/version' ? { Browser: 'Fake/1', webSocketDebuggerUrl: at + BROWSER_ENDPOINT }
+      : [{ type: 'page', url: 'about:blank', webSocketDebuggerUrl: at + '/devtools/page/fake' }]));
+  });
+  server.on('upgrade', (request, socket) => {
+    sockets.add(socket.on('error', () => {}));
+    const accept = createHash('sha1').update(request.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+    let rest = Buffer.alloc(0);
+    socket.on('data', (chunk) => {
+      rest = Buffer.concat([rest, chunk]);
+      while (rest.length >= 8) {
+        const long = (rest[1] & 127) === 126, at = long ? 4 : 2, size = long ? rest.readUInt16BE(2) : rest[1] & 127, frame = at + 4 + size;
+        if (rest.length < frame) return;
+        const isText = (rest[0] & 15) === 1, mask = rest.subarray(at, at + 4);
+        const text = Buffer.from(rest.subarray(at + 4, frame).map((byte, i) => byte ^ mask[i & 3])).toString();
+        rest = rest.subarray(frame);
+        if (!isText) continue;
+        const { id, method } = JSON.parse(text);
+        asked.push(method);
+        const reply = Buffer.from(JSON.stringify({ id, result: method === 'SystemInfo.getProcessInfo' ? { processInfo: processes() } : {} }));
+        socket.write(Buffer.concat([Buffer.from([129, 126, reply.length >> 8, reply.length & 255]), reply]));
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { for (const socket of sockets) socket.destroy(); server.closeAllConnections(); server.close(); });
+  return { port: server.address().port, asked };
+}
+
+test('on Windows a command ends every process of its browser, answers, and ends, whatever Windows still holds of that browser', async (t) => {
+  const dir = await ownTemp(t), pids = path.join(dir, 'pids.json'), left = path.join(dir, 'artifex-browser-2147483646-left');
+  await fs.mkdir(left);
+  let ids;
+  const started = () => (ids ??= JSON.parse(readFileSync(pids, 'utf8')));
+  const { port, asked } = await silentPort(t, () => started().runs.map((id, i) => ({ type: i ? 'renderer' : 'browser', id })));
+  // The browser is two processes. What stays of it is a third, never killed: a child not reported ended, holding its end of the pipe.
+  const command = spawn(process.execPath, ['-e', `
+    const { spawn } = require('node:child_process'), fs = require('node:fs'), path = require('node:path');
+    const { withEdge } = require(${JSON.stringify(path.join(__dirname, '..', 'tools', 'lib', 'edge-cdp.js'))});
+    const alive = ${alive}, idle = (stdio) => spawn(process.execPath, ${JSON.stringify(IDLE)}, { stdio, windowsHide: true });
+    let profile, runs, stays;
+    const launch = (exe, args) => {
+      profile = args.find((arg) => arg.startsWith('--user-data-dir=')).slice('--user-data-dir='.length);
+      runs = [idle('ignore'), idle('ignore')].map((child) => { child.unref(); return child.pid; });
+      const child = idle(['ignore', 'ignore', 'pipe']);
+      stays = child.pid;
+      fs.writeFileSync(${JSON.stringify(pids)}, JSON.stringify({ runs, stays }));
+      fs.writeFileSync(path.join(profile, 'DevToolsActivePort'), '${port}\\n${BROWSER_ENDPOINT}');
+      return Object.defineProperty(child, 'pid', { value: runs[0] });
+    };
+    withEdge('<title>x</title>', { edge: process.execPath, spawn: launch, platform: 'win32', timeoutMs: 60000 }, async () => 'drawn')
+      .then((got) => console.log(JSON.stringify({ got, runs: runs.map(alive), stays: alive(stays), profile: fs.existsSync(profile) })));
+  `], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  t.after(() => { for (const pid of [command.pid, ...(ids ? [ids.stays, ...ids.runs] : [])]) { try { process.kill(pid, 'SIGKILL'); } catch { /* it has ended */ } } });
+  let said = '';
+  command.stderr.on('data', (chunk) => { said += chunk; });
+  const ended = once(command, 'exit');
+  const [answer] = await Promise.race([once(command.stdout, 'data'), ended.then(() => { throw new Error('no answer: ' + said); })]);
+  assert.deepEqual(JSON.parse(answer), { got: 'drawn', runs: [false, false], stays: true, profile: false });
+  // The answer is out: nothing of the browser may hold the command open.
+  assert.deepEqual(await Promise.race([ended, delay(10000, 'still running 10 s after its answer', { ref: false })]), [0, null]);
+  assert.equal(said, '');
+  assert.ok(!asked.includes('Browser.close'), 'the browser is not asked to close and waited for');
+  await assert.rejects(fs.access(left), { code: 'ENOENT' }, 'what an ended command left is removed');
+});
+
+test('dropBrowser ends a browser that gives no answer by its process id, leaves a held profile, and rejects only with what may still run', async (t) => {
+  const dir = await ownTemp(t), awake = setInterval(() => {}, 1000); // no timer of a stand-in's holds the test open
+  t.after(() => clearInterval(awake));
+  let made = 0;
+  const profile = async () => { const at = path.join(dir, 'artifex-browser-1-' + made++); await fs.mkdir(at); await fs.writeFile(path.join(at, 'DevToolsActivePort'), '1\n' + BROWSER_ENDPOINT); return at; };
+  const gone = async (at) => assert.rejects(fs.access(at), { code: 'ENOENT' });
+  let asked = 0;
+  /** A browser that answers with `processInfo`, or, without one, never. */
+  const browser = (processInfo) => class extends FakeSocket {
+    constructor(url) { super(url); asked++; queueMicrotask(() => this.open()); }
+    send(data) { if (processInfo) this.reply({ id: JSON.parse(data).id, result: { processInfo } }); }
+  };
+  const busy = spawn(process.execPath, IDLE, { stdio: 'ignore', windowsHide: true });
+  t.after(() => busy.kill('SIGKILL'));
+  let at = await profile();
+  await dropBrowser(at, () => busy.pid, { WebSocket: browser(), boundMs: 50, limitMs: 10000 });
+  assert.equal(alive(busy.pid), false);
+  await gone(at);
+
+  // Nothing left to end: the profile alone.
+  asked = 0;
+  await dropBrowser(at = await profile(), null, { WebSocket: browser() });
+  assert.equal(asked, 0);
+  await gone(at);
+
+  // Never 0, which names this process itself.
+  const killed = [], kill = t.mock.method(process, 'kill', (pid, signal) => { if (signal) killed.push(pid); return true; });
+  await dropBrowser(at = await profile(), () => 7, { limitMs: 50, WebSocket: browser([{ type: 'browser', id: 424242 }, { type: 'renderer', id: 0 }, { type: 'GPU', id: 424243 }]) });
+  assert.deepEqual(killed, [424242, 424243]);
+  await gone(at); // a profile that can be removed has no browser on it, whatever its process ids say
+
+  const rm = t.mock.method(fs, 'rm', async () => { throw failing('EBUSY'); });
+  at = await profile();
+  await assert.rejects(dropBrowser(at, () => 7, { limitMs: 50, WebSocket: browser([{ type: 'browser', id: 424242 }]) }), { message: 'could not stop its browser, process 424242' });
+  await assert.rejects(dropBrowser(at, () => undefined, { WebSocket: browser(), boundMs: 50, limitMs: 50 }), { message: 'its browser gave no answer and may still run on ' + at });
+  kill.mock.restore();
+  await dropBrowser(at, () => 7, { limitMs: 50, WebSocket: browser([{ type: 'browser', id: 2147483646 }]) });
+  await dropBrowser(at, null, { limitMs: 50 });
+  rm.mock.mockImplementation(async () => { throw failing('EACCES'); });
+  await assert.rejects(dropBrowser(at, null), { code: 'EACCES' });
+});
+
+test('what a command cannot remove of its browser is said on standard error and never costs its answer', async (t) => {
+  const run = await standInBrowser(t), said = [];
+  await ownTemp(t);
+  t.mock.method(console, 'error', (line) => said.push(line));
+  t.mock.method(fs, 'rm', async () => { throw failing('EACCES'); });
+  for (const platform of ['win32', 'linux']) {
+    assert.equal(await run(async () => 'drawn', { command: 'still', platform }), 'drawn');
+    await assert.rejects(run(async () => { throw new Error('the piece threw'); }, { command: 'still', platform }), { message: 'the piece threw during page navigation' });
+  }
+  assert.equal(said.length, 4);
+  for (const line of said) assert.match(line, /^still: .*EACCES: the profile cannot be removed$/);
+});
+
+test('removeLeft removes two profiles of ended commands a launch, and never a running command\'s, a warm browser\'s, a held one or another folder', async (t) => {
+  const dir = await ownTemp(t), ended = 2147483646;
+  const names = ['artifex-browser-' + ended + '-a', 'artifex-browser-' + ended + '-b', 'artifex-browser-' + ended + '-c'];
+  const kept = ['artifex-browser-' + process.pid + '-mine', 'artifex-browser-warm-1', 'artifex-browser-', 'other-artifex-browser-' + ended + '-d'];
+  for (const name of [...names, ...kept]) await fs.mkdir(path.join(dir, name));
+  const there = async () => (await fs.readdir(dir)).sort();
+  await removeLeft({ platform: 'linux' });
+  assert.deepEqual(await there(), [...names, ...kept].sort());
+  // One that Windows still holds is passed over, not counted.
+  const real = fs.rm, rm = t.mock.method(fs, 'rm', async (at, options) => { if (at.endsWith('-a')) throw failing('EBUSY'); return real(at, options); });
+  await removeLeft({ platform: 'win32' });
+  assert.deepEqual(await there(), [names[0], ...kept].sort());
+  rm.mock.restore();
+  for (const name of names) await fs.mkdir(path.join(dir, name), { recursive: true });
+  await removeLeft({ platform: 'win32' });
+  assert.equal((await there()).length, kept.length + 1);
+  await removeLeft({ platform: 'win32' });
+  await removeLeft({ platform: 'win32' });
+  assert.deepEqual(await there(), [...kept].sort());
+});
+
+test('the browser check gives every browser it opens mustCleanUp, which waits for the whole cleanup and fails with it, the finished work on the failure', async (t) => {
+  const { checkImageFixture, checkPlayFixture } = require('../tools/check-browser.js');
+  const { exportFilm } = require('../tools/film-cli.js'), { pngInEdge } = require('../tools/styles.js');
+  const { decode } = require('../tools/image.js'), { replay } = require('../tools/replay.js');
+  const { pngWithManifest } = require('../core/export.js'), { png } = require('../tools/lib/native-write.js');
+  const { solve } = require('../core/piece.js'), { sample } = require('../core/image.js');
+  const run = await standInBrowser(t), rm = t.mock.method(fs, 'rm', async () => { throw failing('EACCES'); });
+  const failure = await run(async () => 'drawn', { mustCleanUp: true, platform: 'win32' }).catch((error) => error);
+  rm.mock.restore();
+  assert.match(failure.message, /^browser: cleanup failed: profile .*: EACCES: the profile cannot be removed$/);
+  assert.equal(failure.report, 'drawn');
+
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-must-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const FIXTURE = path.join(__dirname, '..', 'tools', 'fixtures', 'image-piece.cjs');
+  const external = loadExternal(FIXTURE, __dirname), [name] = external.names, { piece } = external, { w, h } = piece.size;
+
+  // The real functions the check calls hand mustCleanUp down to Edge and let the failed cleanup through.
+  const solved = solve(piece), rgba = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) rgba.set(sample(solved.state.images.ground, (x + 0.5) / w, (y + 0.5) / h).map(Math.round), (y * w + x) * 4);
+  const picture = png(w, h, { rgba }), file = path.join(dir, 'still.png');
+  await fs.writeFile(file, pngWithManifest(picture, { ...solved.manifest, t: 0, scale: 1 }));
+  const photo = Buffer.from([0xff, 0xd8, 0xff, 0xe0]), browser = { mustCleanUp: true };
+  for (const [what, call] of Object.entries({
+    film: (edge) => exportFilm({ name, external }, { scale: 1 }, browser, undefined, edge),
+    still: (edge) => pngInEdge(external, name, piece.seed, 0, w, browser, null, edge, 'browser'),
+    image: (edge) => decode(photo, 'photo.jpg', browser, edge),
+    replay: (edge) => replay(file, { browser, piece: FIXTURE, withEdge: edge }),
+  })) {
+    const asked = [];
+    const stuck = async (page, options) => { asked.push(options.mustCleanUp); throw Object.assign(new Error('browser: cleanup failed: stuck'), { report: 'finished' }); };
+    await assert.rejects(call(stuck), (error) => /cleanup failed: stuck/.test(error.message) && error.report === 'finished', what);
+    assert.deepEqual(asked, [true], what);
+  }
+
+  // Each launch of a whole run asks for it: the page, every replay, and the three fixtures' films, stills and image.
+  const asked = [];
+  const ask = (what, options) => asked.push([what, options && options.mustCleanUp]);
+  const same = { match: true, detail: 'same', frames: [{ frame: 0, psnr: 50 }] };
+  const deps = {
+    dir,
+    replay: async (saved, options) => { ask('replay', options.browser); return same; },
+    exportFilm: async (target, film, options) => {
+      ask('film', options);
+      return { report: { flashes: { general: 4, red: 5, worst: { kind: 'red', start: 1.125, flashes: 5, x: 0, y: 0, w: 320, h: 240 } } }, bytes: Buffer.from('film') };
+    },
+    still: async (outer, piecename, seed, t0, width, options, box, edge) => { ask('still', options); await edge(null, options, async () => null); return { bytes: picture }; },
+    decode: async (bytes, label, options) => { ask('image', options); return { w: 3, h: 1, rgba: Uint8Array.from([188, 137, 255, 255, 137, 255, 188, 255, 255, 188, 137, 255]) }; },
+  };
+  const options = { timeoutMs: 60000, browserArgs: ['--x'] };
+  const pagePath = path.join(dir, 'index.html');
+  await fs.writeFile(pagePath, '<!doctype html>');
+  const context = { errors: [], phase: 'page navigation', signal: new AbortController().signal, version: { Browser: 'Edge/1' } };
+  const report = await runBrowserCheck({ ...options, pagePath }, { ...deps, edge: async (page, opts, work) => {
+    ask('page', opts);
+    return work(pageOf({ stride: { offered: 'mp4', frames: 48, conversion: 'encoder', mp4: Buffer.from('stride film').toString('base64') } }), context);
+  } });
+  const d = piece.images.ground;
+  const credit = { images: [{ name: 'ground', w: d.w, h: d.h, channels: d.channels, source: d.source, rights: d.rights }], group: d.source + ' ' + d.rights };
+  await checkImageFixture(report, options, { ...deps, edge: (page, opts, work) => { ask('page', opts); return work({ send: async () => ({ result: { value: credit } }) }, {}); } });
+  // The play fixture's page is the one launch this needs of it; the steps after it are the film, replay and still above.
+  await assert.rejects(checkPlayFixture(report, options, { ...deps, edge: async (page, opts) => { ask('page', opts); throw new Error('stopped here'); } }), /stopped here/);
+  assert.deepEqual(asked.map(([what]) => what), ['page', 'replay', 'film', 'replay', 'still', 'page', 'replay', 'film', 'replay', 'image', 'page']);
+  assert.deepEqual(asked.filter(([, must]) => must !== true), [], 'every one must clean up');
 });
 
 test('a run whose checks passed prints its report before a cleanup-only failure', async (t) => {
@@ -1536,7 +1791,7 @@ test('a timed-out sheet whose relaunched Edge ignores Browser.close stops that b
   const prefix = 'artifex-browser-' + process.pid + '-';
   const before = (await fs.readdir(tempRoot)).filter((name) => name.startsWith(prefix));
   const failure = await captureSheet('<html></html>', 'unused', {
-    cells: 9, images: false, edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, timeoutMs: 2000,
+    cells: 9, images: false, edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, timeoutMs: 2000, mustCleanUp: true,
   }).catch((error) => error);
   assert.throws(() => process.kill(browser.pid, 0), { code: 'ESRCH' }, 'the relaunched browser is stopped');
   assert.deepEqual(failure.message.split('\n').slice(0, 2), [
@@ -1544,7 +1799,7 @@ test('a timed-out sheet whose relaunched Edge ignores Browser.close stops that b
     'A slow piece needs more time: raise --timeout-ms, or draw fewer or smaller cells.',
   ]);
   assert.doesNotMatch(failure.message, /cleanup failed/);
-  assert.deepEqual((await fs.readdir(tempRoot)).filter((name) => name.startsWith(prefix)), before, 'the profile is removed');
+  assert.deepEqual((await fs.readdir(tempRoot)).filter((name) => name.startsWith(prefix) && !before.includes(name)), [], 'the profile is removed');
 });
 
 test('a timed-out sheet whose cleanup also fails gives the hint under the timeout, before the cleanup failure', async () => {
@@ -1589,7 +1844,7 @@ test('cleanup kills a relaunched browser\'s process id only while that browser\'
     }
   }
   const result = await withEdge('<title>x</title>', {
-    edge: process.execPath, spawn: relaunching(devtools.address().port), WebSocket: Socket, timeoutMs: 20000,
+    edge: process.execPath, spawn: relaunching(devtools.address().port), WebSocket: Socket, timeoutMs: 20000, mustCleanUp: true,
   }, async () => 'done');
   assert.equal(result, 'done');
   assert.doesNotThrow(() => process.kill(stranger.pid, 0), 'the process that took the id is left running');
@@ -1659,12 +1914,12 @@ test('a deadline that fires before a relaunched browser\'s process id is learned
   const prefix = 'artifex-browser-' + process.pid + '-';
   const before = (await fs.readdir(tempRoot)).filter((name) => name.startsWith(prefix));
   const failure = await withEdge('<title>x</title>', {
-    edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, timeoutMs: 2001,
+    edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, timeoutMs: 2001, mustCleanUp: true,
   }, async () => 'unreachable').catch((error) => error);
   assert.equal(asked, 2, 'cleanup asked the browser endpoint for its id');
   assert.throws(() => process.kill(browser.pid, 0), { code: 'ESRCH' }, 'the relaunched browser is stopped');
   assert.equal(failure.message, 'browser: timed out after 2001 ms during startup');
-  assert.deepEqual((await fs.readdir(tempRoot)).filter((name) => name.startsWith(prefix)), before, 'the profile is removed');
+  assert.deepEqual((await fs.readdir(tempRoot)).filter((name) => name.startsWith(prefix) && !before.includes(name)), [], 'the profile is removed');
 });
 
 test('a relaunched browser that never offers a page is asked to close through the injected CDP socket', async (t) => {
@@ -1691,12 +1946,12 @@ test('a relaunched browser that never offers a page is asked to close through th
   const prefix = 'artifex-browser-' + process.pid + '-';
   const before = (await fs.readdir(tempRoot)).filter((name) => name.startsWith(prefix));
   const failure = await withEdge('<title>x</title>', {
-    edge: process.execPath, spawn: relaunching(devtools.address().port), WebSocket: Socket, timeoutMs: 400,
+    edge: process.execPath, spawn: relaunching(devtools.address().port), WebSocket: Socket, timeoutMs: 400, mustCleanUp: true,
   }, async () => 'unreachable').catch((error) => error);
   assert.equal(failure.message, 'browser: timed out after 400 ms during startup');
   assert.deepEqual(sent, ['ws://127.0.0.1:' + devtools.address().port + BROWSER_ENDPOINT + ' Browser.close'],
     'cleanup closed the browser its DevToolsActivePort names');
-  assert.deepEqual((await fs.readdir(tempRoot)).filter((name) => name.startsWith(prefix)), before, 'the profile is removed');
+  assert.deepEqual((await fs.readdir(tempRoot)).filter((name) => name.startsWith(prefix) && !before.includes(name)), [], 'the profile is removed');
 });
 
 test('cleanup does not open a socket from a DevToolsActivePort whose port is not digits', async () => {
@@ -1714,7 +1969,7 @@ test('cleanup does not open a socket from a DevToolsActivePort whose port is not
     return relaunching(0)(exe, args);
   };
   const failure = await withEdge('<title>x</title>', {
-    edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, timeoutMs: 400, closeMs: 300,
+    edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, timeoutMs: 400, closeMs: 300, mustCleanUp: true,
   }, async () => 'unreachable').catch((error) => error);
   assert.equal(failure.message, 'browser: timed out after 400 ms during startup');
   assert.deepEqual(opened.filter((url) => url.includes('5000x')), [], 'no socket was opened to a malformed URL');
@@ -1741,7 +1996,7 @@ test('cleanup reads a half-written DevToolsActivePort again and still closes the
     return relaunching(0)(exe, args);
   };
   await withEdge('<title>x</title>', {
-    edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, handoffMs: 60000, timeoutMs: 400,
+    edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, handoffMs: 60000, timeoutMs: 400, mustCleanUp: true,
   }, async () => 'unreachable').catch((error) => error);
   assert.deepEqual(sent, ['ws://127.0.0.1:' + port + BROWSER_ENDPOINT + ' Browser.close'],
     'the complete file was read on a later try and the browser was closed');
@@ -1776,7 +2031,7 @@ test('cleanup closes the endpoint startup validated when the port file changes a
     return relaunching(devtools.address().port)(exe, args);
   };
   await withEdge('<title>x</title>', {
-    edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, timeoutMs: 400,
+    edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, timeoutMs: 400, mustCleanUp: true,
   }, async () => 'unreachable').catch((error) => error);
   assert.deepEqual(sent, ['ws://127.0.0.1:' + devtools.address().port + BROWSER_ENDPOINT + ' Browser.close'],
     'cleanup used the endpoint startup validated');
@@ -1815,7 +2070,7 @@ test('cleanup closes the current endpoint when the one startup validated stops a
     return relaunching(devtools.address().port)(exe, args);
   };
   await withEdge('<title>x</title>', {
-    edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, timeoutMs: 400,
+    edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, timeoutMs: 400, mustCleanUp: true,
   }, async () => 'unreachable').catch((error) => error);
   assert.deepEqual(sent, ['ws://127.0.0.1:' + devtools.address().port + rewritten + ' Browser.close'],
     'the endpoint startup validated refused, so cleanup closed the one the file now names');
@@ -1855,7 +2110,7 @@ test('cleanup keeps reading the port file within its bound until a relaunched br
     return relaunching(devtools.address().port)(exe, args);
   };
   await withEdge('<title>x</title>', {
-    edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, timeoutMs: 400, closeMs: 20000,
+    edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, timeoutMs: 400, closeMs: 20000, mustCleanUp: true,
   }, async () => 'unreachable').catch((error) => error);
   assert.deepEqual(sent, ['ws://127.0.0.1:' + devtools.address().port + rewritten + ' Browser.close'],
     'cleanup read the file again until it named the new endpoint, and closed that browser');
@@ -1887,7 +2142,7 @@ test('cleanup closes the rewritten endpoint when /json/version never answered at
     return relaunching(devtools.address().port)(exe, args);
   };
   await withEdge('<title>x</title>', {
-    edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, handoffMs: 60000, timeoutMs: 400,
+    edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, handoffMs: 60000, timeoutMs: 400, mustCleanUp: true,
   }, async () => 'unreachable').catch((error) => error);
   assert.deepEqual(sent, ['ws://127.0.0.1:' + devtools.address().port + rewritten + ' Browser.close'],
     'the endpoint startup never validated was not passed to cleanup; the rewritten file was read');
@@ -1923,7 +2178,7 @@ test('cleanup does not take an endpoint whose /json/version body was not JSON as
     return relaunching(devtools.address().port)(exe, args);
   };
   await withEdge('<title>x</title>', {
-    edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, handoffMs: 60000, timeoutMs: 400,
+    edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, handoffMs: 60000, timeoutMs: 400, mustCleanUp: true,
   }, async () => 'unreachable').catch((error) => error);
   assert.deepEqual(sent, ['ws://127.0.0.1:' + silent.address().port + other + ' Browser.close'],
     'the endpoint whose body failed to parse was not passed to cleanup; the rewritten file was read');
@@ -1937,7 +2192,7 @@ test('cleanup stops reading a malformed port file at the injected bound', async 
     return relaunching(0)(exe, args);
   };
   await withEdge('<title>x</title>', {
-    edge: process.execPath, spawn: spawnEdge, handoffMs: 60000, timeoutMs: 300, closeMs: 100,
+    edge: process.execPath, spawn: spawnEdge, handoffMs: 60000, timeoutMs: 300, closeMs: 100, mustCleanUp: true,
   }, async () => 'unreachable').catch((error) => error);
   assert.ok(performance.now() - started < 3000, 'the bound was 100 ms, not 3 s: ' + Math.round(performance.now() - started) + ' ms');
 });
@@ -2410,7 +2665,7 @@ test('the browser check exports the flash fixture at its design size and require
   const warns = { general: 4, red: 5, worst: { kind: 'red', start: 1.125, flashes: 5, x: 280, y: 0, w: 320, h: 240 } };
   const options = { timeoutMs: 60000, headed: false };
   assert.deepEqual(await checkFlashFixture(options, exportWith(warns)), warns);
-  assert.deepEqual(calls, [{ name: 'flash-film', piece: 'flash-film', film: { scale: 1 }, options }], 'the fixture, once, at its design size, in the run\'s Edge');
+  assert.deepEqual(calls, [{ name: 'flash-film', piece: 'flash-film', film: { scale: 1 }, options: { ...options, mustCleanUp: true } }], 'the fixture, once, at its design size, in the run\'s Edge');
   for (const flashes of [undefined, { general: 0, red: 0, worst: null }, { ...warns, general: 3 }, { ...warns, red: 3 }, { general: 4, red: 4, worst: { ...warns.worst, flashes: 3 } }]) {
     await assert.rejects(checkFlashFixture(options, exportWith(flashes)),
       { message: /^browser: the flash fixture's film counted .*, not a warning of more than 3 general and 3 red flashes$/ }, JSON.stringify(flashes));
@@ -2634,7 +2889,7 @@ test('the browser check replays every film it exported, records its margins, and
   await replayFilms(report, { force: 'no-aac', timeoutMs: 90000, edge: 'msedge' }, { dir, replay });
   assert.deepEqual(asked.map(([file, bytes]) => [file, bytes]), [['browser-no-aac-stride.mp4', 'stride film'], ['browser-no-aac-drape.mp4', 'drape film']],
     'each film is written under the run\'s condition and replayed in order');
-  assert.deepEqual(asked[0][2], { browser: { edge: 'msedge', timeoutMs: 90000, headed: undefined } }, 'the replay\'s browser has no forced condition');
+  assert.deepEqual(asked[0][2], { browser: { edge: 'msedge', timeoutMs: 90000, headed: undefined, mustCleanUp: true } }, 'the replay\'s browser has no forced condition');
   const [stride, drape] = report.films.map((film) => film.replay);
   assert.deepEqual([stride.match, stride.pictureDb, stride.pictureMarginDb, stride.soundDb, stride.soundMarginDb], [true, 45.53, 15.53, 25.4, 0.4]);
   assert.deepEqual([drape.pictureDb, drape.pictureMarginDb, drape.soundDb, drape.soundMarginDb], [41.2, 11.2, null, null], 'a film without sound has no sound margin');

@@ -21,6 +21,7 @@
 
 const { withEdge, timeoutArg } = require('./check-browser.js');
 const { warmEdge, launchEdge, closeEdge } = require('./warm-edge.js');
+const { keepConnections } = require('./lib/edge-cdp.js');
 const { failure } = require('./record.js');
 
 const USAGE = 'usage: open({ edge, browserArgs, timeoutMs }) then still, film, frames, inspect, seeds, replay or solve, and close()';
@@ -85,8 +86,9 @@ async function open(options = {}, deps = {}) {
   let timeoutMs;
   try { timeoutMs = options.timeoutMs === undefined ? undefined : timeoutArg(String(options.timeoutMs), (cause) => new Error('run: ' + cause + '\n' + USAGE), { max: 3600000 }); } catch (error) { throw refusal(error); }
   const browser = { ...(options.edge !== undefined && { edge: options.edge }), ...(options.browserArgs && { browserArgs: options.browserArgs }) };
+  const connections = keepConnections();
   let state;
-  try { state = await launch(browser); } catch (error) { throw refusal(error); }
+  try { state = await launch({ ...browser, owner: process.pid }); } catch (error) { connections.cut(); throw refusal(error); }
   // A script that ends or throws before close() takes its browser with it.
   const kill = () => { try { process.kill(state.pid); } catch { /* already gone */ } };
   process.once('exit', kill);
@@ -151,8 +153,10 @@ async function open(options = {}, deps = {}) {
       if (!closing) {
         closing = queue.then(async () => {
           ended = true;
+          // Whatever becomes of its browser, the script goes on with what it drew.
+          try { await closeBrowser(state, { soon: true }); } catch (error) { console.error('run: ' + error.message); }
+          connections.cut(state.port);
           process.removeListener('exit', kill);
-          await closeBrowser(state);
         });
         queue = closing.catch(quiet);
       }
