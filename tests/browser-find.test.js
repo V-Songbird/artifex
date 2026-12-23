@@ -7,6 +7,7 @@ const { existsSync } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
+const { PassThrough } = require('node:stream');
 
 const { findEdge, browserCandidates, parseArgs, browserArgs, withEdge } = require('../tools/check-browser.js');
 
@@ -122,7 +123,7 @@ test('launch arguments are --browser-arg first, then ARTIFEX_BROWSER_ARGS split 
 function exiting(code, log, seen) {
   return (file, args) => {
     seen?.push(...args);
-    const child = Object.assign(new EventEmitter(), { stderr: new EventEmitter(), pid: 424242, exitCode: null, signalCode: null });
+    const child = Object.assign(new EventEmitter(), { stderr: new PassThrough(), unref() {}, pid: 424242, exitCode: null, signalCode: null });
     setImmediate(() => {
       if (log) child.stderr.emit('data', log);
       child.exitCode = code; child.emit('exit', code, null);

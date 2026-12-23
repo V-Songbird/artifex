@@ -7,6 +7,7 @@
 const test = require('node:test');
 const http = require('node:http');
 const { EventEmitter } = require('node:events');
+const { PassThrough } = require('node:stream');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -163,7 +164,7 @@ test('withEdge launches software with its switch and checks the blank page befor
   let launched;
   const spawn = (exe, args) => {
     launched = args;
-    const child = Object.assign(new EventEmitter(), { stderr: new EventEmitter(), pid: 424243, exitCode: null, signalCode: null });
+    const child = Object.assign(new EventEmitter(), { stderr: new PassThrough(), unref() {}, pid: 424243, exitCode: null, signalCode: null });
     const profile = args.find((arg) => arg.startsWith('--user-data-dir=')).slice('--user-data-dir='.length);
     fs.promises.writeFile(path.join(profile, 'DevToolsActivePort'), devtools.address().port + '\n/devtools/browser/3f2a9c1e-7b4d-4e8a-9d56-0c1b2a3d4e5f')
       .then(() => { child.exitCode = 0; child.emit('exit', 0, null); });
