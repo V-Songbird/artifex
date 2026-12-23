@@ -9,7 +9,7 @@ const { parseArgs, isDeepStrictEqual } = require('node:util');
 const { cli, success } = require('./record.js');
 const { callerDirectory, loadExternal, slash, quote, hint } = require('./piece-input.js');
 const { compareFiles, describe, marksOf } = require('./lib/changes.js');
-const { settings } = require('./lib/settings.js');
+const { settings, recipeOptions } = require('./lib/settings.js');
 const { bundle, html, checkParses } = require('./build-page.js');
 const replayMod = require('./replay.js');
 const { exportFacts, failures, checkLine } = require('./check-run.js');
@@ -503,6 +503,11 @@ async function build(opts, cwd, dir, prior, copies) {
     settingsDigest = hash(bytes);
     const archived = prior && !prior.fork && prior.history.length && settingsDigest === prior.files['previous.' + prior.format];
     const matching = manifest.sourceDigest === (prior ? base.sourceDigest : digestOf(external));
+    if (manifest.artifex !== VERSION && manifest.piece === external.piece.name) {
+      const params = Object.fromEntries(Object.entries(manifest.params ?? {}).filter(([key]) => Object.hasOwn(external.piece.params, key)));
+      const frame = external.piece.time && type !== 'mp4' && Number.isFinite(manifest.t) ? ' --frame ' + (frameIndex(external.piece, manifest.t) + 1) : '';
+      throw refuse(opts.settings + ' was made by artifex ' + JSON.stringify(manifest.artifex) + ' and this is ' + VERSION + ', so give its settings yourself: ' + recipeOptions({ seed: manifest.seed, params }) + frame);
+    }
     if (manifest.artifex !== VERSION || manifest.piece !== external.piece.name || !manifest.sourceDigest
       || (!matching && !archived) || manifest.session || (!prior && !['svg', 'png'].includes(type))) {
       throw refuse('use a still from the same source or an export from the matching edition studio for --settings. To copy the exact file, use --restore with the saved SHA-256');

@@ -9,6 +9,8 @@ const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { main } = require('../tools/edition.js');
 const { replay } = require('../tools/replay.js');
+const { VERSION, frameIndex } = require('../core/piece.js');
+const { withManifest } = require('./svg-manifest.js');
 
 function project(t) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex edition '));
@@ -76,6 +78,10 @@ test('a studio export carries back both the seed and a separately named seed par
   assert.match(read('next/index.html'), /<dt>Seed<\/dt><dd>31<\/dd>/);
   assert.match(read('next/index.html'), /<dt>Parameter seed<\/dt><dd>8<\/dd>/);
   await assert.rejects(run(name, '--out', 'wrong', '--from', 'next', '--settings', 'selected.svg'), /matching edition/);
+  // Another version's file says its settings, which these options give again.
+  write('older.svg', withManifest(chosen.svg, { ...chosen.manifest, artifex: '0.0.1' }));
+  await assert.rejects(run(name, '--out', 'older', '--settings', 'older.svg'), (error) => error.message.startsWith('edition: older.svg was made by artifex "0.0.1" and this is ' + VERSION
+    + ', so give its settings yourself: --seed 31 --set seed=8 --set n=4 --frame ' + (frameIndex(piece, 0.75) + 1) + '\n'));
   const back = await run(name, '--from', 'next', '--out', 'back', '--seed', '7', '--set', 'n=2', '--set', 'seed=5');
   assert.equal(back.recipe.t, 0.75);
   assert.equal(back.recipe.sourceDigest, JSON.parse(read('first/edition.json')).recipe.sourceDigest);

@@ -35,7 +35,8 @@ const { svgManifest, plotSVG } = require('../core/surface-vector.js');
 const { describe } = require('../core/image.js');
 const { film: playFilm, digest } = require('../core/play.js');
 const EXAMPLES = require('../examples/index.js');
-const { loadExternal, callerDirectory, inLibrary, slash, outRoot, editionAround } = require('./piece-input.js');
+const { loadExternal, callerDirectory, inLibrary, slash, quote, outRoot, editionAround } = require('./piece-input.js');
+const { recipeOptions } = require('./lib/settings.js');
 const { bundle, html } = require('./build-page.js');
 const { pngManifest, webmManifest, webmBlockTimes, ebmlHead } = require('../core/export.js');
 const { waitFor, evaluate, evaluateInPieces, pageErrors, saveReport, TIMEOUT_MS, timeoutArg, rasterArg, withRaster } = require('./lib/edge-cdp.js');
@@ -69,12 +70,15 @@ const READERS = {
   webm: webmManifest,
 };
 
-/** The file's type and the manifest it carries; throws naming why there is none. */
-function manifestOf(bytes, name = 'the file') {
+/** What still works for a file no replay can judge: still and film compare the pictures themselves, whoever made them. Neither saves a WebM film. */
+const saveAgain = (type, file, lead, options = '') => (type === 'webm' ? '' : `${lead}save the piece again under another name with artifex ${type === 'mp4' ? 'film' : 'still'} ${options}--against ${quote(file)}, which says what it draws differently now`);
+
+/** The file's type and the manifest it carries; throws naming why there is none, then `next(type)`, what else to do with the file. */
+function manifestOf(bytes, name = 'the file', next = () => '') {
   const type = fileType(bytes);
   if (!type) throw new Error(`replay: ${name} is not an SVG, MP4, PNG or WebM file`);
   const manifest = READERS[type](bytes);
-  if (!manifest || typeof manifest !== 'object') throw new Error(`replay: ${name} carries no replay manifest, so it cannot say what made it`);
+  if (!manifest || typeof manifest !== 'object') throw new Error(`replay: ${name} carries no replay manifest, so it cannot say what made it; another program that saves a file again drops it${next(type)}`);
   return { type, manifest };
 }
 
@@ -86,10 +90,11 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
  * another library version, another piece, or a piece whose box or outputs have
  * changed since, naming the difference. Never loads a module the file names.
  * `loaded`, loadExternal's result for `modulePath`, spares loading it again.
+ * `next` follows the refusal of another version's file.
  */
-function pieceFor(manifest, modulePath = null, cwd = callerDirectory(), loaded = null) {
+function pieceFor(manifest, modulePath = null, cwd = callerDirectory(), loaded = null, next = '') {
   if (manifest.artifex !== VERSION) {
-    throw new Error(`replay: the file was made by artifex ${JSON.stringify(manifest.artifex)} and this is ${VERSION}; replay it with that version`);
+    throw new Error(`replay: the file was made by artifex ${JSON.stringify(manifest.artifex)} and this is ${VERSION}; replay it with that version${next}`);
   }
   let piece, external = null;
   if (modulePath) {
@@ -1385,7 +1390,7 @@ async function replay(file, options = {}) {
     if (e.code === 'ENOENT') throw new Error(`replay: no file at ${where}; name a saved SVG, PNG, MP4 or WebM file\n${USAGE}`);
     throw e;
   }
-  const { type, manifest: saved0 } = manifestOf(bytes, file);
+  const { type, manifest: saved0 } = manifestOf(bytes, file, (type) => (options.piece ? saveAgain(type, file, '; ') : ''));
   // --seed redraws the file's recipe at another seed, to see how far that seed's picture lies from the file.
   if (options.seed !== undefined && type === 'mp4' && saved0.scenes) throw new Error('replay: --seed redraws one recipe, and ' + file + ' is a joined film of ' + saved0.scenes.length + ' scenes');
   const manifest = options.seed === undefined ? saved0 : { ...saved0, seed: options.seed, ...(saved0.seed !== options.seed && { savedSeed: saved0.seed }) };
@@ -1403,7 +1408,9 @@ async function replay(file, options = {}) {
   const joined = type === 'mp4' && manifest.scenes;
   if (!joined && Array.isArray(options.piece)) throw new Error(`replay: ${file} was drawn by one piece; pass one --piece`);
   if (joined) return saved(await replayScenes(file, bytes, manifest, { ...options, grab }, cwd));
-  let { piece, external } = pieceFor(manifest, options.piece, cwd), session = null;
+  // A session is played again from its own file, never from a seed and settings.
+  const next = manifest.session ? '' : saveAgain(type, file, ', or ', recipeOptions(manifest) + ' ');
+  let { piece, external } = pieceFor(manifest, options.piece, cwd, null, next), session = null;
   // A file drawn from a saved session is drawn again from the session beside it.
   if (manifest.session !== undefined) ({ piece, session } = sessionFor(where, manifest, piece));
   if (type === 'svg') return { file, type, manifest, ...replaySvg(bytes, manifest, piece) };

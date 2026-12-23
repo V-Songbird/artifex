@@ -12563,6 +12563,20 @@ const MUTATIONS = [
     expect: 'film: --set films at that setting: checked before Edge starts, sent to the page after select, and named in the file',
   },
   {
+    why: 'a refusal writes any words a file calls a control into a command somebody may run',
+    file: 'tools/lib/settings.js',
+    from: '/^[\\p{L}\\p{N}_][\\p{L}\\p{N}_-]*$/u.test(key) && ',
+    to: '',
+    expect: 'a file made by another version, for another piece, box or outputs is refused, never compared',
+  },
+  {
+    why: 'settings from a still of another version are refused as if its program were the wrong one',
+    file: 'tools/edition.js',
+    from: 'if (manifest.artifex !== VERSION && manifest.piece === external.piece.name) {',
+    to: 'if (false) {',
+    expect: 'a studio export carries back both the seed and a separately named seed parameter',
+  },
+  {
     why: 'a version brought back is only checked against its own list, so a file no version recorded travels along in the history',
     file: 'tools/edition.js',
     from: '  if (stray || (!history.length',

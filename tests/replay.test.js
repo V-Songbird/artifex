@@ -17,7 +17,7 @@ const { renderVector, playheads } = require('../core/render.js');
 const { exportFilm, muxMp4 } = require('../core/film.js');
 const { solve, atBox, VERSION } = require('../core/piece.js');
 const { nullSurface } = require('../tools/bench.js');
-const { callerDirectory, loadExternal, slash } = require('../tools/piece-input.js');
+const { callerDirectory, loadExternal, slash, quote } = require('../tools/piece-input.js');
 const { pngWithManifest, webmWithDuration, webmWithManifest } = require('../core/export.js');
 const {
   fileType, manifestOf, pieceFor, filmPlan, filmFrames, replayVerdict, replay, parseArgs, main, FILM_FLOOR_DB,
@@ -160,7 +160,10 @@ test('a file made by another version, for another piece, box or outputs is refus
   const dir = scratch(t);
   const { svg, manifest } = renderVector(EXAMPLES.inversion);
   const saved = (m) => { const file = path.join(dir, 'x.svg'); fs.writeFileSync(file, withManifest(svg, m)); return file; };
-  await assert.rejects(replay(saved({ ...manifest, artifex: '0.0.1' })), new RegExp('the file was made by artifex "0\\.0\\.1" and this is ' + VERSION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ';'));
+  const older = { ...manifest, artifex: '0.0.1', seed: 5, params: { gap: 0.03, 'x; rm -r .': 1, named: 'y' } };
+  const refusal = 'replay: the file was made by artifex "0.0.1" and this is ' + VERSION + '; replay it with that version';
+  await assert.rejects(replay(saved(older)), { message: refusal + ', or save the piece again under another name with artifex still --seed 5 --set gap=0.03 --against ' + quote(path.join(dir, 'x.svg')) + ', which says what it draws differently now' });
+  await assert.rejects(replay(saved({ ...older, session: { file: 'x.session.json' } })), { message: refusal }, 'a frame of a session is not drawn from its seed and settings');
   // An empty temporary home, never the real one.
   const env = { ARTIFEX_HOME: path.join(dir, 'home') };
   await assert.rejects(replay(saved({ ...manifest, piece: 'nope' }), { env }), /no registered example is named "nope"; pass its module with --piece$/);
@@ -1966,7 +1969,15 @@ test('replay reads every file type it knows by its bytes and names a file that c
   assert.equal(fileType(Uint8Array.of(0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70)), 'mp4');
   assert.equal(fileType(Buffer.from('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"></svg>')), 'svg');
   assert.equal(fileType(Buffer.from('hello')), null);
-  assert.throws(() => manifestOf(png(1, 1), 'a.png'), /a\.png carries no replay manifest/);
+  assert.throws(() => manifestOf(png(1, 1), 'a.png'), { message: 'replay: a.png carries no replay manifest, so it cannot say what made it; another program that saves a file again drops it' });
+  // With the piece at hand, the refusal names what can still be learned.
+  const bare = path.join(dir, 'bare.png');
+  fs.writeFileSync(bare, png(1, 1));
+  await assert.rejects(replay(bare, { piece: null }), /another program that saves a file again drops it$/);
+  await assert.rejects(replay(bare, { piece: './any.cjs' }), (error) => error.message.endsWith('drops it; save the piece again under another name with artifex still --against ' + quote(bare) + ', which says what it draws differently now'));
+  const webmFile = path.join(dir, 'bare.webm');
+  fs.writeFileSync(webmFile, webm([0]));
+  await assert.rejects(replay(webmFile, { piece: './any.cjs' }), /another program that saves a file again drops it$/, 'no command saves a WebM film');
   assert.throws(() => manifestOf(webm([0]), 'a.webm'), /a\.webm carries no replay manifest/);
   assert.throws(() => manifestOf(Buffer.from('hello'), 'a.txt'), /a\.txt is not an SVG, MP4, PNG or WebM file/);
   assert.throws(() => manifestOf(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'), 'bare.svg'), /bare\.svg carries no replay manifest/);

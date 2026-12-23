@@ -24,4 +24,12 @@ function settings(piece, items, refuse) {
 /** The settings as a reply shows them: "width 160, count 6". */
 const settingsText = (params) => Object.entries(params).map(([key, value]) => key + ' ' + value).join(', ');
 
-module.exports = { settings, settingsText };
+/**
+ * The seed and settings a file's recipe records, as the options that give them
+ * again. The file may be anybody's, so a name that is not one plain word stays
+ * out of a command somebody may run.
+ */
+const recipeOptions = ({ seed, params }) => ['--seed ' + Number(seed), ...Object.entries(params ?? {})
+  .filter(([key, value]) => /^[\p{L}\p{N}_][\p{L}\p{N}_-]*$/u.test(key) && Number.isFinite(value)).map(([key, value]) => '--set ' + key + '=' + value)].join(' ');
+
+module.exports = { settings, settingsText, recipeOptions };
