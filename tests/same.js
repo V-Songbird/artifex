@@ -1,34 +1,30 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { inspect } = require('node:util');
+const { inspect, isDeepStrictEqual } = require('node:util');
 
-const show = (v) => (typeof v === 'string' ? JSON.stringify(v.slice(0, 80)) : inspect(v, { depth: 0, maxArrayLength: 3, breakLength: Infinity }));
+const show = (v) => inspect(v, { depth: 0, maxArrayLength: 3, maxStringLength: 80, breakLength: Infinity }).slice(0, 200);
 const isList = (v) => Array.isArray(v) || ArrayBuffer.isView(v);
 
-/** Where two values first differ, as text, or null when none does: as assert/strict compares them, by Object.is. */
+/** Where two unlike values first differ, as text. */
 function difference(got, want, at = '') {
-  if (Object.is(got, want)) return null;
   const here = at ? `${at} ` : '';
   if (typeof got === 'string' && typeof want === 'string') {
     let i = 0;
     while (got[i] === want[i]) i++;
     return `${here}differs from character ${i}: ${show(got.slice(i))}, not ${show(want.slice(i))}`;
   }
-  if (!got || !want || typeof got !== 'object' || typeof want !== 'object' || Object.getPrototypeOf(got) !== Object.getPrototypeOf(want)) {
-    return `${here}is ${show(got)}, not ${show(want)}`;
+  if (got && want && typeof got === 'object' && Object.getPrototypeOf(got) === Object.getPrototypeOf(want)) {
+    const keys = isList(got) ? null : Object.keys(got);
+    const [length, wanted] = keys ? [keys.length, Object.keys(want).length] : [got.length, want.length];
+    if (length !== wanted) return `${here}holds ${length} values, not ${wanted}`;
+    for (let i = 0; i < length; i++) {
+      const key = keys ? keys[i] : i;
+      if (keys && !Object.hasOwn(want, key)) return `${at}[${key}] is not expected`;
+      if (!isDeepStrictEqual(got[key], want[key])) return difference(got[key], want[key], `${at}[${key}]`);
+    }
   }
-  const keys = isList(got) ? null : Object.keys(got);
-  const [length, wanted] = keys ? [keys.length, Object.keys(want).length] : [got.length, want.length];
-  if (length !== wanted) return `${here}holds ${length} values, not ${wanted}`;
-  for (let i = 0; i < length; i++) {
-    const key = keys ? keys[i] : i;
-    if (keys && !Object.hasOwn(want, key)) return `${at}[${key}] is not expected`;
-    if (Object.is(got[key], want[key])) continue;
-    const found = difference(got[key], want[key], `${at}[${key}]`);
-    if (found) return found;
-  }
-  return null;
+  return `${here}is ${show(got)}, not ${show(want)}`;
 }
 
 /**
@@ -37,8 +33,7 @@ function difference(got, want, at = '') {
  * channels of 96,000 samples would take hundreds of gigabytes.
  */
 function same(got, want, what = 'the values') {
-  const found = difference(got, want);
-  if (found) assert.fail(`${what}: ${found}`);
+  if (!isDeepStrictEqual(got, want)) assert.fail(`${what}: ${difference(got, want)}`);
 }
 
 module.exports = { same };
