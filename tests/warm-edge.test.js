@@ -8,7 +8,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const diagnostics = require('node:diagnostics_channel');
-const { once } = require('node:events');
+const { EventEmitter, once } = require('node:events');
 const { spawn, spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const edge = require('../tools/lib/edge-cdp.js');
@@ -330,11 +330,11 @@ test('a call ends its connections to a warm Edge it closes, and leaves those to 
   assert.deepEqual([open(), listening()], [[true, true, false, true], false], 'only those of the call that closed it, and only to it');
 });
 
-// What launchEdge resolves to with a stand-in browser that opens its port; `asked` lists what that port was asked for.
-async function launched(t, options = {}) {
-  const asked = [], server = http.createServer((request, res) => { asked.push(request.url); res.end(JSON.stringify({ Browser: 'Edg/1', webSocketDebuggerUrl: 'ws://127.0.0.1:1/browser' })); });
+// What launchEdge resolves to with a stand-in browser that opens its port; `asked` lists what that port was asked for. A `silent` one never answers.
+async function launched(t, { silent = false, ...options } = {}) {
+  const asked = [], server = http.createServer((request, res) => { asked.push(request.url); if (!silent) res.end(JSON.stringify({ Browser: 'Edg/1', webSocketDebuggerUrl: 'ws://127.0.0.1:1/browser' })); });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
+  t.after(() => { server.close(); server.closeAllConnections(); });
   const state = await launchEdge({
     findEdge: async () => process.execPath,
     connectCDP: async () => ({ send: async () => ({ processInfo: [{ type: 'browser', id: process.pid }] }), close() {} }),
@@ -350,6 +350,19 @@ async function launched(t, options = {}) {
   });
   return { state, asked };
 }
+
+test('launchEdge says, within its limit, what a browser that did not start left undone', async (t) => {
+  const denied = Object.assign(new Error('spawn EPERM'), { code: 'EPERM' }), never = (url, signal) => new Promise((resolve, reject) => { signal.addEventListener('abort', () => reject(signal.reason)); });
+  for (const [options, message, code] of [
+    [{ connectCDP: never }, 'edge: Edge did not give its process id within 400 ms'],
+    [{ silent: true }, 'edge: Edge did not open its debugging port within 400 ms'],
+    [{ spawnEdge: () => { throw denied; } }, 'edge: Edge launch failed: spawn EPERM', 'EPERM'],
+    [{ spawnEdge: () => { const child = new EventEmitter(); setImmediate(() => child.emit('error', denied)); return child; } }, 'edge: Edge launch failed: spawn EPERM', 'EPERM'],
+  ]) {
+    const start = launched(t, { timeoutMs: 400, ...options });
+    await assert.rejects(Promise.race([start, delay(20000, 'no answer for 20 s', { ref: false })]), (error) => { assert.deepEqual([error.message, error.code], [message, code]); return true; });
+  }
+});
 
 test('a warm Edge takes only the calls whose environment chooses the browser it was started as', async (t) => {
   const { state, asked } = await launched(t);

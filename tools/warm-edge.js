@@ -239,34 +239,39 @@ async function launchEdge({
   removeProfile = B.removeProfile,
   wait = delay,
 } = {}) {
-  const found = await findEdge(edge);
+  const found = await findEdge(edge), within = ' within ' + (timeoutMs === 15000 ? '15 s' : timeoutMs + ' ms');
+  const failed = (error) => Object.assign(new Error('edge: Edge launch failed: ' + error.message), { code: error.code });
   const profile = await fsp.mkdtemp(path.join(await fsp.realpath(os.tmpdir()), 'artifex-browser-' + owner + '-'));
   let child, port, version, pid;
   let spawnError = null;
   try {
-    child = spawnEdge(found, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--user-data-dir=' + profile,
-      '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--headless=new', ...B.browserArgs({ browserArgs }), 'about:blank'],
-    { detached: true, stdio: 'ignore', windowsHide: true });
-    child.once('error', (error) => { spawnError = error; });
+    try {
+      child = spawnEdge(found, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--user-data-dir=' + profile,
+        '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--headless=new', ...B.browserArgs({ browserArgs }), 'about:blank'],
+      { detached: true, stdio: 'ignore', windowsHide: true });
+    } catch (error) { throw failed(error); }
+    child.once('error', (error) => { spawnError = failed(error); });
     child.unref?.();
     for (const until = performance.now() + timeoutMs; !version; await wait(50)) {
       if (spawnError) throw spawnError;
-      if (performance.now() > until) {
-        throw new Error('edge: Edge did not open its debugging port within ' + (timeoutMs === 15000 ? '15 s' : timeoutMs + ' ms'));
-      }
+      const left = until - performance.now();
+      if (left <= 0) throw new Error('edge: Edge did not open its debugging port' + within);
       try {
         port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0].trim();
-        const response = await fetch('http://127.0.0.1:' + port + '/json/version');
+        const response = await fetch('http://127.0.0.1:' + port + '/json/version', { signal: AbortSignal.timeout(Math.ceil(left)) });
         if (response.ok) version = await response.json();
-      } catch { /* not written yet */ }
+      } catch { /* not written yet, or no answer */ }
     }
-    const browser = await connectCDP(version.webSocketDebuggerUrl, AbortSignal.timeout(3000));
+    const signal = AbortSignal.timeout(timeoutMs);
     try {
-      const info = await browser.send('SystemInfo.getProcessInfo');
-      const proc = info && Array.isArray(info.processInfo) ? info.processInfo.find((item) => item.type === 'browser') : null;
-      if (!proc) throw new Error('edge: browser did not report its process id');
-      pid = proc.id;
-    } finally { browser.close(); }
+      const browser = await connectCDP(version.webSocketDebuggerUrl, signal);
+      try {
+        const info = await browser.send('SystemInfo.getProcessInfo');
+        const proc = info && Array.isArray(info.processInfo) ? info.processInfo.find((item) => item.type === 'browser') : null;
+        if (!proc) throw new Error('edge: browser did not report its process id');
+        pid = proc.id;
+      } finally { browser.close(); }
+    } catch (error) { throw signal.aborted ? new Error('edge: Edge did not give its process id' + within) : error; }
     return { pid, port, profile, version, choices: choices() };
   } catch (error) {
     if (pid && pid !== child?.pid) await stopProcess(pid).catch(() => {});
