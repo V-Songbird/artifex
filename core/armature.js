@@ -220,8 +220,9 @@ function project(segments, { view = [0, 0, 1], up = [0, -1, 0], focal = Infinity
  * length straightens it toward the target. `pole` turns each middle joint, about
  * the line through its neighbours, to the pole's side; `maxBend` (radians, in
  * `(0, PI]`) caps the turn at each middle joint, so a target it rules out is not
- * reached. Both hold for a chain whose end already touches the target; one that
- * keeps them comes back as given. Returns `{ joints, reached, iterations, error }`.
+ * reached. Both hold for a chain whose end already touches the target; without
+ * `constraints`, one that keeps them comes back as given. Returns
+ * `{ joints, reached, iterations, error }`.
  *
  * `constraints` limits the segment leaving each joint 0 to n - 2, as a list or
  * an object keyed by joint index; a missing or null entry is free. An entry is
