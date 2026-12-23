@@ -12689,6 +12689,20 @@ const MUTATIONS = [
     expect: 'a decoded frame counts as changed by the averaged colours of a tile, not by a pixel or a grain a codec moved',
   },
   {
+    why: 'a soundtrack another tool copied packet for packet is said to have changed',
+    file: 'tools/lib/changes.js',
+    from: '    if (settings) return settings;',
+    to: '    if (settings) break;',
+    expect: 'a soundtrack is identical when its packets, its decoder settings and when it is heard are, whichever tool wrote the film around them',
+  },
+  {
+    why: 'a soundtrack heard half a second early is said to be identical',
+    file: 'tools/lib/changes.js',
+    from: ' && a.times.every((time, i) => Math.abs(time - b.times[i]) <= 1);',
+    to: ';',
+    expect: 'a soundtrack is identical when its packets, its decoder settings and when it is heard are, whichever tool wrote the film around them',
+  },
+  {
     why: '--against takes the file about to be replaced, so the new one is compared with itself',
     file: 'tools/lib/changes.js',
     from: 'if (fs.existsSync(file) && fs.realpathSync.native(at) === fs.realpathSync.native(file)) throw',

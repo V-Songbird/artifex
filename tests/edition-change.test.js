@@ -173,7 +173,7 @@ test('films say how much is byte for byte the same before a browser is asked for
   const none = () => assert.fail('no browser is needed');
   assert.equal(describe(await filmChange(film(), film(), none), 'v1'), 'Compared with v1: every frame is identical. The soundtrack is identical.');
   assert.equal(describe(await filmChange(film({ frames: 30 }), film(), none), 'v1'),
-    'Compared with v1: the 30 frames they share are identical. It runs 2.00 s instead of 1.00 s. The soundtrack changed.');
+    'Compared with v1: the 30 frames they share are identical. It runs 2.00 s instead of 1.00 s. The soundtrack changed or was encoded again.');
   assert.match(describe(await filmChange(film(), film({ width: 32 }), none), 'v1'), /went from 64 x 48 to 32 x 48 pixels, so nothing in it was compared/);
   assert.match(describe(await filmChange(film(), film({ hz: 24 }), none), 'v1'), /from 30 to 24 frames a second, so its frames were not compared\. It runs 2\.50 s instead of 2\.00 s/);
   assert.match(describe(await filmChange(film({ still: true }), film(), none), 'v1'), /every frame is identical\. It gained a soundtrack\./);
@@ -182,10 +182,44 @@ test('films say how much is byte for byte the same before a browser is asked for
   assert.equal(change.compared, 24);
   assert.deepEqual([asked[0].frames[0], asked[0].frames.at(-1), asked[0].bytes], [20, 59, film().length + film({ from: 20, tone: 2 }).length]);
   assert.ok(change.changed.every((f) => f > 40) && change.changed.includes(60));
-  assert.equal(describe(change, 'v1'), `Compared with v1: the first 20 frames are identical. Of 24 later frames compared, ${change.changed.length} changed, inside x 16 to 23, y 8 to 15. The soundtrack changed.`);
+  assert.equal(describe(change, 'v1'), `Compared with v1: the first 20 frames are identical. Of 24 later frames compared, ${change.changed.length} changed, inside x 16 to 23, y 8 to 15. The soundtrack changed or was encoded again.`);
   // A film drawn at 2.5 pixels for each of the piece's own units names the place in those units, rounded outwards.
   assert.deepEqual((await filmChange(film(), film({ from: 20 }), open, 25.6)).box, [6, 3, 9, 6]);
   assert.equal(describe({ ...change, identical: 0, compared: 3, changed: [], box: null, sound: 'none' }, 'v1'), 'Compared with v1: of 3 frames compared, none changed by more than 7 levels of 255.');
+});
+
+test('a soundtrack is identical when its packets, its decoder settings and when it is heard are, whichever tool wrote the film around them', async () => {
+  // The sample entry FFmpeg 9.1 writes when it copies this library's AAC: another bitrate, and one more box.
+  const copied = ('0000006b 6d703461 00000000 00000001 00000000 00000000 00020010 00000000 bb800000 00000033 65736473 00000000 03808080 22000200 04808080 14401500 '
+    + '00000002 ee980002 ee980580 80800211 90068080 80010200 00001462 74727400 00000000 02ee9800 02ee98').replaceAll(' ', '');
+  const film = ({ entry, timescale = 30000, priming = 2112, packets = 94, gain } = {}) => {
+    const opus = gain !== undefined, head = Buffer.from('4f70757348656164' + '0102' + '3801' + '80bb0000' + '0000' + '00', 'hex');
+    if (opus) head.writeInt16LE(gain, 16);
+    return Buffer.from(muxMp4({
+      video: { width: 64, height: 48, timescale, delta: timescale / 30, avcC: EDGE_AVCC, samples: Array.from({ length: 60 }, (_, i) => ({ data: Uint8Array.of(0, 0, 0, 4, 0x41, i, 0, 9), key: i === 0 })) },
+      audio: { ...(opus && { codec: 'opus', head }), entry: entry && Buffer.from(entry, 'hex'), sampleRate: 48000, channels: 2, asc: aacConfig(48000, 2), bitrate: 192000, priming, samples: Array.from({ length: packets }, (_, i) => Uint8Array.of(opus ? 0xfc : 0x21, i, 1)) },
+    }));
+  };
+  // Only the sound has an edit list: its duration, the time it starts at in the track and its rate follow the box's version and count.
+  const edited = (bytes, change) => { const out = Buffer.from(bytes); change(out, out.lastIndexOf('elst') + 12); return out; };
+  const DURATION = 0, START = 4, RATE = 8, whole = 94 * 1024 * 30000 / 48000;
+  const fromStart = film({ priming: 0 }), all = edited(fromStart, (b, at) => b.writeUInt32BE(whole, at + DURATION));
+  for (const [what, before, after, sound] of [
+    ['the same film', film(), film(), 'identical'],
+    ['a copy by another tool, which counts time in other units', film(), film({ entry: copied, timescale: 240000 }), 'identical'],
+    ['a copy whose sound starts a millisecond off, as rounding leaves it', film(), film({ priming: 2112 + 48 }), 'identical'],
+    ['the same packets heard more than a millisecond early', film(), film({ priming: 2112 + 49 }), 'changed'],
+    ['the same packets heard for half as long', film(), edited(film(), (b, at) => b.writeUInt32BE(30000, at + DURATION)), 'changed'],
+    ['the same packets played twice as fast', film(), edited(film(), (b, at) => b.writeInt16BE(2, at + RATE)), 'changed'],
+    ['silence for as long as the sound', fromStart, edited(fromStart, (b, at) => b.writeInt32BE(-1, at + START)), 'changed'],
+    ['no edit list, which plays all of the sound as an edit of its whole length does', all, edited(all, (b, at) => b.write('free', at - 20, 'latin1')), 'identical'],
+    ['one packet more', film(), film({ packets: 95 }), 'changed'],
+    ['a decoder told of one channel', film(), film({ entry: copied.replace('05808080021190', '05808080021188') }), 'changed'],
+    ['the same Opus', film({ gain: 0 }), film({ gain: 0 }), 'identical'],
+    ['Opus played louder', film({ gain: 0 }), film({ gain: 256 }), 'changed'],
+  ]) {
+    for (const [a, b] of [[before, after], [after, before]]) assert.equal((await filmChange(a, b, () => assert.fail('no browser is needed'))).sound, sound, what);
+  }
 });
 
 test('a decoded frame counts as changed by the averaged colours of a tile, not by a pixel or a grain a codec moved', async () => {

@@ -141,19 +141,63 @@ async function filmBoxes(split, frames, hz, tile, levels) {
   return rows;
 }
 
+/** The body of an MPEG-4 descriptor of type `tag`, or null. Its length takes one byte or more, seven bits in each. */
+function descriptor(bytes, tag) {
+  if (bytes[0] !== tag) return null;
+  let at = 1, length = 0;
+  do length = length * 128 + (bytes[at] & 127); while (bytes[at++] & 128);
+  return bytes.subarray(at, at + length);
+}
+
+/**
+ * What a sound track's decoder is told. Each tool writes its own sample entry
+ * around it, with another bitrate or one more box for the same sound. A codec
+ * whose settings are not read here gives its whole entry.
+ */
+function decoderSettings(entry) {
+  const bytes = Buffer.from(entry);
+  for (let at = 36, size; at + 8 <= bytes.length && (size = bytes.readUInt32BE(at)) >= 8; at += size) {
+    const kind = bytes.toString('latin1', at + 4, at + 8), body = bytes.subarray(at + 8, at + size);
+    if (kind === 'dOps') return body;
+    if (kind !== 'esds') continue;
+    // The stream's descriptor opens with its id and flags, and the decoder's inside it with 13 bytes of type and rates.
+    const stream = descriptor(body.subarray(4), 3), decoder = stream && descriptor(stream.subarray(3), 4);
+    const settings = decoder && descriptor(decoder.subarray(13), 5);
+    if (settings) return settings;
+  }
+  return bytes;
+}
+
+/**
+ * When a track is heard, in milliseconds: where each packet starts in it, then
+ * where and for how long each edit plays it, at what rate, one after the other.
+ * Without an edit list all of it plays from its start. An empty edit, which
+ * plays nothing, starts a second before it, where no packet can.
+ */
+function heardAt({ deltas, timescale, edits }, movie) {
+  const times = [];
+  let end = 0;
+  for (const [count, delta] of deltas) for (let i = 0; i < count; i++) { times.push(end * 1000 / timescale); end += delta; }
+  const whole = [{ mediaTime: 0, duration: end * movie.timescale / timescale, rate: 1 }];
+  for (const { mediaTime, duration, rate } of edits ?? whole) times.push(mediaTime < 0 ? -1000 : mediaTime * 1000 / timescale, duration * 1000 / movie.timescale, rate * 1000);
+  return times;
+}
+
+/** Two sound tracks a decoder plays alike: equal packets, equal settings, and every time within the millisecond some tools round to. */
+const sameSound = (a, b) => a.digest === b.digest && a.times.length === b.times.length && a.times.every((time, i) => Math.abs(time - b.times[i]) <= 1);
+
 function readFilm(bytes) {
-  const { tracks } = readMp4(bytes);
+  const { tracks, movie } = readMp4(bytes);
   const video = tracks.find((t) => t.kind === 'vide'), audio = tracks.find((t) => t.kind === 'soun');
   const samples = (track) => track.positions.map((at, i) => bytes.subarray(at, at + track.sizes[i]));
-  const sound = audio && createHash('sha256').update(audio.entry);
-  if (sound) for (const sample of samples(audio)) sound.update(sample);
-  return { video, frames: samples(video), hz: video.timescale / video.deltas[0][1], sound: sound && sound.digest('hex') };
+  const digest = audio && [decoderSettings(audio.entry), ...samples(audio)].reduce((all, part) => all.update(part), createHash('sha256').update(audio.sizes.join())).digest('hex');
+  return { video, frames: samples(video), hz: video.timescale / video.deltas[0][1], sound: audio && { digest, times: heardAt(audio, movie) } };
 }
 
 /**
  * Two MP4 films. One browser encodes one film to the same bytes every time, so
- * equal bytes are an equal soundtrack or an equal frame, and the frames before
- * the first unequal one need no browser. From there on, up to FILM_FRAMES are
+ * equal bytes are an equal frame, or an equal soundtrack when they are heard at
+ * equal times, and the frames before the first unequal one need no browser. From there on, up to FILM_FRAMES are
  * decoded and compared through `open`, check-browser's withEdge. Frames count
  * from 1, as edition --frame counts them. The box is as inPiece leaves it.
  */
@@ -161,7 +205,7 @@ async function filmChange(before, after, open, width) {
   const was = readFilm(before), now = readFilm(after);
   const change = {
     unit: 'frames', before: was.frames.length, after: now.frames.length, hz: now.hz,
-    sound: was.sound === now.sound ? (now.sound ? 'identical' : 'none') : !was.sound ? 'added' : !now.sound ? 'removed' : 'changed',
+    sound: !was.sound ? (now.sound ? 'added' : 'none') : !now.sound ? 'removed' : sameSound(was.sound, now.sound) ? 'identical' : 'changed',
   };
   const size = [now.video.width, now.video.height];
   if (was.video.width !== size[0] || was.video.height !== size[1]) return { ...change, size, resizedFrom: [was.video.width, was.video.height] };
@@ -217,7 +261,7 @@ async function compareFiles(format, before, after, { limit = COMPARE_BYTES, open
   }
 }
 
-const SOUND = { identical: ' The soundtrack is identical.', changed: ' The soundtrack changed.', added: ' It gained a soundtrack.', removed: ' It lost its soundtrack.' };
+const SOUND = { identical: ' The soundtrack is identical.', changed: ' The soundtrack changed or was encoded again.', added: ' It gained a soundtrack.', removed: ' It lost its soundtrack.' };
 const plural = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
 /** `change` as a sentence that names the earlier version `name`. */
