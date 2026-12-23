@@ -485,12 +485,54 @@ function sandboxStopped(message, phase) {
 }
 
 /**
- * The process id of the browser at the CDP endpoint `url`. The endpoint's path
- * names one browser instance, so only that browser answers it.
+ * The process ids { browser, graphics } of the browser at the CDP endpoint
+ * `url`, each undefined when it lists none. The endpoint's path names one
+ * browser instance, so only that browser answers it.
  */
-async function browserPidOf(url, signal, WebSocket) {
-  const browser = await connectCDP(url, signal, WebSocket);
-  try { return (await untilAbort(browser.send('SystemInfo.getProcessInfo'), signal)).processInfo.find((item) => item.type === 'browser')?.id; } finally { browser.close(); }
+async function processesOf(url, signal, WebSocket) {
+  const client = await connectCDP(url, signal, WebSocket);
+  try {
+    const { processInfo } = await untilAbort(client.send('SystemInfo.getProcessInfo'), signal);
+    const id = (type) => processInfo.find((item) => item.type === type)?.id;
+    return { browser: id('browser'), graphics: id('GPU') };
+  } finally { client.close(); }
+}
+
+// How often a command looks whether its browser's graphics process still runs.
+const LOOK_MS = 100;
+// How long a browser may take to draw and read back its first two small canvases before another is tried.
+const FIRST_DRAWING_MS = 10000;
+
+/**
+ * Call `lose` once the graphics process `graphics` has ended while its browser,
+ * process `browser`, still runs. What a page drew on it is gone then, with no
+ * error: a canvas reads back empty, and a page that waits for it may never
+ * answer. The system is asked, because the browser can list a process for
+ * seconds after it ended. Returns { ended, alone, stop }: whether it has ended
+ * now, and whether it has while its browser still runs.
+ */
+function watchGraphics({ browser, graphics }, lose, platform = process.platform) {
+  // Only on Windows is every id one of this system's: elsewhere a browser in a container of its own lists that container's.
+  if (!(graphics > 0) || (platform !== 'win32' && !running(graphics))) return { ended: () => false, alone: () => false, stop() {} };
+  const ended = () => !running(graphics), alone = () => ended() && running(browser);
+  let seen = false;
+  // Two looks, so a browser that ends whole is reported by its own exit.
+  const timer = setInterval(() => {
+    if (!alone()) return;
+    if (seen) { clearInterval(timer); lose(); }
+    seen = true;
+  }, LOOK_MS);
+  return { ended, alone, stop: () => clearInterval(timer) };
+}
+
+const LOST = 'lost its graphics process while it drew';
+
+/** The error withEdge and warmEdge drop a browser with, whose `lostGraphics` says what it did. */
+const lostGraphics = (what = LOST) => Object.assign(new Error('browser: ' + what), { lostGraphics: what });
+
+/** Say that `command` drops a browser for `what` it did, and draws again in another. */
+function sayAgain(command, what = LOST) {
+  console.error((command ?? 'browser') + ': the browser ' + what + '; drawing again in a new one');
 }
 
 /**
@@ -607,13 +649,31 @@ function keepConnections() {
  * before navigation, so the listeners it adds hear the page from its start.
  * `options.command` names the tool the user ran ("posters", "site check"); the
  * client carries it as `client.command`, so evaluate, waitFor and pageErrors
- * refuse that tool's page refusals as its own. `options.spawn`,
+ * refuse that tool's page refusals as its own.
+ *
+ * A browser that loses its graphics process while `work` runs is dropped at once,
+ * whatever `work` had returned, and `work` runs again, once, in a new browser and
+ * with a time limit of its own; so it must leave nothing behind before it returns.
+ * A second loss is refused, unless what is drawn cannot be lost: Canvas2D draws in
+ * memory, or `options.recovers` says that the page draws again by itself, as a film
+ * does. `options.once` is for work that must not run twice, such as a caller's own
+ * function, and `options.lost` for work that already lost a browser.
+ *
+ * `options.spawn`,
  * `options.handoffMs`, `options.closeMs` and `options.WebSocket` stand in for the launch, its hand-off window, the bound on cleanup's
  * hand-off close (reading the port file, connecting and Browser.close share one
  * signal) and the CDP socket in tests, and `options.platform` for the platform
  * whose cleanup is used.
  */
 async function withEdge(page, options, work) {
+  try { return await inOneEdge(page, options, work); } catch (error) {
+    if (!error.lostGraphics || options.once || options.lost) throw error;
+    sayAgain(options.command, error.lostGraphics);
+  }
+  return inOneEdge(page, { ...options, lost: true }, work);
+}
+
+async function inOneEdge(page, options, work) {
   if (typeof globalThis.WebSocket !== 'function' || typeof globalThis.fetch !== 'function') {
     throw new Error('browser: Node 22 or later is required for native WebSocket and fetch');
   }
@@ -624,7 +684,7 @@ async function withEdge(page, options, work) {
   let timer = setTimeout(expire, timeoutMs);
   const interrupt = () => controller.abort(new Error('browser: interrupted'));
   process.once('SIGINT', interrupt); process.once('SIGTERM', interrupt);
-  let server, profile, child, exited, client, result, failure, browserPid, started;
+  let server, profile, child, exited, client, result, failure, browserPid, started, graphics;
   let browserLog = '', handedOff = 0;
   const connections = keepConnections();
   const context = { signal, errors: [], phase: 'startup', version: null };
@@ -679,11 +739,12 @@ async function withEdge(page, options, work) {
     // only it, stopped with its tree, frees the profile when a busy renderer
     // keeps Browser.close from ending it. The port is the unique profile's, so
     // the process is ours; cleanup asks again before it kills by this id.
-    if (version.webSocketDebuggerUrl) {
-      try {
-        browserPid = await browserPidOf(version.webSocketDebuggerUrl, AbortSignal.any([signal, AbortSignal.timeout(3000)]), options.WebSocket);
-      } catch { signal.throwIfAborted(); }
-    }
+    const processes = async () => {
+      if (!version.webSocketDebuggerUrl) return {};
+      try { return await processesOf(version.webSocketDebuggerUrl, AbortSignal.any([signal, AbortSignal.timeout(3000)]), options.WebSocket); } catch { signal.throwIfAborted(); return {}; }
+    };
+    const listed = await processes();
+    browserPid = listed.browser;
     let target;
     while (!target) {
       const response = await fetch(endpoint + '/json/list', { signal });
@@ -710,13 +771,28 @@ async function withEdge(page, options, work) {
     // page's first script runs, since the page asks its encoders as it loads.
     if (options.force) await client.send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + FORCED[options.force].install + ')();' });
     await confirmRaster(client, options, context);
+    const last = options.once || options.lost, lose = (what) => controller.abort(lostGraphics(what));
+    if (listed.graphics && !(last && options.recovers)) {
+      // The page draws first: a browser without a graphics card can end a few
+      // graphics processes as it starts, and answers once it has settled on one.
+      context.phase = 'first drawing';
+      const slow = last ? undefined : setTimeout(lose, FIRST_DRAWING_MS, 'drew nothing for ' + FIRST_DRAWING_MS / 1000 + ' s');
+      let memory;
+      try { memory = await evaluate(client, SAME_RASTER); } finally { clearTimeout(slow); }
+      if (!(last && memory)) graphics = watchGraphics(await processes(), lose, options.platform);
+    }
     context.phase = 'page navigation';
     const navigation = await client.send('Page.navigate', { url: server.url });
     if (navigation.errorText) throw new Error('browser: navigation failed: ' + navigation.errorText);
-    result = await work(client, context);
+    const drawn = await work(client, context);
+    if (graphics?.ended()) throw lostGraphics();
+    result = drawn;
   } catch (error) {
-    failure = new Error(signal.aborted ? signal.reason.message + ' during ' + context.phase
-      : error.pageRefusal ? error.message : error.message + ' during ' + context.phase);
+    const lost = signal.aborted ? signal.reason.lostGraphics : error.lostGraphics || (graphics?.alone() && LOST);
+    failure = lost ? Object.assign(new Error((options.command ?? 'browser') + ': ' + (options.lost ? 'a second' : 'the') + ' browser ' + lost + '; nothing was written; '
+      + 'run it again, outside any command sandbox, or set ARTIFEX_BROWSER_ARGS=' + RASTER.software[0] + ' to draw in memory'), { lostGraphics: lost })
+      : new Error(signal.aborted ? signal.reason.message + ' during ' + context.phase
+        : error.pageRefusal ? error.message : error.message + ' during ' + context.phase);
     if (error.errorAt) failure.errorAt = error.errorAt;
     if (error.poolFailed) {
       if (error.report) failure.report = error.report;
@@ -732,6 +808,7 @@ async function withEdge(page, options, work) {
     } else if (sandboxStopped(failure.message, context.phase)) failure.message += '\n' + tool + SANDBOX_HINT;
   } finally {
     clearTimeout(timer);
+    graphics?.stop();
     process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', interrupt);
     const cleanupErrors = [];
     const drop = !options.mustCleanUp && (options.platform ?? process.platform) === 'win32';
@@ -758,7 +835,7 @@ async function withEdge(page, options, work) {
       // lookup failed or passed its own 3 s bound), the endpoint's answer,
       // asked now with a fresh bound, is the only id.
       let current;
-      try { current = await browserPidOf(browserUrl, AbortSignal.timeout(3000), options.WebSocket); } catch { /* it has closed its endpoint */ }
+      try { current = (await processesOf(browserUrl, AbortSignal.timeout(3000), options.WebSocket)).browser; } catch { /* it has closed its endpoint */ }
       if (current && current === (browserPid ?? current) && current !== child?.pid) {
         try { await stopRelaunched(current); } catch (error) { cleanupErrors.push(error.message); }
       }
@@ -869,5 +946,5 @@ module.exports = {
   FORCED, TIMEOUT_MS, RASTER, rasterArg, withRaster, SAME_RASTER, confirmRaster, timeoutArg,
   browserCandidates, findEdge, browserArgs, connectCDP, exceptionText, pageRefusal, evaluate,
   PIECE_CHARS, evaluateInPieces, servePage, stopBrowser, stopRelaunched, removeProfile, removeLeft, dropBrowser, keepConnections,
-  withEdge, pageErrors, waitFor, saveReport,
+  processesOf, watchGraphics, lostGraphics, sayAgain, withEdge, pageErrors, waitFor, saveReport,
 };

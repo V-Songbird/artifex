@@ -16,7 +16,8 @@
 // Each call draws on a fresh CDP connection with its own page errors. A call
 // that could change the page for later ones (a forced condition, a session,
 // listeners, a file to serve, a headed or chosen browser), a busy tab, or a
-// warm Edge that is gone, runs on a cold Edge through withEdge instead.
+// warm Edge that is gone, runs on a cold Edge through withEdge instead; one
+// whose warm Edge loses its graphics process meanwhile runs again there.
 
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -117,12 +118,12 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
   // Listeners hear the page from its start, so their call loads it again, as a fresh one does.
   const fresh = options.fresh || options.listen;
   // A file served at /file goes with its page: only a fresh call, which never leaves its page for the next, takes one.
-  const unsafe = options.force || options.headed || options.phaseDeadline || (options.file && !fresh) || options.spawn || options.edge || options.browserArgs?.length;
+  const unsafe = options.once || options.force || options.headed || options.phaseDeadline || (options.file && !fresh) || options.spawn || options.edge || options.browserArgs?.length;
   const release = !unsafe && state && takeLock(state.profile);
   if (!release) return cold(page, options, work);
-  const signal = AbortSignal.timeout(options.timeoutMs ?? B.TIMEOUT_MS);
+  const controller = new AbortController(), signal = AbortSignal.any([controller.signal, AbortSignal.timeout(options.timeoutMs ?? B.TIMEOUT_MS)]);
   const context = { signal, errors: [], phase: 'CDP connection', version: state.version };
-  let client, server, ready = false;
+  let client, server, graphics, result, ready = false, next = null;
   try {
     try {
       const response = await fetch('http://127.0.0.1:' + state.port + '/json/list', { signal });
@@ -143,7 +144,11 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
       await client.send('Runtime.enable');
       // Runtime.enable repeats messages from earlier calls; this call's start now.
       context.errors.length = 0;
-      const key = crypto.createHash('sha256').update(page).digest('hex');
+      const url = state.version?.webSocketDebuggerUrl, ids = url ? await B.processesOf(url, signal) : {};
+      graphics = B.watchGraphics(ids, () => controller.abort(B.lostGraphics()));
+      if (graphics.ended()) throw B.lostGraphics();
+      // A page kept from an earlier call lost its canvases with the graphics process it drew them on.
+      const key = crypto.createHash('sha256').update(page + ids.graphics).digest('hex');
       if (fresh || await B.evaluate(client, 'globalThis.__artifexWarmKey || null') !== key) {
         options.listen?.(client, context);
         context.phase = 'page navigation';
@@ -158,17 +163,25 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
       }
       ready = true;
     } catch (error) {
-      if (signal.aborted) throw error;
+      if (signal.aborted && !signal.reason.lostGraphics) throw error;
     }
     // A warm Edge that cannot take the call leaves it to a cold one.
-    if (!ready) { client?.close(); client = null; return await cold(page, options, work); }
-    return await work(client, context);
+    if (!ready) next = options;
+    else {
+      result = await work(client, context);
+      if (graphics.ended()) throw B.lostGraphics();
+    }
   } catch (error) {
-    // A call that failed may have left the page changed: the next one loads it again.
-    await B.evaluate(client, 'delete globalThis.__artifexWarmKey').catch(() => {});
-    throw Object.assign(new Error(signal.aborted ? 'browser: timed out after ' + (options.timeoutMs ?? B.TIMEOUT_MS) + ' ms during ' + context.phase
-      : error.pageRefusal ? error.message : error.message + ' during ' + context.phase), !signal.aborted && error.errorAt && { errorAt: error.errorAt });
+    if (!(signal.aborted ? signal.reason.lostGraphics : error.lostGraphics || graphics?.alone())) {
+      // A call that failed may have left the page changed: the next one loads it again.
+      await B.evaluate(client, 'delete globalThis.__artifexWarmKey').catch(() => {});
+      throw Object.assign(new Error(signal.aborted ? 'browser: timed out after ' + (options.timeoutMs ?? B.TIMEOUT_MS) + ' ms during ' + context.phase
+        : error.pageRefusal ? error.message : error.message + ' during ' + context.phase), !signal.aborted && error.errorAt && { errorAt: error.errorAt });
+    }
+    B.sayAgain(options.command);
+    next = { ...options, lost: true };
   } finally {
+    graphics?.stop();
     // A sheet sets the viewport; the next call starts from the tab's own.
     if (client && fresh) {
       await client.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
@@ -178,6 +191,7 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
     if (server) await server.close().catch(() => {});
     release();
   }
+  return next ? cold(page, next, work) : result;
 }
 
 /**

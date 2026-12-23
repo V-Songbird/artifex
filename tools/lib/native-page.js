@@ -275,7 +275,7 @@ async function page(bytes, options, action) {
   const html = type === 'html' ? new TextDecoder('utf-8', { fatal: true }).decode(bytes)
     : '<!doctype html><style>body{margin:0}img{display:block}</style><img src="data:image/svg+xml;base64,' + bytes.toString('base64') + '">';
   // Finish emulation on a blank document before any source script can read the viewport.
-  return edge.withEdge('<!doctype html>', edge.withRaster({ command: 'view', timeoutMs }, raster),
+  return edge.withEdge('<!doctype html>', edge.withRaster({ command: 'view', timeoutMs, once: !!action }, raster),
     (client, context) => render(client, context, html, { width, height, pointer }, action));
 }
 
@@ -374,7 +374,7 @@ async function pages(sources, options, action) {
       throw new Error('view: draft ' + index + ' UTF-8 decoding: ' + error.message);
     }
   });
-  return edge.withEdge('<!doctype html>', edge.withRaster({ command: 'view', timeoutMs }, raster), async (_, host) => {
+  return edge.withEdge('<!doctype html>', edge.withRaster({ command: 'view', timeoutMs, once: !!action }, raster), async (_, host) => {
     host.phase = 'draft comparison';
     const blank = await edge.servePage('<!doctype html>');
     const batch = { viewport: { width, height, pointer }, canvas, raster, remaining: 256 * 1024 * 1024, blank: blank.url };

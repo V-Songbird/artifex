@@ -177,6 +177,18 @@ test('a comparison refusal retains its cause when the shared server fails to clo
   assert.equal(context.failure.cause.cause, cause);
 });
 
+test('a caller\'s function is never run a second time by itself, and a page without one may be drawn again', async t => {
+  const { host } = fixture(t), once = [];
+  for (const action of [undefined, async () => {}]) {
+    await page(html, { type: 'html', ...viewport }, action);
+    once.push(host.mock.calls.at(-1).arguments[1].once);
+    host.mock.mockImplementationOnce(async () => []);
+    await pages([html], viewport, action);
+    once.push(host.mock.calls.at(-1).arguments[1].once);
+  }
+  assert.deepEqual(once, [false, false, true, true]);
+});
+
 test('a suspended action cannot mask a rejected capture or a known mismatch', async t => {
   const { active } = drafts(t);
   await assert.rejects(pages([html], viewport, ({ snap }) => {

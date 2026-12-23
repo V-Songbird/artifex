@@ -619,7 +619,8 @@ async function runBrowserCheck(options = {}, { edge = withEdge, exportFilm, repl
     });
     // Each example and each film export gets the whole deadline: together they
     // pass a minute on a loaded machine, and the list grows with the examples.
-    report = await edge(page, { ...options, command: 'browser', phaseDeadline: true, mustCleanUp: true }, (client, context) => checkPage(client, context, options))
+    // It ends the graphics process itself for --force gpu-crash, to see the page's film recover.
+    report = await edge(page, { ...options, command: 'browser', phaseDeadline: true, mustCleanUp: true, once: true, recovers: true }, (client, context) => checkPage(client, context, options))
     .catch((error) => { if (!error.report || error.poolFailed) throw error; cleanup = error; return error.report; });
   }
   try {
@@ -1694,20 +1695,23 @@ const SHEET_PROGRESS = 'artifex sheet: ';
  * scaled down. A part too heavy for one screenshot reply, or taller than
  * SHEET_MAX_HEIGHT, is written top to bottom as `<name>-1-of-<n>.png` and on,
  * each file one screenshot cut between rows of whole cells, or inside a row
- * only when that row alone is too heavy or too tall for one file. With `images` false, or a sheet that carries a refusal, it writes none. Either way it returns window.__sheet as `sheet`.
+ * only when that row alone is too heavy or too tall for one file. They are written once the browser has answered for them all. With `images` false, or a sheet that carries a refusal, it writes none. Either way it returns window.__sheet as `sheet`.
  * `edge` stands in for withEdge in a test.
  */
 async function captureSheet(html, stem, { cells, width = 1280, images = true, ...options }, edge = withEdge) {
   // The sheet page logs each stage it runs (SHEET_PROGRESS) before it runs it
   // in a task of its own, so a stall is named by its stage and cell. The
   // listener is added before navigation, so even the first stage is heard.
-  let heard = false;
-  const listen = (client, context) => client.onEvent((event) => {
-    const text = event.method === 'Runtime.consoleAPICalled' && event.params.type === 'debug' && event.params.args[0]?.value;
-    if (typeof text === 'string' && text.startsWith(SHEET_PROGRESS)) { heard = true; context.phase = text.slice(SHEET_PROGRESS.length); }
-  });
+  let heard;
+  const listen = (client, context) => {
+    heard = false;
+    client.onEvent((event) => {
+      const text = event.method === 'Runtime.consoleAPICalled' && event.params.type === 'debug' && event.params.args[0]?.value;
+      if (typeof text === 'string' && text.startsWith(SHEET_PROGRESS)) { heard = true; context.phase = text.slice(SHEET_PROGRESS.length); }
+    });
+  };
   // The sheet is npm run seeds's: a PieceError its page throws is a seeds refusal.
-  return edge(html, { ...options, listen, command: 'seeds' }, async (client, context) => {
+  const { files, ...captured } = await edge(html, { ...options, listen, command: 'seeds' }, async (client, context) => {
     if (!heard) context.phase = 'sheet page load';
     const viewport = (height) => client.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     // A short viewport first, so the content alone sets the page height, and no
@@ -1719,7 +1723,7 @@ async function captureSheet(html, stem, { cells, width = 1280, images = true, ..
     context.phase = 'sheet read-back';
     const sheet = await evaluateInPieces(client, '(' + sheetData.toString() + ')()');
     // A refused sheet is refused by its caller, so no image of it is left behind.
-    if (!images || sheet.refusal) return { shots: [], cells, failures: sheet.failures, sheet };
+    if (!images || sheet.refusal) return { files: [], shots: [], cells, failures: sheet.failures, sheet };
     context.phase = 'sheet capture';
     // Grow the viewport to the whole sheet, so what is measured below is exactly
     // what is captured.
@@ -1732,17 +1736,17 @@ async function captureSheet(html, stem, { cells, width = 1280, images = true, ..
     }
     const parts = await sheetParts(stem, await evaluate(client, '(' + sheetSections.toString() + ')()'), bottom);
     const cuts = await evaluate(client, '(' + sheetCuts.toString() + ')()');
-    const shots = [];
+    const files = [], shots = [];
     for (const part of parts) {
       const height = part.bottom - part.top;
       const pieces = await sheetPieces(part.file, async (from, count) => {
         const clip = sheetClip(part.top, width, height, from, count);
         return Buffer.from((await client.send('Page.captureScreenshot', { format: 'png', clip })).data, 'base64');
       }, height, bandRows(width), cuts.map((level) => level.map((y) => y - part.top)), SHEET_MAX_HEIGHT);
-      await writePieces(part.file, pieces);
+      files.push({ file: part.file, pieces });
       for (const piece of pieces) shots.push({ file: piece.file, width, height: piece.rows });
     }
-    return { shots, cells, failures: sheet.failures, sheet };
+    return { files, shots, cells, failures: sheet.failures, sheet };
   }).catch((error) => {
     // Only a stall in the sheet's own work earns the hint; one at Edge startup,
     // CDP connection, page navigation, sheet page load or sheet read-back is the browser's.
@@ -1751,6 +1755,8 @@ async function captureSheet(html, stem, { cells, width = 1280, images = true, ..
       '$&\nA slow piece needs more time: raise --timeout-ms, or draw fewer or smaller cells.');
     throw error;
   });
+  for (const { file, pieces } of files) await writePieces(file, pieces);
+  return captured;
 }
 
 /**

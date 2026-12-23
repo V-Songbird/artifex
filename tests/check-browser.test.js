@@ -336,8 +336,8 @@ function deadlineAtStall(t, ms) {
   let missed;
   globalThis.setTimeout = (fn, delay, ...rest) => {
     if (delay !== ms || taken) return realSetTimeout(fn, delay, ...rest);
-    const timer = realSetTimeout(fn, 60000);
-    taken = () => { clearTimeout(timer); fn(); };
+    const timer = realSetTimeout(fn, 60000, ...rest);
+    taken = () => { clearTimeout(timer); fn(...rest); };
     return timer;
   };
   t.after(() => {
@@ -367,6 +367,117 @@ test('an Edge launcher that exits 0 hands the browser over: the run goes on to i
     withEdge('<title>x</title>', { edge: process.execPath, spawn: relaunching(devtools.address().port), timeoutMs: 20000, mustCleanUp: true }, async () => 'unreachable'),
     /CDP WebSocket failed|CDP connection closed/);
   assert.deepEqual((await fs.readdir(tempRoot)).filter((name) => name.startsWith(prefix) && !before.includes(name)), [], 'the profile is removed');
+});
+
+// Browsers whose processes are real ones, since withEdge asks the system about
+// them: each launch starts one process for the browser and one for its
+// graphics, which `lose` ends as a driver or the system does. `memory` is the
+// page's answer on where Canvas2D draws; an expression 'wait' is never answered.
+async function realBrowsers(t, { memory = false } = {}) {
+  const launched = [], asked = [];
+  const stand = () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  // Asked of the system, as withEdge asks: Windows can hold back a process's exit event for a minute.
+  const end = async ({ pid }) => { process.kill(pid, 'SIGKILL'); for (;;) { try { process.kill(pid, 0); } catch { return; } await delay(5); } };
+  const devtools = http.createServer((request, response) => {
+    response.setHeader('content-type', 'application/json');
+    if (request.url === '/json/version') response.end(JSON.stringify({ Browser: 'Fake/1', webSocketDebuggerUrl: 'ws://127.0.0.1:1/devtools/browser/fake' }));
+    else response.end(JSON.stringify([{ type: 'page', url: 'about:blank', webSocketDebuggerUrl: 'ws://127.0.0.1:1/devtools/page/fake' }]));
+  });
+  await new Promise((resolve) => devtools.listen(0, '127.0.0.1', resolve));
+  t.after(() => { devtools.close(); for (const { browser, graphics } of launched) { browser.kill('SIGKILL'); graphics.kill('SIGKILL'); } });
+  const real = { launched, asked, lose: () => end(launched.at(-1).graphics), said: [], id: () => launched.at(-1).graphics.pid };
+  class Socket extends FakeSocket {
+    constructor(url) { super(url); if (url.includes('/page/')) real.page = this; queueMicrotask(() => this.open()); }
+    send(data) {
+      const { id, method, params } = JSON.parse(data);
+      if (method === 'SystemInfo.getProcessInfo') this.reply({ id, result: { processInfo: [{ type: 'browser', id: launched.at(-1).browser.pid }, { type: 'GPU', id: real.id() }] } });
+      else if (method !== 'Runtime.evaluate') this.reply({ id, result: {} });
+      else if (params.expression !== 'wait' && !real.silent?.()) this.reply({ id, result: { result: { value: memory } } });
+      else asked.push(params.expression);
+    }
+  }
+  real.crash = async () => { const { browser, graphics } = launched.at(-1); await Promise.all([end(browser), end(graphics)]); real.page.close(); };
+  t.mock.method(console, 'error', (line) => { real.said.push(line); });
+  // `works` are run in turn, one for each time the command draws.
+  real.run = (works, options = {}) => withEdge('<title>x</title>', {
+    edge: process.execPath, WebSocket: Socket, timeoutMs: 20000, command: 'still', ...options,
+    spawn: (exe, args) => { launched.push({ browser: stand(), graphics: stand() }); return relaunching(devtools.address().port)(exe, args); },
+  }, (client, context) => works.shift()(client, context));
+  return real;
+}
+const AGAIN = 'still: the browser lost its graphics process while it drew; drawing again in a new one';
+const REFUSED = (which) => 'still: ' + which + ' browser lost its graphics process while it drew; nothing was written; run it again, outside any command sandbox, '
+  + 'or set ARTIFEX_BROWSER_ARGS=--disable-accelerated-2d-canvas to draw in memory';
+
+test('what a browser drew is never handed over once its graphics process has ended: it is drawn again in a new one', async (t) => {
+  await t.test('a picture that came back, empty and with no error', async (t) => {
+    const real = await realBrowsers(t);
+    assert.equal(await real.run([async () => { await real.lose(); return 'empty'; }, async () => 'whole']), 'whole');
+    assert.equal(real.launched.length, 2);
+    assert.deepEqual(real.said, [AGAIN]);
+  });
+  await t.test('a page that never answers, long before the time limit', async (t) => {
+    const real = await realBrowsers(t);
+    const waits = async (client) => { const answer = evaluate(client, 'wait'); answer.catch(() => {}); await real.lose(); return answer; };
+    assert.equal(await real.run([waits, async () => 'whole']), 'whole');
+    assert.deepEqual([real.launched.length, real.asked], [2, ['wait']]);
+  });
+  await t.test('an error that the loss caused', async (t) => {
+    const real = await realBrowsers(t);
+    assert.equal(await real.run([async () => { await real.lose(); throw new Error('the canvas is gone'); }, async () => 'whole']), 'whole');
+  });
+  await t.test('a browser that cannot draw its first small canvas', async (t) => {
+    const real = await realBrowsers(t), fire = deadlineAtStall(t, 10000);
+    real.silent = () => { if (real.launched.length > 1) return false; fire(); return true; };
+    assert.equal(await real.run([async () => 'whole']), 'whole');
+    assert.deepEqual([real.launched.length, real.said], [2, ['still: the browser drew nothing for 10 s; drawing again in a new one']]);
+  });
+  await t.test('nothing is drawn twice while the graphics process runs', async (t) => {
+    const real = await realBrowsers(t);
+    assert.equal(await real.run([async () => { await delay(350); return 'whole'; }]), 'whole');
+    await assert.rejects(real.run([async () => { throw new Error('the piece failed'); }]), { message: 'the piece failed during page navigation' });
+    assert.deepEqual([real.launched.length, real.said], [2, []]);
+  });
+});
+
+test('a second lost graphics process is refused, or left alone where what is drawn cannot be lost', async (t) => {
+  await t.test('refused, with what to do next', async (t) => {
+    const real = await realBrowsers(t), empty = async () => { await real.lose(); return 'empty'; };
+    await assert.rejects(real.run([empty, empty]), { message: REFUSED('a second') });
+    assert.deepEqual([real.launched.length, real.said], [2, [AGAIN]]);
+    await assert.rejects(real.run([empty], { lost: true }), { message: REFUSED('a second') }, 'the first was the warm browser, say');
+    assert.equal(real.launched.length, 3);
+  });
+  await t.test('left alone when Canvas2D draws in memory', async (t) => {
+    const real = await realBrowsers(t, { memory: true }), drawn = (what) => async () => { await real.lose(); await delay(350); return what; };
+    assert.equal(await real.run([drawn('first'), drawn('second')]), 'second');
+  });
+  await t.test('left alone when the page draws again by itself, as a film does', async (t) => {
+    const real = await realBrowsers(t), drawn = (what) => async () => { await real.lose(); await delay(350); return what; };
+    assert.equal(await real.run([drawn('first'), drawn('second')], { recovers: true }), 'second');
+    assert.equal(await real.run([drawn('the probe')], { recovers: true, once: true }), 'the probe', 'a check that ends the process on purpose sees what the page does');
+    assert.equal(real.launched.length, 3);
+  });
+  await t.test('refused the first time for work that must not run twice', async (t) => {
+    const real = await realBrowsers(t);
+    await assert.rejects(real.run([async () => { await real.lose(); return 'empty'; }], { once: true }), { message: REFUSED('the') });
+    assert.deepEqual([real.launched.length, real.said], [1, []]);
+  });
+});
+
+test('only a graphics process of this system, ended while its browser runs, counts as lost', async (t) => {
+  await t.test('a browser that ends whole is reported as before', async (t) => {
+    const real = await realBrowsers(t);
+    await assert.rejects(real.run([async (client) => { await real.crash(); await evaluate(client, 'wait'); }]), /^Error: browser: CDP connection closed/);
+    assert.equal(real.launched.length, 1);
+  });
+  await t.test('an id no process here has, listed by a browser in a container of its own', async (t) => {
+    const real = await realBrowsers(t);
+    real.id = () => 2 ** 22 + 7;
+    assert.equal(await real.run([async () => 'whole'], { platform: 'linux' }), 'whole');
+    // Windows has no such containers: there the process has ended already.
+    await assert.rejects(real.run([async () => 'empty'], { platform: 'win32', once: true }), { message: REFUSED('the') });
+  });
 });
 
 test('an Edge launcher that exits 0 and never opens a port fails after the hand-off window', async () => {
@@ -1642,6 +1753,11 @@ test('a tall captured sheet is written at full scale, in parts of whole rows of 
     // Each piece of the second part is shot at scale 1, from its heading or a cell's top.
     assert.deepEqual(clips.slice(-3).map((clip) => [clip.y, clip.height, clip.scale]), [[1000, 8000, 1], [9000, 8000, 1], [17000, 4000, 1]]);
     assert.ok(clips.every((clip) => clip.scale === 1 && clip.height <= 8192), 'no screenshot is scaled down or past 8192 rows');
+    // A browser that was lost once it had answered leaves no image behind.
+    const lost = path.join(dir, 'lost');
+    await fs.mkdir(lost);
+    await assert.rejects(captureSheet('<html></html>', path.join(lost, 'seeds'), { cells: 0 }, async (...args) => { await edge(...args); throw new Error('lost'); }), { message: 'lost' });
+    assert.deepEqual(await fs.readdir(lost), []);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

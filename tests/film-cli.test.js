@@ -678,7 +678,9 @@ async function soundInNode(seconds, report, shots, inPage = soundInPage, sample 
   });
   const channel = Float32Array.from({ length: Math.round(seconds * 48000) }, (_, i) => sample(i));
   globalThis.OfflineAudioContext = class { async decodeAudioData() { return { numberOfChannels: 2, sampleRate: 48000, getChannelData: () => channel }; } };
-  globalThis.document = { createElement: () => ({ getContext: () => g, toDataURL: () => 'data:image/png;base64,AA==' }) };
+  // Kept in memory: drawn on a graphics process that ends, the picture comes back empty beside a film that is whole.
+  const getContext = (kind, options) => { assert.deepEqual([kind, options], ['2d', { willReadFrequently: true }]); return g; };
+  globalThis.document = { createElement: () => ({ getContext, toDataURL: () => 'data:image/png;base64,AA==' }) };
   try { return { sound: await inPage(new Uint8Array(4), report, 400, 32, 8, shots), drawn }; }
   finally { delete globalThis.OfflineAudioContext; delete globalThis.document; }
 }
@@ -796,6 +798,14 @@ test('film: two distinct bursts 50 ms apart share one rise', () => {
   const rises = soundRises([left, right], 48000);
   assert.equal(rises.length, 1);
   assert.ok(rises[0] === 0.25 || rises[0] === 0.3);
+});
+
+test('film: the browser may be replaced once before the page is left to draw the film again itself, and --crash-gpu always sees the page do it', async () => {
+  const target = { name: 'readout', external: { piece: EXAMPLES.readout, source: '' } }, asked = [];
+  const edge = async (page, browser) => { asked.push(browser); return {}; };
+  await exportFilm(target, {}, { timeoutMs: 5 }, undefined, edge);
+  await exportFilm(target, {}, { timeoutMs: 5 }, 0, edge);
+  assert.deepEqual(asked, [{ timeoutMs: 5, command: 'film', recovers: true }, { timeoutMs: 5, command: 'film', recovers: true, once: true }]);
 });
 
 test('film: exportFilm never builds the piece in Node; the sound picture takes its cuts from the page\'s own report', async () => {

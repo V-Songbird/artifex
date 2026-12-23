@@ -322,7 +322,7 @@ async function soundInPage(bytes, report, width, wave, rows, shots = null, loudn
     const cuts = (shots || []).slice(1).map((s) => ({ shot: s.name, frame: s.start, x: x(s.start) }));
     const canvas = document.createElement('canvas');
     canvas.width = width; canvas.height = 16 + wave + 6 + rows + 18;
-    drawSound(canvas.getContext('2d'), pic, { wave, marks, cuts, silences: silentSpans(squares, buffer.sampleRate) });
+    drawSound(canvas.getContext('2d', { willReadFrequently: true }), pic, { wave, marks, cuts, silences: silentSpans(squares, buffer.sampleRate) });
     const { peakDb, rmsDb } = soundSummary(pic), round = (db) => Math.round(db * 10) / 10;
     const round2 = (v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
     const meter = typeof loudness === 'function' ? loudness(buffer) : null;
@@ -359,7 +359,8 @@ async function crashAfter(client, context, exported, ms) {
  */
 async function exportFilm(target, film = {}, browser = {}, crashGpu, edge = withEdge) {
   const page = html(bundle(target.external), target.external ? { count: 1 } : {});
-  return edge(page, { ...browser, command: 'film' }, async (client, context) => {
+  // The page draws a film again in memory when its graphics are lost, which --crash-gpu is there to show.
+  return edge(page, { ...browser, command: 'film', recovers: true, ...(crashGpu !== undefined && { once: true }) }, async (client, context) => {
     await waitFor(client, context, 'document.readyState === "complete" && !!window.__artifex');
     context.phase = 'film export ' + target.name;
     // The export's metadata and soundtrack picture return through evaluateInPieces;

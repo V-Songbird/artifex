@@ -7,6 +7,8 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
+const { setTimeout: delay } = require('node:timers/promises');
+const edge = require('../tools/lib/edge-cdp.js');
 const { warmEdge, warmState, launchEdge, idleFor, watchIdle, main, USAGE } = require('../tools/warm-edge.js');
 
 // A call the warm Edge must not take goes to withEdge with the same arguments.
@@ -223,6 +225,58 @@ test('warmEdge null-guards empty or non-page /json/list responses and falls back
     assert.equal(coldCalls, 1);
     assert.equal(fs.existsSync(path.join(profile, 'artifex-tab.lock')), false, 'tab lock is released after fallback');
   }
+});
+
+// A warm browser whose graphics process is a real one, `graphics`, that a test ends; `state` names it as launchEdge does.
+async function warmBrowser(t) {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-')), page = {}, warm = { loads: 0, said: [], cold: [] };
+  const stand = () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  const server = http.createServer((_req, res) => res.end(JSON.stringify([{ type: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1:1/page' }])));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  // Asked of the system, as the watch asks: Windows can hold back a process's exit event for a minute.
+  warm.lose = async () => { const { pid } = warm.graphics; process.kill(pid, 'SIGKILL'); for (;;) { try { process.kill(pid, 0); } catch { return; } await delay(5); } };
+  warm.replace = () => { warm.graphics?.kill('SIGKILL'); warm.graphics = stand(); };
+  warm.replace();
+  t.after(() => { warm.graphics.kill('SIGKILL'); server.close(); fs.rmSync(profile, { recursive: true, force: true }); });
+  t.mock.method(console, 'error', (line) => { warm.said.push(line); });
+  t.mock.method(edge, 'processesOf', async () => ({ browser: process.pid, graphics: warm.graphics.pid }));
+  t.mock.method(edge, 'connectCDP', async () => ({
+    onEvent() {}, close() {},
+    async send(method, { expression } = {}) {
+      if (method === 'Page.navigate') { warm.loads++; delete page.key; return {}; }
+      const set = /^globalThis\.__artifexWarmKey = (.*)$/.exec(expression ?? '');
+      if (set) page.key = JSON.parse(set[1]);
+      return { result: { value: expression === 'globalThis.__artifexWarmKey || null' ? page.key ?? null : true } };
+    },
+  }));
+  const state = { pid: process.pid, port: server.address().port, profile, version: { webSocketDebuggerUrl: 'ws://127.0.0.1:1/browser' } };
+  const cold = async (html, options, work) => { warm.cold.push(options); return 'cold ' + await work(); };
+  warm.call = (work) => warmEdge('<p>', { command: 'still' }, work, { cold, state });
+  warm.held = () => fs.existsSync(path.join(profile, 'artifex-tab.lock'));
+  return warm;
+}
+
+test('warmEdge draws again on a cold Edge what its graphics process took with it, and never reuses a page kept from before', async (t) => {
+  await t.test('a loss while the call draws', async (t) => {
+    const warm = await warmBrowser(t), held = [];
+    let drawn = 0;
+    const work = async () => { held.push(warm.held()); if (drawn++) return 'whole'; await warm.lose(); return 'empty'; };
+    assert.equal(await warm.call(work), 'cold whole');
+    assert.deepEqual(warm.cold, [{ command: 'still', lost: true }], 'one more loss is the last');
+    assert.deepEqual(warm.said, ['still: the browser lost its graphics process while it drew; drawing again in a new one']);
+    assert.deepEqual(held, [true, false], 'the tab is free while the cold Edge draws');
+  });
+  await t.test('a graphics process that had ended before the call', async (t) => {
+    const warm = await warmBrowser(t);
+    await warm.lose();
+    assert.equal(await warm.call(async () => 'whole'), 'cold whole');
+    assert.deepEqual([warm.cold, warm.said, warm.loads], [[{ command: 'still' }], [], 0], 'nothing was drawn, so nothing is drawn again');
+  });
+  await t.test('a page whose canvases went with an earlier graphics process', async (t) => {
+    const warm = await warmBrowser(t), loads = [];
+    for (const before of [() => {}, () => {}, warm.replace]) { before(); assert.equal(await warm.call(async () => 'warm'), 'warm'); loads.push(warm.loads); }
+    assert.deepEqual(loads, [1, 1, 2], 'loaded, reused, and loaded again');
+  });
 });
 
 test('launchEdge names its profile by its owner, and on a launch timeout stops its detached child and removes that profile', async (t) => {
