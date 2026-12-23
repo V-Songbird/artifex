@@ -17,7 +17,8 @@
 // that could change the page for later ones (a forced condition, a session,
 // listeners, a file to serve, a headed or chosen browser), a busy tab, or a
 // warm Edge that is gone, runs on a cold Edge through withEdge instead; one
-// whose warm Edge loses its graphics process meanwhile runs again there.
+// whose warm Edge loses its graphics process meanwhile runs again there. A warm
+// Edge that lost it, then or between two calls, is closed.
 
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -36,6 +37,8 @@ const STATE = path.join(os.tmpdir(), 'artifex-warm-edge-' + crypto.createHash('s
 const LOCK = 'artifex-tab.lock';
 // Touched as each call takes and leaves the tab: the idle watcher reads its time.
 const USED = 'artifex-last-use';
+// The id of the graphics process that its first call drew on.
+const DREW = 'artifex-graphics';
 const IDLE_MS = 600000;
 
 const running = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
@@ -113,8 +116,13 @@ async function watchIdle(idleMs, { file = STATE, now = Date.now, wait = delay, c
  * withEdge's `(page, options, work)`, on the warm Edge when it runs and the call
  * leaves the page as it found it; otherwise `cold`, withEdge itself. The tab is
  * navigated only when it does not already hold exactly `page`.
+ *
+ * A warm Edge that lost its graphics process is closed, and the call goes to a cold
+ * one. Edge gives up the graphics card for good after a few losses and then draws a
+ * little differently, so replay would call intact files changed. A loss between two
+ * calls shows only in the process's id.
  */
-async function warmEdge(page, options, work, { cold = B.withEdge, state = warmState() } = {}) {
+async function warmEdge(page, options, work, { cold = B.withEdge, state = warmState(), close = closeEdge } = {}) {
   // Listeners hear the page from its start, so their call loads it again, as a fresh one does.
   const fresh = options.fresh || options.listen;
   // A file served at /file goes with its page: only a fresh call, which never leaves its page for the next, takes one.
@@ -123,7 +131,7 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
   if (!release) return cold(page, options, work);
   const controller = new AbortController(), signal = AbortSignal.any([controller.signal, AbortSignal.timeout(options.timeoutMs ?? B.TIMEOUT_MS)]);
   const context = { signal, errors: [], phase: 'CDP connection', version: state.version };
-  let client, server, graphics, result, ready = false, next = null;
+  let client, server, graphics, result, ready = false, replaced = false, next = null;
   try {
     try {
       const response = await fetch('http://127.0.0.1:' + state.port + '/json/list', { signal });
@@ -144,11 +152,17 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
       await client.send('Runtime.enable');
       // Runtime.enable repeats messages from earlier calls; this call's start now.
       context.errors.length = 0;
-      const url = state.version?.webSocketDebuggerUrl, ids = url ? await B.processesOf(url, signal) : {};
+      const url = state.version?.webSocketDebuggerUrl, mark = path.join(state.profile, DREW);
+      let drew = 0;
+      try { drew = Number(fs.readFileSync(mark, 'utf8')); } catch { /* the first call */ }
+      // The first call draws a little first: see withEdge.
+      if (!drew) await B.evaluate(client, B.SAME_RASTER);
+      const ids = url ? await B.processesOf(url, signal) : {};
+      if (!drew && ids.graphics) fs.writeFileSync(mark, String(ids.graphics));
       graphics = B.watchGraphics(ids, () => controller.abort(B.lostGraphics()), state.pid);
-      if (graphics.ended()) throw B.lostGraphics();
-      // A page kept from an earlier call lost its canvases with the graphics process it drew them on.
-      const key = crypto.createHash('sha256').update(page + ids.graphics).digest('hex');
+      replaced = drew > 0 && ids.graphics !== drew;
+      if (replaced || graphics.ended()) throw B.lostGraphics();
+      const key = crypto.createHash('sha256').update(page).digest('hex');
       if (fresh || await B.evaluate(client, 'globalThis.__artifexWarmKey || null') !== key) {
         options.listen?.(client, context);
         context.phase = 'page navigation';
@@ -189,6 +203,7 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
     }
     client?.close();
     if (server) await server.close().catch(() => {});
+    if (replaced || graphics?.ended()) await close(state, { soon: true }).catch(() => {});
     release();
   }
   return next ? cold(page, next, work) : result;

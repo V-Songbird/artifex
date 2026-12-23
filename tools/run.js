@@ -19,6 +19,7 @@
 // command's refusal record, { ok: false, error }. Calls run one at a time, in
 // the order made. docs/knowledge/command-line-tools.md#one-browser-for-a-script.
 
+const fs = require('node:fs');
 const { withEdge, timeoutArg } = require('./check-browser.js');
 const { warmEdge, launchEdge, closeEdge } = require('./warm-edge.js');
 const { keepConnections } = require('./lib/edge-cdp.js');
@@ -89,8 +90,9 @@ async function open(options = {}, deps = {}) {
   const connections = keepConnections();
   let state;
   try { state = await launch({ ...browser, owner: process.pid }); } catch (error) { connections.cut(); throw refusal(error); }
-  // A script that ends or throws before close() takes its browser with it.
-  const kill = () => { try { process.kill(state.pid); } catch { /* already gone */ } };
+  // A script that ends or throws before close() takes its browser with it. One that warmEdge closed
+  // left no profile, and another program may have its process id by now.
+  const kill = () => { if (fs.existsSync(state.profile)) { try { process.kill(state.pid); } catch { /* already gone */ } } };
   process.once('exit', kill);
 
   const still = tools.still ?? require('./still-cli.js');

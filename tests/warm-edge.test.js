@@ -229,7 +229,7 @@ test('warmEdge null-guards empty or non-page /json/list responses and falls back
 
 // A warm browser whose graphics process is a real one, `graphics`, that a test ends; `state` names it as launchEdge does.
 async function warmBrowser(t) {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-')), page = {}, warm = { loads: 0, said: [], cold: [] };
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-')), page = {}, warm = { loads: 0, said: [], cold: [], closed: [] };
   const stand = () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
   const server = http.createServer((_req, res) => res.end(JSON.stringify([{ type: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1:1/page' }])));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -244,6 +244,7 @@ async function warmBrowser(t) {
     onEvent() {}, close() {},
     async send(method, { expression } = {}) {
       if (method === 'Page.navigate') { warm.loads++; delete page.key; return {}; }
+      if (expression === edge.SAME_RASTER) warm.onDrawing?.();
       const set = /^globalThis\.__artifexWarmKey = (.*)$/.exec(expression ?? '');
       if (set) page.key = JSON.parse(set[1]);
       return { result: { value: expression === 'globalThis.__artifexWarmKey || null' ? page.key ?? null : true } };
@@ -251,12 +252,14 @@ async function warmBrowser(t) {
   }));
   const state = { pid: process.pid, port: server.address().port, profile, version: { webSocketDebuggerUrl: 'ws://127.0.0.1:1/browser' } };
   const cold = async (html, options, work) => { warm.cold.push(options); return 'cold ' + await work(); };
-  warm.call = (work) => warmEdge('<p>', { command: 'still' }, work, { cold, state });
   warm.held = () => fs.existsSync(path.join(profile, 'artifex-tab.lock'));
+  const close = async (closing, options) => { warm.closed.push([closing.pid, options, warm.held() ? 'tab held' : 'tab free']); };
+  warm.call = (work) => warmEdge('<p>', { command: 'still' }, work, { cold, state, close });
   return warm;
 }
 
-test('warmEdge draws again on a cold Edge what its graphics process took with it, and never reuses a page kept from before', async (t) => {
+test('warmEdge draws on a cold Edge what a lost graphics process took with it, and closes the warm Edge that lost it', async (t) => {
+  const CLOSED = [[process.pid, { soon: true }, 'tab held']];
   await t.test('a loss while the call draws', async (t) => {
     const warm = await warmBrowser(t), held = [];
     let drawn = 0;
@@ -265,17 +268,28 @@ test('warmEdge draws again on a cold Edge what its graphics process took with it
     assert.deepEqual(warm.cold, [{ command: 'still', lost: true }], 'one more loss is the last');
     assert.deepEqual(warm.said, ['still: the browser lost its graphics process while it drew; drawing again in a new one']);
     assert.deepEqual(held, [true, false], 'the tab is free while the cold Edge draws');
+    assert.deepEqual(warm.closed, CLOSED);
   });
   await t.test('a graphics process that had ended before the call', async (t) => {
     const warm = await warmBrowser(t);
     await warm.lose();
     assert.equal(await warm.call(async () => 'whole'), 'cold whole');
     assert.deepEqual([warm.cold, warm.said, warm.loads], [[{ command: 'still' }], [], 0], 'nothing was drawn, so nothing is drawn again');
+    assert.deepEqual(warm.closed, CLOSED);
   });
-  await t.test('a page whose canvases went with an earlier graphics process', async (t) => {
-    const warm = await warmBrowser(t), loads = [];
-    for (const before of [() => {}, () => {}, warm.replace]) { before(); assert.equal(await warm.call(async () => 'warm'), 'warm'); loads.push(warm.loads); }
-    assert.deepEqual(loads, [1, 1, 2], 'loaded, reused, and loaded again');
+  await t.test('a loss between two calls, with another process in its place by the second', async (t) => {
+    const warm = await warmBrowser(t), calls = [];
+    for (const before of [() => {}, () => {}, warm.replace]) { before(); calls.push([await warm.call(async () => 'drawn'), warm.loads, warm.closed.length]); }
+    assert.deepEqual(calls, [['drawn', 1, 0], ['drawn', 1, 0], ['cold drawn', 1, 1]], 'loaded, reused, and left to a cold Edge');
+    assert.deepEqual([warm.closed, warm.said], [CLOSED, []]);
+  });
+  await t.test('a browser that settles on a graphics process as it first draws keeps it, and stays open', async (t) => {
+    const warm = await warmBrowser(t);
+    let settled = false;
+    const draw = () => { if (!settled) warm.replace(); settled = true; };
+    warm.onDrawing = draw;
+    for (const call of ['first', 'second']) assert.equal(await warm.call(async () => { draw(); return call; }), call);
+    assert.deepEqual([warm.closed, warm.cold], [[], []]);
   });
 });
 

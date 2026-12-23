@@ -296,6 +296,19 @@ test('close never costs the script what it drew: what it cannot end is said, and
   sockets[1].destroy();
 });
 
+test('a script that ends takes its browser with it, but not the program that has the id of a browser closed before', async (t) => {
+  const profile = scratch(t), before = process.listeners('exit'), ended = [];
+  const s = await open({}, { launch: async () => ({ ...STATE, profile }), close: async () => {} });
+  const [end] = process.listeners('exit').filter((listener) => !before.includes(listener));
+  t.mock.method(process, 'kill', (pid) => { ended.push(pid); return true; });
+  end();
+  assert.deepEqual(ended, [STATE.pid]);
+  fs.rmdirSync(profile);
+  end();
+  assert.deepEqual(ended, [STATE.pid], 'a browser that warmEdge closed left no profile');
+  await s.close();
+});
+
 test('open refuses an option it does not take, and a launch that fails rejects with its record', async () => {
   await assert.rejects(open({ headed: true }, { launch: async () => STATE }), (e) => e.error.code === 'unknown-option' && e.error.got === 'headed');
   await assert.rejects(open({ timeoutMs: 5 }, { launch: async () => STATE }), (e) => e.ok === false && /--timeout-ms|timeout/.test(e.error.message));
