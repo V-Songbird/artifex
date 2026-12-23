@@ -508,12 +508,15 @@ const FIRST_DRAWING_MS = 10000;
  * process `browser`, still runs. What a page drew on it is gone then, with no
  * error: a canvas reads back empty, and a page that waits for it may never
  * answer. The system is asked, because the browser can list a process for
- * seconds after it ended. Returns { ended, alone, stop }: whether it has ended
- * now, and whether it has while its browser still runs.
+ * seconds after it ended. `own` is the id this system knows the browser by.
+ * Returns { ended, alone, stop }: whether it has ended now, and whether it has
+ * while its browser still runs.
  */
-function watchGraphics({ browser, graphics }, lose, platform = process.platform) {
-  // Only on Windows is every id one of this system's: elsewhere a browser in a container of its own lists that container's.
-  if (!(graphics > 0) || (platform !== 'win32' && !running(graphics))) return { ended: () => false, alone: () => false, stop() {} };
+function watchGraphics({ browser, graphics }, lose, own, platform = process.platform) {
+  // An id that no process has is one that ended, or one of a container: outside Windows a
+  // browser in a container of its own lists that container's ids, its own among them.
+  const ours = platform === 'win32' || (own > 0 && browser === own) || running(graphics);
+  if (!(graphics > 0) || !ours) return { ended: () => false, alone: () => false, stop() {} };
   const ended = () => !running(graphics), alone = () => ended() && running(browser);
   let seen = false;
   // Two looks, so a browser that ends whole is reported by its own exit.
@@ -779,7 +782,7 @@ async function inOneEdge(page, options, work) {
       const slow = last ? undefined : setTimeout(lose, FIRST_DRAWING_MS, 'drew nothing for ' + FIRST_DRAWING_MS / 1000 + ' s');
       let memory;
       try { memory = await evaluate(client, SAME_RASTER); } finally { clearTimeout(slow); }
-      if (!(last && memory)) graphics = watchGraphics(await processes(), lose, options.platform);
+      if (!(last && memory)) graphics = watchGraphics(await processes(), lose, child.pid, options.platform);
     }
     context.phase = 'page navigation';
     const navigation = await client.send('Page.navigate', { url: server.url });

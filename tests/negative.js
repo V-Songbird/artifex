@@ -5750,10 +5750,17 @@ const MUTATIONS = [
     expect: 'only a graphics process of this system, ended while its browser runs, counts as lost',
   },
   {
+    why: 'a graphics process that had ended before it was watched is not known outside Windows',
+    file: 'tools/lib/edge-cdp.js',
+    from: ' || (own > 0 && browser === own) ||',
+    to: ' ||',
+    expect: 'only a graphics process of this system, ended while its browser runs, counts as lost',
+  },
+  {
     why: 'a graphics process that a container lists by an id of its own is taken for ended',
     file: 'tools/lib/edge-cdp.js',
-    from: ' || (platform !== \'win32\' && !running(graphics))) return',
-    to: ') return',
+    from: '  const ours = platform === \'win32\' ||',
+    to: '  const ours = true ||',
     expect: 'only a graphics process of this system, ended while its browser runs, counts as lost',
   },
   {

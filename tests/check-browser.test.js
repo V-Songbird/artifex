@@ -390,7 +390,7 @@ async function realBrowsers(t, { memory = false } = {}) {
     constructor(url) { super(url); if (url.includes('/page/')) real.page = this; queueMicrotask(() => this.open()); }
     send(data) {
       const { id, method, params } = JSON.parse(data);
-      if (method === 'SystemInfo.getProcessInfo') this.reply({ id, result: { processInfo: [{ type: 'browser', id: launched.at(-1).browser.pid }, { type: 'GPU', id: real.id() }] } });
+      if (method === 'SystemInfo.getProcessInfo') this.reply({ id, result: { processInfo: [{ type: 'browser', id: real.own ?? launched.at(-1).browser.pid }, { type: 'GPU', id: real.id() }] } });
       else if (method !== 'Runtime.evaluate') this.reply({ id, result: {} });
       else if (params.expression !== 'wait' && !real.silent?.()) this.reply({ id, result: { result: { value: memory } } });
       else asked.push(params.expression);
@@ -477,6 +477,9 @@ test('only a graphics process of this system, ended while its browser runs, coun
     assert.equal(await real.run([async () => 'whole'], { platform: 'linux' }), 'whole');
     // Windows has no such containers: there the process has ended already.
     await assert.rejects(real.run([async () => 'empty'], { platform: 'win32', once: true }), { message: REFUSED('the') });
+    // So it has where the browser lists itself by the id it was started with, which is relaunching's.
+    real.own = 424242;
+    await assert.rejects(real.run([async () => 'empty'], { platform: 'linux', once: true }), { message: REFUSED('the') });
   });
 });
 

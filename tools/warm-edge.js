@@ -145,7 +145,7 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
       // Runtime.enable repeats messages from earlier calls; this call's start now.
       context.errors.length = 0;
       const url = state.version?.webSocketDebuggerUrl, ids = url ? await B.processesOf(url, signal) : {};
-      graphics = B.watchGraphics(ids, () => controller.abort(B.lostGraphics()));
+      graphics = B.watchGraphics(ids, () => controller.abort(B.lostGraphics()), state.pid);
       if (graphics.ended()) throw B.lostGraphics();
       // A page kept from an earlier call lost its canvases with the graphics process it drew them on.
       const key = crypto.createHash('sha256').update(page + ids.graphics).digest('hex');
