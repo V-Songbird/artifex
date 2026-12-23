@@ -303,9 +303,12 @@ test('a script that ends takes its browser with it, but not the program that has
   t.mock.method(process, 'kill', (pid) => { ended.push(pid); return true; });
   end();
   assert.deepEqual(ended, [STATE.pid]);
-  fs.rmdirSync(profile);
+  fs.writeFileSync(path.join(profile, 'artifex-closed'), '');
   end();
-  assert.deepEqual(ended, [STATE.pid], 'a browser that warmEdge closed left no profile');
+  assert.deepEqual(ended, [STATE.pid], 'closed by a call, while Windows still holds its profile');
+  fs.rmSync(profile, { recursive: true });
+  end();
+  assert.deepEqual(ended, [STATE.pid], 'closed by a call, with no profile left');
   await s.close();
 });
 

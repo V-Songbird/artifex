@@ -4,8 +4,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const diagnostics = require('node:diagnostics_channel');
+const { once } = require('node:events');
 const { spawn, spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const edge = require('../tools/lib/edge-cdp.js');
@@ -227,17 +230,19 @@ test('warmEdge null-guards empty or non-page /json/list responses and falls back
   }
 });
 
-// A warm browser whose graphics process is a real one, `graphics`, that a test ends; `state` names it as launchEdge does.
+// A warm browser whose graphics process is a real one, `graphics`, that a test ends; `file` names it as start does.
 async function warmBrowser(t) {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-')), page = {}, warm = { loads: 0, said: [], cold: [], closed: [] };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-')), profile = path.join(dir, 'profile'), page = {};
+  const warm = { profile, file: path.join(dir, 'state.json'), asked: 0, loads: 0, said: [], cold: [], closed: [] };
+  fs.mkdirSync(profile);
   const stand = () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
-  const server = http.createServer((_req, res) => res.end(JSON.stringify([{ type: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1:1/page' }])));
+  const server = http.createServer((_req, res) => { warm.asked++; res.end(JSON.stringify([{ type: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1:1/page' }])); });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   // Asked of the system, as the watch asks: Windows can hold back a process's exit event for a minute.
   warm.lose = async () => { const { pid } = warm.graphics; process.kill(pid, 'SIGKILL'); for (;;) { try { process.kill(pid, 0); } catch { return; } await delay(5); } };
   warm.replace = () => { warm.graphics?.kill('SIGKILL'); warm.graphics = stand(); };
   warm.replace();
-  t.after(() => { warm.graphics.kill('SIGKILL'); server.close(); fs.rmSync(profile, { recursive: true, force: true }); });
+  t.after(() => { warm.graphics.kill('SIGKILL'); server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   t.mock.method(console, 'error', (line) => { warm.said.push(line); });
   t.mock.method(edge, 'processesOf', async () => ({ browser: process.pid, graphics: warm.graphics.pid }));
   t.mock.method(edge, 'connectCDP', async () => ({
@@ -251,9 +256,11 @@ async function warmBrowser(t) {
     },
   }));
   const state = { pid: process.pid, port: server.address().port, profile, version: { webSocketDebuggerUrl: 'ws://127.0.0.1:1/browser' } };
+  fs.writeFileSync(warm.file, JSON.stringify(state));
+  warm.port = state.port;
   const cold = async (html, options, work) => { warm.cold.push(options); return 'cold ' + await work(); };
   warm.held = () => fs.existsSync(path.join(profile, 'artifex-tab.lock'));
-  const close = async (closing, options) => { warm.closed.push([closing.pid, options, warm.held() ? 'tab held' : 'tab free']); };
+  const close = async (closing, options) => { warm.closed.push([closing.pid, options, warm.held() ? 'tab held' : 'tab free']); if (warm.stuck) throw new Error('still running'); };
   warm.call = (work) => warmEdge('<p>', { command: 'still' }, work, { cold, state, close });
   return warm;
 }
@@ -291,6 +298,36 @@ test('warmEdge draws on a cold Edge what a lost graphics process took with it, a
     for (const call of ['first', 'second']) assert.equal(await warm.call(async () => { draw(); return call; }), call);
     assert.deepEqual([warm.closed, warm.cold], [[], []]);
   });
+});
+
+test('a warm Edge that a call closed no longer runs, whatever program has its process id now', async (t) => {
+  const warm = await warmBrowser(t), RUNS = 'edge: running, process ' + process.pid, GONE = 'edge: not running';
+  const after = async () => { const said = [await warm.call(async () => 'drawn')]; await main(['status'], { file: warm.file, log: (line) => said.push(line) }); return said; };
+  assert.deepEqual(await after(), ['drawn', RUNS]);
+  await warm.lose();
+  warm.stuck = true;
+  assert.deepEqual(await after(), ['cold drawn', RUNS], 'one that could not be closed still runs');
+  warm.stuck = false;
+  assert.deepEqual(await after(), ['cold drawn', GONE], 'closed, while Windows still holds its profile');
+  const { asked } = warm;
+  assert.deepEqual([await after(), warm.asked], [['cold drawn', GONE], asked], 'no later call looks for it');
+  fs.rmSync(warm.profile, { recursive: true });
+  assert.deepEqual(await after(), ['cold drawn', GONE], 'once its profile is gone too');
+});
+
+test('a call ends its connections to a warm Edge it closes, and leaves those to one that stays open', async (t) => {
+  const warm = await warmBrowser(t), other = net.createServer().listen(0, '127.0.0.1'), sockets = [];
+  await once(other, 'listening');
+  t.after(() => { for (const socket of sockets) socket.destroy(); other.close(); });
+  const work = async () => {
+    for (const port of [warm.port, other.address().port]) { const socket = net.connect(port, '127.0.0.1'); sockets.push(socket); await once(socket, 'connect'); }
+    return 'drawn';
+  };
+  const open = () => sockets.map((socket) => !socket.destroyed), listening = () => diagnostics.hasSubscribers('net.client.socket');
+  assert.equal(await warm.call(work), 'drawn');
+  assert.deepEqual([open(), listening()], [[true, true], false], 'the browser stays open, and so do they');
+  assert.equal(await warm.call(async () => { if (sockets.length === 2) { await work(); await warm.lose(); } return 'drawn'; }), 'cold drawn');
+  assert.deepEqual([open(), listening()], [[true, true, false, true], false], 'only those of the call that closed it, and only to it');
 });
 
 test('launchEdge names its profile by its owner, and on a launch timeout stops its detached child and removes that profile', async (t) => {

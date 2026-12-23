@@ -42,7 +42,7 @@ Agents read the messages Artifex prints and act on them directly. Every refusal 
 - It starts with the tool's name in lowercase and a colon, such as `film:`, `seeds:` or `styles pack:`.
 - It says what is wrong, then what was given: `film: --force takes no-aac or no-webgl2, got no-opus`.
 - It names the valid values when there are few, or the command that lists them: `artifex styles lists them`. A message names a command as `artifex <command>`, which runs in the repository and in an installed package alike; a next step the tool prints to run as is uses `node "<library root>/tools/<file>.js"`, which needs nothing on the path.
-- It says what to do when that is not obvious, and whether anything was written: `nothing was written`.
+- It says what to do when that is not obvious, and whether anything was written, where that is known: `nothing was written`. The code that drives the browser says only what the browser did, since the command may have written a file before it opened one.
 - When the refusal is about the command's arguments, the tool's usage line follows on the next line.
 
 `--help` and `-h` print the usage line and exit 0, and the command does nothing else. [`tests/cli.test.js`](../tests/cli.test.js) checks most tools' argument refusals and the help of each tool it lists; add a case there when you add or change an option. `tools/stitch.js` and `tools/replay.js` keep their refusal tests beside their own tests. When one test checks several messages or refusals, write each case as its own subtest with `await t.test(...)`, as the `seeds` and `film` cases in [`tests/cli.test.js`](../tests/cli.test.js) do, because a table-driven `assert.throws` loop stops at its first failing case and so shows one failure where each message should fail on its own.

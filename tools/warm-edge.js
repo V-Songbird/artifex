@@ -39,19 +39,25 @@ const LOCK = 'artifex-tab.lock';
 const USED = 'artifex-last-use';
 // The id of the graphics process that its first call drew on.
 const DREW = 'artifex-graphics';
+// Marks what Windows still holds of a warm Edge that a call closed, until start or stop removes it.
+const CLOSED = 'artifex-closed';
 const IDLE_MS = 600000;
 
 const running = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
+
+/** Whether a call closed the browser of `profile`. Its process id cannot tell: another program may have it by now. */
+const isClosed = (profile) => !fs.existsSync(profile) || fs.existsSync(path.join(profile, CLOSED));
 
 /** The warm Edge's state when it still runs, else null. */
 function warmState(file = STATE) {
   let state;
   try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
-  return state && running(state.pid) ? state : null;
+  return state && running(state.pid) && !isClosed(state.profile) ? state : null;
 }
 
-/** Take the tab's lock for this process; null when another live process holds it. */
+/** Take the tab's lock for this process; null when another live process holds it, or a call closed the browser. */
 function takeLock(profile) {
+  if (isClosed(profile)) return null;
   const lock = path.join(profile, LOCK);
   for (let i = 0; i < 2; i++) {
     try {
@@ -130,7 +136,7 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
   const release = !unsafe && state && takeLock(state.profile);
   if (!release) return cold(page, options, work);
   const controller = new AbortController(), signal = AbortSignal.any([controller.signal, AbortSignal.timeout(options.timeoutMs ?? B.TIMEOUT_MS)]);
-  const context = { signal, errors: [], phase: 'CDP connection', version: state.version };
+  const context = { signal, errors: [], phase: 'CDP connection', version: state.version }, connections = B.keepConnections();
   let client, server, graphics, result, ready = false, replaced = false, next = null;
   try {
     try {
@@ -203,7 +209,9 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
     }
     client?.close();
     if (server) await server.close().catch(() => {});
-    if (replaced || graphics?.ended()) await close(state, { soon: true }).catch(() => {});
+    const lost = replaced || graphics?.ended();
+    if (lost) await close(state, { soon: true }).then(() => fs.writeFileSync(path.join(state.profile, CLOSED), '')).catch(() => {});
+    connections.cut(lost ? state.port : undefined);
     release();
   }
   return next ? cold(page, next, work) : result;
@@ -423,4 +431,4 @@ if (require.main === module) cli(main);
 /** warmEdge for a call whose work changes the page, such as a film: it always loads the page. */
 const freshEdge = (page, options, work) => warmEdge(page, { ...options, fresh: true }, work);
 
-module.exports = { warmEdge, freshEdge, warmState, launchEdge, closeEdge, idleFor, watchIdle, main, IDLE_MS, USAGE };
+module.exports = { warmEdge, freshEdge, warmState, launchEdge, closeEdge, isClosed, idleFor, watchIdle, main, IDLE_MS, USAGE };
