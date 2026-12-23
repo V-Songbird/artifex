@@ -16,7 +16,7 @@ One run takes a few minutes, most of them `npm run check`. A pull request merged
 
 ## Running the mutation suite by hand
 
-The mutation shards run only when someone starts the workflow by hand. Start it after changing a check, contract key or invariant, and before merging such a change:
+The mutation shards run only when someone starts the workflow by hand. Start it after changing a check, contract key or invariant, before merging such a change, and before tagging a release, because nothing else notices a test that has stopped testing:
 
 1. On GitHub, open **Actions**, then **Check**.
 2. Select **Run workflow**, choose the branch, and select **Run workflow** again.
@@ -27,7 +27,7 @@ Or, from a terminal with the GitHub CLI signed in:
 gh workflow run check.yml --ref <branch>
 ```
 
-A manual run starts the ten `Mutations (<k>/10)` jobs and `Check (ubuntu-latest)` side by side. The run passes only when every shard passes. Starting it again on the same branch cancels the earlier run, and so does a push to `main` while it runs on `main`, because the workflow cancels an older run for the same ref.
+A manual run starts the ten `Mutations (<k>/10)` jobs and `Check (ubuntu-latest)` side by side, and took 16 minutes on 2026-12-22. It passes only when every shard passes. Starting it again on the same branch cancels the earlier run, and so does a push to `main` while it runs on `main`, because the workflow cancels an older run for the same ref.
 
 A manual run is expensive. Its cost grows with the number of registered mutations. Each mutation in `tests/negative.js` has one `expect:` line, so this command counts them:
 
