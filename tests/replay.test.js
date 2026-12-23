@@ -1614,6 +1614,9 @@ test('PNG replay bounds the saved frame itself even at high PSNR', () => {
   assert.equal(check(2000, 4), true);
   assert.equal(check(2001, 1), false);
   assert.equal(check(1, 5), false);
+  // The limits are what a GPU usually varies, not proof that something changed the file.
+  assert.deepEqual(pngVerdict([{ frame: 0, psnr: 75, pixels: 3000, max: 6 }], 0, millionPixels),
+    { match: false, detail: '3000 pixels differ from the redraw, by up to 6 levels, more than a GPU usually varies by itself (4 levels on 0.2% of pixels)' });
 });
 
 test('browser replay refuses a failed build before decoding or drawing', async () => {
@@ -2067,7 +2070,7 @@ test('under --json a joined film\'s verdict and scene lines go to stderr and std
   assert.deepEqual(errors, []);
 });
 
-test('a DIFFERS verdict names a browser as a cause only for a file a browser replays', async (t) => {
+test('a DIFFERS verdict names a browser, a GPU and --raster as causes only for a file a browser replays', async (t) => {
   const dir = scratch(t);
   const logged = [];
   const errors = [];
@@ -2084,7 +2087,7 @@ test('a DIFFERS verdict names a browser as a cause only for a file a browser rep
   for (const type of ['png', 'mp4', 'webm']) {
     errors.length = 0;
     await main(['a.' + type, '--json'], async () => ({ file: 'a.' + type, type, manifest: { piece: 'a', seed: 3 }, match: false, detail: 'd' }), dir);
-    assert.match(errors[0], /, made by another version or browser, or its piece has changed since; d$/, type);
+    assert.match(errors[0], /, made by another version or browser, drawn with another --raster or differently by the GPU, or its piece has changed since; d$/, type);
   }
 });
 

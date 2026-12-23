@@ -1148,7 +1148,9 @@ function replayVerdict(rows, heard = null) {
 // of draw calls a few pixels apart from draw to draw, so on a held frame noise
 // alone decides which redraw is closest: a neighbour whose redraw differs from
 // the frame's own by no more than these limits is the same picture. Measured on
-// four pieces: up to 4 levels, on up to 0.09% of a frame's pixels.
+// four pieces: up to 4 levels, on up to 0.09% of a frame's pixels. A GPU can go
+// past them: such a PNG is refused though nothing changed it, so the verdict
+// names the GPU among its causes.
 const PNG_FLOOR_DB = 40;
 const GPU_NOISE_LEVELS = 4;
 const GPU_NOISE_SHARE = 0.002;
@@ -1224,7 +1226,7 @@ function pngVerdict(rows, at, size) {
   }
   const withinNoise = (diff) => diff && diff.max <= GPU_NOISE_LEVELS && diff.pixels <= GPU_NOISE_SHARE * size.w * size.h;
   if (!withinNoise(own)) {
-    return { match: false, detail: `${own.pixels} pixels differ from the redraw, by up to ${own.max} levels, outside GPU noise limits (${GPU_NOISE_LEVELS} levels on ${GPU_NOISE_SHARE * 100}% of pixels)` };
+    return { match: false, detail: `${own.pixels} pixels differ from the redraw, by up to ${own.max} levels, more than a GPU usually varies by itself (${GPU_NOISE_LEVELS} levels on ${GPU_NOISE_SHARE * 100}% of pixels)` };
   }
   // Each row holds its step from the row before, so the frame's own row holds the step from the earlier neighbour.
   const noise = (r) => withinNoise(r.frame < at ? own.step : r.step);
@@ -1696,7 +1698,7 @@ async function main(args = process.argv.slice(2), run = replay, dir) {
     if (unwritten.size) process.exitCode = 1;
     return;
   }
-  const differs = `DIFFERS: the file is not what its recipe draws on Artifex ${VERSION}, so it was changed after export, made by another version${result.type === 'svg' ? '' : ' or browser'}, or its piece has changed since`;
+  const differs = `DIFFERS: the file is not what its recipe draws on Artifex ${VERSION}, so it was changed after export, made by another version${result.type === 'svg' ? '' : ' or browser, drawn with another --raster or differently by the GPU'}, or its piece has changed since`;
   say(`replay: ${result.file} (${result.type}, ${made}): ${result.match ? 'matches' : differs}; ${result.detail}`);
   for (const s of result.scenes || []) {
     say(`  scene ${s.scene}, frames ${s.range[0]} to ${s.range[1] - 1} (${s.piece} seed ${s.seed}): ${s.match ? 'matches' : 'DIFFERS'}; ${s.detail}`);
