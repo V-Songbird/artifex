@@ -12238,14 +12238,14 @@ const MUTATIONS = [
     file: 'tools/contact-sheet.js',
     from: "        // Node names the piece's file and line from the stack (errorAt) and drops it.\n        result.stack = String(e.stack || '');",
     to: '',
-    expect: 'seeds --json in Edge: a failed cell names the piece file and line it threw at',
+    expect: 'contact sheet: a strip cell whose draw throws before its frame is measured carries the stack of its error and a null change',
   },
   {
     why: 'a fresh Edge keeps no page beside its client, so still reports the bundled page line of a helper\'s throw',
     file: 'tools/lib/edge-cdp.js',
     from: '    client.page = page;\n',
     to: '',
-    expect: 'still --json in Edge: a helper\'s throw is its file and line in the record',
+    expect: 'withEdge prints a page refusal without the phase it failed in, and an ordinary page error with it and with the line of the piece it was thrown at',
   },
   {
     why: 'a session call starts before the one made before it has settled, so two calls share the one tab',
@@ -12722,6 +12722,7 @@ function suiteReport(stdout) {
       : node.ok ? 'pass' : 'fail';
     counts[verdict]++;
   }
+  if (counts.tests && counts.skipped === counts.tests) return { failure: 'every test it ran was skipped, so none of them judged anything' };
   const failedNodes = tree.nodes.filter((node) => !node.ok && !node.directive);
   const failed = failedNodes.map((node) => node.name);
   if (summary.tests < 1 || summary.pass + summary.fail < 1 || summary.cancelled !== 0

@@ -1158,23 +1158,9 @@ test('an instance key gives each runtime event its own seeded particles and ribb
     'unkeyed ribbons match pinned baseline bit-for-bit',
   );
 
-  // Curl-only emitters also diverge by key, keep ribbons on their particle's path, and restore curl shift across throws and reentrant reads.
-  let failOnce = false;
-  let nestMode = null;
-  const curlSpec = {
-    bursts: burst(), life: 2,
-    curl: {
-      scale: 40,
-      strength: () => {
-        if (failOnce) throw new Error('boom');
-        if (nestMode === 'unkeyed') { nestMode = null; curled.at(0.5); }
-        else if (nestMode === 'keyed') { nestMode = null; curled.at(0.5, 99); }
-        return 30;
-      },
-    },
-    ribbon: { seconds: 0.5, samples: 4 },
-  };
-  const curled = make(curlSpec);
+  // Curl-only emitters also diverge by key and keep ribbons on their particle's path.
+  const curling = (strength) => make({ bursts: burst(), life: 2, curl: { scale: 40, strength }, ribbon: { seconds: 0.5, samples: 4 } });
+  const curled = curling(() => 30);
   const cPlain = curled.at(1);
   const c1 = curled.at(1, 1);
   const c2 = curled.at(1, 2);
@@ -1182,14 +1168,20 @@ test('an instance key gives each runtime event its own seeded particles and ribb
   assert.ok(Math.hypot(c1[0].x - cPlain[0].x, c1[0].y - cPlain[0].y) > 0.5, 'keyed curl diverges from unkeyed');
   const r1 = curled.ribbons(1, 1)[0];
   nearAll(r1.points[0], [c1[0].x, c1[0].y], 'keyed curl ribbon head matches keyed particle', 1e-9);
-  nestMode = 'unkeyed';
-  assert.equal(firstDifference(curled.at(1, 1), c1), null, 'reentrant unkeyed read leaves outer keyed curl intact');
-  nestMode = 'keyed';
-  assert.equal(firstDifference(curled.at(1, 1), c1), null, 'reentrant keyed read leaves outer keyed curl intact');
-  failOnce = true;
-  assert.throws(() => curled.at(1, 7), /boom/);
-  failOnce = false;
-  assert.equal(firstDifference(curled.at(1), cPlain), null, 'unkeyed curl restored after keyed throw');
+  // A read made in the middle of another leaves the outer one's curl as it was, even when it throws. Each
+  // case has an emitter of its own: a second read of a key starts from the steps the first one kept.
+  for (const [what, key, fails] of [['unkeyed', undefined, false], ['keyed', 99, false], ['failing keyed', 99, true]]) {
+    let ran = null;
+    const outer = curling(() => {
+      if (ran === null) {
+        ran = 'reading';
+        try { outer.at(0.5, key); ran = 'read'; } catch { ran = 'threw'; }
+      } else if (ran === 'reading' && fails) throw new Error('boom');
+      return 30;
+    });
+    assert.equal(firstDifference(outer.at(1, 1), c1), null, `a reentrant ${what} read leaves the outer keyed curl intact`);
+    assert.equal(ran, fails ? 'threw' : 'read', `the ${what} read ran inside the outer one`);
+  }
 
   // Looping emitters honour the instance key across cycles.
   const looped = make({ loop: true, length: 1, rate: 6, life: 1.5, speed: [10, 40], shape: { type: 'ring', radius: 5 } });

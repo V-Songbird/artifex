@@ -1719,7 +1719,7 @@ test('contact sheet: a strip does not compare the light of a cell that follows a
   for (const i of [1, 2]) assert.ok(cells[i].light.move < 1, `cell ${i}'s light held still: ${cells[i].light.move}`);
 });
 
-test('contact sheet: a strip cell whose draw throws before its frame is measured still carries a null change', (t) => {
+test('contact sheet: a strip cell whose draw throws before its frame is measured carries the stack of its error and a null change', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-early-fail-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'early-fail.cjs');
@@ -1729,6 +1729,7 @@ test('contact sheet: a strip cell whose draw throws before its frame is measured
   const cells = JSON.parse(JSON.stringify(window.__sheet.cells));
   assert.deepEqual(cells.map((cell) => cell.frame), [0, 10, 19]);
   assert.match(String(cells[1].error), /draw failed/);
+  assert.match(cells[1].stack, /^Error: draw failed\n\s+at /, 'the stack that names the piece\'s file and line');
   assert.deepEqual([cells[1].change, cells[2].change], [null, null], 'the failed cell and the cell after it');
 });
 

@@ -13,7 +13,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { loadExternal, mapBundleStack, errorAt } = require('../tools/piece-input.js');
 const { bundle, html } = require('../tools/build-page.js');
-const { evaluate, pageErrors, findEdge } = require('../tools/check-browser.js');
+const { evaluate, pageErrors } = require('../tools/check-browser.js');
 const { failure } = require('../tools/record.js');
 const { locateErrors } = require('../tools/contact-sheet.js');
 
@@ -98,20 +98,12 @@ test('a sheet\'s failed cells and soundtrack trade the page stack for errorAt', 
   assert.deepEqual(sheet.sound, { error: 'y', errorAt: { file: DRAW, line: 11, column: 24 } });
 });
 
-// Live Edge CLI checks launch a browser, so they run only when opted in; the
-// pure Node location checks above always run.
-const EDGE_OPT_IN = process.env.ARTIFEX_EDGE_TESTS === '1';
-let noBrowser = null;
-const edgeSkip = () => {
-  if (!EDGE_OPT_IN) return 'live Edge CLI test skipped without ARTIFEX_EDGE_TESTS=1';
-  noBrowser ??= findEdge().then(() => false, (error) => error.message);
-  return noBrowser;
-};
+// Live Edge CLI checks launch a browser, so they run only when asked for, and
+// then fail where there is none; the pure Node location checks above always run.
+const live = { skip: process.env.ARTIFEX_EDGE_TESTS !== '1' && 'live Edge CLI test skipped without ARTIFEX_EDGE_TESTS=1' };
 
 // The command line in installed Edge, on copies of the fixtures, as an agent runs it.
 async function cli(t, tool, args) {
-  const why = await edgeSkip();
-  if (why) return t.skip(why), null;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-error-at-cli-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   for (const name of fs.readdirSync(FIXTURES)) fs.copyFileSync(path.join(FIXTURES, name), path.join(dir, name));
@@ -128,18 +120,16 @@ function record(r, key) {
   return parsed[key];
 }
 
-test('still --json in Edge: a helper\'s throw is its file and line in the record', async (t) => {
+test('still --json in Edge: a helper\'s throw is its file and line in the record', live, async (t) => {
   const r = await cli(t, 'still-cli.js', ['./throw-draw.cjs', '--at', '0.3', '--json']);
-  if (!r) return;
   assert.equal(r.status, 1, r.stderr);
   const error = record(r, 'error');
   assert.deepEqual([path.basename(error.file), error.line, error.column], ['throw-helper.cjs', 6, 21]);
   assert.ok(error.message.includes(path.join(r.dir, 'throw-draw.cjs') + ':12:12'), 'the stack names the piece call too');
 });
 
-test('seeds --json in Edge: a failed cell names the piece file and line it threw at', async (t) => {
+test('seeds --json in Edge: a failed cell names the piece file and line it threw at', live, async (t) => {
   const r = await cli(t, 'contact-sheet.js', ['./throw-draw.cjs', '1', '0.5', '--json']);
-  if (!r) return;
   assert.equal(r.status, 1, r.stderr);
   const [cell] = record(r, 'cells');
   assert.equal(cell.error, 'draw line 11');
@@ -148,9 +138,8 @@ test('seeds --json in Edge: a failed cell names the piece file and line it threw
   assert.match(r.stdout + r.stderr, /failed: draw line 11 at .*throw-draw\.cjs:11:24 -- throw-draw seed 1/);
 });
 
-test('seeds --inspect and film --json in Edge: a sound() throw names its line', async (t) => {
+test('seeds --inspect and film --json in Edge: a sound() throw names its line', live, async (t) => {
   const sheet = await cli(t, 'contact-sheet.js', ['./throw-sound.cjs', '--frames', '2', '--inspect']);
-  if (!sheet) return;
   const inspect = record(sheet, 'inspect');
   assert.deepEqual([path.basename(inspect.audio.errorAt.file), inspect.audio.errorAt.line, inspect.audio.errorAt.column], ['throw-sound.cjs', 11, 7]);
   const film = await cli(t, 'film-cli.js', ['./throw-sound.cjs', '--json']);

@@ -1335,6 +1335,7 @@ test('the film scaffold lets a sound lead or trail its cause by the seconds it d
   assert.equal(solved.stages.error, null);
   assert.deepEqual(solved.state.cues.sounds.map((c) => [c.frame, c.name]),
     [[12, 'a 12 1'], [60, 'a 60 1'], [24, 'shore 24 1'], [72, 'gate 72 1'], [72, 'gate 72 2']], 'each is still named by its cause and frame');
+  assert.equal(solved.state.cues.diagnostics, undefined, 'a lead or a trail that just reaches its cause needs no advice');
   const { Context, record } = fakeAudio();
   await renderSound(scaffold(t, fill), solved, { OfflineAudioContext: Context });
   const placed = record.nodes.filter((n) => n.kind === 'stereoPanner').map((p) => [p.pan.value, p.to[0].gain.value]);

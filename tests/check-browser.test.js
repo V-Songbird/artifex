@@ -17,6 +17,8 @@ const {
   SHOT_BYTES, bandRows, sheetPieces, sheetCuts, writePieces, removeGoneSections, sheetParts, sheetClip, withEdge, crashPartway,
   exportBytes, poolSource, poolVerdict, POOL_PIECES, POOL_SCRATCH, POOL_WORKERS,
 } = require('../tools/check-browser.js');
+const { loadExternal } = require('../tools/piece-input.js');
+const { bundle, html } = require('../tools/build-page.js');
 const { muxMp4 } = require('../core/film.js');
 const { EDGE_AVCC } = require('./fake-media.js');
 
@@ -199,7 +201,7 @@ test('CDP evaluation without a command refuses nothing, whatever tool prefix an 
   assert.equal(error.message, 'browser: evaluation failed: Error: posters: demo: no room; nothing was written' + stack);
 });
 
-test('withEdge prints a page refusal without the phase it failed in, and an ordinary page error with it', async (t) => {
+test('withEdge prints a page refusal without the phase it failed in, and an ordinary page error with it and with the line of the piece it was thrown at', async (t) => {
   const devtools = http.createServer((request, response) => {
     response.setHeader('content-type', 'application/json');
     if (request.url === '/json/version') response.end(JSON.stringify({ Browser: 'Fake/1' }));
@@ -216,9 +218,9 @@ test('withEdge prints a page refusal without the phase it failed in, and an ordi
       this.reply({ id, result: method === 'Runtime.evaluate' ? { exceptionDetails: { exception: { description } } } : {} });
     }
   }
-  const run = (text) => {
+  const run = (text, page = '<title>x</title>') => {
     description = text;
-    return withEdge('<title>x</title>', {
+    return withEdge(page, {
       edge: process.execPath, spawn: relaunching(devtools.address().port), WebSocket: Socket, timeoutMs: 20000, command: 'posters',
     }, async (client, context) => { context.phase = 'poster drawing'; await evaluate(client, 'x'); }).catch((error) => error);
   };
@@ -229,6 +231,11 @@ test('withEdge prints a page refusal without the phase it failed in, and an ordi
   assert.equal((await run('PieceError: sound: a soundtrack needs a timeline' + stack)).message, 'posters: sound: a soundtrack needs a timeline');
   assert.equal((await run('TypeError: x is not a function' + stack)).message,
     'browser: evaluation failed: TypeError: x is not a function' + stack + ' during poster drawing');
+  // The browser reports a line of the page it was given; the error names the piece's own.
+  const file = path.join(__dirname, 'fixtures', 'runtime-errors', 'throw-draw.cjs');
+  const page = html(bundle(loadExternal(file)), { count: 1 });
+  const line = page.split('\n').findIndex((text) => text.includes("throw new Error('draw line 11')")) + 1;
+  assert.deepEqual((await run('Error: draw line 11\n    at Object.draw (http://127.0.0.1:4000/:' + line + ':24)', page)).errorAt, { file, line: 11, column: 24 });
 });
 
 test('npm run browser refuses a page PieceError naming the example or film it came from', async (t) => {

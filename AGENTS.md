@@ -30,7 +30,7 @@ In code it is a library, a command line and an agent skill around one idea, the 
 | `npm run test:changed` | Only the tests a change against `main` reaches; `-- --list` prints the selection. | Up to minutes; waits for any other test run on the machine. |
 | `npm run test:all` | Every test file. Run with lint before merging. | Several minutes; run in the background with output written to a file. |
 | `node --test tests/<file>.test.js` | One test file. | Seconds. |
-| `npm run check` | Lint plus `npm test`, as CI runs it. | Several minutes. |
+| `npm run check` | Lint plus `npm run test:all`, as CI runs it. | Several minutes. |
 | `npm run page` | Builds `out/index.html`, the self-contained page (`-- --player` builds a standalone player without studio controls or exports). | Seconds. |
 | `npm run browser` | Checks the built page and its film export in installed Edge. Run `npm run page` first. | Minutes; needs Microsoft Edge. |
 | `npm run seeds -- <piece> 9 0.5` | Contact sheets, parameter sweeps, time strips (`--frames`, `--at`, `--shots`), and `--inspect` PNG + JSON; `--png` and `--json` draw in Edge. | Seconds to minutes. |

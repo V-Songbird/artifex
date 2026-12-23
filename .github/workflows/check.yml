@@ -39,18 +39,6 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      # The runner's Edge aborts at startup until its sandbox helper is owned by
-      # root with the setuid bit, and Ubuntu 24.04 blocks the other sandbox
-      # route. The tests that drive Edge keep its sandbox on.
-      - name: Let Edge start its sandbox
-        run: |
-          if [ -f /opt/microsoft/msedge/msedge-sandbox ]; then
-            sudo chown root:root /opt/microsoft/msedge/msedge-sandbox
-            sudo chmod 4755 /opt/microsoft/msedge/msedge-sandbox
-          fi
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
       - name: Run mutation checks
         # Through npm, which sets npm_execpath for tests that run npm themselves.
         run: npm run negative -- --shard ${{ matrix.shard }}/10 --jobs 4
@@ -77,6 +65,8 @@ jobs:
       - name: Reject tracked ignored files
         run: |
           node -e "const { execFileSync } = require('node:child_process'); const paths = execFileSync('git', ['ls-files', '-ci', '--exclude-standard'], { encoding: 'utf8' }).trim(); if (paths) { console.error('Ignored files are tracked:\n' + paths); process.exit(1); }"
+      - name: Run lint and tests
+        run: npm run check
       # The runner's Edge aborts at startup until its sandbox helper is owned by
       # root with the setuid bit, and Ubuntu 24.04 blocks the other sandbox
       # route. The tests that drive Edge keep its sandbox on.
@@ -89,7 +79,10 @@ jobs:
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
-      - name: Run lint and tests
-        run: npm run check
+      # By themselves: beside the rest of the suite, Edge took up to a minute to start.
+      - name: Run the tests that open Edge
+        run: node --test tests/runtime-error-locations.test.js
+        env:
+          ARTIFEX_EDGE_TESTS: 1
       - name: Build the standalone page
         run: npm run page

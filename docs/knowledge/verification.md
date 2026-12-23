@@ -72,7 +72,7 @@ A change to `tools/parity.js` or to the call corpus in `tests/fixtures/parity/`,
 
 ## What verification establishes
 
-The Node suite checks selected contract, geometry, replay, frame-grid, SVG, and example properties. Its browser-facing tests use controlled surfaces and script inspection. The live Edge CLI checks in [`tests/runtime-error-locations.test.js`](../../tests/runtime-error-locations.test.js) are isolated behind `ARTIFEX_EDGE_TESTS=1` and skip cleanly when that variable is unset (while its pure Node stack-mapping checks always run); when `ARTIFEX_EDGE_TESTS=1` is set they run against installed Edge, or skip if `findEdge` finds no browser. Ordinary Node runs (`npm test`, `npm run test:changed`, `npm run test:all`) therefore never launch a browser or establish visual quality; [verification limits](verification-culture.md) says which evidence supports which claim.
+The Node suite checks selected contract, geometry, replay, frame-grid, SVG, and example properties. Its browser-facing tests use controlled surfaces and script inspection. The live Edge CLI checks in [`tests/runtime-error-locations.test.js`](../../tests/runtime-error-locations.test.js) are isolated behind `ARTIFEX_EDGE_TESTS=1` and skip cleanly when that variable is unset (while its pure Node stack-mapping checks always run); when `ARTIFEX_EDGE_TESTS=1` is set they run against installed Edge, and fail where there is no browser. The [Check workflow](continuous-integration.md) runs them that way after the suite. Ordinary Node runs (`npm test`, `npm run test:changed`, `npm run test:all`) therefore never launch a browser or establish visual quality; [verification limits](verification-culture.md) says which evidence supports which claim.
 
 ### Test runner and timing
 
@@ -265,7 +265,7 @@ A mutation's run gets one of these verdicts:
 - **caught**, only when a completed exit-1 test run reports its named assertion;
 - **escaped**, when a completed run passes;
 - **misnamed**, when a completed run fails a different assertion;
-- **infrastructure failure**, here as for the control's run: launch errors, signals, unexpected exit codes, and incomplete or inconsistent TAP, including when some failures were printed before the process stopped.
+- **infrastructure failure**, here as for the control's run: launch errors, signals, unexpected exit codes, a report whose every test was skipped, and incomplete or inconsistent TAP, including when some failures were printed before the process stopped.
 
 When that run is escaped or misnamed, or the title belongs to a subtest that cannot be picked alone, the mutation runs the whole file. When the file's run is escaped or misnamed too, it runs the whole suite, and that run gives the verdict, so a mutation that only another file's test catches is still reported as misnamed. A caught run does not see the other tests and files: a mutation that also breaks, hangs or floods the output of another file is still caught, where a whole-suite run would have reported the hang or the flood as an infrastructure failure. The verdict holds because Node runs each test file in its own process, and the file was seen passing alone before the mutation.
 

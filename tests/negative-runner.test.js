@@ -100,6 +100,11 @@ test('mutation runner rejects empty, truncated, duplicate and inconsistent TAP r
     assert.ok(result.failure, stdout);
     assert.equal(mutationVerdict(result, 'checks the value'), 'infra');
   }
+  // A complete report whose only test was skipped says so, since no one can tell it from a broken one otherwise.
+  const skipped = await captured(PASS_TAP.replace('ok 1 - checks the value', 'ok 1 - checks the value # SKIP needs a browser')
+    .replace('# pass 1', '# pass 0').replace('# skipped 0', '# skipped 1'));
+  assert.equal(skipped.failure, 'every test it ran was skipped, so none of them judged anything');
+  assert.equal(mutationVerdict(skipped, 'checks the value'), 'infra');
 });
 
 test('mutation runner requires process status and completed TAP failures to agree', async () => {
@@ -1009,4 +1014,13 @@ test('the CI guide names the shards, parallel copies and time cap the workflow g
   assert.deepEqual([total, totals(job), totals(guide)], [shards, [shards], [shards]]);
   assert.ok(guide.includes(`has a ${minutes}-minute cap`), `the guide does not name the ${minutes}-minute cap`);
   assert.ok(guide.includes(`(\`--jobs ${copies}\`)`), `the guide does not name --jobs ${copies}`);
+});
+
+test('the workflow runs, by itself, every test file that waits to be asked before it opens Edge', () => {
+  const asks = /process\.env\.ARTIFEX_EDGE_TESTS\b/;
+  const files = fs.readdirSync(__dirname).filter((name) => name.endsWith('.test.js') && asks.test(fs.readFileSync(path.join(__dirname, name), 'utf8')));
+  assert.ok(files.length, 'no test file reads ARTIFEX_EDGE_TESTS');
+  const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'check.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const run = `run: node --test ${files.map((name) => 'tests/' + name).join(' ')}`;
+  assert.match(workflow.split(`        ${run}\n`)[1] || '', /^        env:\n          ARTIFEX_EDGE_TESTS: 1\n/, `check.yml has no step with ARTIFEX_EDGE_TESTS: 1 and "${run}"`);
 });
