@@ -4,7 +4,7 @@
 
 **Ask your coding agent for a picture, an animation or a film with sound. Get a finished, checked file. Then change one thing and keep the rest.**
 
-Your agent can already draw with code. Left to itself, it sets up a workshop from nothing for every request: a way to draw, a way to make the file, a way to look at its own frames, a way to compare two versions. You get the file, the program that made it stays behind in a temporary folder, and next week's change starts over. Artifex is that workshop, ready before you ask and kept afterwards: a plugin for Claude Code, Codex and Antigravity, and a JavaScript library with no dependencies.
+Your agent can already draw with code. Left to itself, it sets up a workshop from nothing for every request: a way to draw, a way to make the file, a way to look at its own frames, a way to compare two versions. You get the file, the program that made it often stays behind in a temporary folder, and next week's change starts over. Artifex is that workshop, ready before you ask and kept afterwards: a plugin for Claude Code, Codex and Antigravity, and a JavaScript library with no dependencies.
 
 ## Ask for it
 
@@ -31,13 +31,13 @@ The reply that came with the second picture: `96.1% of the pixels stayed the sam
 | **You ask** | first builds a way to draw, to look and to export | has them: looks at its own frames, measures them and hands you a PNG, SVG, MP4 or HTML file |
 | **You correct it** | keeps the rest still if it planned for that, and has to compare the two by itself | changes what you named and says what stayed: `82 of its 83 marks stayed exactly the same` |
 | **You come back** | has the old file, and often nothing that can make it again | brings back any version it saved, picture and program, byte for byte, and continues from it |
-| **You doubt the file** | can only tell you it is right | redraws it from the recipe inside the file and compares the two |
+| **You doubt the file** | can only tell you it is right | redraws it from its program and the recipe inside the file, with the version of Artifex that made it, and compares the two |
 
 Taste stays yours. Artifex assumes no subject, brings no house style and never scores a picture. [What Artifex is](docs/knowledge/artifex.md) says why it exists, what it refuses to do and how each promise is judged.
 
 ## Install
 
-You need Node.js 22 or later. SVG files and pages need nothing else; PNG and MP4 files are drawn in the Microsoft Edge, Chrome or Chromium already on your machine. There is no account, no service and no package to install.
+You need Node.js 22 or later. SVG files and pages need nothing else. PNG and MP4 files are drawn in the browser already on your machine: Microsoft Edge, which every release is tested with, or Chrome or Chromium, where saving films has not been tested. There is no account, no service and no package to install.
 
 Claude Code:
 
@@ -63,14 +63,16 @@ Then ask for a picture. The [Artifex skill](skills/artifex/SKILL.md) loads when 
 
 ## What you can receive
 
+In this table `<piece>` is your own `.cjs` file, and `artifex` is short for `node "/path/to/artifex/tools/cli.js"` with the plugin or a checkout, or `npx --no-install artifex` in a project that installed the package.
+
 | File | Made by | Needs | How a redraw is judged (`artifex replay`) |
 | --- | --- | --- | --- |
 | **PNG** | `artifex still <piece>` | Edge or Chrome | At most 4 levels of 255 apart, on at most 0.2% of the pixels |
 | **SVG** | `artifex still <piece> --out file.svg` | Node | Byte for byte |
 | **MP4** with sound | `artifex film <piece>` | Edge or Chrome | Up to 24 frames at 240 px wide, at 30 dB or better, and the sound block by block |
-| **HTML page** | `artifex page <piece> [--player]` | Node | The files saved from the page carry their own recipe |
+| **HTML page** | `artifex page <piece> [--player]` | Node | The files saved from the page carry their own recipe; a `--player` page only plays |
 
-`--plot 21cm` makes the SVG a pen plotter's page of that width, one layer per pen. A 3D object can also leave as a GLB model. An interactive piece leaves as a page, and a recorded session as a film. [Output formats](docs/knowledge/output-formats.md) holds the details and limits of each.
+`--plot 21cm` turns an SVG drawn only with solid strokes into a pen plotter's page of that width, one layer per pen. A 3D object can also leave as a [GLB model](docs/apis/solids.md). An interactive piece leaves as a page, and a recorded session as a film. [Output formats](docs/knowledge/output-formats.md) holds the details and limits of each.
 
 ## Quick start
 
@@ -166,7 +168,7 @@ Every refusal names what was wrong and what to do next. Three that are by design
 
 - **An SVG error names an operation.** SVG holds paths, not pixels or browser text. Use a path operation or `core/stroke-font.js`, or save a PNG.
 - **`--style <name>` is refused.** A style is a guide and mark functions for your own piece, installed as a [style pack](docs/apis/style-packs.md), not a finished picture.
-- **A page offers WebM.** The browser could not encode the film as MP4. `artifex doctor --human` says why; the command line uses Edge or Chrome for the MP4.
+- **A page offers WebM.** The browser showing it cannot encode MP4. `artifex film` saves the MP4 with the Edge or Chrome it finds on your machine, and `artifex doctor --human` says whether that one can.
 
 ## Support
 

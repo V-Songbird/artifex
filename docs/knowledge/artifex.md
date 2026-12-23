@@ -17,7 +17,7 @@ A coding agent can already draw with code, and a strong one can finish a film al
 - **It makes the tools first.** A way to draw, to make sound, to write the file and to look at its own frames, set up again for each request and thrown away after it.
 - **It checks what it remembers to check.** An empty frame, a soundtrack too quiet to hear or a flash that is not safe gets through when nobody thought of it.
 - **A correction stays small only by care.** Ask for twenty more leaves and, when one running list of random numbers feeds the whole drawing, every bird in the sky jumps too. Nothing says so unless somebody compares.
-- **The program stays behind.** You receive a file. What made it was in a temporary folder, so the picture you approved last month cannot be made again, or made slightly different.
+- **The program often stays behind.** You receive a file. When what made it was left in a temporary folder, the picture you approved last month cannot be made again, or made slightly different.
 
 Artifex exists so that the tools, the checks and the program are there before you ask and stay when the work is delivered. What to draw, and whether it is any good, belongs to the person who asked.
 
@@ -33,10 +33,10 @@ Asking for art becomes as dependable as asking for code: you can review it, corr
 
 | When | What you get | How it is judged |
 | --- | --- | --- |
-| **You ask** | A finished file in the format you wanted, looked at and measured before you open it | A new agent, given one sentence and no manual, delivers it on the first try |
+| **You ask** | A finished file in the format you wanted, looked at and measured before you open it | A new agent, given one sentence and no manual, has to deliver it on the first try |
 | **You correct it** | What you named changes, and the reply says what stayed the same | The marks, pixels, frames and sound outside the change are equal |
 | **You come back** | Any version you saved, the picture and its program, ready to continue from | The restored folder equals the saved one, file by file |
-| **You doubt it** | A file that holds its own recipe, and a redraw that tests it | An altered file fails `artifex replay`, which compares every byte of an SVG, every pixel of a PNG within a small tolerance and [a sample of a film](output-formats.md#replaying-a-saved-file) |
+| **You doubt it** | A file that holds its own recipe, and a redraw from its program that tests it | An altered file fails `artifex replay`, which compares every byte of an SVG, every pixel of a PNG within a small tolerance and [a sample of a film](output-formats.md#replaying-a-saved-file) |
 
 These four are the whole product. A feature that improves none of them does not belong here, however good it is.
 
@@ -54,7 +54,7 @@ These four are the whole product. A feature that improves none of them does not 
 
 A GLB model holds no recipe, so keep the piece that wrote it.
 
-[`tests/promise.test.js`](../../tests/promise.test.js) works from a folder outside the library: it makes each of these that Node can draw alone, lives the four promises and plants the fault each one prevents. `npm run browser` makes PNG and MP4 files in a real browser and checks them.
+[`tests/promise.test.js`](../../tests/promise.test.js) works from a folder outside the library: it makes each of these that Node can draw alone, lives the four promises and plants the fault each one prevents. It runs the commands itself, so whether a new agent manages it on the first try is judged by trial, not by this test. `npm run browser` makes PNG and MP4 files in a real browser and checks them.
 
 ## What it does not do
 
@@ -67,7 +67,7 @@ A GLB model holds no recipe, so keep the piece that wrote it.
 ## How it is built
 
 1. **The agent is the user.** One command carries the whole intent. Its reply shows the effect, says what was not checked and names the next step.
-2. **The same recipe draws the same picture.** Every random number has an address, so adding one thing never moves another.
+2. **The same recipe draws the same picture.** The library gives every random number an address, so a piece that uses them can add one thing without moving another.
 3. **Tools check facts, people judge art.** A tool may say that a frame is empty, a film flashes or a file does not match its recipe. It never scores a picture.
 4. **Unknown is not a pass.** What could not be measured is reported as unknown.
 5. **Nothing to install and nothing sent away.** Node and the browser already on the machine, with no account, service or dependency.
@@ -82,15 +82,15 @@ Name the promise it improves and show the improvement against doing without it. 
 - **A check** measures a fact and fails on a planted fault.
 - **A style** is never added to the library. It is a style pack.
 
-An idea that does not pass is dropped with its reason and with what would reopen it.
+An idea that does not pass is dropped, and whoever proposed it is told why and what would reopen it.
 
 `main` is the only line of development. An experiment stays out of the repository until it passes; then it lands whole, with its tests and its documentation.
 
 ## Limits to know before you rely on it
 
-- A piece is a program, and the library cannot prove that arbitrary drawing code is pure. `artifex replay` tests the file instead.
+- A piece is a program, and the library cannot prove that arbitrary drawing code is pure. `artifex replay` tests the file instead, and needs the unchanged program and the version of Artifex that made it.
 - The same source, machine and browser draw the same picture; a GPU may move a few pixels by a few levels. Other browsers can differ. See [verification limits](verification-culture.md).
-- SVG files and pages need only Node. PNG and MP4 files need Microsoft Edge, Chrome or Chromium on the machine.
+- SVG files and pages need only Node. PNG and MP4 files need Microsoft Edge on the machine, or Chrome or Chromium, where saving films has not been tested.
 - The checks find empty frames, flashes, broken recipes and faults in the contract. They cannot say whether the picture is good, so look at it.
 
 ## Where to go next
