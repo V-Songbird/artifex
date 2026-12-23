@@ -2245,6 +2245,13 @@ const MUTATIONS = [
 
   // --- the depth armature ---------------------------------------------------
   {
+    why: 'a chain whose end already touches its target keeps a joint bent past maxBend or off the pole\'s side',
+    file: 'core/armature.js',
+    from: '  if (!cons && len(sub(out[n - 1], goal)) <= tolerance && settled()) return done(0);',
+    to: '  if (!cons && len(sub(out[n - 1], goal)) <= tolerance) return done(0);',
+    expect: 'fabrik holds maxBend and the pole when the end already touches the target',
+  },
+  {
     why: 'per-joint perspective scales every joint by the mean depth, so a part aimed at the lens keeps one width',
     file: 'core/armature.js',
     from: '  const kAt = (p) => (joint ? focal / (focal + dot(p, V) - cz) : k);',

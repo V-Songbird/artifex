@@ -261,6 +261,37 @@ test('fabrik bends a straight chain, to the pole side it is given', () => {
   assert.deepStrictEqual(chain, [[0, 0], [1, 0], [2, 0], [3, 0]]);
 });
 
+test('fabrik holds maxBend and the pole when the end already touches the target', () => {
+  // An arm of 100 and 90 with its hand `d` from its shoulder, its elbow on one side.
+  const arm = (d, side) => {
+    const x = (100 ** 2 + d ** 2 - 90 ** 2) / (2 * d);
+    return [[0, 0], [x, side * Math.sqrt(100 ** 2 - x ** 2)], [d, 0]];
+  };
+  const bend = ([a, b, c]) => Math.acos(((b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1])) / 9000);
+  const pole = [50, 500], maxBend = 2.5;
+  for (let d = 20; d <= 180; d += 10) {
+    const free = bend(arm(d, 1)) <= maxBend;
+    for (const side of [1, -1]) {
+      const r = fabrik(arm(d, side), [d, 0], { pole, maxBend });
+      assert.ok(bend(r.joints) <= maxBend + 1e-9, `hand at ${d}: the elbow bends ${bend(r.joints)}, past ${maxBend}`);
+      assert.ok(r.joints[1][1] > 0, `hand at ${d}: the elbow is off the pole's side`);
+      assert.strictEqual(r.reached, free, `hand at ${d}: a target is reached only inside the limit`);
+      // The elbow does not jump when the target leaves the hand.
+      if (free) assert.ok(dist(r.joints[1], fabrik(arm(d, side), [d + 1e-4, 0], { pole, maxBend }).joints[1]) < 1e-2, `hand at ${d}: the elbow jumps`);
+    }
+  }
+  assert.ok(dist(fabrik([[0, 0, 0], [60, 0, 80], [120, 0, 0]], [120, 0, 0], { pole: [60, 500, 0] }).joints[1], [60, 80, 0]) < 1e-9, 'in 3D the elbow turns to the pole');
+  const planted = stance({ root: [0, 0], chains: [{ joints: [[0, 0], [60, -80], [120, 0]], target: [120, 0], pole: [60, 500] }], compliance: 0 });
+  assert.ok(planted.chains[0].joints[1][1] > 0, 'the knee of a foot planted where it stands is on the pole\'s side');
+  // A pose that breaks no limit is its own answer, straight at any angle or folded back on its line.
+  const poses = Array.from({ length: 24 }, (_, k) => [0, 100, 190].map((r) => [r * Math.cos(k * 0.26), r * Math.sin(k * 0.26)]));
+  for (const pose of [...poses, [[0, 0], [60, 80], [120, 0]], [[0, 0], [100, 0], [10, 0]]]) {
+    const r = fabrik(pose, pose[2], { pole, maxBend: pose[2][0] === 10 ? null : maxBend });
+    assert.ok(r.reached && r.iterations === 0, `${pose[2]}: ${r.iterations} passes, error ${r.error}`);
+    r.joints.forEach((j, i) => assert.ok(dist(j, pose[i]) < 1e-9, `${pose[2]}: joint ${i} moved to ${j}`));
+  }
+});
+
 test('fabrik refuses joints, a target or options it cannot use', () => {
   assert.throws(() => fabrik([[0, 0]], [1, 1]), /fabrik: joints must be a list of at least 2 points, got 1/);
   assert.throws(() => fabrik([[0, 0], [0, 0]], [1, 1]), /fabrik: joints 0 and 1 must not coincide/);

@@ -220,7 +220,8 @@ function project(segments, { view = [0, 0, 1], up = [0, -1, 0], focal = Infinity
  * length straightens it toward the target. `pole` turns each middle joint, about
  * the line through its neighbours, to the pole's side; `maxBend` (radians, in
  * `(0, PI]`) caps the turn at each middle joint, so a target it rules out is not
- * reached. Returns `{ joints, reached, iterations, error }`.
+ * reached. Both hold for a chain whose end already touches the target; one that
+ * keeps them comes back as given. Returns `{ joints, reached, iterations, error }`.
  *
  * `constraints` limits the segment leaving each joint 0 to n - 2, as a list or
  * an object keyed by joint index; a missing or null entry is free. An entry is
@@ -424,8 +425,6 @@ function fabrik(joints, target, opt = {}) {
   const hingeAxis = !pole && dim === 3 && cons && cons.find((k) => k && k.axis);
   if (hingeAxis && len(cross(hingeAxis.axis, along)) > 1e-9) side = cross(hingeAxis.axis, along);
   side = side.map((x) => x / len(side));
-  const straight = out.every((p, i) => i === 0 || len(across(sub(p, root), dir(root, out[n - 1], along))) <= 1e-9 * total);
-  if (straight) for (let i = 1; i < n - 1; i++) out[i] = comb(out[i], 1, side, total * 1e-3);
 
   // Turns middle joint i about the line through its neighbours to the pole's side;
   // the turn keeps both of its segment lengths.
@@ -446,6 +445,21 @@ function fabrik(joints, target, opt = {}) {
     const u = l > EPS ? perp.map((x) => x / l) : side;
     return comb(prev, Math.cos(maxBend), u, Math.sin(maxBend));
   };
+  // Whether every middle joint bends within maxBend and lies on the pole's side.
+  const settled = () => {
+    for (let i = 1; i < n - 1; i++) {
+      const p = out[i], d = dir(p, out[i + 1], along);
+      if (limit(i, d) !== d) return false;
+      if (pole) toPole(i);
+      const moved = len(sub(out[i], p));
+      out[i] = p;
+      if (moved > tolerance) return false;
+    }
+    return true;
+  };
+  if (!cons && len(sub(out[n - 1], goal)) <= tolerance && settled()) return done(0);
+  const straight = out.every((p, i) => i === 0 || len(across(sub(p, root), dir(root, out[n - 1], along))) <= 1e-9 * total);
+  if (straight) for (let i = 1; i < n - 1; i++) out[i] = comb(out[i], 1, side, total * 1e-3);
 
   // On the way back a 3D hinge's segment is laid across its axis, so the passes
   // agree on the hinge plane instead of fighting over it.
@@ -513,8 +527,8 @@ function fabrik(joints, target, opt = {}) {
     }
   }
   let best = null;
-  // A constrained chain takes at least one pass, so its limits always hold.
-  while ((cons && iterations === 0) || (len(sub(out[n - 1], goal)) > tolerance && iterations < cap)) {
+  // At least one pass, so the limits hold even where the end already touches the target.
+  do {
     iterations++;
     out[n - 1] = goal.slice();
     for (let i = n - 2; i >= 0; i--) {
@@ -527,7 +541,7 @@ function fabrik(joints, target, opt = {}) {
     for (let i = 0; i < n - 1; i++) out[i + 1] = comb(out[i], 1, bound(i, limit(i, dir(out[i], out[i + 1], along))), lengths[i]);
     // Every constrained forward pass keeps the limits; the closest one is kept.
     if (cons && (!best || len(sub(out[n - 1], goal)) < best.error)) best = { error: len(sub(out[n - 1], goal)), joints: out.map((p) => p.slice()) };
-  }
+  } while (len(sub(out[n - 1], goal)) > tolerance && iterations < cap);
   if (best) best.joints.forEach((p, i) => { out[i] = p; });
   return done(iterations);
 }
