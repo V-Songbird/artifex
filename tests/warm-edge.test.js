@@ -330,6 +330,39 @@ test('a call ends its connections to a warm Edge it closes, and leaves those to 
   assert.deepEqual([open(), listening()], [[true, true, false, true], false], 'only those of the call that closed it, and only to it');
 });
 
+// What launchEdge resolves to with a stand-in browser that opens its port; `asked` lists what that port was asked for.
+async function launched(t, options = {}) {
+  const asked = [], server = http.createServer((request, res) => { asked.push(request.url); res.end(JSON.stringify({ Browser: 'Edg/1', webSocketDebuggerUrl: 'ws://127.0.0.1:1/browser' })); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const state = await launchEdge({
+    findEdge: async () => process.execPath,
+    connectCDP: async () => ({ send: async () => ({ processInfo: [{ type: 'browser', id: process.pid }] }), close() {} }),
+    spawnEdge: (bin, args, opts) => {
+      const profile = args.find((arg) => arg.startsWith('--user-data-dir=')).slice('--user-data-dir='.length);
+      t.after(() => fs.rmSync(profile, { recursive: true, force: true }));
+      fs.writeFileSync(path.join(profile, 'DevToolsActivePort'), server.address().port + '\n/devtools/browser/x');
+      const child = spawn(bin, ['-e', 'setInterval(() => {}, 1000)'], opts);
+      t.after(() => child.kill('SIGKILL'));
+      return child;
+    },
+    ...options,
+  });
+  return { state, asked };
+}
+
+test('a warm Edge takes only the calls whose environment chooses the browser it was started as', async (t) => {
+  const { state, asked } = await launched(t);
+  const looks = async () => { asked.length = 0; assert.equal(await warmEdge('<p>', {}, async () => 'warm', { state, cold: async () => 'cold' }), 'cold'); return asked.includes('/json/list'); };
+  assert.equal(await looks(), true, 'the settings it was started with');
+  for (const [name, value] of [['EDGE_PATH', 'X:/another.exe'], ['CHROME_PATH', 'X:/another.exe'], ['PUPPETEER_EXECUTABLE_PATH', 'X:/another.exe'], ['ARTIFEX_BROWSER_ARGS', '--disable-accelerated-2d-canvas']]) {
+    const before = process.env[name];
+    process.env[name] = value;
+    try { assert.equal(await looks(), false, name); } finally { if (before === undefined) delete process.env[name]; else process.env[name] = before; }
+  }
+  assert.equal(await looks(), true, 'the same settings again');
+});
+
 test('launchEdge names its profile by its owner, and on a launch timeout stops its detached child and removes that profile', async (t) => {
   let spawnedPid = null;
   let capturedProfile = null;

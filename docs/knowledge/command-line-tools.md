@@ -886,7 +886,7 @@ Run `artifex edge stop` when done: it closes that Edge and removes its profile. 
 
 A warm Edge that [loses its graphics process](#which-browser-the-tools-drive) is closed, and the call that finds it so draws in an Edge of its own; `start` opens another. Edge stops using the graphics card after a few losses and then draws slightly differently, so `npm run replay` there would call files changed that are not.
 
-A still drawn from a session (`--session`, `--events` and `--ticks`, or `--at` above 0 on an interactive piece that declares `play.targets`), a call with `--raster software`, `--edge`, `--headed`, `--force` or `--crash-gpu`, and a call while another uses the warm tab each launch their own Edge as before. Without `start`, nothing changes.
+A still drawn from a session (`--session`, `--events` and `--ticks`, or `--at` above 0 on an interactive piece that declares `play.targets`), a call with `--raster software`, `--edge`, `--headed`, `--force` or `--crash-gpu`, one whose `EDGE_PATH`, `CHROME_PATH`, `PUPPETEER_EXECUTABLE_PATH` or `ARTIFEX_BROWSER_ARGS` is not what the warm Edge was started with, and a call while another uses the warm tab each launch their own Edge as before. Without `start`, nothing changes.
 
 ## Saving a film
 

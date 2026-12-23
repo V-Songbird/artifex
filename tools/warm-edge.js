@@ -16,7 +16,8 @@
 // Each call draws on a fresh CDP connection with its own page errors. A call
 // that could change the page for later ones (a forced condition, a session,
 // listeners, a file to serve, a headed or chosen browser), a busy tab, or a
-// warm Edge that is gone, runs on a cold Edge through withEdge instead; one
+// warm Edge that is gone or was started with other settings of the
+// environment, runs on a cold Edge through withEdge instead; one
 // whose warm Edge loses its graphics process meanwhile runs again there. A warm
 // Edge that lost it, then or between two calls, is closed.
 
@@ -42,6 +43,8 @@ const DREW = 'artifex-graphics';
 // Marks what Windows still holds of a warm Edge that a call closed, until start or stop removes it.
 const CLOSED = 'artifex-closed';
 const IDLE_MS = 600000;
+// What the environment says of the browser to start, as findEdge and browserArgs read it.
+const choices = () => ['EDGE_PATH', 'CHROME_PATH', 'PUPPETEER_EXECUTABLE_PATH', 'ARTIFEX_BROWSER_ARGS'].map((name) => process.env[name] ?? '').join('\n');
 
 const running = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
 
@@ -133,7 +136,7 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
   const fresh = options.fresh || options.listen;
   // A file served at /file goes with its page: only a fresh call, which never leaves its page for the next, takes one.
   const unsafe = options.once || options.force || options.headed || options.phaseDeadline || (options.file && !fresh) || options.spawn || options.edge || options.browserArgs?.length;
-  const release = !unsafe && state && takeLock(state.profile);
+  const release = !unsafe && state && (state.choices ?? choices()) === choices() && takeLock(state.profile);
   if (!release) return cold(page, options, work);
   const controller = new AbortController(), signal = AbortSignal.any([controller.signal, AbortSignal.timeout(options.timeoutMs ?? B.TIMEOUT_MS)]);
   const context = { signal, errors: [], phase: 'CDP connection', version: state.version }, connections = B.keepConnections();
@@ -219,7 +222,7 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
 
 /**
  * Launch headless Edge on a profile of its own with its debugging port open:
- * resolves to the state warmEdge takes, { pid, port, profile, version }.
+ * resolves to the state warmEdge takes, { pid, port, profile, version, choices }.
  * `edge` and `browserArgs` choose the browser as withEdge's options do. `owner`
  * is the id of the process the browser ends with, a script's: it names the
  * profile as withEdge names one, so removeLeft may remove what is left of it.
@@ -264,7 +267,7 @@ async function launchEdge({
       if (!proc) throw new Error('edge: browser did not report its process id');
       pid = proc.id;
     } finally { browser.close(); }
-    return { pid, port, profile, version };
+    return { pid, port, profile, version, choices: choices() };
   } catch (error) {
     if (pid && pid !== child?.pid) await stopProcess(pid).catch(() => {});
     if (child?.pid) await stopProcess(child.pid).catch(() => {});

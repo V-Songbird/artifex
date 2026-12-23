@@ -5841,6 +5841,27 @@ const MUTATIONS = [
     expect: 'a call ends its connections to a warm Edge it closes, and leaves those to one that stays open',
   },
   {
+    why: 'a warm browser draws for a call whose environment chooses another browser or other arguments',
+    file: 'tools/warm-edge.js',
+    from: ' && (state.choices ?? choices()) === choices() && takeLock(',
+    to: ' && takeLock(',
+    expect: 'a warm Edge takes only the calls whose environment chooses the browser it was started as',
+  },
+  {
+    why: 'a warm browser forgets the settings it was started with',
+    file: 'tools/warm-edge.js',
+    from: ', version, choices: choices() };',
+    to: ', version };',
+    expect: 'a warm Edge takes only the calls whose environment chooses the browser it was started as',
+  },
+  {
+    why: 'ARTIFEX_BROWSER_ARGS is ignored while a warm browser is open',
+    file: 'tools/warm-edge.js',
+    from: ", 'ARTIFEX_BROWSER_ARGS'].map(",
+    to: '].map(',
+    expect: 'a warm Edge takes only the calls whose environment chooses the browser it was started as',
+  },
+  {
     why: 'a call looks for a warm browser that an earlier call closed',
     file: 'tools/warm-edge.js',
     from: '  if (isClosed(profile)) return null;\n',
