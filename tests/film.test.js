@@ -1499,6 +1499,11 @@ test('a probe that decodes to full range sends the converted film through a quan
   assert.equal(full.quantizers.slice(1).length, 48);
   assert.ok(full.quantizers.slice(1).every((q) => q === 18), 'every frame of the film carries it');
   assert.equal(readMp4(bytes).tracks[0].samples, 48);
+  // A bitrate the caller names is what every pass is asked for, or a smaller film could not be had.
+  const named = watched({ canvasRange: 'full' });
+  const small = (await exportFilm(p, solved, named.env, { bitrate: 4e6 })).report;
+  assert.deepEqual([small.bitrate, small.quantizer, named.modes], [4e6, null, ['variable', 'variable']]);
+  assert.ok(named.quantizers.every((q) => q === null));
   // An encoder that refuses the quantizer keeps the bitrate, and the report says so.
   const refused = watched({ canvasRange: 'full' }, true);
   assert.equal((await exportFilm(p, solved, refused.env)).report.quantizer, null);

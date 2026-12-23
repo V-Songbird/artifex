@@ -12516,7 +12516,7 @@ const MUTATIONS = [
   {
     why: 'the place of a change in a film is given in film pixels, not in the units the piece is drawn in',
     file: 'tools/lib/changes.js',
-    from: '  const scale = size[0] / (width ?? size[0]);',
+    from: '  const scale = change.size[0] / width;',
     to: '  const scale = 1;',
     expect: 'films say how much is byte for byte the same before a browser is asked for the rest',
   },
@@ -12547,20 +12547,56 @@ const MUTATIONS = [
     from: 'if (!raw.trim() || !Number.isFinite(Number(raw))) throw',
     to: 'if (!raw.trim() || !Number.isFinite(parseFloat(raw))) throw',
     expect: 'still: --set draws the piece at that setting and records it, in a file named by it',
-  },  {
+  },
+  {
     why: '--plot names a pen plotter page and saves the plain drawing',
     file: 'tools/still-cli.js',
     from: 'options.plot ? plotterPage(drawn.svg, options.plot) : drawn;',
     to: 'drawn;',
     expect: 'still: --plot saves a pen plotter page of that width, and refuses, with nothing written, what pens cannot draw',
-  },  {
+  },
+  {
     why: 'the studio of a film copies a command that names a frame, which saving a film refuses',
     file: 'tools/edition.js',
     from: "editionFilm: format === 'mp4',",
     to: 'editionFilm: false,',
     expect: 'an edition says what its export measured, keeps the strip to look at, and never drops finished work over a fact',
   },
-
+  {
+    why: 'a film asked for at a bitrate comes back at the fixed quantizer, four times the size named',
+    file: 'core/film.js',
+    from: 'if (fullRange && !opt.bitrate) {',
+    to: 'if (fullRange) {',
+    expect: 'a probe that decodes to full range sends the converted film through a quantizer, and no other failure does',
+  },
+  {
+    why: 'the grain a codec moves up and down is taken for a change, so a smaller film says the whole picture moved',
+    file: 'tools/lib/changes.js',
+    from: 'sums[c] += b[i + c] - a[i + c];',
+    to: 'sums[c] += Math.abs(b[i + c] - a[i + c]);',
+    expect: 'a decoded frame counts as changed by the averaged colours of a tile, not by a pixel or a grain a codec moved',
+  },
+  {
+    why: '--against takes the file about to be replaced, so the new one is compared with itself',
+    file: 'tools/lib/changes.js',
+    from: 'if (fs.existsSync(file) && fs.realpathSync.native(at) === fs.realpathSync.native(file)) throw',
+    to: 'if (false) throw',
+    expect: 'film: --against says what changed since an earlier film, and refuses before drawing what it cannot compare',
+  },
+  {
+    why: 'a film saved with --against does not say what changed',
+    file: 'tools/film-cli.js',
+    from: "  if (change) say('film: ' + describe(change, shown(against, cwd)));\n",
+    to: '',
+    expect: 'film: --against says what changed since an earlier film, and refuses before drawing what it cannot compare',
+  },
+  {
+    why: '--against with several seconds is taken and compares nothing',
+    file: 'tools/still-cli.js',
+    from: 'if (options.against && target.frames) throw',
+    to: 'if (false) throw',
+    expect: 'still: --against says what changed since an earlier file, and refuses before drawing what it cannot compare',
+  },
 ];
 
 // Copy only what `node --test tests/*.test.js` reads: the tests, their modules

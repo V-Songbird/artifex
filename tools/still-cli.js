@@ -11,6 +11,7 @@
 //   npm run still -- specimen                        out/specimen.png
 //   npm run still -- drift --out drift.svg           an SVG, beside the caller
 //   npm run still -- ./heron.cjs --out heron.svg --plot 21cm   an SVG for a pen plotter, one layer per pen
+//   npm run still -- ./heron.cjs --out heron-2.svg --against heron.svg   also says what changed since that file
 //   npm run still -- readout --at 2 --seed 7         the frame holding 2 s of a film, at seed 7
 //   npm run still -- readout --at 0,0.5,1            three frames on one loaded page: out/readout-at0.png, -at0.5.png, -at1.png
 //   npm run still -- refit --box 405x720             at another box the piece declares
@@ -34,8 +35,9 @@ const { callerDirectory, shown, quote, hint, resolvePiece, sessionInput, autoSes
 const { settings, settingsText } = require('./lib/settings.js');
 const { success, cli } = require('./record.js');
 const { parseCheck, stillChecks, checkLine } = require('./check-run.js');
+const { compareFiles, describe, earlier } = require('./lib/changes.js');
 
-const USAGE = 'usage: artifex still <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--set control=value ...] [--at s[,s...]] [--scale k] [--box WxH] [--plot 21cm|8.5in]'
+const USAGE = 'usage: artifex still <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--set control=value ...] [--at s[,s...]] [--scale k] [--box WxH] [--plot 21cm|8.5in] [--against earlier.png|svg]'
   + ' [--session file.session.json | --events rows.json --ticks N] [--check[=strip,replay]] [--edge PATH] [--raster gpu|software] [--timeout-ms N] [--headed] [--json]';
 /** A refused argument: its cause, then the usage line. */
 const refuse = (cause) => new Error('still: ' + cause + '\n' + USAGE);
@@ -99,6 +101,11 @@ function parseArgs(args) {
       const text = value(i++), m = /^(\d+(?:\.\d+)?)(cm|in)$/.exec(text);
       if (!m || !(Number(m[1]) > 0)) throw refuse('--plot takes the width of the paper in cm or in, such as 21cm or 8.5in, got ' + text);
       out.plot = { width: Number(m[1]), unit: m[2] };
+    }
+    // An earlier file to say the change from; main checks it before drawing.
+    else if (a === '--against') {
+      if (out.against) throw refuse('give --against only once');
+      out.against = value(i++);
     }
     // An interactive piece's saved session; stillTarget reads and checks it.
     else if (a === '--session') {
@@ -271,6 +278,8 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   const options = parseArgs(args);
   const target = stillTarget(options, cwd);
   if (options.check && target.session) throw refuse('give --check only for a frame drawn without a session: a session\'s frame is checked by artifex replay beside its session');
+  if (options.against && target.frames) throw refuse('--against compares one frame with one file; give --at one second');
+  const against = options.against && earlier(options.against, target.file, cwd, refuse);
   const drawn = await draw(target, options);
   // Replay finds a registered example itself, and needs to be told an external piece.
   // Replay resolves both paths from the caller's directory, so the hint does too.
@@ -314,6 +323,8 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   }
   const smallLine = smallTargetsLine(small);
   if (smallLine) say(smallLine);
+  const change = against && { against, ...await compareFiles(path.extname(against).slice(1).toLowerCase(), against, target.file, { width: target.piece.size.w }) };
+  if (change) say('still: ' + describe(change, here(against)));
   // --check's strip beside the PNG, an earlier run's removed.
   const stripFile = target.file + '.strip.png';
   if (options.check) fs.rmSync(stripFile, { force: true });
@@ -331,7 +342,7 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
       ...(strip ? [{ path: stripFile, bytes: fs.statSync(stripFile).size, width: strip.width, height: strip.height }] : [])],
     ms: { total: Date.now() - started },
     ...(monotony && monotony.length && { monotony }),
-    ...(small && small.length && { smallTargets: small }),
+    ...(small && small.length && { smallTargets: small }), ...(change && { change }),
     ...(checked && { looks: { ...(strip && { strip }) }, checks: checked.checks }),
   });
   print(record);

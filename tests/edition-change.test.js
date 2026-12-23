@@ -185,16 +185,17 @@ test('films say how much is byte for byte the same before a browser is asked for
   assert.equal(describe(change, 'v1'), `Compared with v1: the first 20 frames are identical. Of 24 later frames compared, ${change.changed.length} changed, inside x 16 to 23, y 8 to 15. The soundtrack changed.`);
   // A film drawn at 2.5 pixels for each of the piece's own units names the place in those units, rounded outwards.
   assert.deepEqual((await filmChange(film(), film({ from: 20 }), open, 25.6)).box, [6, 3, 9, 6]);
-  assert.equal(describe({ ...change, identical: 0, compared: 3, changed: [], box: null, sound: 'none' }, 'v1'), 'Compared with v1: of 3 frames compared, none changed by more than 6 levels of 255.');
+  assert.equal(describe({ ...change, identical: 0, compared: 3, changed: [], box: null, sound: 'none' }, 'v1'), 'Compared with v1: of 3 frames compared, none changed by more than 7 levels of 255.');
 });
 
-test('a decoded frame counts as changed by the mean of a tile, not by one pixel a codec moved', async () => {
+test('a decoded frame counts as changed by the averaged colours of a tile, not by a pixel or a grain a codec moved', async () => {
   const W = 24, H = 16;
-  // Two films of two frames: the second film moves one pixel far in frame 0, and a whole tile by 7 levels in frame 1.
+  // Two films of three frames: the second film moves one pixel far in frame 0, a whole cell by 16 levels in frame 1, and every pixel by 20, up and down in turn, in frame 2.
   const pixels = (which, frame) => {
     const data = new Uint8ClampedArray(W * H * 4).fill(100);
     if (which === 1 && frame === 0) data[4 * (3 * W + 3)] = 255;
-    if (which === 1 && frame === 1) for (let y = 8; y < 16; y++) for (let x = 16; x < 24; x++) for (let c = 0; c < 3; c++) data[4 * (y * W + x) + c] = 107;
+    if (which === 1 && frame === 1) for (let y = 8; y < 16; y++) for (let x = 16; x < 24; x++) for (let c = 0; c < 3; c++) data[4 * (y * W + x) + c] = 116;
+    if (which === 1 && frame === 2) for (let i = 0; i < W * H; i++) for (let c = 0; c < 3; c++) data[4 * i + c] = 100 + ((i + Math.floor(i / W)) % 2 ? 20 : -20);
     return data;
   };
   let made = 0, shown = null;
@@ -221,8 +222,8 @@ test('a decoded frame counts as changed by the mean of a tile, not by one pixel 
     URL: { createObjectURL: () => 'blob:film' },
     document: { createElement: (tag) => (tag === 'video' ? video() : canvas) },
   };
-  const rows = await vm.runInNewContext(`(${filmBoxes})(4, [0, 1], 10, 8, 6)`, globals);
-  assert.equal(JSON.stringify(rows), JSON.stringify([null, [16, 8, 23, 15]]));
+  const rows = await vm.runInNewContext(`(${filmBoxes})(4, [0, 1, 2], 10, 16, 7)`, globals);
+  assert.equal(JSON.stringify(rows), JSON.stringify([null, [16, 8, 23, 15], null]));
 });
 
 test('a comparison that cannot run is said to be unknown and never stops the save', async (t) => {

@@ -1047,7 +1047,8 @@ const UNLIMITED = 'the encoder reported a colour space other than limited-range 
 // the size of Edge 157's, 5 to 12 dB further from its drawing. A per-frame
 // quantizer is the setting it obeys, and at 18 the film's size and quality
 // return to Edge 157's. So a probe that decodes to that range sends the
-// converted film through the quantizer.
+// converted film through the quantizer, unless the caller names a bitrate:
+// Edge 159's encoder keeps to one on converted frames.
 const FULL_RANGE_QUANTIZER = 18;
 const wroteFullRange = (cells) => cells[0][0] <= 2 && cells[2][0] >= 253;
 
@@ -2429,7 +2430,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
   }
   if (!film) {
     if (reported) restart = 'starting over: converting each frame';
-    if (fullRange) {
+    if (fullRange && !opt.bitrate) {
       const candidate = { ...config, bitrateMode: 'quantizer' };
       const support = await env.VideoEncoder.isConfigSupported(candidate);
       if (support && support.supported) { encoding = candidate; quantizer = FULL_RANGE_QUANTIZER; }

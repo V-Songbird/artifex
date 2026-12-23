@@ -14,12 +14,12 @@ Subject-neutral engine ([subject neutrality](../../docs/knowledge/subject-neutra
 
 ## From a request to a file
 
-Every command is `node "<library root>/tools/…"`; `<library root>` is defined under Core invariants.
+Every command is `node "<library root>/tools/…"` ([library root](#core-invariants)).
 
 | Moment | Commands |
 |---|---|
 | A new piece | Write `my-piece.cjs`, then `still-cli.js "./my-piece.cjs" --check` or `film-cli.js "./my-piece.cjs" --check` saves the file, measures it and names a strip of its frames to open and look at |
-| A change | `edition.js "./my-piece.cjs" --out "./v1"` before it. Edit the piece, then `edition.js "./my-piece.cjs" --from "./v1" --out "./v2"` saves `v2/art.*`, the finished file, and says what changed and what stayed the same. `--set key=value` moves a control instead, in `still-cli.js` and `film-cli.js` too |
+| A change | `edition.js "./my-piece.cjs" --out "./v1"` before it. Edit the piece, then `edition.js "./my-piece.cjs" --from "./v1" --out "./v2"` saves `v2/art.*`, the finished file, and says what changed and what stayed the same. `--set key=value` moves a control instead, in `still-cli.js` and `film-cli.js` too, where `--against "./old.mp4"` says what changed |
 | An earlier version | `edition.js --check "./v2"` lists the versions a folder keeps; `edition.js --restore "./v2" --version 1 --out "./v1-again"` brings one back whole, byte for byte |
 | A doubted file | `replay.js "./my-piece.png" --piece "./my-piece.cjs"` redraws it from the recipe inside it |
 
@@ -28,7 +28,7 @@ Every command is `node "<library root>/tools/…"`; `<library root>` is defined 
 - **Library root & CLI invocation.** Locate `<library root>` (nearest parent holding `core/piece.js`). Query signatures via `node "<library root>/tools/api.js"` and packs via `node "<library root>/tools/styles.js" --json`. Export external `.cjs` pieces with `module.exports` requiring literal `'artifex/core/<file>.js'` (load in Node scripts with `loadExternal` from `<library root>/tools/piece-input.js`). Run zero-install tools via `node "<library root>/tools/<file>.js"` (avoid `npm run` on Windows because PowerShell drops `--`), using `/` in `require('<library root>/...')`; relative paths resolve from caller cwd.
 - **Deterministic identity & clocks.** Fixed `(seed, playhead)` yields the same frame and audio forwards, backwards, or after scrubbing. Use addressed randomness `const R = rng(seed)` -> `R(entity, prop, index)` with distinct `name` strings on `noise2`/`fbm`, and drive motion only from `clock.seconds` (`i / hz`) or `play.step(state, inputs, tick, R)` — never `Math.random()`, `Date.now()`, `performance.now()`, or `requestAnimationFrame` timestamps.
 - **Contract & surface boundaries.** Declare explicit build param arrays `['stage', fn, ['p']]` (`[]` for none), set `time: null` on stills, keep `draw` as the authoritative CPU implementation ([WebGPU preview](reference/webgpu.md) is live-only), and use `stroke-font.js` instead of raster text calls on `VectorSurface`.
-- **Verification.** Run single-launch `--check` on `still-cli.js` or `film-cli.js`, `contact-sheet.js --inspect`, `flash-cli.js`, or `replay.js`.
+- **Verification.** `--check` measures; only opening its strip shows whether the drawing is right.
 
 ## Start here
 
@@ -53,7 +53,7 @@ Run `node "<library root>/tools/cli.js" --help --json` for all commands; each to
 |---|---|
 | 0-dep HTML player/studio | `build-page.js --player "./my-piece.cjs"` (`--player` omits studio and unreached modules; or `?player=1` on full page) |
 | PNG still or SVG | `still-cli.js "./my-piece.cjs" --scale 8` or `--out "./my-piece.svg"` (`--check`; `--plot 21cm` for a pen plotter; [stills, checks, layers](reference/library.md#stills-checks-and-layers)) |
-| Frame-exact MP4 + audio | `film-cli.js "./my-piece.cjs" --check` (long edge 1920 px unless `--scale`) |
+| Frame-exact MP4 + audio | `film-cli.js "./my-piece.cjs" --check` (long edge 1920 px unless `--scale`; `--bitrate 8000000` for a smaller file) |
 | Sweeps, strips & metrics | `contact-sheet.js "./my-piece.cjs" --inspect` · `contact-sheet.js "./my-piece.cjs" 9 0.5 --png --json` |
 | View HTML/SVG/PNG/WAV | `view.js "./file.png" --json` (`--against`, `--out`; [Node API](../../docs/apis/work.md#view-an-existing-file)) |
 | Flash / stitch / replay | `flash-cli.js "./my-piece.cjs"` · `stitch.js "./s1.mp4" "./s2.mp4" -o "./full.mp4" --joins` · `replay.js "./out.png" --piece "./my-piece.cjs"` |

@@ -12,14 +12,14 @@ This page says why it exists, what belongs in it and how to judge it. The rest o
 
 ## Why it exists
 
-A coding agent can already draw with code. Working alone, it runs into the same four walls:
+A coding agent can already draw with code, and a strong one can finish a film alone. What it does not have is a workshop, so every request starts from nothing:
 
-- **It works blind.** It writes the drawing and never sees or hears the result, so the first one to look is you.
-- **It stops at code.** You asked for a film and got a script, or a page to record yourself.
-- **A correction moves everything.** Ask for twenty more leaves and every bird in the sky jumps, because one running list of random numbers fed them all.
-- **Nobody can bring it back.** The picture you approved last month is a file, and no one can make it again or make it slightly different.
+- **It makes the tools first.** A way to draw, to make sound, to write the file and to look at its own frames, set up again for each request and thrown away after it.
+- **It checks what it remembers to check.** An empty frame, a soundtrack too quiet to hear or a flash that is not safe gets through when nobody thought of it.
+- **A correction stays small only by care.** Ask for twenty more leaves and, when one running list of random numbers feeds the whole drawing, every bird in the sky jumps too. Nothing says so unless somebody compares.
+- **The program stays behind.** You receive a file. What made it was in a temporary folder, so the picture you approved last month cannot be made again, or made slightly different.
 
-Artifex exists to take those four walls down. What to draw, and whether it is any good, stays with the person who asked.
+Artifex exists so that the tools, the checks and the program are there before you ask and stay when the work is delivered. What to draw, and whether it is any good, belongs to the person who asked.
 
 ## Mission
 

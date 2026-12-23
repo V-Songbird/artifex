@@ -4,7 +4,7 @@
 
 **Ask your coding agent for a picture, an animation or a film with sound. Get a finished, checked file. Then change one thing and keep the rest.**
 
-Your agent can already draw with code. Left to itself it works blind, stops at a script where you wanted a file, and moves everything when you correct one thing. Artifex is the workshop it was missing: a plugin for Claude Code, Codex and Antigravity, and a JavaScript library with no dependencies.
+Your agent can already draw with code. Left to itself, it sets up a workshop from nothing for every request: a way to draw, a way to make the file, a way to look at its own frames, a way to compare two versions. You get the file, the program that made it stays behind in a temporary folder, and next week's change starts over. Artifex is that workshop, ready before you ask and kept afterwards: a plugin for Claude Code, Codex and Antigravity, and a JavaScript library with no dependencies.
 
 ## Ask for it
 
@@ -28,9 +28,9 @@ The reply that came with the second picture: `96.1% of the pixels stayed the sam
 
 | | On its own, your agent | With Artifex |
 | --- | --- | --- |
-| **You ask** | writes code, then has to invent a way to look at it and export it | looks at its own frames, measures them and hands you a PNG, SVG, MP4 or HTML file |
-| **You correct it** | draws again, and one running list of random numbers moves everything | changes what you named and says what stayed: `82 of its 83 marks stayed exactly the same` |
-| **You come back** | has only the old file | brings back any version it saved, picture and program, byte for byte, and continues from it |
+| **You ask** | first builds a way to draw, to look and to export | has them: looks at its own frames, measures them and hands you a PNG, SVG, MP4 or HTML file |
+| **You correct it** | keeps the rest still if it planned for that, and has to compare the two by itself | changes what you named and says what stayed: `82 of its 83 marks stayed exactly the same` |
+| **You come back** | has the old file, and often nothing that can make it again | brings back any version it saved, picture and program, byte for byte, and continues from it |
 | **You doubt the file** | can only tell you it is right | redraws it from the recipe inside the file and compares the two |
 
 Taste stays yours. Artifex assumes no subject, brings no house style and never scores a picture. [What Artifex is](docs/knowledge/artifex.md) says why it exists, what it refuses to do and how each promise is judged.

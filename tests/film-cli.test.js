@@ -17,6 +17,8 @@ const ROOT = path.join(__dirname, '..');
 // The looks line without the films.md path it ends on.
 const withoutDoc = (line) => line.replace(/\. Looks: .*films\.md#look-at-a-film$/, '');
 const EXAMPLES = require('../examples/index.js');
+const { muxMp4 } = require('../core/film.js');
+const { EDGE_AVCC } = require('./fake-media.js');
 
 test('film: --help names the default scale, the long edge drawn at 1920 px', () => {
   const out = require('node:child_process').execFileSync(process.execPath, [path.join(ROOT, 'tools', 'film-cli.js'), '--help'], { encoding: 'utf8' });
@@ -862,6 +864,36 @@ test('film: the page\'s film report carries plain copies of the exported solve\'
     // Compared as JSON, which also proves the report serialises; the page's objects come from another realm.
     assert.equal(JSON.stringify(report.shots), JSON.stringify(shots), name);
   }
+});
+
+test('film: --against says what changed since an earlier film, and refuses before drawing what it cannot compare', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const film = (frames) => Buffer.from(muxMp4({ video: { width: 64, height: 48, timescale: 30000, delta: 1000, avcC: EDGE_AVCC, samples: Array.from({ length: frames }, (_, i) => ({ data: Uint8Array.of(0, 0, 0, 4, 0x41, i, 0, 9), key: i === 0 })) } }));
+  fs.writeFileSync(path.join(dir, 'first.mp4'), film(30));
+  fs.writeFileSync(path.join(dir, 'frame.png'), '');
+  const said = [];
+  t.mock.method(console, 'error', (line) => said.push(line));
+  let drawn = 0;
+  const run = (...args) => main(['readout', ...args, '--json'], async () => {
+    drawn++;
+    const bytes = film(60);
+    return { browser: 'Edge/1', report: { frames: 60, width: 64, height: 48, seconds: 2, bytes: bytes.length, conversion: 'cpu', convertMs: 1, drawMs: 2, totalMs: 3, realtime: 0.66 }, bytes };
+  }, dir, () => {});
+  const { change } = await run('--out', 'second.mp4', '--against', 'first.mp4');
+  assert.deepEqual([change.against, change.before, change.after, change.identical], [path.join(dir, 'first.mp4'), 30, 60, 30]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'second.mp4.json'), 'utf8')).change, change, 'the report beside the film holds the same facts');
+  assert.ok(said.includes('film: Compared with first.mp4: the 30 frames they share are identical. It runs 2.00 s instead of 1.00 s.'), said.join('\n'));
+  const kept = fs.readdirSync(dir).sort();
+  for (const [args, why] of [
+    [['--out', 'third.mp4', '--against', 'gone.mp4'], /^film: --against names no file: gone\.mp4\n/],
+    [['--out', 'third.mp4', '--against', 'frame.png'], /^film: --against takes an earlier \.mp4 file, as the new one is, got frame\.png\n/],
+    [['--out', 'first.mp4', '--against', './first.mp4'], /^film: --against names the file this would replace; give the new one another name with --out\n/],
+    [['--out', 'third.mp4', '--against', 'first.mp4', '--against', 'second.mp4'], /^film: give --against only once\n/],
+    [['--out', 'third.mp4', '--against'], /^film: --against needs a value\n/],
+  ]) await assert.rejects(run(...args), (error) => why.test(error.message), args.join(' '));
+  assert.equal(drawn, 1, 'a refusal comes before the film is drawn');
+  assert.deepEqual(fs.readdirSync(dir).sort(), kept, 'and writes nothing');
 });
 
 test('film: the summary line says where the frames were drawn when the report knows, as npm run browser does', async (t) => {

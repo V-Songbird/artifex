@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { parseArgs, stillTarget, drawStill, main } = require('../tools/still-cli.js');
+const { png } = require('../tools/lib/native-write.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const targetOf = (...args) => stillTarget(parseArgs(args), ROOT);
@@ -181,4 +182,35 @@ test('still: --plot saves a pen plotter page of that width, and refuses, with no
     [['./pens.cjs', '--out', 'no.svg', '--plot', '21cm', '--plot', '8in'], /^still: give --plot only once\n/],
   ]) await assert.rejects(run(...args), (error) => why.test(error.message), args.join(' '));
   assert.deepEqual(fs.readdirSync(dir).sort(), ['disc.cjs', 'pens.cjs', 'sheet.svg']);
+});
+
+test('still: --against says what changed since an earlier file, and refuses before drawing what it cannot compare', async (t) => {
+  const dir = scratch(t);
+  fs.writeFileSync(path.join(dir, 'dots.cjs'), "module.exports = { name: 'dots', size: { w: 20, h: 10 }, time: { duration: 1, hz: 2 }, outputs: ['raster', 'vector'], params: { dots: { value: 2, min: 1, max: 5, meaning: 'dots across' } }, draw(g, s) { for (let i = 0; i < s.params.dots; i++) g.fillRect(i * 4, 2, 2, 2); } };");
+  const said = [];
+  t.mock.method(console, 'error', (line) => said.push(line));
+  let drawn = 0;
+  const run = (args, draw = drawStill) => main(['./dots.cjs', ...args, '--json'], (...given) => { drawn++; return draw(...given); }, dir, () => {});
+  await run(['--out', 'two.svg']);
+  const { change } = await run(['--out', 'four.svg', '--set', 'dots=4', '--against', 'two.svg']);
+  assert.deepEqual(change, { against: path.join(dir, 'two.svg'), unit: 'marks', before: 2, after: 4, kept: 2, reordered: false });
+  assert.equal(said.at(-1), 'still: Compared with two.svg: all 2 marks stayed exactly the same, 2 added.');
+  // A PNG drawn at twice the size names the place in the piece's own units: pixels 25 to 28 are units 12 to 14.
+  const picture = (right) => async () => {
+    const rgba = new Uint8Array(40 * 20 * 4).fill(255);
+    for (let x = 25; x <= right; x++) rgba[4 * (7 * 40 + x)] = 0;
+    return { bytes: png(40, 20, { rgba }), manifest: { piece: 'dots', seed: 1, size: { w: 20, h: 10 }, scale: 2 } };
+  };
+  await run(['--out', 'before.png', '--scale', '2'], picture(0));
+  assert.deepEqual((await run(['--out', 'after.png', '--scale', '2', '--against', 'before.png'], picture(28))).change.box, [12, 3, 14, 3]);
+  const kept = fs.readdirSync(dir).sort(), before = drawn;
+  for (const [args, why] of [
+    [['--out', 'no.svg', '--against', 'gone.svg'], /^still: --against names no file: gone\.svg\n/],
+    [['--out', 'no.svg', '--against', 'before.png'], /^still: --against takes an earlier \.svg file, as the new one is, got before\.png\n/],
+    [['--out', 'two.svg', '--against', 'two.svg'], /^still: --against names the file this would replace; give the new one another name with --out\n/],
+    [['--out', 'no.svg', '--at', '0,0.5', '--against', 'two.svg'], /^still: --against compares one frame with one file; give --at one second\n/],
+    [['--out', 'no.svg', '--against', 'two.svg', '--against', 'four.svg'], /^still: give --against only once\n/],
+  ]) await assert.rejects(run(args), (error) => why.test(error.message), args.join(' '));
+  assert.equal(drawn, before, 'a refusal comes before anything is drawn');
+  assert.deepEqual(fs.readdirSync(dir).sort(), kept, 'and writes nothing');
 });

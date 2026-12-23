@@ -39,8 +39,9 @@ const { success, cli } = require('./record.js');
 const { contactList } = require('./contact-sheet.js');
 const { SOUND_HELPERS, soundSquares, soundPicture, soundSummary, soundRises, drawSound, silentSpans, SOUND_WAVE, SOUND_ROWS } = require('./lib/sound-metrics.js');
 const { parseCheck, cueFrames, filmChecks, checkLine } = require('./check-run.js');
+const { compareFiles, describe, earlier } = require('./lib/changes.js');
 
-const USAGE = 'usage: artifex film <piece | ./piece.cjs> [--out file.mp4] [--seed n] [--set control=value ...] [--scale n, default 1920 / long edge, at least 1] [--bitrate bit/s] [--shutter n] [--reframe t:WxH,t:WxH,...]'
+const USAGE = 'usage: artifex film <piece | ./piece.cjs> [--out file.mp4] [--seed n] [--set control=value ...] [--scale n, default 1920 / long edge, at least 1] [--bitrate bit/s] [--shutter n] [--reframe t:WxH,t:WxH,...] [--against earlier.mp4]'
   + ' [--session file.session.json | --events rows.json --ticks N] [--fps n] [--captions vtt|srt|both] [--force no-aac|no-webgl2] [--crash-gpu ms] [--check[=strip,replay]] [--edge PATH] [--raster gpu|software] [--timeout-ms N] [--headed] [--json]';
 // A long film takes minutes to draw and encode; the deadline still ends a hung export.
 const TIMEOUT_MS = 600000, MAX_TIMEOUT_MS = 3600000;
@@ -77,6 +78,11 @@ function parseArgs(args) {
       const text = value(i++), n = Number(text);
       if (!/^\d+$/.test(text) || n > 0xffffffff) throw refuse('--seed takes a whole number from 0 to 4294967295, got ' + text);
       out.seed = n;
+    }
+    // An earlier film to say the change from; main checks it before drawing.
+    else if (a === '--against') {
+      if (out.against) throw refuse('give --against only once');
+      out.against = nonempty(i++);
     }
     // Checked by filmTarget, which knows the controls the piece declares.
     else if (a === '--set') (out.set ??= []).push(value(i++));
@@ -477,6 +483,7 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   if (args.includes('--help') || args.includes('-h')) return console.log(USAGE);
   const options = parseArgs(args);
   const target = filmTarget(options, cwd);
+  const against = options.against && earlier(options.against, target.file, cwd, refuse);
   if (options.check) {
     if (target.session) throw refuse('give --check only for a timed piece: a session\'s film is checked by artifex replay beside its session');
     Object.assign(target, { check: options.check, cues: checkCues(target) });
@@ -513,10 +520,11 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   const forced = options.browser.force;
   const gpuCrash = options.crashGpu !== undefined && { atMs: options.crashGpu, crashed: !!crashed };
   const looks = filmLooks(target, report);
+  const change = against && { against, ...await compareFiles('mp4', against, target.file, { width: report.manifest?.size?.w }) };
   const autoReport = target.session && target.session.auto
     ? { presses: target.session.presses, smallTargets: target.session.smallTargets, ...(target.session.unreachable && target.session.unreachable.length && { unreachable: target.session.unreachable }) }
     : null;
-  const sidecar = { file: target.file, piece: target.name, browser, ...report, ...(forced && { forced }), ...(gpuCrash && { gpuCrash }), ...(decoded && { decoded }), ...(writtenCaptions && { captions: writtenCaptions }), ...(autoReport && { smallTargets: autoReport.smallTargets, autoSession: autoReport }), looks };
+  const sidecar = { file: target.file, piece: target.name, browser, ...report, ...(forced && { forced }), ...(gpuCrash && { gpuCrash }), ...(decoded && { decoded }), ...(writtenCaptions && { captions: writtenCaptions }), ...(autoReport && { smallTargets: autoReport.smallTargets, autoSession: autoReport }), ...(change && { change }), looks };
   // --check's strip beside the film, an earlier run's removed, and its facts in the report.
   const stripFile = target.file + '.strip.png';
   if (options.check) fs.rmSync(stripFile, { force: true });
@@ -539,6 +547,7 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   const smallLine = autoReport && smallTargetsLine(autoReport.smallTargets);
   if (smallLine) say(smallLine);
   if (checked) say(checkLine('film', checked.checks, strip && { ...strip, path: shown(stripFile) }));
+  if (change) say('film: ' + describe(change, shown(against, cwd)));
   const sized = (file) => ({ path: file, bytes: fs.statSync(file).size });
   // The record as printed, returned to a caller that drives main itself (tools/run.js).
   let record;

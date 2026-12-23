@@ -7,9 +7,11 @@
  *   filmChange    encoded frames and sound in Node, then decoded frames in Edge
  *   compareFiles  picks one of them by format, up to COMPARE_BYTES
  *   describe      one sentence for each, naming what was not compared
+ *   earlier       the file a command's --against names, checked before it draws
  */
 
 const fs = require('node:fs');
+const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { png } = require('./native-read.js');
 const { TIMEOUT_MS, evaluate, waitFor, pageErrors } = require('./edge-cdp.js');
@@ -19,12 +21,16 @@ const { readMp4 } = require('../../core/film.js');
 const COMPARE_BYTES = 512 * 1024 * 1024;
 // Two draws of one picture on a GPU canvas differ by up to this many levels (tools/replay.js measures it).
 const PIXEL_LEVELS = 4;
-// Frames decoded from two films are compared in square tiles by their mean
-// difference: a codec moves one pixel by dozens of levels and a tile by few.
-// Measured in installed Edge on eight films encoded again with one square
-// added, no tile away from the square moved by more than 4.0 levels.
-const TILE = 8;
-const TILE_LEVELS = 6;
+// Frames decoded from two films are compared in square tiles, each a square of
+// four cells whose colours are averaged first: a codec moves one pixel by
+// dozens of levels, up in one place and down in the next, and a cell by few.
+// Measured in installed Edge on a film of rain over textured houses drawn
+// again with four gulls added, at 1920 x 1080 and 30 frames a second: away
+// from the gulls no tile of 24 frames moved by more than 2.7 levels at the
+// default size, 5.2 at 8 Mbit/s and 6.5 at 4 Mbit/s, and half the gulls' own
+// tiles moved by over 19.
+const TILE = 16;
+const TILE_LEVELS = 7;
 const FILM_FRAMES = 24;
 
 /** The painted marks of an SVG this library wrote, each with the clips and gradients it draws through in place of their numbered names. */
@@ -78,8 +84,8 @@ function pngChange(before, after) {
 const union = (a, b) => (a ? [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])] : b);
 
 // Serialized into the page, where /file holds the earlier film and then the
-// later one. For each named frame, the box of the tiles whose mean difference
-// is over `levels`, or null.
+// later one. For each named frame, the box of the cells that moved by more than
+// `levels` in the tiles that did, or null.
 async function filmBoxes(split, frames, hz, tile, levels) {
   const all = new Uint8Array(await (await fetch('/file')).arrayBuffer());
   const open = async (bytes) => {
@@ -119,11 +125,16 @@ async function filmBoxes(split, frames, hz, tile, levels) {
     const a = await picture(films[0], frame), b = await picture(films[1], frame);
     let box = null;
     for (let top = 0; top < H; top += tile) for (let left = 0; left < W; left += tile) {
-      const right = Math.min(W, left + tile), bottom = Math.min(H, top + tile);
-      let sum = 0;
-      for (let y = top; y < bottom; y++) for (let i = 4 * (y * W + left); i < 4 * (y * W + right); i += 4) for (let c = i; c < i + 3; c++) sum += Math.abs(b[c] - a[c]);
-      if (sum / (3 * (right - left) * (bottom - top)) <= levels) continue;
-      box = box ? [Math.min(box[0], left), Math.min(box[1], top), Math.max(box[2], right - 1), Math.max(box[3], bottom - 1)] : [left, top, right - 1, bottom - 1];
+      const cells = [];
+      for (let y = top; y < Math.min(H, top + tile); y += tile / 2) for (let x = left; x < Math.min(W, left + tile); x += tile / 2) {
+        const right = Math.min(W, x + tile / 2), bottom = Math.min(H, y + tile / 2), sums = [0, 0, 0];
+        for (let row = y; row < bottom; row++) for (let i = 4 * (row * W + x); i < 4 * (row * W + right); i += 4) for (let c = 0; c < 3; c++) sums[c] += b[i + c] - a[i + c];
+        cells.push({ x, y, right, bottom, moved: sums.reduce((all, sum) => all + Math.abs(sum), 0) / (3 * (right - x) * (bottom - y)) });
+      }
+      if (cells.reduce((all, cell) => all + cell.moved, 0) / cells.length <= levels) continue;
+      for (const { x, y, right, bottom, moved } of cells) {
+        if (moved > levels) box = box ? [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], right - 1), Math.max(box[3], bottom - 1)] : [x, y, right - 1, bottom - 1];
+      }
     }
     rows.push(box);
   }
@@ -144,8 +155,7 @@ function readFilm(bytes) {
  * equal bytes are an equal soundtrack or an equal frame, and the frames before
  * the first unequal one need no browser. From there on, up to FILM_FRAMES are
  * decoded and compared through `open`, check-browser's withEdge. Frames count
- * from 1, as edition --frame counts them. The box is in the piece's own units,
- * `width` of them across the picture, rounded outwards.
+ * from 1, as edition --frame counts them. The box is as inPiece leaves it.
  */
 async function filmChange(before, after, open, width) {
   const was = readFilm(before), now = readFilm(after);
@@ -180,7 +190,12 @@ async function filmChange(before, after, open, width) {
     change.changed.push(frames[i] + 1);
     change.box = union(change.box, box);
   });
-  const scale = size[0] / (width ?? size[0]);
+  return inPiece(change, width);
+}
+
+/** `change` with its box in the piece's own units, `width` of them across the picture, rounded outwards. */
+function inPiece(change, width = change.size[0]) {
+  const scale = change.size[0] / width;
   if (change.box) change.box = change.box.map((v, i) => (i < 2 ? Math.floor(v / scale) : Math.ceil((v + 1) / scale) - 1));
   return change;
 }
@@ -196,7 +211,7 @@ async function compareFiles(format, before, after, { limit = COMPARE_BYTES, open
     if (bytes > limit) return { unknown: `the two files hold ${bytes} bytes, over the limit of ${limit}` };
     const [was, now] = [before, after].map((file) => fs.readFileSync(file));
     if (format === 'svg') return svgChange(was.toString('utf8'), now.toString('utf8'));
-    return format === 'png' ? pngChange(was, now) : await filmChange(was, now, open, width);
+    return format === 'png' ? inPiece(pngChange(was, now), width) : await filmChange(was, now, open, width);
   } catch (error) {
     return { unknown: error.message.split('\n')[0] };
   }
@@ -233,4 +248,17 @@ function describe(change, name) {
   return says(`${start} frames compared, ${changed.length ? `${changed.length} changed, ${inside}` : `none changed by more than ${TILE_LEVELS} levels of 255`}.${length}`);
 }
 
-module.exports = { marksOf, svgChange, pngChange, filmChange, filmBoxes, compareFiles, describe };
+/**
+ * The earlier file `text` names from `cwd`, for a command about to write `file`.
+ * It is checked before anything is drawn: it exists, holds the same format, and
+ * is not the file about to be replaced, which would leave nothing to compare.
+ */
+function earlier(text, file, cwd, refuse) {
+  const at = path.resolve(cwd, text), kind = path.extname(file).toLowerCase();
+  if (path.extname(at).toLowerCase() !== kind) throw refuse(`--against takes an earlier ${kind} file, as the new one is, got ${text}`);
+  if (!fs.statSync(at, { throwIfNoEntry: false })?.isFile()) throw refuse('--against names no file: ' + text);
+  if (fs.existsSync(file) && fs.realpathSync.native(at) === fs.realpathSync.native(file)) throw refuse('--against names the file this would replace; give the new one another name with --out');
+  return at;
+}
+
+module.exports = { marksOf, svgChange, pngChange, filmChange, filmBoxes, compareFiles, describe, earlier };
