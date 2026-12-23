@@ -5729,6 +5729,13 @@ const MUTATIONS = [
     expect: 'on Windows a command ends every process of its browser, answers, and ends, whatever Windows still holds of that browser',
   },
   {
+    why: 'a command waits for taskkill to end, which Windows can delay by a minute',
+    file: 'tools/lib/edge-cdp.js',
+    from: '      await until(() => told || !running(pid));',
+    to: '      while (!told) await delay(20, undefined, { ref: false });',
+    expect: 'dropBrowser ends a browser that gives no answer by its process id, leaves a held profile, and rejects only with what may still run',
+  },
+  {
     why: 'a browser too busy to answer is left running',
     file: 'tools/lib/edge-cdp.js',
     from: "    const pid = ids.length ? undefined : own();",

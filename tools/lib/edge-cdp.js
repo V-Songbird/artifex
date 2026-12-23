@@ -375,13 +375,14 @@ const STOP_MS = 180000, PROFILE_MS = 120000;
 // browser, and then that browser's profile, this long.
 const LET_GO_MS = 1000;
 
-/** Stop the child's own tree; reject only when the stop cannot start. */
-function killTree(child, deadline) {
+/** Stop the child's own tree; reject only when the stop cannot start. Without `hold`, taskkill's own end does not keep this process open. */
+function killTree(child, deadline, { hold = true } = {}) {
   if (process.platform !== 'win32') { child.kill('SIGKILL'); return Promise.resolve(); }
   return new Promise((resolve, reject) => {
     const killer = spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
       windowsHide: true, stdio: 'ignore', timeout: Math.max(1, Math.ceil(deadline - performance.now())), killSignal: 'SIGKILL',
     });
+    if (!hold) killer.unref();
     killer.once('error', reject);
     killer.once('close', () => resolve());
   });
@@ -545,8 +546,9 @@ async function closeOwned(profile, WebSocket, found, boundMs = 3000) {
  * that Windows still holds is left to removeLeft. Rejects with what may still
  * run. `own` is null when no browser is left to end.
  */
-async function dropBrowser(profile, own, { WebSocket, found, boundMs = 1500, limitMs = LET_GO_MS } = {}) {
+async function dropBrowser(profile, own, { WebSocket, found, boundMs = 1500, limitMs = LET_GO_MS, kill = killTree } = {}) {
   let ids = [], left = null;
+  const until = async (done) => { for (const end = performance.now() + limitMs; !done() && performance.now() < end;) await delay(20); };
   if (own) {
     try {
       const signal = AbortSignal.timeout(boundMs), browser = await connectOwned(profile, WebSocket, found, signal);
@@ -555,10 +557,13 @@ async function dropBrowser(profile, own, { WebSocket, found, boundMs = 1500, lim
     const pid = ids.length ? undefined : own();
     if (pid) {
       ids = [pid];
-      await killTree({ pid, kill: (signal) => process.kill(pid, signal) }, performance.now() + limitMs).catch(() => {});
+      // Windows can take a minute to end taskkill too, long after it has done its work.
+      let told = false;
+      kill({ pid, kill: (signal) => process.kill(pid, signal) }, performance.now() + limitMs, { hold: false }).catch(() => {}).finally(() => { told = true; });
+      await until(() => told || !running(pid));
     }
     for (const id of ids) { try { process.kill(id, 'SIGKILL'); } catch { /* already gone */ } }
-    for (const until = performance.now() + limitMs; ids.some(running) && performance.now() < until;) await delay(20);
+    await until(() => !ids.some(running));
     if (!ids.length) left = 'its browser gave no answer and may still run on ' + profile;
     else if (ids.some(running)) left = 'could not stop its browser, process ' + ids.filter(running).join(', ');
   }

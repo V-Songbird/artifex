@@ -637,6 +637,16 @@ test('dropBrowser ends a browser that gives no answer by its process id, leaves 
   assert.equal(alive(busy.pid), false);
   await gone(at);
 
+  // Nor is taskkill waited for once it is late: it is let go of, and the browser is killed by its id.
+  const late = spawn(process.execPath, IDLE, { stdio: 'ignore', windowsHide: true }), asks = [];
+  t.after(() => late.kill('SIGKILL'));
+  const ended = dropBrowser(at = await profile(), () => late.pid, { WebSocket: browser(), boundMs: 50, limitMs: 1000, kill: (child, deadline, options) => { asks.push([child.pid, options]); return new Promise(() => {}); } });
+  assert.equal(await Promise.race([ended.then(() => 'ended'), delay(20000, 'waited for taskkill', { ref: false })]), 'ended');
+  assert.deepEqual(asks, [[late.pid, { hold: false }]]);
+  for (const end = performance.now() + 20000; alive(late.pid) && performance.now() < end;) await delay(20);
+  assert.equal(alive(late.pid), false);
+  await gone(at);
+
   // Nothing left to end: the profile alone.
   asked = 0;
   await dropBrowser(at = await profile(), null, { WebSocket: browser() });
