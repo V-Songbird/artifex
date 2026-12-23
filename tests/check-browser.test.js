@@ -406,7 +406,7 @@ async function realBrowsers(t, { memory = false } = {}) {
   return real;
 }
 const AGAIN = 'still: the browser lost its graphics process while it drew; drawing again in a new one';
-const REFUSED = (which) => 'still: ' + which + ' browser lost its graphics process while it drew; nothing was written; run it again, outside any command sandbox, '
+const REFUSED = (which) => 'still: ' + which + ' browser lost its graphics process while it drew; nothing it drew was kept; run it again, outside any command sandbox, '
   + 'or set ARTIFEX_BROWSER_ARGS=--disable-accelerated-2d-canvas to draw in memory';
 
 test('what a browser drew is never handed over once its graphics process has ended: it is drawn again in a new one', async (t) => {

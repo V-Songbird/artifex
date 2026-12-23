@@ -628,6 +628,13 @@ const MUTATIONS = [
     expect: 'withEdge confirms --raster software in the page and refuses a browser that still draws Canvas2D on the GPU',
   },
   {
+    why: 'a raster refusal says that nothing was written after seeds has written its page',
+    file: 'tools/lib/edge-cdp.js',
+    from: 'drew a test pattern apart; nothing else was drawn',
+    to: 'drew a test pattern apart; nothing was written',
+    expect: 'withEdge confirms --raster software in the page and refuses a browser that still draws Canvas2D on the GPU',
+  },
+  {
     why: 'withEdge never confirms --raster software in the page',
     file: 'tools/lib/edge-cdp.js',
     from: "    await confirmRaster(client, options, context);\n",
@@ -5726,6 +5733,13 @@ const MUTATIONS = [
     file: 'tools/lib/edge-cdp.js',
     from: 'if (!error.lostGraphics || options.once || options.lost) throw error;',
     to: 'if (!error.lostGraphics || options.lost) throw error;',
+    expect: 'a second lost graphics process is refused, or left alone where what is drawn cannot be lost',
+  },
+  {
+    why: 'a refusal for a lost browser says that nothing was written after stitch has written its film',
+    file: 'tools/lib/edge-cdp.js',
+    from: '; nothing it drew was kept; ',
+    to: '; nothing was written; ',
     expect: 'a second lost graphics process is refused, or left alone where what is drawn cannot be lost',
   },
   {

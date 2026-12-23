@@ -97,7 +97,7 @@ test('withEdge confirms --raster software in the page and refuses a browser that
   await t.test('software, canvases apart: refused', async () => {
     const context = { version: { Browser: 'Edge/1' } };
     await assert.rejects(B.confirmRaster(client(false), { raster: 'software', command: 'film' }, context),
-      { message: 'film: --raster software launched Edge/1 with --disable-accelerated-2d-canvas, and it still draws Canvas2D on the GPU: a default canvas and one read often drew a test pattern apart; nothing was written', pageRefusal: true });
+      { message: 'film: --raster software launched Edge/1 with --disable-accelerated-2d-canvas, and it still draws Canvas2D on the GPU: a default canvas and one read often drew a test pattern apart; nothing else was drawn', pageRefusal: true });
     assert.equal(context.rasterizer, undefined);
   });
   await t.test('gpu and none ask the page nothing', async () => {
@@ -197,7 +197,7 @@ test('withEdge launches software with its switch and checks the blank page befor
   });
   await t.test('software in a browser that still draws on the GPU: refused before the piece loads', async () => {
     const { error, context } = await open('software', false);
-    assert.match(error.message, /^still: --raster software launched Fake\/1 with --disable-accelerated-2d-canvas, and it still draws Canvas2D on the GPU: .*; nothing was written$/);
+    assert.match(error.message, /^still: --raster software launched Fake\/1 with --disable-accelerated-2d-canvas, and it still draws Canvas2D on the GPU: .*; nothing else was drawn$/);
     assert.equal(context, null, 'the work never ran');
     assert.ok(!asked.includes('Page.navigate'));
   });

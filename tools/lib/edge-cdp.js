@@ -96,7 +96,7 @@ async function confirmRaster(client, options, context) {
   context.phase = 'raster check';
   if (!(await evaluate(client, SAME_RASTER))) {
     throw Object.assign(new Error((options.command ?? 'browser') + ': --raster software launched ' + (context.version?.Browser ?? 'the browser') + ' with ' + RASTER.software.join(' ')
-      + ', and it still draws Canvas2D on the GPU: a default canvas and one read often drew a test pattern apart; nothing was written'), { pageRefusal: true });
+      + ', and it still draws Canvas2D on the GPU: a default canvas and one read often drew a test pattern apart; nothing else was drawn'), { pageRefusal: true });
   }
   context.rasterizer = 'memory';
 }
@@ -659,8 +659,10 @@ function keepConnections() {
  * with a time limit of its own; so it must leave nothing behind before it returns.
  * A second loss is refused, unless what is drawn cannot be lost: Canvas2D draws in
  * memory, or `options.recovers` says that the page draws again by itself, as a film
- * does. `options.once` is for work that must not run twice, such as a caller's own
- * function, and `options.lost` for work that already lost a browser.
+ * does. The refusal says that nothing the browser drew was kept, never that nothing
+ * was written: stitch has written its film before it opens one. `options.once` is
+ * for work that must not run twice, such as a caller's own function, and
+ * `options.lost` for work that already lost a browser.
  *
  * `options.spawn`,
  * `options.handoffMs`, `options.closeMs` and `options.WebSocket` stand in for the launch, its hand-off window, the bound on cleanup's
@@ -792,7 +794,7 @@ async function inOneEdge(page, options, work) {
     result = drawn;
   } catch (error) {
     const lost = signal.aborted ? signal.reason.lostGraphics : error.lostGraphics || (graphics?.alone() && LOST);
-    failure = lost ? Object.assign(new Error((options.command ?? 'browser') + ': ' + (options.lost ? 'a second' : 'the') + ' browser ' + lost + '; nothing was written; '
+    failure = lost ? Object.assign(new Error((options.command ?? 'browser') + ': ' + (options.lost ? 'a second' : 'the') + ' browser ' + lost + '; nothing it drew was kept; '
       + 'run it again, outside any command sandbox, or set ARTIFEX_BROWSER_ARGS=' + RASTER.software[0] + ' to draw in memory'), { lostGraphics: lost })
       : new Error(signal.aborted ? signal.reason.message + ' during ' + context.phase
         : error.pageRefusal ? error.message : error.message + ' during ' + context.phase);
