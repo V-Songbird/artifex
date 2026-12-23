@@ -572,6 +572,15 @@ test('misnamed and infrastructure results print what the unintended failure saw'
   assert.match(ambiguous.text, /checks the value\n +duration_ms: 1\n +error: 'unintended failure'/);
 });
 
+test('every test file that calls Git says what it does without it, as in the copy each mutation runs in', () => {
+  // The copy has no history. A test that only asks Git fails there, the control goes red and no mutation is judged.
+  const silent = (files) => Object.keys(files).filter((f) => /\b(?:execFileSync|spawnSync|spawn)\('git'/.test(files[f]) && !/'\.git'|'init'|'rev-parse'/.test(files[f]));
+  const names = fs.readdirSync(__dirname).filter((f) => f.endsWith('.test.js'));
+  assert.deepEqual(silent(Object.fromEntries(names.map((f) => [f, fs.readFileSync(path.join(__dirname, f), 'utf8')]))), []);
+  const call = "execFileSync('git', ['ls-files'], { cwd: root });";
+  assert.deepEqual(silent({ 'asks.test.js': call, 'guards.test.js': "if (fs.existsSync(path.join(root, '.git'))) " + call }), ['asks.test.js']);
+});
+
 test('mutation filters choose by mutated file and expected title and refuse what matches nothing', () => {
   const list = [
     { file: 'examples/readout.js', expect: 'readout: the reading keeps its pace' },

@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {
-  parseArgs, defaultConcurrency, edges, affected, acquire,
+  parseArgs, defaultConcurrency, repoFiles, edges, affected, acquire,
   readTimings, writeTimings, orderTests, formatTimings,
 } = require('../tools/run-tests');
 const { scan } = require('../tools/js-comments');
@@ -25,6 +25,17 @@ const FILES = {
 };
 const TESTS = Object.keys(FILES).filter((f) => f.endsWith('.test.js'));
 const DEPS = edges(Object.keys(FILES), (f) => FILES[f]);
+
+test('run-tests lists the files Git knows, and every file of a copy that has no Git', (t) => {
+  const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-files-'));
+  t.after(() => fs.rmSync(copy, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(copy, 'tests', 'fixtures'), { recursive: true });
+  for (const f of ['README.md', 'tests/a.test.js', 'tests/fixtures/b.cjs']) fs.writeFileSync(path.join(copy, f), '');
+  assert.deepEqual(repoFiles(copy).sort(), ['README.md', 'tests/a.test.js', 'tests/fixtures/b.cjs']);
+  const here = repoFiles();
+  assert.ok(here.includes('tests/run-tests.test.js') && here.includes('core/piece.js'));
+  assert.equal(here.some((f) => f.startsWith('.git/')), false);
+});
 
 test('run-tests selects tests that require a changed file, directly or through another', () => {
   assert.deepEqual(affected(TESTS, DEPS, ['core/a.js']), ['tests/a.test.js']);
@@ -261,10 +272,9 @@ test('run-tests matches qualified, relative, root and sibling paths without bare
 
   // Verify the real repository graph no longer fans out core/planck.js to unrelated unit tests.
   const root = path.join(__dirname, '..');
-  const { execFileSync } = require('node:child_process');
-  const repoFiles = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
-  const repoTests = repoFiles.filter((f) => /^tests\/[^/]+\.test\.js$/.test(f)).sort();
-  const repoDeps = edges(repoFiles, (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8'); } catch { return ''; } });
+  const tree = repoFiles();
+  const repoTests = tree.filter((f) => /^tests\/[^/]+\.test\.js$/.test(f)).sort();
+  const repoDeps = edges(tree, (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8'); } catch { return ''; } });
   const planckTests = affected(repoTests, repoDeps, ['core/planck.js']);
   for (const unrelated of ['tests/piece.test.js', 'tests/geom.test.js', 'tests/plugin-manifests.test.js']) {
     assert.equal(planckTests.includes(unrelated), false, `${unrelated} must not be triggered by core/planck.js`);
@@ -415,10 +425,9 @@ test('run-tests excludes test-fixture strings and negative.js patch targets from
 
   // Verify on the real repository graph.
   const root = path.join(__dirname, '..');
-  const { execFileSync } = require('node:child_process');
-  const repoFiles = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
-  const repoTests = repoFiles.filter((f) => /^tests\/[^/]+\.test\.js$/.test(f)).sort();
-  const repoDeps = edges(repoFiles, (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8'); } catch { return ''; } });
+  const tree = repoFiles();
+  const repoTests = tree.filter((f) => /^tests\/[^/]+\.test\.js$/.test(f)).sort();
+  const repoDeps = edges(tree, (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8'); } catch { return ''; } });
   const negDeps = repoDeps.get('tests/negative.js');
   assert.equal(negDeps.has('tests/negative-reporter.js'), true);
   assert.equal(negDeps.has('core/piece.js'), false, 'negative.js must not depend on mutated core/piece.js');
@@ -532,11 +541,8 @@ test('nullSurface lives in tools/lib/null-surface.js and fake-media.js does not 
 test('tool dependency cycle, record.js hook, fakePage split, and core/film.js static edge are decoupled', () => {
   const root = path.join(__dirname, '..');
   const { execFileSync } = require('node:child_process');
-  const repoFiles = [...new Set([
-    ...execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean),
-    ...execFileSync('git', ['ls-files', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean),
-  ])];
-  const repoDeps = edges(repoFiles, (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8'); } catch { return ''; } });
+  const tree = repoFiles();
+  const repoDeps = edges(tree, (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8'); } catch { return ''; } });
 
   // tools/record.js is a pure leaf with no edge to tools/piece-input.js; errorAt is injected via hook.
   assert.deepEqual([...repoDeps.get('tools/record.js')], []);
@@ -587,10 +593,9 @@ test('tool dependency cycle, record.js hook, fakePage split, and core/film.js st
 
 test('run-tests closes directory-scan READS, nested path.join and asset-extension blind spots and hardens parseArgs', () => {
   const root = path.join(__dirname, '..');
-  const { execFileSync } = require('node:child_process');
-  const repoFiles = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
-  const repoTests = repoFiles.filter((f) => /^tests\/[^/]+\.test\.js$/.test(f)).sort();
-  const repoDeps = edges(repoFiles, (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8'); } catch { return ''; } });
+  const tree = repoFiles();
+  const repoTests = tree.filter((f) => /^tests\/[^/]+\.test\.js$/.test(f)).sort();
+  const repoDeps = edges(tree, (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8'); } catch { return ''; } });
 
   for (const [changed, expectedTest] of [
     ['tools/ax.js', 'tests/cli-help.test.js'],

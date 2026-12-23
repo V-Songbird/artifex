@@ -120,8 +120,17 @@ function parseArgs(args, { parallelism = os.availableParallelism() } = {}) {
   return out;
 }
 
-function git(args) {
-  return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' }).split('\n').map((s) => s.trim()).filter(Boolean);
+function git(args, root = ROOT) {
+  return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: 'pipe' }).split('\n').map((s) => s.trim()).filter(Boolean);
+}
+
+/** The repository's files: what Git tracks or would add, or every file on disk in a copy without Git, such as the mutation suite's. */
+function repoFiles(root = ROOT) {
+  if (!fs.existsSync(path.join(root, '.git'))) {
+    return fs.readdirSync(root, { recursive: true, withFileTypes: true }).filter((e) => e.isFile())
+      .map((e) => path.relative(root, path.join(e.parentPath, e.name)).replace(/\\/g, '/'));
+  }
+  return [...new Set([...git(['ls-files'], root), ...git(['ls-files', '--others', '--exclude-standard'], root)])];
 }
 
 /** The repository path a require spec in `from` names, as the skill samples resolve it. */
@@ -602,7 +611,7 @@ function fileSizes(files, root = ROOT) {
 }
 
 async function main({ all, list, base, concurrency, lockTimeoutMs, timings, slowest, failFast }) {
-  const files = [...new Set([...git(['ls-files']), ...git(['ls-files', '--others', '--exclude-standard'])])];
+  const files = repoFiles();
   const tests = files.filter((f) => /^tests\/[^/]+\.test\.js$/.test(f)).sort();
   let selected = tests;
   if (!all) {
@@ -654,6 +663,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  parseArgs, defaultConcurrency, edges, affected, acquire,
+  parseArgs, defaultConcurrency, repoFiles, edges, affected, acquire,
   readTimings, writeTimings, orderTests, formatTimings, runFiles,
 };
