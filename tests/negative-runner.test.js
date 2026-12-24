@@ -579,11 +579,21 @@ test('misnamed and infrastructure results print what the unintended failure saw'
 
 test('every test file that calls Git says what it does without it, as in the copy each mutation runs in', () => {
   // The copy has no history. A test that only asks Git fails there, the control goes red and no mutation is judged.
-  const silent = (files) => Object.keys(files).filter((f) => /\b(?:execFileSync|spawnSync|spawn)\('git'/.test(files[f]) && !/'\.git'|'init'|'rev-parse'/.test(files[f]));
+  // Each test says it for itself; what lies outside them is a helper, which the file says it for.
+  const calls = /\b(?:execFile|exec|spawn)(?:Sync)?\(\s*['"`]git\b/, says = /'\.git'|'init'|'--is-inside-work-tree'/;
+  const silent = (files) => Object.keys(files).filter((f) => {
+    const tests = files[f].match(/^test\([\s\S]*?^\}\);$/gm) ?? [], helpers = tests.reduce((text, one) => text.replace(one, ''), files[f]);
+    return tests.some((one) => calls.test(one) && !says.test(one)) || (calls.test(helpers) && !says.test(files[f]));
+  });
   const names = fs.readdirSync(__dirname).filter((f) => f.endsWith('.test.js'));
   assert.deepEqual(silent(Object.fromEntries(names.map((f) => [f, fs.readFileSync(path.join(__dirname, f), 'utf8')]))), []);
-  const call = "execFileSync('git', ['ls-files'], { cwd: root });";
-  assert.deepEqual(silent({ 'asks.test.js': call, 'guards.test.js': "if (fs.existsSync(path.join(root, '.git'))) " + call }), ['asks.test.js']);
+  const call = "execFileSync('git', ['ls-files'], { cwd: root });", inTest = (text) => `test('files', () => {\n  ${text}\n});\n`;
+  const guards = inTest("if (fs.existsSync(path.join(root, '.git'))) " + call);
+  assert.deepEqual(silent({
+    'guards.test.js': guards, 'helper.test.js': `const files = () => ${call}\n` + guards, 'none.test.js': inTest("spawnSync('node', ['git'])"),
+    'asks.test.js': inTest(call), 'one.test.js': guards + inTest(call), 'outside.test.js': `const files = () => ${call}\n`,
+    'words.test.js': inTest("execSync('git ls-files')"), 'head.test.js': inTest("spawnSync('git', ['rev-parse', 'HEAD'])"), 'later.test.js': inTest('execFile("git", ["log"], done)'),
+  }), ['asks.test.js', 'one.test.js', 'outside.test.js', 'words.test.js', 'head.test.js', 'later.test.js']);
 });
 
 test('mutation filters choose by mutated file and expected title and refuse what matches nothing', () => {

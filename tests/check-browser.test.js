@@ -2029,7 +2029,8 @@ test('with phaseDeadline each phase gets the whole deadline, so a long run of qu
   // Four phases of 600 ms: 2.4 s in all, over the 1.5 s deadline, none over it alone.
   const quick = [['film export a', 600], ['film export b', 600], ['film export c', 600], ['film export d', 600]];
   assert.equal(await run(true, quick), 'done');
-  assert.equal(await run(false, quick), 'browser: timed out after 1500 ms during film export c');
+  // The start takes its share of the deadline too, so the phase it ends in depends on the machine.
+  assert.match(await run(false, quick), /^browser: timed out after 1500 ms during film export [abc]$/);
   assert.equal(await run(true, [['film export a', 300], ['film export hung', 4000]]), 'browser: timed out after 1500 ms during film export hung');
 });
 
@@ -3267,16 +3268,19 @@ test('checkPlayFixture records parameter-slider session preservation and fails w
       ...override,
     },
   });
+  // Whether each browser it opens is told to clean up whole or fail.
+  const must = [];
   const deps = (played) => ({
     dir,
-    edge: async () => played,
-    exportFilm: async () => ({ bytes: Buffer.from('mp4') }),
-    still: async () => ({ bytes: Buffer.from('png') }),
-    replay: async () => ({ match: true, detail: 'ok', frames: [{ frame: 0, psnr: 50 }] }),
+    edge: async (page, options) => { must.push(options.mustCleanUp); return played; },
+    exportFilm: async (target, film, options) => { must.push(options.mustCleanUp); return { bytes: Buffer.from('mp4') }; },
+    still: async (outer, name, seed, t0, width, options) => { must.push(options.mustCleanUp); return { bytes: Buffer.from('png') }; },
+    replay: async (file, { browser }) => { must.push(browser.mustCleanUp); return { match: true, detail: 'ok', frames: [{ frame: 0, psnr: 50 }] }; },
   });
 
   const okReport = {};
   await checkPlayFixture(okReport, { timeoutMs: 60000 }, deps(makePlayed()));
+  assert.deepEqual(must, Array(7).fill(true), 'its page, its film and still, their replays, and those of the two files its buttons saved');
   assert.deepEqual(okReport.playFixture.paramChange, {
     ticks: 10, nextTick: 11, inputs: 4, param: 16, frameMatch: true, stateUnchanged: true,
     note: 'Session played again to tick 10 with the new parameters; state may differ where a parameter feeds step.',
@@ -3375,6 +3379,14 @@ test('browser --only validates scopes and keeps full runs default', () => {
   const bad = spawnSync(process.execPath, [path.resolve(__dirname, '..', 'tools', 'check-browser.js'), '--only', 'bogus', '--json'], { encoding: 'utf8', input: '' });
   assert.equal(bad.status, 1);
   assert.equal(JSON.parse(bad.stdout).ok, false);
+});
+
+test('browser --only fixtures runs on its own, up to opening Edge', () => {
+  const missing = path.join(os.tmpdir(), 'no-edge-here', 'msedge.exe');
+  const run = spawnSync(process.execPath, [path.resolve(__dirname, '..', 'tools', 'check-browser.js'), '--only', 'fixtures', '--edge', missing], { encoding: 'utf8', input: '' });
+  assert.equal(run.status, 1);
+  assert.ok(run.stderr.includes(missing), run.stderr.slice(0, 500));
+  assert.doesNotMatch(run.stderr, /is not a function|circular dependency/);
 });
 
 test('browser --only scopes checkPage, runBrowserCheck, runAll, and the summary without breaking full runs', async (t) => {

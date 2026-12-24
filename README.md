@@ -37,7 +37,7 @@ Taste stays yours. Artifex assumes no subject, brings no house style and never s
 
 ## Install
 
-You need Node.js 22 or later. SVG files and pages need nothing else. PNG and MP4 files are drawn in the browser already on your machine: Microsoft Edge, which every release is tested with, or Chrome or Chromium, where saving films has not been tested. There is no account, no service and no package to install.
+You need Node.js 22 or later. SVG files and pages need nothing else. PNG and MP4 files are drawn in the browser already on your machine: Microsoft Edge, which every release is tested with, or Chrome or Chromium, where saving films has not been tested. There is no account, no service and no package to install. The commands below download Artifex with Git, so they need it installed.
 
 Claude Code:
 

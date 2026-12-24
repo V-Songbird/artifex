@@ -5897,6 +5897,13 @@ const MUTATIONS = [
     expect: 'a film whose recipe was drawn on a canvas that the browser lost is not called different: the page says that it lost it',
   },
   {
+    why: 'the browser check does not wait for the cleanup of the browser that films its play fixture',
+    file: 'tools/check-browser.js',
+    from: '(target, { scale: 1 }, { ...options, mustCleanUp: true });',
+    to: '(target, { scale: 1 }, options);',
+    expect: 'checkPlayFixture records parameter-slider session preservation and fails when moving a slider resets or mismatches',
+  },
+  {
     why: 'a joined film whose manifest covers less than it holds is compared as if whole',
     file: 'tools/replay.js',
     from: '  coverScenes(bytes, manifest.scenes, hz);\n',
@@ -7674,6 +7681,20 @@ const MUTATIONS = [
     from: "const late = /the recorder took up to \\d+ ms to accept a frame/.test(error.message) ? 'recorder' : 'drawing';",
     to: "const late = 'drawing';",
     expect: 'a forced WebM run records again only when the page refuses a recording as behind schedule, three recordings at most',
+  },
+  {
+    why: 'the browser check starts before its exports exist, so --only fixtures fails at once',
+    file: 'tools/check-browser.js',
+    from: 'module.exports = {\n  parseArgs, findEdge,',
+    to: 'if (require.main === module) require(\'./film-cli.js\');\nmodule.exports = {\n  parseArgs, findEdge,',
+    expect: 'browser --only fixtures runs on its own, up to opening Edge',
+  },
+  {
+    why: 'the lint\'s scan looks ahead to the end of the line for each string it passes',
+    file: 'tools/js-comments.js',
+    from: '  const q = src[at];\n  let j = at + 1;\n',
+    to: '  const q = src[at];\n  let j = at + 1;\n  src.slice(at).search(/[\\r\\n]/);\n',
+    expect: 'lint: scanning a long one-line source takes time in step with its length',
   },
   {
     why: 'the browser check accepts a decoded frame that looks more like its neighbour, so a film shifted by a frame passes',

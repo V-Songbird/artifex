@@ -236,12 +236,13 @@ test('lint: scanning a long one-line source takes time in step with its length',
   const { scan } = require('../tools/js-comments.js');
   // Strings and regular expressions on one line: a scan that looks ahead to the
   // line's end for each literal takes sixteen times as long for four times the
-  // line. The fastest of up to seven alternating runs, so warm-up and load even
-  // out; a run over two seconds already shows the cost and stops the repeats.
+  // line. The fastest of up to fifteen alternating runs, short enough for some to
+  // pass between two stalls of a busy machine; from the third on, a long line
+  // over half a second shows the cost and stops the repeats.
   const best = [Infinity, Infinity];
-  for (let round = 0; round < 7 && (!round || Math.max(...best) < 2e9); round++) {
+  for (let round = 0; round < 3 || (round < 15 && best[1] < 5e8); round++) {
     for (const k of [0, 1]) {
-      const n = 10000 * (1 + 3 * k), src = "var a = 'x' + \"y\" + /z/g.test(b); ".repeat(n);
+      const n = 2000 * (1 + 3 * k), src = "var a = 'x' + \"y\" + /z/g.test(b); ".repeat(n);
       const start = process.hrtime.bigint();
       assert.equal(scan(src).length, n * 4);
       best[k] = Math.min(best[k], Number(process.hrtime.bigint() - start));
