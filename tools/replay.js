@@ -232,12 +232,20 @@ function replaySvg(bytes, manifest, piece) {
 }
 
 // A film is compared at most this many frames, first and last included, each
-// decoded frame against its redraw and its neighbours' at 240 pixels wide.
+// decoded frame against its redraw and other frames' at 240 pixels wide.
 // Measured in installed Edge, every example's own film decoded at 39 to 54 dB
 // from its redraw on a GPU canvas, and a film of the next seed had frames at
 // 3 to 23 dB in every example whose drawing uses the seed.
 const FILM_FRAMES = 24;
 const FILM_FLOOR_DB = 30;
+// A decoded frame is another frame's when that one's redraw lies nearer to it by
+// more than this. Only a colour that changes by 8 levels or more between the two
+// redraws counts: a codec rounds a smaller change away, or leaves it for a later
+// frame. Measured in installed Edge on 89 films, most of them barely moving,
+// grainy or at a named low bit rate: no frame read on time lay nearer another's
+// redraw by more than 0.013 dB, where with every colour counted one lay nearer by
+// 36 dB, and every film frozen on its first frame was refused.
+const FILM_NEARER_DB = 0.05;
 
 /** The frames a film replay compares: every one up to FILM_FRAMES, else that many spread evenly. */
 function filmFrames(n) {
@@ -272,8 +280,9 @@ function filmPlan(bytes, manifest, piece, frames = null) {
 
 // Serialized into the page. The saved film is decoded there, and each named
 // frame, read through a VideoFrame, is compared with its redraw at the recipe
-// on a GPU canvas, as the export draws, and with its neighbours' redraws. Drawn
-// pixels are taken over black, as every film is. A joined film's scene starts
+// on a GPU canvas, as the export draws, and with the redraws of the frames beside
+// it and of every other frame compared. Drawn pixels are taken over black, as
+// every film is. A joined film's scene starts
 // at the film's frame `first`. The page keeps one object URL for `bytes`, so
 // the scenes of a joined film share it; it lasts as long as the page. A browser
 // that loses its graphics process loses that canvas too, which reads back empty
@@ -306,11 +315,24 @@ async function compareFilm(bytes, recipe, frames, first = 0) {
   let lost = false;
   full.addEventListener?.('contextlost', () => { lost = true; });
   const shrink = (source) => { sg.clearRect(0, 0, w, h); sg.drawImage(source, 0, 0, w, h); return sg.getImageData(0, 0, w, h).data; };
-  const drawn = (i) => { fg.clearRect(0, 0, W, H); api.render.drawFrame(fg, p, solved, heads[i], { scale: recipe.film.scale, shutter: recipe.film.shutter }); return shrink(full); };
-  const psnr = (got, want) => {
+  const redraws = new Map();
+  const drawn = (i) => {
+    if (!redraws.has(i)) { fg.clearRect(0, 0, W, H); api.render.drawFrame(fg, p, solved, heads[i], { scale: recipe.film.scale, shutter: recipe.film.shutter }); redraws.set(i, shrink(full)); }
+    return redraws.get(i);
+  };
+  // With `other`, another frame's redraw, a colour it changes by under 8 levels counts as unchanged.
+  const psnr = (got, own, other = own) => {
     let se = 0;
-    for (let k = 0; k < got.length; k += 4) for (let c = 0; c < 3; c++) se += (got[k + c] - (want[k + c] * want[k + 3]) / 255) ** 2;
+    for (let k = 0; k < got.length; k += 4) for (let c = 0; c < 3; c++) {
+      const a = (own[k + c] * own[k + 3]) / 255, b = (other[k + c] * other[k + 3]) / 255;
+      se += (got[k + c] - (Math.abs(b - a) < 8 ? a : b)) ** 2;
+    }
     return se ? +(10 * Math.log10((255 * 255 * got.length * 0.75) / se)).toFixed(2) : 99;
+  };
+  // The frames beside frame i, and the closest to it of the others compared.
+  const near = (got, i) => {
+    const score = (j) => ({ frame: j, psnr: psnr(got, drawn(i), drawn(j)) });
+    return [...[i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map(score), ...frames.filter((j) => Math.abs(j - i) > 1).map(score).sort((a, b) => b.psnr - a.psnr).slice(0, 1)];
   };
   const rows = [];
   for (const i of frames) {
@@ -343,7 +365,7 @@ async function compareFilm(bytes, recipe, frames, first = 0) {
     try { got = shrink(frame); } finally { frame.close(); }
     rows.push({
       frame: i, psnr: psnr(got, drawn(i)),
-      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),
+      neighbours: near(got, i),
     });
   }
   if (rows.some((r) => r.psnr < 30)) await new Promise((resolve) => setTimeout(resolve, 100));
@@ -1182,8 +1204,8 @@ async function hear(client, bytes, recipe, codec, span = null) {
 
 /**
  * A film's verdict from its compared frames: each must decode within
- * FILM_FLOOR_DB of its redraw and at least as close to it as to either
- * neighbour's, a held frame tying with an identical neighbour. `heard`, the
+ * FILM_FLOOR_DB of its redraw, and no other frame's may lie closer to it by over
+ * FILM_NEARER_DB. A held frame ties with an identical neighbour. `heard`, the
  * soundtrack's verdict where there is one, must match too. A row with
  * `seekTimeoutMs` is a frame the browser could not seek to, and one with
  * `readTimeoutMs` a frame it sought to but held nothing to read: neither says
@@ -1204,13 +1226,13 @@ function replayVerdict(rows, heard = null) {
     if (!(r.psnr >= FILM_FLOOR_DB)) {
       return { match: false, detail: `frame ${r.frame} decodes at ${r.psnr} dB from its redraw, under the ${FILM_FLOOR_DB} dB floor` };
     }
-    const closer = r.neighbours.find((n) => n.psnr > r.psnr);
+    const [closer] = r.neighbours.filter((n) => n.psnr > r.psnr + FILM_NEARER_DB).sort((a, b) => b.psnr - a.psnr);
     if (closer) return { match: false, detail: `frame ${r.frame} looks more like frame ${closer.frame} (${closer.psnr} dB) than itself (${r.psnr} dB)` };
   }
   if (heard && !heard.match) return heard;
   if (unread) return unread;
   const worst = Math.min(...rows.map((r) => r.psnr));
-  return { match: true, detail: `${rows.length} frames each within ${FILM_FLOOR_DB} dB of their redraw (worst ${worst} dB) and closest to their own`
+  return { match: true, detail: `${rows.length} frames each within ${FILM_FLOOR_DB} dB of their redraw (worst ${worst} dB) and none taken from another frame`
     + (heard ? '; ' + heard.detail : '') };
 }
 
@@ -1379,11 +1401,24 @@ async function compareWebm(bytes, recipe, frames, seeks) {
   full.width = W; full.height = H;
   const fg = full.getContext('2d');
   const shrink = (source) => { sg.clearRect(0, 0, w, h); sg.drawImage(source, 0, 0, w, h); return sg.getImageData(0, 0, w, h).data; };
-  const drawn = (i) => { fg.clearRect(0, 0, W, H); api.render.drawFrame(fg, p, solved, heads[i], { scale: recipe.film.scale }); return shrink(full); };
-  const psnr = (got, want) => {
+  const redraws = new Map();
+  const drawn = (i) => {
+    if (!redraws.has(i)) { fg.clearRect(0, 0, W, H); api.render.drawFrame(fg, p, solved, heads[i], { scale: recipe.film.scale }); redraws.set(i, shrink(full)); }
+    return redraws.get(i);
+  };
+  // With `other`, another frame's redraw, a colour it changes by under 8 levels counts as unchanged.
+  const psnr = (got, own, other = own) => {
     let se = 0;
-    for (let k = 0; k < got.length; k += 4) for (let c = 0; c < 3; c++) se += (got[k + c] - (want[k + c] * want[k + 3]) / 255) ** 2;
+    for (let k = 0; k < got.length; k += 4) for (let c = 0; c < 3; c++) {
+      const a = (own[k + c] * own[k + 3]) / 255, b = (other[k + c] * other[k + 3]) / 255;
+      se += (got[k + c] - (Math.abs(b - a) < 8 ? a : b)) ** 2;
+    }
     return se ? +(10 * Math.log10((255 * 255 * got.length * 0.75) / se)).toFixed(2) : 99;
+  };
+  // The frames beside frame i, and the closest to it of the others compared.
+  const near = (got, i) => {
+    const score = (j) => ({ frame: j, psnr: psnr(got, drawn(i), drawn(j)) });
+    return [...[i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map(score), ...frames.filter((j) => Math.abs(j - i) > 1).map(score).sort((a, b) => b.psnr - a.psnr).slice(0, 1)];
   };
   const rows = [];
   for (let n = 0; n < frames.length; n++) {
@@ -1405,7 +1440,7 @@ async function compareWebm(bytes, recipe, frames, seeks) {
     try { got = shrink(frame); } finally { frame.close(); }
     rows.push({
       frame: i, psnr: psnr(got, drawn(i)),
-      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),
+      neighbours: near(got, i),
     });
   }
   URL.revokeObjectURL(video.src);

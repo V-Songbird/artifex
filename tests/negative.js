@@ -7986,9 +7986,51 @@ const MUTATIONS = [
   {
     why: 'a film frame closer to its neighbour than to itself still matches',
     file: 'tools/replay.js',
-    from: '    const closer = r.neighbours.find((n) => n.psnr > r.psnr);',
+    from: '    const [closer] = r.neighbours.filter((n) => n.psnr > r.psnr + FILM_NEARER_DB).sort((a, b) => b.psnr - a.psnr);',
     to: '    const closer = null;',
     expect: 'a film matches only where every compared frame is within the floor of its redraw and closest to its own',
+  },
+  {
+    why: 'a film whose codec left a frame a hair nearer another is called different',
+    file: 'tools/replay.js',
+    from: 'n.psnr > r.psnr + FILM_NEARER_DB',
+    to: 'n.psnr > r.psnr',
+    expect: 'a film matches only where every compared frame is within the floor of its redraw and closest to its own',
+  },
+  {
+    why: 'a frame that shows another is told to look like the wrong one',
+    file: 'tools/replay.js',
+    from: ').sort((a, b) => b.psnr - a.psnr);\n    if (closer)',
+    to: ');\n    if (closer)',
+    expect: 'a film matches only where every compared frame is within the floor of its redraw and closest to its own',
+  },
+  {
+    why: 'a film frozen on its first frame matches where each frame changes little from the one before it',
+    file: 'tools/replay.js',
+    from: '    return [...[i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map(score), ...frames.filter((j) => Math.abs(j - i) > 1).map(score).sort((a, b) => b.psnr - a.psnr).slice(0, 1)];\n  };\n  const rows = [];\n  for (const i of frames) {',
+    to: '    return [...[i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map(score), ...frames.filter((j) => Math.abs(j - i) > 1).map(score).sort((a, b) => b.psnr - a.psnr).slice(0, 0)];\n  };\n  const rows = [];\n  for (const i of frames) {',
+    expect: 'replay compares a decoded frame with the frames beside it and the others compared, over the colours that change by 8 levels, and draws each once',
+  },
+  {
+    why: 'a page recording frozen on its first frame matches where each frame changes little from the one before it',
+    file: 'tools/replay.js',
+    from: '    return [...[i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map(score), ...frames.filter((j) => Math.abs(j - i) > 1).map(score).sort((a, b) => b.psnr - a.psnr).slice(0, 1)];\n  };\n  const rows = [];\n  for (let n = 0;',
+    to: '    return [...[i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map(score), ...frames.filter((j) => Math.abs(j - i) > 1).map(score).sort((a, b) => b.psnr - a.psnr).slice(0, 0)];\n  };\n  const rows = [];\n  for (let n = 0;',
+    expect: 'replay compares a decoded frame with the frames beside it and the others compared, over the colours that change by 8 levels, and draws each once',
+  },
+  {
+    why: 'a film that fades slowly is refused, since a codec rounds a small change away',
+    file: 'tools/replay.js',
+    from: 'se += (got[k + c] - (Math.abs(b - a) < 8 ? a : b)) ** 2;\n    }\n    return se ? +(10 * Math.log10((255 * 255 * got.length * 0.75) / se)).toFixed(2) : 99;\n  };\n  // The frames beside frame i, and the closest to it of the others compared.\n  const near = (got, i) => {\n    const score = (j) => ({ frame: j, psnr: psnr(got, drawn(i), drawn(j)) });\n    return [...[i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map(score), ...frames.filter((j) => Math.abs(j - i) > 1).map(score).sort((a, b) => b.psnr - a.psnr).slice(0, 1)];\n  };\n  const rows = [];\n  for (const i of frames) {',
+    to: 'se += (got[k + c] - (Math.abs(b - a) < 0 ? a : b)) ** 2;\n    }\n    return se ? +(10 * Math.log10((255 * 255 * got.length * 0.75) / se)).toFixed(2) : 99;\n  };\n  // The frames beside frame i, and the closest to it of the others compared.\n  const near = (got, i) => {\n    const score = (j) => ({ frame: j, psnr: psnr(got, drawn(i), drawn(j)) });\n    return [...[i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map(score), ...frames.filter((j) => Math.abs(j - i) > 1).map(score).sort((a, b) => b.psnr - a.psnr).slice(0, 1)];\n  };\n  const rows = [];\n  for (const i of frames) {',
+    expect: 'replay compares a decoded frame with the frames beside it and the others compared, over the colours that change by 8 levels, and draws each once',
+  },
+  {
+    why: 'replay draws a frame of a short film again for each frame compared with it',
+    file: 'tools/replay.js',
+    from: '    if (!redraws.has(i)) { fg.clearRect(0, 0, W, H); api.render.drawFrame(fg, p, solved, heads[i], { scale: recipe.film.scale, shutter',
+    to: '    if (true) { fg.clearRect(0, 0, W, H); api.render.drawFrame(fg, p, solved, heads[i], { scale: recipe.film.scale, shutter',
+    expect: 'replay compares a decoded frame with the frames beside it and the others compared, over the colours that change by 8 levels, and draws each once',
   },
   {
     why: 'a film whose pictures match replays as a match whatever its soundtrack',
@@ -8393,18 +8435,18 @@ const MUTATIONS = [
     why: 'replay reads a decoded film frame by drawing the video element, which Edge can convert away from the pixels the film carries',
     file: 'tools/replay.js',
     from: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n'
-      + '    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),\n    });\n  }\n  if (rows.some(',
+      + '    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: near(got, i),\n    });\n  }\n  if (rows.some(',
     to: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n'
-      + '    try { got = shrink(video); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),\n    });\n  }\n  if (rows.some(',
+      + '    try { got = shrink(video); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: near(got, i),\n    });\n  }\n  if (rows.some(',
     expect: 'replay scores each decoded film frame by the pixels its VideoFrame holds, and closes every frame',
   },
   {
     why: 'replay leaves every VideoFrame it reads open, holding decoder memory',
     file: 'tools/replay.js',
     from: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n'
-      + '    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),\n    });\n  }\n  if (rows.some(',
+      + '    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: near(got, i),\n    });\n  }\n  if (rows.some(',
     to: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n'
-      + '    try { got = shrink(frame); } finally { /* left open */ }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),\n    });\n  }\n  if (rows.some(',
+      + '    try { got = shrink(frame); } finally { /* left open */ }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: near(got, i),\n    });\n  }\n  if (rows.some(',
     expect: 'replay scores each decoded film frame by the pixels its VideoFrame holds, and closes every frame',
   },
   {
@@ -8620,8 +8662,8 @@ const MUTATIONS = [
   {
     why: 'replay closes a WebM frame only after a read that succeeds, so a read that throws leaves the VideoFrame open',
     file: 'tools/replay.js',
-    from: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),\n    });\n  }\n  URL.revokeObjectURL',
-    to: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    const got = shrink(frame);\n    frame.close();\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),\n    });\n  }\n  URL.revokeObjectURL',
+    from: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: near(got, i),\n    });\n  }\n  URL.revokeObjectURL',
+    to: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    const got = shrink(frame);\n    frame.close();\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: near(got, i),\n    });\n  }\n  URL.revokeObjectURL',
     expect: 'a WebM frame whose read throws still closes the VideoFrame it was read through',
   },
   {
@@ -12257,8 +12299,8 @@ const MUTATIONS = [
   {
     why: 'compareWebm reads a VideoFrame once without retrying InvalidStateError after a seek',
     file: 'tools/replay.js',
-    from: '    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 100; tries++) {\n      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));\n      try { frame = new VideoFrame(video); } catch (e) { if (e.name !== \'InvalidStateError\') throw e; refused = e; }\n    }\n    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),\n    });\n  }\n  URL.revokeObjectURL(video.src);',
-    to: '    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 1; tries++) {\n      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));\n      try { frame = new VideoFrame(video); } catch (e) { if (e.name !== \'InvalidStateError\') throw e; refused = e; }\n    }\n    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),\n    });\n  }\n  URL.revokeObjectURL(video.src);',
+    from: '    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 100; tries++) {\n      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));\n      try { frame = new VideoFrame(video); } catch (e) { if (e.name !== \'InvalidStateError\') throw e; refused = e; }\n    }\n    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: near(got, i),\n    });\n  }\n  URL.revokeObjectURL(video.src);',
+    to: '    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 1; tries++) {\n      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));\n      try { frame = new VideoFrame(video); } catch (e) { if (e.name !== \'InvalidStateError\') throw e; refused = e; }\n    }\n    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: near(got, i),\n    });\n  }\n  URL.revokeObjectURL(video.src);',
     expect: 'compareWebm retries InvalidStateError up to 100 times, names an unread frame as a mismatch, and fails at once on other errors',
   },
   {

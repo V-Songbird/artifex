@@ -320,12 +320,54 @@ test('a film matches only where every compared frame is within the floor of its 
   const row = (frame, psnr, ...neighbours) => ({ frame, psnr, neighbours: neighbours.map(([f, p]) => ({ frame: f, psnr: p })) });
   assert.equal(FILM_FLOOR_DB, 30);
   const good = [row(0, 45, [1, 40]), row(1, 44, [0, 39], [2, 38]), row(2, 50, [1, 50])];
-  assert.deepEqual(replayVerdict(good), { match: true, detail: '3 frames each within 30 dB of their redraw (worst 44 dB) and closest to their own' },
+  assert.deepEqual(replayVerdict(good), { match: true, detail: '3 frames each within 30 dB of their redraw (worst 44 dB) and none taken from another frame' },
     'a held frame ties with its identical neighbour');
   assert.deepEqual(replayVerdict([row(0, 45), row(3, 29.99, [2, 20])]),
     { match: false, detail: 'frame 3 decodes at 29.99 dB from its redraw, under the 30 dB floor' });
   assert.deepEqual(replayVerdict([row(5, 40, [4, 30], [6, 41])]),
     { match: false, detail: 'frame 5 looks more like frame 6 (41 dB) than itself (40 dB)' });
+  assert.equal(replayVerdict([row(5, 40, [4, 40.05], [6, 40.05])]).match, true, 'a codec leaves a frame this near another');
+  assert.equal(replayVerdict([row(5, 40, [4, 40.06])]).match, false, 'and no nearer');
+  assert.equal(replayVerdict([row(5, 40, [4, 41], [6, 40.5], [0, 60])]).detail, 'frame 5 looks more like frame 0 (60 dB) than itself (40 dB)', 'the nearest is named');
+});
+
+test('replay compares a decoded frame with the frames beside it and the others compared, over the colours that change by 8 levels, and draws each once', async () => {
+  const vm = require('node:vm');
+  // Flat pictures: `colour(i)` is what the recipe draws on frame i, [r, g, b, a], and the film shows frame `shown(i)` in its place, over black.
+  const compared = async (compare, colour, shown) => {
+    const hz = 12, heads = Array.from({ length: 12 }, (_, i) => i);
+    const video = { videoWidth: 1000, videoHeight: 2, time: 0 };
+    let head = 0, drawings = 0;
+    Object.defineProperties(video, {
+      src: { get: () => 'blob:film', set() { setImmediate(() => video.onloadeddata()); } },
+      currentTime: { get: () => video.time, set(s) { video.time = s; setImmediate(() => video.onseeked()); } },
+    });
+    class VideoFrame { constructor(source) { this.at = shown(Math.floor(source.time * hz)); } close() {} }
+    const canvas = () => {
+      let now = [0, 0, 0, 0];
+      return { getContext: () => ({
+        clearRect() {}, drawImage(source) { const film = source instanceof VideoFrame, [r, g, b, a] = colour(film ? source.at : head); now = film ? [r * a / 255, g * a / 255, b * a / 255, 255] : [r, g, b, a]; },
+        getImageData: (x, y, w, h) => { const data = new Uint8ClampedArray(w * h * 4); for (let k = 0; k < data.length; k++) data[k] = now[k % 4]; return { data }; },
+      }) };
+    };
+    const api = { examples: { a: { name: 'a', time: { hz } } }, piece: { validate: (p) => p, atBox: (p) => p, solve: () => ({}) }, render: { playheads: () => heads, drawFrame: (g, p, s, at) => { head = at; drawings++; } } };
+    const rows = await vm.runInNewContext(`(${compare})(new Uint8Array(3), ${JSON.stringify({ piece: 'a', seed: 1, film: { scale: 1 } })}, ${JSON.stringify(heads)}, ${compare === compareWebm ? JSON.stringify(heads.map((i) => (i + 0.5) / hz)) : 0})`, {
+      window: { __artifex: api }, VideoFrame, Blob, clearTimeout, setTimeout: (fn, ms) => (ms === 10000 ? null : setImmediate(fn)),
+      URL: { createObjectURL: () => 'blob:film', revokeObjectURL() {} }, document: { createElement: (tag) => (tag === 'video' ? video : canvas()) },
+    });
+    assert.equal(drawings, 12, 'each frame is drawn once');
+    return replayVerdict(JSON.parse(JSON.stringify(rows))).match;
+  };
+  const blue = (step) => (i) => [90, 90, 90 + step * i, 255], late = (i) => Math.max(0, i - 1);
+  for (const compare of [compareFilm, compareWebm]) {
+    for (const [name, colour, shown, match] of [
+      ['a blue that rises 7 levels a frame, a frame late', blue(7), late, true],
+      ['a blue that rises 8 levels a frame, a frame late', blue(8), late, false],
+      ['the same on time', blue(8), (i) => i, true],
+      ['a blue that rises 1 level a frame, frozen on the first', blue(1), () => 0, false],
+      ['a light that gains 12 levels of opacity a frame, a frame late', (i) => [200, 200, 200, 100 + 12 * i], late, false],
+    ]) assert.equal(await compared(compare, colour, shown), match, name);
+  }
 });
 
 test('a film the browser would not show to its end is not said to differ, unless something else in it does', async (t) => {
@@ -1674,7 +1716,7 @@ test('a film whose pictures match still differs by its soundtrack, and pictures 
   const rows = [{ frame: 0, psnr: 45, neighbours: [] }];
   const heard = { match: true, detail: 'the AAC soundtrack decodes to its recipe\'s 96 samples, every block within 25 dB of the render (worst 30.0 dB)' };
   assert.deepEqual(replayVerdict(rows, heard), {
-    match: true, detail: '1 frames each within 30 dB of their redraw (worst 45 dB) and closest to their own; ' + heard.detail,
+    match: true, detail: '1 frames each within 30 dB of their redraw (worst 45 dB) and none taken from another frame; ' + heard.detail,
   });
   const lost = { match: false, detail: 'the film carries no soundtrack and tone declares one' };
   assert.deepEqual(replayVerdict(rows, lost), lost);
@@ -1954,7 +1996,7 @@ test('a film frame the browser holds nothing to read yet is read again, and one 
   const rows = await late.rows;
   assert.deepEqual(rows.map((r) => [r.frame, r.psnr]), Array.from({ length: 12 }, (_, i) => [i, 99]), 'every frame is compared once it can be read');
   assert.deepEqual(late.count, { made: 12, closed: 12, waits: 36 }, 'three waits a frame, and every frame made is closed');
-  assert.deepEqual(replayVerdict(rows), { match: true, detail: `12 frames each within ${FILM_FLOOR_DB} dB of their redraw (worst 99 dB) and closest to their own` });
+  assert.deepEqual(replayVerdict(rows), { match: true, detail: `12 frames each within ${FILM_FLOOR_DB} dB of their redraw (worst 99 dB) and none taken from another frame` });
   // Frame 7 is never readable: the comparison ends at it, as a row of its own.
   const never = filmOfUnreadyFrames((frame) => (frame === 7 ? NOT_READY() : null));
   const ended = await never.rows;
