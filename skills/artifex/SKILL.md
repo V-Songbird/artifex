@@ -5,7 +5,7 @@ argument-hint: "[what to make or change — optional size, format, seed or style
 license: FSL-1.1-ALv2
 compatibility: Requires Node 22+ and the full Artifex plugin or repository clone. PNG stills, films, --png strips, flash checks and PNG/MP4 replay draw in installed Microsoft Edge (or Chrome/Chromium); doctor says what this machine can export. Zero npm dependencies; no network access required.
 metadata:
-  version: "0.6.0"
+  version: "0.6.1"
 ---
 
 # Artifex

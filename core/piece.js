@@ -869,7 +869,7 @@ const SOURCE_DIGEST = Symbol.for('artifex.sourceDigest');
 // package.json, because core/ is bundled into a single page file by
 // tools/build-page.js and that bundler carries .js modules only. A test holds
 // the two equal, so the literal cannot drift without failing.
-const VERSION = '0.6.0';
+const VERSION = '0.6.1';
 
 /**
  * Resolved render inputs to use with the matching piece source and input data.

@@ -288,7 +288,7 @@ The default bitrate is 0.45 bit per pixel per frame, `width * height * hz * 0.45
 
 The default was chosen in installed Edge 153 on every registered example with a timeline, cues with its film finish, and `tests/fixtures/hatch-film.cjs`, a public fixture that shades a scene with ruled lines 3 design pixels apart, boiling on twos. The hatch fixture is the hardest of them: under 0.45 its decoded frames fell under replay's 30 dB floor, and above it a higher bitrate gained little for a larger file. At the lowest bitrates tried, its film also fell back from the encoder colour route to the GPU conversion. Cues' grain softens into mottling at low bitrates.
 
-A film spends its budget only where its pictures need it, so a grainy or boiling film is large, and a simple one small. Edge can exceed the requested bitrate by up to a fifth on grainy films. Drawing at the default scale costs what the pixels cost: pixel-field, which computes every pixel on the CPU, exports at about 0.05 times real time at 1920 x 1080.
+A film spends its budget only where its pictures need it, so a grainy or boiling film is large, and a simple one small. At a named bitrate too low for it, such a film can lose enough of its grain or lines to fall under replay's 30 dB floor, and `replay` then refuses it and names the bitrate among the causes. Edge can exceed the requested bitrate by up to a fifth on grainy films. Drawing at the default scale costs what the pixels cost: pixel-field, which computes every pixel on the CPU, exports at about 0.05 times real time at 1920 x 1080.
 
 ### Film length and the soundtrack's edit list
 

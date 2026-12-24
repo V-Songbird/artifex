@@ -8341,18 +8341,25 @@ const MUTATIONS = [
     expect: 'PNG replay bounds the saved frame itself even at high PSNR',
   },
   {
+    why: 'a film that a low bit rate spoiled is told every cause but that one',
+    file: 'tools/replay.js',
+    from: "result.type === 'mp4' ? ', saved at too low a --bitrate' : ''",
+    to: "''",
+    expect: 'a DIFFERS verdict names a browser, a GPU and --raster as causes only for a file a browser replays, and --bitrate only for a film saved at one',
+  },
+  {
     why: 'a replay that differs leaves the GPU and --raster out of its causes',
     file: 'tools/replay.js',
     from: ' or browser, drawn with another --raster or differently by the GPU',
     to: ' or browser',
-    expect: 'a DIFFERS verdict names a browser, a GPU and --raster as causes only for a file a browser replays',
+    expect: 'a DIFFERS verdict names a browser, a GPU and --raster as causes only for a file a browser replays, and --bitrate only for a film saved at one',
   },
   {
     why: 'a replay in Node names a browser among the causes of its difference',
     file: 'tools/replay.js',
     from: "made by another version${result.type === 'svg' ? '' : ",
     to: "made by another version${result.type === 'none' ? '' : ",
-    expect: 'a DIFFERS verdict names a browser, a GPU and --raster as causes only for a file a browser replays',
+    expect: 'a DIFFERS verdict names a browser, a GPU and --raster as causes only for a file a browser replays, and --bitrate only for a film saved at one',
   },
   {
     why: 'a PNG closer to a neighbouring frame than to its own still matches',

@@ -1846,7 +1846,7 @@ async function main(args = process.argv.slice(2), run = replay, dir) {
     if (failed) process.exitCode = 1;
     return;
   }
-  const differs = `DIFFERS: the file is not what its recipe draws on Artifex ${VERSION}, so it was changed after export, made by another version${result.type === 'svg' ? '' : ' or browser, drawn with another --raster or differently by the GPU'}, or its piece has changed since`;
+  const differs = `DIFFERS: the file is not what its recipe draws on Artifex ${VERSION}, so it was changed after export, made by another version${result.type === 'svg' ? '' : ' or browser, drawn with another --raster or differently by the GPU'}${result.type === 'mp4' ? ', saved at too low a --bitrate' : ''}, or its piece has changed since`;
   // A film the browser would not show to its end was not judged there, so nothing says that it changed.
   const unread = 'not compared to its end, so neither a match nor a difference';
   say(`replay: ${result.file} (${result.type}, ${made}): ${result.match ? 'matches' : result.unread === undefined ? differs : unread}; ${result.detail}`);

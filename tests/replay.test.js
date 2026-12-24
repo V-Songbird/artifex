@@ -2286,7 +2286,7 @@ test('under --json a joined film\'s verdict and scene lines go to stderr and std
   assert.deepEqual(errors, []);
 });
 
-test('a DIFFERS verdict names a browser, a GPU and --raster as causes only for a file a browser replays', async (t) => {
+test('a DIFFERS verdict names a browser, a GPU and --raster as causes only for a file a browser replays, and --bitrate only for a film saved at one', async (t) => {
   const dir = scratch(t);
   const logged = [];
   const errors = [];
@@ -2300,10 +2300,10 @@ test('a DIFFERS verdict names a browser, a GPU and --raster as causes only for a
   fs.writeFileSync(file, renderVector(loadExternal(modulePath, dir).piece, { t: 0.5 }).svg.replace('#123456', '#123457'));
   await main([file, '--piece', modulePath], replay, dir);
   assert.match(logged[0], /: DIFFERS: .*, made by another version, or its piece has changed since; byte \d+ of \d+ differs/);
-  for (const type of ['png', 'mp4', 'webm']) {
+  for (const [type, rate] of [['png', ''], ['mp4', ', saved at too low a --bitrate'], ['webm', '']]) {
     errors.length = 0;
     await main(['a.' + type, '--json'], async () => ({ file: 'a.' + type, type, manifest: { piece: 'a', seed: 3 }, match: false, detail: 'd' }), dir);
-    assert.match(errors[0], /, made by another version or browser, drawn with another --raster or differently by the GPU, or its piece has changed since; d$/, type);
+    assert.ok(errors[0].endsWith(', made by another version or browser, drawn with another --raster or differently by the GPU' + rate + ', or its piece has changed since; d'), errors[0]);
   }
 });
 

@@ -24,6 +24,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { fakeAudio, fakeCanvas } = require('./fake-media.js');
 const { nullSurface } = require('../tools/bench.js');
+const { VERSION } = require('../core/piece.js');
 
 const RELEASE = 'd3b0849e1cd6c3c56339a491a10bd9f12dc5803f';
 const RELEASE_NAME = 'v0.6.0';
@@ -146,6 +147,19 @@ function compare(cases, sets = SETS) {
 }
 
 const opts = { skip: NO_HISTORY };
+
+// What this code draws otherwise than the release on purpose, each with a call that shows it. Emptied when RELEASE moves.
+const MEANT = [
+  ['fabrik keeps a chain within its bend limit where its end already touches the target', (load) => load('armature.js').fabrik([[0, 0], [1, 0], [1, 1], [2, 1]], [2, 1], { maxBend: 0.5 })],
+];
+
+test('code that draws otherwise than the last release does not carry its number, since a file names the version that made it', opts, () => {
+  for (const [what, run] of MEANT) {
+    const was = outcome(run, SETS.released), now = outcome(run, SETS.working);
+    assert.ok(!was.threw && !now.threw && differ(was.value, now.value), `${what}: this code draws it as ${RELEASE_NAME} did, so it does not belong in MEANT`);
+    assert.notEqual(`v${VERSION}`, RELEASE_NAME, `${what}: a file that this code saves would say that ${RELEASE_NAME} made it`);
+  }
+});
 
 test(`the release ${RELEASE_NAME} is in this clone`, opts, () => {
   assert.ok(fs.existsSync(path.join(releaseDir(), 'core', 'render.js')));

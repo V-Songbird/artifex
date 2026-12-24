@@ -563,7 +563,7 @@ test('replay prints a joined film\'s verdict and a line for each scene', async (
   assert.equal(out.length, 1, 'stdout holds the report alone');
   assert.equal(JSON.parse(out[0]).scenes.length, 2, 'and it parses as JSON');
   assert.deepEqual(lines, [
-    `replay: j.mp4 (mp4, 2 scenes): DIFFERS: the file is not what its recipe draws on Artifex ${require('../core/piece.js').VERSION}, so it was changed after export, made by another version or browser, drawn with another --raster or differently by the GPU, or its piece has changed since; scene 2 (b) differs: frame 3 is off`,
+    `replay: j.mp4 (mp4, 2 scenes): DIFFERS: the file is not what its recipe draws on Artifex ${require('../core/piece.js').VERSION}, so it was changed after export, made by another version or browser, drawn with another --raster or differently by the GPU, saved at too low a --bitrate, or its piece has changed since; scene 2 (b) differs: frame 3 is off`,
     '  scene 1, frames 0 to 29 (a seed 5): matches; fine',
     '  scene 2, frames 30 to 44 (b seed 5): DIFFERS; frame 3 is off',
   ]);
