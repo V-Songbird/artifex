@@ -140,13 +140,13 @@ A fixed source, seed, set of controls and machine give the same frame at the sam
 - `require('artifex-engine')`, the workbench: open a piece, sample it, save versions and compare files. See [work on a piece in Node](docs/apis/work.md).
 - `require('artifex-engine/core/<file>.js')`, the drawing, geometry, colour, time and sound modules.
 
-A browser page can load the modules from an ES module CDN with no install step:
+A browser page can load the modules with no install step, from an ES module CDN that takes them from a release on GitHub:
 
 ```html
 <canvas id="art" width="400" height="300"></canvas>
 <script type="module">
-  import { validate, solve } from 'https://esm.sh/artifex-engine@0.6.1/core/piece.js';
-  import { drawFrame } from 'https://esm.sh/artifex-engine@0.6.1/core/render.js';
+  import { validate, solve } from 'https://esm.sh/gh/V-Songbird/artifex@v0.6.1/core/piece.js';
+  import { drawFrame } from 'https://esm.sh/gh/V-Songbird/artifex@v0.6.1/core/render.js';
 
   const piece = validate({
     name: 'first',
