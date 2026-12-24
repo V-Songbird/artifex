@@ -38,6 +38,7 @@ const { film: playFilm, digest } = require('../core/play.js');
 const EXAMPLES = require('../examples/index.js');
 const { loadExternal, callerDirectory, inLibrary, slash, quote, outRoot, editionAround } = require('./piece-input.js');
 const { recipeOptions } = require('./lib/settings.js');
+const { SETTLE } = require('./stitch.js');
 const { bundle, html } = require('./build-page.js');
 const { pngManifest, webmManifest, webmBlockTimes, ebmlHead } = require('../core/export.js');
 const { waitFor, evaluate, evaluateInPieces, pageErrors, saveReport, TIMEOUT_MS, timeoutArg, rasterArg, withRaster } = require('./lib/edge-cdp.js');
@@ -1157,17 +1158,19 @@ function samePackets(bytes, made, span = null) {
  * `measured`. The rules of soundVerdict allow for most of what a codec loses,
  * not for all of it. So a soundtrack they refuse in a block, with its length and
  * channels right, is asked once more, exactly: one whose packets are those its
- * recipe encodes to is its recipe's, whatever the codec lost.
+ * recipe encodes to is its recipe's, whatever the codec lost. So is a joined
+ * film's scene too short for the join to leave any of its sound to be judged,
+ * whose verdict is otherwise neither a match nor a difference.
  */
 async function hear(client, bytes, recipe, codec, span = null) {
   // In pieces: about 13 numbers per block pass the 4 MiB one reply may carry
   // at about 5 minutes of film.
   const s = await evaluateInPieces(client, '(' + compareSound.toString() + ')(' + ['window.__replayBytes', recipe, SOUND_BLOCK, JSON.stringify(codec), SOUND_BAND, SOUND_FLATNESS, JSON.stringify(SOUND_CUT), JSON.stringify(SOUND_VOICE), SOUND_MASK_DB[codec], JSON.stringify(span), JSON.stringify(SOUND_SPARSE)].join(', ') + ')');
-  const measured = {}, heard = soundVerdict(s, codec, measured);
-  if (heard.match || s.error || s.channels[0] !== s.channels[1] || s.length[0] !== s.length[1]) return { s, heard, measured };
+  const measured = {}, heard = soundVerdict(s, codec, measured), none = heard.match && !s.blocks.length;
+  if ((heard.match && !none) || s.error || s.channels[0] !== s.channels[1] || s.length[0] !== s.length[1]) return { s, heard, measured };
   const packets = samePackets(bytes, await evaluateInPieces(client, '(' + recipeSound.toString() + ')(' + JSON.stringify(codec) + ')'), span);
-  if (!packets) return { s, heard, measured };
   const name = codec === 'mp4a' ? 'AAC' : codec;
+  if (!packets) return { s, heard: none ? { match: false, unread: 'sound', detail: `the scene is too short for the join to leave any of its ${name} sound to be judged, and its packets are not the ones this browser encodes its recipe to` } : heard, measured };
   return { s, measured: { packets }, heard: { match: true, detail: `${span ? `the scene's ${name} sound` : `the ${name} soundtrack`} is the one its recipe encodes to, byte for byte (${packets} packets)` } };
 }
 
@@ -1599,6 +1602,46 @@ function dumpSound(dump, s, verdict, codec, wavs, shift = 0) {
 }
 
 /**
+ * Refuse a joined film whose manifest `scenes` say less than its `bytes` hold,
+ * since the rest would be compared with nothing. As stitch writes them, they
+ * hold every frame in order at `hz`. Each scene's sound starts on its first
+ * frame or less than a packet after it, and is judged over all that the join
+ * leaves it: from past the packets that the scene before still reaches, to the
+ * packet that the next scene's sound starts in.
+ */
+function coverScenes(bytes, scenes, hz) {
+  const refuse = (what) => { throw new Error(`replay: the joined film's manifest ${what}, so part of the film would be compared with nothing; join its scenes again with artifex stitch`); };
+  const { tracks } = readMp4(bytes), video = tracks.find((t) => t.kind === 'vide'), audio = tracks.find((t) => t.kind === 'soun'), held = video ? video.samples : 0;
+  const starts = [0];
+  for (const [k, scene] of scenes.entries()) {
+    const frames = scene.frames ?? [];
+    if (frames[0] !== starts[k] || !Number.isInteger(frames[1]) || frames[1] <= frames[0]) refuse(`gives scene ${k + 1} the frames ${JSON.stringify(frames)}, not those from ${starts[k]}`);
+    starts.push(frames[1]);
+  }
+  if (starts.at(-1) !== held) refuse(`ends at frame ${starts.at(-1)} of the ${held} the film holds`);
+  if (!audio) return;
+  // Where each packet of the soundtrack starts, and where the last one ends. Its one edit skips the first scene's priming.
+  const first = audio.edits[0].mediaTime, edges = [0], sample = (frame) => (frame * audio.timescale) / hz;
+  for (const [count, length] of audio.deltas) for (let i = 0; i < count; i++) edges.push(edges.at(-1) + length);
+  // The first packet of each scene.
+  const packets = [];
+  for (const [k, scene] of scenes.entries()) {
+    const at = scene.sound?.at, packet = edges.findLastIndex((edge) => edge <= first + at);
+    // As joinSound does: the scene before keeps its packets up to where this one's first must go, and may end a fraction of a sample short of it.
+    const until = first + sample(starts[k]) - (first + at - edges[packet]);
+    const joined = k ? packet > packets[k - 1] && edges[packet - 1] < until && edges[packet] > until - 1 : at === 0;
+    if (!Number.isInteger(at) || !joined) refuse(`starts scene ${k + 1}'s sound at sample ${at}, where no join puts it`);
+    packets.push(k && packet);
+  }
+  for (const [k, { sound: { at, judged } }] of scenes.entries()) {
+    const zero = first + at, end = k + 1 < scenes.length ? edges[packets[k + 1]] : first + sample(starts[k + 1]);
+    const to = Math.max(0, Math.min(Math.round(((starts[k + 1] - starts[k]) / hz) * audio.timescale), Math.floor(end - zero)));
+    const from = k ? Math.min(to, Math.max(0, edges[Math.min(packets[k] + SETTLE[audio.codec], edges.length - 1)] - zero)) : 0;
+    if (!Array.isArray(judged) || judged[0] !== from || judged[1] !== to) refuse(`has scene ${k + 1}'s sound judged over ${JSON.stringify(judged)}, not over ${JSON.stringify([from, to])}`);
+  }
+}
+
+/**
  * A joined film from `npm run stitch`, each scene replayed against its own
  * recipe. A scene's piece is the module passed with --piece whose piece has the
  * scene's name, else the registered example of that name. Scenes drawn by
@@ -1620,6 +1663,7 @@ async function replayScenes(file, bytes, manifest, options, cwd) {
     if (!pages.has(external)) pages.set(external, []);
     pages.get(external).push({ k, manifest: scene.recipe, piece, session, scene: { ...scene, total } });
   }
+  coverScenes(bytes, manifest.scenes, hz);
   // Every scene's --dump is checked before the first page opens.
   if (options.dump) {
     const films = [...pages.values()].flat(), dir = path.resolve(cwd, options.dump);
@@ -1775,7 +1819,7 @@ async function main(args = process.argv.slice(2), run = replay, dir) {
 }
 
 module.exports = {
-  fileType, manifestOf, pieceFor, replaySvg, filmPlan, filmFrames, replayVerdict, compareFilm, replay, parseArgs, main, FILM_FLOOR_DB,
+  fileType, manifestOf, pieceFor, replaySvg, filmPlan, filmFrames, coverScenes, replayVerdict, compareFilm, replay, parseArgs, main, FILM_FLOOR_DB,
   soundPlan, compareSound, recipeSound, samePackets, hear, soundWav, soundVerdict, SOUND_BLOCK, SOUND_FLOOR_DB, SOUND_GATE_DB, SOUND_BAND, SOUND_FLATNESS, SOUND_NOISE_DB, SOUND_VOICE, SOUND_MASK_DB, SOUND_CUT, SOUND_SPARSE, SOUND_NEAR_DB, SOUND_SPILL_DB,
   pngPlan, pngVerdict, comparePng, webmPlan, compareWebm, decodedFrame, scanFilm, PNG_FLOOR_DB, sendBytes,
   frameChange, activityLag, scanText, SCAN_WIDTH, LAG_FRAMES, USAGE,

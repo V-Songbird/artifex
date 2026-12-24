@@ -600,6 +600,26 @@ test('replay encodes the recipe\'s sound again only when its rules refuse a bloc
   }
 });
 
+test('a joined film\'s scene too short for any of its sound to be judged matches by its packets, and is otherwise neither a match nor a difference', async (t) => {
+  const dir = scratch(t), piece = voicedPiece(dir, 'short');
+  fs.writeFileSync(piece, fs.readFileSync(piece, 'utf8').replace('duration: 1,', 'duration: 1 / 6,'));
+  const loaded = loadExternal(piece, dir).piece, options = { aac: false }, one = await filmOf(loaded, { ...options, hear: true });
+  const file = path.join(dir, 'joined.mp4');
+  fs.writeFileSync(file, stitch([0, 1].map((i) => ({ name: `${i}.mp4`, bytes: one }))).bytes);
+  // Its sound starts 640 of its 8000 samples late, and the packets that the scene before still reaches are longer than the rest.
+  assert.deepEqual(manifestOf(fs.readFileSync(file)).manifest.scenes[1].sound.judged, [7360, 7360]);
+  const made = await recipeSoundInPage(recipeSound, loaded, { codec: 'Opus', options });
+  const run = (sound) => replay(file, { piece, withEdge: standInEdge(file, undefined, sound).withEdge, browser: { edge: path.join(dir, 'no-edge.exe') } });
+  const same = await run({ made });
+  assert.deepEqual([same.match, same.unread], [true, undefined], same.detail);
+  assert.match(same.scenes[1].detail, /; the scene's Opus sound is the one its recipe encodes to, byte for byte \(\d+ packets\)$/);
+  for (const [what, other] of [['another packet', { ...made, packets: made.packets.with(3, made.packets[4]) }], ['no encoder', null]]) {
+    const unheard = await run({ made: other });
+    assert.deepEqual([unheard.match, unheard.unread, unheard.scenes.map((s) => s.match)], [false, 'sound', [true, false]], what);
+    assert.equal(unheard.detail, 'scene 2 (short) was not compared to its end: the scene is too short for the join to leave any of its Opus sound to be judged, and its packets are not the ones this browser encodes its recipe to', what);
+  }
+});
+
 /** The stand-in page's WAV named `name`: its name, then more bytes than one reply may carry. */
 const standInWav = (name) => Buffer.concat([Buffer.from('RIFF ' + name), Buffer.alloc(PIECE_CHARS)]);
 // A decoded frame: a PNG's signature and IHDR, 32 x 18, then its name, long enough to cross in pieces.
@@ -608,7 +628,8 @@ const standInFrame = (seconds) => Buffer.concat([Buffer.from([137, 80, 78, 71, 1
 /**
  * A stand-in for withEdge whose page answers each evaluation by its kind: every
  * frame at 40 dB, a soundtrack of one 1024-sample block 30 dB from its render,
- * a joined film's scene where its span says, and each WAV as standInWav. A
+ * a joined film's scene where its span says and with no block where it says
+ * that none of its sound is judged, and each WAV as standInWav. A
  * value read in pieces is handed back by slices, and a reply past PIECE_CHARS
  * characters is refused, as Node's WebSocket refuses one past 4 MiB. `calls`
  * records the compareSound calls, the WAVs asked for, the seconds each decoded
@@ -638,7 +659,8 @@ function standInEdge(file, calls = { sound: [], wav: [], frames: [], pages: 0 },
       if (sound.error) return { error: sound.error };
       const span = JSON.parse(/, (null|\{[^{}]*\}), (?:null|\{[^{}]*\})\)$/.exec(expression)[1]);
       return {
-        gain: 1, limited: 0, rate: 48000, block: 1024, cut: null, channels: [2, 2], blocks: sound.blocks || [[1, 0.001, 0, 0, 0, -1, 0, 0, 0]],
+        gain: 1, limited: 0, rate: 48000, block: 1024, cut: null, channels: [2, 2],
+        blocks: span && span.to <= span.from ? [] : sound.blocks || [[1, 0.001, 0, 0, 0, -1, 0, 0, 0]],
         ...(span ? { length: [span.total, span.total], span: { from: span.from, to: span.from + 1024, of: span.to } } : { length: sound.length || [1024, 1024] }),
       };
     }

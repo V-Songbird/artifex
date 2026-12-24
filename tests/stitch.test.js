@@ -51,6 +51,16 @@ function samplesOf(bytes, kind) {
   return t.positions.map((at, i) => [...bytes.subarray(at, at + t.sizes[i])]);
 }
 
+/** The film `bytes` written again with the packets that `change` makes of its soundtrack's. */
+function resounded(bytes, change) {
+  const { manifest, tracks: [v, a] } = readMp4(bytes), whole = (kind) => samplesOf(bytes, kind).map((d) => Uint8Array.from(d));
+  return muxMp4({
+    video: { width: v.width, height: v.height, timescale: v.timescale, delta: v.deltas[0][1], avcC: v.avcC, samples: whole('vide').map((data, i) => ({ data, key: v.keys.includes(i + 1) })) },
+    audio: { codec: a.codec === 'Opus' ? 'opus' : 'mp4a', entry: a.entry, sampleRate: a.timescale, samples: change(whole('soun')), priming: a.edits[0].mediaTime },
+    manifest,
+  });
+}
+
 const named = (...films) => films.map((bytes, i) => ({ name: `${'abcd'[i]}.mp4`, bytes }));
 
 function grab(fn) {
@@ -151,6 +161,10 @@ test('films that one decoder cannot play alike, or that Artifex did not export, 
   // past the whole of a one-frame scene's 800.
   const [nine, one, after] = await Promise.all([scene('a', 0.15, { hz: 60 }), scene('b', 1 / 60, { hz: 60 }), scene('c', 0.5, { hz: 60 })].map((p) => filmOf(p)));
   assert.match(grab(() => stitch(named(nine, one, after))).message, /^stitch: b\.mp4 is shorter than the packet its sound would start in, so none of its sound would be heard;/);
+  // At this rate the ticks of 13 frames add up to 6 ms less than their sound, so the export's own check misses a packet cut from its end.
+  const [slow, next] = await Promise.all([13, 1].map((n) => filmOf(scene('s' + n, n / 1.0005, { hz: 1.0005 })))), cut = resounded(slow, (packets) => packets.slice(0, -1));
+  assert.equal(stitch(named(slow, next)).joins.length, 1);
+  assert.match(grab(() => stitch(named(cut, next))).message, /^stitch: a\.mp4's soundtrack ends before its last frame, so the sound of the film after it would start early; export it again$/);
 });
 
 test('the command joins the films it names into the file -o names, never over one of them', async (t) => {
@@ -318,6 +332,69 @@ test('replay plans each scene of a joined film against its own frame range', asy
   assert.deepEqual(filmPlan(bytes, second.recipe, pieces[1], second.frames), Array.from({ length: 15 }, (_, i) => i), 'frames counted from the scene\'s first');
   assert.deepEqual(filmPlan(bytes, first.recipe, pieces[0], first.frames).length, 24);
   assert.throws(() => filmPlan(bytes, second.recipe, pieces[1], [40, 55]), /the scene holds 5 of the 15 frames its manifest names/);
+});
+
+test('replay takes the manifest of every join, and refuses one that covers less than its film before it opens a browser', async (t) => {
+  const joined = async (aac, hz, ...frames) => stitch(named(...await Promise.all(frames.map((n, i) => filmOf(scene('s' + i, n / hz, { hz }), { aac }))))).bytes;
+  const covers = (bytes, change = () => {}) => {
+    const { scenes } = readMp4(bytes).manifest, { hz } = scenes[0].recipe.film;
+    change(scenes);
+    replayTool.coverScenes(bytes, scenes, hz);
+    return scenes;
+  };
+  // Scenes of under a packet of sound to 2 s, at rates whose frames are whole samples and at some whose are not.
+  let unjudged = 0;
+  for (const aac of [true, false]) {
+    for (const [hz, ...frames] of [[30, 30, 15, 21], [24, 4, 4, 4], [25, 5, 30, 3], [29.97, 3, 3, 58], [23, 7, 1, 2, 9], [60, 1, 2, 1, 40]]) {
+      unjudged += covers(await joined(aac, hz, ...frames)).filter(({ sound: { judged: [from, to] } }) => from === to).length;
+    }
+  }
+  assert.ok(unjudged > 5, 'scenes too short for any of their sound to be judged are among them: ' + unjudged);
+  const silent = stitch(named(...await Promise.all([15, 15].map((n, i) => filmOf(scene('s' + i, n / 30, { sound: false }))))));
+  covers(silent.bytes);
+  // An Opus soundtrack whose first packet is shorter than the others.
+  const even = await filmOf(scene('s0', 1), { aac: false });
+  covers(stitch(named(resounded(even, (packets) => [Uint8Array.of(0xf4, 0), ...packets]), even)).bytes);
+  for (const [aac, size] of [[true, 1024], [false, 960]]) {
+    const bytes = await joined(aac, 30, 30, 15, 21), refused = (change, what) => assert.throws(() => covers(bytes, change), (error) => {
+      assert.ok(error.message.startsWith("replay: the joined film's manifest " + what), error.message);
+      assert.ok(error.message.endsWith(', so part of the film would be compared with nothing; join its scenes again with artifex stitch'), error.message);
+      return true;
+    });
+    refused((s) => s.pop(), 'ends at frame 45 of the 66 the film holds');
+    refused((s) => s.splice(1, 1), 'gives scene 2 the frames [45,66], not those from 30');
+    refused((s) => { s[1].frames = [30, 30]; }, 'gives scene 2 the frames [30,30], not those from 30');
+    refused((s) => { s[2].frames = [45, 67]; }, 'ends at frame 67 of the 66 the film holds');
+    refused((s) => { delete s[0].frames; }, 'gives scene 1 the frames [], not those from 0');
+    const [{ sound: { judged: [, end] } }, { sound: { at, judged: [from, to] } }] = covers(bytes), pair = JSON.stringify([from, to]);
+    refused((s) => { delete s[1].sound; }, "starts scene 2's sound at sample undefined, where no join puts it");
+    refused((s) => { s[0].sound.at = 1; }, "starts scene 1's sound at sample 1, where no join puts it");
+    for (const other of [at + size, at - size, at + 0.5, String(at)]) refused((s) => { s[1].sound.at = other; }, `starts scene 2's sound at sample ${other}, where no join puts it`);
+    refused((s) => { s[1].sound.at = s[2].sound.at; }, "starts scene 2's sound at sample ");
+    for (const judged of [undefined, [to, to], [to, from], [from + 1, to], [from, to - 1], [from - 1, to], [from, to + 1]]) {
+      refused((s) => { s[1].sound.judged = judged; }, `has scene 2's sound judged over ${JSON.stringify(judged)}, not over ${pair}`);
+    }
+    refused((s) => { s[0].sound.judged = [1, end]; }, `has scene 1's sound judged over [1,${end}], not over [0,${end}]`);
+    refused((s) => { s[2].sound.judged[1]--; }, "has scene 3's sound judged over ");
+  }
+
+  // Two scenes cannot start in one packet: the first of them would have none of its own.
+  const brief = await joined(true, 60, 9, 30), { at: later } = covers(brief)[1].sound;
+  assert.throws(() => covers(brief, (s) => { s.splice(1, 1, { frames: [9, 10], sound: { at: later, judged: [0, 0] } }, { ...s[1], frames: [10, 39] }); }), new RegExp(`starts scene 3's sound at sample ${later}, where no join puts it`));
+  // The third scene of this Opus film starts on a whole packet: a sample sooner would be before its first frame.
+  const exact = await joined(false, 30, 30, 15, 21);
+  assert.equal(covers(exact)[2].sound.at, 72000);
+  assert.throws(() => covers(exact, (s) => { s[2].sound.at--; }), /starts scene 3's sound at sample 71999, where no join puts it/);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-stitch-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'joined.mp4'), settle = await filmOf(validate(EXAMPLES.settle), {}, { scale: 0.1 });
+  const text = Buffer.from(stitch(named(settle, settle)).bytes).toString('latin1');
+  fs.writeFileSync(file, Buffer.from(text.replace('"frames":[144,288]', '"frames":[144,280]'), 'latin1'));
+  let opened = 0;
+  await assert.rejects(replayTool.replay(file, { withEdge: async () => { opened++; }, browser: { edge: path.join(dir, 'no-edge.exe') } }),
+    { message: "replay: the joined film's manifest ends at frame 280 of the 288 the film holds, so part of the film would be compared with nothing; join its scenes again with artifex stitch" });
+  assert.equal(opened, 0, 'no browser opened');
 });
 
 test('replay refuses a joined film whose scene names a piece it cannot find, and a film of one piece given two', async (t) => {

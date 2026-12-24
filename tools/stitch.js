@@ -169,6 +169,8 @@ function joinSound(scenes, starts, hz) {
       media += durations[j];
     }
     if (packets.length === kept) throw new Error(`stitch: ${s.name} is shorter than the packet its sound would start in, so none of its sound would be heard; lengthen it or export it with a neighbouring scene`);
+    // One that ends a fraction of a sample early has only rounded its own length.
+    if (k + 1 < plan.length && media <= until - 1) throw new Error(`stitch: ${s.name}'s soundtrack ends before its last frame, so the sound of the film after it would start early; export it again`);
     const to = Math.max(0, Math.min(length, Math.floor((k + 1 < plan.length ? media : first + samples(starts[k + 1])) - zero)));
     // The packets just after a join are decoded with the scene before's state.
     const from = Math.min(to, k ? Math.max(0, opened - zero) : 0);
@@ -424,4 +426,4 @@ function main(args = process.argv.slice(2), cwd = callerDirectory(), open = null
 
 if (require.main === module) cli(main);
 
-module.exports = { stitch, stitchFile, parseArgs, main, measureJoins, USAGE };
+module.exports = { stitch, stitchFile, parseArgs, main, measureJoins, SETTLE, USAGE };
