@@ -1903,8 +1903,11 @@ test('a film of blank frames the browser stops seeking at frame 7 is a named mis
  * VideoFrame throws `fail(frame, reads)`, the error of the `reads`th read since
  * the seek to `frame`, or none. Resolves to the rows, or rejects with the
  * page's error, and `count`: frames made and closed, and retry waits (20 ms) asked.
+ * With `differs` the film's frames are white, and `lose` loses the canvas that the
+ * recipe is drawn on: 'flag' as the canvas says when asked, 'event' as it says
+ * itself, only once the page waits for it; `settles()` counts those waits (100 ms).
  */
-function filmOfUnreadyFrames(fail) {
+function filmOfUnreadyFrames(fail, { differs = false, lose } = {}) {
   const vm = require('node:vm');
   const hz = 12, heads = Array.from({ length: 12 }, (_, i) => i / hz);
   const count = { made: 0, closed: 0, waits: 0 };
@@ -1921,19 +1924,26 @@ function filmOfUnreadyFrames(fail) {
     }
     close() { count.closed++; }
   }
-  const canvas = () => ({ getContext: () => ({ clearRect() {}, drawImage() {}, getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }) }) });
+  let settles = 0, say = () => {}, white = false;
+  const canvas = () => ({
+    addEventListener: (type, heard) => { if (type === 'contextlost' && lose === 'event') say = heard; },
+    getContext: () => ({
+      clearRect() {}, drawImage: (source) => { white = differs && source instanceof VideoFrame; }, isContextLost: () => lose === 'flag',
+      getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4).fill(white ? 255 : 0) }),
+    }),
+  });
   const api = { examples: { a: { name: 'a', time: { hz } } }, piece: { validate: (p) => p, atBox: (p) => p, solve: () => ({}) }, render: { playheads: () => heads, drawFrame() {} } };
   const recipe = JSON.stringify({ piece: 'a', seed: 1, film: { scale: 1 } });
   // Every wait runs at once and is counted by its length, so no clock decides a
   // result; the 10 s seek wait never runs out, since the element always seeks.
   const globals = {
     window: { __artifex: api }, VideoFrame, Blob, clearTimeout,
-    setTimeout: (fn, ms) => { if (ms === 10000) return null; if (ms === 20) count.waits++; return setTimeout(fn, 0); },
+    setTimeout: (fn, ms) => { if (ms === 10000) return null; if (ms === 20) count.waits++; if (ms === 100) { settles++; say(); } return setTimeout(fn, 0); },
     URL: { createObjectURL: () => 'blob:film', revokeObjectURL() {} },
     document: { createElement: (tag) => (tag === 'video' ? video : canvas()) },
   };
   const frames = heads.map((_, i) => i);
-  return { count, rows: vm.runInNewContext(`(${compareFilm})(new Uint8Array(3), ${recipe}, ${JSON.stringify(frames)}, 0)`, globals).then((rows) => JSON.parse(JSON.stringify(rows))) };
+  return { count, settles: () => settles, rows: vm.runInNewContext(`(${compareFilm})(new Uint8Array(3), ${recipe}, ${JSON.stringify(frames)}, 0)`, globals).then((rows) => JSON.parse(JSON.stringify(rows))) };
 }
 
 const NOT_READY = () => Object.assign(new Error('Failed to construct \'VideoFrame\': Invalid source state'), { name: 'InvalidStateError' });
@@ -1956,6 +1966,16 @@ test('a film frame the browser holds nothing to read yet is read again, and one 
     unread: 7,
     detail: 'frame 7 cannot be read: the browser held no frame of the film to read 2 s after it finished seeking to it (Failed to construct \'VideoFrame\': Invalid source state; readyState 4, currentTime 0.625)',
   });
+});
+
+test('a film whose recipe was drawn on a canvas that the browser lost is not called different: the page says that it lost it', async () => {
+  for (const lose of ['event', 'flag']) {
+    await assert.rejects(filmOfUnreadyFrames(() => null, { differs: true, lose }).rows, { message: 'replay: the browser lost the canvas it drew the recipe on' }, lose);
+  }
+  const differs = filmOfUnreadyFrames(() => null, { differs: true });
+  assert.deepEqual([(await differs.rows).map((r) => r.psnr), differs.settles()], [Array(12).fill(0), 1], 'the browser is given time to say so once');
+  const same = filmOfUnreadyFrames(() => null);
+  assert.deepEqual([(await same.rows).map((r) => r.psnr), same.settles()], [Array(12).fill(99), 0], 'and none when no frame differs');
 });
 
 test('a film frame whose read fails for any other reason than holding no frame yet fails at once and is not read again', async () => {

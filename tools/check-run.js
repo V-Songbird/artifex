@@ -98,7 +98,8 @@ async function stripInPage(bytes, type, frames, hz, cell, measure, columns, labe
   const cols = Math.min(columns, frames.length), rows = Math.ceil(frames.length / cols);
   const strip = document.createElement('canvas');
   strip.width = cols * cell; strip.height = rows * (ch + label);
-  const sg = strip.getContext('2d');
+  // In memory, as the measured cell is: a browser that loses its graphics process would leave it empty.
+  const sg = strip.getContext('2d', { willReadFrequently: true });
   sg.fillStyle = '#fff'; sg.fillRect(0, 0, strip.width, strip.height);
   sg.font = '11px sans-serif'; sg.textBaseline = 'middle';
   const cells = [];

@@ -533,6 +533,16 @@ const LOST = 'lost its graphics process while it drew';
 /** The error withEdge and warmEdge drop a browser with, whose `lostGraphics` says what it did. */
 const lostGraphics = (what = LOST) => Object.assign(new Error('browser: ' + what), { lostGraphics: what });
 
+/**
+ * Whether Canvas2D draws in the page's memory, once the page has drawn and read
+ * back its first two small canvases. Calls `lose`, when given, with what the
+ * browser did when that takes FIRST_DRAWING_MS.
+ */
+async function firstDrawing(client, lose) {
+  const slow = lose && setTimeout(lose, FIRST_DRAWING_MS, 'drew nothing for ' + FIRST_DRAWING_MS / 1000 + ' s');
+  try { return await evaluate(client, SAME_RASTER); } finally { clearTimeout(slow); }
+}
+
 /** Say that `command` drops a browser for `what` it did, and draws again in another. */
 function sayAgain(command, what = LOST) {
   console.error((command ?? 'browser') + ': the browser ' + what + '; drawing again in a new one');
@@ -583,8 +593,8 @@ async function closeOwned(profile, WebSocket, found, boundMs = 3000) {
 }
 
 /**
- * End the browser that owns `profile` and remove the profile, waiting for
- * neither longer than `limitMs`. The browser names every process it runs, and
+ * End the browser that owns `profile` and remove the profile, waiting up to
+ * `limitMs` at each step. The browser names every process it runs, and
  * each is killed in that moment: none keeps drawing a page that hangs, and none
  * is another program's. One that gives no answer is ended through `own()`, the
  * id of the browser process this one started, while it still runs. A profile
@@ -744,12 +754,11 @@ async function inOneEdge(page, options, work) {
     // only it, stopped with its tree, frees the profile when a busy renderer
     // keeps Browser.close from ending it. The port is the unique profile's, so
     // the process is ours; cleanup asks again before it kills by this id.
-    const processes = async () => {
+    const processes = async (limit = signal) => {
       if (!version.webSocketDebuggerUrl) return {};
-      try { return await processesOf(version.webSocketDebuggerUrl, AbortSignal.any([signal, AbortSignal.timeout(3000)]), options.WebSocket); } catch { signal.throwIfAborted(); return {}; }
+      try { return await processesOf(version.webSocketDebuggerUrl, limit, options.WebSocket); } catch { signal.throwIfAborted(); return {}; }
     };
-    const listed = await processes();
-    browserPid = listed.browser;
+    browserPid = (await processes(AbortSignal.any([signal, AbortSignal.timeout(3000)]))).browser;
     let target;
     while (!target) {
       const response = await fetch(endpoint + '/json/list', { signal });
@@ -777,14 +786,13 @@ async function inOneEdge(page, options, work) {
     if (options.force) await client.send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + FORCED[options.force].install + ')();' });
     await confirmRaster(client, options, context);
     const last = options.once || options.lost, lose = (what) => controller.abort(lostGraphics(what));
-    if (listed.graphics && !(last && options.recovers)) {
-      // The page draws first: a browser without a graphics card can end a few
-      // graphics processes as it starts, and answers once it has settled on one.
+    if (version.webSocketDebuggerUrl && !(last && options.recovers)) {
+      // The page draws first: a browser can list no graphics process before it
+      // needs one, and without a graphics card can end a few as it starts. It
+      // answers once it has settled on one.
       context.phase = 'first drawing';
-      const slow = last ? undefined : setTimeout(lose, FIRST_DRAWING_MS, 'drew nothing for ' + FIRST_DRAWING_MS / 1000 + ' s');
-      let memory;
-      try { memory = await evaluate(client, SAME_RASTER); } finally { clearTimeout(slow); }
-      if (!(last && memory)) graphics = watchGraphics(await processes(), lose, child.pid, options.platform);
+      const memory = await firstDrawing(client, last ? undefined : lose);
+      if (!(last && memory)) graphics = watchGraphics(await processes(AbortSignal.any([signal, AbortSignal.timeout(FIRST_DRAWING_MS)])), lose, child.pid, options.platform);
     }
     context.phase = 'page navigation';
     const navigation = await client.send('Page.navigate', { url: server.url });
@@ -951,5 +959,5 @@ module.exports = {
   FORCED, TIMEOUT_MS, RASTER, rasterArg, withRaster, SAME_RASTER, confirmRaster, timeoutArg,
   browserCandidates, findEdge, browserArgs, connectCDP, exceptionText, pageRefusal, evaluate,
   PIECE_CHARS, evaluateInPieces, servePage, stopBrowser, stopRelaunched, removeProfile, removeLeft, dropBrowser, keepConnections,
-  processesOf, watchGraphics, lostGraphics, sayAgain, withEdge, pageErrors, waitFor, saveReport,
+  processesOf, watchGraphics, lostGraphics, firstDrawing, sayAgain, withEdge, pageErrors, waitFor, saveReport,
 };

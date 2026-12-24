@@ -12,7 +12,7 @@ const { EventEmitter, once } = require('node:events');
 const { spawn, spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const edge = require('../tools/lib/edge-cdp.js');
-const { warmEdge, warmState, launchEdge, idleFor, watchIdle, main, USAGE } = require('../tools/warm-edge.js');
+const { warmEdge, warmState, launchEdge, holdsProfile, idleFor, watchIdle, main, USAGE } = require('../tools/warm-edge.js');
 
 // A call the warm Edge must not take goes to withEdge with the same arguments.
 test('warmEdge leaves to a cold Edge every call that could change the page, or with no warm Edge', async () => {
@@ -177,6 +177,32 @@ test('closeEdge ends a script\'s own browser on Windows as a command\'s is ended
   assert.deepEqual([dropped.length, removed], [2, ['mock-profile', 'mock-profile']]);
 });
 
+test('elsewhere than on Windows a script\'s own browser that does not close is killed after a second', async (t) => {
+  const { closeEdge } = require('../tools/warm-edge.js');
+  const state = { pid: 7, profile: 'mock-profile', version: { webSocketDebuggerUrl: 'ws://127.0.0.1:1/devtools/browser/hung' } };
+  let now = 0, killed = null;
+  t.mock.method(performance, 'now', () => now);
+  await closeEdge(state, {
+    soon: true, platform: 'linux', owns: () => true, alive: () => { now += 100; return killed === null; },
+    cdp: async () => { throw new Error('TimeoutError'); }, kill: async () => { killed = now; }, remove: async () => {},
+  });
+  assert.ok(killed >= 1000 && killed < 2000, 'killed after ' + killed + ' ms');
+});
+
+test('elsewhere than on Windows a browser holds its profile while its process runs on it, whatever lock a crash left', (t) => {
+  const profile = '/tmp/artifex-browser-1-a', line = '/opt/msedge\0--user-data-dir=' + profile + '\0--headless=new\0';
+  const holds = (text, platform = 'linux') => holdsProfile({ pid: 7, profile }, { platform, line: (pid) => { assert.equal(pid, 7); return text; } });
+  let lock = 'host-7';
+  t.mock.method(fs, 'readlinkSync', () => lock);
+  assert.equal(holds(line), true);
+  assert.equal(holds(line.replaceAll('\0', ' '), 'darwin'), true);
+  assert.equal(holds(''), false, 'it has ended, and its lock is still there');
+  assert.equal(holds('rm\0-rf\0' + profile + '\0'), false, 'another program has its process id now');
+  assert.equal(holds(null), true, 'where no command line can be read, the lock says whose the profile is');
+  lock = 'host-8';
+  assert.equal(holds(null), false);
+});
+
 test('watchIdle releases its tab lock in try/finally when close throws', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -231,6 +257,7 @@ test('warmEdge null-guards empty or non-page /json/list responses and falls back
 });
 
 // A warm browser whose graphics process is a real one, `graphics`, that a test ends; `file` names it as start does.
+// Its page draws once `onDrawing` settles. With `stuck` closing it fails, and with `unlisted` it lists no graphics process.
 async function warmBrowser(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-')), profile = path.join(dir, 'profile'), page = {};
   const warm = { profile, file: path.join(dir, 'state.json'), asked: 0, loads: 0, said: [], cold: [], closed: [] };
@@ -244,12 +271,12 @@ async function warmBrowser(t) {
   warm.replace();
   t.after(() => { warm.graphics.kill('SIGKILL'); server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   t.mock.method(console, 'error', (line) => { warm.said.push(line); });
-  t.mock.method(edge, 'processesOf', async () => ({ browser: process.pid, graphics: warm.graphics.pid }));
-  t.mock.method(edge, 'connectCDP', async () => ({
+  t.mock.method(edge, 'processesOf', async () => ({ browser: process.pid, graphics: warm.unlisted ? undefined : warm.graphics.pid }));
+  t.mock.method(edge, 'connectCDP', async (_url, signal) => ({
     onEvent() {}, close() {},
     async send(method, { expression } = {}) {
       if (method === 'Page.navigate') { warm.loads++; delete page.key; return {}; }
-      if (expression === edge.SAME_RASTER) warm.onDrawing?.();
+      if (expression === edge.SAME_RASTER) await warm.onDrawing?.(signal);
       const set = /^globalThis\.__artifexWarmKey = (.*)$/.exec(expression ?? '');
       if (set) page.key = JSON.parse(set[1]);
       return { result: { value: expression === 'globalThis.__artifexWarmKey || null' ? page.key ?? null : true } };
@@ -260,7 +287,7 @@ async function warmBrowser(t) {
   warm.port = state.port;
   const cold = async (html, options, work) => { warm.cold.push(options); return 'cold ' + await work(); };
   warm.held = () => fs.existsSync(path.join(profile, 'artifex-tab.lock'));
-  const close = async (closing, options) => { warm.closed.push([closing.pid, options, warm.held() ? 'tab held' : 'tab free']); if (warm.stuck) throw new Error('still running'); };
+  const close = async (closing, options) => { warm.closed.push([closing.pid, options, warm.held() ? 'tab held' : 'tab free']); if (warm.stuck) throw new Error('edge: could not stop its browser, process 7'); };
   warm.call = (work) => warmEdge('<p>', { command: 'still' }, work, { cold, state, close });
   return warm;
 }
@@ -298,6 +325,32 @@ test('warmEdge draws on a cold Edge what a lost graphics process took with it, a
     for (const call of ['first', 'second']) assert.equal(await warm.call(async () => { draw(); return call; }), call);
     assert.deepEqual([warm.closed, warm.cold], [[], []]);
   });
+  await t.test('a browser that lists no graphics process draws its first small canvas only once, and is watched when it lists one', async (t) => {
+    const warm = await warmBrowser(t);
+    let drawn = 0;
+    warm.onDrawing = () => { drawn++; };
+    warm.unlisted = true;
+    for (const call of ['first', 'second']) assert.equal(await warm.call(async () => call), call);
+    warm.unlisted = false;
+    assert.equal(await warm.call(async () => 'third'), 'third');
+    assert.deepEqual([drawn, warm.closed], [1, []]);
+    warm.replace();
+    assert.equal(await warm.call(async () => 'fourth'), 'cold fourth');
+    assert.deepEqual(warm.closed, CLOSED);
+  });
+  await t.test('a browser that has not drawn its first small canvas in 10 seconds', async (t) => {
+    const warm = await warmBrowser(t), realSetTimeout = globalThis.setTimeout;
+    t.after(() => { globalThis.setTimeout = realSetTimeout; });
+    globalThis.setTimeout = (run, ms, ...rest) => realSetTimeout(run, ms === 10000 ? 0 : ms, ...rest);
+    // It answers at last only when nothing stops it, so a call that waits for it draws there.
+    warm.onDrawing = (signal) => new Promise((resolve, reject) => {
+      realSetTimeout(resolve, 2000).unref();
+      signal.addEventListener('abort', () => reject(signal.reason));
+    });
+    assert.equal(await warm.call(async () => 'whole'), 'cold whole');
+    assert.deepEqual([warm.cold, warm.said], [[{ command: 'still' }], ['still: the browser drew nothing for 10 s; drawing again in a new one']]);
+    assert.deepEqual(warm.closed, CLOSED);
+  });
 });
 
 test('a warm Edge that a call closed no longer runs, whatever program has its process id now', async (t) => {
@@ -307,6 +360,7 @@ test('a warm Edge that a call closed no longer runs, whatever program has its pr
   await warm.lose();
   warm.stuck = true;
   assert.deepEqual(await after(), ['cold drawn', RUNS], 'one that could not be closed still runs');
+  assert.deepEqual(warm.said, ['still: could not stop its browser, process 7'], 'and the command says so');
   warm.stuck = false;
   assert.deepEqual(await after(), ['cold drawn', GONE], 'closed, while Windows still holds its profile');
   const { asked } = warm;
@@ -331,7 +385,8 @@ test('a call ends its connections to a warm Edge it closes, and leaves those to 
 });
 
 // What launchEdge resolves to with a stand-in browser that opens its port; `asked` lists what that port was asked for. A `silent` one never answers.
-async function launched(t, { silent = false, spawnIn, ...options } = {}) {
+// The process started here runs `script`, and with `opens` false opens no port. With `gone` it is a stand-in with this process's id, which ended with that code or, when null, still runs. `started` is given it and its profile.
+async function launched(t, { silent = false, opens = true, spawnIn, gone, started, script = 'setInterval(() => {}, 1000)', ...options } = {}) {
   const asked = [], server = http.createServer((request, res) => { asked.push(request.url); if (!silent) res.end(JSON.stringify({ Browser: 'Edg/1', webSocketDebuggerUrl: 'ws://127.0.0.1:1/browser' })); });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.close(); server.closeAllConnections(); });
@@ -342,9 +397,10 @@ async function launched(t, { silent = false, spawnIn, ...options } = {}) {
       const profile = args.find((arg) => arg.startsWith('--user-data-dir=')).slice('--user-data-dir='.length);
       spawnIn?.(opts.cwd);
       t.after(() => fs.rmSync(profile, { recursive: true, force: true }));
-      fs.writeFileSync(path.join(profile, 'DevToolsActivePort'), server.address().port + '\n/devtools/browser/x');
-      const child = spawn(bin, ['-e', 'setInterval(() => {}, 1000)'], opts);
-      t.after(() => child.kill('SIGKILL'));
+      if (opens) fs.writeFileSync(path.join(profile, 'DevToolsActivePort'), server.address().port + '\n/devtools/browser/x');
+      const child = gone === undefined ? spawn(bin, ['-e', script], opts) : Object.assign(new EventEmitter(), { pid: process.pid, exitCode: gone, signalCode: null });
+      if (gone === undefined) t.after(() => child.kill('SIGKILL'));
+      started?.(child, profile);
       return child;
     },
     ...options,
@@ -357,12 +413,60 @@ test('launchEdge says, within its limit, what a browser that did not start left 
   for (const [options, message, code] of [
     [{ connectCDP: never }, 'edge: Edge did not give its process id within 400 ms'],
     [{ silent: true }, 'edge: Edge did not open its debugging port within 400 ms'],
+    [{ opens: false, script: 'process.exit(3)', timeoutMs: 15000 }, 'edge: Edge exited before it opened its debugging port (3)'],
     [{ spawnEdge: () => { throw denied; } }, 'edge: Edge launch failed: spawn EPERM', 'EPERM'],
     [{ spawnEdge: () => { const child = new EventEmitter(); setImmediate(() => child.emit('error', denied)); return child; } }, 'edge: Edge launch failed: spawn EPERM', 'EPERM'],
   ]) {
     const start = launched(t, { timeoutMs: 400, ...options });
     await assert.rejects(Promise.race([start, delay(20000, 'no answer for 20 s', { ref: false })]), (error) => { assert.deepEqual([error.message, error.code], [message, code]); return true; });
   }
+});
+
+const nameless = async () => ({ send: async () => ({ processInfo: [] }), close() {} }), NAMELESS = 'edge: browser did not report its process id';
+
+test('on Windows launchEdge ends the browser of a launch that failed as a command\'s is ended, one that relaunched itself too, and says what may still run', async (t) => {
+  const LEFT = 'its browser gave no answer and may still run on ';
+  // Its process id is the browser's only while the process started here runs. One that ended with 0 has relaunched itself, and one that ended with 1 has left nothing and is not waited for.
+  for (const [gone, own, left] of [[undefined, true], [0, false], [0, false, LEFT], [1, null]]) {
+    const dropped = [];
+    let at;
+    await assert.rejects(launched(t, {
+      connectCDP: nameless, platform: 'win32', gone, started: (child, profile) => { at = profile; },
+      drop: async (profile, id, options) => { dropped.push([profile, id && id() !== undefined, options]); if (left) throw new Error(left + profile); },
+    }), (error) => { assert.equal(error.message, (gone ? 'edge: Edge exited before it opened its debugging port (1)' : NAMELESS) + (left ? '; ' + left + at : '')); return true; });
+    assert.deepEqual(dropped, [[at, own, { limitMs: 10000 }]]);
+  }
+});
+
+test('elsewhere launchEdge ends the whole group of the process whose launch failed, waits 10 seconds for it, and says when it still runs', async (t) => {
+  for (const stuck of [false, true]) {
+    const asked = [], removed = [];
+    let child, now = 0;
+    const mocks = [
+      t.mock.method(process, 'kill', (pid, signal) => { asked.push([pid, signal]); if (!stuck) child.signalCode = signal; return true; }),
+      t.mock.method(performance, 'now', () => (now += 500)),
+    ];
+    try {
+      await assert.rejects(launched(t, {
+        connectCDP: nameless, platform: 'linux', gone: null, started: (it) => { child = it; }, removeProfile: async (profile, options) => { removed.push(options); },
+      }), { message: NAMELESS + (stuck ? '; could not stop its browser, process ' + process.pid : '') });
+    } finally { for (const { mock } of mocks) mock.restore(); }
+    assert.deepEqual([asked, removed], [[[-process.pid, 'SIGKILL']], stuck ? [] : [{ limitMs: 10000 }]], 'a profile still in use is left');
+  }
+});
+
+test('a launch that failed ends what the process it started had started too, such as the browser behind a script', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-')), file = path.join(dir, 'pid'), browser = () => Number(fs.readFileSync(file, 'utf8'));
+  const alive = () => { try { process.kill(browser(), 0); return true; } catch { return false; } };
+  t.after(() => { try { process.kill(browser(), 'SIGKILL'); } catch { /* it has ended */ } fs.rmSync(dir, { recursive: true, force: true }); });
+  const script = `const fs = require('node:fs'), file = ${JSON.stringify(file)};
+    const { pid } = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
+    fs.writeFileSync(file + '.part', String(pid)); fs.renameSync(file + '.part', file); setInterval(() => {}, 1000);`;
+  // The launch fails once that browser runs.
+  const connectCDP = async (url, signal) => { while (!fs.existsSync(file)) await delay(20, undefined, { signal }); return nameless(); };
+  await assert.rejects(launched(t, { script, connectCDP }), { message: NAMELESS });
+  for (const until = performance.now() + 20000; alive() && performance.now() < until;) await delay(20);
+  assert.equal(alive(), false);
 });
 
 test('a warm Edge takes only the calls whose environment chooses the browser it was started as', async (t) => {

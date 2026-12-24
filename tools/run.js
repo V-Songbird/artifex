@@ -20,7 +20,7 @@
 // the order made. docs/knowledge/command-line-tools.md#one-browser-for-a-script.
 
 const { withEdge, timeoutArg } = require('./check-browser.js');
-const { warmEdge, launchEdge, closeEdge, isClosed } = require('./warm-edge.js');
+const { warmEdge, launchEdge, closeEdge, isClosed, holdsProfile } = require('./warm-edge.js');
 const { keepConnections } = require('./lib/edge-cdp.js');
 const { failure } = require('./record.js');
 
@@ -89,9 +89,9 @@ async function open(options = {}, deps = {}) {
   const connections = keepConnections();
   let state;
   try { state = await launch({ ...browser, owner: process.pid }); } catch (error) { connections.cut(); throw refusal(error); }
-  // A script that ends or throws before close() takes its browser with it, but one that a call closed
-  // may have left its process id to another program by now.
-  const kill = () => { if (!isClosed(state.profile)) { try { process.kill(state.pid); } catch { /* already gone */ } } };
+  // A script that ends or throws before close() takes its browser with it, but one that a call closed,
+  // or that ended by itself, may have left its process id to another program by now.
+  const kill = () => { if (!isClosed(state.profile) && holdsProfile(state)) { try { process.kill(state.pid); } catch { /* already gone */ } } };
   process.once('exit', kill);
 
   const still = tools.still ?? require('./still-cli.js');
@@ -154,8 +154,8 @@ async function open(options = {}, deps = {}) {
       if (!closing) {
         closing = queue.then(async () => {
           ended = true;
-          // Whatever becomes of its browser, the script goes on with what it drew.
-          try { await closeBrowser(state, { soon: true }); } catch (error) { console.error('run: ' + error.message); }
+          // Whatever becomes of its browser, the script goes on with what it drew. One that a call closed needs no closing.
+          try { if (!isClosed(state.profile)) await closeBrowser(state, { soon: true }); } catch (error) { console.error('run: ' + error.message); }
           connections.cut(state.port);
           process.removeListener('exit', kill);
         });

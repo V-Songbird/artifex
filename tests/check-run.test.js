@@ -117,6 +117,17 @@ test('check: a film strip shows nine frames at even times, each shot\'s first an
     [0, 1, 19, 40, 58, 79, 100, 118, 125, 139, 157, 178, 199, 217, 238, 250, 259, 280, 375, 500, 624, 749, 874, 999]);
 });
 
+test('the strip of --check is drawn in memory, where a browser that loses its graphics process cannot empty it', async () => {
+  const asked = [], g = { fillRect() {}, clearRect() {}, drawImage() {}, fillText() {}, getImageData: () => ({}) };
+  const globals = {
+    frameDetail: () => ({ detail: 0.2 }), createImageBitmap: async () => ({ width: 40, height: 30 }), Blob, btoa,
+    document: { createElement: () => ({ getContext: (kind, options) => { asked.push(options?.willReadFrequently); return { ...g }; }, toBlob: (done) => done(new Blob(['a strip'])) }) },
+  };
+  const strip = await require('node:vm').runInNewContext(`(${check.stripInPage})(new Uint8Array(3), "png", [0], 1, ${check.CELL}, ${check.MEASURE}, 4, 16)`, globals);
+  assert.equal(atob(strip.png), 'a strip');
+  assert.deepEqual(asked, [true, true], 'the cell it measures and the strip');
+});
+
 test('film --check: decoded rises fill only spare cells and every shown frame is checked', async () => {
   async function sample(rises, cues = [], shots = null) {
     const report = { frames: 81, hz: 10, sound: { codec: 'mp4a' }, shots };

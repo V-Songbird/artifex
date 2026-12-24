@@ -38,7 +38,7 @@ const STATE = path.join(os.tmpdir(), 'artifex-warm-edge-' + crypto.createHash('s
 const LOCK = 'artifex-tab.lock';
 // Touched as each call takes and leaves the tab: the idle watcher reads its time.
 const USED = 'artifex-last-use';
-// The id of the graphics process that its first call drew on.
+// The id of the graphics process that its first call drew on, 0 while it lists none.
 const DREW = 'artifex-graphics';
 // Marks what Windows still holds of a warm Edge that a call closed, until start or stop removes it.
 const CLOSED = 'artifex-closed';
@@ -129,7 +129,8 @@ async function watchIdle(idleMs, { file = STATE, now = Date.now, wait = delay, c
  * A warm Edge that lost its graphics process is closed, and the call goes to a cold
  * one. Edge gives up the graphics card for good after a few losses and then draws a
  * little differently, so replay would call intact files changed. A loss between two
- * calls shows only in the process's id.
+ * calls shows only in the process's id. One that does not draw its first small
+ * canvas in time is closed too.
  */
 async function warmEdge(page, options, work, { cold = B.withEdge, state = warmState(), close = closeEdge } = {}) {
   // Listeners hear the page from its start, so their call loads it again, as a fresh one does.
@@ -162,12 +163,12 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
       // Runtime.enable repeats messages from earlier calls; this call's start now.
       context.errors.length = 0;
       const url = state.version?.webSocketDebuggerUrl, mark = path.join(state.profile, DREW);
-      let drew = 0;
+      let drew;
       try { drew = Number(fs.readFileSync(mark, 'utf8')); } catch { /* the first call */ }
       // The first call draws a little first: see withEdge.
-      if (!drew) await B.evaluate(client, B.SAME_RASTER);
+      if (drew === undefined) await B.firstDrawing(client, (what) => controller.abort(B.lostGraphics(what)));
       const ids = url ? await B.processesOf(url, signal) : {};
-      if (!drew && ids.graphics) fs.writeFileSync(mark, String(ids.graphics));
+      if (!drew) fs.writeFileSync(mark, String(ids.graphics ?? 0));
       graphics = B.watchGraphics(ids, () => controller.abort(B.lostGraphics()), state.pid);
       replaced = drew > 0 && ids.graphics !== drew;
       if (replaced || graphics.ended()) throw B.lostGraphics();
@@ -187,6 +188,7 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
       ready = true;
     } catch (error) {
       if (signal.aborted && !signal.reason.lostGraphics) throw error;
+      if (signal.aborted && !graphics) B.sayAgain(options.command, signal.reason.lostGraphics);
     }
     // A warm Edge that cannot take the call leaves it to a cold one.
     if (!ready) next = options;
@@ -212,8 +214,13 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
     }
     client?.close();
     if (server) await server.close().catch(() => {});
-    const lost = replaced || graphics?.ended();
-    if (lost) await close(state, { soon: true }).then(() => fs.writeFileSync(path.join(state.profile, CLOSED), '')).catch(() => {});
+    const lost = replaced || graphics?.ended() || Boolean(signal.aborted && signal.reason.lostGraphics);
+    if (lost) {
+      try {
+        await close(state, { soon: true });
+        try { fs.writeFileSync(path.join(state.profile, CLOSED), ''); } catch { /* its profile is gone too */ }
+      } catch (error) { console.error((options.command ?? 'edge') + ': ' + error.message.replace(/^edge: /, '')); }
+    }
     connections.cut(lost ? state.port : undefined);
     release();
   }
@@ -237,7 +244,8 @@ async function launchEdge({
   findEdge = B.findEdge,
   spawnEdge = spawn,
   connectCDP = B.connectCDP,
-  stopProcess = B.stopRelaunched,
+  platform = process.platform,
+  drop = B.dropBrowser,
   removeProfile = B.removeProfile,
   wait = delay,
 } = {}) {
@@ -256,6 +264,7 @@ async function launchEdge({
     child.unref?.();
     for (const until = performance.now() + timeoutMs; !version; await wait(50)) {
       if (spawnError) throw spawnError;
+      if (child.exitCode || child.signalCode) throw new Error('edge: Edge exited before it opened its debugging port (' + (child.signalCode || child.exitCode) + ')');
       const left = until - performance.now();
       if (left <= 0) throw new Error('edge: Edge did not open its debugging port' + within);
       try {
@@ -276,9 +285,21 @@ async function launchEdge({
     } catch (error) { throw signal.aborted ? new Error('edge: Edge did not give its process id' + within) : error; }
     return { pid, port, profile, version, choices: choices() };
   } catch (error) {
-    if (pid && pid !== child?.pid) await stopProcess(pid).catch(() => {});
-    if (child?.pid) await stopProcess(child.pid).catch(() => {});
-    await removeProfile(profile).catch(() => {});
+    const limitMs = 10000, runs = () => child.exitCode == null && child.signalCode == null;
+    try {
+      if (platform === 'win32') {
+        // Edge can relaunch itself. The process started here has then ended with 0, and its id may be another program's by now.
+        await drop(profile, child?.pid && (runs() || child.exitCode === 0) ? () => (runs() ? child.pid : undefined) : null, { limitMs });
+      } else {
+        // It leads a group of its own, with what it started, such as the browser behind a script.
+        if (child?.pid) {
+          try { process.kill(-child.pid, 'SIGKILL'); } catch { /* none of it is left */ }
+          for (const until = performance.now() + limitMs; runs() && performance.now() < until;) await delay(20);
+          if (runs()) throw new Error('could not stop its browser, process ' + child.pid);
+        }
+        await removeProfile(profile, { limitMs });
+      }
+    } catch (left) { error.message += '; ' + left.message; }
     throw error;
   }
 }
@@ -315,22 +336,33 @@ async function stopOld(file = STATE) {
   return true;
 }
 
-/** Whether a live browser process at `state.pid` still holds `state.profile` (SingletonLock on POSIX, locked lockfile + browser image on Windows). */
-function ownsProfile(state) {
-  if (!state || !state.profile || !fs.existsSync(state.profile)) return false;
-  if (process.platform !== 'win32') {
-    try { return fs.readlinkSync(path.join(state.profile, 'SingletonLock')).endsWith('-' + state.pid); } catch { return false; }
-  }
-  const lockfile = path.join(state.profile, 'lockfile');
-  if (!fs.existsSync(lockfile)) return false;
-  let locked = false;
+/** The command line of the process `pid`, outside Windows: '' when it has ended, null when it cannot be read. */
+function commandLine(pid) {
   try {
-    const fd = fs.openSync(lockfile, 'r+');
-    fs.closeSync(fd);
-  } catch (error) {
-    locked = error.code === 'EBUSY' || error.code === 'EPERM';
+    return process.platform === 'linux' ? fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8')
+      : execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 });
+  } catch { return running(pid) ? null : ''; }
+}
+
+/**
+ * Whether the browser `pid` still holds `profile`. On Windows no other program
+ * can open a held profile's lockfile. Elsewhere the process itself says which
+ * profile it was started on. Only where that cannot be read is the lock asked
+ * that names the browser's process, since a crash leaves it behind.
+ */
+function holdsProfile({ pid, profile }, { platform = process.platform, line = commandLine } = {}) {
+  if (platform === 'win32') {
+    try { fs.closeSync(fs.openSync(path.join(profile, 'lockfile'), 'r+')); return false; } catch (error) { return error.code === 'EBUSY' || error.code === 'EPERM'; }
   }
-  if (!locked) return false;
+  const text = line(pid);
+  if (text !== null) return text.includes('--user-data-dir=' + profile);
+  try { return fs.readlinkSync(path.join(profile, 'SingletonLock')).endsWith('-' + pid); } catch { return false; }
+}
+
+/** Whether a live browser process at `state.pid` still holds `state.profile`: on Windows, by its image too. */
+function ownsProfile(state) {
+  if (!state || !state.profile || !holdsProfile(state)) return false;
+  if (process.platform !== 'win32') return true;
   try {
     const out = execFileSync('tasklist', ['/FI', 'PID eq ' + state.pid, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true, timeout: 2000 });
     return /^"(?:msedge|chrome|chromium)(?:\.exe)?"/i.test(out.trim());
@@ -340,9 +372,10 @@ function ownsProfile(state) {
 /**
  * Close launchEdge's browser, if it runs, and remove its profile once no
  * browser holds it. A script's own browser is closed `soon`: on Windows, which
- * can hold a closed browser for minutes, it is ended as a command's is.
+ * can hold a closed browser for minutes, it is ended as a command's is, and
+ * elsewhere it is given a second to close.
  */
-async function closeEdge(state, { soon = false, platform = process.platform, drop = B.dropBrowser, cdp = B.connectCDP, kill = B.stopRelaunched, remove = B.removeProfile, owns = ownsProfile, alive = running, waitMs = 10000 } = {}) {
+async function closeEdge(state, { soon = false, platform = process.platform, drop = B.dropBrowser, cdp = B.connectCDP, kill = B.stopRelaunched, remove = B.removeProfile, owns = ownsProfile, alive = running, waitMs = soon ? 1000 : 10000 } = {}) {
   if (soon && platform === 'win32') return drop(state.profile, () => (owns(state) ? state.pid : undefined));
   let profileBusy = false;
   if (state && alive(state.pid)) {
@@ -442,4 +475,4 @@ if (require.main === module) cli(main);
 /** warmEdge for a call whose work changes the page, such as a film: it always loads the page. */
 const freshEdge = (page, options, work) => warmEdge(page, { ...options, fresh: true }, work);
 
-module.exports = { warmEdge, freshEdge, warmState, launchEdge, closeEdge, isClosed, idleFor, watchIdle, main, IDLE_MS, USAGE };
+module.exports = { warmEdge, freshEdge, warmState, launchEdge, closeEdge, isClosed, holdsProfile, idleFor, watchIdle, main, IDLE_MS, USAGE };

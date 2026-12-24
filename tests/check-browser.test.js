@@ -372,7 +372,8 @@ test('an Edge launcher that exits 0 hands the browser over: the run goes on to i
 // Browsers whose processes are real ones, since withEdge asks the system about
 // them: each launch starts one process for the browser and one for its
 // graphics, which `lose` ends as a driver or the system does. `memory` is the
-// page's answer on where Canvas2D draws; an expression 'wait' is never answered.
+// page's answer on where Canvas2D draws; an expression 'wait' is never answered,
+// nor the question of which processes the browser runs while `mute()` says so.
 async function realBrowsers(t, { memory = false } = {}) {
   const launched = [], asked = [];
   const stand = () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
@@ -390,7 +391,7 @@ async function realBrowsers(t, { memory = false } = {}) {
     constructor(url) { super(url); if (url.includes('/page/')) real.page = this; queueMicrotask(() => this.open()); }
     send(data) {
       const { id, method, params } = JSON.parse(data);
-      if (method === 'SystemInfo.getProcessInfo') this.reply({ id, result: { processInfo: [{ type: 'browser', id: real.own ?? launched.at(-1).browser.pid }, { type: 'GPU', id: real.id() }] } });
+      if (method === 'SystemInfo.getProcessInfo') { if (!real.mute?.()) this.reply({ id, result: { processInfo: [{ type: 'browser', id: real.own ?? launched.at(-1).browser.pid }, { type: 'GPU', id: real.id() }] } }); }
       else if (method !== 'Runtime.evaluate') this.reply({ id, result: {} });
       else if (params.expression !== 'wait' && !real.silent?.()) this.reply({ id, result: { result: { value: memory } } });
       else asked.push(params.expression);
@@ -426,11 +427,22 @@ test('what a browser drew is never handed over once its graphics process has end
     const real = await realBrowsers(t);
     assert.equal(await real.run([async () => { await real.lose(); throw new Error('the canvas is gone'); }, async () => 'whole']), 'whole');
   });
-  await t.test('a browser that cannot draw its first small canvas', async (t) => {
-    const real = await realBrowsers(t), fire = deadlineAtStall(t, 10000);
-    real.silent = () => { if (real.launched.length > 1) return false; fire(); return true; };
-    assert.equal(await real.run([async () => 'whole']), 'whole');
-    assert.deepEqual([real.launched.length, real.said], [2, ['still: the browser drew nothing for 10 s; drawing again in a new one']]);
+  for (const [which, unlisted] of [['', false], [', with no graphics process listed', true]]) {
+    await t.test('a browser that cannot draw its first small canvas' + which, async (t) => {
+      const real = await realBrowsers(t), fire = deadlineAtStall(t, 10000);
+      if (unlisted) real.id = () => 0;
+      real.silent = () => { if (real.launched.length > 1) return false; fire(); return true; };
+      assert.equal(await real.run([async () => 'whole']), 'whole');
+      assert.deepEqual([real.launched.length, real.said], [2, ['still: the browser drew nothing for 10 s; drawing again in a new one']]);
+    });
+  }
+  await t.test('a browser that lists its graphics process only once it has drawn', async (t) => {
+    const real = await realBrowsers(t), listed = real.id;
+    let drew = false;
+    real.id = () => (drew ? listed() : 0);
+    real.silent = () => { drew = true; return false; };
+    assert.equal(await real.run([async () => { await real.lose(); return 'empty'; }, async () => 'whole']), 'whole');
+    assert.deepEqual([real.launched.length, real.said], [2, [AGAIN]]);
   });
   await t.test('nothing is drawn twice while the graphics process runs', async (t) => {
     const real = await realBrowsers(t);
@@ -470,6 +482,15 @@ test('only a graphics process of this system, ended while its browser runs, coun
     const real = await realBrowsers(t);
     await assert.rejects(real.run([async (client) => { await real.crash(); await evaluate(client, 'wait'); }]), /^Error: browser: CDP connection closed/);
     assert.equal(real.launched.length, 1);
+  });
+  await t.test('a browser that draws, and then does not say which processes it runs, is asked for 10 seconds', async (t) => {
+    const real = await realBrowsers(t), { timeout } = AbortSignal;
+    let drew = false;
+    real.silent = () => { drew = true; return false; };
+    real.mute = () => { const now = drew; drew = false; return now; };
+    t.mock.method(AbortSignal, 'timeout', (ms) => timeout.call(AbortSignal, ms === 10000 ? 1 : ms));
+    assert.equal(await real.run([async () => 'whole']), 'whole');
+    assert.deepEqual([real.launched.length, real.said], [1, []]);
   });
   await t.test('an id no process here has, listed by a browser in a container of its own', async (t) => {
     const real = await realBrowsers(t);
@@ -1912,7 +1933,8 @@ test('a timed-out sheet whose relaunched Edge ignores Browser.close stops that b
       else if (method === 'Page.navigate') {
         this.reply({ method: 'Runtime.consoleAPICalled', params: { type: 'debug', args: [{ type: 'string', value: SHEET_PROGRESS + 'frame draw of pixel-field cell 4 of 9' }] } });
         this.reply({ id, result: {} });
-      } else if (method === 'Runtime.evaluate') deadline();
+        this.navigated = true;
+      } else if (method === 'Runtime.evaluate' && this.navigated) deadline();
       else if (method !== 'Browser.close') this.reply({ id, result: {} });
     }
   }
@@ -1955,15 +1977,16 @@ test('cleanup kills a relaunched browser\'s process id only while that browser\'
   });
   await new Promise((resolve) => devtools.listen(0, '127.0.0.1', resolve));
   t.after(() => devtools.close());
-  // The browser reports this id at startup, then exits, and the id now names an
-  // unrelated process: the browser endpoint no longer answers at cleanup.
+  // The browser reports this id at startup, as it opens and once it has drawn,
+  // then exits, and the id now names an unrelated process: the browser endpoint
+  // no longer answers at cleanup.
   const stranger = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: os.tmpdir(), stdio: 'ignore', windowsHide: true });
   t.after(() => { try { process.kill(stranger.pid, 'SIGKILL'); } catch { /* already stopped */ } });
   let asked = 0;
   class Socket extends FakeSocket {
     constructor(url) {
       super(url);
-      const gone = url.includes('/devtools/browser/') && asked++ > 0;
+      const gone = url.includes('/devtools/browser/') && asked++ > 1;
       queueMicrotask(() => (gone ? this.dispatchEvent(new Event('error')) : this.open()));
     }
     send(data) {
@@ -1977,7 +2000,7 @@ test('cleanup kills a relaunched browser\'s process id only while that browser\'
   }, async () => 'done');
   assert.equal(result, 'done');
   assert.doesNotThrow(() => process.kill(stranger.pid, 0), 'the process that took the id is left running');
-  assert.equal(asked, 2, 'cleanup asked the browser endpoint again');
+  assert.equal(asked, 3, 'cleanup asked the browser endpoint again');
 });
 
 test('with phaseDeadline each phase gets the whole deadline, so a long run of quick phases passes and one slow phase fails by name', async (t) => {

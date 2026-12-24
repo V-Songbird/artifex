@@ -12,11 +12,13 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const { open, argsOf } = require('../tools/run.js');
 
 const ROOT = path.join(__dirname, '..');
-const STATE = { pid: 2 ** 22 + 11, port: 1, profile: 'p', version: {} };
+// A browser that runs on a profile of its own, with an id that no process has.
+const STATE = { pid: 2 ** 22 + 11, port: 1, profile: fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-run-')), version: {} };
+test.after(() => fs.rmSync(STATE.profile, { recursive: true, force: true }));
 
 const scratch = (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-run-'));
@@ -296,20 +298,53 @@ test('close never costs the script what it drew: what it cannot end is said, and
   sockets[1].destroy();
 });
 
-test('a script that ends takes its browser with it, but not the program that has the id of a browser closed before', async (t) => {
-  const profile = scratch(t), before = process.listeners('exit'), ended = [];
-  const s = await open({}, { launch: async () => ({ ...STATE, profile }), close: async () => {} });
+/** Hold `profile` as a browser holds its own: Windows lets no one else write its lockfile, and elsewhere its process names it. Resolves to its process id and what lets the profile go. */
+async function hold(t, profile) {
+  if (process.platform === 'win32') {
+    const lock = path.join(profile, 'lockfile');
+    fs.writeFileSync(lock, '');
+    fs.chmodSync(lock, 0o444);
+    return { pid: STATE.pid, letGo: () => fs.chmodSync(lock, 0o666) };
+  }
+  const browser = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', '--', '--user-data-dir=' + profile], { stdio: 'ignore' });
+  t.after(() => browser.kill('SIGKILL'));
+  await once(browser, 'spawn');
+  return { pid: browser.pid, letGo: async () => { browser.kill('SIGKILL'); await once(browser, 'exit'); } };
+}
+
+/** A script's session in a stand-in for its browser: `end` is what runs when the script ends, and `ended` lists the processes it would then have ended. */
+async function ending(t, options) {
+  const profile = scratch(t), before = process.listeners('exit'), ended = [], { kill } = process, { pid, letGo } = await hold(t, profile);
+  const s = await open({}, { launch: async () => ({ ...STATE, pid, profile }), close: async () => {}, ...options });
   const [end] = process.listeners('exit').filter((listener) => !before.includes(listener));
-  t.mock.method(process, 'kill', (pid) => { ended.push(pid); return true; });
+  // Signal 0 only asks whether a process runs.
+  t.mock.method(process, 'kill', (id, signal) => (signal === 0 ? kill(id, 0) : Boolean(ended.push(id))));
+  return { s, profile, pid, letGo, end, ended };
+}
+
+test('a script that ends takes its browser with it, but not the program that has the id of one that ended by itself', async (t) => {
+  const { s, pid, letGo, end, ended } = await ending(t);
   end();
-  assert.deepEqual(ended, [STATE.pid]);
+  assert.deepEqual(ended, [pid], 'while it holds its profile');
+  await letGo();
+  end();
+  assert.deepEqual(ended, [pid], 'once nothing holds it');
+  await s.close();
+});
+
+test('a script that ends takes its browser with it, but not the program that has the id of a browser closed before', async (t) => {
+  const closes = [], { s, profile, pid, letGo, end, ended } = await ending(t, { close: async () => { closes.push('close'); } });
+  end();
+  assert.deepEqual(ended, [pid]);
   fs.writeFileSync(path.join(profile, 'artifex-closed'), '');
   end();
-  assert.deepEqual(ended, [STATE.pid], 'closed by a call, while Windows still holds its profile');
+  assert.deepEqual(ended, [pid], 'closed by a call, while Windows still holds its profile');
+  await letGo();
   fs.rmSync(profile, { recursive: true });
   end();
-  assert.deepEqual(ended, [STATE.pid], 'closed by a call, with no profile left');
+  assert.deepEqual(ended, [pid], 'closed by a call, with no profile left');
   await s.close();
+  assert.deepEqual(closes, [], 'and nothing is asked to close it again');
 });
 
 test('a replay at another seed is ok whatever it finds, unless the film was not compared to its end', async () => {

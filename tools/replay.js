@@ -275,7 +275,9 @@ function filmPlan(bytes, manifest, piece, frames = null) {
 // on a GPU canvas, as the export draws, and with its neighbours' redraws. Drawn
 // pixels are taken over black, as every film is. A joined film's scene starts
 // at the film's frame `first`. The page keeps one object URL for `bytes`, so
-// the scenes of a joined film share it; it lasts as long as the page.
+// the scenes of a joined film share it; it lasts as long as the page. A browser
+// that loses its graphics process loses that canvas too, which reads back empty
+// and says so within 50 ms (LOSS_MS in core/film.js): that is no difference.
 async function compareFilm(bytes, recipe, frames, first = 0) {
   const api = window.__artifex;
   if (!Object.prototype.hasOwnProperty.call(api.examples, recipe.piece)) throw new Error('replay: the page has no piece named ' + JSON.stringify(recipe.piece));
@@ -301,6 +303,8 @@ async function compareFilm(bytes, recipe, frames, first = 0) {
   const full = document.createElement('canvas');
   full.width = W; full.height = H;
   const fg = full.getContext('2d');
+  let lost = false;
+  full.addEventListener?.('contextlost', () => { lost = true; });
   const shrink = (source) => { sg.clearRect(0, 0, w, h); sg.drawImage(source, 0, 0, w, h); return sg.getImageData(0, 0, w, h).data; };
   const drawn = (i) => { fg.clearRect(0, 0, W, H); api.render.drawFrame(fg, p, solved, heads[i], { scale: recipe.film.scale, shutter: recipe.film.shutter }); return shrink(full); };
   const psnr = (got, want) => {
@@ -342,6 +346,8 @@ async function compareFilm(bytes, recipe, frames, first = 0) {
       neighbours: [i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map((j) => ({ frame: j, psnr: psnr(got, drawn(j)) })),
     });
   }
+  if (rows.some((r) => r.psnr < 30)) await new Promise((resolve) => setTimeout(resolve, 100));
+  if (lost || fg.isContextLost?.()) throw new Error('replay: the browser lost the canvas it drew the recipe on');
   return rows;
 }
 
