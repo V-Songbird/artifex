@@ -13648,6 +13648,13 @@ const MUTATIONS = [
     expect: 'films say how much is byte for byte the same before a browser is asked for the rest',
   },
   {
+    why: 'the place of a change in a film is given as if nothing fainter had moved outside it',
+    file: 'tools/lib/changes.js',
+    from: ' changed by more than ${TILE_LEVELS} levels of 255${changed.length ? `, ${inside}` : \'\'}',
+    to: ' changed${changed.length ? `, ${inside}` : ` by more than ${TILE_LEVELS} levels of 255`}',
+    expect: 'films say how much is byte for byte the same before a browser is asked for the rest',
+  },
+  {
     why: 'a sheet prepared for a plotter replays as a match whatever was changed in it',
     file: 'tools/replay.js',
     from: "{ again = sheet; prepared = ' prepared for a plotter'; }",

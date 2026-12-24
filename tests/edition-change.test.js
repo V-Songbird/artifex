@@ -183,7 +183,7 @@ test('films say how much is byte for byte the same before a browser is asked for
   assert.equal(change.compared, 24);
   assert.deepEqual([asked[0].frames[0], asked[0].frames.at(-1), asked[0].bytes], [20, 59, film().length + film({ from: 20, tone: 2 }).length]);
   assert.ok(change.changed.every((f) => f > 40) && change.changed.includes(60));
-  assert.equal(describe(change, 'v1'), `Compared with v1: the first 20 frames are identical. Of 24 later frames compared, ${change.changed.length} changed, inside x 16 to 23, y 8 to 15. The soundtrack changed or was encoded again.`);
+  assert.equal(describe(change, 'v1'), `Compared with v1: the first 20 frames are identical. Of 24 later frames compared, ${change.changed.length} changed by more than 7 levels of 255, inside x 16 to 23, y 8 to 15. The soundtrack changed or was encoded again.`);
   // A film drawn at 2.5 pixels for each of the piece's own units names the place in those units, rounded outwards.
   assert.deepEqual((await filmChange(film(), film({ from: 20 }), open, 25.6)).box, [6, 3, 9, 6]);
   assert.equal(describe({ ...change, identical: 0, compared: 3, changed: [], box: null, sound: 'none' }, 'v1'), 'Compared with v1: of 3 frames compared, none changed by more than 7 levels of 255.');

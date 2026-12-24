@@ -279,7 +279,7 @@ function describe(change, name) {
   if (retimedFrom) return says(`the film went from ${retimedFrom} to ${hz} frames a second, so its frames were not compared.${length}`);
   if (!compared) return says(`${before === after ? 'every frame is' : `the ${plural(identical, 'frame')} they share are`} identical.${length}`);
   const start = identical ? `the first ${identical === 1 ? 'frame is' : `${identical} frames are`} identical. Of ${compared} later` : `of ${compared}`;
-  return says(`${start} frames compared, ${changed.length ? `${changed.length} changed, ${inside}` : `none changed by more than ${TILE_LEVELS} levels of 255`}.${length}`);
+  return says(`${start} frames compared, ${changed.length || 'none'} changed by more than ${TILE_LEVELS} levels of 255${changed.length ? `, ${inside}` : ''}.${length}`);
 }
 
 /**
