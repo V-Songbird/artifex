@@ -44,37 +44,33 @@ async function seekFrame(video, time, from, slack = time - from) {
  * own redraw, `psnr` in dB, and to other frames': `neighbours`. `drawn(j)` is
  * frame j's redraw at the same size, taken over black, as every film is.
  *
- * Frame i is held against each other of `frames`, the ones compared. Only a
- * colour that changes by 8 levels or more between the two redraws tells them
- * apart: a codec rounds a smaller change away, or leaves it for a later frame.
- * `times` is how much nearer the other redraw lies than frame i's own, in squared
- * error over the colours that tell, with 2000 squared levels added to each so
- * that a few colours prove nothing; `psnr` counts every other colour as frame i's
- * own. The closest neighbour is kept, and the one nearer by the most times.
- *
- * Another frame can lie over 5 times nearer only where the colours that are 5
- * levels off or more add up to over 8000 squared levels. Where they do, frame i
- * is also held against those 1, 2, 4... away on each side, as far as the first
- * that `got` plainly is not.
+ * Frame i is held against each other of `frames`, the ones compared, and against
+ * those 1, 2, 4... away on each side, as far as the first that `got` plainly is
+ * not. Only a colour that changes by 8 levels or more between the two redraws
+ * tells them apart: a codec rounds a smaller change away, or leaves it for a
+ * later frame. `times` is how much nearer the other redraw lies than frame i's
+ * own, in squared error over the colours that tell, with 2000 squared levels
+ * added to each so that a few colours prove nothing; `psnr` counts every other
+ * colour as frame i's own. The closest neighbour is kept, and the one nearer by
+ * the most times.
  */
 function likeness(got, i, frames, drawn) {
   const own = drawn(i), dB = (error) => (error ? +(10 * Math.log10((255 * 255 * got.length * 0.75) / error)).toFixed(2) : 99);
-  let whole = 0, far = 0;
+  let whole = 0;
   const against = (j) => {
     const other = drawn(j);
     let mine = 0, its = 0;
-    whole = far = 0;
+    whole = 0;
     for (let k = 0; k < got.length; k += 4) for (let c = 0; c < 3; c++) {
       const a = (own[k + c] * own[k + 3]) / 255, b = (other[k + c] * other[k + 3]) / 255, off = (got[k + c] - a) ** 2;
       whole += off;
-      if (off >= 25) far += off;
       if (Math.abs(b - a) >= 8) { mine += off; its += (got[k + c] - b) ** 2; }
     }
     return mine + its ? { frame: j, psnr: dB(whole - mine + its), times: +((mine + 2000) / (its + 2000)).toFixed(2) } : null;
   };
   against(i);
   const psnr = dB(whole), found = new Map(frames.filter((j) => j !== i).map((j) => [j, against(j)]));
-  if (far > 8000) for (const side of [-1, 1]) {
+  for (const side of [-1, 1]) {
     const next = frames[frames.indexOf(i) + side];
     for (let d = 1; d < Math.abs(next - i); d *= 2) {
       const near = against(i + side * d);

@@ -9,7 +9,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const vm = require('node:vm');
 const { seekFrame, likeness, withSeekFrame } = require('../tools/lib/film-frame.js');
-const { compareFilm, compareWebm, decodedFrame, scanFilm } = require('../tools/replay.js');
+const { compareFilm, compareWebm, decodedFrame, scanFilm, filmFrames, replayVerdict } = require('../tools/replay.js');
 const { stripInPage } = require('../tools/check-run.js');
 const { filmBoxes } = require('../tools/lib/changes.js');
 const { frameDetail } = require('../tools/contact-sheet.js');
@@ -154,18 +154,15 @@ test('a frame is held against the others compared, and against those 1, 2, 4... 
   assert.deepEqual(byNumber(first.asked), [0, 1, 2, 4, 8, 10, 20, 30, 40]);
 });
 
-test('a frame is looked for beyond the others compared only where its own redraw is far enough for another to lie over 5 times nearer', () => {
-  // `n` of 1200 colours are `off` levels from the redraw of a film that holds still.
-  const looked = (n, off) => {
-    const asked = new Set(), picture = (level) => Uint8ClampedArray.from({ length: 1600 }, (_, k) => (k % 4 === 3 ? 255 : k - Math.floor(k / 4) < n ? level : 0));
-    assert.deepEqual(likeness(picture(off), 10, [0, 10, 20], (j) => { asked.add(j); return picture(0); }).neighbours, [], 'nothing tells one frame from another');
-    return byNumber(asked);
-  };
-  const all = [0, 2, 6, 8, 9, 10, 11, 12, 14, 18, 20];
-  assert.deepEqual([looked(0, 0), looked(20, 20)], [[0, 10, 20], [0, 10, 20]], 'its own redraw, or 8000 squared levels from it');
-  assert.deepEqual(looked(21, 20), all, 'and 8400');
-  assert.deepEqual(looked(1200, 4), [0, 10, 20], 'a codec leaves any colour 4 levels off');
-  assert.deepEqual(looked(321, 5), all, '5 levels count');
+test('a film a frame late is refused where all that moves is one pixel, which the others compared do not show', () => {
+  // Pixel j of frame j is a dark grey on black, so a frame lies only 5400 squared levels from the redraw of the one before.
+  const drawn = (j) => Uint8ClampedArray.from({ length: 4 * 47 }, (_, k) => (k % 4 === 3 ? 255 : Math.floor(k / 4) === j ? 30 : 0));
+  const frames = filmFrames(47), read = (shown) => frames.map((i) => ({ frame: i, ...likeness(drawn(shown(i)), i, frames, drawn) }));
+  assert.deepEqual(frames.slice(0, 3), [0, 2, 4], 'every other frame is compared');
+  assert.equal(replayVerdict(read((i) => i)).match, true);
+  const late = read((i) => Math.max(0, i - 1));
+  assert.deepEqual(late[1], { frame: 2, psnr: 32.3, neighbours: [{ frame: 1, psnr: 99, times: 3.7 }] });
+  assert.match(replayVerdict(late).detail, /^23 of the 24 frames compared look more like another frame than themselves; frame 2 looks more like frame 1 /);
 });
 
 test('what a frame owes another counts only the colours that tell the two apart, and only past a codec\'s small change', () => {

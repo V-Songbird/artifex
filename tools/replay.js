@@ -240,12 +240,12 @@ function replaySvg(bytes, manifest, piece) {
 const FILM_FRAMES = 24;
 const FILM_FLOOR_DB = 30;
 // A film shows another frame in a frame's place where one of them lies over
-// FILM_TIMES times nearer another's redraw than its own, by `likeness`, which
-// looks no farther where none could; or where it leans to another's, by over
-// FILM_NEARER_DB, in FILM_LEANING of the frames compared or more, and in two at
-// least. A codec that leaves out fine detail makes frames of a right film lean,
-// where a blur or a fade changes them: of 96 saved at the export's own rate, the
-// furthest had a frame 2.1 times nearer another's, and one of its 24 that leaned.
+// FILM_TIMES times nearer another's redraw than its own, by `likeness`; or where
+// it leans to another's, by over FILM_NEARER_DB, in FILM_LEANING of the frames
+// compared or more, and in two at least. A codec that leaves out fine detail
+// makes frames of a right film lean, where a blur or a fade changes them: of 96
+// saved at the export's own rate, the furthest had a frame 2.1 times nearer
+// another's, and one of its 24 that leaned.
 const FILM_TIMES = 5;
 const FILM_NEARER_DB = 0.5;
 const FILM_LEANING = 1 / 2;
