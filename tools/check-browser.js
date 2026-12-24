@@ -448,7 +448,7 @@ async function inspectFilm(name, force, retry) {
   const frames = [];
   for (const i of [0, Math.floor(heads.length / 2), heads.length - 1]) {
     const from = starts[i], to = starts[i + 1] ?? from + 1 / p.time.hz;
-    const { frame, ...unread } = await seekFrame(video, (from + to) / 2, from, webm ? 0.001 : undefined);
+    const { frame, ...unread } = await seekFrame(video, (from + to) / 2, from, webm ? 0.0005 : undefined);
     if (unread.seekTimeoutMs) throw new Error(name + ': seeking the film to frame ' + i + ' timed out');
     if (!frame) {
       URL.revokeObjectURL(video.src);

@@ -240,12 +240,12 @@ function replaySvg(bytes, manifest, piece) {
 const FILM_FRAMES = 24;
 const FILM_FLOOR_DB = 30;
 // A film shows another frame in a frame's place where one of them lies over
-// FILM_TIMES times nearer another's redraw than its own, by `likeness`; or where
-// it leans to another's, by over FILM_NEARER_DB, in FILM_LEANING of the frames
-// compared or more, and in two at least. A codec that leaves out fine detail
-// makes frames of a right film lean, where a blur or a fade changes them: of 96
-// saved at the export's own rate, the furthest had a frame 2.1 times nearer
-// another's, and one of its 24 that leaned.
+// FILM_TIMES times nearer another's redraw than its own, by `likeness`, which
+// looks no farther where none could; or where it leans to another's, by over
+// FILM_NEARER_DB, in FILM_LEANING of the frames compared or more, and in two at
+// least. A codec that leaves out fine detail makes frames of a right film lean,
+// where a blur or a fade changes them: of 96 saved at the export's own rate, the
+// furthest had a frame 2.1 times nearer another's, and one of its 24 that leaned.
 const FILM_TIMES = 5;
 const FILM_NEARER_DB = 0.5;
 const FILM_LEANING = 1 / 2;
@@ -1319,7 +1319,8 @@ function webmPlan(bytes, manifest, piece) {
 
 // Serialized into the page with seekFrame and likeness. As compareFilm, but each frame of the
 // saved WebM is sought at its second in `seeks` and starts at its second in `starts`,
-// to the millisecond: a recorder's clock can put two frames closer than half of one.
+// to half a millisecond: its blocks count whole ones, and a recorder's clock can put
+// two frames that close.
 async function compareWebm(bytes, recipe, frames, seeks, starts) {
   const api = window.__artifex;
   if (!Object.prototype.hasOwnProperty.call(api.examples, recipe.piece)) throw new Error('replay: the page has no piece named ' + JSON.stringify(recipe.piece));
@@ -1351,7 +1352,7 @@ async function compareWebm(bytes, recipe, frames, seeks, starts) {
   const rows = [];
   for (let n = 0; n < frames.length; n++) {
     const i = frames[n];
-    const { frame, ...unread } = await seekFrame(video, seeks[n], starts[n], 0.001);
+    const { frame, ...unread } = await seekFrame(video, seeks[n], starts[n], 0.0005);
     if (!frame) { rows.push({ frame: i, ...unread }); break; }
     let got;
     try { got = shrink(frame); } finally { frame.close(); }

@@ -102,13 +102,13 @@ test('two frames of a film at 240 a second are told apart, and one that starts a
   assert.deepEqual(await read(filmPage(slow, { stale: 1 }), 4.5 / 0.3333, 4 / 0.3333), { frame: 4 });
   // A recording's frames 1 and 2 start 20 ms apart, and frame 2 lasts 190: frame 1 is not taken for it.
   const clock = [0, 0.04, 0.06, 0.25], late = filmPage(clock, { stale: Infinity });
-  assert.match((await read(late, 0.155, 0.06, 0.001)).error, /^it still held the frame that starts at 0 s, not 0.06 s$/);
+  assert.match((await read(late, 0.155, 0.06, 0.0005)).error, /^it still held the frame that starts at 0 s, not 0.06 s$/);
 });
 
 test('every reader of a saved film draws the frames it sought while the browser still holds the one before', async () => {
   const hz = 12, even = Array.from({ length: 12 }, (_, i) => i / hz), all = even.map((_, i) => i);
-  // A recording's blocks start when the clock said: frame 1 came late and frame 2 right after it.
-  const clock = [0, 40, 60, 250, 333, 417, 500, 583, 667, 750, 833, 917].map((ms) => ms / 1000);
+  // A recording's blocks start when the clock said: frames 1 and 2 came early, a millisecond apart.
+  const clock = [0, 42, 43, 250, 333, 417, 500, 583, 667, 750, 833, 917].map((ms) => ms / 1000);
   const middles = clock.map((s, i) => (s + (clock[i + 1] ?? s + 1 / hz)) / 2), recipe = { piece: 'a', seed: 1, film: { scale: 1 } };
   const args = (...list) => `(${['new Uint8Array(8)', ...list.map((v) => JSON.stringify(v))].join(', ')})`;
   for (const [name, starts, code, want] of [
@@ -136,24 +136,36 @@ const byNumber = (set) => [...set].sort((a, b) => a - b);
 test('a frame is held against the others compared, and against those 1, 2, 4... away on each side as far as the first that it plainly is not', () => {
   const frames = [0, 10, 20, 30, 40], slow = greys((j) => 3 * j);
   // Three levels a frame: 1 and 2 frames away change by under 8 levels, and 4 away by 12.
-  assert.deepEqual(likeness(slow.at(20), 20, frames, slow.drawn), { psnr: 99, neighbours: [{ frame: 16, psnr: 26.55, times: 0.04 }] });
-  assert.deepEqual(byNumber(slow.asked), [0, 10, 16, 18, 19, 20, 21, 22, 24, 30, 40]);
   assert.deepEqual(likeness(slow.at(16), 20, frames, slow.drawn), { psnr: 26.55, neighbours: [{ frame: 16, psnr: 99, times: 22.6 }] }, 'four frames late, which no other frame compared would tell');
+  assert.deepEqual(byNumber(slow.asked), [0, 10, 12, 16, 18, 19, 20, 21, 22, 24, 28, 30, 40]);
   // Ten levels a frame, and the film two frames late: the frame before lies nearer, 3.8 times, and the one before it is the one shown.
   const quick = greys((j) => 10 * j);
   assert.deepEqual(likeness(quick.at(8), 10, [0, 5, 10, 15, 20], quick.drawn), { psnr: 22.11, neighbours: [{ frame: 8, psnr: 99, times: 61 }] });
+  // One frame late, it plainly is neither the frame 2 after nor the one 4 before, so none beyond them is drawn.
+  const brief = greys((j) => 10 * j);
+  assert.deepEqual(likeness(brief.at(9), 10, [0, 10, 20], brief.drawn).neighbours.map((n) => n.frame), [9]);
+  assert.deepEqual(byNumber(brief.asked), [0, 6, 8, 9, 10, 11, 12, 20]);
+  // A loop as long as the step from one frame compared to the next looks the same at each of them.
+  const loop = greys((j) => 10 * (5 - Math.abs(5 - (j % 10))));
+  assert.deepEqual(likeness(loop.at(8), 10, [0, 10, 20], loop.drawn), { psnr: 22.11, neighbours: [{ frame: 8, psnr: 99, times: 61 }] }, 'two frames late');
   // The first frame and the last have one side.
   const first = greys((j) => 3 * j);
-  likeness(first.at(0), 0, frames, first.drawn);
-  assert.deepEqual(byNumber(first.asked), [0, 1, 2, 4, 10, 20, 30, 40]);
-  // A picture that jumps just before the next frame compared is followed up to that frame, not past it.
-  const jump = greys((j) => (j < 29 ? 0 : 90));
-  likeness(jump.at(20), 20, frames, jump.drawn);
-  assert.deepEqual(byNumber(jump.asked), [0, 10, 19, 20, 21, 22, 24, 28, 30, 40]);
-  // One that holds still costs one more drawing on each side.
-  const still = greys(() => 90);
-  assert.deepEqual(likeness(still.at(20), 20, frames, still.drawn), { psnr: 99, neighbours: [] }, 'nothing tells one frame from another');
-  assert.deepEqual(byNumber(still.asked), [0, 10, 19, 20, 21, 30, 40]);
+  likeness(first.at(4), 0, frames, first.drawn);
+  assert.deepEqual(byNumber(first.asked), [0, 1, 2, 4, 8, 10, 20, 30, 40]);
+});
+
+test('a frame is looked for beyond the others compared only where its own redraw is far enough for another to lie over 5 times nearer', () => {
+  // `n` of 1200 colours are `off` levels from the redraw of a film that holds still.
+  const looked = (n, off) => {
+    const asked = new Set(), picture = (level) => Uint8ClampedArray.from({ length: 1600 }, (_, k) => (k % 4 === 3 ? 255 : k - Math.floor(k / 4) < n ? level : 0));
+    assert.deepEqual(likeness(picture(off), 10, [0, 10, 20], (j) => { asked.add(j); return picture(0); }).neighbours, [], 'nothing tells one frame from another');
+    return byNumber(asked);
+  };
+  const all = [0, 2, 6, 8, 9, 10, 11, 12, 14, 18, 20];
+  assert.deepEqual([looked(0, 0), looked(20, 20)], [[0, 10, 20], [0, 10, 20]], 'its own redraw, or 8000 squared levels from it');
+  assert.deepEqual(looked(21, 20), all, 'and 8400');
+  assert.deepEqual(looked(1200, 4), [0, 10, 20], 'a codec leaves any colour 4 levels off');
+  assert.deepEqual(looked(321, 5), all, '5 levels count');
 });
 
 test('what a frame owes another counts only the colours that tell the two apart, and only past a codec\'s small change', () => {

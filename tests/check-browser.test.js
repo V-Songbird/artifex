@@ -2718,8 +2718,8 @@ test('the browser check carries a shortfall into its film report, and refuses a 
 
 test('the browser check scores each decoded frame by the pixels its VideoFrame holds, and closes every frame', async () => {
   const vm = require('node:vm');
-  // Frame 1 starts 150 ms after its place on the grid, over half a frame, and 50 ms before frame 2.
-  const { globals, count } = filmPage(3, 4, { stale: 1, starts: [0, 0.4, 0.45] });
+  // Frame 1 starts 156 ms after its place on the grid, over half a frame, and a millisecond before frame 2.
+  const { globals, count } = filmPage(3, 4, { stale: 1, starts: [0, 0.406, 0.407] });
   // As the page runs it, with frameMatch, soundMatch and loudnessMatch handed in, for a forced WebM film.
   const film = await vm.runInNewContext(`((frameMatch, soundMatch, loudnessMatch) => ${INSPECT_FILM}('a', 'no-h264', async (record) => ({ report: await record(), refusals: [] })))(${frameMatch}, ${soundMatch}, ${PAGE_LOUDNESS_MATCH})`, globals);
   // Through Array.from: the page's arrays belong to another realm.
