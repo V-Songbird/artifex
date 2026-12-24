@@ -8089,6 +8089,13 @@ const MUTATIONS = [
     expect: 'a film may take 60 seconds to compare, and 250 ms for each frame that judging it can draw, unless --timeout-ms says how long',
   },
   {
+    why: 'a script that replays a recording and names no browser gets a TypeError',
+    file: 'tools/replay.js',
+    from: 'piece, external, browser = {}, session = null, open = freshEdge) {',
+    to: 'piece, external, browser, session = null, open = freshEdge) {',
+    expect: 'a film may take 60 seconds to compare, and 250 ms for each frame that judging it can draw, unless --timeout-ms says how long',
+  },
+  {
     why: 'a joined film has the time of one scene for all of them',
     file: 'tools/replay.js',
     from: 'ms + (browser.timeoutMs ?? filmLimit(frames))',

@@ -1934,7 +1934,8 @@ test('a film may take 60 seconds to compare, and 250 ms for each frame that judg
   };
   const frames = manifestOf(fs.readFileSync(mp4File)).manifest.film.frames;
   for (const [file, module, count] of [[webmFile, modulePath, 12], [mp4File, voiced, frames]]) {
-    assert.deepEqual([await given(file, module, {}), await given(file, module, { timeoutMs: 5000 })], [60000 + 250 * mostDrawn(filmFrames(count)), 5000], path.basename(file));
+    const limit = 60000 + 250 * mostDrawn(filmFrames(count));
+    assert.deepEqual([await given(file, module), await given(file, module, {}), await given(file, module, { timeoutMs: 5000 })], [limit, limit, 5000], path.basename(file));
   }
 });
 

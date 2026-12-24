@@ -45,14 +45,14 @@ async function seekFrame(video, time, from, slack = time - from) {
  * frame j's redraw at the same size, taken over black, as every film is.
  *
  * Frame i is held against each other of `frames`, the ones compared, and against
- * those 1, 2, 4... away on each side, as far as the first that `got` plainly is
- * not. Only a colour that changes by 8 levels or more between the two redraws
- * tells them apart: a codec rounds a smaller change away, or leaves it for a
- * later frame. `times` is how much nearer the other redraw lies than frame i's
- * own, in squared error over the colours that tell, with 2000 squared levels
- * added to each so that a few colours prove nothing; `psnr` counts every other
- * colour as frame i's own. The closest neighbour is kept, and the one nearer by
- * the most times.
+ * those 1, 2, 4... away on each side, as far as the next one compared or the
+ * first that `got` plainly is not. Only a colour that changes by 8 levels or
+ * more between the two redraws tells them apart: a codec rounds a smaller
+ * change away, or leaves it for a later frame. `times` is how much nearer the
+ * other redraw lies than frame i's own, in squared error over the colours that
+ * tell, with 2000 squared levels added to each so that a few colours prove
+ * nothing; `psnr` counts every other colour as frame i's own. The closest
+ * neighbour is kept, and the one nearer by the most times.
  */
 function likeness(got, i, frames, drawn) {
   const own = drawn(i), dB = (error) => (error ? +(10 * Math.log10((255 * 255 * got.length * 0.75) / error)).toFixed(2) : 99);

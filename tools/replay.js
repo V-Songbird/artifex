@@ -244,8 +244,8 @@ const FILM_FLOOR_DB = 30;
 // it leans to another's, by over FILM_NEARER_DB, in FILM_LEANING of the frames
 // compared or more, and in two at least. A codec that leaves out fine detail
 // makes frames of a right film lean, where a blur or a fade changes them: of 96
-// saved at the export's own rate, the furthest had a frame 2.1 times nearer
-// another's, and one of its 24 that leaned.
+// saved at the export's own rate, none had a frame over 2.2 times nearer
+// another's, or more than one of its 24 that leaned.
 const FILM_TIMES = 5;
 const FILM_NEARER_DB = 0.5;
 const FILM_LEANING = 1 / 2;
@@ -1380,7 +1380,7 @@ async function sendBytes(client, bytes, run = evaluate) {
 }
 
 /** A PNG or WebM compared in installed Edge; resolves to what replay() adds for it. */
-async function replayInEdge(type, bytes, manifest, piece, external, browser, session = null, open = freshEdge) {
+async function replayInEdge(type, bytes, manifest, piece, external, browser = {}, session = null, open = freshEdge) {
   const plan = type === 'png' ? pngPlan(bytes, manifest, piece) : webmPlan(bytes, manifest, piece);
   const call = type === 'png'
     ? '(' + comparePng.toString() + ')(window.__replayBytes, ' + [manifest, plan.heads, plan.frames].map((v) => JSON.stringify(v)).join(', ') + ')'
