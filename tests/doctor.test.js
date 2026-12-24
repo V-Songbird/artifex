@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const { parseArgs, doctor, main, probeFfmpeg, probeNodeRaster, probeNodeAudio, USAGE } = require('../tools/doctor.js');
+const { parseArgs, doctor, formatHuman, main, probeFfmpeg, probeNodeRaster, probeNodeAudio, USAGE } = require('../tools/doctor.js');
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -52,7 +52,7 @@ const missing = async () => { throw new Error('browser: no browser was found at 
 test('doctor: parseArgs takes --need, --timeout-ms and --edge, and refuses anything else with the usage line', async (t) => {
   const defaults = parseArgs([]);
   assert.deepEqual(defaults.need, []);
-  assert.ok(defaults.timeoutMs < 5000, 'the default wait leaves the whole record under 5 s');
+  assert.equal(defaults.timeoutMs, 30000);
   assert.deepEqual(parseArgs(['--need', 'png,mp4']).need, ['png', 'mp4']);
   assert.equal(parseArgs(['--timeout-ms', '9000']).timeoutMs, 9000);
   assert.equal(parseArgs(['--edge', 'chrome.exe']).edge, 'chrome.exe');
@@ -149,6 +149,41 @@ test('doctor: no browser, or one that will not start, says why for PNG and MP4 a
       + ' if this container is the sandbox, set ARTIFEX_BROWSER_ARGS=--no-sandbox (Artifex never adds it)');
     assert.equal(r.outputs.mp4.why, r.outputs.png.why);
   });
+});
+
+test('doctor: a browser slow to start is waited for, and one that gives no answer in time is not called broken', async (t) => {
+  // A stand-in for withEdge on a busy computer: the browser answers after `ms`, or the deadline it is given ends first.
+  const answersAfter = (ms) => async (html, options, work) => {
+    if (options.timeoutMs <= ms) throw new Error('browser: timed out after ' + options.timeoutMs + ' ms during startup\nEdge diagnostics:\nDevTools listening on ws://127.0.0.1:1');
+    return fakeEdge(everything)(html, options, work);
+  };
+  const slow = (ms, args = []) => doctor(parseArgs(args), { find: found, edge: answersAfter(ms), env: {}, platform: 'linux' });
+  const unknown = (ms) => 'browser: timed out after ' + ms + ' ms during startup; a busy computer can need longer, so this does not say that a still or a film would fail:'
+    + ' make it, or ask again with --timeout-ms ' + 4 * ms;
+
+  // Edge took up to 14 seconds with every processor busy.
+  await t.test('one that takes 14 seconds works', async () => {
+    const r = await slow(14000);
+    assert.deepEqual([r.browser.version, r.outputs.png.ok, r.outputs.mp4.ok], ['HeadlessEdg/154.0.0.0', true, true]);
+  });
+  await t.test('one that takes longer than the wait', async () => {
+    const r = await slow(30000);
+    assert.deepEqual(r.browser, { path: EDGE, source: 'install', version: null });
+    assert.deepEqual(r.outputs.png, { ok: false, why: unknown(30000) });
+    assert.deepEqual(r.outputs.mp4, { ok: false, h264: false, aac: false, why: unknown(30000) });
+  });
+  await t.test('--timeout-ms sets the wait, and the next one it names', async () => {
+    assert.equal((await slow(500, ['--timeout-ms', '500'])).outputs.png.why, unknown(500));
+    assert.equal((await slow(200000, ['--timeout-ms', '200000'])).outputs.png.why, unknown(200000).replace('800000', '300000'));
+  });
+  await t.test('--human tells it apart from a browser that fails', async () => {
+    const text = formatHuman(await slow(30000));
+    assert.match(text, /\nbrowser: no answer yet \(install: \/usr\/bin\/chromium\)\n/);
+    assert.match(text, /\n  png:  not known: browser: timed out after 30000 ms during startup; a busy computer/);
+    assert.match(text, /\n  mp4:  not known: browser: timed out after 30000 ms during startup; a busy computer/);
+    assert.doesNotMatch(text, /failed to start|unavailable: browser/);
+  });
+  await t.test('--need still refuses what is not known to work', async () => assert.equal((await slow(30000, ['--need', 'png'])).ok, false));
 });
 
 test('doctor: --need exits 1 and ok is false exactly when a named output is not possible', async (t) => {

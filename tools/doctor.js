@@ -23,7 +23,8 @@ const { callerDirectory } = require('./piece-input.js');
 const { success, failure } = require('./record.js');
 
 const OUTPUTS = ['svg', 'page', 'png', 'mp4'];
-const TIMEOUT_MS = 4000;
+// Edge starts in about 2 seconds, and took 14 with every processor busy.
+const TIMEOUT_MS = 30000, MAX_TIMEOUT_MS = 300000;
 const FFMPEG_TIMEOUT_MS = 1500;
 const FILM = { size: { w: 1920, h: 1080 }, time: { hz: 30 } };
 const USAGE = 'usage: artifex doctor [--need svg,page,png,mp4] [--edge PATH] [--timeout-ms ' + TIMEOUT_MS + '] [--json | --human] [--verbose]';
@@ -53,7 +54,7 @@ function parseArgs(args) {
     } else if (arg === '--timeout-ms') {
       if (sawTimeout) throw refuse('give --timeout-ms only once');
       sawTimeout = true;
-      options.timeoutMs = timeoutArg(args[++i] ?? 'nothing', refuse, { fallback: TIMEOUT_MS });
+      options.timeoutMs = timeoutArg(args[++i] ?? 'nothing', refuse, { max: MAX_TIMEOUT_MS, fallback: TIMEOUT_MS });
     }
     else if (arg.startsWith('-')) throw refuse('unknown option ' + arg);
     else throw refuse('unexpected argument "' + arg + '"');
@@ -104,6 +105,11 @@ function probeNodeAudio(env = process.env) {
 // A failure's first line and the hints withEdge adds for this tool, without the browser's log.
 const brief = (error) => error.message.split('\n').filter((line, i) => i === 0 || line.startsWith('doctor: ')).join('; ');
 
+/** Whether `why` is a browser that gave no answer in time: what it can make is then not known, which is not the same as unable. */
+const unanswered = (why = '') => why.startsWith('browser: timed out after ');
+const askAgain = (timeoutMs) => '; a busy computer can need longer, so this does not say that a still or a film would fail: make it, or ask again with --timeout-ms '
+  + Math.min(4 * timeoutMs, MAX_TIMEOUT_MS);
+
 const PNG = `(() => { try { const c = document.createElement('canvas'); c.width = c.height = 1; c.getContext('2d').fillRect(0, 0, 1, 1);
   return c.toDataURL('image/png').startsWith('data:image/png'); } catch { return false; } })()`;
 
@@ -141,7 +147,8 @@ async function doctor(options, { find = findEdge, edge = withEdge, ffmpeg = prob
     browser.version = answer.version;
     ({ png, mp4 } = answer);
   } catch (error) {
-    png = { ok: false, why: brief(error) };
+    const why = brief(error);
+    png = { ok: false, why: unanswered(why) ? why + askAgain(options.timeoutMs) : why };
     mp4 = { ok: false, h264: false, aac: false, why: png.why };
   }
   const outputs = { svg: { ok: true }, page: { ok: true }, png, mp4 };
@@ -164,16 +171,17 @@ async function doctor(options, { find = findEdge, edge = withEdge, ffmpeg = prob
 /** Format a doctor record as a plain-text human summary. */
 function formatHuman(record, verbose = false) {
   const { outputs, optional, browser } = record;
-  const status = (item) => (item.ok ? 'ok' : 'unavailable: ' + item.why);
+  const status = (item) => (item.ok ? 'ok' : (unanswered(item.why) ? 'not known: ' : 'unavailable: ') + item.why);
   const mp4Status = outputs.mp4.ok
     ? outputs.mp4.aac ? 'ok (h264, aac)' : 'ok (h264, opus)'
+    : unanswered(outputs.mp4.why) ? status(outputs.mp4)
     : `unavailable (h264=${outputs.mp4.h264 ? 'yes' : 'no'}, aac=${outputs.mp4.aac ? 'yes' : 'no'}): ${outputs.mp4.why}`;
   const pkgStatus = (item) => (item.ok ? `ok (${item.package} ${item.version})` : `unavailable (${item.why})`);
   const browserLine = !browser
     ? 'none'
     : browser.version
       ? `${browser.version} (${browser.source}: ${browser.path})`
-      : `failed to start (${browser.source}: ${browser.path})`;
+      : `${unanswered(outputs.png.why) ? 'no answer yet' : 'failed to start'} (${browser.source}: ${browser.path})`;
   return [
     `artifex ${record.artifex} | node ${record.node} | ${record.platform} ${record.arch}${record.user.root ? ' (root)' : ''} | ${record.ok ? 'ok' : 'failed'} (${record.ms} ms)`,
     `library: ${record.libraryRoot}`,
