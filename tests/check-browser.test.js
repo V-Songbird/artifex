@@ -15,7 +15,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const {
   parseArgs, findEdge, connectCDP, evaluate, servePage, runBrowserCheck, runAll, replayFilms, requireReplays, stopBrowser, removeProfile, main, filmsToExport, FORCED, SCOPES, sheetReady,
-  retryBehindSchedule, frameMatch, soundMatch, loudnessMatch, PAGE_LOUDNESS_MATCH, checkPage, inspectPiece, inspectStill, pagePng, stillVerdict, inspectFilm, evaluateInPieces, PIECE_CHARS, routeVerdict,
+  retryBehindSchedule, frameMatch, soundMatch, loudnessMatch, PAGE_LOUDNESS_MATCH, checkPage, inspectPiece, inspectStill, pagePng, stillVerdict, inspectFilm, INSPECT_FILM, evaluateInPieces, PIECE_CHARS, routeVerdict,
   SHOT_BYTES, bandRows, sheetPieces, sheetCuts, writePieces, removeGoneSections, sheetParts, sheetClip, withEdge, crashPartway,
   exportBytes, poolSource, poolVerdict, POOL_PIECES, POOL_SCRATCH, POOL_WORKERS,
 } = require('../tools/check-browser.js');
@@ -1148,7 +1148,7 @@ function pageOf(films, still = { size: [40, 20], painted: 255, unpainted: 0 }, p
     const called = (fn) => expression.startsWith('(' + fn + ')(');
     if (expression === '(' + inspectStill + ')(' + pagePng + ')') return pageStill;
     // inspectFilm runs with frameMatch, soundMatch and loudnessMatch handed in; the film's name is its first argument.
-    const film = '((frameMatch, soundMatch, loudnessMatch) => ' + withSeekFrame(inspectFilm) + '(';
+    const film = '((frameMatch, soundMatch, loudnessMatch) => ' + INSPECT_FILM + '(';
     const name = () => JSON.parse(/^"[^"]*"/.exec(expression.slice(film.length))[0]);
     if (expression.startsWith('document.readyState')) return true;
     if (expression === 'window.__artifex.names') return ['a'];
@@ -2609,9 +2609,9 @@ test('a sheet image waits until every planned cell has rendered or failed', (t) 
 // Edge's element draw showed a software-decoded frame's blue up to 12 levels
 // off; a VideoFrame made from the element holds the frame's own pixels. Counts
 // the VideoFrames made and closed. The first `stale` reads after each seek find
-// the frame shown before, and every frame starts `late` seconds after its place on
-// the frame grid, as a recording's do.
-function filmPage(frames = 3, hz = 4, { stale = 0, late = 0 } = {}) {
+// the frame shown before. `starts`, seconds, are a recording's own, which its
+// file's blocks keep; without them every frame starts at its place on the grid.
+function filmPage(frames = 3, hz = 4, { stale = 0, starts = Array.from({ length: frames }, (_, i) => i / hz) } = {}) {
   const colour = (t) => [Math.round(200 * t) + 20, 100, 50];
   const heads = Array.from({ length: frames }, (_, i) => i / (frames - 1));
   const count = { made: 0, closed: 0 };
@@ -2633,7 +2633,7 @@ function filmPage(frames = 3, hz = 4, { stale = 0, late = 0 } = {}) {
     const v = { index: 0, shown: 0, left: 0, muted: false, videoWidth: 32, videoHeight: 24, duration: frames / hz };
     Object.defineProperties(v, {
       src: { get: () => 'blob:film', set() { setTimeout(() => v.onloadeddata(), 0); } },
-      currentTime: { get: () => (v.index + 0.5) / hz, set(s) { v.index = Math.min(frames - 1, Math.floor(s * hz)); v.left = stale; setTimeout(() => v.onseeked(), 0); } },
+      currentTime: { get: () => v.at, set(s) { v.at = s; v.index = starts.findLastIndex((start) => start <= s); v.left = stale; setTimeout(() => v.onseeked(), 0); } },
       held: { get: () => colour(heads[v.shown]) },
       rgb: { get: () => { const [r, g, b] = v.held; return [r, g, Math.min(255, b + 60)]; } },
     });
@@ -2642,7 +2642,7 @@ function filmPage(frames = 3, hz = 4, { stale = 0, late = 0 } = {}) {
   class VideoFrame {
     constructor(source) {
       if (source.left-- <= 0) source.shown = source.index;
-      count.made++; this.rgb = source.held; this.timestamp = (source.shown / hz + late) * 1e6;
+      count.made++; this.rgb = source.held; this.timestamp = starts[source.shown] * 1e6;
     }
     close() { count.closed++; }
   }
@@ -2652,7 +2652,8 @@ function filmPage(frames = 3, hz = 4, { stale = 0, late = 0 } = {}) {
     render: { playheads: () => heads, drawFrame: (g, p, s, t) => { g.canvas.rgb = colour(t); } },
     select() {}, read: () => ({ seed: 1 }),
     filmOffer: async () => ({ format: 'webm', reason: 'h264' }),
-    video: async () => ({ blob: new Blob([Uint8Array.of(1, 2, 3)]), flashes: { general: 1, red: 0, worst: { kind: 'general', start: 0, flashes: 1, x: 0, y: 0, w: 32, h: 24 } } }),
+    // One Cluster of unknown size at 0 ms, and a block for each frame at its millisecond.
+    video: async () => ({ blob: new Blob([Uint8Array.from([0x1F, 0x43, 0xB6, 0x75, 0xFF, 0xE7, 0x81, 0, ...starts.flatMap((s) => [0xA3, 0x85, 0x81, (s * 1000) >> 8, Math.round(s * 1000) & 255, 0x80, 0xA3])])]), flashes: { general: 1, red: 0, worst: { kind: 'general', start: 0, flashes: 1, x: 0, y: 0, w: 32, h: 24 } } }),
   };
   const globals = {
     window: { __artifex: api }, VideoFrame, Blob, setTimeout, clearTimeout, atob, btoa,
@@ -2698,7 +2699,7 @@ function soundFilmPage(sound, heard, levels = sound) {
 test('the browser check carries a shortfall into its film report, and refuses a film whose decoded loudness loudnessMatch refuses', async () => {
   const vm = require('node:vm');
   // As the page runs it, with frameMatch, soundMatch and loudnessMatch handed in, for an MP4 film.
-  const run = (sound, heard, force, levels) => vm.runInNewContext(`((frameMatch, soundMatch, loudnessMatch) => ${withSeekFrame(inspectFilm)}('a'${force ? `, '${force}'` : ''}))(${frameMatch}, ${soundMatch}, ${PAGE_LOUDNESS_MATCH})`,
+  const run = (sound, heard, force, levels) => vm.runInNewContext(`((frameMatch, soundMatch, loudnessMatch) => ${INSPECT_FILM}('a'${force ? `, '${force}'` : ''}))(${frameMatch}, ${soundMatch}, ${PAGE_LOUDNESS_MATCH})`,
     soundFilmPage(sound, heard, levels));
   const peaky = await run({ codec: 'mp4a', gain: 6, lufs: -18.2, dbtp: -1, short: 4.2 }, { lufs: -18.21, dbtp: -1.02 });
   assert.deepEqual([peaky.sound.gain, peaky.sound.lufs, peaky.sound.dbtp, peaky.sound.short], [6, -18.21, -1.02, 4.2], 'the level decoded, and the shortfall the export reports');
@@ -2717,9 +2718,10 @@ test('the browser check carries a shortfall into its film report, and refuses a 
 
 test('the browser check scores each decoded frame by the pixels its VideoFrame holds, and closes every frame', async () => {
   const vm = require('node:vm');
-  const { globals, count } = filmPage(3, 4, { stale: 1, late: 0.012 });
+  // Frame 1 starts 150 ms after its place on the grid, over half a frame, and 50 ms before frame 2.
+  const { globals, count } = filmPage(3, 4, { stale: 1, starts: [0, 0.4, 0.45] });
   // As the page runs it, with frameMatch, soundMatch and loudnessMatch handed in, for a forced WebM film.
-  const film = await vm.runInNewContext(`((frameMatch, soundMatch, loudnessMatch) => ${withSeekFrame(inspectFilm)}('a', 'no-h264', async (record) => ({ report: await record(), refusals: [] })))(${frameMatch}, ${soundMatch}, ${PAGE_LOUDNESS_MATCH})`, globals);
+  const film = await vm.runInNewContext(`((frameMatch, soundMatch, loudnessMatch) => ${INSPECT_FILM}('a', 'no-h264', async (record) => ({ report: await record(), refusals: [] })))(${frameMatch}, ${soundMatch}, ${PAGE_LOUDNESS_MATCH})`, globals);
   // Through Array.from: the page's arrays belong to another realm.
   assert.deepEqual(Array.from(film.decoded, (d) => [d.frame, d.psnrDb]), [[0, 99], [1, 99], [2, 99]], 'each frame read as the film holds it');
   assert.ok(film.decoded.every((d) => d.neighbourDb < 30), 'and unlike its neighbours');
@@ -2760,7 +2762,7 @@ test('inspectFilm retries InvalidStateError up to 100 times, refuses by name whe
     globals.URL = { createObjectURL: () => 'blob:film', revokeObjectURL() { count.revoked++; } };
     return {
       count,
-      film: vm.runInNewContext(`((frameMatch, soundMatch, loudnessMatch) => ${withSeekFrame(inspectFilm)}('a', 'no-h264', async (record) => ({ report: await record(), refusals: [] })))(${frameMatch}, ${soundMatch}, ${PAGE_LOUDNESS_MATCH})`, globals),
+      film: vm.runInNewContext(`((frameMatch, soundMatch, loudnessMatch) => ${INSPECT_FILM}('a', 'no-h264', async (record) => ({ report: await record(), refusals: [] })))(${frameMatch}, ${soundMatch}, ${PAGE_LOUDNESS_MATCH})`, globals),
     };
   };
   const late = run((frame, reads) => (reads <= 3 ? notReady() : null));
@@ -2784,7 +2786,7 @@ test('under a GPU-crash run the page\'s film check leaves the export\'s progress
     const api = globals.window.__artifex, film = api.film, given = [];
     api.film = async (opts) => { given.push(opts); if (opts) opts.onProgress(16, 48, null); return film(); };
     const page = vm.createContext(globals);
-    await vm.runInContext(`((frameMatch, soundMatch, loudnessMatch) => ${withSeekFrame(inspectFilm)}('a'${force ? `, '${force}'` : ''}))(${frameMatch}, ${soundMatch}, ${PAGE_LOUDNESS_MATCH})`, page);
+    await vm.runInContext(`((frameMatch, soundMatch, loudnessMatch) => ${INSPECT_FILM}('a'${force ? `, '${force}'` : ''}))(${frameMatch}, ${soundMatch}, ${PAGE_LOUDNESS_MATCH})`, page);
     return { given, done: JSON.stringify(page.__artifexFilmDone) };
   };
   const plain = await inspect(null);
@@ -2794,7 +2796,7 @@ test('under a GPU-crash run the page\'s film check leaves the export\'s progress
 
 test('the page\'s film check carries the flash count the export reports, for an MP4 and a WebM film', async () => {
   const vm = require('node:vm');
-  const inspect = (force, globals) => vm.runInNewContext(`((frameMatch, soundMatch, loudnessMatch) => ${withSeekFrame(inspectFilm)}('a'${force ? `, '${force}', async (record) => ({ report: await record(), refusals: [] })` : ''}))(${frameMatch}, ${soundMatch}, ${PAGE_LOUDNESS_MATCH})`, globals);
+  const inspect = (force, globals) => vm.runInNewContext(`((frameMatch, soundMatch, loudnessMatch) => ${INSPECT_FILM}('a'${force ? `, '${force}', async (record) => ({ report: await record(), refusals: [] })` : ''}))(${frameMatch}, ${soundMatch}, ${PAGE_LOUDNESS_MATCH})`, globals);
   const mp4 = await inspect(null, soundFilmPage({ codec: 'mp4a', gain: 6, lufs: -14, dbtp: -3 }, { lufs: -14.01, dbtp: -3 }));
   assert.deepEqual(JSON.parse(JSON.stringify(mp4.flashes)), { general: 2, red: 0, worst: { kind: 'general', start: 0.25, flashes: 2, x: 0, y: 0, w: 32, h: 24 } });
   const webm = await inspect('no-h264', filmPage().globals);
@@ -3413,7 +3415,7 @@ test('browser --only scopes checkPage, runBrowserCheck, runAll, and the summary 
         const expr = params.expression;
         if (expr.startsWith('(' + inspectPiece + ')(')) counts.piece++;
         else if (expr.startsWith('(' + inspectStill + ')(')) counts.still++;
-        else if (expr.includes(withSeekFrame(inspectFilm) + '(')) counts.film++;
+        else if (expr.includes(INSPECT_FILM + '(')) counts.film++;
         else if (expr.startsWith('(' + exportBytes + ')(')) counts.pool++;
         return base.send(method, params);
       },

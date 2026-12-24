@@ -38,7 +38,7 @@ const { film: playFilm, digest } = require('../core/play.js');
 const EXAMPLES = require('../examples/index.js');
 const { loadExternal, callerDirectory, inLibrary, slash, quote, outRoot, editionAround } = require('./piece-input.js');
 const { recipeOptions } = require('./lib/settings.js');
-const { seekFrame, withSeekFrame } = require('./lib/film-frame.js');
+const { seekFrame, likeness, withSeekFrame } = require('./lib/film-frame.js');
 const { SETTLE } = require('./stitch.js');
 const { bundle, html } = require('./build-page.js');
 const { pngManifest, webmManifest, webmBlockTimes, ebmlHead } = require('../core/export.js');
@@ -232,21 +232,23 @@ function replaySvg(bytes, manifest, piece) {
   return { match: false, detail: `byte ${at} of ${saved.length} differs: the file has ${around(saved)} where the replay${prepared} draws ${around(again)}` };
 }
 
-// A film is compared at most this many frames, first and last included, each
+// A film is compared at this many frames at most, first and last included, each
 // decoded frame against its redraw and other frames' at 240 pixels wide.
 // Measured in installed Edge, every example's own film decoded at 39 to 54 dB
 // from its redraw on a GPU canvas, and a film of the next seed had frames at
 // 3 to 23 dB in every example whose drawing uses the seed.
 const FILM_FRAMES = 24;
 const FILM_FLOOR_DB = 30;
-// A decoded frame is another frame's when that one's redraw lies nearer to it by
-// more than this. Only a colour that changes by 8 levels or more between the two
-// redraws counts: a codec rounds a smaller change away, or leaves it for a later
-// frame. Measured in installed Edge on 89 films, most of them barely moving,
-// grainy or at a named low bit rate: no frame read on time lay nearer another's
-// redraw by more than 0.013 dB, where with every colour counted one lay nearer by
-// 36 dB, and every film frozen on its first frame was refused.
-const FILM_NEARER_DB = 0.05;
+// A film shows another frame in a frame's place where one of them lies over
+// FILM_TIMES times nearer another's redraw than its own, by `likeness`; or where
+// it leans to another's, by over FILM_NEARER_DB, in FILM_LEANING of the frames
+// compared or more, and in two at least. A codec that leaves out fine detail
+// makes frames of a right film lean, where a blur or a fade changes them: of 96
+// saved at the export's own rate, the furthest had a frame 2.1 times nearer
+// another's, and one of its 24 that leaned.
+const FILM_TIMES = 5;
+const FILM_NEARER_DB = 0.5;
+const FILM_LEANING = 1 / 2;
 
 /** The frames a film replay compares: every one up to FILM_FRAMES, else that many spread evenly. */
 function filmFrames(n) {
@@ -279,13 +281,11 @@ function filmPlan(bytes, manifest, piece, frames = null) {
   return filmFrames(grid.frames);
 }
 
-// Serialized into the page with seekFrame. The saved film is decoded there, and
-// each named frame is compared with its redraw at the recipe
-// on a GPU canvas, as the export draws, and with the redraws of the frames beside
-// it and of every other frame compared. Drawn pixels are taken over black, as
-// every film is. A joined film's scene starts
-// at the film's frame `first`. The page keeps one object URL for `bytes`, so
-// the scenes of a joined film share it; it lasts as long as the page. A browser
+// Serialized into the page with seekFrame and likeness. The saved film is decoded
+// there, and each named frame is held against its redraw at the recipe on a GPU
+// canvas, as the export draws, and against other frames'. A joined film's scene
+// starts at the film's frame `first`. The page keeps one object URL for `bytes`,
+// so the scenes of a joined film share it; it lasts as long as the page. A browser
 // that loses its graphics process loses that canvas too, which reads back empty
 // and says so within 50 ms (LOSS_MS in core/film.js): that is no difference.
 async function compareFilm(bytes, recipe, frames, first = 0) {
@@ -321,20 +321,6 @@ async function compareFilm(bytes, recipe, frames, first = 0) {
     if (!redraws.has(i)) { fg.clearRect(0, 0, W, H); api.render.drawFrame(fg, p, solved, heads[i], { scale: recipe.film.scale, shutter: recipe.film.shutter }); redraws.set(i, shrink(full)); }
     return redraws.get(i);
   };
-  // With `other`, another frame's redraw, a colour it changes by under 8 levels counts as unchanged.
-  const psnr = (got, own, other = own) => {
-    let se = 0;
-    for (let k = 0; k < got.length; k += 4) for (let c = 0; c < 3; c++) {
-      const a = (own[k + c] * own[k + 3]) / 255, b = (other[k + c] * other[k + 3]) / 255;
-      se += (got[k + c] - (Math.abs(b - a) < 8 ? a : b)) ** 2;
-    }
-    return se ? +(10 * Math.log10((255 * 255 * got.length * 0.75) / se)).toFixed(2) : 99;
-  };
-  // The frames beside frame i, and the closest to it of the others compared.
-  const near = (got, i) => {
-    const score = (j) => ({ frame: j, psnr: psnr(got, drawn(i), drawn(j)) });
-    return [...[i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map(score), ...frames.filter((j) => Math.abs(j - i) > 1).map(score).sort((a, b) => b.psnr - a.psnr).slice(0, 1)];
-  };
   const rows = [];
   for (const i of frames) {
     // A frame the browser cannot seek to or show ends the comparison as a row of its own.
@@ -342,10 +328,7 @@ async function compareFilm(bytes, recipe, frames, first = 0) {
     if (!frame) { rows.push({ frame: i, ...unread }); break; }
     let got;
     try { got = shrink(frame); } finally { frame.close(); }
-    rows.push({
-      frame: i, psnr: psnr(got, drawn(i)),
-      neighbours: near(got, i),
-    });
+    rows.push({ frame: i, ...likeness(got, i, frames, drawn) });
   }
   if (rows.some((r) => r.psnr < 30)) await new Promise((resolve) => setTimeout(resolve, 100));
   if (lost || fg.isContextLost?.()) throw new Error('replay: the browser lost the canvas it drew the recipe on');
@@ -828,9 +811,8 @@ function framesPlan(bytes, manifest, list, dir) {
 }
 
 // --lag decodes every frame of both MP4 films at SCAN_WIDTH pixels wide, each
-// sought at its middle and read through a VideoFrame 60 ms after the seek
-// (retrying InvalidStateError up to 100 times at 20 ms like compareFilm, with a
-// named refusal if no frame arrives), and compares frame i with frame i - 1
+// read by seekFrame, with a named refusal of one that never arrives, and
+// compares frame i with frame i - 1
 // (its step) by frameGap from tools/contact-sheet.js. frameGap's `off`, the
 // share of pixels a channel moved by more than 32 levels, stays clear of the
 // codec's noise of a level or two.
@@ -1162,16 +1144,17 @@ async function hear(client, bytes, recipe, codec, span = null) {
 
 /**
  * A film's verdict from its compared frames: each must decode within
- * FILM_FLOOR_DB of its redraw, and no other frame's may lie closer to it by over
- * FILM_NEARER_DB. A held frame ties with an identical neighbour. `heard`, the
- * soundtrack's verdict where there is one, must match too. A row with
+ * FILM_FLOOR_DB of its redraw, and none may be another frame's, nor
+ * FILM_LEANING of them lean to others. `heard`, the soundtrack's verdict where
+ * there is one, must match too. A row with
  * `seekTimeoutMs` is a frame the browser could not seek to, and one with
  * `readTimeoutMs` a frame it sought to but held nothing to read: neither says
  * that the film differs, so where nothing else does, the verdict names that
- * frame as `unread`.
+ * frame as `unread`: of a film compared in part, how many frames lean is not known.
  */
 function replayVerdict(rows, heard = null) {
   let unread = null;
+  const leaning = [];
   for (const r of rows) {
     if (r.seekTimeoutMs) {
       unread = { match: false, unread: r.frame, detail: `frame ${r.frame} cannot be sought: the browser did not finish seeking the film to it within ${r.seekTimeoutMs / 1000} s` };
@@ -1184,14 +1167,17 @@ function replayVerdict(rows, heard = null) {
     if (!(r.psnr >= FILM_FLOOR_DB)) {
       return { match: false, detail: `frame ${r.frame} decodes at ${r.psnr} dB from its redraw, under the ${FILM_FLOOR_DB} dB floor` };
     }
-    const [closer] = r.neighbours.filter((n) => n.psnr > r.psnr + FILM_NEARER_DB).sort((a, b) => b.psnr - a.psnr);
-    if (closer) return { match: false, detail: `frame ${r.frame} looks more like frame ${closer.frame} (${closer.psnr} dB) than itself (${r.psnr} dB)` };
+    const shown = r.neighbours.find((n) => n.times > FILM_TIMES);
+    if (shown) return { match: false, detail: `frame ${r.frame} looks like frame ${shown.frame}, not itself: where the two differ, it lies over ${FILM_TIMES} times nearer that one's redraw` };
+    const closer = r.neighbours.find((n) => +(n.psnr - r.psnr).toFixed(2) > FILM_NEARER_DB);
+    if (closer) leaning.push(`frame ${r.frame} looks more like frame ${closer.frame} (${closer.psnr} dB) than itself (${r.psnr} dB)`);
   }
+  if (!unread && leaning.length >= Math.max(2, rows.length * FILM_LEANING)) return { match: false, detail: `${leaning.length} of the ${rows.length} frames compared look more like another frame than themselves; ${leaning[0]}` };
   if (heard && !heard.match) return heard;
   if (unread) return unread;
   const worst = Math.min(...rows.map((r) => r.psnr));
   return { match: true, detail: `${rows.length} frames each within ${FILM_FLOOR_DB} dB of their redraw (worst ${worst} dB) and none taken from another frame`
-    + (heard ? '; ' + heard.detail : '') };
+    + (leaning.length ? `, though a codec's loss leaves ${leaning.length} a little nearer another's` : '') + (heard ? '; ' + heard.detail : '') };
 }
 
 // A PNG is lossless and the page drew it on a GPU canvas in Edge, so its redraw
@@ -1331,8 +1317,9 @@ function webmPlan(bytes, manifest, piece) {
   return { frames, seeks: frames.map((i) => (times[i] + end(i)) / 2000), starts: frames.map((i) => times[i] / 1000) };
 }
 
-// Serialized into the page with seekFrame. As compareFilm, but each frame of the
-// saved WebM is sought at its second in `seeks` and starts at its second in `starts`.
+// Serialized into the page with seekFrame and likeness. As compareFilm, but each frame of the
+// saved WebM is sought at its second in `seeks` and starts at its second in `starts`,
+// to the millisecond: a recorder's clock can put two frames closer than half of one.
 async function compareWebm(bytes, recipe, frames, seeks, starts) {
   const api = window.__artifex;
   if (!Object.prototype.hasOwnProperty.call(api.examples, recipe.piece)) throw new Error('replay: the page has no piece named ' + JSON.stringify(recipe.piece));
@@ -1361,31 +1348,14 @@ async function compareWebm(bytes, recipe, frames, seeks, starts) {
     if (!redraws.has(i)) { fg.clearRect(0, 0, W, H); api.render.drawFrame(fg, p, solved, heads[i], { scale: recipe.film.scale }); redraws.set(i, shrink(full)); }
     return redraws.get(i);
   };
-  // With `other`, another frame's redraw, a colour it changes by under 8 levels counts as unchanged.
-  const psnr = (got, own, other = own) => {
-    let se = 0;
-    for (let k = 0; k < got.length; k += 4) for (let c = 0; c < 3; c++) {
-      const a = (own[k + c] * own[k + 3]) / 255, b = (other[k + c] * other[k + 3]) / 255;
-      se += (got[k + c] - (Math.abs(b - a) < 8 ? a : b)) ** 2;
-    }
-    return se ? +(10 * Math.log10((255 * 255 * got.length * 0.75) / se)).toFixed(2) : 99;
-  };
-  // The frames beside frame i, and the closest to it of the others compared.
-  const near = (got, i) => {
-    const score = (j) => ({ frame: j, psnr: psnr(got, drawn(i), drawn(j)) });
-    return [...[i - 1, i + 1].filter((j) => j >= 0 && j < heads.length).map(score), ...frames.filter((j) => Math.abs(j - i) > 1).map(score).sort((a, b) => b.psnr - a.psnr).slice(0, 1)];
-  };
   const rows = [];
   for (let n = 0; n < frames.length; n++) {
     const i = frames[n];
-    const { frame, ...unread } = await seekFrame(video, seeks[n], starts[n]);
+    const { frame, ...unread } = await seekFrame(video, seeks[n], starts[n], 0.001);
     if (!frame) { rows.push({ frame: i, ...unread }); break; }
     let got;
     try { got = shrink(frame); } finally { frame.close(); }
-    rows.push({
-      frame: i, psnr: psnr(got, drawn(i)),
-      neighbours: near(got, i),
-    });
+    rows.push({ frame: i, ...likeness(got, i, frames, drawn) });
   }
   URL.revokeObjectURL(video.src);
   return rows;

@@ -2,12 +2,13 @@
 
 // How every tool reads a saved film's frames: seek, then ask until the browser
 // holds the frame that was sought. It can report the seek done while it holds no
-// frame yet, or still holds the one it showed before.
+// frame yet, or still holds the one it showed before. And how a frame read is told
+// from another frame's.
 
 const test = require('node:test');
 const assert = require('node:assert');
 const vm = require('node:vm');
-const { seekFrame, withSeekFrame } = require('../tools/lib/film-frame.js');
+const { seekFrame, likeness, withSeekFrame } = require('../tools/lib/film-frame.js');
 const { compareFilm, compareWebm, decodedFrame, scanFilm } = require('../tools/replay.js');
 const { stripInPage } = require('../tools/check-run.js');
 const { filmBoxes } = require('../tools/lib/changes.js');
@@ -61,9 +62,9 @@ function filmPage(starts, { empty = 0, stale = 0, seeks = true, fail = null } = 
   return { log, globals, video, run: (code) => vm.runInNewContext(code, globals) };
 }
 
-/** What seekFrame says of the frame at `time` that starts at `from`, in `page`: the frame as its index. */
-async function read(page, time, from) {
-  const got = await page.run(`(${seekFrame})`)(page.video(), time, from);
+/** What seekFrame says of the frame at `time` that starts at `from`, within `slack`, in `page`: the frame as its index. */
+async function read(page, time, from, slack) {
+  const got = await page.run(`(${seekFrame})`)(page.video(), time, from, slack);
   return { ...got, ...(got.frame && { frame: got.frame.index }) };
 }
 
@@ -92,10 +93,16 @@ test('a film frame whose read fails for a reason of its own fails at once', asyn
   assert.deepEqual(page.log.waits, []);
 });
 
-test('two frames of a film at 240 a second are told apart, and one that starts a rounding away is taken', async () => {
+test('two frames of a film at 240 a second are told apart, and one that starts a rounding away from its place is taken', async () => {
   const fast = Array.from({ length: 4 }, (_, i) => i / 240);
   assert.deepEqual(await read(filmPage(fast, { stale: 1 }), 1.5 / 240, 1 / 240), { frame: 1 }, 'not frame 0, 4 ms before');
   assert.deepEqual(await read(filmPage(fast.map((s) => s + 0.0009)), 2.5 / 240, 2 / 240), { frame: 2 });
+  // An MP4 of 0.3333 frames a second counts 333 ticks a second, so its frame 4 starts at 12 s, not at 12.0012.
+  const slow = [0, 1, 2, 3, 4, 5].map((i) => Math.round(i * 333 / 0.3333) / 333);
+  assert.deepEqual(await read(filmPage(slow, { stale: 1 }), 4.5 / 0.3333, 4 / 0.3333), { frame: 4 });
+  // A recording's frames 1 and 2 start 20 ms apart, and frame 2 lasts 190: frame 1 is not taken for it.
+  const clock = [0, 0.04, 0.06, 0.25], late = filmPage(clock, { stale: Infinity });
+  assert.match((await read(late, 0.155, 0.06, 0.001)).error, /^it still held the frame that starts at 0 s, not 0.06 s$/);
 });
 
 test('every reader of a saved film draws the frames it sought while the browser still holds the one before', async () => {
@@ -117,4 +124,58 @@ test('every reader of a saved film draws the frames it sought while the browser 
     await page.run(code);
     assert.deepEqual([page.log.drawn, page.log.made - page.log.closed], [want, 0], name);
   }
+});
+
+/** Redraws of flat greys, `size` pixels each: frame j has level(j). `asked` holds the frames drawn. */
+function greys(level, size = 100) {
+  const asked = new Set(), at = (j) => Uint8ClampedArray.from({ length: size * 4 }, (_, k) => (k % 4 === 3 ? 255 : level(j)));
+  return { asked, at, drawn: (j) => { asked.add(j); return at(j); } };
+}
+const byNumber = (set) => [...set].sort((a, b) => a - b);
+
+test('a frame is held against the others compared, and against those 1, 2, 4... away on each side as far as the first that it plainly is not', () => {
+  const frames = [0, 10, 20, 30, 40], slow = greys((j) => 3 * j);
+  // Three levels a frame: 1 and 2 frames away change by under 8 levels, and 4 away by 12.
+  assert.deepEqual(likeness(slow.at(20), 20, frames, slow.drawn), { psnr: 99, neighbours: [{ frame: 16, psnr: 26.55, times: 0.04 }] });
+  assert.deepEqual(byNumber(slow.asked), [0, 10, 16, 18, 19, 20, 21, 22, 24, 30, 40]);
+  assert.deepEqual(likeness(slow.at(16), 20, frames, slow.drawn), { psnr: 26.55, neighbours: [{ frame: 16, psnr: 99, times: 22.6 }] }, 'four frames late, which no other frame compared would tell');
+  // Ten levels a frame, and the film two frames late: the frame before lies nearer, 3.8 times, and the one before it is the one shown.
+  const quick = greys((j) => 10 * j);
+  assert.deepEqual(likeness(quick.at(8), 10, [0, 5, 10, 15, 20], quick.drawn), { psnr: 22.11, neighbours: [{ frame: 8, psnr: 99, times: 61 }] });
+  // The first frame and the last have one side.
+  const first = greys((j) => 3 * j);
+  likeness(first.at(0), 0, frames, first.drawn);
+  assert.deepEqual(byNumber(first.asked), [0, 1, 2, 4, 10, 20, 30, 40]);
+  // A picture that jumps just before the next frame compared is followed up to that frame, not past it.
+  const jump = greys((j) => (j < 29 ? 0 : 90));
+  likeness(jump.at(20), 20, frames, jump.drawn);
+  assert.deepEqual(byNumber(jump.asked), [0, 10, 19, 20, 21, 22, 24, 28, 30, 40]);
+  // One that holds still costs one more drawing on each side.
+  const still = greys(() => 90);
+  assert.deepEqual(likeness(still.at(20), 20, frames, still.drawn), { psnr: 99, neighbours: [] }, 'nothing tells one frame from another');
+  assert.deepEqual(byNumber(still.asked), [0, 10, 19, 20, 21, 30, 40]);
+});
+
+test('what a frame owes another counts only the colours that tell the two apart, and only past a codec\'s small change', () => {
+  // Frame 1's redraw changes the first `n` colours of black by `step`; the film holds `got` there, and noise in the rest.
+  const picture = (n, value, rest = 0) => Uint8ClampedArray.from({ length: 1600 }, (_, k) => (k % 4 === 3 ? 255 : k - Math.floor(k / 4) < n ? value : rest));
+  const held = (n, step, got, noise = 0) => likeness(picture(n, got, noise), 0, [0, 1], (j) => picture(n, j ? step : 0)).neighbours;
+  assert.deepEqual(held(20, 20, 20), [{ frame: 1, psnr: 99, times: 5 }], '8000 squared levels say no more than five times');
+  assert.deepEqual(held(21, 20, 20), [{ frame: 1, psnr: 99, times: 5.2 }], 'and 8400 say more');
+  assert.deepEqual(held(21, 40, 30), [{ frame: 1, psnr: 45.7, times: 5.1 }], 'an error of 30 levels against one of 10');
+  assert.deepEqual(held(900, 7, 7), [], 'a colour that changes by 7 levels tells nothing');
+  assert.deepEqual(held(900, 8, 8), [{ frame: 1, psnr: 99, times: 29.8 }], 'one that changes by 8 does');
+  // A small change over a rough picture: hardly nearer in dB, plainly another frame's all the same.
+  const small = likeness(picture(30, 24, 7), 0, [0, 1], (j) => picture(30, j ? 24 : 0));
+  assert.deepEqual(small, { psnr: 30.19, neighbours: [{ frame: 1, psnr: 31.34, times: 9.64 }] });
+  // Drawn pixels count over black, as the film holds them.
+  const veil = (level, alpha) => Uint8ClampedArray.from({ length: 400 }, (_, k) => (k % 4 === 3 ? alpha : level));
+  assert.deepEqual(likeness(veil(100, 255), 0, [0, 1], (j) => (j ? veil(100, 255) : veil(200, 128))).psnr, 56.26);
+});
+
+test('the frame that lies closest and the one shown most plainly are both told', () => {
+  // The film's frame 0 is a little nearer frame 1 all over, and is frame 2 in ten pixels.
+  const part = (corner, rest) => Uint8ClampedArray.from({ length: 4000 }, (_, k) => (k % 4 === 3 ? 255 : k < 40 ? corner : rest));
+  const drawn = (j) => [part(0, 100), part(0, 120), part(60, 100)][j];
+  assert.deepEqual(likeness(part(55, 111), 0, [0, 1, 2], drawn).neighbours.map((n) => [n.frame, n.times]), [[1, 1.49], [2, 33.73]]);
 });

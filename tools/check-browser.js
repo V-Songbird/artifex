@@ -7,7 +7,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
-const { webmBlockTimes, filmVerdict, filmDrawnAgain } = require('../core/export.js');
+const { ebmlHead, webmBlockTimes, filmVerdict, filmDrawnAgain } = require('../core/export.js');
 const { flashNote, WCAG } = require('../core/flash.js');
 const { LOUDNESS } = require('../core/film.js');
 const { loadExternal, slash, quote, hint, callerDirectory, outRoot } = require('./piece-input.js');
@@ -443,10 +443,12 @@ async function inspectFilm(name, force, retry) {
     for (let k = 0; k < a.length; k += 4) for (let c = 0; c < 3; c++) se += (a[k + c] - b[k + c]) ** 2;
     return se ? 10 * Math.log10((255 * 255 * a.length * 0.75) / se) : 99;
   };
+  // A recording's frames start when its clock said, which its blocks keep, not on the grid.
+  const starts = webm ? webmBlockTimes(bytes).map((ms) => ms / 1000) : heads.map((t, i) => i / p.time.hz);
   const frames = [];
   for (const i of [0, Math.floor(heads.length / 2), heads.length - 1]) {
-    // A recording's frames start when the clock said, near their place on the grid.
-    const { frame, ...unread } = await seekFrame(video, (i + 0.5) / p.time.hz, i / p.time.hz, webm ? 0.5 / p.time.hz : undefined);
+    const from = starts[i], to = starts[i + 1] ?? from + 1 / p.time.hz;
+    const { frame, ...unread } = await seekFrame(video, (from + to) / 2, from, webm ? 0.001 : undefined);
     if (unread.seekTimeoutMs) throw new Error(name + ': seeking the film to frame ' + i + ' timed out');
     if (!frame) {
       URL.revokeObjectURL(video.src);
@@ -534,6 +536,8 @@ async function inspectFilm(name, force, retry) {
     mp4: btoa(binary),
   };
 }
+// inspectFilm with the functions it calls, as the page runs it.
+const INSPECT_FILM = withSeekFrame(inspectFilm, webmBlockTimes, ebmlHead);
 
 /**
  * Why `film`'s colour route is not the one the run requires, or null when it
@@ -1452,7 +1456,7 @@ async function checkPage(client, context, options) {
   for (const name of options.force && options.force !== 'no-aac' ? chosen.slice(0, 1) : chosen) {
     context.phase = 'film export ' + name;
     // A WebM film comes back whole, as base64, and can pass the 4 MiB a reply may carry.
-    const exported = evaluateInPieces(client, '((frameMatch, soundMatch, loudnessMatch) => ' + withSeekFrame(inspectFilm) + '(' + JSON.stringify(name)
+    const exported = evaluateInPieces(client, '((frameMatch, soundMatch, loudnessMatch) => ' + INSPECT_FILM + '(' + JSON.stringify(name)
       + (options.force ? ', ' + JSON.stringify(options.force) + ', ' + retryBehindSchedule.toString() : '') + '))('
       + frameMatch.toString() + ', ' + soundMatch.toString() + ', ' + PAGE_LOUDNESS_MATCH + ')');
     const crashedAt = options.force === 'gpu-crash' ? await crashPartway(client, context, exported) : undefined;
@@ -1823,7 +1827,7 @@ async function main(args = process.argv.slice(2), run = runAll, dir = OUT) {
 }
 
 module.exports = {
-  parseArgs, findEdge, browserCandidates, browserArgs, RASTER, rasterArg, withRaster, SAME_RASTER, confirmRaster, connectCDP, evaluate, exceptionText, servePage, inspectPiece, inspectStill, pagePng, stillVerdict, filmsToExport, inspectFilm, runBrowserCheck, checkPage, replayFilms, requireReplays,
+  parseArgs, findEdge, browserCandidates, browserArgs, RASTER, rasterArg, withRaster, SAME_RASTER, confirmRaster, connectCDP, evaluate, exceptionText, servePage, inspectPiece, inspectStill, INSPECT_FILM, pagePng, stillVerdict, filmsToExport, inspectFilm, runBrowserCheck, checkPage, replayFilms, requireReplays,
   stopBrowser, stopRelaunched, removeProfile, main, saveReport, FORCED, SCOPES, runAll, retryBehindSchedule, crashPartway, sheetReady, sheetData, captureSheet, frameMatch, soundMatch, loudnessMatch, PAGE_LOUDNESS_MATCH, withEdge, waitFor, pageErrors, routeVerdict, redrawPhrase,
   evaluateInPieces, PIECE_CHARS, SHOT_BYTES, bandRows, sheetPieces, sheetCuts, writePieces, removeGoneSections, sheetParts, sheetClip, checkFlashFixture, checkImageFixture, checkPlayFixture, imageMiss, TIMEOUT_MS, timeoutArg, SHEET_PROGRESS,
   exportBytes, poolSource, poolVerdict, POOL_PIECES, POOL_SCRATCH, POOL_WORKERS,

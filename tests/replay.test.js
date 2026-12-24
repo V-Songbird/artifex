@@ -317,19 +317,33 @@ test('a long film is compared at 24 frames spread evenly, first and last include
   assert.deepEqual(filmFrames(3), [0, 1, 2]);
 });
 
-test('a film matches only where every compared frame is within the floor of its redraw and closest to its own', () => {
-  const row = (frame, psnr, ...neighbours) => ({ frame, psnr, neighbours: neighbours.map(([f, p]) => ({ frame: f, psnr: p })) });
+test('a film matches only where every compared frame is within the floor of its redraw, none is plainly another, and under half lean to others', () => {
+  const row = (frame, psnr, ...neighbours) => ({ frame, psnr, neighbours: neighbours.map(([f, p, times = 0]) => ({ frame: f, psnr: p, times })) });
   assert.equal(FILM_FLOOR_DB, 30);
   const good = [row(0, 45, [1, 40]), row(1, 44, [0, 39], [2, 38]), row(2, 50, [1, 50])];
   assert.deepEqual(replayVerdict(good), { match: true, detail: '3 frames each within 30 dB of their redraw (worst 44 dB) and none taken from another frame' },
     'a held frame ties with its identical neighbour');
   assert.deepEqual(replayVerdict([row(0, 45), row(3, 29.99, [2, 20])]),
     { match: false, detail: 'frame 3 decodes at 29.99 dB from its redraw, under the 30 dB floor' });
-  assert.deepEqual(replayVerdict([row(5, 40, [4, 30], [6, 41])]),
-    { match: false, detail: 'frame 5 looks more like frame 6 (41 dB) than itself (40 dB)' });
-  assert.equal(replayVerdict([row(5, 40, [4, 40.05], [6, 40.05])]).match, true, 'a codec leaves a frame this near another');
-  assert.equal(replayVerdict([row(5, 40, [4, 40.06])]).match, false, 'and no nearer');
-  assert.equal(replayVerdict([row(5, 40, [4, 41], [6, 40.5], [0, 60])]).detail, 'frame 5 looks more like frame 0 (60 dB) than itself (40 dB)', 'the nearest is named');
+  // One frame that is plainly another's is enough.
+  const own = (n) => Array.from({ length: n }, (_, i) => row(100 + i, 40, [1, 30, 0.5]));
+  assert.deepEqual(replayVerdict([...own(23), row(5, 40, [6, 40.01, 5.01])]),
+    { match: false, detail: 'frame 5 looks like frame 6, not itself: where the two differ, it lies over 5 times nearer that one\'s redraw' });
+  assert.equal(replayVerdict([...own(23), row(5, 40, [6, 40.01, 5])]).match, true, 'five times is not over five');
+  assert.match(replayVerdict([row(5, 40, [4, 41, 3], [0, 40.5, 80])]).detail, /^frame 5 looks like frame 0, not itself/, 'the one it shows is named, not the closest');
+  // Frames that lean to another are counted: a codec leaves some, a film that froze or runs late most.
+  const lean = (n, to = 41) => Array.from({ length: n }, (_, i) => row(i, 40, [i + 1, to]));
+  assert.deepEqual(replayVerdict([...lean(12), ...own(12)]),
+    { match: false, detail: '12 of the 24 frames compared look more like another frame than themselves; frame 0 looks more like frame 1 (41 dB) than itself (40 dB)' });
+  assert.deepEqual(replayVerdict([...lean(11), ...own(13)]),
+    { match: true, detail: '24 frames each within 30 dB of their redraw (worst 40 dB) and none taken from another frame, though a codec\'s loss leaves 11 a little nearer another\'s' });
+  assert.equal(replayVerdict([...lean(1), ...own(1)]).match, true, 'one frame alone is never enough');
+  assert.equal(replayVerdict([...lean(2), ...own(2)]).match, false, 'two are, where they are half');
+  assert.equal(replayVerdict([...lean(2), ...own(1), { frame: 9, seekTimeoutMs: 10000 }]).unread, 9, 'of a film read in part, half is not known');
+  assert.equal(replayVerdict([row(5, 40, [6, 40.01, 5.01]), { frame: 9, seekTimeoutMs: 10000 }]).unread, undefined, 'and one frame that is plainly another\'s is');
+  assert.equal(replayVerdict(lean(24, 40.5)).match, true, 'a codec leaves a frame this near another');
+  assert.equal(replayVerdict(lean(24, 40.51)).match, false, 'and no nearer');
+  assert.equal(replayVerdict(Array.from({ length: 24 }, (_, i) => row(i, 31.52, [i + 1, 32.02]))).match, true, '0.5 dB is not over 0.5 dB, however a computer writes 32.02 - 31.52');
 });
 
 test('replay compares a decoded frame with the frames beside it and the others compared, over the colours that change by 8 levels, and draws each once', async () => {
