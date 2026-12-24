@@ -19,6 +19,7 @@ const {
   PIECE_CHARS, evaluateInPieces, servePage, stopBrowser, stopRelaunched, removeProfile,
   withEdge, pageErrors, waitFor, saveReport,
 } = require('./lib/edge-cdp.js');
+const { seekFrame, withSeekFrame } = require('./lib/film-frame.js');
 
 // The browser a run's options choose for its replays, stills and fixtures. The
 // summary says every browser the check opened was cleaned up, so each one must be.
@@ -444,27 +445,12 @@ async function inspectFilm(name, force, retry) {
   };
   const frames = [];
   for (const i of [0, Math.floor(heads.length / 2), heads.length - 1]) {
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(name + ': seeking the film to frame ' + i + ' timed out')), 10000);
-      video.onseeked = () => { clearTimeout(timer); resolve(); };
-      video.currentTime = (i + 0.5) / p.time.hz;
-    });
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    // The pixels the film carries: a VideoFrame made from the element, closed
-    // once read. Drawing the element itself put a software-decoded (I420)
-    // frame's blue up to 12 levels off in Edge, and which decoder Edge picks
-    // varies between films whose frames are identical. As compareFilm does,
-    // retry InvalidStateError every 20 ms up to 100 times when the browser
-    // reports the seek done before holding a frame to read, and refuse by name
-    // if no frame arrives.
-    let frame = null, refused = null;
-    for (let tries = 0; !frame && tries < 100; tries++) {
-      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));
-      try { frame = new VideoFrame(video); } catch (e) { if (e.name !== 'InvalidStateError') throw e; refused = e; }
-    }
+    // A recording's frames start when the clock said, near their place on the grid.
+    const { frame, ...unread } = await seekFrame(video, (i + 0.5) / p.time.hz, i / p.time.hz, webm ? 0.5 / p.time.hz : undefined);
+    if (unread.seekTimeoutMs) throw new Error(name + ': seeking the film to frame ' + i + ' timed out');
     if (!frame) {
       URL.revokeObjectURL(video.src);
-      throw new Error(name + ': frame ' + i + ' cannot be read: the browser held no frame of the film to read 2 s after it finished seeking to it (' + refused.message + '; readyState ' + video.readyState + ', currentTime ' + video.currentTime + ')');
+      throw new Error(name + ': frame ' + i + ' cannot be read: the browser did not hold it 2 s after it finished seeking to it (' + unread.error + '; readyState ' + unread.readyState + ', currentTime ' + unread.currentTime + ')');
     }
     let got;
     try { got = pixels(frame); } finally { frame.close(); }
@@ -1466,7 +1452,7 @@ async function checkPage(client, context, options) {
   for (const name of options.force && options.force !== 'no-aac' ? chosen.slice(0, 1) : chosen) {
     context.phase = 'film export ' + name;
     // A WebM film comes back whole, as base64, and can pass the 4 MiB a reply may carry.
-    const exported = evaluateInPieces(client, '((frameMatch, soundMatch, loudnessMatch) => (' + inspectFilm.toString() + ')(' + JSON.stringify(name)
+    const exported = evaluateInPieces(client, '((frameMatch, soundMatch, loudnessMatch) => ' + withSeekFrame(inspectFilm) + '(' + JSON.stringify(name)
       + (options.force ? ', ' + JSON.stringify(options.force) + ', ' + retryBehindSchedule.toString() : '') + '))('
       + frameMatch.toString() + ', ' + soundMatch.toString() + ', ' + PAGE_LOUDNESS_MATCH + ')');
     const crashedAt = options.force === 'gpu-crash' ? await crashPartway(client, context, exported) : undefined;

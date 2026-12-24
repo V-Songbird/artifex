@@ -9,6 +9,7 @@
 
 const { evaluate, evaluateInPieces, pageErrors } = require('./check-browser.js');
 const { frameDetail, STRIP_RULES } = require('./contact-sheet.js');
+const { seekFrame, withSeekFrame } = require('./lib/film-frame.js');
 const replay = require('./replay.js');
 const { WCAG } = require('../core/flash.js');
 
@@ -70,7 +71,7 @@ function cueFrames(state, hz) {
   return out;
 }
 
-// Serialized into the page beside frameDetail. A strip of `frames` from the
+// Serialized into the page beside frameDetail and seekFrame. A strip of `frames` from the
 // output in `bytes`: a film ('mp4') sought at the middle of each frame at `hz`
 // and read through a VideoFrame as replay reads it, or a still ('png'), one
 // cell. Each frame is measured at `measure` pixels wide, then drawn into a cell
@@ -106,19 +107,9 @@ async function stripInPage(bytes, type, frames, hz, cell, measure, columns, labe
   for (const [i, frame] of frames.entries()) {
     mg.fillStyle = '#000'; mg.fillRect(0, 0, measure, mh);
     if (video) {
-      const sought = await new Promise((resolve) => {
-        const timer = setTimeout(() => resolve(false), 10000);
-        video.onseeked = () => { clearTimeout(timer); resolve(true); };
-        video.currentTime = (frame + 0.5) / hz;
-      });
-      if (!sought) throw new Error('check: the browser did not finish seeking the film to frame ' + frame + ' within 10 s');
-      await new Promise((resolve) => setTimeout(resolve, 60));
-      let read = null;
-      for (let tries = 0; !read && tries < 100; tries++) {
-        if (tries) await new Promise((resolve) => setTimeout(resolve, 20));
-        try { read = new VideoFrame(video); } catch (e) { if (e.name !== 'InvalidStateError') throw e; }
-      }
-      if (!read) throw new Error('check: the browser held no frame of the film to read at frame ' + frame);
+      const { frame: read, ...unread } = await seekFrame(video, (frame + 0.5) / hz, frame / hz);
+      if (unread.seekTimeoutMs) throw new Error('check: the browser did not finish seeking the film to frame ' + frame + ' within 10 s');
+      if (!read) throw new Error('check: the browser did not hold frame ' + frame + ' of the film 2 s after it finished seeking to it (' + unread.error + ')');
       try { mg.drawImage(read, 0, 0, measure, mh); } finally { read.close(); }
     } else {
       mg.clearRect(0, 0, measure, mh);
@@ -150,7 +141,7 @@ async function sendBytes(client, bytes) {
 
 /** Draw the strip of the output the page holds at window.__replayBytes; resolves to stripInPage's result. */
 function drawStrip(client, type, frames, hz) {
-  return evaluateInPieces(client, '(() => {\n' + frameDetail + '\nreturn (' + stripInPage + ')(window.__replayBytes, '
+  return evaluateInPieces(client, '(() => {\n' + frameDetail + '\n' + seekFrame + '\nreturn (' + stripInPage + ')(window.__replayBytes, '
     + [type, frames, hz, CELL, MEASURE, COLUMNS, LABEL].map((v) => JSON.stringify(v)).join(', ') + ');\n})()');
 }
 
@@ -164,7 +155,7 @@ async function replayFilm(client, bytes, external) {
   const { manifest } = replay.manifestOf(bytes, 'the film');
   const { piece } = replay.pieceFor(manifest, external ? external.entry : null, undefined, external);
   const frames = replay.filmPlan(bytes, manifest, piece), plan = replay.soundPlan(bytes, piece);
-  const rows = await evaluate(client, '(' + replay.compareFilm + ')(' + ['window.__replayBytes', JSON.stringify(manifest), JSON.stringify(frames), 0].join(', ') + ')');
+  const rows = await evaluate(client, withSeekFrame(replay.compareFilm) + '(' + ['window.__replayBytes', JSON.stringify(manifest), JSON.stringify(frames), 0].join(', ') + ')');
   let heard = plan;
   if (plan && plan.codec) {
     heard = (await replay.hear(client, bytes, JSON.stringify(manifest), plan.codec)).heard;

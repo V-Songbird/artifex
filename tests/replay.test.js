@@ -25,6 +25,7 @@ const {
   pngPlan, pngVerdict, webmPlan, PNG_FLOOR_DB, compareFilm, comparePng, compareWebm, decodedFrame, scanFilm, sendBytes,
   frameChange, activityLag, scanText, SCAN_WIDTH, LAG_FRAMES,
 } = require('../tools/replay.js');
+const { withSeekFrame } = require('../tools/lib/film-frame.js');
 const { fakeAudio, fakeCodecs, fakeCanvas, hearing, recipeSoundInPage, EDGE_AVCC } = require('./fake-media.js');
 const { withManifest } = require('./svg-manifest.js');
 const { PIECE_CHARS } = require('../tools/check-browser.js');
@@ -342,7 +343,7 @@ test('replay compares a decoded frame with the frames beside it and the others c
       src: { get: () => 'blob:film', set() { setImmediate(() => video.onloadeddata()); } },
       currentTime: { get: () => video.time, set(s) { video.time = s; setImmediate(() => video.onseeked()); } },
     });
-    class VideoFrame { constructor(source) { this.at = shown(Math.floor(source.time * hz)); } close() {} }
+    class VideoFrame { constructor(source) { this.at = shown(Math.floor(source.time * hz)); this.timestamp = Math.floor(source.time * hz) * 1e6 / hz; } close() {} }
     const canvas = () => {
       let now = [0, 0, 0, 0];
       return { getContext: () => ({
@@ -351,7 +352,7 @@ test('replay compares a decoded frame with the frames beside it and the others c
       }) };
     };
     const api = { examples: { a: { name: 'a', time: { hz } } }, piece: { validate: (p) => p, atBox: (p) => p, solve: () => ({}) }, render: { playheads: () => heads, drawFrame: (g, p, s, at) => { head = at; drawings++; } } };
-    const rows = await vm.runInNewContext(`(${compare})(new Uint8Array(3), ${JSON.stringify({ piece: 'a', seed: 1, film: { scale: 1 } })}, ${JSON.stringify(heads)}, ${compare === compareWebm ? JSON.stringify(heads.map((i) => (i + 0.5) / hz)) : 0})`, {
+    const rows = await vm.runInNewContext(`${withSeekFrame(compare)}(new Uint8Array(3), ${JSON.stringify({ piece: 'a', seed: 1, film: { scale: 1 } })}, ${JSON.stringify(heads)}, ${compare === compareWebm ? [0.5, 0].map((k) => JSON.stringify(heads.map((i) => (i + k) / hz))) : 0})`, {
       window: { __artifex: api }, VideoFrame, Blob, clearTimeout, setTimeout: (fn, ms) => (ms === 10000 ? null : setImmediate(fn)),
       URL: { createObjectURL: () => 'blob:film', revokeObjectURL() {} }, document: { createElement: (tag) => (tag === 'video' ? video : canvas()) },
     });
@@ -684,7 +685,8 @@ const standInFrame = (seconds) => Buffer.concat([Buffer.from([137, 80, 78, 71, 1
 function standInEdge(file, calls = { sound: [], wav: [], frames: [], pages: 0 }, sound = {}) {
   const answer = (expression) => {
     if (expression.startsWith('document.readyState')) return true;
-    const frame = /function decodedFrame[\s\S]*\)\(window\.__replayBytes, ([\d.]+)\)$/.exec(expression);
+    if (/function (decodedFrame|scanFilm|compareFilm|compareWebm)\b/.test(expression)) assert.match(expression, /function seekFrame\(/, 'the page is sent the function its reader calls');
+    const frame = /function decodedFrame[\s\S]*\)\(window\.__replayBytes, ([\d.]+), [\d.]+\)$/.exec(expression);
     if (frame) {
       calls.frames.push(Number(frame[1]));
       return standInFrame(frame[1]).toString('base64');
@@ -1916,7 +1918,7 @@ test('a film of blank frames the browser stops seeking at frame 7 is a named mis
     const v = { videoWidth: 32, videoHeight: 24 };
     Object.defineProperties(v, {
       src: { get: () => 'blob:film', set() { setTimeout(() => v.onloadeddata(), 0); } },
-      currentTime: { set(s) { setTimeout(Math.floor(s * hz) !== 7 ? () => v.onseeked() : expire, 0); } },
+      currentTime: { get: () => v.time, set(s) { v.time = s; setTimeout(Math.floor(s * hz) !== 7 ? () => v.onseeked() : expire, 0); } },
     });
     return v;
   };
@@ -1924,10 +1926,10 @@ test('a film of blank frames the browser stops seeking at frame 7 is a named mis
   const api = { examples: { a: { name: 'a', time: { hz } } }, piece: { validate: (p) => p, atBox: (p) => p, solve: () => ({}) }, render: { playheads: () => heads, drawFrame() {} } };
   const recipe = JSON.stringify({ piece: 'a', seed: 1, film: { scale: 1 } });
   const frames = heads.map((_, i) => i), seeks = frames.map((i) => (i + 0.5) / hz);
-  for (const [name, call] of [['compareFilm', `(${compareFilm})(new Uint8Array(3), ${recipe}, ${JSON.stringify(frames)}, 0)`],
-    ['compareWebm', `(${compareWebm})(new Uint8Array(3), ${recipe}, ${JSON.stringify(frames)}, ${JSON.stringify(seeks)})`]]) {
+  for (const [name, call] of [['compareFilm', `${withSeekFrame(compareFilm)}(new Uint8Array(3), ${recipe}, ${JSON.stringify(frames)}, 0)`],
+    ['compareWebm', `${withSeekFrame(compareWebm)}(new Uint8Array(3), ${recipe}, ${JSON.stringify(frames)}, ${JSON.stringify(seeks)}, ${JSON.stringify(heads)})`]]) {
     const globals = {
-      window: { __artifex: api }, VideoFrame: class { close() {} }, Blob, clearTimeout,
+      window: { __artifex: api }, VideoFrame: class { constructor(source) { this.timestamp = Math.floor(source.time * hz) * 1e6 / hz; } close() {} }, Blob, clearTimeout,
       setTimeout: (fn, ms) => (ms === 10000 ? (expire = fn, null) : setTimeout(fn, ms)),
       URL: { createObjectURL: () => 'blob:film', revokeObjectURL() {} },
       document: { createElement: (tag) => (tag === 'video' ? video() : canvas()) },
@@ -1963,6 +1965,7 @@ function filmOfUnreadyFrames(fail, { differs = false, lose } = {}) {
       const error = fail(Math.floor(source.time * hz), ++source.reads);
       if (error) throw error;
       count.made++;
+      this.timestamp = Math.floor(source.time * hz) * 1e6 / hz;
     }
     close() { count.closed++; }
   }
@@ -1985,7 +1988,7 @@ function filmOfUnreadyFrames(fail, { differs = false, lose } = {}) {
     document: { createElement: (tag) => (tag === 'video' ? video : canvas()) },
   };
   const frames = heads.map((_, i) => i);
-  return { count, settles: () => settles, rows: vm.runInNewContext(`(${compareFilm})(new Uint8Array(3), ${recipe}, ${JSON.stringify(frames)}, 0)`, globals).then((rows) => JSON.parse(JSON.stringify(rows))) };
+  return { count, settles: () => settles, rows: vm.runInNewContext(`${withSeekFrame(compareFilm)}(new Uint8Array(3), ${recipe}, ${JSON.stringify(frames)}, 0)`, globals).then((rows) => JSON.parse(JSON.stringify(rows))) };
 }
 
 const NOT_READY = () => Object.assign(new Error('Failed to construct \'VideoFrame\': Invalid source state'), { name: 'InvalidStateError' });
@@ -2006,7 +2009,7 @@ test('a film frame the browser holds nothing to read yet is read again, and one 
   assert.deepEqual(replayVerdict(ended), {
     match: false,
     unread: 7,
-    detail: 'frame 7 cannot be read: the browser held no frame of the film to read 2 s after it finished seeking to it (Failed to construct \'VideoFrame\': Invalid source state; readyState 4, currentTime 0.625)',
+    detail: 'frame 7 cannot be read: the browser did not hold it 2 s after it finished seeking to it (Failed to construct \'VideoFrame\': Invalid source state; readyState 4, currentTime 0.625)',
   });
 });
 
@@ -2041,6 +2044,7 @@ test('compareWebm retries InvalidStateError up to 100 times, names an unread fra
         const error = fail(Math.floor(source.time * hz), ++source.reads);
         if (error) throw error;
         count.made++;
+        this.timestamp = Math.floor(source.time * hz) * 1e6 / hz;
       }
       close() { count.closed++; }
     }
@@ -2054,7 +2058,7 @@ test('compareWebm retries InvalidStateError up to 100 times, names an unread fra
       URL: { createObjectURL: () => 'blob:film', revokeObjectURL() { count.revoked++; } },
       document: { createElement: (tag) => (tag === 'video' ? video : canvas()) },
     };
-    return { count, rows: vm.runInNewContext(`(${compareWebm})(new Uint8Array(3), ${recipe}, ${JSON.stringify(frames)}, ${JSON.stringify(seeks)})`, globals).then((rows) => JSON.parse(JSON.stringify(rows))) };
+    return { count, rows: vm.runInNewContext(`${withSeekFrame(compareWebm)}(new Uint8Array(3), ${recipe}, ${JSON.stringify(frames)}, ${JSON.stringify(seeks)}, ${JSON.stringify(heads)})`, globals).then((rows) => JSON.parse(JSON.stringify(rows))) };
   };
   const late = run((frame, reads) => (reads <= 3 ? NOT_READY() : null));
   const rows = await late.rows;
@@ -2067,7 +2071,7 @@ test('compareWebm retries InvalidStateError up to 100 times, names an unread fra
   assert.deepEqual(replayVerdict(ended), {
     match: false,
     unread: 7,
-    detail: 'frame 7 cannot be read: the browser held no frame of the film to read 2 s after it finished seeking to it (Failed to construct \'VideoFrame\': Invalid source state; readyState 4, currentTime 0.625)',
+    detail: 'frame 7 cannot be read: the browser did not hold it 2 s after it finished seeking to it (Failed to construct \'VideoFrame\': Invalid source state; readyState 4, currentTime 0.625)',
   });
   const refused = run(() => Object.assign(new Error('the frame\'s format is not supported'), { name: 'NotSupportedError' }));
   await assert.rejects(refused.rows, /the frame's format is not supported/);
@@ -2088,6 +2092,7 @@ test('decodedFrame retries InvalidStateError up to 100 times, refuses by name wh
         const error = fail(++source.reads);
         if (error) throw error;
         count.made++;
+        this.timestamp = 5e5;
       }
       close() { count.closed++; }
     }
@@ -2101,14 +2106,14 @@ test('decodedFrame retries InvalidStateError up to 100 times, refuses by name wh
       URL: { createObjectURL: () => 'blob:film', revokeObjectURL() {} },
       document: { createElement: (tag) => (tag === 'video' ? video : canvas()) },
     };
-    return { count, png: vm.runInNewContext(`(${decodedFrame})(new Uint8Array(3), 0.625)`, globals) };
+    return { count, png: vm.runInNewContext(`${withSeekFrame(decodedFrame)}(new Uint8Array(3), 0.625, 0.5)`, globals) };
   };
   const late = run((reads) => (reads <= 3 ? NOT_READY() : null));
   assert.equal(await late.png, 'AQID');
   assert.deepEqual(late.count, { made: 1, closed: 1, waits: 3 });
   const never = run(() => NOT_READY());
   await assert.rejects(never.png, {
-    message: 'replay: the browser held no frame of the film at 0.625 s to read 2 s after it finished seeking to it (Failed to construct \'VideoFrame\': Invalid source state; readyState 4, currentTime 0.625)',
+    message: 'replay: the browser did not hold the frame of the film at 0.625 s 2 s after it finished seeking to it (Failed to construct \'VideoFrame\': Invalid source state; readyState 4, currentTime 0.625)',
   });
   assert.deepEqual(never.count, { made: 0, closed: 0, waits: 99 });
   const refused = run(() => Object.assign(new Error('the frame\'s format is not supported'), { name: 'NotSupportedError' }));
@@ -2131,6 +2136,7 @@ test('scanFilm retries InvalidStateError up to 100 times, refuses by name when n
         const error = fail(Math.floor(source.time * hz), ++source.reads);
         if (error) throw error;
         count.made++;
+        this.timestamp = Math.floor(source.time * hz) * 1e6 / hz;
       }
       close() { count.closed++; }
     }
@@ -2141,14 +2147,14 @@ test('scanFilm retries InvalidStateError up to 100 times, refuses by name when n
       URL: { createObjectURL: () => 'blob:film', revokeObjectURL() { count.revoked++; } },
       document: { createElement: (tag) => (tag === 'video' ? video : canvas()) },
     };
-    return { count, steps: vm.runInNewContext(`(${scanFilm})(new Uint8Array(3), ${hz}, 3, 32, null)`, globals).then((s) => Array.from(s)) };
+    return { count, steps: vm.runInNewContext(`${withSeekFrame(scanFilm)}(new Uint8Array(3), ${hz}, 3, 32, null)`, globals).then((s) => Array.from(s)) };
   };
   const late = run((frame, reads) => (reads <= 3 ? NOT_READY() : null));
   assert.deepEqual(await late.steps, [0, 0]);
   assert.deepEqual(late.count, { made: 3, closed: 3, waits: 9, revoked: 1 });
   const never = run((frame) => (frame === 1 ? NOT_READY() : null));
   await assert.rejects(never.steps, {
-    message: 'replay: frame 1 cannot be read: the browser held no frame of the film to read 2 s after it finished seeking to it (Failed to construct \'VideoFrame\': Invalid source state; readyState 4, currentTime 0.125)',
+    message: 'replay: frame 1 cannot be read: the browser did not hold it 2 s after it finished seeking to it (Failed to construct \'VideoFrame\': Invalid source state; readyState 4, currentTime 0.125)',
   });
   assert.deepEqual(never.count, { made: 1, closed: 1, waits: 99, revoked: 1 });
   const refused = run(() => Object.assign(new Error('the frame\'s format is not supported'), { name: 'NotSupportedError' }));
@@ -2160,7 +2166,7 @@ test('a WebM frame whose read throws still closes the VideoFrame it was read thr
   const vm = require('node:vm');
   const count = { made: 0, closed: 0 };
   class VideoFrame {
-    constructor() { count.made++; }
+    constructor() { count.made++; this.timestamp = 0; }
     close() { count.closed++; }
   }
   const video = { videoWidth: 32, videoHeight: 24 };
@@ -2176,7 +2182,7 @@ test('a WebM frame whose read throws still closes the VideoFrame it was read thr
     URL: { createObjectURL: () => 'blob:film', revokeObjectURL() {} },
     document: { createElement: (tag) => (tag === 'video' ? video : canvas()) },
   };
-  await assert.rejects(vm.runInNewContext(`(${compareWebm})('AQID', ${JSON.stringify({ piece: 'a', seed: 1, film: { scale: 1 } })}, [0], [0.04])`, globals),
+  await assert.rejects(vm.runInNewContext(`${withSeekFrame(compareWebm)}('AQID', ${JSON.stringify({ piece: 'a', seed: 1, film: { scale: 1 } })}, [0], [0.04], [0])`, globals),
     /the frame could not be read/);
   assert.deepEqual([count.made, count.closed], [1, 1], 'the frame is closed although its read threw');
 });

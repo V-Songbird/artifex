@@ -8371,7 +8371,7 @@ const MUTATIONS = [
   {
     why: 'a WebM replay seeks each frame on the frame grid, where the recorder\'s clock can have put its neighbour',
     file: 'tools/replay.js',
-    from: '  return { frames, seeks: frames.map((i) => (times[i] + end(i)) / 2000) };',
+    from: '  return { frames, seeks: frames.map((i) => (times[i] + end(i)) / 2000), starts: frames.map((i) => times[i] / 1000) };',
     to: '  return { frames, seeks: frames.map((i) => (i + 0.5) / grid.hz) };',
     expect: 'a WebM from the page is checked like a film, and each frame is sought within its own block',
   },
@@ -8441,33 +8441,33 @@ const MUTATIONS = [
   {
     why: 'replay reads a decoded film frame by drawing the video element, which Edge can convert away from the pixels the film carries',
     file: 'tools/replay.js',
-    from: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n'
+    from: '    if (!frame) { rows.push({ frame: i, ...unread }); break; }\n    let got;\n'
       + '    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: near(got, i),\n    });\n  }\n  if (rows.some(',
-    to: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n'
+    to: '    if (!frame) { rows.push({ frame: i, ...unread }); break; }\n    let got;\n'
       + '    try { got = shrink(video); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: near(got, i),\n    });\n  }\n  if (rows.some(',
     expect: 'replay scores each decoded film frame by the pixels its VideoFrame holds, and closes every frame',
   },
   {
     why: 'replay leaves every VideoFrame it reads open, holding decoder memory',
     file: 'tools/replay.js',
-    from: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n'
+    from: '    if (!frame) { rows.push({ frame: i, ...unread }); break; }\n    let got;\n'
       + '    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: near(got, i),\n    });\n  }\n  if (rows.some(',
-    to: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n'
+    to: '    if (!frame) { rows.push({ frame: i, ...unread }); break; }\n    let got;\n'
       + '    try { got = shrink(frame); } finally { /* left open */ }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: near(got, i),\n    });\n  }\n  if (rows.some(',
     expect: 'replay scores each decoded film frame by the pixels its VideoFrame holds, and closes every frame',
   },
   {
     why: 'replay reads a film frame once, so a frame the browser reports sought before it holds one throws InvalidStateError out of the page',
-    file: 'tools/replay.js',
-    from: '    // ends the comparison as a row of its own. Any other error is the read\'s own.\n    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 100; tries++) {',
-    to: '    // ends the comparison as a row of its own. Any other error is the read\'s own.\n    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 1; tries++) {',
+    file: 'tools/lib/film-frame.js',
+    from: 'tries < 100; tries++',
+    to: 'tries < 1; tries++',
     expect: 'a film frame the browser holds nothing to read yet is read again, and one it never holds is a named mismatch, not an InvalidStateError',
   },
   {
     why: 'replay reads a frame again with no wait between reads, so all of them fall in the one moment the browser holds nothing',
-    file: 'tools/replay.js',
-    from: '    // ends the comparison as a row of its own. Any other error is the read\'s own.\n    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 100; tries++) {\n      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));\n      try { frame = new VideoFrame(video); }',
-    to: '    // ends the comparison as a row of its own. Any other error is the read\'s own.\n    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 100; tries++) {\n      if (tries) await new Promise((resolve) => setTimeout(resolve, 0));\n      try { frame = new VideoFrame(video); }',
+    file: 'tools/lib/film-frame.js',
+    from: 'if (tries) await new Promise((resolve) => setTimeout(resolve, 20));',
+    to: 'if (tries) await new Promise((resolve) => setTimeout(resolve, 0));',
     expect: 'a film frame the browser holds nothing to read yet is read again, and one it never holds is a named mismatch, not an InvalidStateError',
   },
   {
@@ -8479,16 +8479,16 @@ const MUTATIONS = [
   },
   {
     why: 'replay reads a frame again after any error, so a codec the browser refuses ends as a timeout row, not the refusal itself',
-    file: 'tools/replay.js',
-    from: "    // ends the comparison as a row of its own. Any other error is the read's own.\n    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 100; tries++) {\n      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));\n      try { frame = new VideoFrame(video); } catch (e) { if (e.name !== 'InvalidStateError') throw e; refused = e; }",
-    to: "    // ends the comparison as a row of its own. Any other error is the read's own.\n    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 100; tries++) {\n      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));\n      try { frame = new VideoFrame(video); } catch (e) { refused = e; }",
+    file: 'tools/lib/film-frame.js',
+    from: 'catch (e) { if (e.name !== \'InvalidStateError\') throw e; error',
+    to: 'catch (e) { error',
     expect: 'a film frame whose read fails for any other reason than holding no frame yet fails at once and is not read again',
   },
   {
     why: 'the browser check reads a film back in one reply, which Node\'s WebSocket refuses past 4 MiB',
     file: 'tools/check-browser.js',
-    from: "    const exported = evaluateInPieces(client, '((frameMatch, soundMatch, loudnessMatch) => (' + inspectFilm.toString() + ')(' + JSON.stringify(name)",
-    to: "    const exported = evaluate(client, '((frameMatch, soundMatch, loudnessMatch) => (' + inspectFilm.toString() + ')(' + JSON.stringify(name)",
+    from: "    const exported = evaluateInPieces(client, '((frameMatch, soundMatch, loudnessMatch) => ' + withSeekFrame(inspectFilm) + '(' + JSON.stringify(name)",
+    to: "    const exported = evaluate(client, '((frameMatch, soundMatch, loudnessMatch) => ' + withSeekFrame(inspectFilm) + '(' + JSON.stringify(name)",
     expect: 'a forced WebM run reads back a recording past 4 MiB whole',
   },
   {
@@ -8669,8 +8669,8 @@ const MUTATIONS = [
   {
     why: 'replay closes a WebM frame only after a read that succeeds, so a read that throws leaves the VideoFrame open',
     file: 'tools/replay.js',
-    from: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: near(got, i),\n    });\n  }\n  URL.revokeObjectURL',
-    to: '    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    const got = shrink(frame);\n    frame.close();\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: near(got, i),\n    });\n  }\n  URL.revokeObjectURL',
+    from: '    if (!frame) { rows.push({ frame: i, ...unread }); break; }\n    let got;\n    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: near(got, i),\n    });\n  }\n  URL.revokeObjectURL',
+    to: '    if (!frame) { rows.push({ frame: i, ...unread }); break; }\n    const got = shrink(frame);\n    frame.close();\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: near(got, i),\n    });\n  }\n  URL.revokeObjectURL',
     expect: 'a WebM frame whose read throws still closes the VideoFrame it was read through',
   },
   {
@@ -9520,7 +9520,7 @@ const MUTATIONS = [
     to: 'throw new Error(USAGE);',
     expect: 'page: a refused argument is named, then the usage line',
   },
-  ...['compareFilm(bytes, recipe, frames, first = 0)', 'compareSound(bytes, recipe, block, codec, band, flatness, cut, voice, mask, span = null, sparse = null)', 'comparePng(bytes, recipe, heads, frames)', 'compareWebm(bytes, recipe, frames, seeks)'].map((head) => ({
+  ...['compareFilm(bytes, recipe, frames, first = 0)', 'compareSound(bytes, recipe, block, codec, band, flatness, cut, voice, mask, span = null, sparse = null)', 'comparePng(bytes, recipe, heads, frames)', 'compareWebm(bytes, recipe, frames, seeks, starts)'].map((head) => ({
     why: `replay's ${head.split('(')[0]} redraws a responsive piece at its default box, whatever box the file names`,
     file: 'tools/replay.js',
     from: `async function ${head} {\n  const api = window.__artifex;\n`
@@ -10150,8 +10150,8 @@ const MUTATIONS = [
   {
     why: 'replay seeks a joined film\'s scene from the film\'s first frame',
     file: 'tools/replay.js',
-    from: 'video.currentTime = (first + i + 0.5) / p.time.hz;',
-    to: 'video.currentTime = (i + 0.5) / p.time.hz;',
+    from: 'seekFrame(video, (first + i + 0.5) / p.time.hz, (first + i) / p.time.hz)',
+    to: 'seekFrame(video, (i + 0.5) / p.time.hz, i / p.time.hz)',
     expect: 'replay seeks each scene of a joined film from the scene\'s own first frame',
   },
   {
@@ -12304,32 +12304,88 @@ const MUTATIONS = [
     expect: 'replay reads every file type it knows by its bytes and names a file that carries no recipe',
   },
   {
-    why: 'compareWebm reads a VideoFrame once without retrying InvalidStateError after a seek',
+    why: 'compareWebm compares the frame the browser still holds after a seek, the one before the frame it sought',
     file: 'tools/replay.js',
-    from: '    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 100; tries++) {\n      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));\n      try { frame = new VideoFrame(video); } catch (e) { if (e.name !== \'InvalidStateError\') throw e; refused = e; }\n    }\n    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: near(got, i),\n    });\n  }\n  URL.revokeObjectURL(video.src);',
-    to: '    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 1; tries++) {\n      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));\n      try { frame = new VideoFrame(video); } catch (e) { if (e.name !== \'InvalidStateError\') throw e; refused = e; }\n    }\n    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }\n    let got;\n    try { got = shrink(frame); } finally { frame.close(); }\n    rows.push({\n      frame: i, psnr: psnr(got, drawn(i)),\n      neighbours: near(got, i),\n    });\n  }\n  URL.revokeObjectURL(video.src);',
-    expect: 'compareWebm retries InvalidStateError up to 100 times, names an unread frame as a mismatch, and fails at once on other errors',
+    from: 'seekFrame(video, seeks[n], starts[n])',
+    to: 'seekFrame(video, seeks[n], starts[n], Infinity)',
+    expect: 'every reader of a saved film draws the frames it sought while the browser still holds the one before',
   },
   {
-    why: 'decodedFrame reads a VideoFrame once without retrying InvalidStateError after a seek',
+    why: 'decodedFrame saves the frame the browser still holds after a seek, the one before the frame it was asked for',
     file: 'tools/replay.js',
-    from: '  canvas.width = video.videoWidth; canvas.height = video.videoHeight;\n  let frame = null, refused = null;\n  for (let tries = 0; !frame && tries < 100; tries++) {',
-    to: '  canvas.width = video.videoWidth; canvas.height = video.videoHeight;\n  let frame = null, refused = null;\n  for (let tries = 0; !frame && tries < 1; tries++) {',
-    expect: 'decodedFrame retries InvalidStateError up to 100 times, refuses by name when never ready, and fails at once on other errors',
+    from: 'seekFrame(video, time, from)',
+    to: 'seekFrame(video, time, from, Infinity)',
+    expect: 'every reader of a saved film draws the frames it sought while the browser still holds the one before',
   },
   {
-    why: 'scanFilm reads a VideoFrame once without retrying InvalidStateError after a seek',
+    why: 'scanFilm measures the frame the browser still holds after a seek, so a frame seems to change nothing and the next twice as much',
     file: 'tools/replay.js',
-    from: '    if (!sought) throw new Error(\'replay: the browser did not finish seeking the film to frame \' + i + \' within 10 s\');\n    await new Promise((resolve) => setTimeout(resolve, 60));\n    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 100; tries++) {',
-    to: '    if (!sought) throw new Error(\'replay: the browser did not finish seeking the film to frame \' + i + \' within 10 s\');\n    await new Promise((resolve) => setTimeout(resolve, 60));\n    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 1; tries++) {',
-    expect: 'scanFilm retries InvalidStateError up to 100 times, refuses by name when never ready, and fails at once on other errors',
+    from: 'seekFrame(video, (i + 0.5) / hz, i / hz)',
+    to: 'seekFrame(video, (i + 0.5) / hz, i / hz, Infinity)',
+    expect: 'every reader of a saved film draws the frames it sought while the browser still holds the one before',
   },
   {
-    why: 'inspectFilm reads a VideoFrame once without retrying InvalidStateError after a seek',
+    why: 'the browser check scores the frame the browser still holds after a seek, the one before the frame it sought',
     file: 'tools/check-browser.js',
-    from: '    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 100; tries++) {',
-    to: '    let frame = null, refused = null;\n    for (let tries = 0; !frame && tries < 1; tries++) {',
-    expect: 'inspectFilm retries InvalidStateError up to 100 times, refuses by name when never ready, and fails at once on other errors',
+    from: 'webm ? 0.5 / p.time.hz : undefined',
+    to: 'Infinity',
+    expect: 'the browser check scores each decoded frame by the pixels its VideoFrame holds, and closes every frame',
+  },
+  {
+    why: 'the browser check holds a recording\'s frames to their place on the frame grid, which the recorder\'s clock does not keep',
+    file: 'tools/check-browser.js',
+    from: 'webm ? 0.5 / p.time.hz : undefined',
+    to: 'undefined',
+    expect: 'the browser check scores each decoded frame by the pixels its VideoFrame holds, and closes every frame',
+  },
+  {
+    why: 'compareFilm compares the frame the browser still holds after a seek, so a right film differs',
+    file: 'tools/replay.js',
+    from: 'seekFrame(video, (first + i + 0.5) / p.time.hz, (first + i) / p.time.hz)',
+    to: 'seekFrame(video, (first + i + 0.5) / p.time.hz, (first + i) / p.time.hz, Infinity)',
+    expect: 'every reader of a saved film draws the frames it sought while the browser still holds the one before',
+  },
+  {
+    why: 'the strip beside a film shows the frame the browser still held, under another frame\'s name',
+    file: 'tools/check-run.js',
+    from: 'seekFrame(video, (frame + 0.5) / hz, frame / hz)',
+    to: 'seekFrame(video, (frame + 0.5) / hz, frame / hz, Infinity)',
+    expect: 'every reader of a saved film draws the frames it sought while the browser still holds the one before',
+  },
+  {
+    why: 'an edition compares the frame the browser still held of one film with the frame sought of the other',
+    file: 'tools/lib/changes.js',
+    from: 'seekFrame(video, (frame + 0.5) / hz, frame / hz)',
+    to: 'seekFrame(video, (frame + 0.5) / hz, frame / hz, Infinity)',
+    expect: 'every reader of a saved film draws the frames it sought while the browser still holds the one before',
+  },
+  {
+    why: 'a film frame that is not the one sought is turned down and left open, holding decoder memory',
+    file: 'tools/lib/film-frame.js',
+    from: '    frame.close();\n    error = ',
+    to: '    error = ',
+    expect: 'a film frame is asked for until the browser holds it, past none and past the one before, and each one turned down is closed',
+  },
+  {
+    why: 'a film frame 4 ms away is taken for the one sought, as in a film at 240 frames a second',
+    file: 'tools/lib/film-frame.js',
+    from: 'slack = 0.001',
+    to: 'slack = 0.005',
+    expect: 'two frames of a film at 240 a second are told apart, and one that starts a rounding away is taken',
+  },
+  {
+    why: 'a film frame that starts a rounding away from its place is never taken, and the film cannot be read',
+    file: 'tools/lib/film-frame.js',
+    from: 'slack = 0.001',
+    to: 'slack = 0',
+    expect: 'two frames of a film at 240 a second are told apart, and one that starts a rounding away is taken',
+  },
+  {
+    why: 'a frame the browser never holds is not said to be another frame',
+    file: 'tools/lib/film-frame.js',
+    from: '    error = \'it still held the frame that starts at \' + start + \' s, not \' + from + \' s\';\n',
+    to: '',
+    expect: 'a frame the browser never holds is said to be so, with the one it kept, and a seek that never ends too',
   },
   {
     why: 'speechTrack splits diphthongs 25/75 instead of 60/40',

@@ -11,6 +11,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { main } = require('../tools/edition.js');
 const { svgChange, pngChange, filmChange, filmBoxes, compareFiles, describe } = require('../tools/lib/changes.js');
+const { withSeekFrame } = require('../tools/lib/film-frame.js');
 const { VectorSurface } = require('../core/surface-vector.js');
 const { muxMp4, aacConfig } = require('../core/film.js');
 const { png } = require('../tools/lib/native-write.js');
@@ -246,6 +247,7 @@ test('a decoded frame counts as changed by the averaged colours of a tile, not b
     constructor(v) {
       if (++v.reads < 3) throw Object.assign(new Error('Invalid source state'), { name: 'InvalidStateError' });
       this.of = [v.which, Math.floor(v.time * 10)];
+      this.timestamp = this.of[1] * 1e5;
     }
     close() {}
   }
@@ -256,7 +258,7 @@ test('a decoded frame counts as changed by the averaged colours of a tile, not b
     URL: { createObjectURL: () => 'blob:film' },
     document: { createElement: (tag) => (tag === 'video' ? video() : canvas) },
   };
-  const rows = await vm.runInNewContext(`(${filmBoxes})(4, [0, 1, 2], 10, 16, 7)`, globals);
+  const rows = await vm.runInNewContext(`${withSeekFrame(filmBoxes)}(4, [0, 1, 2], 10, 16, 7)`, globals);
   assert.equal(JSON.stringify(rows), JSON.stringify([null, [16, 8, 23, 15], null]));
 });
 

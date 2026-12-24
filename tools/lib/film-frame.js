@@ -1,0 +1,44 @@
+'use strict';
+
+/**
+ * Runs in the page. Seeks the film in `video` to `time`, in seconds, and
+ * resolves to { frame }, the frame that starts at `from`, as a VideoFrame for
+ * the caller to close; or to what kept the browser from it, { seekTimeoutMs }
+ * when the seek did not end or { readTimeoutMs, error, readyState,
+ * currentTime } when the element never held that frame.
+ *
+ * A VideoFrame made from the element carries the pixels the film holds; drawing
+ * the element itself put a software-decoded frame's blue up to 12 levels off in
+ * Edge. The browser can report a seek done before it holds a frame, and the
+ * VideoFrame then throws InvalidStateError for up to about 80 ms. It can also
+ * still hold the frame it showed before, for up to 160 ms: with four browsers
+ * open, 4 of 144 reads made 60 ms after the seek were of another frame. Each
+ * said so in its timestamp, and no frame with the right one held another
+ * picture, in 576 reads. So the frame is asked for every 20 ms, 100 times at
+ * most, until it starts within `slack` seconds of `from`. Any other error is
+ * the read's own.
+ */
+async function seekFrame(video, time, from, slack = 0.001) {
+  const sought = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 10000);
+    video.onseeked = () => { clearTimeout(timer); resolve(true); };
+    video.currentTime = time;
+  });
+  if (!sought) return { seekTimeoutMs: 10000 };
+  let error = null;
+  for (let tries = 0; tries < 100; tries++) {
+    if (tries) await new Promise((resolve) => setTimeout(resolve, 20));
+    let frame = null;
+    try { frame = new VideoFrame(video); } catch (e) { if (e.name !== 'InvalidStateError') throw e; error = e.message; continue; }
+    const start = frame.timestamp / 1e6;
+    if (Math.abs(start - from) <= slack) return { frame };
+    frame.close();
+    error = 'it still held the frame that starts at ' + start + ' s, not ' + from + ' s';
+  }
+  return { readTimeoutMs: 2000, error, readyState: video.readyState, currentTime: video.currentTime };
+}
+
+/** The source of `reader`, a function that runs in the page and calls seekFrame, as an expression to call there. */
+const withSeekFrame = (reader) => `(() => {\n${seekFrame}\nreturn ${reader};\n})()`;
+
+module.exports = { seekFrame, withSeekFrame };

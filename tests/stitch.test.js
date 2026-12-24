@@ -18,6 +18,7 @@ const { nullSurface } = require('../tools/bench.js');
 const { stitch, stitchFile, parseArgs, main, measureJoins } = require('../tools/stitch.js');
 const { flashCounter } = require('../core/flash.js');
 const replayTool = require('../tools/replay.js');
+const { withSeekFrame } = require('../tools/lib/film-frame.js');
 const EXAMPLES = require('../examples/index.js');
 const { fakeAudio, fakeCodecs, fakeCanvas } = require('./fake-media.js');
 
@@ -458,16 +459,16 @@ test('replay seeks each scene of a joined film from the scene\'s own first frame
   const video = { videoWidth: 32, videoHeight: 24 };
   Object.defineProperties(video, {
     src: { get: () => 'blob:film', set() { setTimeout(() => video.onloadeddata(), 0); } },
-    currentTime: { set(v) { seeks.push(v); setTimeout(() => video.onseeked(), 0); } },
+    currentTime: { get: () => seeks.at(-1), set(v) { seeks.push(v); setTimeout(() => video.onseeked(), 0); } },
   });
   const canvas = () => ({ getContext: () => ({ clearRect() {}, drawImage() {}, getImageData: () => ({ data: new Uint8ClampedArray(240 * 180 * 4) }) }) });
   const api = { examples: { a: { name: 'a' } }, piece: { validate: (p) => p, atBox: (p) => ({ ...p, time: { hz: 30 } }), solve: () => ({}) }, render: { playheads: () => Array(15).fill(0), drawFrame() {} } };
   const globals = {
-    window: { __artifex: api }, VideoFrame: class { close() {} }, Blob, setTimeout, clearTimeout,
+    window: { __artifex: api }, VideoFrame: class { constructor(v) { this.timestamp = Math.floor(v.currentTime * 30) * 1e6 / 30; } close() {} }, Blob, setTimeout, clearTimeout,
     URL: { createObjectURL: () => 'blob:film', revokeObjectURL() {} },
     document: { createElement: (tag) => (tag === 'video' ? video : canvas()) },
   };
-  await vm.runInNewContext(`(${replayTool.compareFilm})(new Uint8Array(0), ${JSON.stringify({ piece: 'a', seed: 1, film: { scale: 1 } })}, [0, 14], 30)`, globals);
+  await vm.runInNewContext(`${withSeekFrame(replayTool.compareFilm)}(new Uint8Array(0), ${JSON.stringify({ piece: 'a', seed: 1, film: { scale: 1 } })}, [0, 14], 30)`, globals);
   assert.deepEqual(seeks, [30.5 / 30, 44.5 / 30], 'the scene\'s frames 0 and 14 are the film\'s 30 and 44');
 });
 
@@ -531,14 +532,14 @@ test('replay decodes a joined film\'s soundtrack and makes its object URL once p
   const render = { ...require('../core/render.js'), drawFrame() {} };
   const window = { __artifex: { piece: require('../core/piece.js'), render, examples: { tone: p }, level: normalizeLoudness } };
   const globals = {
-    window, OfflineAudioContext, VideoFrame: class { close() {} }, Blob, setTimeout, clearTimeout,
+    window, OfflineAudioContext, VideoFrame: class { constructor() { this.timestamp = 0; } close() {} }, Blob, setTimeout, clearTimeout,
     URL: { createObjectURL: () => { urls++; return 'blob:film'; }, revokeObjectURL() {} },
     document: { createElement: (tag) => (tag === 'video' ? video : canvas()) },
   };
   const recipe = JSON.stringify({ ...solve(p, p.seed).manifest, film: { frames: 1, hz: 10, loop: false, scale: 1 } });
   const sound = `(${compareSound})(bytes, ${recipe}, ${SOUND_BLOCK}, "mp4a", ${SOUND_BAND}, ${SOUND_FLATNESS}, ${JSON.stringify(SOUND_CUT)}, ${JSON.stringify(SOUND_VOICE)}, ${SOUND_MASK_DB.mp4a})`;
   const heard = await vm.runInNewContext(`(async () => { const bytes = new Uint8Array(4), heard = [];
-    for (let k = 0; k < 3; k++) { await (${replayTool.compareFilm})(bytes, ${recipe}, [0], 0); heard.push(await ${sound}); }
+    for (let k = 0; k < 3; k++) { await ${withSeekFrame(replayTool.compareFilm)}(bytes, ${recipe}, [0], 0); heard.push(await ${sound}); }
     return heard; })()`, globals);
   assert.equal(decodes, 1, 'the soundtrack decoded once for three scenes');
   assert.equal(urls, 1, 'one object URL for three scenes');

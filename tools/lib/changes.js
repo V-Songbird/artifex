@@ -15,6 +15,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { png } = require('./native-read.js');
 const { TIMEOUT_MS, evaluate, waitFor, pageErrors } = require('./edge-cdp.js');
+const { seekFrame, withSeekFrame } = require('./film-frame.js');
 const { readMp4 } = require('../../core/film.js');
 
 // Both files are held in memory, so two larger ones are left uncompared.
@@ -83,8 +84,8 @@ function pngChange(before, after) {
 
 const union = (a, b) => (a ? [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])] : b);
 
-// Serialized into the page, where /file holds the earlier film and then the
-// later one. For each named frame, the box of the cells that moved by more than
+// Serialized into the page with seekFrame, where /file holds the earlier film and
+// then the later one. For each named frame, the box of the cells that moved by more than
 // `levels` in the tiles that did, or null.
 async function filmBoxes(split, frames, hz, tile, levels) {
   const all = new Uint8Array(await (await fetch('/file')).arrayBuffer());
@@ -103,19 +104,8 @@ async function filmBoxes(split, frames, hz, tile, levels) {
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
   const g = canvas.getContext('2d', { willReadFrequently: true });
-  // Sought and read as tools/replay.js does: a seek can report done before its frame can be read.
   const picture = async (video, frame) => {
-    const sought = await new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(false), 10000);
-      video.onseeked = () => { clearTimeout(timer); resolve(true); };
-      video.currentTime = (frame + 0.5) / hz;
-    });
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    let held = null;
-    for (let tries = 0; sought && !held && tries < 100; tries++) {
-      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));
-      try { held = new VideoFrame(video); } catch (e) { if (e.name !== 'InvalidStateError') throw e; }
-    }
+    const { frame: held } = await seekFrame(video, (frame + 0.5) / hz, frame / hz);
     if (!held) throw new Error('edition: the browser could not read frame ' + (frame + 1) + ' of a film to compare it');
     try { g.drawImage(held, 0, 0); } finally { held.close(); }
     return g.getImageData(0, 0, W, H).data;
@@ -224,7 +214,7 @@ async function filmChange(before, after, open, width) {
   const rows = await open(page, { command: 'edition', file: Buffer.concat([before, after]), timeoutMs: TIMEOUT_MS + frames.length * 1000 }, async (client, context) => {
     await waitFor(client, context, 'document.readyState === "complete"');
     context.phase = 'comparing two films';
-    const found = await evaluate(client, `(${filmBoxes})(${[before.length, JSON.stringify(frames), now.hz, TILE, TILE_LEVELS].join(', ')})`);
+    const found = await evaluate(client, `${withSeekFrame(filmBoxes)}(${[before.length, JSON.stringify(frames), now.hz, TILE, TILE_LEVELS].join(', ')})`);
     pageErrors(client, context);
     return found;
   });

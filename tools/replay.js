@@ -38,6 +38,7 @@ const { film: playFilm, digest } = require('../core/play.js');
 const EXAMPLES = require('../examples/index.js');
 const { loadExternal, callerDirectory, inLibrary, slash, quote, outRoot, editionAround } = require('./piece-input.js');
 const { recipeOptions } = require('./lib/settings.js');
+const { seekFrame, withSeekFrame } = require('./lib/film-frame.js');
 const { SETTLE } = require('./stitch.js');
 const { bundle, html } = require('./build-page.js');
 const { pngManifest, webmManifest, webmBlockTimes, ebmlHead } = require('../core/export.js');
@@ -278,8 +279,8 @@ function filmPlan(bytes, manifest, piece, frames = null) {
   return filmFrames(grid.frames);
 }
 
-// Serialized into the page. The saved film is decoded there, and each named
-// frame, read through a VideoFrame, is compared with its redraw at the recipe
+// Serialized into the page with seekFrame. The saved film is decoded there, and
+// each named frame is compared with its redraw at the recipe
 // on a GPU canvas, as the export draws, and with the redraws of the frames beside
 // it and of every other frame compared. Drawn pixels are taken over black, as
 // every film is. A joined film's scene starts
@@ -336,31 +337,9 @@ async function compareFilm(bytes, recipe, frames, first = 0) {
   };
   const rows = [];
   for (const i of frames) {
-    // A frame the browser cannot seek to ends the comparison as a row of its own.
-    const sought = await new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(false), 10000);
-      video.onseeked = () => { clearTimeout(timer); resolve(true); };
-      video.currentTime = (first + i + 0.5) / p.time.hz;
-    });
-    if (!sought) { rows.push({ frame: i, seekTimeoutMs: 10000 }); break; }
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    // Read through a VideoFrame made from the element, closed once read, as the
-    // browser check reads: drawing the element itself can convert a
-    // software-decoded frame's colours differently from the pixels it carries.
-    // The browser can report the seek done, with readyState 4 and seeking false,
-    // before it holds a frame to read, and the VideoFrame then throws
-    // InvalidStateError for tens of milliseconds: with no wait after the seek,
-    // the first read in a page took 0 to 4 retries at 20 ms in 10 runs, up to
-    // about 80 ms, and later reads in it none, measured in Edge 158. That is
-    // as long as the 60 ms wait above, so the wait alone is no margin. The read
-    // is tried again every 20 ms, 100 times at most, and a frame still unread
-    // ends the comparison as a row of its own. Any other error is the read's own.
-    let frame = null, refused = null;
-    for (let tries = 0; !frame && tries < 100; tries++) {
-      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));
-      try { frame = new VideoFrame(video); } catch (e) { if (e.name !== 'InvalidStateError') throw e; refused = e; }
-    }
-    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }
+    // A frame the browser cannot seek to or show ends the comparison as a row of its own.
+    const { frame, ...unread } = await seekFrame(video, (first + i + 0.5) / p.time.hz, (first + i) / p.time.hz);
+    if (!frame) { rows.push({ frame: i, ...unread }); break; }
     let got;
     try { got = shrink(frame); } finally { frame.close(); }
     rows.push({
@@ -799,10 +778,9 @@ function soundWav(name) {
 
 // Runs in the page: the film's decoded frame at `time` seconds, a frame
 // middle, at full size, as a PNG in base64. The page keeps one video element
-// for every frame it is asked for. The frame is read through a VideoFrame
-// 60 ms after the seek, retrying InvalidStateError up to 100 times at 20 ms
-// like compareFilm and throwing a named refusal if no frame arrives.
-async function decodedFrame(bytes, time) {
+// for every frame it is asked for, and refuses by name one it cannot show.
+// `from` is where that frame starts. Sent with seekFrame.
+async function decodedFrame(bytes, time, from) {
   let video = window.__replayFrames;
   if (!video) {
     video = window.__replayFrames = document.createElement('video');
@@ -813,22 +791,12 @@ async function decodedFrame(bytes, time) {
       video.onerror = () => reject(new Error('replay: the film does not decode in this browser'));
     });
   }
-  const sought = await new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(false), 10000);
-    video.onseeked = () => { clearTimeout(timer); resolve(true); };
-    video.currentTime = time;
-  });
-  if (!sought) throw new Error('replay: the browser did not finish seeking the film to ' + time + ' s within 10 s');
-  await new Promise((resolve) => setTimeout(resolve, 60));
   const canvas = document.createElement('canvas');
   canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-  let frame = null, refused = null;
-  for (let tries = 0; !frame && tries < 100; tries++) {
-    if (tries) await new Promise((resolve) => setTimeout(resolve, 20));
-    try { frame = new VideoFrame(video); } catch (e) { if (e.name !== 'InvalidStateError') throw e; refused = e; }
-  }
+  const { frame, ...unread } = await seekFrame(video, time, from);
+  if (unread.seekTimeoutMs) throw new Error('replay: the browser did not finish seeking the film to ' + time + ' s within 10 s');
   if (!frame) {
-    throw new Error('replay: the browser held no frame of the film at ' + time + ' s to read 2 s after it finished seeking to it (' + refused.message + '; readyState ' + video.readyState + ', currentTime ' + video.currentTime + ')');
+    throw new Error('replay: the browser did not hold the frame of the film at ' + time + ' s 2 s after it finished seeking to it (' + unread.error + '; readyState ' + unread.readyState + ', currentTime ' + unread.currentTime + ')');
   }
   try { canvas.getContext('2d').drawImage(frame, 0, 0); } finally { frame.close(); }
   const u = new Uint8Array(await (await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))).arrayBuffer());
@@ -856,7 +824,7 @@ function framesPlan(bytes, manifest, list, dir) {
   }))];
   try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { throw new Error(`replay: --save-frames cannot use the folder ${dir}: ${e.code || e.message}`); }
   const digits = String(count - 1).length;
-  return { frames: frames.map((frame) => ({ frame, time: (frame + 0.5) / grid.hz, file: path.join(dir, `frame-${String(frame).padStart(digits, '0')}.png`) })) };
+  return { frames: frames.map((frame) => ({ frame, time: (frame + 0.5) / grid.hz, from: frame / grid.hz, file: path.join(dir, `frame-${String(frame).padStart(digits, '0')}.png`) })) };
 }
 
 // --lag decodes every frame of both MP4 films at SCAN_WIDTH pixels wide, each
@@ -885,7 +853,7 @@ function frameChange(a, b, region) {
   return region ? frameGap(crop(a), crop(b)).off : frameGap(a, b).off;
 }
 
-// Serialized into the page with frameGap and frameChange. Every frame of the
+// Serialized into the page with seekFrame, frameGap and frameChange. Every frame of the
 // film is read at `width` pixels wide; returns the steps: steps[i - 1] is
 // frameChange of frame i - 1 and frame i. The page keeps two frames.
 async function scanFilm(bytes, hz, count, width, region) {
@@ -902,21 +870,11 @@ async function scanFilm(bytes, hz, count, width, region) {
   const g = canvas.getContext('2d', { willReadFrequently: true });
   const kept = [], steps = [];
   for (let i = 0; i < count; i++) {
-    const sought = await new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(false), 10000);
-      video.onseeked = () => { clearTimeout(timer); resolve(true); };
-      video.currentTime = (i + 0.5) / hz;
-    });
-    if (!sought) throw new Error('replay: the browser did not finish seeking the film to frame ' + i + ' within 10 s');
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    let frame = null, refused = null;
-    for (let tries = 0; !frame && tries < 100; tries++) {
-      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));
-      try { frame = new VideoFrame(video); } catch (e) { if (e.name !== 'InvalidStateError') throw e; refused = e; }
-    }
+    const { frame, ...unread } = await seekFrame(video, (i + 0.5) / hz, i / hz);
+    if (unread.seekTimeoutMs) throw new Error('replay: the browser did not finish seeking the film to frame ' + i + ' within 10 s');
     if (!frame) {
       URL.revokeObjectURL(video.src);
-      throw new Error('replay: frame ' + i + ' cannot be read: the browser held no frame of the film to read 2 s after it finished seeking to it (' + refused.message + '; readyState ' + video.readyState + ', currentTime ' + video.currentTime + ')');
+      throw new Error('replay: frame ' + i + ' cannot be read: the browser did not hold it 2 s after it finished seeking to it (' + unread.error + '; readyState ' + unread.readyState + ', currentTime ' + unread.currentTime + ')');
     }
     try { g.drawImage(frame, 0, 0, w, h); } finally { frame.close(); }
     kept.push({ data: g.getImageData(0, 0, w, h).data, width: w, height: h });
@@ -962,7 +920,7 @@ async function scanInEdge(bytes, plan, browser = {}, open = freshEdge) {
     await waitFor(client, context, 'document.readyState === "complete"');
     context.phase = 'lag scan';
     await sendBytes(client, bytes);
-    const code = `(async () => { const FRAME_THRESHOLD = ${FRAME_THRESHOLD}, FRAME_GRID = ${FRAME_GRID}; ${frameGap}; ${frameChange}; return (${scanFilm})(window.__replayBytes, ${[plan.hz, plan.count, plan.width, JSON.stringify(plan.region)].join(', ')}); })()`;
+    const code = `(async () => { const FRAME_THRESHOLD = ${FRAME_THRESHOLD}, FRAME_GRID = ${FRAME_GRID}; ${seekFrame}; ${frameGap}; ${frameChange}; return (${scanFilm})(window.__replayBytes, ${[plan.hz, plan.count, plan.width, JSON.stringify(plan.region)].join(', ')}); })()`;
     const steps = await evaluateInPieces(client, code);
     pageErrors(client, context);
     return [0, ...steps];
@@ -1220,7 +1178,7 @@ function replayVerdict(rows, heard = null) {
       break;
     }
     if (r.readTimeoutMs) {
-      unread = { match: false, unread: r.frame, detail: `frame ${r.frame} cannot be read: the browser held no frame of the film to read ${r.readTimeoutMs / 1000} s after it finished seeking to it (${r.error}; readyState ${r.readyState}, currentTime ${r.currentTime})` };
+      unread = { match: false, unread: r.frame, detail: `frame ${r.frame} cannot be read: the browser did not hold it ${r.readTimeoutMs / 1000} s after it finished seeking to it (${r.error}; readyState ${r.readyState}, currentTime ${r.currentTime})` };
       break;
     }
     if (!(r.psnr >= FILM_FLOOR_DB)) {
@@ -1370,15 +1328,12 @@ function webmPlan(bytes, manifest, piece) {
   if (got.w !== size.w || got.h !== size.h) throw new Error(`replay: the film is ${got.w} x ${got.h} and ${piece.name} at scale ${grid.scale} draws ${size.w} x ${size.h}`);
   const frames = filmFrames(grid.frames);
   const end = (i) => (i + 1 < times.length ? times[i + 1] : times[i] + 1000 / grid.hz);
-  return { frames, seeks: frames.map((i) => (times[i] + end(i)) / 2000) };
+  return { frames, seeks: frames.map((i) => (times[i] + end(i)) / 2000), starts: frames.map((i) => times[i] / 1000) };
 }
 
-// Serialized into the page. As compareFilm (including the VideoFrame retry and
-// named readTimeoutMs row when the browser holds no frame yet), but the saved
-// WebM is sought at the given seconds and each decoded frame is read through a
-// VideoFrame: drawing the video element itself put a software-decoded frame's
-// blue up to 12 levels off in Edge.
-async function compareWebm(bytes, recipe, frames, seeks) {
+// Serialized into the page with seekFrame. As compareFilm, but each frame of the
+// saved WebM is sought at its second in `seeks` and starts at its second in `starts`.
+async function compareWebm(bytes, recipe, frames, seeks, starts) {
   const api = window.__artifex;
   if (!Object.prototype.hasOwnProperty.call(api.examples, recipe.piece)) throw new Error('replay: the page has no piece named ' + JSON.stringify(recipe.piece));
   const p = api.piece.atBox(api.piece.validate(api.examples[recipe.piece]), recipe.reframe || recipe.size);
@@ -1423,19 +1378,8 @@ async function compareWebm(bytes, recipe, frames, seeks) {
   const rows = [];
   for (let n = 0; n < frames.length; n++) {
     const i = frames[n];
-    const sought = await new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(false), 10000);
-      video.onseeked = () => { clearTimeout(timer); resolve(true); };
-      video.currentTime = seeks[n];
-    });
-    if (!sought) { rows.push({ frame: i, seekTimeoutMs: 10000 }); break; }
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    let frame = null, refused = null;
-    for (let tries = 0; !frame && tries < 100; tries++) {
-      if (tries) await new Promise((resolve) => setTimeout(resolve, 20));
-      try { frame = new VideoFrame(video); } catch (e) { if (e.name !== 'InvalidStateError') throw e; refused = e; }
-    }
-    if (!frame) { rows.push({ frame: i, readTimeoutMs: 2000, error: refused.message, readyState: video.readyState, currentTime: video.currentTime }); break; }
+    const { frame, ...unread } = await seekFrame(video, seeks[n], starts[n]);
+    if (!frame) { rows.push({ frame: i, ...unread }); break; }
     let got;
     try { got = shrink(frame); } finally { frame.close(); }
     rows.push({
@@ -1466,7 +1410,7 @@ async function replayInEdge(type, bytes, manifest, piece, external, browser, ses
   const plan = type === 'png' ? pngPlan(bytes, manifest, piece) : webmPlan(bytes, manifest, piece);
   const call = type === 'png'
     ? '(' + comparePng.toString() + ')(window.__replayBytes, ' + [manifest, plan.heads, plan.frames].map((v) => JSON.stringify(v)).join(', ') + ')'
-    : '(' + compareWebm.toString() + ')(window.__replayBytes, ' + [manifest, plan.frames, plan.seeks].map((v) => JSON.stringify(v)).join(', ') + ')';
+    : withSeekFrame(compareWebm) + '(window.__replayBytes, ' + [manifest, plan.frames, plan.seeks, plan.starts].map((v) => JSON.stringify(v)).join(', ') + ')';
   const page = html(bundle(external), external ? { count: 1 } : {});
   const report = await open(page, { ...browser, file: bytes, command: 'replay' }, async (client, context) => {
     await waitFor(client, context, 'document.readyState === "complete" && !!window.__artifex');
@@ -1556,7 +1500,7 @@ async function replayMp4(bytes, films, external, browser = {}, open = freshEdge,
     for (const { recipe, first, frames, plan, span, dump, session } of jobs) {
       context.phase = 'film replay';
       if (session) await useSession(client, session);
-      const rows = await evaluate(client, '(' + compareFilm.toString() + ')(' + ['window.__replayBytes', recipe, JSON.stringify(frames), first].join(', ') + ')');
+      const rows = await evaluate(client, withSeekFrame(compareFilm) + '(' + ['window.__replayBytes', recipe, JSON.stringify(frames), first].join(', ') + ')');
       let sound = null;
       if (plan && plan.codec) {
         context.phase = 'soundtrack replay';
@@ -1572,7 +1516,7 @@ async function replayMp4(bytes, films, external, browser = {}, open = freshEdge,
     // Each frame in replies of its own, in pieces: a full-size PNG can pass 4 MiB.
     context.phase = 'decoded frames';
     const pictures = [];
-    for (const { time } of grab ? grab.frames : []) pictures.push(await evaluateInPieces(client, '(' + decodedFrame.toString() + ')(window.__replayBytes, ' + time + ')'));
+    for (const { time, from } of grab ? grab.frames : []) pictures.push(await evaluateInPieces(client, withSeekFrame(decodedFrame) + '(window.__replayBytes, ' + time + ', ' + from + ')'));
     pageErrors(client, context);
     return { browser: context.version.Browser, compared, pictures };
   });
