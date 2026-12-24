@@ -12,7 +12,7 @@
 // a new RELEASE). Never edit a case to the new output to make it pass.
 //
 // The release is the last published version, so RELEASE moves only with a
-// version bump, to the commit that bump's tag names: v0.6.0 is d3b0849, v0.5.0 was 3e00433, v0.4.0 was b0ce726,
+// version bump, to the commit that bump's tag names: v0.6.1 is 477a31a, v0.6.0 was d3b0849, v0.5.0 was 3e00433, v0.4.0 was b0ce726,
 // v0.3.0 was f087fef, v0.2.0 was 6795a90 and 0.1.0 was e24cff7. What the test covers and what it needs from a continuous
 // integration checkout is in docs/knowledge/verification.md.
 
@@ -26,8 +26,8 @@ const { fakeAudio, fakeCanvas } = require('./fake-media.js');
 const { nullSurface } = require('../tools/bench.js');
 const { VERSION } = require('../core/piece.js');
 
-const RELEASE = 'd3b0849e1cd6c3c56339a491a10bd9f12dc5803f';
-const RELEASE_NAME = 'v0.6.0';
+const RELEASE = '477a31a4bd5622d4db2d80a4a3575b555efdbbe3';
+const RELEASE_NAME = 'v0.6.1';
 
 const ROOT = path.join(__dirname, '..');
 // The mutation suite copies the tree without its history; every other checkout has it.
@@ -149,9 +149,7 @@ function compare(cases, sets = SETS) {
 const opts = { skip: NO_HISTORY };
 
 // What this code draws otherwise than the release on purpose, each with a call that shows it. Emptied when RELEASE moves.
-const MEANT = [
-  ['fabrik keeps a chain within its bend limit where its end already touches the target', (load) => load('armature.js').fabrik([[0, 0], [1, 0], [1, 1], [2, 1]], [2, 1], { maxBend: 0.5 })],
-];
+const MEANT = [];
 
 test('code that draws otherwise than the last release does not carry its number, since a file names the version that made it', opts, () => {
   for (const [what, run] of MEANT) {
