@@ -17,7 +17,7 @@ A coding agent can already draw with code, and a strong one can finish a film al
 - **It makes the tools first.** A way to draw, to make sound, to write the file and to look at its own frames, set up again for each request and thrown away after it.
 - **It checks what it remembers to check.** An empty frame, a soundtrack too quiet to hear or a flash that is not safe gets through when nobody thought of it.
 - **A correction stays small only by care.** Ask for twenty more leaves and, when one running list of random numbers feeds the whole drawing, every bird in the sky jumps too. Nothing says so unless somebody compares.
-- **The program often stays behind.** You receive a file. When what made it was left in a temporary folder, the picture you approved last month cannot be made again, or made slightly different.
+- **The program often stays behind.** You receive a file. When what made it was left in a temporary folder, the picture you approved last month cannot be drawn again, and changing one thing in it means repairing the finished file.
 
 Artifex exists so that the tools, the checks and the program are there before you ask and stay when the work is delivered. What to draw, and whether it is any good, belongs to the person who asked.
 
