@@ -156,7 +156,8 @@ function drawStrip(client, type, frames, hz) {
 /**
  * Replay the film the page holds at window.__replayBytes, whose bytes Node
  * holds as `bytes`, against the recipe its own manifest names: `external`,
- * loadExternal's result for an external piece. Resolves to { ok, worstDb, detail }.
+ * loadExternal's result for an external piece. Resolves to { ok, worstDb, detail },
+ * with `unread`, the frame the browser would not show, when that ended it.
  */
 async function replayFilm(client, bytes, external) {
   const { manifest } = replay.manifestOf(bytes, 'the film');
@@ -165,13 +166,11 @@ async function replayFilm(client, bytes, external) {
   const rows = await evaluate(client, '(' + replay.compareFilm + ')(' + ['window.__replayBytes', JSON.stringify(manifest), JSON.stringify(frames), 0].join(', ') + ')');
   let heard = plan;
   if (plan && plan.codec) {
-    const s = await evaluateInPieces(client, '(' + replay.compareSound + ')(' + ['window.__replayBytes', JSON.stringify(manifest), replay.SOUND_BLOCK, JSON.stringify(plan.codec), replay.SOUND_BAND,
-      replay.SOUND_FLATNESS, JSON.stringify(replay.SOUND_CUT), JSON.stringify(replay.SOUND_VOICE), replay.SOUND_MASK_DB[plan.codec], 'null', JSON.stringify(replay.SOUND_SPARSE)].join(', ') + ')');
-    heard = replay.soundVerdict(s, plan.codec, {});
+    heard = (await replay.hear(client, bytes, JSON.stringify(manifest), plan.codec)).heard;
   }
   const verdict = replay.replayVerdict(rows, heard);
   const measured = rows.filter((r) => Number.isFinite(r.psnr)).map((r) => r.psnr);
-  return { ok: verdict.match, worstDb: measured.length ? Math.min(...measured) : null, detail: verdict.detail };
+  return { ok: verdict.match, worstDb: measured.length ? Math.min(...measured) : null, ...(verdict.unread !== undefined && { unread: verdict.unread }), detail: verdict.detail };
 }
 
 /** Replay the PNG the page holds at window.__replayBytes against `manifest`; resolves to { ok, worstDb, detail }. */
@@ -220,7 +219,7 @@ async function filmChecks(client, context, bytes, report, sound, target) {
   if (target.check.includes('replay')) {
     context.phase = 'check replay ' + target.name;
     checks.replay = await timed(ms, 'replay', () => replayFilm(client, new Uint8Array(bytes), target.external));
-    if (checks.replay.error) checks.replay = { ok: false, worstDb: null, detail: checks.replay.error };
+    if (checks.replay.error) checks.replay = { ok: false, worstDb: null, unread: null, detail: checks.replay.error };
   }
   pageErrors(client, context);
   Object.assign(checks, exportFacts(report, sound));
@@ -256,7 +255,7 @@ async function stillChecks(client, context, drawn, target) {
   if (target.check.includes('replay')) {
     context.phase = 'check replay ' + target.name;
     checks.replay = await timed(ms, 'replay', () => replayPng(client, bytes, drawn.manifest, target.external));
-    if (checks.replay.error) checks.replay = { ok: false, worstDb: null, detail: checks.replay.error };
+    if (checks.replay.error) checks.replay = { ok: false, worstDb: null, unread: null, detail: checks.replay.error };
   }
   pageErrors(client, context);
   await evaluate(client, 'delete window.__replayBytes, true');
@@ -272,7 +271,8 @@ function emptyCells(cells, hz) {
 function failures(checks) {
   const out = [];
   if (checks.marks === 0) out.push('the drawing is empty: it paints no mark');
-  if (checks.replay && !checks.replay.ok) out.push('replay does not match: ' + checks.replay.detail);
+  // A comparison that could not run to its end says nothing of the output.
+  if (checks.replay && !checks.replay.ok) out.push(('unread' in checks.replay ? 'replay did not finish: ' : 'replay does not match: ') + checks.replay.detail);
   const w = checks.flashes && checks.flashes.worst;
   if (w) out.push(`flashes ${w.flashes} times in the second from ${w.start} s (${w.kind}), over the ${WCAG.flashes} a second WCAG 2.3.1 allows`);
   if (checks.frames && checks.frames.error) out.push('strip not drawn: ' + checks.frames.error);
@@ -286,7 +286,7 @@ function failures(checks) {
 function checkLine(tool, checks, strip = null) {
   const parts = [];
   if (checks.marks !== undefined) parts.push(`${checks.marks} mark${checks.marks === 1 ? '' : 's'}`);
-  if (checks.replay) parts.push(checks.replay.ok ? `replay matches (worst ${checks.replay.worstDb} dB)` : 'replay does not match');
+  if (checks.replay) parts.push(checks.replay.ok ? `replay matches (worst ${checks.replay.worstDb} dB)` : 'unread' in checks.replay ? 'replay did not finish' : 'replay does not match');
   if (checks.flashes) parts.push(`flashes ${checks.flashes.general} general, ${checks.flashes.red} red`);
   if (checks.frames && !checks.frames.error) parts.push(`${checks.frames.empty.length} of ${checks.frames.shown} strip frames empty`);
   if (checks.sound && !checks.sound.error) parts.push(`sound ${checks.sound.lufs} LUFS, ${checks.sound.dbtp} dBTP, peak ${checks.sound.peakDb} dBFS`);

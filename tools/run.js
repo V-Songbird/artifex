@@ -132,7 +132,7 @@ async function open(options = {}, deps = {}) {
       const options = replay.parseArgs(withTimeout([...argsOf('replay', file, opts), '--json']));
       const result = await replay.replay(options.file, { ...options, withEdge: edge(true) });
       const written = ![result, ...(result.scenes || [])].some((item) => item.dumpError);
-      return { ...result, tool: 'replay', ok: written && (options.seed !== undefined || result.match) };
+      return { ...result, tool: 'replay', ok: written && (options.seed === undefined ? result.match : result.unread === undefined) };
     }),
     /** `artifex still <piece> ... --json`: resolves to its record. */
     still: (piece, opts) => call(() => still.main(withTimeout([...argsOf('still', piece, opts), '--json']),

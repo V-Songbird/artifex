@@ -14,18 +14,18 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 
 const { renderVector, playheads } = require('../core/render.js');
-const { exportFilm, muxMp4 } = require('../core/film.js');
+const { exportFilm, muxMp4, readMp4 } = require('../core/film.js');
 const { solve, atBox, VERSION } = require('../core/piece.js');
 const { nullSurface } = require('../tools/bench.js');
 const { callerDirectory, loadExternal, slash, quote } = require('../tools/piece-input.js');
 const { pngWithManifest, webmWithDuration, webmWithManifest } = require('../core/export.js');
 const {
   fileType, manifestOf, pieceFor, filmPlan, filmFrames, replayVerdict, replay, parseArgs, main, FILM_FLOOR_DB,
-  soundPlan, compareSound, soundWav, soundVerdict, SOUND_BLOCK, SOUND_FLOOR_DB, SOUND_GATE_DB, SOUND_BAND, SOUND_FLATNESS, SOUND_NOISE_DB, SOUND_VOICE, SOUND_MASK_DB, SOUND_CUT, SOUND_SPARSE, SOUND_NEAR_DB, SOUND_SPILL_DB,
+  soundPlan, compareSound, recipeSound, samePackets, soundWav, soundVerdict, SOUND_BLOCK, SOUND_FLOOR_DB, SOUND_GATE_DB, SOUND_BAND, SOUND_FLATNESS, SOUND_NOISE_DB, SOUND_VOICE, SOUND_MASK_DB, SOUND_CUT, SOUND_SPARSE, SOUND_NEAR_DB, SOUND_SPILL_DB,
   pngPlan, pngVerdict, webmPlan, PNG_FLOOR_DB, compareFilm, comparePng, compareWebm, decodedFrame, scanFilm, sendBytes,
   frameChange, activityLag, scanText, SCAN_WIDTH, LAG_FRAMES,
 } = require('../tools/replay.js');
-const { fakeAudio, fakeCodecs, fakeCanvas, EDGE_AVCC } = require('./fake-media.js');
+const { fakeAudio, fakeCodecs, fakeCanvas, hearing, recipeSoundInPage, EDGE_AVCC } = require('./fake-media.js');
 const { withManifest } = require('./svg-manifest.js');
 const { PIECE_CHARS } = require('../tools/check-browser.js');
 const { stitch } = require('../tools/stitch.js');
@@ -87,7 +87,7 @@ async function filmOf(piece, options = {}) {
   let clock = 0;
   const doc = { createElement: () => fakeCanvas({ width: 0, height: 0, ownerDocument: doc }, nullSurface) };
   const env = {
-    VideoEncoder: codecs.VideoEncoder, VideoFrame: codecs.VideoFrame, AudioEncoder: codecs.AudioEncoder, AudioData: codecs.AudioData,
+    VideoEncoder: codecs.VideoEncoder, VideoFrame: codecs.VideoFrame, AudioEncoder: options.hear ? hearing(codecs.AudioEncoder) : codecs.AudioEncoder, AudioData: codecs.AudioData,
     OfflineAudioContext: fakeAudio().Context,
     createCanvas: (w, h) => fakeCanvas({ width: w, height: h, ownerDocument: doc }, nullSurface),
     now: () => (clock += 1), pause: async () => {},
@@ -328,6 +328,41 @@ test('a film matches only where every compared frame is within the floor of its 
     { match: false, detail: 'frame 5 looks more like frame 6 (41 dB) than itself (40 dB)' });
 });
 
+test('a film the browser would not show to its end is not said to differ, unless something else in it does', async (t) => {
+  const seek = 'frame 7 cannot be sought: the browser did not finish seeking the film to it within 10 s';
+  const rows = [{ frame: 0, psnr: 40, neighbours: [] }, { frame: 7, seekTimeoutMs: 10000 }];
+  assert.deepEqual(replayVerdict(rows), { match: false, unread: 7, detail: seek });
+  assert.deepEqual(replayVerdict(rows, { match: true, detail: 'heard' }), { match: false, unread: 7, detail: seek }, 'a soundtrack that matches does not stand in for the frame');
+  assert.deepEqual(replayVerdict(rows, { match: false, detail: 'the soundtrack differs' }), { match: false, detail: 'the soundtrack differs' }, 'one that differs decides');
+  assert.deepEqual(replayVerdict([{ frame: 0, psnr: 12, neighbours: [] }, rows[1]]), { match: false, detail: 'frame 0 decodes at 12 dB from its redraw, under the 30 dB floor' }, 'and so does an earlier frame');
+  const dir = scratch(t);
+  const logged = [];
+  t.mock.method(console, 'log', (line) => logged.push(line));
+  const exitCode = process.exitCode;
+  t.after(() => { process.exitCode = exitCode; });
+  const film = { file: path.join(dir, 'a.mp4'), type: 'mp4', manifest: { piece: 'a', seed: 3 }, frames: rows, ...replayVerdict(rows) };
+  await main([film.file], async () => film, dir);
+  assert.equal(logged[0], `replay: ${film.file} (mp4, a seed 3): not compared to its end, so neither a match nor a difference; ${seek}`);
+  assert.equal(process.exitCode, 1, 'and it still fails');
+  // A joined film: a scene that differs decides before one the browser would not show.
+  const pieces = ['va', 'vb'].map((name) => voicedPiece(dir, name));
+  const joined = path.join(dir, 'joined.mp4');
+  fs.writeFileSync(joined, stitch((await Promise.all(pieces.map((p) => filmOf(loadExternal(p, dir).piece)))).map((bytes, i) => ({ name: `${i}.mp4`, bytes }))).bytes);
+  const scenes = async (...each) => {
+    const edge = standInEdge(joined, undefined, { rows: [...each] });
+    return replay(joined, { piece: pieces, withEdge: edge.withEdge, browser: { edge: path.join(dir, 'no-edge.exe') } });
+  };
+  const whole = [{ frame: 0, psnr: 40, neighbours: [] }];
+  const unseen = await scenes(rows, whole);
+  assert.deepEqual([unseen.match, unseen.unread, unseen.detail], [false, 7, 'scene 1 (va) was not compared to its end: ' + seek]);
+  logged.length = 0;
+  await main([joined], async () => unseen, dir);
+  assert.ok(logged[0].includes('(mp4, 2 scenes): not compared to its end, so neither a match nor a difference; scene 1 (va)'), logged[0]);
+  assert.ok(logged[1].includes('(va seed 5): not compared to its end') && logged[2].includes('(vb seed 5): matches'), logged.join('\n'));
+  const differs = await scenes(rows, [{ frame: 0, psnr: 12, neighbours: [] }]);
+  assert.deepEqual([differs.match, differs.unread, differs.detail], [false, undefined, 'scene 2 (vb) differs: frame 0 decodes at 12 dB from its redraw, under the 30 dB floor']);
+});
+
 // ---- the soundtrack -------------------------------------------------------
 
 const { validate } = require('../core/piece.js');
@@ -473,6 +508,98 @@ test('with --dump the page leaves the decoded soundtrack and the levelled render
   assert.equal(await soundInPage({ rendered, decoded: heard }).then((r) => r.blocks.length), 5);
 });
 
+test('a soundtrack is its recipe\'s own only when every packet, its place, its entry and its edit are what the recipe encodes to', async () => {
+  const p = validate({ name: 'voiced', size: { w: 32, h: 24 }, seed: 2, time: { duration: 1, hz: 12 }, sound(ctx) { const o = ctx.createOscillator(); o.connect(ctx.destination); o.start(0); }, draw(g) { g.fillRect(0, 0, 8, 8); } });
+  for (const [codec, options, entry] of [['mp4a', {}, 'esds'], ['Opus', { aac: false }, 'dOps']]) {
+    const film = await filmOf(p, { ...options, hear: true }), track = readMp4(film).tracks.find((x) => x.kind === 'soun');
+    const made = await recipeSoundInPage(recipeSound, p, { codec, options });
+    assert.equal(samePackets(film, made), track.samples, codec + ': every packet compared');
+    const at = (type, from = 0) => Buffer.from(film).indexOf(type, from);
+    for (const [what, change] of [
+      ['a byte of its last packet', (v) => v.setUint8(track.positions.at(-1), 0)],
+      ['its edit starting one sample later', (v) => v.setUint32(at('elst') + 16, track.edits[0].mediaTime + 1)],
+      ['its edit starting one packet later', (v) => v.setUint32(at('elst') + 16, track.edits[0].mediaTime + made.length)],
+      ['its edit at half speed', (v) => v.setUint32(at('elst') + 20, 0x8000)],
+      ['no edit', (v) => v.setUint32(at('elst') + 8, 0)],
+      ['a byte of its sample entry, an Opus one\'s gain', (v) => v.setUint8(at(entry) + 12, 1)],
+      ['shorter packets', (v) => v.setUint32(at('stts', at('soun')) + 16, made.length - 1)],
+      ['another rate', (v) => v.setUint32(Buffer.from(film).lastIndexOf('mdhd', at('soun')) + 16, 44100)],
+    ]) {
+      const other = Uint8Array.from(film);
+      change(new DataView(other.buffer));
+      assert.notDeepEqual(Buffer.compare(other, film), 0, what);
+      assert.equal(samePackets(other, made), 0, `${codec}: a film with ${what}`);
+    }
+    assert.equal(samePackets(film, { ...made, packets: made.packets.slice(0, -1) }), 0, codec + ': a packet more than its recipe\'s');
+    assert.equal(samePackets(film, { ...made, packets: [...made.packets, made.packets[0]] }), 0, codec + ': a packet less');
+    const late = await recipeSoundInPage(recipeSound, p, { codec, options, change: (b) => { b.getChannelData(0)[47990] += 0.01; } });
+    assert.equal(samePackets(film, late), 0, codec + ': a recipe whose sound differs only at its end');
+    assert.equal(samePackets(film, await recipeSoundInPage(recipeSound, p, { codec })), track.samples, codec + ': in a browser that encodes both, whichever the export would choose');
+    assert.equal(await recipeSoundInPage(recipeSound, p, { codec, options: codec === 'Opus' ? { opus: false } : { aac: false } }), null, codec + ': in one that encodes only the other');
+    assert.equal(samePackets(film, null), 0, codec + ': nothing encoded');
+  }
+});
+
+test('a joined film\'s scene is its recipe\'s own by the packets it is heard from, wherever they lie in the film', async () => {
+  const p = validate({ name: 'voiced', size: { w: 32, h: 24 }, seed: 2, time: { duration: 1, hz: 12 }, sound(ctx) { const o = ctx.createOscillator(); o.connect(ctx.destination); o.start(0); }, draw(g) { g.fillRect(0, 0, 8, 8); } });
+  for (const [codec, options] of [['mp4a', {}], ['Opus', { aac: false }]]) {
+    const one = await filmOf(p, { ...options, hear: true });
+    const { bytes } = stitch([0, 1, 2].map((i) => ({ name: `${i}.mp4`, bytes: one })));
+    const track = readMp4(bytes).tracks.find((x) => x.kind === 'soun'), made = await recipeSoundInPage(recipeSound, p, { codec, options });
+    for (const [i, { sound: { at, judged: [from, to] } }] of manifestOf(bytes).manifest.scenes.entries()) {
+      const span = { at, from, to }, name = `${codec}, scene ${i + 1}`, packets = samePackets(bytes, made, span);
+      assert.ok(packets >= Math.floor((to - from) / made.length) && packets <= made.packets.length, `${name}: ${packets} packets compared`);
+      assert.equal(samePackets(bytes, made, { ...span, at: at + made.length }), 0, name + ': a packet later');
+      assert.equal(samePackets(bytes, made, { ...span, at: at + 1 }), 0, name + ': a sample later');
+      assert.equal(samePackets(bytes, made, { at: 10 ** 7, from: 0, to: made.length }), 0, name + ': past the end of the film');
+      const late = await recipeSoundInPage(recipeSound, p, { codec, options, change: (b) => { b.getChannelData(0)[to - 2 * made.length] += 0.01; } });
+      assert.equal(samePackets(bytes, late, span), 0, name + ': another sound near its end');
+      // The packet its middle is heard from decides; one in the middle of the next scene does not.
+      const heard = Math.floor((at + track.edits[0].mediaTime + (from + to) / 2) / made.length), next = (heard + made.packets.length) % track.samples;
+      for (const [changed, count] of [[heard, 0], [next, packets]]) {
+        const other = Uint8Array.from(bytes);
+        other[track.positions[changed]] ^= 255;
+        assert.equal(samePackets(other, made, span), count, `${name}: packet ${changed} changed`);
+      }
+    }
+  }
+});
+
+test('replay encodes the recipe\'s sound again only when its rules refuse a block, and a film with those packets then matches', async (t) => {
+  const dir = scratch(t);
+  const piece = voicedPiece(dir, 'whistle'), loaded = loadExternal(piece, dir).piece;
+  const file = path.join(dir, 'whistle.mp4');
+  fs.writeFileSync(file, await filmOf(loaded, { hear: true }));
+  const made = await recipeSoundInPage(recipeSound, loaded), blocks = [[1, 1, 0, 0, 0, -1, 0, 0, 0]];
+  const run = async (sound) => {
+    const edge = standInEdge(file, undefined, sound);
+    const { match, detail, sound: heard } = await replay(file, { piece, withEdge: edge.withEdge, browser: { edge: path.join(dir, 'no-edge.exe') } });
+    return { match, detail, packets: heard.packets, asked: edge.calls.made || 0 };
+  };
+  const within = await run({ made });
+  assert.deepEqual([within.match, within.packets, within.asked], [true, undefined, 0], 'within the rules, nothing is encoded again');
+  const exact = await run({ blocks, made });
+  assert.deepEqual([exact.match, exact.packets, exact.asked], [true, 49, 1], exact.detail);
+  assert.match(exact.detail, /; the AAC soundtrack is the one its recipe encodes to, byte for byte \(49 packets\)$/);
+  // film --check replays the film it has just made by the same rule, and says so when it could not finish.
+  const { replayFilm } = require('../tools/check-run.js');
+  const checked = (sound) => standInEdge(file, undefined, sound).withEdge(null, {}, (client) => replayFilm(client, new Uint8Array(fs.readFileSync(file)), loadExternal(piece, dir)));
+  assert.deepEqual(await checked({ blocks, made }), { ok: true, worstDb: 40, detail: exact.detail });
+  assert.equal((await checked({ blocks })).ok, false);
+  const unseen = await checked({ rows: [[{ frame: 0, psnr: 40, neighbours: [] }, { frame: 5, seekTimeoutMs: 10000 }]] });
+  assert.deepEqual([unseen.ok, unseen.worstDb, unseen.unread], [false, 40, 5]);
+  const refused = /^the soundtrack differs from its recipe at 0\.000 s: that block decodes 0\.0 dB from the render, under the 25 dB floor for AAC$/;
+  for (const [what, other] of [['another packet', { ...made, packets: made.packets.with(30, made.packets[31]) }], ['no encoder', null]]) {
+    const differs = await run({ blocks, made: other });
+    assert.deepEqual([differs.match, differs.packets, differs.asked], [false, undefined, 1], what);
+    assert.match(differs.detail, refused, what);
+  }
+  for (const [what, sound] of [['a soundtrack that does not decode', { error: 'Unable to decode audio data' }], ['one of another length', { length: [1024, 2048] }]]) {
+    const differs = await run({ ...sound, blocks, made });
+    assert.deepEqual([differs.match, differs.asked], [false, 0], what + ' is refused without it');
+  }
+});
+
 /** The stand-in page's WAV named `name`: its name, then more bytes than one reply may carry. */
 const standInWav = (name) => Buffer.concat([Buffer.from('RIFF ' + name), Buffer.alloc(PIECE_CHARS)]);
 // A decoded frame: a PNG's signature and IHDR, 32 x 18, then its name, long enough to cross in pieces.
@@ -487,7 +614,9 @@ const standInFrame = (seconds) => Buffer.concat([Buffer.from([137, 80, 78, 71, 1
  * records the compareSound calls, the WAVs asked for, the seconds each decoded
  * frame was sought at, each answered as standInFrame(<seconds>), and
  * the pages opened.
- * `sound` replaces the soundtrack's blocks, or with `error` makes it fail to decode.
+ * `sound` replaces the soundtrack's `blocks` or `length`, or with `error` makes it
+ * fail to decode; `made` is what its recipe encodes to, asked for `calls.made`
+ * times, and `rows` each film's compared frames in turn.
  */
 function standInEdge(file, calls = { sound: [], wav: [], frames: [], pages: 0 }, sound = {}) {
   const answer = (expression) => {
@@ -502,14 +631,15 @@ function standInEdge(file, calls = { sound: [], wav: [], frames: [], pages: 0 },
       (calls.scans ||= []).push(expression);
       return sound.scan || [];
     }
-    if (expression.includes('function compareFilm')) return [{ frame: 0, psnr: 40, neighbours: [] }];
+    if (expression.includes('function compareFilm')) return sound.rows ? sound.rows.shift() : [{ frame: 0, psnr: 40, neighbours: [] }];
+    if (expression.includes('function recipeSound')) { calls.made = (calls.made || 0) + 1; return sound.made || null; }
     if (expression.includes('function compareSound')) {
       calls.sound.push(expression);
       if (sound.error) return { error: sound.error };
       const span = JSON.parse(/, (null|\{[^{}]*\}), (?:null|\{[^{}]*\})\)$/.exec(expression)[1]);
       return {
         gain: 1, limited: 0, rate: 48000, block: 1024, cut: null, channels: [2, 2], blocks: sound.blocks || [[1, 0.001, 0, 0, 0, -1, 0, 0, 0]],
-        ...(span ? { length: [span.total, span.total], span: { from: span.from, to: span.from + 1024, of: span.to } } : { length: [1024, 1024] }),
+        ...(span ? { length: [span.total, span.total], span: { from: span.from, to: span.from + 1024, of: span.to } } : { length: sound.length || [1024, 1024] }),
       };
     }
     const wav = /function soundWav[\s\S]*\)\("(decoded|rendered)"\)$/.exec(expression);
@@ -1741,7 +1871,7 @@ test('a film of blank frames the browser stops seeking at frame 7 is a named mis
     const rows = JSON.parse(JSON.stringify(await vm.runInNewContext(call, globals)));
     assert.deepEqual(rows.map((r) => [r.frame, r.psnr]), [...frames.slice(0, 7).map((i) => [i, 99]), [7, undefined]], name + ' stops at the frame it cannot seek');
     assert.deepEqual(rows[7], { frame: 7, seekTimeoutMs: 10000 }, name);
-    assert.deepEqual(replayVerdict(rows), { match: false, detail: 'frame 7 cannot be sought: the browser did not finish seeking the film to it within 10 s' }, name);
+    assert.deepEqual(replayVerdict(rows), { match: false, unread: 7, detail: 'frame 7 cannot be sought: the browser did not finish seeking the film to it within 10 s' }, name);
   }
 });
 
@@ -1801,6 +1931,7 @@ test('a film frame the browser holds nothing to read yet is read again, and one 
   assert.deepEqual(never.count, { made: 7, closed: 7, waits: 99 }, 'a hundred reads of frame 7, a wait between each');
   assert.deepEqual(replayVerdict(ended), {
     match: false,
+    unread: 7,
     detail: 'frame 7 cannot be read: the browser held no frame of the film to read 2 s after it finished seeking to it (Failed to construct \'VideoFrame\': Invalid source state; readyState 4, currentTime 0.625)',
   });
 });
@@ -1851,6 +1982,7 @@ test('compareWebm retries InvalidStateError up to 100 times, names an unread fra
   assert.deepEqual(never.count, { made: 7, closed: 7, waits: 99, revoked: 1 });
   assert.deepEqual(replayVerdict(ended), {
     match: false,
+    unread: 7,
     detail: 'frame 7 cannot be read: the browser held no frame of the film to read 2 s after it finished seeking to it (Failed to construct \'VideoFrame\': Invalid source state; readyState 4, currentTime 0.625)',
   });
   const refused = run(() => Object.assign(new Error('the frame\'s format is not supported'), { name: 'NotSupportedError' }));
@@ -2551,6 +2683,13 @@ test('replay --json emits ok: false on mismatch or dumpError while keeping ok: t
     assert.equal(r.code, undefined);
     assert.equal(r.record.ok, true);
     assert.equal(r.record.match, false);
+  });
+
+  await t.test('--seed on a film not compared to its end says neither, with ok: false and exit code 1', async () => {
+    const film = { file: path.join(scratch(t), 'a.mp4'), type: 'mp4', manifest: { piece: 'a', seed: 4, savedSeed: 1 }, match: false, unread: 7, detail: 'frame 7 cannot be sought' };
+    const r = await runJson([film.file, '--seed', '4', '--json'], film);
+    assert.deepEqual([r.code, r.record.ok, r.record.unread], [1, false, 7]);
+    assert.match(r.err[0], /instead of its own seed 1: not compared to its end; frame 7 cannot be sought$/);
   });
 
   await t.test('--seed --dump fails closed (ok: false, exit code 1, error on stderr) when dumpError is present', async () => {

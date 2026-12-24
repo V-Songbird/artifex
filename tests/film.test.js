@@ -15,7 +15,7 @@ const {
 } = require('../core/film.js');
 const { filmSaved } = require('../core/export.js');
 const { nullSurface } = require('../tools/bench.js');
-const { fakeAudio, fakeCodecs, fakeCanvas, opusHead, EDGE_AVCC } = require('./fake-media.js');
+const { fakeAudio, fakeCodecs, fakeCanvas, hearing, opusHead, EDGE_AVCC } = require('./fake-media.js');
 const { same } = require('./same.js');
 
 const BT709 = { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false };
@@ -1031,6 +1031,39 @@ test('a film whose encoder fails is drawn once more in memory on a fresh encoder
   const always = failing(Infinity);
   await assert.rejects(exportFilm(p, solved, always.env), /^Error: EncodingError: Encoding error\.$/);
   assert.equal(always.made, 2, 'one rerun, not a loop');
+});
+
+test('encodedSound gives, packet for packet, what the export writes of a soundtrack, and null where its codec cannot be encoded', async () => {
+  const { encodedSound } = require('../core/film.js'), { renderSound } = require('../core/render.js');
+  const { p, solved } = piece({ sound(ctx) { const o = ctx.createOscillator(); o.connect(ctx.destination); o.start(0); } });
+  const rendered = async (codec) => {
+    const buffer = await renderSound(p, solved, { OfflineAudioContext: fakeAudio().Context, sampleRate: 48000, channels: 2 });
+    normalizeLoudness(buffer, codec);
+    return buffer;
+  };
+  for (const [codec, options, priming, length] of [['mp4a', {}, 2112, 1024], ['Opus', { aac: false }, 312, 960]]) {
+    const made = env(options);
+    made.env.AudioEncoder = hearing(made.env.AudioEncoder);
+    const { bytes } = await exportFilm(p, solved, made.env);
+    const track = readMp4(bytes).tracks[1], buffer = await rendered(codec);
+    const own = await encodedSound(made.env, buffer, codec);
+    assert.deepEqual([own.priming, own.length], [priming, length]);
+    assert.deepEqual([track.codec, track.edits[0].mediaTime, track.deltas], [codec, priming, [[track.samples, length]]], codec + ': as the film holds them');
+    assert.deepEqual([...own.entry], [...track.entry], codec + ': the film\'s sample entry');
+    assert.equal(own.packets.length, track.samples, codec);
+    const other = own.packets.findIndex((b, i) => !Buffer.from(b).equals(Buffer.from(bytes.subarray(track.positions[i], track.positions[i] + track.sizes[i]))));
+    assert.equal(other, -1, `${codec}: packet ${other} is the film's`);
+    // A changed sample changes the packets from its own on.
+    buffer.getChannelData(1)[60000] = 0.25;
+    const changed = (await encodedSound(made.env, buffer, codec)).packets.findIndex((b, i) => !Buffer.from(b).equals(Buffer.from(own.packets[i])));
+    assert.ok(changed > 0 && changed <= Math.floor((60000 + priming) / length), `${codec}: packet ${changed} is the first changed`);
+  }
+  for (const [codec, options] of [['mp4a', { aac: false }], ['Opus', { opus: false }]]) {
+    assert.equal(await encodedSound(env(options).env, await rendered(codec), codec), null, codec + ': a browser that encodes only the other codec');
+  }
+  const failing = env();
+  failing.env.AudioEncoder = class extends failing.env.AudioEncoder { encode() { this.error(new Error('EncodingError: Encoding error.')); } };
+  assert.equal(await encodedSound(failing.env, await rendered('mp4a'), 'mp4a'), null, 'an encoder that fails');
 });
 
 test('a soundtrack whose encoder fails is encoded once more on a fresh encoder, and fails if that one fails too', async () => {

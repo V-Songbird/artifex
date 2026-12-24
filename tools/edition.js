@@ -583,7 +583,7 @@ async function build(opts, cwd, dir, prior, copies) {
     else fs.rmSync(file, { force: true });
   }
   const checked = await replayMod.replay(art, { piece: entry, cwd: dir });
-  if (!checked.match) throw refuse('redraw differs, ' + checked.detail);
+  if (!checked.match) throw refuse((checked.unread === undefined ? 'redraw differs, ' : 'the film was not compared to its end, ') + checked.detail);
   const scope = format === 'svg' ? 'SVG matched byte for byte.'
     : format === 'png' ? 'PNG matched within pixel tolerances (up to 4 levels on 0.2% of pixels).'
       : 'MP4 matched sampled frames (up to 24 at 240 px wide) and the soundtrack when present. Review the full film separately.';

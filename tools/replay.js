@@ -28,6 +28,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { validate, atBox, VERSION } = require('../core/piece.js');
 const { renderVector, playheads } = require('../core/render.js');
 const { readMp4 } = require('../core/film.js');
@@ -1113,21 +1114,83 @@ function soundVerdict(s, codec, report = null) {
     + (spilled ? ` or, beside a block ${SOUND_SPILL_DB.louder} dB or more louder, differing ${SOUND_SPILL_DB.under[codec]} dB or more under it, whose noise ${name} spreads (${spilled} blocks)` : '') };
 }
 
+// Runs in the page after compareSound: what the recipe's soundtrack, the render
+// it left levelled, encodes to in the film's `codec`, as the export writes it.
+// Returns what encodedSound does, the entry and each packet as its SHA-256 in
+// hex, or null when this browser cannot encode it.
+async function recipeSound(codec) {
+  const made = await window.__artifex.encodedSound(window, window.__replaySound.rendered, codec).catch(() => null);
+  if (!made) return null;
+  const hash = async (b) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b)), (v) => v.toString(16).padStart(2, '0')).join('');
+  return { ...made, entry: await hash(made.entry), packets: await Promise.all(made.packets.map(hash)) };
+}
+
+/**
+ * How many of the soundtrack's packets in `bytes` were compared with `made`,
+ * recipeSound's result, when each is the recipe's own in its own place: under
+ * the same sample entry, in packets of the same length at the same rate, played
+ * by the one edit that skips this encoder's priming. 0 when anything differs or
+ * nothing was made. A joined film's scene, whose `span` compareSound takes, has
+ * its packets among the others': from the one its first sample lies in to the
+ * last its judged samples decode from.
+ */
+function samePackets(bytes, made, span = null) {
+  const t = readMp4(bytes).tracks.find((x) => x.kind === 'soun');
+  const hash = (b) => createHash('sha256').update(b).digest('hex');
+  if (!made || !t.inside || t.timescale !== made.rate || t.deltas.length !== 1 || t.deltas[0][1] !== made.length || hash(t.entry) !== made.entry) return 0;
+  if (!t.edits || t.edits.length !== 1 || t.edits[0].rate !== 1) return 0;
+  const size = made.length, zero = (span ? span.at : 0) + t.edits[0].mediaTime;
+  // Where the recipe's own first packet would lie in this track: between two
+  // packets, none of them is the recipe's.
+  const first = (zero - made.priming) / size;
+  if (!span && (first !== 0 || made.packets.length !== t.samples)) return 0;
+  const from = span ? Math.floor(zero / size) : 0, to = span ? Math.min(t.samples, Math.ceil((zero + span.to) / size)) : t.samples;
+  for (let i = from; i < to; i++) {
+    if (hash(bytes.subarray(t.positions[i], t.positions[i] + t.sizes[i])) !== made.packets[i - first]) return 0;
+  }
+  return Math.max(0, to - from);
+}
+
+/**
+ * A soundtrack compared in the page that holds its film: compareSound's figures
+ * as `s`, its verdict as `heard`, and what that adds to the report as
+ * `measured`. The rules of soundVerdict allow for most of what a codec loses,
+ * not for all of it. So a soundtrack they refuse in a block, with its length and
+ * channels right, is asked once more, exactly: one whose packets are those its
+ * recipe encodes to is its recipe's, whatever the codec lost.
+ */
+async function hear(client, bytes, recipe, codec, span = null) {
+  // In pieces: about 13 numbers per block pass the 4 MiB one reply may carry
+  // at about 5 minutes of film.
+  const s = await evaluateInPieces(client, '(' + compareSound.toString() + ')(' + ['window.__replayBytes', recipe, SOUND_BLOCK, JSON.stringify(codec), SOUND_BAND, SOUND_FLATNESS, JSON.stringify(SOUND_CUT), JSON.stringify(SOUND_VOICE), SOUND_MASK_DB[codec], JSON.stringify(span), JSON.stringify(SOUND_SPARSE)].join(', ') + ')');
+  const measured = {}, heard = soundVerdict(s, codec, measured);
+  if (heard.match || s.error || s.channels[0] !== s.channels[1] || s.length[0] !== s.length[1]) return { s, heard, measured };
+  const packets = samePackets(bytes, await evaluateInPieces(client, '(' + recipeSound.toString() + ')(' + JSON.stringify(codec) + ')'), span);
+  if (!packets) return { s, heard, measured };
+  const name = codec === 'mp4a' ? 'AAC' : codec;
+  return { s, measured: { packets }, heard: { match: true, detail: `${span ? `the scene's ${name} sound` : `the ${name} soundtrack`} is the one its recipe encodes to, byte for byte (${packets} packets)` } };
+}
+
 /**
  * A film's verdict from its compared frames: each must decode within
  * FILM_FLOOR_DB of its redraw and at least as close to it as to either
- * neighbour's, a held frame tying with an identical neighbour; a row with
+ * neighbour's, a held frame tying with an identical neighbour. `heard`, the
+ * soundtrack's verdict where there is one, must match too. A row with
  * `seekTimeoutMs` is a frame the browser could not seek to, and one with
- * `readTimeoutMs` a frame it sought to but held nothing to read. `heard`, the
- * soundtrack's verdict where there is one, must match too.
+ * `readTimeoutMs` a frame it sought to but held nothing to read: neither says
+ * that the film differs, so where nothing else does, the verdict names that
+ * frame as `unread`.
  */
 function replayVerdict(rows, heard = null) {
+  let unread = null;
   for (const r of rows) {
     if (r.seekTimeoutMs) {
-      return { match: false, detail: `frame ${r.frame} cannot be sought: the browser did not finish seeking the film to it within ${r.seekTimeoutMs / 1000} s` };
+      unread = { match: false, unread: r.frame, detail: `frame ${r.frame} cannot be sought: the browser did not finish seeking the film to it within ${r.seekTimeoutMs / 1000} s` };
+      break;
     }
     if (r.readTimeoutMs) {
-      return { match: false, detail: `frame ${r.frame} cannot be read: the browser held no frame of the film to read ${r.readTimeoutMs / 1000} s after it finished seeking to it (${r.error}; readyState ${r.readyState}, currentTime ${r.currentTime})` };
+      unread = { match: false, unread: r.frame, detail: `frame ${r.frame} cannot be read: the browser held no frame of the film to read ${r.readTimeoutMs / 1000} s after it finished seeking to it (${r.error}; readyState ${r.readyState}, currentTime ${r.currentTime})` };
+      break;
     }
     if (!(r.psnr >= FILM_FLOOR_DB)) {
       return { match: false, detail: `frame ${r.frame} decodes at ${r.psnr} dB from its redraw, under the ${FILM_FLOOR_DB} dB floor` };
@@ -1136,6 +1199,7 @@ function replayVerdict(rows, heard = null) {
     if (closer) return { match: false, detail: `frame ${r.frame} looks more like frame ${closer.frame} (${closer.psnr} dB) than itself (${r.psnr} dB)` };
   }
   if (heard && !heard.match) return heard;
+  if (unread) return unread;
   const worst = Math.min(...rows.map((r) => r.psnr));
   return { match: true, detail: `${rows.length} frames each within ${FILM_FLOOR_DB} dB of their redraw (worst ${worst} dB) and closest to their own`
     + (heard ? '; ' + heard.detail : '') };
@@ -1452,14 +1516,12 @@ async function replayMp4(bytes, films, external, browser = {}, open = freshEdge,
       let sound = null;
       if (plan && plan.codec) {
         context.phase = 'soundtrack replay';
-        // In pieces: about 13 numbers per block pass the 4 MiB one reply
-        // may carry at about 5 minutes of film.
-        sound = await evaluateInPieces(client, '(' + compareSound.toString() + ')(' + ['window.__replayBytes', recipe, SOUND_BLOCK, JSON.stringify(plan.codec), SOUND_BAND, SOUND_FLATNESS, JSON.stringify(SOUND_CUT), JSON.stringify(SOUND_VOICE), SOUND_MASK_DB[plan.codec], JSON.stringify(span), JSON.stringify(SOUND_SPARSE)].join(', ') + ')');
+        sound = await hear(client, bytes, recipe, plan.codec, span);
       }
       // Each WAV in replies of its own, in pieces: a stereo film past about
       // 16 s passes the 4 MiB one reply may carry.
       const wav = (name) => evaluateInPieces(client, '(' + soundWav.toString() + ')(' + JSON.stringify(name) + ')');
-      const wavs = dump && sound && !sound.error ? { ...(dump.decoded && { decoded: await wav('decoded') }), rendered: await wav('rendered') } : null;
+      const wavs = dump && sound && !sound.s.error ? { ...(dump.decoded && { decoded: await wav('decoded') }), rendered: await wav('rendered') } : null;
       pageErrors(client, context);
       compared.push({ rows, sound, wavs });
     }
@@ -1472,9 +1534,8 @@ async function replayMp4(bytes, films, external, browser = {}, open = freshEdge,
   });
   for (const [i, { file }] of (grab ? grab.frames : []).entries()) fs.writeFileSync(file, Buffer.from(report.pictures[i], 'base64'));
   return jobs.map(({ plan, dump, span }, i) => {
-    const { rows, sound: s, wavs } = report.compared[i];
-    const measured = {};
-    const heard = plan && plan.codec ? soundVerdict(s, plan.codec, measured) : plan;
+    const { rows, sound: compared, wavs } = report.compared[i];
+    const { s = null, heard = plan, measured = {} } = compared || {};
     const sound = heard && { ...heard, ...measured, ...(s && { gain: s.gain, limited: s.limited, length: s.length, cut: s.cut, span: s.span }) };
     // A folder that fails a write after the comparison is named beside the verdict.
     let dumped = null;
@@ -1576,10 +1637,12 @@ async function replayScenes(file, bytes, manifest, options, cwd) {
       scenes[k] = { scene: k + 1, piece: scene.recipe.piece, seed: scene.recipe.seed, range: scene.frames, ...results[i] };
     }
   }
-  const off = scenes.find((s) => !s.match);
+  // A scene that differs decides before one the browser would not show.
+  const off = scenes.find((s) => !s.match && s.unread === undefined) || scenes.find((s) => !s.match);
+  const unread = off && off.unread !== undefined;
   return {
-    file, type: 'mp4', manifest, scenes, match: !off,
-    detail: off ? `scene ${off.scene} (${off.piece}) differs: ${off.detail}` : `each of its ${scenes.length} scenes matches its own recipe`,
+    file, type: 'mp4', manifest, scenes, match: !off, ...(unread && { unread: off.unread }),
+    detail: off ? `scene ${off.scene} (${off.piece}) ${unread ? 'was not compared to its end' : 'differs'}: ${off.detail}` : `each of its ${scenes.length} scenes matches its own recipe`,
   };
 }
 
@@ -1681,8 +1744,8 @@ async function main(args = process.argv.slice(2), run = replay, dir) {
     ? path.dirname(path.dirname(result.frameFiles[0].path)) : reportDirectory(result.file));
   // A --dump folder that failed a write after the comparison, once per folder.
   const unwritten = new Set([result, ...(result.scenes || [])].map((r) => r.dumpError).filter(Boolean));
-  const failed = unwritten.size > 0 || (options.seed === undefined && !result.match);
-  // ok is false whenever the replay fails (a mismatch or an unwritten --dump) and exit code is 1.
+  const failed = unwritten.size > 0 || (options.seed === undefined ? !result.match : result.unread !== undefined);
+  // ok is false whenever the replay fails (a mismatch, a comparison that did not finish or an unwritten --dump) and exit code is 1.
   if (options.json) console.log(success('replay', { ...result, ok: !failed }));
   // Under --json stdout holds only the report, so the verdict and scene lines go to stderr.
   const say = options.json ? console.error : console.log;
@@ -1692,26 +1755,28 @@ async function main(args = process.argv.slice(2), run = replay, dir) {
   if (options.seed !== undefined) {
     // A comparison, not a verdict: another seed is meant to differ.
     const was = result.manifest.savedSeed;
-    say(`replay: ${result.file} (${result.type}, ${result.manifest.piece}) against its recipe at seed ${options.seed}${was === undefined ? ', the seed it was made at' : ` instead of its own seed ${was}`}: ${result.match ? 'the same picture' : 'differs'}; ${result.detail}`);
+    say(`replay: ${result.file} (${result.type}, ${result.manifest.piece}) against its recipe at seed ${options.seed}${was === undefined ? ', the seed it was made at' : ` instead of its own seed ${was}`}: ${result.match ? 'the same picture' : result.unread === undefined ? 'differs' : 'not compared to its end'}; ${result.detail}`);
     for (const cause of unwritten) console.error(cause);
     if (!options.json) console.log('report: ' + slash(await saveReport('replay-' + path.basename(result.file) + '-seed' + options.seed, result, reportDir())));
-    if (unwritten.size) process.exitCode = 1;
+    if (failed) process.exitCode = 1;
     return;
   }
   const differs = `DIFFERS: the file is not what its recipe draws on Artifex ${VERSION}, so it was changed after export, made by another version${result.type === 'svg' ? '' : ' or browser, drawn with another --raster or differently by the GPU'}, or its piece has changed since`;
-  say(`replay: ${result.file} (${result.type}, ${made}): ${result.match ? 'matches' : differs}; ${result.detail}`);
+  // A film the browser would not show to its end was not judged there, so nothing says that it changed.
+  const unread = 'not compared to its end, so neither a match nor a difference';
+  say(`replay: ${result.file} (${result.type}, ${made}): ${result.match ? 'matches' : result.unread === undefined ? differs : unread}; ${result.detail}`);
   for (const s of result.scenes || []) {
-    say(`  scene ${s.scene}, frames ${s.range[0]} to ${s.range[1] - 1} (${s.piece} seed ${s.seed}): ${s.match ? 'matches' : 'DIFFERS'}; ${s.detail}`);
+    say(`  scene ${s.scene}, frames ${s.range[0]} to ${s.range[1] - 1} (${s.piece} seed ${s.seed}): ${s.match ? 'matches' : s.unread === undefined ? 'DIFFERS' : unread}; ${s.detail}`);
   }
   for (const line of scanText(result)) say(line);
   for (const cause of unwritten) console.error(cause);
   if (!options.json) console.log('report: ' + slash(await saveReport('replay-' + path.basename(result.file), result, reportDir())));
-  if (!result.match || unwritten.size) process.exitCode = 1;
+  if (failed) process.exitCode = 1;
 }
 
 module.exports = {
   fileType, manifestOf, pieceFor, replaySvg, filmPlan, filmFrames, replayVerdict, compareFilm, replay, parseArgs, main, FILM_FLOOR_DB,
-  soundPlan, compareSound, soundWav, soundVerdict, SOUND_BLOCK, SOUND_FLOOR_DB, SOUND_GATE_DB, SOUND_BAND, SOUND_FLATNESS, SOUND_NOISE_DB, SOUND_VOICE, SOUND_MASK_DB, SOUND_CUT, SOUND_SPARSE, SOUND_NEAR_DB, SOUND_SPILL_DB,
+  soundPlan, compareSound, recipeSound, samePackets, hear, soundWav, soundVerdict, SOUND_BLOCK, SOUND_FLOOR_DB, SOUND_GATE_DB, SOUND_BAND, SOUND_FLATNESS, SOUND_NOISE_DB, SOUND_VOICE, SOUND_MASK_DB, SOUND_CUT, SOUND_SPARSE, SOUND_NEAR_DB, SOUND_SPILL_DB,
   pngPlan, pngVerdict, comparePng, webmPlan, compareWebm, decodedFrame, scanFilm, PNG_FLOOR_DB, sendBytes,
   frameChange, activityLag, scanText, SCAN_WIDTH, LAG_FRAMES, USAGE,
 };

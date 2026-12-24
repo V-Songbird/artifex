@@ -691,4 +691,42 @@ function fakeCodecs({
   return { VideoEncoder, VideoFrame, VideoDecoder, EncodedVideoChunk, AudioEncoder, AudioData, log };
 }
 
-module.exports = { fakeAudio, fakeCodecs, fakeCanvas, opusHead, EDGE_AVCC };
+/**
+ * `AudioEncoder`, a stand-in from fakeCodecs, whose packets tell what they were
+ * made from, as a real one's do: each ends in a checksum of every sample encoded
+ * so far.
+ */
+function hearing(AudioEncoder) {
+  return class extends AudioEncoder {
+    constructor({ output, error }) {
+      let sum = 0x811c9dc5;
+      super({ error, output: (chunk, meta) => {
+        const data = new Uint8Array(chunk.byteLength + 4);
+        chunk.copyTo(data);
+        new DataView(data.buffer).setUint32(chunk.byteLength, sum);
+        output({ ...chunk, byteLength: data.length, copyTo: (dest) => dest.set(data) }, meta);
+      } });
+      this.listen = (samples) => { for (const v of new Uint32Array(samples.buffer, samples.byteOffset, samples.length)) sum = Math.imul(sum ^ v, 0x01000193) >>> 0; };
+    }
+
+    encode(audio) { this.listen(audio.data); return super.encode(audio); }
+  };
+}
+
+/**
+ * What replay's `recipeSound`, run from its source text as the page runs it,
+ * answers for `piece` in a browser with the stand-in encoders of `options`: its
+ * render levelled for `codec`, then changed by `change`, encoded again in it.
+ */
+async function recipeSoundInPage(recipeSound, piece, { codec = 'mp4a', options = {}, change = () => {} } = {}) {
+  const { solve } = require('../core/piece.js'), { renderSound } = require('../core/render.js');
+  const { normalizeLoudness, encodedSound } = require('../core/film.js');
+  const { AudioEncoder, AudioData } = fakeCodecs(options);
+  const rendered = await renderSound(piece, solve(piece, piece.seed), { OfflineAudioContext: fakeAudio().Context, sampleRate: 48000, channels: 2 });
+  normalizeLoudness(rendered, codec);
+  change(rendered);
+  const window = { __artifex: { encodedSound }, __replaySound: { rendered }, AudioEncoder: hearing(AudioEncoder), AudioData };
+  return new Function('window', `return (${recipeSound});`)(window)(codec);
+}
+
+module.exports = { fakeAudio, fakeCodecs, fakeCanvas, hearing, recipeSoundInPage, opusHead, EDGE_AVCC };

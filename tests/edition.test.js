@@ -62,6 +62,14 @@ test('a moved edition redraws using its own inputs, preserves the exact prior st
   assert.equal(read('three/art.svg'), read('moved/art.svg'));
 });
 
+test('an edition whose art was not compared to its end is refused as that, not as one that differs', async (t) => {
+  const { run } = project(t), found = { match: false, detail: 'frame 3 cannot be sought' };
+  t.mock.method(require('../tools/replay.js'), 'replay', async () => found);
+  await assert.rejects(run('./my piece.cjs', '--out', 'one'), /^Error: edition: redraw differs, frame 3 /);
+  found.unread = 3;
+  await assert.rejects(run('./my piece.cjs', '--out', 'one'), /^Error: edition: the film was not compared to its end, frame 3 /);
+});
+
 test('a studio export carries back both the seed and a separately named seed parameter', async (t) => {
   const { run, file, read, write } = project(t);
   const name = 'my piece.cjs';

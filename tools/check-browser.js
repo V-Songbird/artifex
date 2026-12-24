@@ -705,11 +705,11 @@ async function replayFilm(holder, name, file, bytes, report, options, { replay, 
   holder.replay = {
     match: result.match, file: slash(file), pictureDb, pictureMarginDb: pictureDb === null ? null : +(pictureDb - replayer.FILM_FLOOR_DB).toFixed(2),
     soundDb: heard ? Number(heard[2]) : null, soundMarginDb: heard ? +(heard[2] - heard[1]).toFixed(2) : null,
-    ms: Math.round(performance.now() - started), detail: result.detail,
+    ms: Math.round(performance.now() - started), detail: result.detail, ...(result.unread !== undefined && { unread: result.unread }),
   };
   // The report goes with the failure, so main still writes every verdict so far.
   if (!result.match) {
-    throw Object.assign(new Error('browser: ' + name + ': its film DIFFERS on replay: ' + result.detail + '; replay it with ' + hint('replay', quote(file), ...(piece ? ['--piece', quote(piece)] : []), ...replayFlags(browser))), { report });
+    throw Object.assign(new Error('browser: ' + name + ': its film ' + (result.unread === undefined ? 'DIFFERS on replay: ' : 'was not compared to its end: ') + result.detail + '; replay it with ' + hint('replay', quote(file), ...(piece ? ['--piece', quote(piece)] : []), ...replayFlags(browser))), { report });
   }
 }
 
@@ -1778,7 +1778,7 @@ function redrawPhrase(film, options) {
 // What the summary says of a film's replay verdict, or '' for a film not replayed.
 function replayPhrase(replay) {
   if (!replay) return '';
-  if (!replay.match) return ', and DIFFERS on replay';
+  if (!replay.match) return replay.unread === undefined ? ', and DIFFERS on replay' : ', and was not compared to its end on replay';
   return ', and replayed as matching, its worst frame ' + replay.pictureMarginDb + ' dB over the floor'
     + (replay.soundMarginDb !== null ? ' and its worst sound block at or over the floor ' + replay.soundMarginDb + ' dB over it' : '');
 }

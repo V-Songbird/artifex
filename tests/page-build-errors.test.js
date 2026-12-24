@@ -1068,6 +1068,7 @@ test('the page exposes the film loudness meter and levelling that replay reads, 
   const { api } = openPage();
   assert.equal(typeof api.loudness, 'function', 'the page exposes loudness');
   assert.equal(typeof api.level, 'function', 'the page exposes level');
+  assert.equal(typeof api.encodedSound, 'function', 'the page exposes encodedSound, whose packets replay compares');
   const rate = 48000;
   const buffer = (...channels) => ({ numberOfChannels: channels.length, sampleRate: rate, length: channels[0].length, getChannelData: (c) => channels[c] });
   const tone = (amp, hz) => Float32Array.from({ length: rate }, (_, i) => amp * Math.sin((2 * Math.PI * hz * i) / rate));

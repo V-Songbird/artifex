@@ -312,6 +312,16 @@ test('a script that ends takes its browser with it, but not the program that has
   await s.close();
 });
 
+test('a replay at another seed is ok whatever it finds, unless the film was not compared to its end', async () => {
+  const { parseArgs } = require('../tools/replay.js'), found = { match: false, detail: 'differs' };
+  const { s } = await session({ replay: { parseArgs, replay: async () => ({ ...found }) } });
+  const ok = async () => [(await s.replay('a.mp4')).ok, (await s.replay('a.mp4', { seed: 4 })).ok];
+  assert.deepEqual(await ok(), [false, true]);
+  found.unread = 7;
+  assert.deepEqual(await ok(), [false, false]);
+  await s.close();
+});
+
 test('open refuses an option it does not take, and a launch that fails rejects with its record', async () => {
   await assert.rejects(open({ headed: true }, { launch: async () => STATE }), (e) => e.error.code === 'unknown-option' && e.error.got === 'headed');
   await assert.rejects(open({ timeoutMs: 5 }, { launch: async () => STATE }), (e) => e.ok === false && /--timeout-ms|timeout/.test(e.error.message));

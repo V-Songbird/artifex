@@ -2572,6 +2572,9 @@ window.__artifex = {
   // sample entry, so a fresh render can be levelled as the export levelled it.
   loudness: film ? film.measureLoudness : null,
   level: film ? film.normalizeLoudness : null,
+  // What the export would write of a levelled soundtrack, so that replay can
+  // compare a film's packets with its recipe's.
+  encodedSound: film ? film.encodedSound : null,
   // The film export the page offers for the selected piece, once the encoders
   // have answered: 'mp4', 'webm' where H.264 cannot encode it or no codec can
   // encode its declared soundtrack, or null for a still. filmOffer() says why,

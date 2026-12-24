@@ -174,6 +174,9 @@ test('check: the check line states what was measured and what failed, and tells 
   const line = check.checkLine('film', { replay: { ok: true, worstDb: 50.37 }, flashes: { general: 0, red: 0 }, frames: { shown: 9, empty: [] }, sound: { lufs: -20.45, dbtp: -2, peakDb: -2 }, failed: [] }, { path: 'out/a.mp4.strip.png', width: 1920, height: 392 });
   assert.equal(line, 'film: checks: replay matches (worst 50.37 dB); flashes 0 general, 0 red; 0 of 9 strip frames empty; sound -20.45 LUFS, -2 dBTP, peak -2 dBFS. Strip: out/a.mp4.strip.png (1920 x 392). None failed.');
   assert.equal(check.checkLine('still', { replay: { ok: false }, failed: ['replay does not match: x'] }), 'still: checks: replay does not match. Failed: replay does not match: x.');
+  const unread = { replay: { ok: false, worstDb: 40, unread: 7, detail: 'frame 7 cannot be sought' } };
+  assert.deepEqual(check.failures(unread), ['replay did not finish: frame 7 cannot be sought']);
+  assert.equal(check.checkLine('film', { ...unread, failed: ['x'] }), 'film: checks: replay did not finish. Failed: x.');
   assert.equal(check.checkLine('edition', { marks: 1, failed: [] }), 'edition: checks: 1 mark. None failed.');
   assert.doesNotMatch(line, /\b(look at|open (it|this|these)|LOOK\b|review|should)/i);
 });
@@ -201,6 +204,7 @@ test('film --check: the strip and the replay run in the launch that exported the
   assert.deepEqual(checks.frames, { shown: 2, empty: [{ frame: 23, seconds: 1.917, detail: 0.001 }] });
   assert.equal(checks.replay.ok, false);
   assert.match(checks.replay.detail, /^replay: the film is not an SVG, MP4, PNG or WebM file$/);
+  assert.deepEqual([checks.replay.unread, checks.failed[0]], [null, 'replay did not finish: ' + checks.replay.detail], 'a replay that could not run says nothing of the film');
   assert.deepEqual(checks.flashes, { general: 1, red: 4, worst: report.flashes.worst });
   assert.deepEqual(checks.sound, { error: 'the soundtrack was not decoded' });
   assert.equal(checks.failed.length, 4);

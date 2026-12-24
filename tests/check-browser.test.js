@@ -3058,6 +3058,10 @@ test('the browser check replays every film it exported, records its margins, and
   const differs = report.films[1].replay;
   assert.deepEqual([differs.match, differs.pictureDb, differs.pictureMarginDb, differs.soundMarginDb, differs.detail],
     [false, 22.1, -7.9, null, verdicts.drape.detail]);
+  // A film the browser would not show to its end fails the run too, and is not called different.
+  verdicts.drape = { match: false, unread: 12, detail: 'frame 12 cannot be sought', frames: [] };
+  await assert.rejects(replayFilms(report, {}, { dir, replay }), { message: /^browser: drape: its film was not compared to its end: frame 12 cannot be sought; replay it with node "/ });
+  assert.equal(report.films[1].replay.unread, 12);
   verdicts.drape = { match: false, detail: 'frame 0 cannot be sought: the browser did not finish seeking the film to it within 10 s', frames: [{ frame: 0, seekTimeoutMs: 10000 }] };
   await assert.rejects(replayFilms(report, {}, { dir, replay }), (error) => error.report === report);
   assert.deepEqual([report.films[1].replay.match, report.films[1].replay.pictureDb, report.films[1].replay.pictureMarginDb], [false, null, null],
@@ -3094,13 +3098,14 @@ test('a run whose film DIFFERS on replay still writes its report, and its summar
   const logged = [];
   t.mock.method(console, 'log', (line) => logged.push(line));
   const film = (name, replay) => ({ name, offered: 'mp4', frames: 48, conversion: 'encoder', replay });
-  const report = { browser: 'Edge/1', mode: 'headless', pieces: [{ name: 'a' }, { name: 'b' }], errors: [],
-    films: [film('a', { match: true, pictureMarginDb: 15.53, soundMarginDb: null }), film('b', { match: false, pictureDb: 22.1, pictureMarginDb: -7.9, soundMarginDb: null })] };
+  const report = { browser: 'Edge/1', mode: 'headless', pieces: [{ name: 'a' }, { name: 'b' }, { name: 'c' }], errors: [],
+    films: [film('a', { match: true, pictureMarginDb: 15.53, soundMarginDb: null }), film('b', { match: false, pictureDb: 22.1, pictureMarginDb: -7.9, soundMarginDb: null }),
+      film('c', { match: false, unread: 3, pictureMarginDb: null, soundMarginDb: null })] };
   const differs = Object.assign(new Error('browser: b: its film DIFFERS on replay: frame 12 ...'), { report });
   await assert.rejects(main([], async () => { throw differs; }, dir), (error) => error === differs);
-  assert.match(logged[0], /film a .* and replayed as matching, its worst frame 15\.53 dB over the floor; film b .*recipe, and DIFFERS on replay; owned browser, server and profile cleaned up$/);
+  assert.match(logged[0], /film a .* and replayed as matching, its worst frame 15\.53 dB over the floor; film b .*recipe, and DIFFERS on replay; film c .*recipe, and was not compared to its end on replay; owned browser, server and profile cleaned up$/);
   const saved = JSON.parse(await fs.readFile(path.join(dir, 'browser.json'), 'utf8'));
-  assert.deepEqual(saved.films.map((f) => [f.replay.match, f.replay.pictureMarginDb]), [[true, 15.53], [false, -7.9]]);
+  assert.deepEqual(saved.films.map((f) => [f.replay.match, f.replay.pictureMarginDb]), [[true, 15.53], [false, -7.9], [false, null]]);
 });
 
 test('a run replays every film it exported and the flash fixture\'s, with the fixture as its piece, and fails on a film left unreplayed', async (t) => {

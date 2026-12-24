@@ -370,6 +370,11 @@ function muxMp4(film) {
   return concat(parts);
 }
 
+/** The sample entry an encoded soundtrack is written under: an Opus one's from its head, an AAC one's from its channels, rate, configuration and bitrate. */
+function soundEntry(audio) {
+  return audio.codec === 'opus' ? opusEntry(audio.head) : aacEntry(audio.channels, audio.sampleRate, audio.asc, audio.bitrate);
+}
+
 /**
  * The file muxMp4 makes, handed to `write` part by part in file order, so a
  * caller can put it on disk without holding it. A sample's bytes, a video
@@ -401,7 +406,7 @@ function writeMp4({ video, audio = null, manifest = null }, write) {
     tracks.push({
       id: 2, handler: 'soun', timescale: opus ? 48000 : audio.sampleRate, duration: deltas.reduce((n, d) => n + d, 0),
       // A joined film carries its scenes' sample entry as they wrote it.
-      entry: audio.entry || (opus ? opusEntry(audio.head) : aacEntry(audio.channels, audio.sampleRate, audio.asc, audio.bitrate)),
+      entry: audio.entry || soundEntry(audio),
       sizes, sample: (i) => bytesOf(audio.samples[i]), deltas,
       edit: { duration: length, mediaTime: audio.priming || 0 },
     });
@@ -1567,7 +1572,7 @@ async function soundConfig(AudioEncoder, opt = {}) {
   const sampleRate = opt.sampleRate || SOUND.sampleRate;
   const numberOfChannels = opt.channels || SOUND.channels;
   const bitrate = opt.bitrate || SOUND.bitrate;
-  for (const codec of ['mp4a.40.2', 'opus']) {
+  for (const codec of opt.codec ? [opt.codec] : ['mp4a.40.2', 'opus']) {
     const candidate = { codec, sampleRate, numberOfChannels, bitrate };
     const support = await AudioEncoder.isConfigSupported(candidate);
     if (support && support.supported) return candidate;
@@ -1647,6 +1652,21 @@ async function encodeSound(env, buffer, config) {
   // input says so by stamping that packet before zero, and the edit list skips
   // those as well as the lead. Edge's encoder stamps its first packet at zero.
   return { samples, asc: description || aacConfig(rate, channels), sampleRate: rate, channels, bitrate, priming: lead + Math.max(0, Math.round((-first * rate) / 1e6)) };
+}
+
+/**
+ * What the export writes of `buffer`, a soundtrack already levelled, in `codec`,
+ * 'mp4a' or 'Opus' as a film's track names it: { entry, rate, priming, length,
+ * packets }, its sample entry, the samples in a second, the samples its edit
+ * skips, the samples a packet holds and each packet's bytes. Null when this
+ * browser does not encode that codec or its encoder fails. A film's soundtrack
+ * can be compared with it exactly, whatever the codec lost.
+ */
+async function encodedSound(env, buffer, codec) {
+  const config = await soundConfig(env.AudioEncoder, { codec: codec === 'Opus' ? 'opus' : 'mp4a.40.2', sampleRate: buffer.sampleRate, channels: buffer.numberOfChannels });
+  const sound = config && await encodeSound(env, buffer, config);
+  if (!sound || sound.failed || !sound.samples.length) return null;
+  return { entry: soundEntry(sound), rate: buffer.sampleRate, priming: sound.priming, length: codec === 'Opus' ? opusSamples(sound.samples[0]) : 1024, packets: sound.samples };
 }
 
 const FLASH_LONG = 300;
@@ -2501,6 +2521,6 @@ async function exportFilm(piece, solved, env, opt = {}) {
 }
 
 module.exports = {
-  exportFilm, workerMain, stillFilmRefusal, filmConfig, filmScale, soundConfig, muxMp4, writeMp4, readMp4, filmCheck, avcCodecs, aacConfig, rgbaToNV12, dither,
+  exportFilm, workerMain, stillFilmRefusal, filmConfig, filmScale, soundConfig, encodedSound, muxMp4, writeMp4, readMp4, filmCheck, avcCodecs, aacConfig, rgbaToNV12, dither,
   kWeighting, measureLoudness, normalizeLoudness, eventProminence, soundMarks, LOUDNESS,
 };
