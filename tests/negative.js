@@ -8075,6 +8075,34 @@ const MUTATIONS = [
     expect: 'a film a frame late is refused where all that moves is one pixel, which the others compared do not show',
   },
   {
+    why: 'a heavy film that barely moves is stopped after 60 seconds, though judging it can draw many times the frames compared',
+    file: 'tools/replay.js',
+    from: 'const filmLimit = (frames) => TIMEOUT_MS + 250 * mostDrawn(frames);',
+    to: 'const filmLimit = () => TIMEOUT_MS;',
+    expect: 'a film may take 60 seconds to compare, and 250 ms for each frame that judging it can draw, unless --timeout-ms says how long',
+  },
+  {
+    why: 'a recording is stopped after 60 seconds, however many frames judging it draws',
+    file: 'tools/replay.js',
+    from: "...(type === 'webm' && { timeoutMs:",
+    to: "...(type === 'mp4' && { timeoutMs:",
+    expect: 'a film may take 60 seconds to compare, and 250 ms for each frame that judging it can draw, unless --timeout-ms says how long',
+  },
+  {
+    why: 'a joined film has the time of one scene for all of them',
+    file: 'tools/replay.js',
+    from: 'ms + (browser.timeoutMs ?? filmLimit(frames))',
+    to: '(browser.timeoutMs ?? filmLimit(frames))',
+    expect: 'replay compares every scene of a joined film of registered examples in one page, sent the film once',
+  },
+  {
+    why: 'only the frames beside the ones compared are counted as drawn, so a long film has less time than its judging takes',
+    file: 'tools/lib/film-frame.js',
+    from: 'd < next - frames[k]; d *= 2',
+    to: 'd < Math.min(2, next - frames[k]); d *= 2',
+    expect: 'the most frames that judging a film can draw are those drawn where nothing tells one from another',
+  },
+  {
     why: 'a film frames late matches where its loop is as long as the step from one frame compared to the next',
     file: 'tools/lib/film-frame.js',
     from: 'if (near && near.times <= 0.2) break;',
@@ -10577,8 +10605,8 @@ const MUTATIONS = [
   {
     why: 'a joined film is not handed to the page that replays its scenes',
     file: 'tools/replay.js',
-    from: '* jobs.length, file: bytes };',
-    to: '* jobs.length };',
+    from: ', 0), file: bytes };',
+    to: ', 0) };',
     expect: 'replay compares every scene of a joined film of registered examples in one page, sent the film once',
   },
   {

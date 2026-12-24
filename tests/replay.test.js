@@ -25,7 +25,7 @@ const {
   pngPlan, pngVerdict, webmPlan, PNG_FLOOR_DB, compareFilm, comparePng, compareWebm, decodedFrame, scanFilm, sendBytes,
   frameChange, activityLag, scanText, SCAN_WIDTH, LAG_FRAMES,
 } = require('../tools/replay.js');
-const { withSeekFrame } = require('../tools/lib/film-frame.js');
+const { withSeekFrame, mostDrawn } = require('../tools/lib/film-frame.js');
 const { fakeAudio, fakeCodecs, fakeCanvas, hearing, recipeSoundInPage, EDGE_AVCC } = require('./fake-media.js');
 const { withManifest } = require('./svg-manifest.js');
 const { PIECE_CHARS } = require('../tools/check-browser.js');
@@ -1918,6 +1918,24 @@ test('a WebM from the page is checked like a film, and each frame is sought with
   assert.throws(() => webmPlan(tagged(webm(times, 64, 48)), manifest, piece), /the film is 64 x 48 and replay-fixture at scale 1 draws 32 x 24/);
   assert.throws(() => webmPlan(saved, { ...manifest, film: { ...manifest.film, hz: 24 } }, piece), /the film's frame grid has hz 24 and replay-fixture now has 12/);
   assert.throws(() => webmPlan(saved, manifest, { ...piece, time: null }), /the file is a film and replay-fixture is now a still/);
+});
+
+test('a film may take 60 seconds to compare, and 250 ms for each frame that judging it can draw, unless --timeout-ms says how long', async (t) => {
+  const dir = scratch(t), modulePath = fixturePiece(dir), { piece } = loadExternal(modulePath, dir);
+  const recipe = { ...solve(piece, 9).manifest, film: { frames: 12, hz: 12, loop: false, scale: 1 } };
+  const webmFile = path.join(dir, 'a.webm'), mp4File = path.join(dir, 'a.mp4');
+  fs.writeFileSync(webmFile, webmWithManifest(webmWithDuration(webm(Array.from({ length: 12 }, (_, i) => Math.round(i * 1000 / 12))), 1), recipe));
+  const voiced = voicedPiece(dir, 'limit', false);
+  fs.writeFileSync(mp4File, await filmOf(loadExternal(voiced, dir).piece));
+  const given = async (file, module, browser) => {
+    let options = null;
+    await assert.rejects(replay(file, { piece: module, browser, withEdge: async (page, asked) => { options = asked; throw new Error('opened'); } }), /opened/);
+    return options.timeoutMs;
+  };
+  const frames = manifestOf(fs.readFileSync(mp4File)).manifest.film.frames;
+  for (const [file, module, count] of [[webmFile, modulePath, 12], [mp4File, voiced, frames]]) {
+    assert.deepEqual([await given(file, module, {}), await given(file, module, { timeoutMs: 5000 })], [60000 + 250 * mostDrawn(filmFrames(count)), 5000], path.basename(file));
+  }
 });
 
 test('a film of blank frames the browser stops seeking at frame 7 is a named mismatch, not a timeout', async () => {

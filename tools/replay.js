@@ -38,7 +38,7 @@ const { film: playFilm, digest } = require('../core/play.js');
 const EXAMPLES = require('../examples/index.js');
 const { loadExternal, callerDirectory, inLibrary, slash, quote, outRoot, editionAround } = require('./piece-input.js');
 const { recipeOptions } = require('./lib/settings.js');
-const { seekFrame, likeness, withSeekFrame } = require('./lib/film-frame.js');
+const { seekFrame, likeness, mostDrawn, withSeekFrame } = require('./lib/film-frame.js');
 const { SETTLE } = require('./stitch.js');
 const { bundle, html } = require('./build-page.js');
 const { pngManifest, webmManifest, webmBlockTimes, ebmlHead } = require('../core/export.js');
@@ -255,6 +255,9 @@ function filmFrames(n) {
   if (n <= FILM_FRAMES) return Array.from({ length: n }, (_, i) => i);
   return [...new Set(Array.from({ length: FILM_FRAMES }, (_, k) => Math.round((k * (n - 1)) / (FILM_FRAMES - 1))))];
 }
+
+/** How long comparing a film at `frames` may take when no limit is given, in ms: TIMEOUT_MS, and 250 for each frame that judging them can draw. */
+const filmLimit = (frames) => TIMEOUT_MS + 250 * mostDrawn(frames);
 
 const even = (v) => Math.max(2, 2 * Math.round(v / 2));
 
@@ -1383,7 +1386,7 @@ async function replayInEdge(type, bytes, manifest, piece, external, browser, ses
     ? '(' + comparePng.toString() + ')(window.__replayBytes, ' + [manifest, plan.heads, plan.frames].map((v) => JSON.stringify(v)).join(', ') + ')'
     : withSeekFrame(compareWebm) + '(window.__replayBytes, ' + [manifest, plan.frames, plan.seeks, plan.starts].map((v) => JSON.stringify(v)).join(', ') + ')';
   const page = html(bundle(external), external ? { count: 1 } : {});
-  const report = await open(page, { ...browser, file: bytes, command: 'replay' }, async (client, context) => {
+  const report = await open(page, { ...browser, ...(type === 'webm' && { timeoutMs: browser.timeoutMs ?? filmLimit(plan.frames) }), file: bytes, command: 'replay' }, async (client, context) => {
     await waitFor(client, context, 'document.readyState === "complete" && !!window.__artifex');
     context.phase = type + ' replay';
     await sendBytes(client, bytes);
@@ -1462,7 +1465,7 @@ async function replayMp4(bytes, films, external, browser = {}, open = freshEdge,
     dump,
   }));
   const page = html(bundle(external), external ? { count: 1 } : {});
-  const limit = { ...browser, command: 'replay', timeoutMs: (browser.timeoutMs ?? TIMEOUT_MS) * jobs.length, file: bytes };
+  const limit = { ...browser, command: 'replay', timeoutMs: jobs.reduce((ms, { frames }) => ms + (browser.timeoutMs ?? filmLimit(frames)), 0), file: bytes };
   const report = await open(page, limit, async (client, context) => {
     await waitFor(client, context, 'document.readyState === "complete" && !!window.__artifex');
     context.phase = 'film replay';

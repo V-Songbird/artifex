@@ -8,7 +8,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const vm = require('node:vm');
-const { seekFrame, likeness, withSeekFrame } = require('../tools/lib/film-frame.js');
+const { seekFrame, likeness, mostDrawn, withSeekFrame } = require('../tools/lib/film-frame.js');
 const { compareFilm, compareWebm, decodedFrame, scanFilm, filmFrames, replayVerdict } = require('../tools/replay.js');
 const { stripInPage } = require('../tools/check-run.js');
 const { filmBoxes } = require('../tools/lib/changes.js');
@@ -152,6 +152,14 @@ test('a frame is held against the others compared, and against those 1, 2, 4... 
   const first = greys((j) => 3 * j);
   likeness(first.at(4), 0, frames, first.drawn);
   assert.deepEqual(byNumber(first.asked), [0, 1, 2, 4, 8, 10, 20, 30, 40]);
+});
+
+test('the most frames that judging a film can draw are those drawn where nothing tells one from another', () => {
+  for (const [n, most] of [[1, 1], [12, 12], [47, 47], [300, 208], [9000, 438]]) {
+    const frames = filmFrames(n), still = greys(() => 90, 4);
+    for (const i of frames) likeness(still.at(i), i, frames, still.drawn);
+    assert.deepEqual([still.asked.size, mostDrawn(frames)], [most, most], `${n} frames`);
+  }
 });
 
 test('a film a frame late is refused where all that moves is one pixel, which the others compared do not show', () => {

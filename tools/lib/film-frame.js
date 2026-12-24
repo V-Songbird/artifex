@@ -82,7 +82,14 @@ function likeness(got, i, frames, drawn) {
   return { psnr, neighbours: [...new Set([most('psnr'), most('times')])].filter(Boolean) };
 }
 
+/** How many frames `likeness` has drawn to judge `frames` where nothing tells one from another: the most it can ask for. */
+function mostDrawn(frames) {
+  const drawn = new Set(frames);
+  frames.slice(1).forEach((next, k) => { for (let d = 1; d < next - frames[k]; d *= 2) drawn.add(frames[k] + d).add(next - d); });
+  return drawn.size;
+}
+
 /** The source of `reader`, a function that runs in the page and calls seekFrame, likeness or any of `others`, as an expression to call there. */
 const withSeekFrame = (reader, ...others) => `(() => {\n${[seekFrame, likeness, ...others].join('\n')}\nreturn ${reader};\n})()`;
 
-module.exports = { seekFrame, likeness, withSeekFrame };
+module.exports = { seekFrame, likeness, mostDrawn, withSeekFrame };

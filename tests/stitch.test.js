@@ -18,7 +18,7 @@ const { nullSurface } = require('../tools/bench.js');
 const { stitch, stitchFile, parseArgs, main, measureJoins } = require('../tools/stitch.js');
 const { flashCounter } = require('../core/flash.js');
 const replayTool = require('../tools/replay.js');
-const { withSeekFrame } = require('../tools/lib/film-frame.js');
+const { withSeekFrame, mostDrawn } = require('../tools/lib/film-frame.js');
 const EXAMPLES = require('../examples/index.js');
 const { fakeAudio, fakeCodecs, fakeCanvas } = require('./fake-media.js');
 
@@ -446,7 +446,7 @@ test('replay compares every scene of a joined film of registered examples in one
   // A missing Edge fails at once should the stand-in not be used.
   const result = await replayTool.replay(file, { withEdge, browser: { edge: path.join(dir, 'no-edge.exe') } });
   assert.equal(pages.length, 1, 'one page for the three scenes');
-  assert.equal(pages[0].timeoutMs, 3 * 60000, 'with each scene\'s time limit');
+  assert.equal(pages[0].timeoutMs, 3 * (60000 + 250 * mostDrawn(replayTool.filmFrames(144))), 'with each scene\'s time limit');
   assert.equal(sent.length, 1, 'the film sent once');
   assert.ok(Buffer.from(pages[0].file).equals(fs.readFileSync(file)), 'served whole to the page');
   assert.deepEqual(compared, [0, 144, 288], 'each scene compared from its own first frame');
