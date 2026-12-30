@@ -508,7 +508,7 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   fs.mkdirSync(path.dirname(target.file), { recursive: true });
   saveWhole(target.file, bytes, 'film');
   const writtenCaptions = target.captions && target.captions.map((c) => {
-    fs.writeFileSync(c.file, c.text, 'utf8');
+    saveWhole(c.file, c.text, 'film');
     return { format: c.format, file: c.file, bytes: Buffer.byteLength(c.text, 'utf8') };
   });
   // Replay reads a session's film beside the session it was played from.
@@ -516,7 +516,7 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   // The decoded soundtrack's picture; an earlier run's is removed, so a film without sound leaves none.
   const soundFile = target.file + '.sound.png';
   const picture = sound && sound.png ? Buffer.from(sound.png, 'base64') : null;
-  if (picture) saveWhole(soundFile, picture, 'film');
+  if (picture) saveWhole(soundFile, picture, 'film', { follow: false });
   else fs.rmSync(soundFile, { force: true });
   // Its size, from the PNG's IHDR, is what reading the picture costs the caller.
   const decoded = sound && (picture ? {
@@ -537,9 +537,9 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   const sidecar = { file: target.file, piece: target.name, browser, ...report, ...(forced && { forced }), ...(gpuCrash && { gpuCrash }), ...(decoded && { decoded }), ...(writtenCaptions && { captions: writtenCaptions }), ...(autoReport && { smallTargets: autoReport.smallTargets, autoSession: autoReport }), ...(change && { change }), looks };
   // --check's strip beside the film, an earlier run's removed, and its facts in the report.
   const stripFile = target.file + '.strip.png';
-  if (options.check) fs.rmSync(stripFile, { force: true });
   const strip = checked && checked.strip && { path: stripFile, width: checked.strip.width, height: checked.strip.height, frames: checked.strip.cells.map((c) => c.frame) };
-  if (strip) saveWhole(stripFile, Buffer.from(checked.strip.png, 'base64'), 'film');
+  if (strip) saveWhole(stripFile, Buffer.from(checked.strip.png, 'base64'), 'film', { follow: false });
+  else if (options.check) fs.rmSync(stripFile, { force: true });
   if (checked) Object.assign(sidecar, { looks: { ...looks, ...(strip && { strip }) }, checks: checked.checks });
   saveWhole(reportFile, JSON.stringify(sidecar, null, 2) + '\n', 'film');
   const crashNote = !gpuCrash ? '' : gpuCrash.crashed ? ' GPU process crashed ' + gpuCrash.atMs + ' ms into the export.' : ' The export ended before ' + gpuCrash.atMs + ' ms, so the GPU process was not crashed.';

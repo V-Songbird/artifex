@@ -332,9 +332,9 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   if (change) say('still: ' + describe(change, here(against)));
   // --check's strip beside the PNG, an earlier run's removed.
   const stripFile = target.file + '.strip.png';
-  if (options.check) fs.rmSync(stripFile, { force: true });
   const strip = checked && checked.strip && { path: stripFile, width: checked.strip.width, height: checked.strip.height };
-  if (strip) saveWhole(stripFile, Buffer.from(checked.strip.png, 'base64'), 'still');
+  if (strip) saveWhole(stripFile, Buffer.from(checked.strip.png, 'base64'), 'still', { follow: false });
+  else if (options.check) fs.rmSync(stripFile, { force: true });
   if (checked) say(checkLine('still', checked.checks, strip && { ...strip, path: shown(stripFile) }));
   // Exit 1 on a fact the checks measured; the PNG is written first.
   if (checked && checked.checks.failed.length) process.exitCode = 1;

@@ -3117,7 +3117,7 @@ test('a frame worker that stops leaves its frames to the page and the rest to th
     });
     const { bytes, report } = await exportFilm(p, solved, e, { workers: 2, bundle: '/* stops */' });
     assert.equal(ended, 2, 'every worker is terminated once');
-    assert.equal(bytes.findIndex((b, i) => b !== control.bytes[i]), -1, 'the film is the one a single thread draws');
+    assert.ok(Buffer.from(bytes).equals(Buffer.from(control.bytes)), 'the film is the one a single thread draws');
     assert.deepEqual([report.frames, report.contextLost, report.workers], [frames, false, 2]);
     return { report, asked };
   };

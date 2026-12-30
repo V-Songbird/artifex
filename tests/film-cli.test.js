@@ -314,7 +314,13 @@ test('film and still: a save that is stopped or cannot replace the old file leav
     assert.ok(said.includes('whole at ' + path.join(fs.realpathSync(dir), kept[0])), said);
     assert.deepEqual([read(name), read(kept[0])], ['old film', 'new film']);
     if (oldReport) assert.equal(read('f.mp4.json'), oldReport, 'the old film keeps its own report');
-    fs.rmSync(path.join(dir, kept[0]));
+    // Another save of the same process leaves the one kept before as it was.
+    const again = t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('held'), { code: 'EBUSY' }); });
+    await assert.rejects(write('3rd film'), /could not replace/);
+    again.mock.restore();
+    const both = fs.readdirSync(dir).filter((f) => !listed.includes(f));
+    assert.deepEqual(both.map(read).sort(), ['3rd film', 'new film']);
+    for (const f of both) fs.rmSync(path.join(dir, f));
 
     // Held for a moment: the save waits for it.
     let tries = 0;
@@ -324,6 +330,43 @@ test('film and still: a save that is stopped or cannot replace the old file leav
     assert.equal(read(name), 'new film');
     assert.deepEqual(fs.readdirSync(dir).sort(), listed, 'nothing is left beside it');
   }
+});
+
+test('film and still: a strip or captions that cannot be saved leave the earlier ones, and a looping link stays', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-beside-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const name of ['log', 'error']) t.mock.method(console, name, () => {});
+  const at = (name) => path.join(dir, name), read = (name) => fs.readFileSync(at(name), 'utf8');
+  const report = { frames: 24, width: 1920, height: 1080, seconds: 1, bytes: 3, conversion: 'encoder', convertMs: 1, drawMs: 2, totalMs: 3, realtime: 1 };
+  const checked = { checks: { failed: [] }, strip: { png: Buffer.from('new strip').toString('base64'), width: 1, height: 1, cells: [] } };
+  const still = require('../tools/still-cli.js').main;
+  fs.writeFileSync(at('talk.cjs'), "module.exports = { name: 'talk', size: { w: 9, h: 9 }, outputs: ['raster'], time: { duration: 1, hz: 24 }, state: () => ({ cues: { captions: [{ start: 0, end: 1, text: 'hi' }] } }), draw() {} };");
+  for (const name of ['f.mp4.strip.png', 'f.png.strip.png', 'talk.vtt']) fs.writeFileSync(at(name), 'old');
+  const { renameSync, realpathSync } = fs;
+  const full = t.mock.method(fs, 'renameSync', (from, to) => { if (/\.strip\.png$|\.vtt$/.test(to)) throw Object.assign(new Error('gone'), { code: 'EIO' }); return renameSync(from, to); });
+  const film = (...args) => main(args, async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('abc'), checked }), dir);
+  await assert.rejects(film('readout', '--out', 'f.mp4', '--check'), /could not replace .*f\.mp4\.strip\.png/);
+  await assert.rejects(still(['readout', '--out', 'f.png', '--check'], async () => ({ bytes: Buffer.from('abc'), manifest: { piece: 'readout', seed: 1, size: { w: 1, h: 1 } }, checked }), dir), /could not replace .*f\.png\.strip\.png/);
+  await assert.rejects(film('./talk.cjs', '--out', 'talk.mp4', '--captions', 'vtt'), /could not replace .*talk\.vtt/);
+  full.mock.restore();
+  assert.deepEqual(['f.mp4.strip.png', 'f.png.strip.png', 'talk.vtt'].map(read), ['old', 'old', 'old']);
+
+  // A link left at the name of a picture is replaced, never written through. Making one takes a right Windows may refuse, so what it leads to is told here.
+  fs.writeFileSync(at('precious.txt'), 'mine');
+  const led = t.mock.method(fs, 'realpathSync', (file, ...rest) => (/\.(strip|sound)\.png$/.test(file) ? at('precious.txt') : realpathSync(file, ...rest)));
+  await main(['readout', '--out', 'f.mp4', '--check'], async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('abc'), checked, sound: { png: Buffer.alloc(24, 1).toString('base64'), seconds: 1 } }), dir);
+  await still(['readout', '--out', 'f.png', '--check'], async () => ({ bytes: Buffer.from('abc'), manifest: { piece: 'readout', seed: 1, size: { w: 1, h: 1 } }, checked }), dir);
+  led.mock.restore();
+  assert.deepEqual(['precious.txt', 'f.mp4.strip.png', 'f.png.strip.png'].map(read), ['mine', 'new strip', 'new strip']);
+  assert.equal(fs.readFileSync(at('f.mp4.sound.png')).length, 24);
+
+  const swapped = t.mock.method(fs, 'renameSync', () => {});
+  const unread = t.mock.method(fs, 'readlinkSync', () => { throw Object.assign(new Error('unreadable'), { code: 'EACCES' }); });
+  assert.throws(() => require('../tools/lib/save.js').saveWhole(at('absent.mp4'), 'x', 'film'), { code: 'EACCES' });
+  unread.mock.restore();
+  t.mock.method(fs, 'realpathSync', (file, ...rest) => { if (file === at('loop.mp4')) throw Object.assign(new Error('loop'), { code: 'ELOOP' }); return realpathSync(file, ...rest); });
+  assert.throws(() => require('../tools/lib/save.js').saveWhole(at('loop.mp4'), 'x', 'film'), { code: 'ELOOP' });
+  assert.equal(swapped.mock.callCount(), 0);
 });
 
 test('film: the save lists each look npm run seeds has not drawn since the piece changed in its report, and states them in one stderr line', async (t) => {

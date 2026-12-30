@@ -299,7 +299,7 @@ test('an edition hands its film the workers and the time limit, gives its replay
 });
 
 test('an edition that cannot take its name is kept whole and named', async (t) => {
-  const { run, file } = project(t);
+  const { cwd, run, file } = project(t);
   const held = t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('held'), { code: 'EACCES' }); });
   let said;
   await assert.rejects(run('my piece.cjs', '--out', 'one'), (e) => { said = e.message; return true; });
@@ -308,6 +308,11 @@ test('an edition that cannot take its name is kept whole and named', async (t) =
   assert.equal(fs.existsSync(file('one')), false);
   fs.renameSync(stage, file('one'));
   assert.equal((await run('--check', 'one')).check, 'inventory');
+  // Another process takes the path while the edition is drawn.
+  await assert.rejects(main(['my piece.cjs', '--out', 'two'], cwd, () => {}, async () => fs.mkdirSync(file('two'))), (e) => { said = e.message; return true; });
+  const kept = /took that path meanwhile\)\. The edition is whole at (.+); rename it to a path that is free$/.exec(said)[1];
+  fs.renameSync(kept, file('three'));
+  assert.equal((await run('--check', 'three')).check, 'inventory');
 });
 
 test('an edition of an SVG counts its marks, and names a size it did not take from an imported file', async (t) => {

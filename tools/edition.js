@@ -680,12 +680,12 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), print
         saved = inspect(stage, saved.id);
       }
       if (prior) inspect(from, prior.id);
-      requireNewPath(dir);
       whole = true;
+      requireNewPath(dir);
       await publishStage(stage, dir);
     } catch (error) {
       // Drawn, replayed and checked: only its name is missing, so the work is kept.
-      if (whole) throw new Error('edition: could not name the new folder ' + dir + ' (' + error.code + '). The edition is whole at ' + stage + '; close what holds it, then rename it', { cause: error });
+      if (whole) throw new Error('edition: could not name the new folder ' + dir + ' (' + (error.code || 'something took that path meanwhile') + '). The edition is whole at ' + stage + '; ' + (error.code ? 'close what holds it, then rename it' : 'rename it to a path that is free'), { cause: error });
       fs.rmSync(stage, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       throw error;
     }
