@@ -1688,45 +1688,88 @@ function deadline(promise, what) {
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
+/** A reason that may quote a piece's own error or names, kept to one short line; null stays null. */
+function shortReason(text) {
+  if (text === null) return null;
+  const line = text.replace(/[\p{C}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
+  return line.length > 200 ? line.slice(0, 200) + '…' : line;
+}
+
 /**
- * Whether `state` can cross into frame workers as a structured clone of its
- * own: false when it holds a function, symbol, DOM node or non-plain object
- * that structured clone cannot carry, so export draws on one thread. Each
- * worker gets its own copy, never shared memory: `draw` may use state as
- * scratch between calls, and shared views would race.
+ * What keeps `state` from crossing into frame workers as a structured clone of
+ * its own, as 'state.pen (Function)', or null when nothing does: a function,
+ * symbol, DOM node or non-plain object that structured clone cannot carry, a
+ * getter, or a property that is not enumerable, so export draws on one thread. Each worker gets its own copy, never shared
+ * memory: `draw` may use state as scratch between calls, and shared views
+ * would race.
  */
-function cloneable(state) {
+function uncloneable(state) {
   const seen = new Set();
-  function check(v) {
-    if (v === null || typeof v === 'boolean' || typeof v === 'number' || typeof v === 'bigint' || typeof v === 'string' || v === undefined) return true;
-    if (typeof v === 'function' || typeof v === 'symbol') return false;
-    if (typeof v !== 'object') return false;
-    if (seen.has(v)) return true;
+  const shared = (b) => typeof SharedArrayBuffer === 'function' && b instanceof SharedArrayBuffer;
+  // Nothing here reads a getter, which may change the piece it belongs to.
+  const plain = (o, k) => (Object.getOwnPropertyDescriptor(o, k) || {}).value;
+  const refused = (v, at) => {
+    const proto = Object.getPrototypeOf(v), made = proto && plain(proto, 'constructor');
+    const kind = (proto && plain(proto, Symbol.toStringTag)) || (typeof made === 'function' && plain(made, 'name'));
+    return at + ' (' + (typeof kind === 'string' && kind ? kind : typeof v) + ')';
+  };
+  // The built-in getters, past any property of the piece's that hides them.
+  const getter = (proto, k) => Object.getOwnPropertyDescriptor(proto, k).get;
+  const typed = Object.getPrototypeOf(Uint8Array.prototype), typedLength = getter(typed, 'length');
+  const bufferOf = (v) => getter(v instanceof DataView ? DataView.prototype : typed, 'buffer').call(v);
+  // A property added to a built-in object, which a structured clone leaves out. A view lists its indices first.
+  const added = (v, at, own = 0) => {
+    const k = Object.getOwnPropertyNames(v)[own];
+    return k === undefined ? null : at + '.' + k + ' (added property)';
+  };
+  function check(v, at) {
+    if (v === null || typeof v === 'boolean' || typeof v === 'number' || typeof v === 'bigint' || typeof v === 'string' || v === undefined) return null;
+    if (typeof v !== 'object') return refused(v, at);
+    if (seen.has(v)) return null;
     seen.add(v);
-    if (Object.getOwnPropertySymbols(v).length > 0) return false;
+    if (Object.getOwnPropertySymbols(v).length > 0) return at + ' (Symbol key)';
     // Shared memory would cross shared, not copied, so such a state is drawn here.
-    const shared = (b) => typeof SharedArrayBuffer === 'function' && b instanceof SharedArrayBuffer;
-    if (shared(v) || (ArrayBuffer.isView(v) && shared(v.buffer))) return false;
-    if (v instanceof ArrayBuffer || ArrayBuffer.isView(v)) return true;
-    if (v instanceof Date || v instanceof RegExp) return true;
+    if (shared(v) || (ArrayBuffer.isView(v) && shared(bufferOf(v)))) return at + ' (SharedArrayBuffer)';
+    if (ArrayBuffer.isView(v)) {
+      // Listing the indices of a frame of pixels takes seconds and half a gigabyte, so a long view is taken as it is.
+      const n = v instanceof DataView ? 0 : typedLength.call(v);
+      return n > 65536 ? null : added(v, at, n);
+    }
+    if (v instanceof ArrayBuffer || v instanceof Date) return added(v, at);
+    // A clone starts matching from 0 again.
+    if (v instanceof RegExp) return added(v, at, 1) || (plain(v, 'lastIndex') === 0 ? null : at + '.lastIndex (not 0)');
+    if (v instanceof Map || v instanceof Set) {
+      const found = added(v, at);
+      if (found) return found;
+    }
     if (v instanceof Map) {
-      for (const [k, val] of v) if (!check(k) || !check(val)) return false;
-      return true;
+      for (const [k, val] of v) {
+        const found = check(k, at) || check(val, at);
+        if (found) return found;
+      }
+      return null;
     }
     if (v instanceof Set) {
-      for (const item of v) if (!check(item)) return false;
-      return true;
-    }
-    if (Array.isArray(v)) {
-      for (const k of Object.getOwnPropertyNames(v)) if (!check(v[k])) return false;
-      return true;
+      for (const item of v) {
+        const found = check(item, at);
+        if (found) return found;
+      }
+      return null;
     }
     const proto = Object.getPrototypeOf(v);
-    if (proto !== Object.prototype && proto !== null) return false;
-    for (const k of Object.getOwnPropertyNames(v)) if (!check(v[k])) return false;
-    return true;
+    if (!Array.isArray(v) && proto !== Object.prototype && proto !== null) return refused(v, at);
+    for (const k of Object.getOwnPropertyNames(v)) {
+      const own = Object.getOwnPropertyDescriptor(v, k);
+      if (!('value' in own)) return at + '.' + k + ' (getter)';
+      // A structured clone leaves it out, so a worker would draw without it.
+      if (!own.enumerable && !(Array.isArray(v) && k === 'length')) return at + '.' + k + ' (not enumerable)';
+      const found = check(own.value, at + '.' + k);
+      if (found) return found;
+    }
+    return null;
   }
-  return check(state);
+  // A Proxy of the piece's own may throw, and a film that never reads it must still be saved.
+  try { return check(state, 'state'); } catch { return 'state, which throws when read,'; }
 }
 
 /**
@@ -1884,7 +1927,13 @@ function workerMain(scope, pieceMod, renderMod, examples, toNV12) {
  * one, only ever after an error the audio encoder reported. `workers` is how many
  * frame workers the pass that made the film had, 1 without a pool, and
  * `workerRedraws` how many frames that pass drew here because a worker failed
- * one or the pool fell silent. `convertMs` includes, on
+ * one or the pool fell silent. `oneThread` says why one thread drew a film
+ * whose caller asked for workers, or drew frames of it again, and is null
+ * otherwise. `offerWorkers` is true for a film nobody asked workers for that
+ * drew slower than it plays and that workers could draw. `setupMs` is the time
+ * before the pass that made the film began: choosing the video encoder, the
+ * encoder route's probe where it was not proven, and any pass dropped.
+ * `convertMs` includes, on
  * the GPU and CPU routes, waiting for the browser to finish drawing each
  * frame, and on the encoder route its probes. `soundMs` is the soundtrack's own time, which runs
  * alongside the frames, and `encodeWaitMs` includes each frame's yield to it.
@@ -1923,7 +1972,11 @@ async function exportFilm(piece, solved, env, opt = {}) {
     throw new Error(`film: workers must be a whole number from 1 to 32, got ${chosenWorkers}`);
   }
   const bundle = opt.bundle || env.bundle || null;
-  // One thread unless the caller asks for a pool. npm run browser requires readout's pooled film to
+  // One thread unless the caller asks for a pool, which artifex film does with --workers. In installed
+  // Edge 11 of 22 finished films gave other bytes on four workers, though the two of them checked did
+  // not repeat on one thread either. A film of pixels made in memory, which repeated in 15 exports on
+  // one thread, gave other bytes in 1 of 59 on four, on a computer kept busy.
+  // npm run browser requires readout's pooled film to
   // hold one thread's bytes, and with WebGL2 hidden also a film of sprites, a soft patch and a shown
   // image. It only reports drift's: on GPU-backed canvases in Edge, drift's and growth's pooled
   // films differ even where their one-thread film repeats (and drift's one-thread film sometimes
@@ -1935,8 +1988,8 @@ async function exportFilm(piece, solved, env, opt = {}) {
   // tagged by canvas role so unseen scales, moving clipped places and single-use scratch canvases
   // stay on the direct path while late static layers still copy on first draw. Frame workers in
   // docs/knowledge/output-formats.md lists the measured Edge matrix, negative results and run counts.
-  // The default stays 1 until drift is one of the browser check's required films and passes: the
-  // asset is the reproducible film.
+  // The default stays 1, though drift is now one of the browser check's required films: the asset
+  // is the reproducible film.
   const requestedWorkers = chosenWorkers !== undefined ? chosenWorkers : 1;
   const started = now();
 
@@ -2001,11 +2054,14 @@ async function exportFilm(piece, solved, env, opt = {}) {
 
   let gpuPieceSession = null, ownedGpuPieceSession = false;
 
+  // What a pool's script is handed over with, or null in a browser that has none of it.
+  const BlobCtor = env.Blob || (typeof Blob === 'function' ? Blob : null);
+  const URLObj = env.URL || (typeof URL !== 'undefined' ? URL : null);
+  const canHandOver = !!BlobCtor && !!URLObj && typeof URLObj.createObjectURL === 'function' && typeof URLObj.revokeObjectURL === 'function';
+
   async function startPool(count, route, memory, drawnOn, pageDom, from, onMessage, onFail) {
-    const BlobCtor = env.Blob || (typeof Blob === 'function' ? Blob : null);
-    const URLObj = env.URL || (typeof URL !== 'undefined' ? URL : null);
-    if (!BlobCtor || !URLObj || typeof URLObj.createObjectURL !== 'function' || typeof URLObj.revokeObjectURL !== 'function') return null;
-    if (!cloneable(from.state)) return null;
+    const held = uncloneable(from.state);
+    if (held) return { refused: held + ' cannot be copied to workers' };
     // Resolve the example registry module at worker runtime without a static path literal for dependency scanners.
     const registryId = 'examples/index' + '.js';
     const src = bundle + '\n(' + workerMain.toString() + ')(self, __require("")("core/piece.js"), __require("")("core/render.js"), __require("")(' + JSON.stringify(registryId) + '), __require("")("core/film.js").rgbaToNV12);\n';
@@ -2044,9 +2100,11 @@ async function exportFilm(piece, solved, env, opt = {}) {
       }
       // A worker that never answers is dropped with the pool: the film is drawn here instead.
       await deadline(Promise.all(boots), 'the frame workers did not start');
-    } catch {
+    } catch (e) {
       close();
-      return null;
+      let said = 'an error with no text';
+      try { said = String((e && e.message) || e).replace(/^film: /, ''); } catch { /* what was thrown cannot be read as text */ }
+      return { refused: 'the frame workers failed to start: ' + said };
     }
     const lostWaiters = new Map();
     for (const w of workers) {
@@ -2087,6 +2145,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
   // when the CPU route's canvas lost its GPU, or { failed } with the error the
   // encoder reported. `from` is the solve drawn.
   async function pass(route, gpu, memory, from = solved) {
+    const began = now();
     let drawMs = 0;
     let convertMs = 0;
     let waitMs = 0;
@@ -2161,6 +2220,8 @@ async function exportFilm(piece, solved, env, opt = {}) {
     // of the reader's own, so the film's canvas is never read back.
     const flashes = flashReader(env.createCanvas, width, height, hz, { over: true });
     let pool = null;
+    let oneThread = null;
+    let shareable = false;
     let workerRedraws = 0;
     const ready = new Map();
     let counted = null;
@@ -2183,9 +2244,16 @@ async function exportFilm(piece, solved, env, opt = {}) {
       encoder.configure(encoding);
       if (copy && !await probe(0)) return null;
       const poolTarget = Math.min(requestedWorkers, heads.length - POOL_LEAD);
-      const canPool = !gpuPieceSession && poolTarget >= 2 && !!bundle && !piece.play
-        && typeof env.Worker === 'function' && typeof env.OffscreenCanvas === 'function'
-        && (route === 'cpu' || typeof env.createImageBitmap === 'function');
+      const barred = gpuPieceSession ? 'WebGPU draws its frames'
+        : piece.play || (from.manifest && from.manifest.session) ? 'it is the session of an interactive piece'
+          : heads.length - POOL_LEAD < 2 ? `it has only ${heads.length} frames`
+            : !bundle ? 'its code cannot be handed to workers'
+              : !canHandOver || typeof env.Worker !== 'function' || typeof env.OffscreenCanvas !== 'function'
+                || (route !== 'cpu' && typeof env.createImageBitmap !== 'function') ? 'this browser cannot start frame workers'
+                : null;
+      shareable = !barred;
+      if (requestedWorkers >= 2) oneThread = barred;
+      const canPool = requestedWorkers >= 2 && !oneThread;
       let nextDispatch = POOL_LEAD;
       let stopDispatch = false;
       let workerLost = false;
@@ -2237,6 +2305,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
           stopDispatch = true;
           wake();
         });
+        if (pool.refused) { oneThread = pool.refused; pool = null; }
         // Hold batch dispatch until the page finishes its POOL_LEAD frames so the
         // workers receive the page's seen/copied layer keys/ids and shutter rasterizer.
         if (pool) {
@@ -2257,7 +2326,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
           // Workers that fall silent cannot hold the export open, and a frame may take any time to
           // draw, so silence fails nothing: once STALL_MS pass with no answer, this frame and every
           // later one a worker has not already returned is drawn here. Late answers are closed unread.
-          if (stalled) return { i, error: 'no frame worker answered' };
+          if (stalled) return { i, error: `no frame worker answered within ${STALL_MS / 1000} s` };
           try {
             await deadline(waitWake(), `no frame worker answered while frame ${i} of ${heads.length} was drawn`);
           } catch { stalled = true; stopDispatch = true; }
@@ -2286,6 +2355,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
         const redrawn = !!(item && item.error);
         if (redrawn) {
           workerRedraws++;
+          if (!oneThread) oneThread = stalled ? item.error : 'a frame worker failed: ' + item.error;
           g.clearRect(0, 0, width, height);
           drawFrame(g, piece, from, heads[i], { scale, shutter, createCanvas: env.createCanvas });
           item = null;
@@ -2403,7 +2473,8 @@ async function exportFilm(piece, solved, env, opt = {}) {
       if (encoder.state !== 'closed') encoder.close();
     }
     if (failure) return { failed: failure };
-    return { avcC, chunks: chunks.map((x) => ({ ...x, timestamp: x.timestamp - shift })), drawMs, convertMs, waitMs, flashMs, flashes: counted, rasterizer: drawnOn, workers: pool ? pool.workers.length : 1, workerRedraws };
+    return { avcC, chunks: chunks.map((x) => ({ ...x, timestamp: x.timestamp - shift })), drawMs, convertMs, waitMs, flashMs, flashes: counted, rasterizer: drawnOn, workers: pool ? pool.workers.length : 1, workerRedraws, oneThread, began,
+      offerWorkers: requestedWorkers < 2 && shareable && drawMs > (1000 * heads.length) / hz && !uncloneable(from.state) };
   }
 
   // The encoder converts where the browser can copy on the GPU and decode the
@@ -2478,7 +2549,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
     if (ownedGpuPieceSession && gpuPieceSession) gpuPieceSession.dispose();
   }
   // The report times only the pass that made the film.
-  const { avcC, chunks, drawMs, convertMs, waitMs, flashMs, flashes, rasterizer: drawnOn, workers, workerRedraws } = film;
+  const { avcC, chunks, drawMs, convertMs, waitMs, flashMs, flashes, rasterizer: drawnOn, workers, workerRedraws, oneThread, offerWorkers, began } = film;
   if (!avcC) throw new Error('film: the encoder described no decoder configuration, so no player could open the film');
   const { sound, level } = await soundtrack;
 
@@ -2510,9 +2581,9 @@ async function exportFilm(piece, solved, env, opt = {}) {
   return {
     bytes,
     report: Object.assign(report, {
-      codec: config.codec, bitrate, quantizer, bytes: bytes.length, hz, conversion, workers, workerRedraws, rasterizer: drawnOn,
+      codec: config.codec, bitrate, quantizer, bytes: bytes.length, hz, conversion, workers, workerRedraws, oneThread: shortReason(oneThread), offerWorkers, rasterizer: drawnOn,
       rasterizerBeforeRedraw: replaced, contextLost, encoderError,
-      drawMs: Math.round(drawMs), convertMs: Math.round(convertMs), encodeWaitMs: Math.round(waitMs), flashMs: Math.round(flashMs),
+      setupMs: Math.round(began - started), drawMs: Math.round(drawMs), convertMs: Math.round(convertMs), encodeWaitMs: Math.round(waitMs), flashMs: Math.round(flashMs),
       soundMs: Math.round(soundMs), totalMs: Math.round(totalMs),
       realtime: totalMs > 0 ? +((report.seconds * 1000) / totalMs).toFixed(2) : null,
       flashes,

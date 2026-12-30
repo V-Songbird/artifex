@@ -512,10 +512,31 @@ function pngManifest(bytes) {
  * and how long that took, and whether it was drawn again or its sound encoded
  * again. An Opus soundtrack gets a warning of its own, because a player without
  * Opus in MP4 plays the pictures and not the sound, and so does a film that
- * flashes more than three times in a second.
+ * flashes more than three times in a second. The command line, its one reader,
+ * is also told how many workers drew the frames and of a slow preparation.
  */
 function filmNote(r) {
-  return filmFacts(r) + '. ' + filmFigures(r) + filmRedone(r) + filmWarnings(r);
+  return filmFacts(r) + '. ' + filmFigures(r) + filmCores(r) + filmWait(r) + filmRedone(r) + filmWarnings(r);
+}
+
+/** How many workers shared the frames with the page, why one thread drew them when workers were asked for, and --workers for a film they could draw faster. */
+function filmCores(r) {
+  if (!r.workers) return '';
+  const why = r.oneThread;
+  if (r.workers > 1) {
+    return ' ' + r.workers + ' workers ' + (r.workerRedraws ? 'were started to draw the frames, but the page drew ' + r.workerRedraws + ' of the ' + r.frames + ' for them, because ' + why : 'shared the frames with the page') + '.';
+  }
+  return ' One thread drew the frames' + (why ? ', because ' + why + '.'
+    : r.offerWorkers ? ', slower than they play: --workers 4 can be faster.' : '.');
+}
+
+// Edge's video encoder answers in about a second at rest, and took 8 to 10 s on a computer kept busy.
+const SLOW_ENCODER_MS = 3000;
+
+/** A long preparation, which is mostly the video encoder's start, or nothing; a film drawn again says why by itself. */
+function filmWait(r) {
+  return r.setupMs > SLOW_ENCODER_MS && !r.encoderError && !r.contextLost
+    ? ' Preparing the film took ' + (r.setupMs / 1000).toFixed(1) + ' s before its frames; a busy computer can slow the start of the browser\'s video encoder.' : '';
 }
 
 /**

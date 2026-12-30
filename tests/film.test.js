@@ -2697,6 +2697,7 @@ test('worker pool proof (prediction first): out-of-order OffscreenCanvas workers
     });
     assert.equal(parallel.report.workers, 4, `route ${parallel.report.conversion} used 4 workers`);
     assert.deepEqual([control.report.workerRedraws, parallel.report.workerRedraws], [0, 0], 'a healthy pool leaves no frame to draw again');
+    assert.equal(parallel.report.oneThread, null, 'and no reason to say');
     // The page draws the first two frames, as a layer's copy rules need (POOL_LEAD).
     const handed = h.stats.workerFrames.flatMap(([start, count]) => Array.from({ length: count }, (_, k) => start + k));
     assert.deepEqual([Math.min(...handed), handed.length, new Set(handed).size], [2, control.report.frames - 2, control.report.frames - 2], 'the workers draw every frame from the third, once');
@@ -2782,6 +2783,73 @@ test('worker pool proof (prediction first): out-of-order OffscreenCanvas workers
   assert.equal(dirtyPar.report.workers, 2);
   assert.ok(dirtyPar.report.workerRedraws > 0, 'the report counts the frames drawn again here');
   assert.equal(dirtyPar.bytes.findIndex((b, i) => b !== dirtyCtrl.bytes[i]), -1, 'a worker that threw leaves no state on later frames');
+
+  // Test 4: a difference planted in the last frame a worker draws, one pixel wide, changes the film's
+  // bytes there and nowhere before, so the comparisons above would catch it.
+  const late = `{
+    name: 'readout', size: { w: 64, h: 48 }, time: { duration: 2, hz: 12, loop: false },
+    draw(g, s, t) {
+      g.fillStyle = '#112233';
+      g.fillRect(0, 0, 64, 48);
+      g.fillStyle = '#eeaa44';
+      g.fillRect(Math.round(t * 52), 8, 12, 32);
+      if (typeof OffscreenCanvas !== 'undefined' && t === 1) g.fillRect(0, 0, 1, 1);
+    },
+  }`;
+  const latePiece = validate(new Function(`return ${late};`)());
+  const lateSolved = solve(latePiece, 2);
+  const lateBundle = bundleCode + `\n__def("examples/index.js", function (module) { module.exports = { readout: ${late} }; });\n`;
+  const filmOf = async (workers) => {
+    const h = makeWorkerHarness([0, 0]), e = env();
+    Object.assign(e.env, { Worker: h.FakePoolWorker, OffscreenCanvas: h.OffscreenStandIn, createImageBitmap: h.makeBitmap, URL: h.urlwrap, Blob });
+    const { bytes, report } = await exportFilm(latePiece, lateSolved, e.env, { scale: 1, workers, bundle: lateBundle });
+    assert.equal(report.workers, workers);
+    const { positions, sizes } = readMp4(bytes).tracks[0];
+    return { samples: positions.map((at, i) => Buffer.from(bytes.subarray(at, at + sizes[i])).toString('base64')), frames: report.frames };
+  };
+  const [lone, pooled] = [await filmOf(1), await filmOf(2)];
+  assert.deepEqual(pooled.samples.flatMap((s, i) => (s === lone.samples[i] ? [] : [i])), [lone.frames - 1], 'only the planted frame differs');
+});
+
+test('several workers are offered only for a film that drew slower than it plays and that they could draw', async () => {
+  const offered = async (frames, { slow = true, session = false, without = {}, bundle = '/* unused */', state = () => ({}) } = {}) => {
+    let clock = 0;
+    const { p, solved } = piece({ state, time: { duration: frames / 12, hz: 12, loop: true }, draw(g) { clock += slow ? 84 : 83; g.fillRect(0, 0, 1, 1); } });
+    const e = Object.assign(env().env, { now: () => clock, Worker: class {}, OffscreenCanvas: class {}, createImageBitmap: async () => ({ close() {} }) }, without);
+    const { report } = await exportFilm(p, session ? { ...solved, manifest: { ...solved.manifest, session: { hz: 12, ticks: 4 } } } : solved, e, { bundle });
+    assert.deepEqual([report.frames, report.workers, report.oneThread], [frames, 1, null]);
+    return report.offerWorkers;
+  };
+  assert.equal(await offered(4), true);
+  assert.equal(await offered(4, { state: () => ({ v: [new Date(0), new Map([[1, new Set([2])]]), new ArrayBuffer(2), new DataView(new ArrayBuffer(2)), new Uint8Array(65536), new Uint8Array(65537), /a/g] }) }), true, 'built-in values are copied');
+  assert.equal(await offered(4, { slow: false }), false, 'it plays slower than it drew');
+  assert.equal(await offered(3), false, 'the page draws two frames, which leaves one');
+  assert.equal(await offered(4, { session: true }), false, 'a session is drawn on one thread');
+  assert.equal(await offered(4, { bundle: null }), false);
+  assert.equal(await offered(4, { state: () => ({ pen: () => 1 }) }), false, 'its state cannot be copied');
+  let reads = 0;
+  assert.equal(await offered(4, { state: () => ({ get pen() { return ++reads; } }) }), false, 'a getter could differ in each worker');
+  assert.equal(reads, 0, 'and is never read only to offer workers');
+  assert.equal(await offered(4, { state: () => ({ pen: new Proxy({}, { ownKeys() { throw new Error('unread'); } }) }) }), false, 'a value that throws when read does not stop its film');
+  assert.equal(await offered(4, { without: { URL: {} } }), false, 'a browser that cannot hand workers their code');
+});
+
+test('the time before the film\'s own pass began is reported apart from its drawing, so a slow video encoder is not blamed on the piece', async () => {
+  const { p, solved } = piece();
+  const filmed = async (slowMs) => {
+    let clock = 0;
+    const e = env().env;
+    class Slow extends e.VideoEncoder {
+      static async isConfigSupported(c) { clock += slowMs; slowMs = 0; return super.isConfigSupported(c); }
+    }
+    return (await exportFilm(p, solved, { ...e, VideoEncoder: Slow, now: () => clock }, {})).report;
+  };
+  const busy = await filmed(9000), quick = await filmed(400);
+  assert.deepEqual([busy.setupMs, busy.drawMs, busy.totalMs], [9000, 0, 9000]);
+  assert.equal(quick.setupMs, 400);
+  const { filmNote } = require('../core/export.js');
+  assert.match(filmNote(busy), / Preparing the film took 9\.0 s before its frames; a busy computer can slow the start of the browser's video encoder\./);
+  assert.doesNotMatch(filmNote(quick), /Preparing/);
 });
 
 test('exportFilm validates workers, falls back cleanly when state or Worker is unavailable, and redraws here a frame a worker failed', async () => {
@@ -2802,6 +2870,7 @@ test('exportFilm validates workers, falls back cleanly when state or Worker is u
   const r0 = await exportFilm(p, solved, e0, { bundle: '/* unused */' });
   assert.equal(r0.report.workers, 1);
   assert.equal(unasked, 0, 'no frame workers spawned unless workers is given');
+  assert.equal(r0.report.oneThread, null, 'a film nobody asked workers for gives no reason');
 
   // Fallback 1: non-cloneable function in solved.state falls back to single-thread without spawning workers.
   let spawned = 0;
@@ -2818,6 +2887,32 @@ test('exportFilm validates workers, falls back cleanly when state or Worker is u
   const r1 = await exportFilm(fnPiece.p, fnPiece.solved, e1, { workers: 4, bundle: '/* unused */' });
   assert.equal(r1.report.workers, 1);
   assert.equal(spawned, 0, 'no frame workers spawned when state holds a function');
+  assert.equal(r1.report.oneThread, 'state.helper (Function) cannot be copied to workers');
+  // Whatever stops the pool is named where it is: nested, in a Map, or a canvas, as a kept layer is.
+  let tagReads = 0;
+  const hiding = (v, name) => Object.defineProperty(v, name, { get() { tagReads++; return new ArrayBuffer(8); } });
+  class HTMLCanvasElement { get [Symbol.toStringTag]() { tagReads++; return 'other'; } }
+  for (const [state, why] of [
+    [{ a: [1, { layer: new HTMLCanvasElement() }] }, 'state.a.1.layer (HTMLCanvasElement) cannot be copied to workers'],
+    [{ m: new Map([['k', () => 1]]) }, 'state.m (Function) cannot be copied to workers'],
+    [{ pen: new (class {})() }, 'state.pen (object) cannot be copied to workers'],
+    [{ pen: Symbol('p') }, 'state.pen (Symbol) cannot be copied to workers'],
+    [{ a: Object.defineProperty({}, 'ink', { value: 1 }) }, 'state.a.ink (not enumerable) cannot be copied to workers'],
+    [{ v: hiding(new Float32Array(new SharedArrayBuffer(8)), 'buffer') }, 'state.v (SharedArrayBuffer) cannot be copied to workers'],
+    [{ v: hiding(new DataView(new SharedArrayBuffer(8)), 'buffer') }, 'state.v (SharedArrayBuffer) cannot be copied to workers'],
+    ...[new Date(0), new Map(), new Set(), new ArrayBuffer(2), new DataView(new ArrayBuffer(2)), new Uint8Array(65536), /a/g]
+      .map((v) => [{ v: hiding(v, 'ink') }, 'state.v.ink (added property) cannot be copied to workers']),
+    [{ v: Object.assign(/a/g, { lastIndex: 1 }) }, 'state.v.lastIndex (not 0) cannot be copied to workers'],
+    [{ m: new Float32Array(new SharedArrayBuffer(8)) }, 'state.m (SharedArrayBuffer) cannot be copied to workers'],
+    [{ ['one\n\u001b[31mtwo\u2028' + 'x'.repeat(500)]: () => 1 }, 'state.one [31mtwo ' + 'x'.repeat(182) + '…'],
+  ]) {
+    const held = piece({ state: () => state });
+    assert.equal((await exportFilm(held.p, held.solved, e1, { workers: 4, bundle: '/* unused */' })).report.oneThread, why);
+  }
+  assert.equal(tagReads, 0, 'naming what holds a film back runs none of the piece\'s code');
+  assert.equal(spawned, 0);
+  assert.equal((await exportFilm(p, solved, e1, { workers: 4 })).report.oneThread, 'its code cannot be handed to workers');
+  assert.equal((await exportFilm(p, solved, env().env, { workers: 4, bundle: '/* unused */' })).report.oneThread, 'this browser cannot start frame workers');
 
   // Fallback 2: CSP / Worker constructor refusal cleans up URL and falls back to single-thread.
   let revoked = 0;
@@ -2832,6 +2927,10 @@ test('exportFilm validates workers, falls back cleanly when state or Worker is u
   const r2 = await exportFilm(p, solved, e2, { workers: 4, bundle: '/* csp */' });
   assert.equal(r2.report.workers, 1);
   assert.equal(revoked, 1, 'blob URL revoked when Worker constructor throws');
+  assert.equal(r2.report.oneThread, 'the frame workers failed to start: SecurityError: blocked by CSP');
+  e2.Worker = class { constructor() { throw Object.create(null); } };
+  const r2b = await exportFilm(p, solved, e2, { workers: 4, bundle: '/* csp */' });
+  assert.deepEqual([r2b.report.workers, revoked, r2b.report.oneThread], [1, 2, 'the frame workers failed to start: an error with no text']);
 
   // A frame whose draw throws in its worker is drawn again here; only a throw here too fails the film.
   let stopped = 0, urlsRevoked = 0;
@@ -2862,6 +2961,7 @@ test('exportFilm validates workers, falls back cleanly when state or Worker is u
   hereDraws = 0;
   const recovered = await exportFilm(redrawn.p, redrawn.solved, failing(), { workers: 2, bundle: '/* err */' });
   assert.equal(recovered.report.workers, 2);
+  assert.equal(recovered.report.oneThread, 'a frame worker failed: boom at frame 2', 'the first frame drawn again says why');
   assert.equal(recovered.report.frames, playheads(redrawn.p).length);
   assert.ok(hereDraws >= recovered.report.frames, `every frame a worker failed is drawn again here (${hereDraws} draws)`);
   assert.equal(recovered.report.workerRedraws, recovered.report.frames - 2, 'and counted, all but the two this thread draws in every pooled film');
@@ -2911,9 +3011,11 @@ test('exportFilm validates workers, falls back cleanly when state or Worker is u
     tick = (ms) => mock.timers.tick(ms);
     const unbooted = await ticking(exportFilm(p, solved, silent(false), { workers: 2, bundle: '/* silent */' }));
     assert.deepEqual([unbooted.report.workers, unbooted.report.workerRedraws], [1, 0], 'workers that never start leave the film to this thread');
+    assert.equal(unbooted.report.oneThread, 'the frame workers failed to start: the frame workers did not start within 30 s');
     const stalled = await ticking(exportFilm(p, solved, silent(true), { workers: 2, bundle: '/* silent */' }));
     assert.equal(stalled.report.frames, playheads(p).length, 'every frame of a film whose workers fell silent is drawn here');
     assert.equal(stalled.report.workerRedraws, stalled.report.frames - 2, 'and counted as drawn again');
+    assert.equal(stalled.report.oneThread, 'no frame worker answered within 30 s');
     assert.equal(stalled.bytes.findIndex((b, i) => b !== oneThread.bytes[i]), -1, 'and the film matches one drawn on one thread');
   } finally {
     mock.timers.reset();

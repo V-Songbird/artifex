@@ -27,8 +27,8 @@ test('film: --help names the default scale, the long edge drawn at 1920 px', () 
 
 test('film: arguments name one piece and pass --scale and --bitrate to the page unchanged', () => {
   assert.deepEqual(parseArgs(['readout']), { piece: 'readout', style: null, out: null, film: {}, browser: { timeoutMs: TIMEOUT_MS } });
-  assert.deepEqual(parseArgs(['./boat.cjs', '--out', 'boat.mp4', '--scale', '2', '--bitrate', '30000000', '--headed', '--edge', 'e.exe', '--timeout-ms', '900000']), {
-    piece: './boat.cjs', style: null, out: 'boat.mp4', film: { scale: 2, bitrate: 30000000 },
+  assert.deepEqual(parseArgs(['./boat.cjs', '--out', 'boat.mp4', '--scale', '2', '--bitrate', '30000000', '--workers', '4', '--headed', '--edge', 'e.exe', '--timeout-ms', '900000']), {
+    piece: './boat.cjs', style: null, out: 'boat.mp4', film: { scale: 2, bitrate: 30000000, workers: 4 },
     browser: { timeoutMs: 900000, headed: true, edge: 'e.exe' },
   });
   // A style draws nothing: --style parses, then filmTarget refuses it; tests/cli.test.js checks the whole message.
@@ -1109,6 +1109,8 @@ test('film: parseArgs refuses duplicate options and empty/whitespace values, and
     [['--style', 'a', '--style', 'b'], /film: give --style only once/],
     [['readout', '--scale', '1', '--scale', '2'], /film: give --scale only once/],
     [['readout', '--bitrate', '1000', '--bitrate', '2000'], /film: give --bitrate only once/],
+    [['readout', '--workers', '2', '--workers', '4'], /film: give --workers only once/],
+    ...['0', '33', '1.5', '-2', 'all'].map((n) => [['readout', '--workers', n], n === '-2' ? /film: / : new RegExp('film: --workers takes a whole number of workers from 1 to 32, got ' + n.replace('.', '\\.'))]),
     [['readout', '--shutter', '2', '--shutter', '4'], /film: give --shutter only once/],
     [['readout', '--edge', 'a', '--edge', 'b'], /film: give --edge only once/],
     [['readout', '--timeout-ms', '100', '--timeout-ms', '200'], /film: give --timeout-ms only once/],

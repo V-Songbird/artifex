@@ -29,6 +29,19 @@ test('a saved file is named by piece, seed and kind, the same from the page and 
   assert.equal(fileName('mp4', 'drift', 7, '1920x1080'), 'drift-7-1920x1080.mp4');
 });
 
+test('the command line says how many workers shared a film, why one thread drew it when workers were asked for, and offers them only when the report does', () => {
+  const { filmFigures, filmNote, filmSaved } = require('../core/export.js');
+  const r = { frames: 48, width: 64, height: 48, seconds: 2, bytes: 10240, drawMs: 2000, totalMs: 40, realtime: 50, convertMs: 7, conversion: 'gpu', workers: 1, oneThread: null, setupMs: 3000 };
+  assert.match(filmNote({ ...r, workers: 4, workerRedraws: 0 }), / 4 workers shared the frames with the page\.$/);
+  assert.match(filmNote({ ...r, workers: 4, workerRedraws: 46, oneThread: 'a frame worker failed: boom' }), / 4 workers were started to draw the frames, but the page drew 46 of the 48 for them, because a frame worker failed: boom\.$/);
+  assert.match(filmNote(r), / One thread drew the frames\.$/);
+  assert.match(filmNote({ ...r, offerWorkers: true }), / One thread drew the frames, slower than they play: --workers 4 can be faster\.$/);
+  assert.match(filmNote({ ...r, oneThread: 'it has only 2 frames' }), / One thread drew the frames, because it has only 2 frames\.$/);
+  assert.match(filmNote({ ...r, setupMs: 3001 }), / Preparing the film took 3\.0 s /);
+  for (const again of [{ encoderError: 'video: x' }, { contextLost: true }]) assert.doesNotMatch(filmNote({ ...r, setupMs: 9000, ...again }), /Preparing/);
+  assert.doesNotMatch(filmFigures({ ...r, offerWorkers: true, setupMs: 9000 }) + filmSaved({ ...r, offerWorkers: true, setupMs: 9000 }), /One thread|--workers|Preparing/, 'the page has no command line');
+});
+
 test('a film drawn again after the canvas lost its GPU or its video encoder failed, or whose sound was encoded again, says so in its announced note', () => {
   const { filmFigures, filmNote, filmSaved } = require('../core/export.js');
   const r = { frames: 48, width: 64, height: 48, seconds: 2, bytes: 4096, conversion: 'cpu', convertMs: 5, drawMs: 9, totalMs: 20, realtime: 100, contextLost: false, encoderError: null };

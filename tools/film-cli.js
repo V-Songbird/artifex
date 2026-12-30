@@ -11,6 +11,7 @@
 //   npm run film -- readout                          out/readout.mp4
 //   npm run film -- ./boat.cjs --out boat.mp4        beside the caller
 //   npm run film -- readout --bitrate 30000000       more bits than the default
+//   npm run film -- ./slow.cjs --workers 4           its frames shared among four workers
 //   npm run film -- readout --seed 7                 at seed 7 instead of the piece's own
 //   npm run film -- settle --force no-aac            with AAC refused, so an Opus soundtrack
 //   npm run film -- refit --reframe 0:720x720,1:405x720   along another box timeline
@@ -41,7 +42,7 @@ const { SOUND_HELPERS, soundSquares, soundPicture, soundSummary, soundRises, dra
 const { parseCheck, cueFrames, filmChecks, checkLine } = require('./check-run.js');
 const { compareFiles, describe, earlier } = require('./lib/changes.js');
 
-const USAGE = 'usage: artifex film <piece | ./piece.cjs> [--out file.mp4] [--seed n] [--set control=value ...] [--scale n, default 1920 / long edge, at least 1] [--bitrate bit/s] [--shutter n] [--reframe t:WxH,t:WxH,...] [--against earlier.mp4]'
+const USAGE = 'usage: artifex film <piece | ./piece.cjs> [--out file.mp4] [--seed n] [--set control=value ...] [--scale n, default 1920 / long edge, at least 1] [--bitrate bit/s] [--shutter n] [--workers n] [--reframe t:WxH,t:WxH,...] [--against earlier.mp4]'
   + ' [--session file.session.json | --events rows.json --ticks N] [--fps n] [--captions vtt|srt|both] [--force no-aac|no-webgl2] [--crash-gpu ms] [--check[=strip,replay]] [--edge PATH] [--raster gpu|software] [--timeout-ms N] [--headed] [--json]';
 // A long film takes minutes to draw and encode; the deadline still ends a hung export.
 const TIMEOUT_MS = 600000, MAX_TIMEOUT_MS = 3600000;
@@ -101,6 +102,13 @@ function parseArgs(args) {
       // 1 draws one instant, so it also turns a declared finish.shutter off.
       if (!/^\d+$/.test(text) || n < 1 || n > 16) throw refuse('--shutter takes a whole number of sub-frames from 1 to 16, got ' + text);
       out.film.shutter = n;
+    }
+    // How many workers draw the frames; one draws them on the page's own thread, as when not asked.
+    else if (a === '--workers') {
+      if (out.film.workers !== undefined) throw refuse('give --workers only once');
+      const text = value(i++), n = Number(text);
+      if (!/^\d+$/.test(text) || n < 1 || n > 32) throw refuse('--workers takes a whole number of workers from 1 to 32, got ' + text);
+      out.film.workers = n;
     }
     // A box timeline read as text here; filmTarget refuses one the piece cannot play.
     else if (a === '--reframe') {
@@ -269,7 +277,7 @@ function filmTarget(options, cwd = callerDirectory()) {
 // Serialized into the page. The page's own export of `name`, along the box
 // timeline `reframe`, at `seed` and with the controls in `params` when those are
 // given, or the film of the saved `session` ({ file, name }) when one is given,
-// with `opts` ({ scale, bitrate }) passed through. The film's bytes stay in
+// with `opts` ({ scale, bitrate, shutter, workers }) passed through. The film's bytes stay in
 // `globalThis.__artifexFilmBytes` for readFilmBytes to carry back by POST,
 // avoiding a whole-file string past V8's string limit. A film with sound also
 // returns `picture(bytes, report)`, the picture of its decoded soundtrack, as

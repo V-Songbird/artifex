@@ -607,6 +607,27 @@ const MUTATIONS = [
     expect: 'exportFilm validates workers, falls back cleanly when state or Worker is unavailable, and redraws here a frame a worker failed',
   },
   {
+    why: 'a film whose state cannot be copied to workers is drawn on one thread and the report does not say why',
+    file: 'core/film.js',
+    from: 'if (pool.refused) { oneThread = pool.refused; pool = null; }',
+    to: 'if (pool.refused) pool = null;',
+    expect: 'exportFilm validates workers, falls back cleanly when state or Worker is unavailable, and redraws here a frame a worker failed',
+  },
+  {
+    why: 'the wait for the video encoder before the first frame is lost from the report',
+    file: 'core/film.js',
+    from: 'setupMs: Math.round(began - started)',
+    to: 'setupMs: 0',
+    expect: 'the time before the film\'s own pass began is reported apart from its drawing, so a slow video encoder is not blamed on the piece',
+  },
+  {
+    why: 'the command line offers several workers for every film, not only one slower than it plays',
+    file: 'core/film.js',
+    from: 'drawMs > (1000 * heads.length) / hz',
+    to: 'drawMs > 0',
+    expect: 'several workers are offered only for a film that drew slower than it plays and that they could draw',
+  },
+  {
     why: '--raster software launches Edge with no switch, so Canvas2D stays on the GPU',
     file: 'tools/lib/edge-cdp.js',
     from: "const RASTER = { gpu: [], software: ['--disable-accelerated-2d-canvas'] };",
