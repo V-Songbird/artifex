@@ -3086,6 +3086,62 @@ test('exportFilm validates workers, falls back cleanly when state or Worker is u
   assert.equal(r4.report.workerRedraws, 0, 'frames of the pass that was dropped are not counted');
 });
 
+test('a frame worker that stops leaves its frames to the page and the rest to the others, and the film keeps its bytes', async () => {
+  const { p, solved } = piece();
+  const control = await exportFilm(p, solved, env().env, { workers: 1 });
+  const frames = playheads(p).length;
+  // Each worker draws for real until `stops(id, msg)` says how it ends: 'error' as a lost thread is told, 'fatal' as workerMain says it.
+  const run = async (stops) => {
+    const e = env().env, asked = [];
+    let made = 0, ended = 0;
+    e.OffscreenCanvas = class { constructor(w, h) { this.width = w; this.height = h; fakeCanvas(this, nullSurface); } };
+    Object.assign(e, {
+      Blob, URL: { createObjectURL: () => 'blob:stops', revokeObjectURL: () => {} },
+      Worker: class {
+        constructor() {
+          this.id = made++;
+          this.scope = { OffscreenCanvas: e.OffscreenCanvas, postMessage: (data) => setImmediate(() => { if (!this.gone) this.onmessage({ data }); }) };
+          workerMain(this.scope, require('../core/piece.js'), require('../core/render.js'), { [p.name]: p }, rgbaToNV12);
+        }
+        postMessage(msg) {
+          asked.push([this.id, msg.kind]);
+          const how = !this.gone && stops(this.id, msg);
+          if (how) {
+            this.gone = true;
+            setImmediate(() => (how === 'fatal' ? this.onmessage({ data: { kind: 'fatal', message: 'out of memory' } }) : this.onerror({ message: 'out of memory', preventDefault() {} })));
+          }
+          if (!this.gone) setImmediate(() => this.scope.onmessage({ data: msg }));
+        }
+        terminate() { ended++; }
+      },
+    });
+    const { bytes, report } = await exportFilm(p, solved, e, { workers: 2, bundle: '/* stops */' });
+    assert.equal(ended, 2, 'every worker is terminated once');
+    assert.equal(bytes.findIndex((b, i) => b !== control.bytes[i]), -1, 'the film is the one a single thread draws');
+    assert.deepEqual([report.frames, report.contextLost, report.workers], [frames, false, 2]);
+    return { report, asked };
+  };
+
+  const healthy = await run(() => null);
+  assert.deepEqual([healthy.report.workerRedraws, healthy.report.oneThread], [0, null]);
+
+  for (const how of ['error', 'fatal']) {
+    let held = 0;
+    const one = await run((id, msg) => { if (id === 0 && msg.kind === 'batch' && msg.start >= 6) { held = msg.count; return how; } return null; });
+    assert.ok(held > 0);
+    assert.deepEqual([one.report.workerRedraws, one.report.oneThread], [held, 'a frame worker failed: out of memory'], 'only the frames it held are drawn again');
+    assert.equal(one.asked.some(([id, kind]) => id === 0 && kind === 'checkLost'), false, 'a stopped worker is not waited for');
+    assert.equal(one.asked.some(([id, kind]) => id === 1 && kind === 'checkLost'), true);
+  }
+
+  // Stopped before it is handed a frame: the other draws every one.
+  const early = await run((id, msg) => (id === 0 && msg.kind === 'sync' ? 'error' : null));
+  assert.ok(early.report.workerRedraws <= 1, 'at most the batch handed over before the page heard of it');
+
+  const none = await run((id, msg) => (msg.kind === 'batch' ? 'error' : null));
+  assert.deepEqual([none.report.workerRedraws, none.report.oneThread], [frames - 2, 'a frame worker failed: out of memory'], 'with no worker left the page draws the rest');
+});
+
 test('a CPU-route frame worker asks for a GPU canvas only where the page\'s is drawn on the GPU', async () => {
   const frames = playheads(validate(require('../examples/readout.js')));
   // Not on the GPU, a watched canvas is asked for as the page's is, and the same cleared pixel is drawn into it;

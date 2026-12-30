@@ -1927,7 +1927,7 @@ function workerMain(scope, pieceMod, renderMod, examples, toNV12) {
  * one, only ever after an error the audio encoder reported. `workers` is how many
  * frame workers the pass that made the film had, 1 without a pool, and
  * `workerRedraws` how many frames that pass drew here because a worker failed
- * one or the pool fell silent. `oneThread` says why one thread drew a film
+ * one or stopped, or the pool fell silent. `oneThread` says why one thread drew a film
  * whose caller asked for workers, or drew frames of it again, and is null
  * otherwise. `offerWorkers` is true for a film nobody asked workers for that
  * drew slower than it plays and that workers could draw. `setupMs` is the time
@@ -2120,12 +2120,13 @@ async function exportFilm(piece, solved, env, opt = {}) {
         if (ev && ev.preventDefault) ev.preventDefault();
         const resolve = lostWaiters.get(w);
         if (resolve) { lostWaiters.delete(w); resolve(false); }
-        onFail(w, (ev && ev.message) || 'worker failed');
+        onFail(w, ev && ev.message);
       };
     }
-    const checkLost = async () => {
+    // A worker that `stopped` cannot answer; a lost GPU takes the page's own canvas too, which is watched.
+    const checkLost = async (stopped) => {
       if (closed) return false;
-      const checks = workers.map((w) => new Promise((resolve) => {
+      const checks = workers.filter((w) => !stopped.has(w)).map((w) => new Promise((resolve) => {
         lostWaiters.set(w, resolve);
         w.postMessage({ kind: 'checkLost' });
       }));
@@ -2257,7 +2258,9 @@ async function exportFilm(piece, solved, env, opt = {}) {
       let nextDispatch = POOL_LEAD;
       let stopDispatch = false;
       let workerLost = false;
-      let workerFatal = null;
+      // Each worker's batch not yet answered, and the workers that stopped, with why the last one did.
+      const batches = new Map(), dead = new Set();
+      let died = null;
       let stalled = false;
       const idle = [];
       let notify = null;
@@ -2267,14 +2270,27 @@ async function exportFilm(piece, solved, env, opt = {}) {
         if (!pool) return;
         const W = pool.workers.length;
         const maxBuffered = W * 4;
-        while (!stopDispatch && !workerLost && !workerFatal && !failure && !soundFailure && idle.length > 0 && nextDispatch < heads.length && ready.size < maxBuffered) {
+        while (!stopDispatch && !workerLost && !failure && !soundFailure && idle.length > 0 && nextDispatch < heads.length && ready.size < maxBuffered) {
           const w = idle.shift();
           const rem = heads.length - nextDispatch;
           const batchSize = (nextDispatch < POOL_LEAD + W || rem <= W * 2) ? 1 : Math.min(2, rem);
           const start = nextDispatch;
           nextDispatch += batchSize;
+          batches.set(w, { start, count: batchSize });
           w.postMessage({ kind: 'batch', start, count: batchSize });
         }
+      };
+      // A worker that stops fails nothing: the frames it held are drawn again here, and the
+      // workers left draw the rest. With none left, every frame not yet returned is drawn here.
+      const bury = (w, message) => {
+        if (dead.has(w)) return;
+        dead.add(w);
+        died = message || 'it stopped without saying why';
+        if (idle.includes(w)) idle.splice(idle.indexOf(w), 1);
+        const { start = 0, count = 0 } = batches.get(w) || {};
+        for (let i = start; i < start + count; i++) ready.set(i, { i, error: died });
+        pump();
+        wake();
       };
       let leadRec = null;
       let leadExposure = null;
@@ -2282,7 +2298,12 @@ async function exportFilm(piece, solved, env, opt = {}) {
         const pageDom = !!(canvas.ownerDocument && typeof canvas.ownerDocument.createElement === 'function');
         pool = await startPool(poolTarget, route, memory, drawnOn, pageDom, from, (w, msg) => {
           if (!msg) return;
+          if (dead.has(w)) {
+            for (const item of msg.items || []) if (item.bitmap) item.bitmap.close();
+            return;
+          }
           if (msg.kind === 'batchDone') {
+            batches.delete(w);
             idle.push(w);
             // A frame whose draw threw in its worker comes as { i, error } and is drawn again here.
             for (const item of msg.items) {
@@ -2295,16 +2316,8 @@ async function exportFilm(piece, solved, env, opt = {}) {
             workerLost = true;
             stopDispatch = true;
             wake();
-          } else if (msg.kind === 'fatal') {
-            if (!workerFatal) workerFatal = new Error('film worker: ' + (msg.message || 'worker failed'));
-            stopDispatch = true;
-            wake();
-          }
-        }, (_w, message) => {
-          if (!workerFatal) workerFatal = new Error('film worker: ' + message);
-          stopDispatch = true;
-          wake();
-        });
+          } else if (msg.kind === 'fatal') bury(w, msg.message);
+        }, bury);
         if (pool.refused) { oneThread = pool.refused; pool = null; }
         // Hold batch dispatch until the page finishes its POOL_LEAD frames so the
         // workers receive the page's seen/copied layer keys/ids and shutter rasterizer.
@@ -2322,7 +2335,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
           if (failure) { stopDispatch = true; throw failure; }
           if (soundFailure) { stopDispatch = true; throw soundFailure; }
           if (copy && !spaces.every(limited709)) { stopDispatch = true; return { abort: { dropped: UNLIMITED } }; }
-          if (workerFatal) { stopDispatch = true; throw workerFatal; }
+          if (dead.size === pool.workers.length) return { i, error: died };
           // Workers that fall silent cannot hold the export open, and a frame may take any time to
           // draw, so silence fails nothing: once STALL_MS pass with no answer, this frame and every
           // later one a worker has not already returned is drawn here. Late answers are closed unread.
@@ -2457,7 +2470,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
       // Checked once more after the last frames, their recount and a wait for
       // a loss that has blanked them but not yet said so.
       if (watched) await pause(LOSS_MS);
-      if (watched && pool && await pool.checkLost()) lost = true;
+      if (watched && pool && await pool.checkLost(dead)) lost = true;
       if (gone()) return { lost: true };
       flashMs += now() - e;
     } catch (e) {

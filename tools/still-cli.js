@@ -36,6 +36,7 @@ const { settings, settingsText } = require('./lib/settings.js');
 const { success, cli } = require('./record.js');
 const { parseCheck, stillChecks, checkLine, failures } = require('./check-run.js');
 const { svgFacts, compareFiles, describe, earlier } = require('./lib/changes.js');
+const { saveWhole } = require('./lib/save.js');
 
 const USAGE = 'usage: artifex still <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--set control=value ...] [--at s[,s...]] [--scale k] [--box WxH] [--plot 21cm|8.5in] [--against earlier.png|svg]'
   + ' [--session file.session.json | --events rows.json --ticks N] [--check[=strip,replay]] [--edge PATH] [--raster gpu|software] [--timeout-ms N] [--headed] [--json]';
@@ -291,7 +292,7 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   // Write one frame's file and say what it holds: a film's frame says which one it is and where the whole film comes from.
   const keep = (file, { bytes, manifest, monotony, plot }, at) => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, bytes);
+    saveWhole(file, bytes, 'still');
     const frame = target.piece.time ? `, the frame at ${at} s; artifex film saves the whole film` : '';
     say(`still: ${shown(file)}: ${manifest.piece} seed ${manifest.seed}${target.params ? ' with ' + settingsText(target.params) : ''}${options.box ? ` at box ${manifest.size.w}x${manifest.size.h}` : ''}${manifest.scale ? ' at scale ' + manifest.scale : ''}${plotText(plot)}${frame}. Check it with ${hint('replay', quote(here(file)), ...from)}`);
     for (const line of monotonyLines(monotony)) say(line);
@@ -333,7 +334,7 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   const stripFile = target.file + '.strip.png';
   if (options.check) fs.rmSync(stripFile, { force: true });
   const strip = checked && checked.strip && { path: stripFile, width: checked.strip.width, height: checked.strip.height };
-  if (strip) fs.writeFileSync(stripFile, Buffer.from(checked.strip.png, 'base64'));
+  if (strip) saveWhole(stripFile, Buffer.from(checked.strip.png, 'base64'), 'still');
   if (checked) say(checkLine('still', checked.checks, strip && { ...strip, path: shown(stripFile) }));
   // Exit 1 on a fact the checks measured; the PNG is written first.
   if (checked && checked.checks.failed.length) process.exitCode = 1;

@@ -263,6 +263,53 @@ test('an edition says what its export measured, keeps the strip to look at, and 
   }
 });
 
+test('an edition hands its film the workers and the time limit, gives its replay that limit, and says why one thread drew it', async (t) => {
+  const childProcess = require('node:child_process');
+  const replayMod = require('../tools/replay.js');
+  const { write, run } = project(t);
+  write('slow.cjs', "module.exports = { name: 'slow', size: { w: 40, h: 40 }, outputs: ['raster', 'vector'], time: { duration: 1, hz: 10 }, draw(g, s, t) { g.fillRect(0, 0, 40 * t, 4); } };");
+  let spawned, replayed, extra = {};
+  t.mock.method(childProcess, 'spawnSync', (cmd, args) => {
+    spawned = args.slice(2);
+    fs.writeFileSync(args[args.indexOf('--out') + 1], 'film');
+    return { status: 0, stdout: JSON.stringify({ ok: true, tool: 'film', outputs: [], checks: { failed: [] }, ...extra }) + '\n', stderr: '' };
+  });
+  t.mock.method(replayMod, 'replay', async (art, options) => { replayed = options; return { match: true, detail: 'mocked', manifest: { artifex: '0', piece: 'slow', seed: 1, params: {} } }; });
+  const flag = (name) => (spawned.includes(name) ? spawned[spawned.indexOf(name) + 1] : null);
+
+  await run('slow.cjs', '--out', 'plain');
+  assert.deepEqual([flag('--workers'), flag('--timeout-ms'), replayed.browser], [null, null, undefined], 'neither is sent unasked');
+  const saved = await run('slow.cjs', '--out', 'v1', '--workers', '4', '--timeout-ms', '3600000');
+  assert.deepEqual([flag('--workers'), flag('--timeout-ms'), replayed.browser], ['4', '3600000', { timeoutMs: 3600000 }]);
+  assert.equal(saved.note, undefined);
+  extra = { workers: 1, workerRedraws: 0, oneThread: 'state.pen (Function) cannot be copied to workers' };
+  assert.equal((await run('slow.cjs', '--out', 'v2', '--workers', '4')).note, 'One thread drew the film, because state.pen (Function) cannot be copied to workers.');
+  extra = { workers: 4, workerRedraws: 3, oneThread: 'a frame worker failed: out of memory' };
+  assert.equal((await run('slow.cjs', '--out', 'v3', '--workers', '4')).note, '3 of its frames were drawn again on one thread, because a frame worker failed: out of memory.');
+
+  spawned = null;
+  for (const [args, message] of [
+    [['--workers', '0'], /--workers takes a whole number of workers from 1 to 32, got 0/], [['--workers', '33'], /from 1 to 32, got 33/], [['--workers', '1.5'], /got 1\.5/],
+    [['--workers', '2', '--format', 'svg'], /--workers share the frames of a film, and this edition is one SVG/], [['--workers', '2', '--frame', '3'], /this edition is one SVG/],
+    [['--timeout-ms', '99'], /--timeout-ms takes an integer from 100 to 3600000 milliseconds \(default 600000 for a film, 60000 for a still\), got 99/],
+    [['--timeout-ms', '3600001'], /got 3600001/], [['--timeout-ms', '5s'], /got 5s/],
+  ]) await assert.rejects(run('slow.cjs', '--out', 'bad', ...args), message);
+  assert.equal(spawned, null, 'all refused before anything is drawn');
+  await assert.rejects(run('--check', 'v1', '--workers', '2'), /only reads a folder/);
+});
+
+test('an edition that cannot take its name is kept whole and named', async (t) => {
+  const { run, file } = project(t);
+  const held = t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('held'), { code: 'EACCES' }); });
+  let said;
+  await assert.rejects(run('my piece.cjs', '--out', 'one'), (e) => { said = e.message; return true; });
+  held.mock.restore();
+  const stage = /The edition is whole at (.+); close what holds it, then rename it$/.exec(said)[1];
+  assert.equal(fs.existsSync(file('one')), false);
+  fs.renameSync(stage, file('one'));
+  assert.equal((await run('--check', 'one')).check, 'inventory');
+});
+
 test('an edition of an SVG counts its marks, and names a size it did not take from an imported file', async (t) => {
   const { read, write, run } = project(t);
   const saved = await run('my piece.cjs', '--out', 'one');

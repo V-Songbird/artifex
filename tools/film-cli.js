@@ -41,6 +41,7 @@ const { contactList } = require('./contact-sheet.js');
 const { SOUND_HELPERS, soundSquares, soundPicture, soundSummary, soundRises, drawSound, silentSpans, SOUND_WAVE, SOUND_ROWS } = require('./lib/sound-metrics.js');
 const { parseCheck, cueFrames, filmChecks, checkLine } = require('./check-run.js');
 const { compareFiles, describe, earlier } = require('./lib/changes.js');
+const { saveWhole } = require('./lib/save.js');
 
 const USAGE = 'usage: artifex film <piece | ./piece.cjs> [--out file.mp4] [--seed n] [--set control=value ...] [--scale n, default 1920 / long edge, at least 1] [--bitrate bit/s] [--shutter n] [--workers n] [--reframe t:WxH,t:WxH,...] [--against earlier.mp4]'
   + ' [--session file.session.json | --events rows.json --ticks N] [--fps n] [--captions vtt|srt|both] [--force no-aac|no-webgl2] [--crash-gpu ms] [--check[=strip,replay]] [--edge PATH] [--raster gpu|software] [--timeout-ms N] [--headed] [--json]';
@@ -505,7 +506,7 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   // A film cut short in transfer is never written.
   if (bytes.length !== report.bytes) throw new Error(`film: ${bytes.length} of the film's ${report.bytes} bytes arrived; nothing was written`);
   fs.mkdirSync(path.dirname(target.file), { recursive: true });
-  fs.writeFileSync(target.file, bytes);
+  saveWhole(target.file, bytes, 'film');
   const writtenCaptions = target.captions && target.captions.map((c) => {
     fs.writeFileSync(c.file, c.text, 'utf8');
     return { format: c.format, file: c.file, bytes: Buffer.byteLength(c.text, 'utf8') };
@@ -514,9 +515,9 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   if (target.session) keepSessionBeside(target.session);
   // The decoded soundtrack's picture; an earlier run's is removed, so a film without sound leaves none.
   const soundFile = target.file + '.sound.png';
-  fs.rmSync(soundFile, { force: true });
   const picture = sound && sound.png ? Buffer.from(sound.png, 'base64') : null;
-  if (picture) fs.writeFileSync(soundFile, picture);
+  if (picture) saveWhole(soundFile, picture, 'film');
+  else fs.rmSync(soundFile, { force: true });
   // Its size, from the PNG's IHDR, is what reading the picture costs the caller.
   const decoded = sound && (picture ? {
     file: soundFile, width: picture.readUInt32BE(16), height: picture.readUInt32BE(20), seconds: sound.seconds,
@@ -538,9 +539,9 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   const stripFile = target.file + '.strip.png';
   if (options.check) fs.rmSync(stripFile, { force: true });
   const strip = checked && checked.strip && { path: stripFile, width: checked.strip.width, height: checked.strip.height, frames: checked.strip.cells.map((c) => c.frame) };
-  if (strip) fs.writeFileSync(stripFile, Buffer.from(checked.strip.png, 'base64'));
+  if (strip) saveWhole(stripFile, Buffer.from(checked.strip.png, 'base64'), 'film');
   if (checked) Object.assign(sidecar, { looks: { ...looks, ...(strip && { strip }) }, checks: checked.checks });
-  fs.writeFileSync(reportFile, JSON.stringify(sidecar, null, 2) + '\n');
+  saveWhole(reportFile, JSON.stringify(sidecar, null, 2) + '\n', 'film');
   const crashNote = !gpuCrash ? '' : gpuCrash.crashed ? ' GPU process crashed ' + gpuCrash.atMs + ' ms into the export.' : ' The export ended before ' + gpuCrash.atMs + ' ms, so the GPU process was not crashed.';
   const soundNote = !decoded ? '' : decoded.file ? ' Decoded soundtrack: ' + shown(soundFile) + '.' : ' The soundtrack could not be decoded to draw it: ' + decoded.error + '.';
   const captionsNote = !writtenCaptions ? '' : ' Captions: ' + writtenCaptions.map((c) => shown(c.file)).join(', ') + '.';

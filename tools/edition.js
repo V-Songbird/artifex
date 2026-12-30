@@ -13,9 +13,10 @@ const { settings, recipeOptions } = require('./lib/settings.js');
 const { bundle, html, checkParses } = require('./build-page.js');
 const replayMod = require('./replay.js');
 const { exportFacts, failures, checkLine } = require('./check-run.js');
+const { timeoutArg } = require('./lib/edge-cdp.js');
 const { VERSION, frameCount, frameDen, frameIndex, frameT } = require('../core/piece.js');
 
-const USAGE = 'usage: artifex edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--frame N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--studio ID] [--expect SHA256] [--history-bytes N]] [--reference ID] [--session FILE] [--json] | artifex edition --check DIR [--expect SHA256] [--json] | artifex edition --restore DIR [--version N] [--expect SHA256] --out NEW_DIR|NEW_FILE [--json]';
+const USAGE = 'usage: artifex edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--frame N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--studio ID] [--expect SHA256] [--history-bytes N]] [--reference ID] [--session FILE] [--workers N] [--timeout-ms N] [--json] | artifex edition --check DIR [--expect SHA256] [--json] | artifex edition --restore DIR [--version N] [--expect SHA256] --out NEW_DIR|NEW_FILE [--json]';
 const examples = [
   'Save a version. Then edit the piece, or add --set, and save the next one from it. The reply says what stayed the same.',
   '  artifex edition ./piece.cjs --out v1',
@@ -40,7 +41,7 @@ const digestOf = (external) => external.piece[Symbol.for('artifex.sourceDigest')
 
 function optionsOf(args) {
   const options = { help: { type: 'boolean', short: 'h' }, json: { type: 'boolean' }, set: { type: 'string', multiple: true } };
-  for (const name of ['out', 'format', 'seed', 'frame', 'from', 'studio', 'reference', 'check', 'restore', 'version', 'expect', 'session', 'settings', 'history-bytes']) options[name] = { type: 'string' };
+  for (const name of ['out', 'format', 'seed', 'frame', 'from', 'studio', 'reference', 'check', 'restore', 'version', 'expect', 'session', 'settings', 'history-bytes', 'workers', 'timeout-ms']) options[name] = { type: 'string' };
   const normalized = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -100,6 +101,8 @@ function optionsOf(args) {
     throw refuse('--frame takes a positive whole number for a timed still without a recording' + (values.session || values.format === 'mp4' ? '' : ', got ' + values.frame));
   }
   if (values.session && (values.seed !== undefined || values.set || values.from || values.settings)) throw refuse('a recording already fixes its seed and settings, give --session alone');
+  if (values.workers !== undefined && (!/^\d+$/.test(values.workers) || Number(values.workers) < 1 || Number(values.workers) > 32)) throw refuse('--workers takes a whole number of workers from 1 to 32, got ' + values.workers);
+  if (values['timeout-ms'] !== undefined) timeoutArg(values['timeout-ms'], refuse, { max: 3600000, fallback: '600000 for a film, 60000 for a still' });
   return { ...values, piece: positionals[0] };
 }
 
@@ -520,6 +523,7 @@ async function build(opts, cwd, dir, prior, copies) {
   // A piece with a timeline is saved as its film, unless one frame of it is asked for.
   const format = opts.format || prior?.format || still || (opts.session || (time && !opts.frame) ? 'mp4' : external.piece.outputs.includes('vector') ? 'svg' : 'png');
   if (prior && prior.format !== format) throw refuse('keep the same format for comparison');
+  if (opts.workers && format !== 'mp4') throw refuse('--workers share the frames of a film, and this edition is one ' + format.toUpperCase());
   if (opts.frame) {
     if (!external.piece.time || format === 'mp4' || prior?.recipe.session) throw refuse('--frame requires a timed still without a recording');
     if (Number(opts.frame) > frameCount(external.piece)) throw refuse('--frame must be from 1 to ' + frameCount(external.piece));
@@ -564,6 +568,8 @@ async function build(opts, cwd, dir, prior, copies) {
   const tool = format === 'mp4' ? 'film-cli.js' : 'still-cli.js';
   const args = [path.join(__dirname, tool), entry, '--out', path.join(dir, art)];
   if (recording) args.push('--session', recording);
+  if (opts.workers) args.push('--workers', opts.workers);
+  if (opts['timeout-ms']) args.push('--timeout-ms', opts['timeout-ms']);
   if (format !== 'mp4' && external.piece.time && !saved) args.push('--at', String(frameIndex(external.piece, t) / external.piece.time.hz));
   // A session's frames are checked by their replay alone.
   const played = saved || (external.piece.play && format === 'mp4');
@@ -573,6 +579,11 @@ async function build(opts, cwd, dir, prior, copies) {
   // The last line is the record, whatever the piece itself printed. A fact that fails the check, such as an empty frame, is told and never stops the save.
   const drawn = format === 'svg' ? null : jsonLine(result.stdout);
   if (result.status !== 0 && !drawn?.checks?.failed.length) throw refuse(result.stderr.trim() || 'export failed');
+  // Whoever asked for workers is told when they did not draw it all: the report that says so is not kept.
+  if (opts.workers && drawn.oneThread) {
+    const who = drawn.workers < 2 ? 'One thread drew the film' : drawn.workerRedraws + ' of its frames were drawn again on one thread';
+    note = [note, who + ', because ' + drawn.oneThread + '.'].filter(Boolean).join(' ');
+  }
   const { ms, ...checks } = format === 'svg' ? withFailures(svgFacts(fs.readFileSync(path.join(dir, art), 'utf8')))
     : drawn.checks ?? (format === 'mp4' ? withFailures(exportFacts(drawn, drawn.decoded)) : {});
   // The report names the temporary directory, so the receipt keeps its facts. A film's strip and its soundtrack's picture stay, to look at.
@@ -582,7 +593,7 @@ async function build(opts, cwd, dir, prior, copies) {
     if (format === 'mp4' && fs.existsSync(file)) fs.renameSync(file, path.join(dir, name));
     else fs.rmSync(file, { force: true });
   }
-  const checked = await replayMod.replay(art, { piece: entry, cwd: dir });
+  const checked = await replayMod.replay(art, { piece: entry, cwd: dir, ...(opts['timeout-ms'] && { browser: { timeoutMs: Number(opts['timeout-ms']) } }) });
   if (!checked.match) throw refuse((checked.unread === undefined ? 'redraw differs, ' : 'the film was not compared to its end, ') + checked.detail);
   const scope = format === 'svg' ? 'SVG matched byte for byte.'
     : format === 'png' ? 'PNG matched within pixel tolerances (up to 4 levels on 0.2% of pixels).'
@@ -660,6 +671,7 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), print
     requireNewPath(dir);
     fs.mkdirSync(path.dirname(dir), { recursive: true });
     const stage = fs.mkdtempSync(path.join(path.dirname(dir), '.edition-'));
+    let whole = false;
     try {
       await build(opts, cwd, stage, prior, copies);
       saved = inspect(stage);
@@ -669,8 +681,11 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), print
       }
       if (prior) inspect(from, prior.id);
       requireNewPath(dir);
+      whole = true;
       await publishStage(stage, dir);
     } catch (error) {
+      // Drawn, replayed and checked: only its name is missing, so the work is kept.
+      if (whole) throw new Error('edition: could not name the new folder ' + dir + ' (' + error.code + '). The edition is whole at ' + stage + '; close what holds it, then rename it', { cause: error });
       fs.rmSync(stage, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       throw error;
     }

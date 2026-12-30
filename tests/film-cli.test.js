@@ -279,6 +279,53 @@ test('film: the command writes the film and its report and prints one line; a fi
   } finally { console.log = log; }
 });
 
+test('film and still: a save that is stopped or cannot replace the old file leaves that one as it was, and names the new one', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-save-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.mock.method(console, 'log', () => {});
+  const report = { frames: 24, width: 1920, height: 1080, seconds: 1, bytes: 8, conversion: 'encoder', convertMs: 1, drawMs: 2, totalMs: 3, realtime: 0.33 };
+  const still = require('../tools/still-cli.js').main;
+  const save = {
+    'f.mp4': (text) => main(['readout', '--out', 'f.mp4'], async () => ({ browser: 'Edge/1', report, bytes: Buffer.from(text) }), dir),
+    'f.png': (text) => still(['readout', '--out', 'f.png'], async () => ({ bytes: Buffer.from(text), manifest: { piece: 'readout', seed: 1, size: { w: 1, h: 1 } } }), dir),
+  };
+  const read = (name) => fs.readFileSync(path.join(dir, name), 'utf8');
+  const { writeFileSync, renameSync } = fs;
+  for (const [name, write] of Object.entries(save)) {
+    await write('old film');
+    const listed = fs.readdirSync(dir).sort(), oldReport = name === 'f.mp4' && read('f.mp4.json');
+
+    // Stopped half-way through its bytes, as by a full disk.
+    const full = t.mock.method(fs, 'writeFileSync', (file, data, ...rest) => { writeFileSync(file, data.subarray(0, 4), ...rest); throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); });
+    await assert.rejects(write('new film'), /disk full/);
+    full.mock.restore();
+    assert.equal(read(name), 'old film');
+    assert.deepEqual(fs.readdirSync(dir).sort(), listed, 'half a file is not left behind');
+
+    // Held by another program for good: the new file is whole beside it, and named.
+    const locked = t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('held'), { code: 'EBUSY' }); });
+    let said;
+    await assert.rejects(write('new film'), (e) => { said = e.message; return true; });
+    locked.mock.restore();
+    assert.ok(said.startsWith((name === 'f.mp4' ? 'film' : 'still') + ': could not replace '), said);
+    const kept = fs.readdirSync(dir).filter((f) => !listed.includes(f));
+    assert.equal(kept.length, 1);
+    assert.equal(path.extname(kept[0]), path.extname(name), 'it opens like any other');
+    assert.ok(said.includes('whole at ' + path.join(fs.realpathSync(dir), kept[0])), said);
+    assert.deepEqual([read(name), read(kept[0])], ['old film', 'new film']);
+    if (oldReport) assert.equal(read('f.mp4.json'), oldReport, 'the old film keeps its own report');
+    fs.rmSync(path.join(dir, kept[0]));
+
+    // Held for a moment: the save waits for it.
+    let tries = 0;
+    const brief = t.mock.method(fs, 'renameSync', (...a) => { if (++tries < 3) throw Object.assign(new Error('held'), { code: 'EPERM' }); return renameSync(...a); });
+    await write('new film');
+    brief.mock.restore();
+    assert.equal(read(name), 'new film');
+    assert.deepEqual(fs.readdirSync(dir).sort(), listed, 'nothing is left beside it');
+  }
+});
+
 test('film: the save lists each look npm run seeds has not drawn since the piece changed in its report, and states them in one stderr line', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-looks-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
