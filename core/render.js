@@ -92,7 +92,7 @@ function expose(g, piece, solved, tt, clock, scale, spec, createCanvas) {
     const mx = hx.reduce((a, v) => a + v, 0) / n, my = hy.reduce((a, v) => a + v, 0) / n;
     for (let k = 0; k < n; k++) { hx[k] = spec.jitter * (hx[k] - mx); hy[k] = spec.jitter * (hy[k] - my); }
   }
-  const den9 = new Float64Array(9);
+  const den9 = new Float64Array(9), around = globalThis.__artifexShutterShift;
   for (let k = 0; k < n; k++) {
     const open = spec.legacy ? (k / n) * 0.5 : timed ? ((k + 0.5) / n) * duty : 0;
     const sx = hx[k], sy = hy[k];
@@ -108,8 +108,12 @@ function expose(g, piece, solved, tt, clock, scale, spec, createCanvas) {
       if (piece.finish) weave(x.g, piece, solved, clock.frame);
       const subT = timed ? Math.min(1, tt + open / den) : tt;
       const subClock = timed ? { ...clock, seconds: Math.min(last, clock.seconds + open / clock.hz) } : clock;
+      // A picture made of pixels lands on whole ones, so filled solids (core/raster3d.js) shift inside their own frame.
+      globalThis.__artifexShutterShift = [sx, sy];
       piece.draw(x.g, solved.state, subT, subClock);
     } finally {
+      // A frame exposed inside another one's draw gives that one its shift back.
+      if (around === undefined) delete globalThis.__artifexShutterShift; else globalThis.__artifexShutterShift = around;
       x.g.restore();
     }
     const d = x.g.getImageData(0, 0, W, H).data;

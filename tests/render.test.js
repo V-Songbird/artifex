@@ -6,6 +6,8 @@ const { renderVector, playheads, drawFrame, renderSound } = require('../core/ren
 const { fakeAudio } = require('./fake-media.js');
 const { arrivals } = require('./sound-helpers.js');
 const { validate, solve, frameT, frameCount, frameDen, frameIndex } = require('../core/piece.js');
+const { toLinear, toSRGB } = require('../core/colour.js');
+const { same } = require('./same.js');
 const { VectorSurface, svgManifest } = require('../core/surface-vector.js');
 
 function grab(fn) {
@@ -529,4 +531,64 @@ test('drawFrame skips finish on live play pieces, applies finish on exported pla
   drawFrame(filmed.g, film, solve(film), 0, { export: true, createCanvas });
   assert.equal(drawCalls, 4, 'session film evaluates all 4 shutter sub-samples');
   assert.ok(filmed.ops.includes('soft-light'), 'session film applies finish develop passes');
+});
+
+test('a shutter with jitter smooths the edges of filled solids, and leaves them where they were', () => {
+  const { camera, box, place } = require('../core/solid.js'), { solidToMesh, createRenderer } = require('../core/raster3d.js');
+  const W = 80, H = 60, meshes = [solidToMesh(place(box([1.6, 1.6, 1.6], [-0.8, -0.8, -0.8]), { turn: 0.3 }), { color: '#d08040' })];
+  // A canvas that only takes whole frames, put on whole pixels as an unsmoothed drawImage puts them.
+  const canvas = (width, height) => {
+    const c = { width, height, data: new Uint8ClampedArray(width * height * 4), offsets: [] };
+    c.ownerDocument = { createElement: () => { const n = canvas(1, 1); return n; } };
+    let m = [1, 1, 0, 0]; const saved = [];
+    const g = {
+      canvas: c, save: () => saved.push(m), restore: () => { m = saved.pop(); }, setTransform: (a, _b, _c, d, e, f) => { m = [a, d, e, f]; }, getTransform: () => ({ a: m[0], b: 0, c: 0, d: m[1], e: m[2], f: m[3] }),
+      translate: (x, y) => { m = [m[0], m[1], m[2] + m[0] * x, m[3] + m[1] * y]; }, scale: (x, y) => { m = [m[0] * x, m[1] * y, m[2], m[3]]; },
+      clearRect: () => c.data.fill(0), createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }), getImageData: () => ({ data: c.data.slice() }),
+      putImageData: (img) => { c.data = img.data.slice(); c.width = img.width; c.height = img.height; },
+      drawImage: (src, x, y) => { c.offsets.push(m[2] + m[0] * x, m[3] + m[1] * y); c.data = src.data.slice(); },
+    };
+    c.getContext = () => g;
+    return c;
+  };
+  const cached = new Map();
+  const piece = validate({
+    name: 'solid', size: { w: W, h: H }, outputs: ['raster'],
+    draw(g) {
+      const k = g.getTransform().a, r = cached.get(k) || createRenderer(W * k, H * k, { shadowSize: 0 }), frame = [0, 0, W, H];
+      cached.set(k, r);
+      r.render(meshes, camera({ eye: [4, -5, 3], target: [0, 0, 0], lens: 50, frame }), { frame, background: '#20262e' });
+      r.present(g, 0, 0, W, H);
+    },
+  });
+  const made = [], draw = (scale, shutter) => {
+    const c = canvas(W * scale, H * scale);
+    drawFrame(c.getContext('2d'), piece, solve(piece, 1), 0, { scale, shutter, createCanvas: (w, h) => { const s = canvas(w, h); made.push(s); return s; } });
+    return c.data;
+  };
+  const big = draw(8), one = draw(1), eight = draw(1, { samples: 8, angle: 0, jitter: 1 });
+  const wrong = (data, dx = 0) => {
+    let n = 0;
+    for (let y = 0; y < H; y++) for (let x = 1; x < W - 1; x++) {
+      let sum = 0;
+      for (let v = 0; v < 8; v++) for (let u = 0; u < 8; u++) sum += toLinear(big[((y * 8 + v) * W * 8 + x * 8 + u) * 4] / 255) / 64;
+      if (Math.abs(data[(y * W + x + dx) * 4] - toSRGB(sum) * 255) > 16) n++;
+    }
+    return n;
+  };
+  const jagged = wrong(one), smooth = wrong(eight);
+  assert.ok(jagged > 30, `only ${jagged} pixels are wrong without a shutter, so the scene proves nothing`);
+  assert.ok(smooth <= jagged * 0.55, `${smooth} pixels are wrong with a shutter of 8 samples, over 55% of the ${jagged} without`);
+  assert.ok(Math.min(wrong(eight, 1), wrong(eight, -1)) > smooth * 2, 'the picture moved');
+  const { offsets } = made[0];
+  assert.equal(offsets.length, 16);
+  assert.ok(offsets.every((v) => Math.abs(v) < 1e-9), `a frame that already holds the shift lands off whole pixels: ${offsets}`);
+  same(draw(1), one);
+  // A frame exposed inside another's draw takes its own shift and gives the other's back.
+  const shifts = [], still = validate({ name: 'inner', size: { w: W, h: H }, outputs: ['raster'], draw: () => shifts.push(globalThis.__artifexShutterShift) });
+  const shutter = { samples: 2, angle: 0, jitter: 1 }, inside = () => drawFrame(canvas(W, H).getContext('2d'), still, solve(still, 1), 0, { shutter: { ...shutter, jitter: 0 }, createCanvas: canvas });
+  const holder = validate({ name: 'outer', size: { w: W, h: H }, outputs: ['raster'], draw() { const mine = globalThis.__artifexShutterShift; inside(); assert.equal(globalThis.__artifexShutterShift, mine); } });
+  drawFrame(canvas(W, H).getContext('2d'), holder, solve(holder, 1), 0, { shutter, createCanvas: canvas });
+  assert.deepEqual(shifts, [[0, 0], [0, 0], [0, 0], [0, 0]]);
+  assert.equal(globalThis.__artifexShutterShift, undefined);
 });

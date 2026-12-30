@@ -38,6 +38,9 @@ const SAMPLES = {
   8: [[1, -3], [-1, 3], [5, 1], [-3, -5], [-5, 5], [-7, -1], [3, 7], [7, -7]],
 };
 
+// The turn from one lamp to the next, in radians: the golden angle.
+const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+
 const linearColour = (who, what, c) => {
   try { return rgb(c).slice(0, 3).map(toLinear); } catch {
     throw new TypeError(`${who}: ${what} must be a colour such as '#ffffff', got ${JSON.stringify(c)}`);
@@ -344,7 +347,10 @@ function rowSpan(w0, w1, w2, dx0, dx1, dx2, minX, maxX) {
  * map `opt.shadowSize` texels square (default 512, 0 for none) and
  * `opt.samples` coverage samples a pixel, 1 (default), 4 or 8: over 1, edges
  * come out smooth, each sample keeping its own depth and their colours added up
- * as light, and without a background alpha is the covered share. Returns
+ * as light, and without a background alpha is the covered share. `opt.lamps`
+ * (0 to 1024, default 0) lights the frame by that many far lamps over the sun
+ * and as many over the sky, a shadow map each, so shadows have soft edges and
+ * places the sky hardly reaches go dark. Returns
  * `{ w, h, rgba, depth, render, present }`: `render(meshes, cam, opt)` draws a
  * frame into `rgba` and returns it as an image `{ w, h, channels: 4, data }`;
  * `present(g, x, y, dw, dh)` puts the last frame on a raster surface. Keep one
@@ -355,23 +361,57 @@ function createRenderer(w, h, opt = {}) {
   if (!(Number.isInteger(w) && Number.isInteger(h) && w >= 1 && h >= 1 && w <= MAX_SIDE && h <= MAX_SIDE)) {
     throw new RangeError(`${who}: w and h must be whole numbers of pixels from 1 to ${MAX_SIDE}, got ${w} x ${h}`);
   }
-  const { shadowSize = 512, samples = 1 } = opt;
+  const { shadowSize = 512, samples = 1, lamps = 0 } = opt;
   if (!(Number.isInteger(shadowSize) && shadowSize >= 0 && shadowSize <= 4096)) throw new RangeError(`${who}: shadowSize must be a whole number from 0 to 4096, got ${shadowSize}`);
   if (samples !== 1 && samples !== 4 && samples !== 8) throw new RangeError(`${who}: samples must be 1, 4 or 8, got ${typeof samples === 'string' ? JSON.stringify(samples) : String(samples)}`);
+  if (!(Number.isInteger(lamps) && lamps >= 0 && lamps <= 1024)) throw new RangeError(`${who}: lamps must be a whole number from 0 to 1024, got ${typeof lamps === 'string' ? JSON.stringify(lamps) : String(lamps)}`);
   const rgba = new Uint8Array(w * h * 4), u32 = new Uint32Array(rgba.buffer), depth = new Float32Array(w * h);
   const shadowBuf = shadowSize > 0 ? new Float32Array(shadowSize * shadowSize) : null;
+  const skyBuf = shadowBuf && lamps ? new Float32Array(Math.max(1, shadowSize >> 1) ** 2) : null;
   const presented = new WeakMap();
+  let shift = [0, 0];
   const image = { w, h, channels: 4, data: rgba };
 
   // With several samples a pixel: 1/depth of each sample (0 where nothing is), one
   // colour a pixel in linear light, and only where triangles share a pixel a slot
   // of one colour a sample in `split` (`slot` holds its number, from 1; 0 is none).
-  const AT = SAMPLES[samples] || null, S = samples, FULL = (1 << S) - 1;
+  const AT = SAMPLES[samples] || (lamps ? [[0, 0]] : null), S = samples, FULL = (1 << S) - 1;
   // `inv` is kept unrounded: against a rounded depth, a surface just behind could beat the one in front.
-  const inv = AT && new Float64Array(w * h * S), plain = AT && new Float32Array(w * h * 3), slot = AT && new Int32Array(w * h);
+  const inv = AT && new Float64Array(w * h * S), plain = AT && !lamps && new Float32Array(w * h * 3), slot = AT && new Int32Array(w * h);
   const AX = Float64Array.from(AT || [], (p) => p[0]), AY = Float64Array.from(AT || [], (p) => p[1]);
   const FIRST = new Int32Array(S), LAST = new Int32Array(S), STEP = new Float64Array(S);
-  let split = AT && new Float32Array(4096 * S * 3), used = 0;
+  let split = AT && !lamps && new Float32Array(4096 * S * 3), used = 0;
+  // With lamps, light waits until the frame's surfaces are known. A patch is one
+  // triangle's part of a pixel. `tint` holds its colour in full light, the part of
+  // that from sky and ground, its share of fog and whether shadows fall on it;
+  // `place` its point from the eye, so far scenes keep their detail, the way it is shaded and the way its triangle faces.
+  // Patch i < w * h fills pixel i; the others are parts of shared pixels, and
+  // `parts` holds the patch of each sample.
+  const TINT = 8, PLACE = 9, PIXELS = w * h;
+  let tint = null, place = null, parts = null, patches = 0, spare = [];
+  if (lamps) { tint = new Float32Array((PIXELS + 4096) * TINT); place = new Float32Array((PIXELS + 4096) * PLACE); parts = new Int32Array(4096 * S); }
+  const grown = (a, size) => { if (size <= a.length) return a; const more = new a.constructor(size + (size >> 2)); more.set(a); return more; };
+
+  // The patch a triangle writes for pixel `idx`, where it won the samples in `won`.
+  function patchAt(idx, won) {
+    let id = idx;
+    if (won !== FULL) {
+      id = spare.length ? spare.pop() : patches++;
+      tint = grown(tint, patches * TINT); place = grown(place, patches * PLACE);
+    }
+    if (won !== FULL && !slot[idx]) {
+      slot[idx] = ++used;
+      parts = grown(parts, used * S);
+      parts.fill(idx, (used - 1) * S, used * S);
+    }
+    if (slot[idx]) for (let k = 0, at = (slot[idx] - 1) * S; k < S; k++) if (won & (1 << k)) {
+      const old = parts[at + k];
+      parts[at + k] = id;
+      // A patch no sample holds any more is used again, so patches do not pile up with the layers.
+      if (old >= PIXELS && !parts.subarray(at, at + S).includes(old)) spare.push(old);
+    }
+    return id;
+  }
 
   // The place in `split` of a pixel's colours, one a sample; a new slot starts with the pixel's one colour.
   function splitAt(idx) {
@@ -385,7 +425,8 @@ function createRenderer(w, h, opt = {}) {
 
   // Clear the samples to `back`, a linear colour, or to nothing when null.
   function clearSamples(back) {
-    inv.fill(0); slot.fill(0); used = 0;
+    inv.fill(0); slot.fill(0); used = 0; patches = PIXELS; spare = [];
+    if (lamps) return;
     if (!back) plain.fill(0);
     else for (let i = 0; i < plain.length; i += 3) { plain[i] = back[0]; plain[i + 1] = back[1]; plain[i + 2] = back[2]; }
   }
@@ -405,12 +446,113 @@ function createRenderer(w, h, opt = {}) {
     }
   }
 
-  // A depth map seen from the sun, along -lightDir, fitted round every caster.
-  function shadowMap(meshes, lightDir) {
-    shadowBuf.fill(Infinity);
+  // The patches that show, each once.
+  function patchesInView() {
+    const seen = new Uint8Array(patches);
+    let n = 0;
+    for (let i = 0; i < PIXELS; i++) for (let k = 0, at = slot[i] && (slot[i] - 1) * S; k < S; k++) {
+      if (!(inv[i * S + k] > 0)) continue;
+      const id = slot[i] ? parts[at + k] : i;
+      if (!seen[id]) { seen[id] = 1; n++; }
+      if (!slot[i]) break;
+    }
+    const list = new Int32Array(n);
+    for (let id = 0, j = 0; id < patches; id++) if (seen[id]) list[j++] = id;
+    return list;
+  }
+
+  // Take from each patch in view the light the casters keep from it: the share of
+  // the sun's lamps they hide, and of the sky's, each weighed by how squarely it
+  // falls. One map at a time is read by every patch, so memory does not grow with
+  // the lamps. A quarter of the lamps look from each of four places in the pixel,
+  // so the foot of a shadow, too sharp for the lamps to soften, has no staircase.
+  function lightPatches(meshes, c, cd, fx, fy, sunSize) {
+    const inView = patchesInView();
+    if (c.casts) {
+      const list = inView.filter((id) => tint[id * TINT + 7]), n = list.length;
+      const at = new Float32Array(n * 3), sun = new Float32Array(n), sky = new Float32Array(n), all = new Float32Array(n);
+      const dir = [c.lx, c.ly, c.lz], side = unit3(cross3(dir, Math.abs(dir[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0])), rise = cross3(side, dir);
+      const [rx, ry, rz] = cd.right, [ux, uy, uz] = cd.up;
+      const point = n && sunSize === 0 && c.sunPower > 0 ? shadowMap(meshes, dir, cd.eye) : null;
+      for (let g = 0; n && g < Math.min(4, lamps); g++) {
+        const ox = SAMPLES[4][g][0] / SUB / fx, oy = -SAMPLES[4][g][1] / SUB / fy;
+        for (let j = 0; j < n; j++) {
+          const o = list[j] * PLACE, X = place[o], Y = place[o + 1], Z = place[o + 2], gx = place[o + 6], gy = place[o + 7], gz = place[o + 8];
+          // Along the ray through that place in the pixel, to the plane of the triangle.
+          let vx = cd.fwd[0], vy = cd.fwd[1], vz = cd.fwd[2], z = 1;
+          if (!cd.ortho) { vx = X; vy = Y; vz = Z; z = vx * cd.fwd[0] + vy * cd.fwd[1] + vz * cd.fwd[2]; }
+          const sx = (rx * ox + ux * oy) * z, sy = (ry * ox + uy * oy) * z, sz = (rz * ox + uz * oy) * z;
+          if (!cd.ortho) { vx += sx; vy += sy; vz += sz; }
+          const facing = gx * vx + gy * vy + gz * vz, on = facing < -1e-6 * z ? 1 : 0, t = on && -(gx * sx + gy * sy + gz * sz) / facing;
+          at[j * 3] = X + sx * on + vx * t; at[j * 3 + 1] = Y + sy * on + vy * t; at[j * 3 + 2] = Z + sz * on + vz * t;
+        }
+        for (let i = g; i < lamps; i += 4) {
+          // A sunflower's spiral fills the disc evenly; lifted onto the dome it favours the sky overhead.
+          const r = Math.sqrt((i + 0.5) / lamps), a = i * GOLDEN, x = r * Math.cos(a), y = r * Math.sin(a);
+          // The lamps of a sun with no size share one map, and count together from this place.
+          if (c.sunPower > 0 && sunSize > 0) addHidden(shadowMap(meshes, unit3(dir.map((v, k) => v + (side[k] * x + rise[k] * y) * sunSize)), cd.eye), cd.eye, at, list, sun);
+          else if (i === g) addHidden(point, cd.eye, at, list, sun, null, Math.ceil((lamps - g) / 4));
+          if (c.skyPower > 0 || c.gndPower > 0) addHidden(shadowMap(meshes, unit3([x, y, Math.max(0.05, Math.sqrt(1 - r * r))]), cd.eye, Math.max(1, shadowSize >> 1), skyBuf), cd.eye, at, list, sky, all);
+        }
+      }
+      for (let j = 0; j < n; j++) {
+        // Few of the sky's lamps face a surface turned down: a quarter of them all is the least they are measured against.
+        const o = list[j] * TINT, open = 1 - sky[j] / Math.max(all[j], lamps * 0.25), lit = 1 - sun[j] / lamps;
+        for (let k = 0; k < 3; k++) { const dim = tint[o + 3 + k]; tint[o + k] = (tint[o + k] - dim) * lit + dim * open; }
+      }
+    }
+    for (const id of inView) {
+      const o = id * TINT, fe = tint[o + 6];
+      // Cut at white before the sum, as below.
+      for (let k = 0; k < 3; k++) tint[o + k] = Math.min(1, fe ? tint[o + k] + (c.fog.color[k] - tint[o + k]) * fe : tint[o + k]);
+    }
+  }
+
+  // Each pixel's patches added up as light, as resolveSamples does with colours.
+  function resolvePatches(back) {
+    const [br, bg, bb] = back || [0, 0, 0];
+    for (let i = 0; i < PIXELS; i++) {
+      let r = 0, g = 0, b = 0, n = 0;
+      if (!slot[i]) {
+        if (inv[i * S] > 0) { r = tint[i * TINT]; g = tint[i * TINT + 1]; b = tint[i * TINT + 2]; n = S; }
+      } else {
+        for (let k = 0, at = (slot[i] - 1) * S; k < S; k++) if (inv[i * S + k] > 0) { const o = parts[at + k] * TINT; r += tint[o]; g += tint[o + 1]; b += tint[o + 2]; n++; }
+        const by = back ? S : n;
+        r /= by; g /= by; b /= by;
+      }
+      if (back) { const bare = (S - n) / S; r += br * bare; g += bg * bare; b += bb * bare; }
+      u32[i] = n || back ? ((back ? 255 : Math.round(255 * n / S)) << 24) | (toByte(b) << 16) | (toByte(g) << 8) | toByte(r) : 0;
+    }
+  }
+
+  // Add `weight` to `hidden` for each patch of `list`, at the places in `at`, that a caster
+  // in map `sm` keeps from its lamp. With `all`, add how squarely the lamp falls on
+  // it instead, that of every lamp in front of the surface to `all`.
+  function addHidden(sm, eye, at, list, hidden, all, weight = 1) {
+    if (!sm) return;
+    const [ax, ay, az] = sm.lRight, [bx, by, bz] = sm.lUp, [dx, dy, dz] = sm.lFwd, { sx, size, texelWorld, map } = sm;
+    const uMin = sm.uMin - (eye[0] * ax + eye[1] * ay + eye[2] * az), vMin = sm.vMin - (eye[0] * bx + eye[1] * by + eye[2] * bz);
+    for (let j = 0, i = 0; j < list.length; j++, i += 3) {
+      const o = list[j] * PLACE;
+      let square = weight;
+      if (all) {
+        square = -(place[o + 3] * dx + place[o + 4] * dy + place[o + 5] * dz);
+        if (!(square > 0)) continue;
+        all[j] += square;
+      }
+      // One texel off the triangle, so it does not shade itself.
+      const x = at[i] + place[o + 6] * texelWorld, y = at[i + 1] + place[o + 7] * texelWorld, z = at[i + 2] + place[o + 8] * texelWorld;
+      const u = (x * ax + y * ay + z * az - uMin) * sx, v = (x * bx + y * by + z * bz - vMin) * sx;
+      if (u >= 0 && v >= 0 && u < size && v < size && x * dx + y * dy + z * dz > map[(v | 0) * size + (u | 0)]) hidden[j] += square;
+    }
+  }
+
+  // A depth map seen from the sun, along -lightDir, fitted round every caster. Depths are from `eye` when it is given.
+  function shadowMap(meshes, lightDir, eye, size = shadowSize, map = shadowBuf) {
+    map.fill(Infinity);
     const lFwd = [-lightDir[0], -lightDir[1], -lightDir[2]];
     const lRight = unit3(cross3(lFwd, Math.abs(lFwd[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0])), lUp = cross3(lRight, lFwd);
-    const along = (a, pos, i) => pos[i] * a[0] + pos[i + 1] * a[1] + pos[i + 2] * a[2];
+    const along = (a, pos, i) => pos[i] * a[0] + pos[i + 1] * a[1] + pos[i + 2] * a[2], back = eye ? along(lFwd, eye, 0) : 0;
     let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
     for (const mesh of meshes) {
       if (!mesh.castShadow) continue;
@@ -422,15 +564,15 @@ function createRenderer(w, h, opt = {}) {
     const span = Math.max(uMax - uMin, vMax - vMin);
     if (!(span > 0)) return null;
     uMin -= span * 0.02; vMin -= span * 0.02;
-    const size = shadowSize, sx = (size - 1) / (span * 1.04), texelWorld = span * 1.04 / size;
+    const sx = (size - 1) / (span * 1.04), texelWorld = span * 1.04 / size;
     for (const mesh of meshes) {
       if (!mesh.castShadow) continue;
       const pos = mesh.positions;
       for (let t = 0; t < mesh.count; t++) {
         const o = t * 9;
-        const ax = (along(lRight, pos, o) - uMin) * sx, ay = (along(lUp, pos, o) - vMin) * sx, az = along(lFwd, pos, o);
-        let bx = (along(lRight, pos, o + 3) - uMin) * sx, by = (along(lUp, pos, o + 3) - vMin) * sx, bz = along(lFwd, pos, o + 3);
-        let cx = (along(lRight, pos, o + 6) - uMin) * sx, cy = (along(lUp, pos, o + 6) - vMin) * sx, cz = along(lFwd, pos, o + 6);
+        const ax = (along(lRight, pos, o) - uMin) * sx, ay = (along(lUp, pos, o) - vMin) * sx, az = along(lFwd, pos, o) - back;
+        let bx = (along(lRight, pos, o + 3) - uMin) * sx, by = (along(lUp, pos, o + 3) - vMin) * sx, bz = along(lFwd, pos, o + 3) - back;
+        let cx = (along(lRight, pos, o + 6) - uMin) * sx, cy = (along(lUp, pos, o + 6) - vMin) * sx, cz = along(lFwd, pos, o + 6) - back;
         let area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
         if (Math.abs(area) < 1e-9) continue;
         if (area < 0) { [bx, cx] = [cx, bx]; [by, cy] = [cy, by]; [bz, cz] = [cz, bz]; area = -area; }
@@ -445,11 +587,11 @@ function createRenderer(w, h, opt = {}) {
           const sp = rowSpan(w0, w1, w2, e0x, e1x, e2x, minX, maxX);
           if (sp < 0) continue;
           const xL = sp & 0xffff, xR = sp >>> 16;
-          for (let x = xL, z = zRow + (xL - minX) * dzdx; x <= xR; x++, z += dzdx) if (z < shadowBuf[y * size + x]) shadowBuf[y * size + x] = z;
+          for (let x = xL, z = zRow + (xL - minX) * dzdx; x <= xR; x++, z += dzdx) if (z < map[y * size + x]) map[y * size + x] = z;
         }
       }
     }
-    return { lRight, lUp, lFwd, uMin, vMin, sx, size, texelWorld };
+    return { lRight, lUp, lFwd, uMin, vMin, sx, size, texelWorld, map };
   }
 
   // How much sun reaches (wx, wy, wz), 0 to 1: four depth tests mixed bilinearly,
@@ -474,6 +616,17 @@ function createRenderer(w, h, opt = {}) {
   // down the screen, or leftward when level: of two triangles sharing the edge,
   // wound alike, exactly one. -1 (one unit of the snapped grid) leaves it out.
   const own = (ax, ay, bx, by) => ((ay === by && bx < ax) || by > ay ? 0 : -1);
+
+  // The way a triangle faces, turned to the eye's side, into `FACE`.
+  const FACE = new Float64Array(3);
+  function faceOf(verts, i0, i1, i2, c) {
+    const x = verts[i0 + 8], y = verts[i0 + 9], z = verts[i0 + 10];
+    const ax = verts[i1 + 8] - x, ay = verts[i1 + 9] - y, az = verts[i1 + 10] - z, bx = verts[i2 + 8] - x, by = verts[i2 + 9] - y, bz = verts[i2 + 10] - z;
+    const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+    const toward = c.ortho ? -(nx * c.fwd[0] + ny * c.fwd[1] + nz * c.fwd[2]) : nx * (c.eye[0] - x) + ny * (c.eye[1] - y) + nz * (c.eye[2] - z);
+    const l = (toward < 0 ? -1 : 1) * Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+    FACE[0] = nx / l; FACE[1] = ny / l; FACE[2] = nz / l;
+  }
 
   // One screen triangle, wound so its area is positive; every attribute is
   // carried divided by depth, so it is linear across the screen.
@@ -500,6 +653,7 @@ function createRenderer(w, h, opt = {}) {
       DY[k] = (e0y * a + e1y * b + e2y * d) / area;
       ROW[k] = (w0 * a + w1 * b + w2 * d) / area;
     }
+    if (lamps) faceOf(verts, i0, i1, i2, c);
     const tex = c.tex, tw = tex ? tex.w : 1, th = tex ? tex.h : 1, needLod = tex && tex.filter === 'trilinear';
     if (AT) for (let k = 0; k < S; k++) STEP[k] = (DX[0] * AX[k] + DY[0] * AY[k]) / SUB;
     let r0 = w0 + b0, r1 = w1 + b1, r2 = w2 + b2;
@@ -550,7 +704,7 @@ function createRenderer(w, h, opt = {}) {
           } else if (z > c.near && z < depth[idx]) { won = 1; depth[idx] = z; }
           if (won) {
             const iq = ortho ? 1 : z, u = P[1] * iq, v = P[2] * iq;
-            let ar = c.cr, ag = c.cg, ab = c.cb, lod = 0;
+            let ar = c.cr, ag = c.cg, ab = c.cb, lod = 0, fog = 0;
             if (tex) {
               if (needLod) {
                 // How many texels one pixel step crosses, from the derivatives of u/q and 1/q.
@@ -590,9 +744,16 @@ function createRenderer(w, h, opt = {}) {
             }
             if (c.fog && z > c.fog.start) {
               const ft = Math.min(1, (z - c.fog.start) / (c.fog.end - c.fog.start)), fe = ft * ft * (3 - 2 * ft);
-              lr += (c.fog.color[0] - lr) * fe; lg += (c.fog.color[1] - lg) * fe; lb += (c.fog.color[2] - lb) * fe;
+              if (lamps) fog = fe;
+              else { lr += (c.fog.color[0] - lr) * fe; lg += (c.fog.color[1] - lg) * fe; lb += (c.fog.color[2] - lb) * fe; }
             }
-            if (!AT) u32[idx] = 0xff000000 | (toByte(lb) << 16) | (toByte(lg) << 8) | toByte(lr);
+            if (lamps) {
+              const id = patchAt(idx, won), o = id * TINT, p = id * PLACE;
+              tint[o] = lr; tint[o + 1] = lg; tint[o + 2] = lb; tint[o + 6] = fog; tint[o + 7] = c.receive ? 1 : 0;
+              tint[o + 3] = ar * (c.sky[0] * skyW + c.gnd[0] * gndW); tint[o + 4] = ag * (c.sky[1] * skyW + c.gnd[1] * gndW); tint[o + 5] = ab * (c.sky[2] * skyW + c.gnd[2] * gndW);
+              place[p] = wx - c.eye[0]; place[p + 1] = wy - c.eye[1]; place[p + 2] = wz - c.eye[2]; place[p + 3] = nx; place[p + 4] = ny; place[p + 5] = nz;
+              place[p + 6] = FACE[0]; place[p + 7] = FACE[1]; place[p + 8] = FACE[2];
+            } else if (!AT) u32[idx] = 0xff000000 | (toByte(lb) << 16) | (toByte(lg) << 8) | toByte(lr);
             else {
               // Cut at white before the sum, or a bright highlight would keep its staircase.
               lr = Math.min(1, lr); lg = Math.min(1, lg); lb = Math.min(1, lb);
@@ -615,9 +776,10 @@ function createRenderer(w, h, opt = {}) {
    * [0, 0, w, h]); `near` (default 0.05 world units), the depth at which
    * triangles are cut; `background`, a colour to clear to (default none: every
    * pixel no mesh covers stays transparent); `light` { dir, color, intensity,
-   * sky, skyIntensity, ground, groundIntensity }, a sun shining along -dir and
+   * sky, skyIntensity, ground, groundIntensity, size }, a sun shining along -dir and
    * a sky above (+z) and ground below lighting every surface, all white by
-   * default; `shadows` (default true); `fog` { color, start, end }, mixing to
+   * default, the sun's radius `size` times its distance (default 0.09, read
+   * only with lamps); `shadows` (default true); `fog` { color, start, end }, mixing to
    * `color` between those depths (default none, as `false` is).
    */
   function render(meshes, cam, ropt = {}) {
@@ -627,14 +789,15 @@ function createRenderer(w, h, opt = {}) {
     const { frame = [0, 0, w, h], near = 0.05, background, light = {}, shadows = true, fog = null } = ropt;
     if (!(Array.isArray(frame) && frame.length === 4 && frame.every(Number.isFinite) && frame[2] > 0 && frame[3] > 0)) throw new RangeError(`${rw}: frame must be [x, y, w, h] with a positive size, got ${JSON.stringify(frame)}`);
     if (!(finite(rw, 'near', near) > 0)) throw new RangeError(`${rw}: near must be over 0, got ${near}`);
-    const { dir = [0.55, -0.45, 0.72], color = '#ffffff', intensity = 1, sky = '#ffffff', skyIntensity = 0.3, ground = '#ffffff', groundIntensity = 0.15 } = light;
+    const { dir = [0.55, -0.45, 0.72], color = '#ffffff', intensity = 1, sky = '#ffffff', skyIntensity = 0.3, ground = '#ffffff', groundIntensity = 0.15 } = light, { size = 0.09 } = lamps ? light : {};
     const ld = unit3(point3(rw, 'light.dir', dir));
+    if (lamps && !(finite(rw, 'light.size', size, 0) <= 1)) throw new RangeError(`${rw}: light.size must be from 0 to 1, got ${size}`);
     const c = {
       ortho: cd.ortho, near, nearInv: 1 / near, eye: cd.eye, fwd: cd.fwd, lx: ld[0], ly: ld[1], lz: ld[2],
       sun: linearColour(rw, 'light.color', color), sunPower: finite(rw, 'light.intensity', intensity, 0),
       sky: linearColour(rw, 'light.sky', sky), skyPower: finite(rw, 'light.skyIntensity', skyIntensity, 0),
       gnd: linearColour(rw, 'light.ground', ground), gndPower: finite(rw, 'light.groundIntensity', groundIntensity, 0),
-      fog: null, sm: null,
+      fog: null, sm: null, casts: false,
     };
     if (fog !== null && fog !== false) {
       if (!(fog && finite(rw, 'fog.start', fog.start, 0) < finite(rw, 'fog.end', fog.end))) throw new RangeError(`${rw}: fog must be { color, start, end } with start under end`);
@@ -644,9 +807,11 @@ function createRenderer(w, h, opt = {}) {
     const back = background === undefined || background === null ? null : linearColour(rw, 'background', background);
     if (AT) clearSamples(back);
     else u32.fill(back ? 0xff000000 | (toByte(back[2]) << 16) | (toByte(back[1]) << 8) | toByte(back[0]) : 0);
-    if (shadows && shadowBuf) c.sm = shadowMap(meshes, ld);
+    if (shadows && shadowBuf) { if (lamps) c.casts = meshes.some((m) => m.castShadow); else c.sm = shadowMap(meshes, ld); }
 
-    const kx = w / frame[2], ky = h / frame[3], cx = (cd.cx - frame[0]) * kx, cy = (cd.cy - frame[1]) * ky, fx = cd.focal * kx, fy = cd.focal * ky;
+    // A shutter with jitter (expose in core/render.js) says how far inside the pixel this one of its draws lies.
+    shift = globalThis.__artifexShutterShift || [0, 0];
+    const kx = w / frame[2], ky = h / frame[3], cx = (cd.cx - frame[0]) * kx + shift[0], cy = (cd.cy - frame[1]) * ky + shift[1], fx = cd.focal * kx, fy = cd.focal * ky;
     const [ex, ey, ez] = cd.eye, [rx, ry, rz] = cd.right, [ux, uy, uz] = cd.up, [vx, vy, vz] = cd.fwd;
     for (const mesh of meshes) {
       const pos = mesh.positions, nrm = mesh.normals, uv = mesh.uvs, mt = mesh.material;
@@ -678,7 +843,7 @@ function createRenderer(w, h, opt = {}) {
         }
       }
     }
-    if (AT) resolveSamples(back !== null);
+    if (lamps) { lightPatches(meshes, c, cd, fx, fy, size); resolvePatches(back); } else if (AT) resolveSamples(back !== null);
     return image;
   }
 
@@ -718,7 +883,8 @@ function createRenderer(w, h, opt = {}) {
     try {
       g.imageSmoothingEnabled = Math.abs(dw * kx - w) > 1e-6 || Math.abs(dh * ky - h) > 1e-6;
       g.imageSmoothingQuality = 'high';
-      g.drawImage(copy.cv, x, y, dw, dh);
+      // The frame already holds the shutter's shift, which moved the surface too.
+      g.drawImage(copy.cv, x - shift[0] * dw / w, y - shift[1] * dh / h, dw, dh);
     } finally {
       g.restore();
     }

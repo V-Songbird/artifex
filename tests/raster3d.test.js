@@ -492,6 +492,118 @@ test('a sampled renderer keeps nothing of the frame before', () => {
   assert.equal(r.render([], cam).data.reduce((n, v) => n + (v !== 0), 0), 0, 'some byte of an empty frame is not 0');
 });
 
+// ---- far lamps: soft shadows and dark contacts ----
+
+const SUN = [-0.55, -0.35, 0.62], ABOVE = camera({ eye: [0, -1e-6, 50], target: [0, 0, 0], lens: Infinity, scale: 24, frame: FRAME });
+const floorAnd = (...solids) => [solidToMesh(box([20, 20, 0.2], [-10, -10, -0.2]), { color: '#d8d2c4' }, { castShadow: false }), ...solids];
+
+/** Mean distance in levels between two frames. */
+function apart(a, b) {
+  let sum = 0;
+  for (let i = 0; i < a.length; i += 4) sum += (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2])) / 3;
+  return sum / (a.length / 4);
+}
+
+test('64 lamps light the floor round a block as exact rays do: soft edges, and dark where they touch', () => {
+  const light = { dir: SUN, intensity: 1, skyIntensity: 0.5, groundIntensity: 0, size: 0.2 }, lo = [-0.5, -0.5, 0], hi = [0.5, 0.5, 1];
+  const meshes = floorAnd(solidToMesh(box([1, 1, 1], lo)));
+  const soft = createRenderer(W, H, { samples: 4, lamps: 64 }).render(meshes, ABOVE, { light }).data;
+  const hard = createRenderer(W, H, { samples: 4 }).render(meshes, ABOVE, { light }).data;
+  const hits = (p, d) => {
+    let near = 1e-9, far = Infinity;
+    for (let k = 0; k < 3; k++) { const a = (lo[k] - p[k]) / d[k], b = (hi[k] - p[k]) / d[k]; near = Math.max(near, Math.min(a, b)); far = Math.min(far, Math.max(a, b)); }
+    return near < far;
+  };
+  const l = Math.hypot(...SUN), dir = SUN.map((v) => v / l), s = Math.hypot(dir[0], dir[1]), side = [dir[1] / s, -dir[0] / s, 0], rise = [-dir[0] * dir[2] / s, -dir[1] * dir[2] / s, s];
+  // Rings of equal area, each ray in a cell of its own: laid out unlike the renderer's spiral.
+  const disc = Array.from({ length: 900 }, (_, i) => { const r = Math.sqrt((Math.floor(i / 30) + 0.5) / 30), a = (i % 30 + 0.5) * Math.PI / 15; return [r * Math.cos(a) + 1e-7, r * Math.sin(a) + 1e-7]; });
+  const colour = toLinear(0xd8 / 255), off = { soft: 0, hard: 0 };
+  let n = 0, worst = 0, touching = 0, part = 0;
+  for (let y = 2; y < H; y += 5) for (let x = 2; x < W; x += 5) {
+    const p = [(x + 0.5 - W / 2) / 24, (H / 2 - y - 0.5) / 24, 0], gap = Math.max(Math.abs(p[0]), Math.abs(p[1])) - 0.5;
+    if (gap < 0.05) continue;
+    let sun = 0, open = 0, all = 0;
+    for (const [a, b] of disc) {
+      if (!hits(p, dir.map((v, k) => v + (side[k] * a + rise[k] * b) * 0.2))) sun++;
+      const up = Math.sqrt(1 - a * a - b * b);
+      all += up;
+      if (!hits(p, [a, b, up])) open += up;
+    }
+    const want = toSRGB(Math.min(1, colour * (dir[2] * sun / disc.length + 0.5 * open / all))) * 255, i = (y * W + x) * 4, d = Math.abs(soft[i] - want);
+    n++; off.soft += d; off.hard += Math.abs(hard[i] - want); worst = Math.max(worst, d);
+    if (sun > 90 && sun < 810) part++;
+    if (sun === 0 && gap < 0.3) { touching++; assert.ok(soft[i] < hard[i] - 8, `floor ${gap.toFixed(2)} from the block is ${soft[i]}, no darker than the ${hard[i]} of a sky nothing hides`); }
+  }
+  assert.ok(n > 500 && part > 15 && touching > 3, `only ${n} places, ${part} of them half in the sun and ${touching} in the corner`);
+  assert.ok(off.soft / n < 1, `the floor is ${(off.soft / n).toFixed(2)} levels off the exact light`);
+  assert.ok(worst < 12, `one place is ${worst.toFixed(1)} levels off the exact light`);
+  assert.ok(off.hard > off.soft * 5, `without lamps it is ${(off.hard / n).toFixed(2)} levels off, so the scene proves little`);
+});
+
+test('64 lamps come within half a level of 512, whatever way the solids face', () => {
+  const frame = [0, 0, 240, 135], cam = camera({ eye: [4.6, -7.2, 3.4], target: [0, 0, 0.8], lens: 40, frame });
+  const meshes = floorAnd(solidToMesh(box([1.4, 1.4, 1.4], [-2.2, -0.9, 0]), { color: '#c8503c' }), solidToMesh(cylinder(0.5, 2.4, { at: [1.3, -1.2, 0], sides: 40 }), { color: '#3f7fb8' }), sphereMesh([0.2, 1.5, 0.85], 0.85, { color: '#e2c04a', specular: 0.5, shininess: 60 }));
+  const draw = (lamps) => createRenderer(240, 135, { samples: 4, lamps }).render(meshes, cam, { background: '#9fb4c8', light: { dir: SUN, intensity: 1.1, skyIntensity: 0.4 } }).data;
+  const many = draw(512), some = apart(draw(64), many), none = apart(draw(0), many);
+  assert.ok(some < 0.5, `64 lamps are ${some.toFixed(2)} levels off 512`);
+  assert.ok(none > 1.5, `no lamps are only ${none.toFixed(2)} levels off 512, so the scene proves nothing`);
+});
+
+test('the lamps look from four places in a pixel, so a shadow too sharp for them to soften has no staircase', () => {
+  // A sun with no size and no sky: only where in the pixel the light is asked for can put a pixel between lit and dark.
+  const block = solidToMesh(place(box([1, 1, 1], [-0.5, -0.5, 0]), { turn: 0.4 }));
+  for (const view of [ABOVE, camera({ eye: [1, -9, 14], target: [0, 0, 0], lens: 90, frame: FRAME })]) {
+    const img = createRenderer(W, H, { lamps: 16, shadowSize: 2048 }).render(floorAnd(block), view, { light: { dir: SUN, skyIntensity: 0, groundIntensity: 0, size: 0 } });
+    const levels = new Map();
+    for (let i = 0; i < img.data.length; i += 4) if (img.data[i] !== img.data[i + 2]) levels.set(img.data[i], (levels.get(img.data[i]) || 0) + 1);
+    const lit = Math.max(...levels.keys()), between = [...levels].reduce((n, [v, k]) => n + (v > 0 && v < lit ? k : 0), 0);
+    assert.ok(between > 40, `only ${between} floor pixels lie between lit and dark along the shadow's edge`);
+    assert.ok(levels.size <= 6, `${levels.size} levels where quarters of a pixel give five`);
+  }
+});
+
+test('with lamps and no shadows a frame is lit as without lamps: samples, alpha, background, fog and depth', () => {
+  const cam = camera({ eye: [4, -5, 3], target: [0, 0, 0], lens: 50, frame: FRAME });
+  const meshes = [solidToMesh(box([2, 2, 0.7], [-1, -1, -0.35]), { color: '#d08040', specular: 0.6 }), solidToMesh(tube([[-1.5, -1.2, -0.8], [1.4, 1, 1.3]], 0.45), { color: '#6fa8dc' }), sphereMesh([1.2, 0, 0.4], 0.5)];
+  for (const samples of [1, 4, 8]) for (const ropt of [{}, { background: BACK }, { fog: { color: '#8090a0', start: 4, end: 9 } }]) {
+    const a = createRenderer(W, H, { samples, lamps: 16 }), b = createRenderer(W, H, { samples });
+    const got = a.render(meshes, cam, { ...ropt, shadows: false }).data, want = b.render(meshes, cam, { ...ropt, shadows: false }).data;
+    let far = 0;
+    for (let i = 0; i < got.length; i++) far = Math.max(far, Math.abs(got[i] - want[i]));
+    assert.ok(far <= 1, `${samples} samples, ${JSON.stringify(ropt)}: a byte is ${far} off`);
+    same(a.depth, b.depth);
+  }
+});
+
+test('with lamps too, castShadow: false and receiveShadow: false keep a solid out of the shadows', () => {
+  const light = { dir: SUN }, block = (opt) => solidToMesh(box([1, 1, 1], [-0.5, -0.5, 0]), {}, opt), r = createRenderer(W, H, { samples: 4, lamps: 16 });
+  const at = ABOVE.project([0.65, 0.4, 0]).map(Math.floor), i = (at[1] * W + at[0]) * 4, corner = solidToMesh(box([0.2, 0.2, 0.2], [-2.5, -2, 0]));
+  const shade = (meshes, ropt) => r.render(meshes, ABOVE, { light, ...ropt }).data[i], open = shade(floorAnd(block()), { shadows: false });
+  assert.ok(shade(floorAnd(block())) < open - 30, 'the floor beside a block is not in its shadow');
+  assert.ok(shade(floorAnd(block({ castShadow: false }), corner)) >= open - 1, 'a block with castShadow: false darkens the floor');
+  assert.equal(shade([solidToMesh(box([20, 20, 0.2], [-10, -10, -0.2]), { color: '#d8d2c4' }, { castShadow: false, receiveShadow: false }), block()]), open, 'a floor with receiveShadow: false is darkened');
+});
+
+test('far from the origin, lamps lose no more of a shadow than one shadow map does', () => {
+  const draw = (D, lamps) => createRenderer(W, H, { samples: 4, lamps }).render(
+    [solidToMesh(box([8, 8, 0.2], [D - 4, D - 4, -0.2]), {}, { castShadow: false }), solidToMesh(box([1, 1, 1], [D - 0.5, D - 0.5, 0]))],
+    camera({ eye: [D + 4, D - 5, 3], target: [D, D, 0], lens: 50, frame: FRAME }), { light: { dir: SUN } },
+  ).data;
+  // Meshes keep their points as 32-bit floats: these corners are exact ones there.
+  const one = apart(draw(131072, 0), draw(0, 0)), many = apart(draw(131072, 16), draw(0, 16));
+  assert.ok(many < Math.max(0.05, one * 2), `16 lamps are ${many.toFixed(3)} levels off the scene at the origin, one map ${one.toFixed(3)}`);
+});
+
+test('a frame lit by lamps repeats, and keeps nothing of the frame before', () => {
+  const cam = camera({ eye: [4, -5, 3], target: [0, 0, 0], lens: 50, frame: FRAME }), a = floorAnd(solidToMesh(box([2, 2, 0.7], [-1, -1, 0])), sphereMesh([0.4, 0, 1], 0.7)), b = [sphereMesh([-0.6, 0, 0], 0.8)];
+  const r = createRenderer(W, H, { samples: 4, lamps: 16 });
+  const first = Uint8Array.from(r.render(a, cam).data);
+  r.render(b, cam, { background: BACK });
+  same(r.render(a, cam).data, first);
+  same(createRenderer(W, H, { samples: 4, lamps: 16 }).render(a, cam).data, first);
+  assert.equal(r.render([], cam).data.reduce((n, v) => n + (v !== 0), 0), 0, 'some byte of an empty frame is not 0');
+});
+
 test('present puts each new frame on the surface, not the first one again', () => {
   const puts = [];
   const copy = { getContext: () => ({ createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData: (img) => puts.push(img.data[0]) }) };
@@ -524,6 +636,9 @@ test('refusals name the function and what was given', async (t) => {
   await t.test('renderer size', () => assert.throws(() => createRenderer(20000, 10), /^RangeError: createRenderer: w and h must be whole numbers of pixels from 1 to 16384, got 20000 x 10$/));
   await t.test('shadow size', () => assert.throws(() => createRenderer(8, 8, { shadowSize: 1.5 }), /^RangeError: createRenderer: shadowSize/));
   for (const [samples, shown] of [[0, '0'], [3, '3'], [16, '16'], ['4', '"4"'], [NaN, 'NaN'], [4n, '4']]) await t.test(`samples ${typeof samples} ${shown}`, () => assert.throws(() => createRenderer(8, 8, { samples }), new RegExp(`^RangeError: createRenderer: samples must be 1, 4 or 8, got ${shown}$`)));
+  for (const [lamps, shown] of [[-1, '-1'], [1.5, '1.5'], [1025, '1025'], ['64', '"64"'], [NaN, 'NaN']]) await t.test(`lamps ${typeof lamps} ${shown}`, () => assert.throws(() => createRenderer(8, 8, { lamps }), new RegExp(`^RangeError: createRenderer: lamps must be a whole number from 0 to 1024, got ${shown}$`)));
+  for (const size of [-0.1, 1.1, NaN]) await t.test(`light size ${size}`, () => assert.throws(() => createRenderer(8, 6, { lamps: 1 }).render([], cam, { light: { size } }), /^RangeError: render: light\.size must be /));
+  await t.test('light size without lamps is not read', () => assert.doesNotThrow(() => createRenderer(8, 6).render([], cam, { light: { get size() { throw new Error('light.size was read'); } } })));
   await t.test('texture image', () => assert.throws(() => createTexture({ w: 2, h: 2, channels: 2, data: new Uint8Array(8) }), /^TypeError: createTexture: takes an image/));
   await t.test('texture data', () => assert.throws(() => createTexture({ w: 1, h: 1, channels: 1, data: new Float32Array(1) }), /^TypeError: createTexture: takes an image .* data: a Uint8Array or Uint8ClampedArray/));
   await t.test('texture filter', () => assert.throws(() => createTexture({ w: 1, h: 1, channels: 1, data: new Uint8Array(1) }, { filter: 'cubic' }), /^RangeError: createTexture: filter must be .*, got "cubic"$/));
