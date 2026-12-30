@@ -13204,7 +13204,7 @@ const MUTATIONS = [
   {
     why: 'film-cli forgets to write the formatted caption sidecar files beside the MP4',
     file: 'tools/film-cli.js',
-    from: "    saveWhole(c.file, c.text, 'film');",
+    from: "    saveWhole(c.file, c.text, 'film', { follow: false });",
     to: '    void c.file;',
     expect: 'film: --captions parses vtt|srt|both, validates state.cues.captions fail-fast, and writes sidecars beside the MP4',
   },

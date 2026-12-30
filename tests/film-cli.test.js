@@ -311,7 +311,7 @@ test('film and still: a save that is stopped or cannot replace the old file leav
     const kept = fs.readdirSync(dir).filter((f) => !listed.includes(f));
     assert.equal(kept.length, 1);
     assert.equal(path.extname(kept[0]), path.extname(name), 'it opens like any other');
-    assert.ok(said.includes('whole at ' + path.join(fs.realpathSync(dir), kept[0])), said);
+    assert.ok(said.includes('whole at ' + path.join(dir, kept[0])), said);
     assert.deepEqual([read(name), read(kept[0])], ['old film', 'new film']);
     if (oldReport) assert.equal(read('f.mp4.json'), oldReport, 'the old film keeps its own report');
     // Another save of the same process leaves the one kept before as it was.
@@ -332,7 +332,7 @@ test('film and still: a save that is stopped or cannot replace the old file leav
   }
 });
 
-test('film and still: a strip or captions that cannot be saved leave the earlier ones, and a looping link stays', async (t) => {
+test('film and still: a strip or captions that cannot be saved leave the earlier ones, and none is written through a link', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-beside-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   for (const name of ['log', 'error']) t.mock.method(console, name, () => {});
@@ -342,7 +342,7 @@ test('film and still: a strip or captions that cannot be saved leave the earlier
   const still = require('../tools/still-cli.js').main;
   fs.writeFileSync(at('talk.cjs'), "module.exports = { name: 'talk', size: { w: 9, h: 9 }, outputs: ['raster'], time: { duration: 1, hz: 24 }, state: () => ({ cues: { captions: [{ start: 0, end: 1, text: 'hi' }] } }), draw() {} };");
   for (const name of ['f.mp4.strip.png', 'f.png.strip.png', 'talk.vtt']) fs.writeFileSync(at(name), 'old');
-  const { renameSync, realpathSync } = fs;
+  const { renameSync, lstatSync } = fs, { readlinkSync } = fs, derived = /\.(strip|sound)\.png$|\.vtt$|\.json$/;
   const full = t.mock.method(fs, 'renameSync', (from, to) => { if (/\.strip\.png$|\.vtt$/.test(to)) throw Object.assign(new Error('gone'), { code: 'EIO' }); return renameSync(from, to); });
   const film = (...args) => main(args, async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('abc'), checked }), dir);
   await assert.rejects(film('readout', '--out', 'f.mp4', '--check'), /could not replace .*f\.mp4\.strip\.png/);
@@ -351,22 +351,53 @@ test('film and still: a strip or captions that cannot be saved leave the earlier
   full.mock.restore();
   assert.deepEqual(['f.mp4.strip.png', 'f.png.strip.png', 'talk.vtt'].map(read), ['old', 'old', 'old']);
 
-  // A link left at the name of a picture is replaced, never written through. Making one takes a right Windows may refuse, so what it leads to is told here.
-  fs.writeFileSync(at('precious.txt'), 'mine');
-  const led = t.mock.method(fs, 'realpathSync', (file, ...rest) => (/\.(strip|sound)\.png$/.test(file) ? at('precious.txt') : realpathSync(file, ...rest)));
+  // A link left at a name the caller never gave is replaced, never written through. Making one takes a right Windows may refuse, so what it leads to is told here.
+  for (const name of ['precious.txt', 'f.mp4.sound.png', 'f.mp4.json', 'talk.mp4.json']) fs.writeFileSync(at(name), 'mine');
+  const led = t.mock.method(fs, 'lstatSync', (file, ...rest) => {
+    const found = lstatSync(file, ...rest);
+    return found && derived.test(file) ? Object.assign(found, { isSymbolicLink: () => true }) : found;
+  });
+  t.mock.method(fs, 'readlinkSync', (file, ...rest) => (derived.test(file) ? at('precious.txt') : readlinkSync(file, ...rest)));
   await main(['readout', '--out', 'f.mp4', '--check'], async () => ({ browser: 'Edge/1', report, bytes: Buffer.from('abc'), checked, sound: { png: Buffer.alloc(24, 1).toString('base64'), seconds: 1 } }), dir);
   await still(['readout', '--out', 'f.png', '--check'], async () => ({ bytes: Buffer.from('abc'), manifest: { piece: 'readout', seed: 1, size: { w: 1, h: 1 } }, checked }), dir);
+  await film('./talk.cjs', '--out', 'talk.mp4', '--captions', 'vtt');
   led.mock.restore();
+  assert.match(read('talk.vtt'), /^WEBVTT/);
+  assert.equal(JSON.parse(read('talk.mp4.json')).piece, 'talk');
   assert.deepEqual(['precious.txt', 'f.mp4.strip.png', 'f.png.strip.png'].map(read), ['mine', 'new strip', 'new strip']);
   assert.equal(fs.readFileSync(at('f.mp4.sound.png')).length, 24);
+});
 
-  const swapped = t.mock.method(fs, 'renameSync', () => {});
-  const unread = t.mock.method(fs, 'readlinkSync', () => { throw Object.assign(new Error('unreadable'), { code: 'EACCES' }); });
-  assert.throws(() => require('../tools/lib/save.js').saveWhole(at('absent.mp4'), 'x', 'film'), { code: 'EACCES' });
-  unread.mock.restore();
-  t.mock.method(fs, 'realpathSync', (file, ...rest) => { if (file === at('loop.mp4')) throw Object.assign(new Error('loop'), { code: 'ELOOP' }); return realpathSync(file, ...rest); });
-  assert.throws(() => require('../tools/lib/save.js').saveWhole(at('loop.mp4'), 'x', 'film'), { code: 'ELOOP' });
-  assert.equal(swapped.mock.callCount(), 0);
+test('a save follows a real link to the file it names, makes one not there yet, and can replace the link itself', (t) => {
+  const { saveWhole } = require('../tools/lib/save.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-links-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const at = (name) => path.join(dir, name), read = (name) => fs.readFileSync(at(name), 'utf8'), linked = (name) => fs.lstatSync(at(name)).isSymbolicLink();
+  try { fs.symlinkSync('old.txt', at('to-old')); } catch (e) {
+    if (e.code === 'EPERM') return t.skip('making a link takes a right this Windows account lacks');
+    throw e;
+  }
+  for (const name of ['old.txt', 'precious.txt']) fs.writeFileSync(at(name), 'old');
+  // Through a folder link and back: '..' leaves the folder it leads to, not the one that holds it.
+  fs.mkdirSync(at('far/inner'), { recursive: true });
+  fs.symlinkSync(path.join('far', 'inner'), at('hop'), 'dir');
+  fs.symlinkSync(['hop', '..', 'made.txt'].join(path.sep), at('to-absent'));
+  fs.symlinkSync('loop', at('loop'));
+  fs.symlinkSync('precious.txt', at('derived'));
+  // Stopped half-way, it leaves what the link names as it was, or not there.
+  const { writeFileSync } = fs, wrote = [];
+  const full = t.mock.method(fs, 'writeFileSync', (file, data, ...rest) => { wrote.push(path.basename(file)); writeFileSync(file, data.slice(0, 1), ...rest); if (/\.part-/.test(file)) throw new Error('disk full'); });
+  for (const name of ['to-old', 'to-absent']) assert.throws(() => saveWhole(at(name), 'new', 'film'), /disk full/);
+  full.mock.restore();
+  assert.deepEqual([wrote.length, wrote.every((name) => name.includes('.part-'))], [2, true], 'nothing is written under the final name');
+  assert.deepEqual([read('old.txt'), fs.existsSync(at('to-absent')), linked('to-absent')], ['old', false, true]);
+  for (const name of ['to-old', 'to-absent']) saveWhole(at(name), 'new', 'film');
+  assert.throws(() => saveWhole(at('loop'), 'new', 'film'), { code: 'ELOOP' });
+  saveWhole(at('derived'), 'new', 'film', { follow: false });
+  assert.deepEqual(['to-old', 'to-absent', 'loop', 'derived'].map(linked), [true, true, true, false]);
+  assert.deepEqual(['old.txt', 'to-absent', 'derived', 'precious.txt'].map(read), ['new', 'new', 'new', 'old']);
+  if (process.platform !== 'win32') assert.equal(read('far/made.txt'), 'new');
+  assert.deepEqual(fs.readdirSync(dir).filter((name) => name.includes('.part-')), []);
 });
 
 test('film: the save lists each look npm run seeds has not drawn since the piece changed in its report, and states them in one stderr line', async (t) => {

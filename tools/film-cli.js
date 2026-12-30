@@ -508,7 +508,7 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   fs.mkdirSync(path.dirname(target.file), { recursive: true });
   saveWhole(target.file, bytes, 'film');
   const writtenCaptions = target.captions && target.captions.map((c) => {
-    saveWhole(c.file, c.text, 'film');
+    saveWhole(c.file, c.text, 'film', { follow: false });
     return { format: c.format, file: c.file, bytes: Buffer.byteLength(c.text, 'utf8') };
   });
   // Replay reads a session's film beside the session it was played from.
@@ -541,7 +541,7 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   if (strip) saveWhole(stripFile, Buffer.from(checked.strip.png, 'base64'), 'film', { follow: false });
   else if (options.check) fs.rmSync(stripFile, { force: true });
   if (checked) Object.assign(sidecar, { looks: { ...looks, ...(strip && { strip }) }, checks: checked.checks });
-  saveWhole(reportFile, JSON.stringify(sidecar, null, 2) + '\n', 'film');
+  saveWhole(reportFile, JSON.stringify(sidecar, null, 2) + '\n', 'film', { follow: false });
   const crashNote = !gpuCrash ? '' : gpuCrash.crashed ? ' GPU process crashed ' + gpuCrash.atMs + ' ms into the export.' : ' The export ended before ' + gpuCrash.atMs + ' ms, so the GPU process was not crashed.';
   const soundNote = !decoded ? '' : decoded.file ? ' Decoded soundtrack: ' + shown(soundFile) + '.' : ' The soundtrack could not be decoded to draw it: ' + decoded.error + '.';
   const captionsNote = !writtenCaptions ? '' : ' Captions: ' + writtenCaptions.map((c) => shown(c.file)).join(', ') + '.';

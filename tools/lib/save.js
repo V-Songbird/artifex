@@ -13,24 +13,22 @@ const TRIES = 6;
 const HELD = ['EPERM', 'EBUSY', 'EACCES'];
 const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-// A link keeps pointing where it did: the file it names is the one replaced, or made when it is not there yet.
+// The file a link names in the end, there or not. The system resolves each folder on the
+// way, since a '..' past a linked folder leaves the folder it leads to. Nothing is written.
 function linked(file) {
-  try { return fs.realpathSync(file); } catch (e) {
-    if (e.code !== 'ENOENT') throw e;
-    let to;
-    try { to = fs.readlinkSync(file); } catch (e) {
-      // Nothing there, or a plain file made meanwhile.
-      if (e.code === 'ENOENT' || e.code === 'EINVAL') return file;
-      throw e;
-    }
-    return linked(path.resolve(path.dirname(file), to));
+  for (let hops = 0; hops < 40; hops++) {
+    if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) return file;
+    const to = fs.readlinkSync(file), next = path.isAbsolute(to) ? to : path.dirname(file) + path.sep + to;
+    file = path.join(fs.realpathSync.native(path.dirname(next)), path.basename(next));
   }
+  throw Object.assign(new Error('ELOOP: too many links from ' + file), { code: 'ELOOP' });
 }
 
 /**
  * Write `data` to `file` whole. When the target cannot be replaced, the new
- * file stays beside it and the error, said as `tool`'s, names both. `follow`
- * false replaces a link itself, for a picture whose name the caller never gave.
+ * file stays beside it and the error, said as `tool`'s, names both. A link
+ * keeps pointing where it did, and the file it names is the one replaced;
+ * `follow` false replaces the link itself, for a file whose name the caller never gave.
  */
 function saveWhole(file, data, tool, { follow = true } = {}) {
   const target = follow ? linked(file) : file;
