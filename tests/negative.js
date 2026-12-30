@@ -13890,8 +13890,8 @@ const MUTATIONS = [
   {
     why: 'a drawing that paints no mark is saved without a word',
     file: 'tools/check-run.js',
-    from: "  if (checks.marks === 0) out.push('the drawing is empty: it paints no mark');\n",
-    to: '',
+    from: "  if (checks.marks === 0) out.push('the drawing is empty: it paints no mark');\n  else if (checks.showing",
+    to: '  if (checks.showing',
     expect: 'an edition of an SVG counts its marks, and names a size it did not take from an imported file',
   },
   {
@@ -13918,8 +13918,8 @@ const MUTATIONS = [
   {
     why: 'the place of a change in a film is given as if nothing fainter had moved outside it',
     file: 'tools/lib/changes.js',
-    from: ' changed by more than ${TILE_LEVELS} levels of 255${changed.length ? `, ${inside}` : \'\'}',
-    to: ' changed${changed.length ? `, ${inside}` : ` by more than ${TILE_LEVELS} levels of 255`}',
+    from: ' changed by more than ${TILE_LEVELS} levels of 255${named.length ? `: ${named.join(\'; \')}` : \'\'}',
+    to: ' changed${named.length ? `: ${named.join(\'; \')}` : ` by more than ${TILE_LEVELS} levels of 255`}',
     expect: 'films say how much is byte for byte the same before a browser is asked for the rest',
   },
   {
