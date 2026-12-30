@@ -65,6 +65,8 @@ related_files:
   - tests/captions.test.js
   - core/raster3d.js
   - tests/raster3d.test.js
+  - core/strokes3d.js
+  - tests/strokes3d.test.js
   - core/stroke-font.js
   - tests/stroke-font.test.js
   - core/cast-shadow.js
@@ -1788,6 +1790,37 @@ Limits to plan for:
 - **Mipmaps calm detail, not patterns.** Texture detail smaller than a pixel holds still as the camera moves. Large high-contrast patterns that sweep fast across the frame can still flash: check the film's [flash count](#the-exports-flash-count).
 
 Run `node --test tests/raster3d.test.js` for the camera fit of boxes, placed cylinders and lofts, cloned meshes, shared edges, culling, sky and ground light, smooth sides, depth, near-plane cut, perspective texture, mip level, odd-size mipmaps, `'cylindrical'` texture, shadow fit and its soft edge, cracks, smooth edges and crossings, seams, samples added up as light, alpha as covered share, lamps against exact rays, their shifts in the pixel, `present` and refusals. `tests/render.test.js` holds the shutter's shift.
+
+### Brush marks in space
+
+[`core/strokes3d.js`](../../core/strokes3d.js) lays thousands of oriented soft marks over a frame of filled solids. A solid hides them pixel by pixel, they hide what lies behind them, and they turn, narrow and shrink with the camera. Small ones by the thousand make foliage, fur, or a painted surface when they lie on it.
+
+`layStrokes(renderer, cam, marks, opt)` takes the renderer right after `render`, with the same camera and `frame`, and before `present`. It changes the frame in place and returns it as `render` does:
+
+```js
+r.render(state.meshes, cam, { frame: [0, 0, W, H] });
+layStrokes(r, cam, state.marks, { frame: [0, 0, W, H] });
+r.present(g, 0, 0, W, H);
+```
+
+| Field of a mark | Meaning |
+| --- | --- |
+| `at` | Its middle, `[x, y, z]` in the world. |
+| `along`, `across` | Vectors from the middle to its tip and to its side. It is a quarter as thick as it is wide, so it still shows edge on. |
+| `colour` | A colour as the piece writes colours, or `[r, g, b]` as light, cut at 0 and 1. No light falls on a mark: this is the colour it shows, so shade it in the piece. |
+| `alpha` | Its strength, 0 to 1. Default 0.95. |
+| `firm` | 0 (default), a soft airbrush, to 3, a dab with a clean edge; whole numbers only. |
+
+`opt.frame` is the camera's `[x, y, w, h]` in design units, as in `render` (default the whole buffer).
+
+- **Order.** Marks are laid far to near by the depth of their middle, whatever their order in the list; at the same depth, the later in the list goes on top.
+- **On a surface.** A mark whose middle lies on a flat surface and whose `along` and `across` run in it shows whole. One that goes into a solid, or lies just behind its face, fades out over its own thickness, a quarter of `across`; deeper than that, it is hidden.
+- **Transparent frames.** Paint mixes as light, and alpha stays the covered share.
+- **Edges of solids.** `depth` holds one depth a pixel, the nearest, so with several samples a pixel that a solid covers only in part hides the marks behind it as if it were covered whole.
+- **Left out.** The camera must have perspective: an orthographic one is refused. Marks are not written into `renderer.depth`, cast no shadow and take no fog. A mark whose middle is less than 0.05 world units in front of the eye is not drawn.
+- **Cost.** At 1920 x 1080 in Node on one thread, 20,000 marks that made a tree, grass and a coat took 0.7 to 1 s a frame, and 100,000 smaller ones over the same places 1.1 to 1.3 s. Time grows with the pixels they cover more than with their number.
+
+Run `node --test tests/strokes3d.test.js` for hiding at a solid's surface, marks lying on a wall and on a slanted floor, order, alpha, place, thin marks, jumps as the camera turns, and the refusals.
 
 ## Soundtrack
 
