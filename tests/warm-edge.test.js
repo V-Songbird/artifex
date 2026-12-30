@@ -493,6 +493,79 @@ test('edge start leaves the folder it was run in free to rename or delete', asyn
   assert.deepEqual(ran, [['the browser', os.tmpdir()], ['watch', os.tmpdir()]]);
 });
 
+// Runs `edge start` in `count` processes at once, whose launch takes half a second and gives this process's id: what each printed, and what they launched and watched.
+async function startsAtOnce(t, count, before = () => {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-')), file = path.join(dir, 'state.json');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  before(file);
+  const script = `const fs = require('node:fs'), path = require('node:path'), { main } = require(${JSON.stringify(path.join(__dirname, '..', 'tools', 'warm-edge.js'))});
+    const [dir, pid] = process.argv.slice(1), note = (what) => fs.appendFileSync(path.join(dir, 'log'), what + '\\n');
+    process.stdout.write('ready\\n');
+    for (const until = Date.now() + 60000; !fs.existsSync(path.join(dir, 'go'));) if (Date.now() > until) process.exit(1);
+    main(['start', '--json'], {
+      file: path.join(dir, 'state.json'),
+      launch: async () => {
+        note('launch');
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        const profile = path.join(dir, 'profile-' + process.pid);
+        fs.mkdirSync(profile);
+        return { pid: Number(pid), port: process.pid, profile, version: {} };
+      },
+      run: () => { note('watch'); return { unref() {} }; },
+    });`;
+  const commands = Array.from({ length: count }, () => {
+    const child = spawn(process.execPath, ['-e', script, dir, String(process.pid)], { stdio: ['ignore', 'pipe', 'inherit'], timeout: 90000, killSignal: 'SIGKILL' }), one = { child, out: '', closed: once(child, 'close') };
+    child.stdout.on('data', (text) => { one.out += text; });
+    t.after(() => { child.kill('SIGKILL'); return one.closed; });
+    return one;
+  });
+  await Promise.all(commands.map(({ child, closed }) => Promise.race([once(child.stdout, 'data'), closed.then(() => { throw new Error('a command ended before it was ready'); })])));
+  fs.writeFileSync(path.join(dir, 'go'), '');
+  for (const { closed } of commands) await closed;
+  assert.deepEqual(fs.readdirSync(dir).filter((name) => /lock|tmp/.test(name)), [], 'no lock is left');
+  return { said: commands.map(({ out }) => JSON.parse(out.split('\n')[1])), did: fs.readFileSync(path.join(dir, 'log'), 'utf8').trim().split('\n'), kept: warmState(file) };
+}
+
+test('of several edge starts at once one launches a browser and its watcher, and the others reuse it, past a lock that a stopped command left', async (t) => {
+  const ended = spawnSync(process.execPath, ['-e', '']).pid;
+  for (const before of [undefined, (file) => fs.writeFileSync(file + '.lock', String(ended))]) {
+    const { said, did, kept } = await startsAtOnce(t, 4, before);
+    assert.deepEqual(did, ['launch', 'watch']);
+    assert.deepEqual(said.map((one) => one.alreadyRunning).sort(), [false, true, true, true]);
+    assert.deepEqual(said.map((one) => one.port), said.map(() => kept.port), 'all of them name the browser that is kept');
+  }
+});
+
+test('edge stop waits for a start under way and closes its browser, and the idle watcher closes none meanwhile', async (t) => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-browser-warm-')), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-')), file = path.join(dir, 'state.json');
+  t.after(() => { for (const one of [profile, dir]) fs.rmSync(one, { recursive: true, force: true }); });
+  const state = { pid: process.pid, port: 1, profile, version: { webSocketDebuggerUrl: 'ws://127.0.0.1:1/browser' } }, said = [], log = (line) => said.push(line);
+  let launched;
+  const start = main(['start'], { file, log, launch: () => new Promise((resolve) => { launched = resolve; }), run: () => ({ unref() {} }) });
+  const stop = main(['stop'], { file, log });
+  await delay(200);
+  assert.deepEqual(said, []);
+  launched(state);
+  await Promise.all([start, stop]);
+  assert.match(said.join('\n'), /^edge: running, process .*\nedge: stopped, profile removed$/);
+  assert.deepEqual([fs.readdirSync(dir), fs.existsSync(profile)], [[], false]);
+  // A command holds the state file: the watcher waits, however long the browser has been idle.
+  fs.mkdirSync(profile);
+  fs.writeFileSync(path.join(profile, 'artifex-last-use'), '');
+  fs.writeFileSync(file, JSON.stringify(state));
+  fs.writeFileSync(file + '.lock', String(process.pid));
+  const did = [];
+  const ended = await watchIdle(1000, { file, now: () => Date.now() + 1e9, wait: async () => { did.push('wait'); fs.rmSync(file + '.lock'); }, close: async () => { did.push('close'); } });
+  assert.deepEqual([ended, did, fs.readdirSync(dir)], ['stopped', ['wait', 'close'], []]);
+  // A call that ends just after the watcher found the browser idle counts: it waits again.
+  fs.writeFileSync(file, JSON.stringify(state));
+  let clock = Date.now() + 1e6, asked = 0;
+  const now = () => { if (asked++ === 1) fs.utimesSync(path.join(profile, 'artifex-last-use'), clock / 1000, clock / 1000); return clock; };
+  did.length = 0;
+  await watchIdle(1000, { file, now, wait: async (ms) => { did.push('wait'); clock += ms; }, close: async () => { did.push('close'); } });
+  assert.deepEqual(did, ['wait', 'close']);
+});
+
 test('launchEdge names its profile by its owner, and on a launch timeout stops its detached child and removes that profile', async (t) => {
   let spawnedPid = null;
   let capturedProfile = null;

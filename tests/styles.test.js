@@ -11,7 +11,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
+const { once } = require('node:events');
 const { VERSION } = require('../core/piece.js');
 const vm = require('node:vm');
 const { imports, loadExternal } = require('../tools/piece-input.js');
@@ -267,6 +268,35 @@ test('trust records the hash of style.json and check refuses a pack changed sinc
   await assert.rejects(styles.check('pointillism', env, quiet), /changed since it was trusted/);
   styles.trust('pointillism', env, quiet);
   await assert.rejects(styles.check('pointillism', env, quiet), /pack code ran/);
+});
+
+test('trust given by several commands at once records every pack it says it trusted, past a lock that a stopped command left', async (t) => {
+  const { dir, env } = tempHome(t);
+  const names = Array.from({ length: 24 }, (_, i) => 'pack-' + i);
+  for (const name of names) makePack(dir, name);
+  const ended = spawnSync(process.execPath, ['-e', '']).pid;
+  fs.writeFileSync(path.join(dir, 'trust.json.lock'), String(ended));
+  // Each command waits, loaded, for the file that starts them all.
+  const script = `const fs = require('node:fs'), styles = require(${JSON.stringify(path.join(ROOT, 'tools', 'styles.js'))});
+    process.stdout.write('ready\\n');
+    for (const until = Date.now() + 60000; !fs.existsSync(${JSON.stringify(path.join(dir, 'go'))});) if (Date.now() > until) process.exit(1);
+    for (const name of process.argv.slice(1)) styles.trust(name);`;
+  const commands = Array.from({ length: 6 }, (_, i) => {
+    const child = spawn(process.execPath, ['-e', script, ...names.filter((_, at) => at % 6 === i)], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 90000, killSignal: 'SIGKILL' });
+    const one = { child, out: '', err: '', closed: once(child, 'close') };
+    child.stdout.on('data', (text) => { one.out += text; });
+    child.stderr.on('data', (text) => { one.err += text; });
+    t.after(() => { child.kill('SIGKILL'); return one.closed; });
+    return one;
+  });
+  await Promise.all(commands.map(({ child, closed }) => Promise.race([once(child.stdout, 'data'), closed.then(() => { throw new Error('a command ended before it was ready'); })])));
+  fs.writeFileSync(path.join(dir, 'go'), '');
+  for (const { closed } of commands) await closed;
+  assert.deepEqual(commands.map(({ child, err }) => [child.exitCode, err]), commands.map(() => [0, '']));
+  const said = commands.flatMap(({ out }) => [...out.matchAll(/^Trusted (\S+) /gm)].map((found) => found[1]));
+  assert.deepEqual(said.sort(), [...names].sort());
+  assert.deepEqual(styles.scan(env).packs.filter((pack) => !pack.trusted).map((pack) => pack.name), [], 'said to be trusted, and not recorded');
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['go', 'styles', 'trust.json'], 'no lock or part file is left');
 });
 
 test('an unknown piece hint points to a style\'s guide and module, and to trust for an untrusted pack', (t) => {

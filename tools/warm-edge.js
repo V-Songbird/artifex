@@ -30,6 +30,7 @@ const { spawn, execFileSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const B = require('./lib/edge-cdp.js');
 const { success, cli, optionArgs } = require('./record.js');
+const { tryLock, alone } = require('./lib/lock.js');
 
 const USAGE = 'usage: artifex edge start [--idle-ms N] [--json] | status [--json] | stop [--json]';
 const ROOT = path.resolve(__dirname, '..');
@@ -42,6 +43,8 @@ const USED = 'artifex-last-use';
 const DREW = 'artifex-graphics';
 // Marks what Windows still holds of a warm Edge that a call closed, until start or stop removes it.
 const CLOSED = 'artifex-closed';
+// Held beside a state file while a command or the idle watcher starts or closes the browser it names.
+const changing = (file) => file + '.lock';
 const IDLE_MS = 600000;
 // What the environment says of the browser to start, as findEdge and browserArgs read it.
 const choices = () => ['EDGE_PATH', 'CHROME_PATH', 'PUPPETEER_EXECUTABLE_PATH', 'ARTIFEX_BROWSER_ARGS'].map((name) => process.env[name] ?? '').join('\n');
@@ -58,13 +61,14 @@ function warmState(file = STATE) {
   return state && running(state.pid) && !isClosed(state.profile) ? state : null;
 }
 
-/** Take the tab's lock for this process; null when another live process holds it, or a call closed the browser. */
-function takeLock(profile) {
+/** Take the tab's lock for this process; null when another live process holds it, a call closed the browser, or `still` says no once it is held. */
+function takeLock(profile, still = () => true) {
   if (isClosed(profile)) return null;
   const lock = path.join(profile, LOCK);
   for (let i = 0; i < 2; i++) {
     try {
       fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
+      if (!still()) { fs.rmSync(lock, { force: true }); return null; }
       touch(profile);
       return () => { touch(profile); fs.rmSync(lock, { force: true }); };
     } catch (error) {
@@ -86,18 +90,24 @@ function touch(profile) {
   try { fs.writeFileSync(path.join(profile, USED), ''); } catch { /* profile removed meanwhile */ }
 }
 
+/** How long ago, in ms at `now`, a call last took or left the tab of `profile`. */
+function sinceUse(profile, now) {
+  try { return Math.max(0, now - fs.statSync(path.join(profile, USED)).mtimeMs); } catch { return 0; }
+}
+
 /** How long, in ms at `now`, `state`'s warm Edge has had no call: 0 while a live process holds its tab. */
 function idleFor(state, now = Date.now()) {
   let holder = 0;
   try { holder = Number(fs.readFileSync(path.join(state.profile, LOCK), 'utf8')); } catch { /* no call holds it */ }
   if (holder && running(holder)) return 0;
-  try { return Math.max(0, now - fs.statSync(path.join(state.profile, USED)).mtimeMs); } catch { return 0; }
+  return sinceUse(state.profile, now);
 }
 
 /**
  * Close the warm Edge `file` names once it has had no call for `idleMs`, then
  * resolve. Resolves without closing it when it stops or another Edge replaces
- * it. Holds the tab while it closes, so no call starts in a closing browser.
+ * it. Holds the tab while it closes, so no call starts in a closing browser,
+ * and closes none while a start or a stop is under way.
  */
 async function watchIdle(idleMs, { file = STATE, now = Date.now, wait = delay, close = closeEdge } = {}) {
   const pid = warmState(file)?.pid;
@@ -106,16 +116,20 @@ async function watchIdle(idleMs, { file = STATE, now = Date.now, wait = delay, c
     if (!state || state.pid !== pid) return 'gone';
     const idle = idleFor(state, now());
     if (idle >= idleMs) {
-      const release = takeLock(state.profile);
-      if (release) {
-        try {
-          await close(state);
-          fs.rmSync(file, { force: true });
-        } finally {
-          release();
+      const free = tryLock(changing(file));
+      try {
+        // A stop, a start or a call may have ended just before the locks were taken.
+        const release = free && warmState(file)?.pid === pid && takeLock(state.profile, () => sinceUse(state.profile, now()) >= idleMs);
+        if (release) {
+          try {
+            await close(state);
+            fs.rmSync(file, { force: true });
+          } finally {
+            release();
+          }
+          return 'stopped';
         }
-        return 'stopped';
-      }
+      } finally { free?.(); }
     }
     await wait(Math.min(Math.max(idleMs - idle, 1000), 60000));
   }
@@ -449,8 +463,9 @@ async function main(args = process.argv.slice(2), { file = STATE, log = console.
     }
   }
   const verbs = {
-    start: () => start(idleMs, file, deps),
-    stop: () => stop(file),
+    // One at a time: of two starts, the second finds the first one's browser.
+    start: () => alone(changing(file), 'edge', () => start(idleMs, file, deps)),
+    stop: () => alone(changing(file), 'edge', () => stop(file)),
     status: async () => {
       const s = warmState(file);
       return s

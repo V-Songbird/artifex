@@ -24,6 +24,8 @@ const { pngWithManifest } = require('../core/export.js');
 const { VectorSurface } = require('../core/surface-vector.js');
 const { withEdge, waitFor, evaluate, evaluateInPieces, pageErrors } = require('./lib/edge-cdp.js');
 const { success, cli } = require('./record.js');
+const { aloneSync } = require('./lib/lock.js');
+const { saveWhole } = require('./lib/save.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const STYLES = path.resolve(__dirname, '..', 'skills', 'artifex', 'styles');
@@ -267,15 +269,19 @@ function trust(name, env = process.env, log = console.log) {
   log('Trusted ' + style.name + ' ' + m.version + ' (style.json sha256 ' + style.hash + ') in ' + trustFile(env) + '.');
 }
 
-/** Record `entry` as the trust of pack `name`, or remove its trust when `entry` is undefined. */
+/**
+ * Record `entry` as the trust of pack `name`, or remove its trust when `entry`
+ * is undefined. One command at a time reads and writes the file, so none loses
+ * what another records meanwhile.
+ */
 function setTrust(name, entry, env) {
-  const record = readTrust(env);
-  if (entry) record.packs[name] = entry;
-  else delete record.packs[name];
   fs.mkdirSync(home(env), { recursive: true });
-  const temporary = trustFile(env) + '.' + process.pid + '.tmp';
-  fs.writeFileSync(temporary, JSON.stringify(record, null, 2) + '\n');
-  fs.renameSync(temporary, trustFile(env));
+  aloneSync(trustFile(env) + '.lock', 'styles', () => {
+    const record = readTrust(env);
+    if (entry) record.packs[name] = entry;
+    else delete record.packs[name];
+    saveWhole(trustFile(env), JSON.stringify(record, null, 2) + '\n', 'styles');
+  });
 }
 
 /**
