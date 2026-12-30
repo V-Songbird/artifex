@@ -536,7 +536,7 @@ function createRenderer(w, h, opt = {}) {
                 mx += AX[k]; my += AY[k]; n++;
               }
               const q = ortho ? 1 / (CUR[0] + STEP[k]) : CUR[0] + STEP[k];
-              if (q > inv[idx * S + k] && q * c.near < 1) { inv[idx * S + k] = q; won |= 1 << k; if (q > top) top = q; }
+              if (q > inv[idx * S + k] && q < c.nearInv) { inv[idx * S + k] = q; won |= 1 << k; if (q > top) top = q; }
             }
             if (won) {
               if (1 / top < depth[idx]) depth[idx] = 1 / top;
@@ -630,7 +630,7 @@ function createRenderer(w, h, opt = {}) {
     const { dir = [0.55, -0.45, 0.72], color = '#ffffff', intensity = 1, sky = '#ffffff', skyIntensity = 0.3, ground = '#ffffff', groundIntensity = 0.15 } = light;
     const ld = unit3(point3(rw, 'light.dir', dir));
     const c = {
-      ortho: cd.ortho, near, eye: cd.eye, fwd: cd.fwd, lx: ld[0], ly: ld[1], lz: ld[2],
+      ortho: cd.ortho, near, nearInv: 1 / near, eye: cd.eye, fwd: cd.fwd, lx: ld[0], ly: ld[1], lz: ld[2],
       sun: linearColour(rw, 'light.color', color), sunPower: finite(rw, 'light.intensity', intensity, 0),
       sky: linearColour(rw, 'light.sky', sky), skyPower: finite(rw, 'light.skyIntensity', skyIntensity, 0),
       gnd: linearColour(rw, 'light.ground', ground), gndPower: finite(rw, 'light.groundIntensity', groundIntensity, 0),
@@ -652,16 +652,17 @@ function createRenderer(w, h, opt = {}) {
       const pos = mesh.positions, nrm = mesh.normals, uv = mesh.uvs, mt = mesh.material;
       Object.assign(c, { tex: mt.texture, cr: mt.color[0], cg: mt.color[1], cb: mt.color[2], specular: mt.specular, shininess: mt.shininess, metallic: mt.metallic, ambient: mt.ambient, receive: mesh.receiveShadow });
       for (let t = 0; t < mesh.count; t++) {
-        let behind = 0;
+        let behind = 0, past = 0;
         for (let k = 0; k < 3; k++) {
           const p = t * 9 + k * 3, dx = pos[p] - ex, dy = pos[p + 1] - ey, dz = pos[p + 2] - ez, d = k * STRIDE;
           CLIP_IN[d] = dx * rx + dy * ry + dz * rz; CLIP_IN[d + 1] = dx * ux + dy * uy + dz * uz; CLIP_IN[d + 2] = dx * vx + dy * vy + dz * vz;
           CLIP_IN[d + 3] = uv[t * 6 + k * 2]; CLIP_IN[d + 4] = uv[t * 6 + k * 2 + 1];
           CLIP_IN[d + 5] = nrm[p]; CLIP_IN[d + 6] = nrm[p + 1]; CLIP_IN[d + 7] = nrm[p + 2];
           CLIP_IN[d + 8] = pos[p]; CLIP_IN[d + 9] = pos[p + 1]; CLIP_IN[d + 10] = pos[p + 2];
-          if (CLIP_IN[d + 2] < near) behind++;
+          if (CLIP_IN[d + 2] < near) behind++; else if (CLIP_IN[d + 2] > near) past++;
         }
-        if (behind === 3) continue;
+        // One lying on the near plane is left out whole; with one sample a pixel, rounding still decides, as it always has.
+        if (behind === 3 || (AT && !past)) continue;
         const verts = behind ? CLIP_OUT : CLIP_IN, n = behind ? clipNear(near) : 3;
         for (let f = 1; f + 1 < n; f++) {
           let i1 = f * STRIDE, i2 = (f + 1) * STRIDE;

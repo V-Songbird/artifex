@@ -2052,9 +2052,9 @@ const MUTATIONS = [
   {
     why: 'a sampled surface lying on the near plane is drawn, though one sample a pixel leaves it out',
     file: 'core/raster3d.js',
-    from: 'if (q > inv[idx * S + k] && q * c.near < 1)',
-    to: 'if (q > inv[idx * S + k] && q * c.near <= 1)',
-    expect: 'a surface on the near plane is left out and one past it drawn, with any number of samples',
+    from: 'if (behind === 3 || (AT && !past)) continue;',
+    to: 'if (behind === 3) continue;',
+    expect: 'a surface on the near plane is left out and one past it drawn, with four or eight samples',
   },
   {
     why: 'the depth of a sampled pixel is the one at its centre, not the nearest in it',

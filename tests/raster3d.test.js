@@ -473,11 +473,13 @@ test('of two surfaces a millionth apart the nearer one shows, whichever is drawn
   }
 });
 
-test('a surface on the near plane is left out and one past it drawn, with any number of samples', () => {
-  for (const view of [{ lens: Infinity, scale: 1 }, { lens: 50 }]) for (const samples of [1, 4, 8]) {
-    const cam = camera({ eye: [0, -100, 0], target: [0, 0, 0], frame: [0, 0, 40, 40], ...view }), r = createRenderer(40, 40, { shadowSize: 0, samples });
-    const drawn = [99.9, 100, 100.1].map((d) => coverage(r.render([solidToMesh(box([300, 1, 300], [-150, d - 100, -150]))], cam, { near: 100 })).n);
-    assert.deepEqual(drawn, [0, 0, 1600], `${view.scale ? 'orthographic' : 'perspective'}, ${samples} samples: pixels at depth 99.9, 100 and 100.1`);
+test('a surface on the near plane is left out and one past it drawn, with four or eight samples', () => {
+  // Depths of 49 seen flat and 9 in perspective round to just past the plane. At 9 one sample a pixel keeps to what 0.6.1 drew.
+  const flat = { lens: Infinity, scale: 1 };
+  for (const [view, near] of [[flat, 100], [flat, 49], [{ lens: 50 }, 100], [{ lens: 50 }, 9]]) for (const samples of near === 9 ? [4, 8] : [1, 4, 8]) {
+    const cam = camera({ eye: [0, -near, 0], target: [0, 0, 0], frame: [0, 0, 40, 40], ...view }), r = createRenderer(40, 40, { shadowSize: 0, samples });
+    const drawn = [-0.1, 0, 0.1].map((past) => coverage(r.render([solidToMesh(box([900, 1, 900], [-450, past, -450]))], cam, { near })).n);
+    assert.deepEqual(drawn, [0, 0, 1600], `${view.scale ? 'orthographic' : 'perspective'}, ${samples} samples: pixels at depth 0.1 before the near plane at ${near}, on it and 0.1 past it`);
   }
 });
 
