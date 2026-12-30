@@ -6,10 +6,11 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { box, prism, cylinder, loft, place, camera } = require('../core/solid.js');
-const { toLinear } = require('../core/colour.js');
+const { box, prism, cylinder, loft, tube, place, camera } = require('../core/solid.js');
+const { toLinear, toSRGB } = require('../core/colour.js');
 const { fill, toImage, over } = require('../core/maps.js');
 const { createTexture, solidToMesh, sphereMesh, createRenderer } = require('../core/raster3d.js');
+const { same } = require('./same.js');
 
 const W = 160, H = 120, FRAME = [0, 0, W, H];
 const alphaAt = (img, x, y) => img.data[(y * img.w + x) * 4 + 3];
@@ -326,6 +327,169 @@ test('a sphere is drawn without cracks between its triangles', () => {
   assert.equal(holes, 0, `${holes} pixels inside the sphere are empty`);
 });
 
+// ---- several samples a pixel ----
+
+const BACK = '#20262e', LIGHT = Float64Array.from({ length: 256 }, (_, v) => toLinear(v / 255));
+
+/** `draw(k)` at 8 times the size, each 8 by 8 block added up as light: sRGB levels, and the share of each block that is covered. */
+function manySamples(draw) {
+  const K = 8, big = draw(K), rgb = new Float64Array(W * H * 3), share = new Float64Array(W * H);
+  for (let y = 0; y < H * K; y++) for (let x = 0; x < W * K; x++) {
+    const i = (y * W * K + x) * 4, o = Math.floor(y / K) * W + Math.floor(x / K);
+    for (let c = 0; c < 3; c++) rgb[o * 3 + c] += LIGHT[big.data[i + c]] / (K * K);
+    share[o] += big.data[i + 3] / 255 / (K * K);
+  }
+  return { rgb: rgb.map((v) => toSRGB(v) * 255), share };
+}
+
+/** How many pixels are more than 16 levels off `rgb` in some channel. */
+function wrong(img, rgb) {
+  let n = 0;
+  for (let i = 0; i < W * H; i++) if ([0, 1, 2].some((c) => Math.abs(img.data[i * 4 + c] - rgb[i * 3 + c]) > 16)) n++;
+  return n;
+}
+
+/** A square slab from [x0, y0] to [x1, y1] seen from straight above, one pixel a unit, on a 40 by 40 frame. */
+function slab(x0, y0, x1, y1, ropt, mat, light = { intensity: 0, skyIntensity: 1, groundIntensity: 0 }) {
+  const cam = camera({ eye: [0, -1e-6, 50], target: [0, 0, 0], lens: Infinity, scale: 1, frame: [0, 0, 40, 40] });
+  return createRenderer(40, 40, { shadowSize: 0, samples: 4 }).render([solidToMesh(prism([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], 1), mat, { uvMode: 'planar', uvScale: 1 / 14.8 })], cam, { light, ...ropt });
+}
+
+test('four or eight samples a pixel leave at most 55% of the wrong edge pixels: a slanted edge, a thin tube, two solids that cross', () => {
+  const cam = camera({ eye: [4, -5, 3], target: [0, 0, 0], lens: 50, frame: FRAME });
+  const bar = solidToMesh(tube([[-1.5, -1.2, -0.8], [1.4, 1, 1.3]], 0.45), { color: '#6fa8dc' });
+  const scenes = {
+    'a slanted edge': [solidToMesh(place(box([1.6, 1.6, 1.6], [-0.8, -0.8, -0.8]), { turn: 0.3 }), { color: '#d08040' })],
+    'a thin tube': [solidToMesh(tube([[-1.4, -0.4, -0.9], [1.3, 0.3, 1]], 0.03), { color: '#d08040' })],
+    'two solids that cross': [solidToMesh(box([2, 2, 0.7], [-1, -1, -0.35]), { color: '#d08040' }), bar],
+  };
+  for (const [name, meshes] of Object.entries(scenes)) {
+    const draw = (k, samples) => createRenderer(W * k, H * k, { shadowSize: 0, samples }).render(meshes, cam, { frame: FRAME, background: BACK });
+    const { rgb } = manySamples((k) => draw(k, 1)), one = wrong(draw(1, 1), rgb), four = wrong(draw(1, 4), rgb), eight = wrong(draw(1, 8), rgb);
+    assert.ok(one > 60, `${name}: only ${one} pixels are wrong with one sample, so the scene proves nothing`);
+    assert.ok(four <= one * 0.55, `${name}: ${four} pixels are wrong with four samples, over 55% of the ${one} with one`);
+    assert.ok(eight <= one * 0.55, `${name}: ${eight} pixels are wrong with eight samples, over 55% of the ${one} with one`);
+  }
+});
+
+test('the line where two solids cross is smooth, since each sample keeps its own depth', () => {
+  const cam = camera({ eye: [4, -5, 3], target: [0, 0, 0], lens: 50, frame: FRAME });
+  const meshes = [solidToMesh(box([6, 6, 0.7], [-3, -3, -0.35]), { color: '#d08040' }), solidToMesh(tube([[-3, -1.2, -0.5], [3, 1, 0.9]], 0.45), { color: '#6fa8dc' })];
+  const draw = (samples) => createRenderer(W, H, { shadowSize: 0, samples }).render(meshes, cam, { background: BACK });
+  const mixed = (img) => {
+    // The box is orange and the tube blue: a pixel shared by both is neither.
+    let n = 0;
+    for (let i = 0; i < img.data.length; i += 4) { const warm = img.data[i] - img.data[i + 2]; if (Math.abs(warm) < 12 && img.data[i] > 90) n++; }
+    return n;
+  };
+  assert.equal(mixed(draw(1)), 0, 'one sample a pixel already mixes the two solids');
+  const n = mixed(draw(4));
+  assert.ok(n > 15, `only ${n} pixels hold some of each solid along their crossing`);
+});
+
+test('no seam shows between two faces of one solid, with four or eight samples', () => {
+  const cam = camera({ eye: [0, -6, 1], target: [0, 0, 0], frame: FRAME });
+  for (const samples of [4, 8]) {
+    const img = createRenderer(W, H, { samples }).render([sphereMesh([0, 0, 0], 1, {}, { stacks: 24, slices: 40 })], cam);
+    const c = cam.project([0, 0, 0]), rim = Math.abs(cam.project([1, 0, 0])[0] - c[0]) - 3;
+    let holes = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (Math.hypot(x + 0.5 - c[0], y + 0.5 - c[1]) < rim && alphaAt(img, x, y) !== 255) holes++;
+    assert.equal(holes, 0, `${samples} samples: ${holes} pixels inside the sphere are not whole`);
+    // One flat top cut into triangles, on a background it must not let through, its corners on and off the grid.
+    const above = camera({ eye: [0, -1e-6, 50], target: [0, 0, 0], lens: Infinity, scale: 1, frame: [0, 0, 40, 40] });
+    for (const start of [0, 0.21, Math.PI / 4]) {
+      const ring = Array.from({ length: 7 }, (_, i) => [15 * Math.cos(start + i * Math.PI * 2 / 7), 15 * Math.sin(start + i * Math.PI * 2 / 7)]);
+      const top = createRenderer(40, 40, { shadowSize: 0, samples }).render([solidToMesh(prism(ring, 1), { color: '#204060' })], above, { background: '#ffffff' });
+      const want = [...top.data.subarray((20 * 40 + 20) * 4, (20 * 40 + 20) * 4 + 4)];
+      let off = 0;
+      for (let y = 0; y < 40; y++) for (let x = 0; x < 40; x++) if (Math.hypot(x - 19.5, y - 19.5) < 12 && want.some((v, k) => top.data[(y * 40 + x) * 4 + k] !== v)) off++;
+      assert.equal(off, 0, `${samples} samples, turned ${start.toFixed(2)}: ${off} pixels inside a flat face are not its colour`);
+    }
+  }
+});
+
+test('samples are added up as light, each cut at white first: half a white pixel on black is 188', () => {
+  for (const skyIntensity of [1, 6]) {
+    const img = slab(-9.5, -9, 9, 9, { background: '#000000' }, {}, { intensity: 0, skyIntensity, groundIntensity: 0 });
+    assert.deepEqual([...img.data.subarray((20 * 40 + 10) * 4, (20 * 40 + 10) * 4 + 4)], [188, 188, 188, 255], `sky ${skyIntensity}: the half-covered pixel`);
+    assert.equal(redAt(img, 11, 20), 255, `sky ${skyIntensity}: the pixel beside it`);
+  }
+});
+
+test('without a background, alpha is the covered share of the pixel, and its colour is the solid\'s own', () => {
+  const img = slab(-9.5, -9, 9, 9);
+  assert.deepEqual([9, 10, 11].map((x) => alphaAt(img, x, 20)), [0, 128, 255]);
+  assert.equal(redAt(img, 10, 20), 255, 'a half-covered pixel is darkened by the nothing beside it');
+  const cam = camera({ eye: [4, -5, 3], target: [0, 0, 0], lens: 50, frame: FRAME }), meshes = [solidToMesh(place(box([1.6, 1.6, 1.6], [-0.8, -0.8, -0.8]), { turn: 0.3 }))];
+  const draw = (k, samples) => createRenderer(W * k, H * k, { shadowSize: 0, samples }).render(meshes, cam, { frame: FRAME });
+  const { share } = manySamples((k) => draw(k, 1)), four = draw(1, 4);
+  let partly = 0, far = 0, sum = 0, want = 0;
+  for (let i = 0; i < W * H; i++) {
+    const a = four.data[i * 4 + 3] / 255;
+    sum += a; want += share[i];
+    if (a > 0 && a < 1) partly++;
+    far = Math.max(far, Math.abs(a - share[i]));
+  }
+  assert.ok(partly > 60, `only ${partly} pixels are partly covered`);
+  assert.ok(far <= 0.3, `a pixel's alpha is ${far.toFixed(2)} off its covered share`);
+  assert.ok(Math.abs(sum - want) < want * 0.005, `alpha adds up to ${sum.toFixed(1)} pixels, the solid covers ${want.toFixed(1)}`);
+});
+
+test('a pixel a solid partly covers is shaded where the solid is, not at a centre outside it', () => {
+  // Black over the slab and white just past each of its edges, so a colour read outside it shows. Two edges end a tenth of a pixel short of a centre.
+  const texture = createTexture({ w: 2, h: 2, channels: 1, data: Uint8Array.from([0, 255, 255, 255]) }, { filter: 'nearest' });
+  const img = slab(0, 0, 7.4, 7.4, {}, { texture });
+  let partly = 0, outside = 0;
+  for (let i = 0; i < 1600; i++) { if (img.data[i * 4 + 3] % 255) partly++; if (img.data[i * 4 + 3] && img.data[i * 4]) outside++; }
+  assert.ok(partly > 10, `only ${partly} pixels are partly covered`);
+  assert.equal(outside, 0, `${outside} pixels take their colour from beyond the slab`);
+});
+
+test('the depth of a sampled pixel is the nearest of its samples', () => {
+  // Ground seen from 45 degrees above, one pixel a unit: depth falls by one for each pixel down the screen.
+  // Its corners project to whole pixels, so snapping them moves nothing.
+  const far45 = 40 * Math.SQRT2;
+  const cam = camera({ eye: [0, -100, 100], target: [0, 0, 0], lens: Infinity, scale: 1, frame: [0, 0, 40, 40] });
+  for (const [samples, lowest] of [[4, 6], [8, 7]]) {
+    const r = createRenderer(40, 40, { shadowSize: 0, samples });
+    r.render([solidToMesh(box([80, 2 * far45, 1], [-40, -far45, -1]))], cam);
+    let far = 0;
+    for (let y = 0; y < 40; y++) for (let x = 0; x < 40; x++) far = Math.max(far, Math.abs(r.depth[y * 40 + x] - (Math.sqrt(20000) - (y + 0.5 + lowest / 16 - 20))));
+    assert.ok(far < 1e-4, `${samples} samples: a depth is ${far.toFixed(4)} off the nearest sample's`);
+    r.render([], cam);
+    assert.equal(r.depth[0], Infinity, 'an empty pixel has a depth');
+  }
+});
+
+test('of two surfaces a millionth apart the nearer one shows, whichever is drawn first, with four or eight samples', () => {
+  const cam = camera({ eye: [0, -1e-6, 100], target: [0, 0, 0], lens: 50, frame: [0, 0, 40, 40] });
+  const top = (z, color) => solidToMesh(box([200, 200, 1], [-100, -100, z - 1]), { color });
+  const pair = [top(0, '#ff0000'), top(-1e-6, '#0000ff')];
+  for (const samples of [4, 8]) for (const [order, meshes] of [['nearer first', pair], ['farther first', [pair[1], pair[0]]]]) {
+    const img = createRenderer(40, 40, { shadowSize: 0, samples }).render(meshes, cam);
+    let blue = 0;
+    for (let i = 0; i < 1600; i++) if (img.data[i * 4 + 2]) blue++;
+    assert.equal(blue, 0, `${samples} samples, ${order}: ${blue} pixels show the surface behind`);
+  }
+});
+
+test('a surface on the near plane is left out and one past it drawn, with any number of samples', () => {
+  for (const view of [{ lens: Infinity, scale: 1 }, { lens: 50 }]) for (const samples of [1, 4, 8]) {
+    const cam = camera({ eye: [0, -100, 0], target: [0, 0, 0], frame: [0, 0, 40, 40], ...view }), r = createRenderer(40, 40, { shadowSize: 0, samples });
+    const drawn = [99.9, 100, 100.1].map((d) => coverage(r.render([solidToMesh(box([300, 1, 300], [-150, d - 100, -150]))], cam, { near: 100 })).n);
+    assert.deepEqual(drawn, [0, 0, 1600], `${view.scale ? 'orthographic' : 'perspective'}, ${samples} samples: pixels at depth 99.9, 100 and 100.1`);
+  }
+});
+
+test('a sampled renderer keeps nothing of the frame before', () => {
+  const cam = camera({ eye: [4, -5, 3], target: [0, 0, 0], lens: 50, frame: FRAME }), a = [solidToMesh(box([2, 2, 0.7], [-1, -1, -0.35])), sphereMesh([0.4, 0, 0.4], 0.7)], b = [sphereMesh([-0.6, 0, 0], 0.8)];
+  const r = createRenderer(W, H, { samples: 4 });
+  const first = Uint8Array.from(r.render(a, cam).data);
+  r.render(b, cam, { background: BACK });
+  same(r.render(a, cam).data, first);
+  assert.equal(r.render([], cam).data.reduce((n, v) => n + (v !== 0), 0), 0, 'some byte of an empty frame is not 0');
+});
+
 test('present puts each new frame on the surface, not the first one again', () => {
   const puts = [];
   const copy = { getContext: () => ({ createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData: (img) => puts.push(img.data[0]) }) };
@@ -357,6 +521,7 @@ test('refusals name the function and what was given', async (t) => {
   const cam = camera({ eye: [5, -5, 3], target: [0, 0, 0], frame: [0, 0, 8, 6] });
   await t.test('renderer size', () => assert.throws(() => createRenderer(20000, 10), /^RangeError: createRenderer: w and h must be whole numbers of pixels from 1 to 16384, got 20000 x 10$/));
   await t.test('shadow size', () => assert.throws(() => createRenderer(8, 8, { shadowSize: 1.5 }), /^RangeError: createRenderer: shadowSize/));
+  for (const [samples, shown] of [[0, '0'], [3, '3'], [16, '16'], ['4', '"4"'], [NaN, 'NaN'], [4n, '4']]) await t.test(`samples ${typeof samples} ${shown}`, () => assert.throws(() => createRenderer(8, 8, { samples }), new RegExp(`^RangeError: createRenderer: samples must be 1, 4 or 8, got ${shown}$`)));
   await t.test('texture image', () => assert.throws(() => createTexture({ w: 2, h: 2, channels: 2, data: new Uint8Array(8) }), /^TypeError: createTexture: takes an image/));
   await t.test('texture data', () => assert.throws(() => createTexture({ w: 1, h: 1, channels: 1, data: new Float32Array(1) }), /^TypeError: createTexture: takes an image .* data: a Uint8Array or Uint8ClampedArray/));
   await t.test('texture filter', () => assert.throws(() => createTexture({ w: 1, h: 1, channels: 1, data: new Uint8Array(1) }, { filter: 'cubic' }), /^RangeError: createTexture: filter must be .*, got "cubic"$/));

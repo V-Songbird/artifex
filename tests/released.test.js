@@ -309,6 +309,34 @@ test('toImage and over without options, with dither 0 and with dither, give what
   compare(cases);
 });
 
+// ---- filled solids ----
+
+/** One frame of solids that cross, with a texture, highlights, shadows and fog: its bytes and its depths. */
+function solids(load, view, ropt, size) {
+  const { box, tube, cylinder, camera } = load('solid.js'), { createTexture, solidToMesh, sphereMesh, createRenderer } = load('raster3d.js');
+  const data = Uint8Array.from({ length: 15 * 9 * 3 }, (_, i) => (i * 73 + (i >> 3) * 41) & 255), texture = createTexture({ w: 15, h: 9, channels: 3, data });
+  const meshes = [
+    solidToMesh(box([12, 12, 0.2], [-6, -6, -1]), { texture }, { uvMode: 'planar', uvScale: 0.6, castShadow: false }),
+    solidToMesh(box([2, 2, 0.7], [-1, -1, -0.35]), { color: '#d08040', specular: 0.6, shininess: 20 }),
+    solidToMesh(tube([[-1.5, -1.2, -0.8], [1.4, 1, 1.3]], 0.45), { color: '#6fa8dc', specular: 0.9, metallic: 0.7, ambient: 0.8 }),
+    solidToMesh(cylinder(0.5, 1.4), { texture, specular: 0.3 }, { uvMode: 'cylindrical', uvScale: 2, doubleSided: true, receiveShadow: false }),
+    sphereMesh([1.6, -1.4, 0.2], 0.6, { texture, specular: 0.5 }),
+  ];
+  const r = createRenderer(160, 120, size), frame = [0, 0, 160, 120];
+  r.render(meshes, camera({ target: [0, 0, 0], frame, ...view }), { frame, ...ropt });
+  return { rgba: r.rgba, depth: r.depth };
+}
+
+test('filled solids with one sample a pixel are drawn as the release drew them', opts, () => {
+  const near = { eye: [4, -5, 3], lens: 50 }, flat = { eye: [4, -5, 3], lens: Infinity, scale: 24 };
+  compare([
+    ['perspective', (load) => solids(load, near, {})],
+    ['orthographic, with a background', (load) => solids(load, flat, { background: '#20262e' })],
+    ['the eye among the solids, with fog', (load) => solids(load, { eye: [1.2, -2.2, 0.6], lens: 24 }, { fog: { color: '#8090a0', start: 1, end: 9 }, light: { dir: [-0.4, -0.6, 0.5], color: '#fff0d0', intensity: 1.4, sky: '#a0c0ff' } })],
+    ['no shadow map', (load) => solids(load, near, {}, { shadowSize: 0 })],
+  ]);
+});
+
 // ---- simulate ----
 
 const BALLS = Array.from({ length: 9 }, (_, i) => ({ x: 1 + (i % 3) * 0.9, y: 0.5 + Math.floor(i / 3) * 0.9, vx: (i % 2) - 0.5, radius: 0.3, mass: 1 + (i % 3) }));

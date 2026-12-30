@@ -30,6 +30,13 @@ const UV_MODES = ['box', 'planar', 'cylindrical'];
 // numbers, exact while they stay under 2^53 (corners within some four million
 // pixels of the frame), and two triangles sharing an edge read it with opposite signs.
 const SUB = 16;
+// Where the samples of a pixel lie from its centre, in those sixteenths: each in
+// a row and a column of its own. None lies on the pixel's border (8 away), which
+// the box of pixels a triangle visits would leave out.
+const SAMPLES = {
+  4: [[-2, -6], [6, -2], [-6, 2], [2, 6]],
+  8: [[1, -3], [-1, 3], [5, 1], [-3, -5], [-5, 5], [-7, -1], [3, 7], [7, -7]],
+};
 
 const linearColour = (who, what, c) => {
   try { return rgb(c).slice(0, 3).map(toLinear); } catch {
@@ -334,7 +341,10 @@ function rowSpan(w0, w1, w2, dx0, dx1, dx2, minX, maxX) {
 
 /**
  * A renderer drawing `w` x `h` pixels (each side 1 to 16384), with a shadow
- * map `opt.shadowSize` texels square (default 512, 0 for none). Returns
+ * map `opt.shadowSize` texels square (default 512, 0 for none) and
+ * `opt.samples` coverage samples a pixel, 1 (default), 4 or 8: over 1, edges
+ * come out smooth, each sample keeping its own depth and their colours added up
+ * as light, and without a background alpha is the covered share. Returns
  * `{ w, h, rgba, depth, render, present }`: `render(meshes, cam, opt)` draws a
  * frame into `rgba` and returns it as an image `{ w, h, channels: 4, data }`;
  * `present(g, x, y, dw, dh)` puts the last frame on a raster surface. Keep one
@@ -345,12 +355,55 @@ function createRenderer(w, h, opt = {}) {
   if (!(Number.isInteger(w) && Number.isInteger(h) && w >= 1 && h >= 1 && w <= MAX_SIDE && h <= MAX_SIDE)) {
     throw new RangeError(`${who}: w and h must be whole numbers of pixels from 1 to ${MAX_SIDE}, got ${w} x ${h}`);
   }
-  const { shadowSize = 512 } = opt;
+  const { shadowSize = 512, samples = 1 } = opt;
   if (!(Number.isInteger(shadowSize) && shadowSize >= 0 && shadowSize <= 4096)) throw new RangeError(`${who}: shadowSize must be a whole number from 0 to 4096, got ${shadowSize}`);
+  if (samples !== 1 && samples !== 4 && samples !== 8) throw new RangeError(`${who}: samples must be 1, 4 or 8, got ${typeof samples === 'string' ? JSON.stringify(samples) : String(samples)}`);
   const rgba = new Uint8Array(w * h * 4), u32 = new Uint32Array(rgba.buffer), depth = new Float32Array(w * h);
   const shadowBuf = shadowSize > 0 ? new Float32Array(shadowSize * shadowSize) : null;
   const presented = new WeakMap();
   const image = { w, h, channels: 4, data: rgba };
+
+  // With several samples a pixel: 1/depth of each sample (0 where nothing is), one
+  // colour a pixel in linear light, and only where triangles share a pixel a slot
+  // of one colour a sample in `split` (`slot` holds its number, from 1; 0 is none).
+  const AT = SAMPLES[samples] || null, S = samples, FULL = (1 << S) - 1;
+  // `inv` is kept unrounded: against a rounded depth, a surface just behind could beat the one in front.
+  const inv = AT && new Float64Array(w * h * S), plain = AT && new Float32Array(w * h * 3), slot = AT && new Int32Array(w * h);
+  const AX = Float64Array.from(AT || [], (p) => p[0]), AY = Float64Array.from(AT || [], (p) => p[1]);
+  const FIRST = new Int32Array(S), LAST = new Int32Array(S), STEP = new Float64Array(S);
+  let split = AT && new Float32Array(4096 * S * 3), used = 0;
+
+  // The place in `split` of a pixel's colours, one a sample; a new slot starts with the pixel's one colour.
+  function splitAt(idx) {
+    if (slot[idx]) return (slot[idx] - 1) * S * 3;
+    const at = used++ * S * 3;
+    if (used * S * 3 > split.length) { const more = new Float32Array(split.length * 2); more.set(split); split = more; }
+    slot[idx] = used;
+    for (let k = 0; k < S * 3; k++) split[at + k] = plain[idx * 3 + k % 3];
+    return at;
+  }
+
+  // Clear the samples to `back`, a linear colour, or to nothing when null.
+  function clearSamples(back) {
+    inv.fill(0); slot.fill(0); used = 0;
+    if (!back) plain.fill(0);
+    else for (let i = 0; i < plain.length; i += 3) { plain[i] = back[0]; plain[i + 1] = back[1]; plain[i + 2] = back[2]; }
+  }
+
+  // Each pixel's samples added up as light, with the display curve last; with no background, only the covered ones, and alpha is their share.
+  function resolveSamples(opaque) {
+    for (let i = 0; i < w * h; i++) {
+      let r = plain[i * 3], g = plain[i * 3 + 1], b = plain[i * 3 + 2], a = opaque || inv[i * S] > 0 ? 255 : 0;
+      if (slot[i]) {
+        let n = 0, at = (slot[i] - 1) * S * 3;
+        r = g = b = 0;
+        for (let k = 0; k < S; k++, at += 3) if (opaque || inv[i * S + k] > 0) { r += split[at]; g += split[at + 1]; b += split[at + 2]; n++; }
+        r /= n; g /= n; b /= n;
+        a = Math.round(255 * n / S);
+      }
+      u32[i] = (a << 24) | (toByte(b) << 16) | (toByte(g) << 8) | toByte(r);
+    }
+  }
 
   // A depth map seen from the sun, along -lightDir, fitted round every caster.
   function shadowMap(meshes, lightDir) {
@@ -415,7 +468,7 @@ function createRenderer(w, h, opt = {}) {
 
   const texel = new Float32Array(3);
   // Interpolated per pixel: 1/depth (depth itself when orthographic), then u, v, normal and world point over depth.
-  const SLOTS = 9, DX = new Float64Array(SLOTS), DY = new Float64Array(SLOTS), ROW = new Float64Array(SLOTS), CUR = new Float64Array(SLOTS);
+  const SLOTS = 9, DX = new Float64Array(SLOTS), DY = new Float64Array(SLOTS), ROW = new Float64Array(SLOTS), CUR = new Float64Array(SLOTS), MID = new Float64Array(SLOTS);
 
   // A pixel centre on an edge goes to the triangle for which that edge runs
   // down the screen, or leftward when level: of two triangles sharing the edge,
@@ -448,17 +501,55 @@ function createRenderer(w, h, opt = {}) {
       ROW[k] = (w0 * a + w1 * b + w2 * d) / area;
     }
     const tex = c.tex, tw = tex ? tex.w : 1, th = tex ? tex.h : 1, needLod = tex && tex.filter === 'trilinear';
+    if (AT) for (let k = 0; k < S; k++) STEP[k] = (DX[0] * AX[k] + DY[0] * AY[k]) / SUB;
     let r0 = w0 + b0, r1 = w1 + b1, r2 = w2 + b2;
     for (let y = minY; y <= maxY; y++) {
-      const sp = rowSpan(r0, r1, r2, e0x, e1x, e2x, minX, maxX);
-      if (sp >= 0) {
-        const xL = sp & 0xffff, xR = sp >>> 16;
+      // The pixels of this row the triangle reaches, and from allL to allR the ones it covers whole.
+      let xL = MAX_SIDE, xR = -1, allL = 0, allR = MAX_SIDE;
+      if (AT) {
+        for (let k = 0; k < S; k++) {
+          const ox = AX[k] / SUB, oy = AY[k] / SUB;
+          const sp = rowSpan(r0 + e0x * ox + e0y * oy, r1 + e1x * ox + e1y * oy, r2 + e2x * ox + e2y * oy, e0x, e1x, e2x, minX, maxX);
+          const a = sp < 0 ? MAX_SIDE : sp & 0xffff, b = sp < 0 ? -1 : sp >>> 16;
+          FIRST[k] = a; LAST[k] = b;
+          if (a < xL) xL = a;
+          if (b > xR) xR = b;
+          if (a > allL) allL = a;
+          if (b < allR) allR = b;
+        }
+      } else {
+        const sp = rowSpan(r0, r1, r2, e0x, e1x, e2x, minX, maxX);
+        if (sp >= 0) { xL = sp & 0xffff; xR = sp >>> 16; }
+      }
+      if (xL <= xR) {
         for (let k = 0; k < SLOTS; k++) CUR[k] = ROW[k] + (xL - minX) * DX[k];
         for (let x = xL; x <= xR; x++) {
-          const z = ortho ? CUR[0] : 1 / CUR[0], idx = y * w + x;
-          if (z > c.near && z < depth[idx]) {
-            depth[idx] = z;
-            const iq = ortho ? 1 : z, u = CUR[1] * iq, v = CUR[2] * iq;
+          const idx = y * w + x;
+          // `won` has a bit for each sample this triangle is nearest at; the light is worked out once, at `P`.
+          let z = ortho ? CUR[0] : 1 / CUR[0], P = CUR, won = 0;
+          if (AT) {
+            const whole = x >= allL && x <= allR;
+            let mx = 0, my = 0, n = 0, top = 0;
+            for (let k = 0; k < S; k++) {
+              if (!whole) {
+                if (x < FIRST[k] || x > LAST[k]) continue;
+                mx += AX[k]; my += AY[k]; n++;
+              }
+              const q = ortho ? 1 / (CUR[0] + STEP[k]) : CUR[0] + STEP[k];
+              if (q > inv[idx * S + k] && q * c.near < 1) { inv[idx * S + k] = q; won |= 1 << k; if (q > top) top = q; }
+            }
+            if (won) {
+              if (1 / top < depth[idx]) depth[idx] = 1 / top;
+              if (!whole) {
+                // The middle of the samples it covers: the pixel's centre may lie outside the triangle.
+                mx /= n * SUB; my /= n * SUB;
+                for (let k = 0; k < SLOTS; k++) MID[k] = CUR[k] + DX[k] * mx + DY[k] * my;
+                P = MID; z = ortho ? MID[0] : 1 / MID[0];
+              }
+            }
+          } else if (z > c.near && z < depth[idx]) { won = 1; depth[idx] = z; }
+          if (won) {
+            const iq = ortho ? 1 : z, u = P[1] * iq, v = P[2] * iq;
             let ar = c.cr, ag = c.cg, ab = c.cb, lod = 0;
             if (tex) {
               if (needLod) {
@@ -472,10 +563,11 @@ function createRenderer(w, h, opt = {}) {
               sampleTexture(tex, u, v, lod, texel);
               ar *= texel[0]; ag *= texel[1]; ab *= texel[2];
             }
-            let nx = CUR[3] * iq, ny = CUR[4] * iq, nz = CUR[5] * iq;
-            const nl = Math.hypot(nx, ny, nz);
+            let nx = P[3] * iq, ny = P[4] * iq, nz = P[5] * iq;
+            // Math.hypot takes several times as long, and this runs for every pixel drawn.
+            const nl = Math.sqrt(nx * nx + ny * ny + nz * nz);
             if (nl > 1e-8) { nx /= nl; ny /= nl; nz /= nl; }
-            const wx = CUR[6] * iq, wy = CUR[7] * iq, wz = CUR[8] * iq;
+            const wx = P[6] * iq, wy = P[7] * iq, wz = P[8] * iq;
             const ndotl = nx * c.lx + ny * c.ly + nz * c.lz;
             const skyW = (0.5 + 0.5 * nz) * c.skyPower * c.ambient, gndW = (0.5 - 0.5 * nz) * c.gndPower * c.ambient;
             const sh = c.sm && c.receive && ndotl > 0 ? lit(c.sm, wx, wy, wz, nx, ny, nz, ndotl) : 1;
@@ -486,8 +578,8 @@ function createRenderer(w, h, opt = {}) {
             if (c.specular > 0 && diff > 0) {
               // An orthographic camera sees every point from one direction.
               let vx = -c.fwd[0], vy = -c.fwd[1], vz = -c.fwd[2];
-              if (!c.ortho) { vx = c.eye[0] - wx; vy = c.eye[1] - wy; vz = c.eye[2] - wz; const vl = Math.hypot(vx, vy, vz); vx /= vl; vy /= vl; vz /= vl; }
-              const hx = c.lx + vx, hy = c.ly + vy, hz = c.lz + vz, hl = Math.hypot(hx, hy, hz);
+              if (!c.ortho) { vx = c.eye[0] - wx; vy = c.eye[1] - wy; vz = c.eye[2] - wz; const vl = Math.sqrt(vx * vx + vy * vy + vz * vz); vx /= vl; vy /= vl; vz /= vl; }
+              const hx = c.lx + vx, hy = c.ly + vy, hz = c.lz + vz, hl = Math.sqrt(hx * hx + hy * hy + hz * hz);
               const ndoth = hl > 1e-8 ? (nx * hx + ny * hy + nz * hz) / hl : 0;
               if (ndoth > 0) {
                 // A highlight on a surface seen small widens and dims with its mip level, so it does not sparkle.
@@ -500,7 +592,14 @@ function createRenderer(w, h, opt = {}) {
               const ft = Math.min(1, (z - c.fog.start) / (c.fog.end - c.fog.start)), fe = ft * ft * (3 - 2 * ft);
               lr += (c.fog.color[0] - lr) * fe; lg += (c.fog.color[1] - lg) * fe; lb += (c.fog.color[2] - lb) * fe;
             }
-            u32[idx] = 0xff000000 | (toByte(lb) << 16) | (toByte(lg) << 8) | toByte(lr);
+            if (!AT) u32[idx] = 0xff000000 | (toByte(lb) << 16) | (toByte(lg) << 8) | toByte(lr);
+            else {
+              // Cut at white before the sum, or a bright highlight would keep its staircase.
+              lr = Math.min(1, lr); lg = Math.min(1, lg); lb = Math.min(1, lb);
+              // A pixel keeps its slot for the whole frame, so there are never more slots than pixels.
+              if (won === FULL && !slot[idx]) { plain[idx * 3] = lr; plain[idx * 3 + 1] = lg; plain[idx * 3 + 2] = lb; }
+              else for (let k = 0, at = splitAt(idx); k < S; k++, at += 3) if (won & (1 << k)) { split[at] = lr; split[at + 1] = lg; split[at + 2] = lb; }
+            }
           }
           for (let k = 0; k < SLOTS; k++) CUR[k] += DX[k];
         }
@@ -542,8 +641,9 @@ function createRenderer(w, h, opt = {}) {
       c.fog = { color: linearColour(rw, 'fog.color', fog.color), start: fog.start, end: fog.end };
     }
     depth.fill(Infinity);
-    if (background === undefined || background === null) u32.fill(0);
-    else { const b = linearColour(rw, 'background', background); u32.fill(0xff000000 | (toByte(b[2]) << 16) | (toByte(b[1]) << 8) | toByte(b[0])); }
+    const back = background === undefined || background === null ? null : linearColour(rw, 'background', background);
+    if (AT) clearSamples(back);
+    else u32.fill(back ? 0xff000000 | (toByte(back[2]) << 16) | (toByte(back[1]) << 8) | toByte(back[0]) : 0);
     if (shadows && shadowBuf) c.sm = shadowMap(meshes, ld);
 
     const kx = w / frame[2], ky = h / frame[3], cx = (cd.cx - frame[0]) * kx, cy = (cd.cy - frame[1]) * ky, fx = cd.focal * kx, fy = cd.focal * ky;
@@ -577,6 +677,7 @@ function createRenderer(w, h, opt = {}) {
         }
       }
     }
+    if (AT) resolveSamples(back !== null);
     return image;
   }
 

@@ -1733,7 +1733,7 @@ Run `node --test tests/image.test.js` for the pixel readers, `show`, `sharpen` a
 | `createTexture(img, opt)` | A texture from an image `{ w, h, channels, data }` with 1, 3 or 4 channels of sRGB bytes in a `Uint8Array` or `Uint8ClampedArray`, such as `toImage` and `over` of [the map helpers](maps.md) give, or a solved image. It keeps the image in linear light and each smaller level as the average of the one above. `opt.wrap` is `'repeat'` (default) or `'clamp'`; `opt.filter` is `'trilinear'` (default), `'bilinear'` or `'nearest'`; `opt.mipBias` (default 0) adds to the chosen level. Alpha is not read. |
 | `solidToMesh(solid, material, opt)` | The solid as triangles. A face marked `soft`, such as a cylinder's side, is lit smooth. `opt.uvMode` lays the texture on: `'box'` (default, each face from the axis it faces most), `'planar'` (x and y) or `'cylindrical'` (u once round z through `opt.uvOrigin`, v along z; faces turned up or down take x and y); `opt.uvScale` (default 1) repeats it per world unit, and per turn for a `'cylindrical'` u. `opt.castShadow` and `opt.receiveShadow` default to `true`; `opt.doubleSided` (default `false`) also draws faces turned away from the eye. |
 | `sphereMesh(center, radius, material, opt)` | A smooth sphere of `opt.stacks` (default 16) by `opt.slices` (default 28) facets, its texture laid round it `opt.uvScale` times (`[across, down]`, default `[2, 1]`). `opt.castShadow` and `opt.receiveShadow` default to `true`. |
-| `createRenderer(w, h, opt)` | A renderer of `w` x `h` pixels, each side from 1 to 16384, with a shadow map `opt.shadowSize` texels square (default 512, 0 for none): `{ w, h, rgba, depth, render, present }`. |
+| `createRenderer(w, h, opt)` | A renderer of `w` x `h` pixels, each side from 1 to 16384, with a shadow map `opt.shadowSize` texels square (default 512, 0 for none) and `opt.samples` coverage samples a pixel, 1 (default), 4 or 8: `{ w, h, rgba, depth, render, present }`. Over 1, edges come out smooth, as described below. |
 
 A material is `{ color, texture, specular, shininess, metallic, ambient }`: `color` (default `'#ffffff'`) multiplies the texture; `specular` (default 0) is the highlight's strength and `shininess` (default 32) its tightness; `metallic` (0 to 1, default 0) tints the highlight by the surface colour; `ambient` (default 1) scales the sky's and the ground's light.
 
@@ -1750,6 +1750,8 @@ A material is `{ color, texture, specular, shininess, metallic, ambient }`: `col
 
 `present(g, x, y, dw, dh)` puts the last frame on a raster surface at `[x, y, dw, dh]` (default `[0, 0, w, h]`) in the surface's current units, smoothed when it lands on more or fewer device pixels than the frame has. It copies the frame on every call, so an animation shows each new frame. A vector surface refuses by name, unless it records `drawImage`, as the paint-order surface of `recordMarks` does: that gets one `drawImage` of the frame's size. Another surface without a canvas, such as the benchmark's null surface, gets nothing.
 
+**Smooth edges.** With one sample a pixel, a pixel belongs whole to one surface, so outlines, edges between faces and the lines where solids cross are staircases. With `samples: 4` or `8`, each sample of a pixel keeps its own depth and colour, and they are added up as light before the display curve. The light on a surface is still worked out once for each triangle that reaches a pixel, so four samples cost far less than drawing at twice the size. Without a `background`, alpha is the covered share of the pixel, and its colour is the solid's own; the surface that `present` draws on then mixes the two as display values, so give `background` when the frame fills the picture. `depth` holds the nearest depth in the pixel. Four samples keep some 50 more bytes a pixel, about 100 MB at 1920 x 1080, and eight about 80. Shadow edges depend on `shadowSize`, and the detail of a texture on its mip level: samples change neither.
+
 Make meshes and textures in a build stage. Meshes and textures are plain data, so a structured clone of a solved state, as a build worker returns, draws as the original does. Size the renderer in device pixels, not design units: an export at 2x scales the surface, and a design-size frame drawn there is blurred. Keep the latest renderer at module scope, outside `state`, replacing it when the pixel size changes so a continuous `detail` param does not pile up old buffers. A renderer holds functions (`render` and `present`), so storing one in `state` makes `state` non-cloneable and causes a pooled film export to fall back to one thread; at module scope, each frame worker keeps its own renderer:
 
 ```js
@@ -1761,7 +1763,7 @@ module.exports = {
   draw(g, state, t) {
     const k = g.getTransform ? g.getTransform().a : 1, pw = Math.round(W * k), ph = Math.round(H * k);
     const key = pw + 'x' + ph;
-    if (!cached || cached.key !== key) cached = { key, r: createRenderer(pw, ph) };
+    if (!cached || cached.key !== key) cached = { key, r: createRenderer(pw, ph, { samples: 4 }) };
     const { r } = cached;
     const cam = camera({ eye: orbit(t), target: [0, 0, 1], lens: 40, frame: [0, 0, W, H] });
     r.render(state.meshes, cam, { frame: [0, 0, W, H], light: { dir: [-0.6, -0.3, 0.55] } });
@@ -1778,7 +1780,7 @@ Limits to plan for:
 - **Grazing surfaces blur.** The mip level follows the faster of the two screen directions (isotropic filtering), so a surface seen almost edge-on fades to its mean colour. A `mipBias` under 0 keeps it sharper and lets it shimmer.
 - **Mipmaps calm detail, not patterns.** Texture detail smaller than a pixel holds still as the camera moves. Large high-contrast patterns that sweep fast across the frame can still flash: check the film's [flash count](#the-exports-flash-count).
 
-Run `node --test tests/raster3d.test.js` for the camera fit of boxes, placed cylinders and lofts, cloned meshes, shared edges, culling, sky and ground light, smooth sides, depth, near-plane cut, perspective texture, mip level, odd-size mipmaps, `'cylindrical'` texture, shadow fit and its soft edge, cracks, `present` and refusals.
+Run `node --test tests/raster3d.test.js` for the camera fit of boxes, placed cylinders and lofts, cloned meshes, shared edges, culling, sky and ground light, smooth sides, depth, near-plane cut, perspective texture, mip level, odd-size mipmaps, `'cylindrical'` texture, shadow fit and its soft edge, cracks, smooth edges and crossings, seams, samples added up as light, alpha as covered share, `present` and refusals.
 
 ## Soundtrack
 
