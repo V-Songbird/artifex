@@ -177,6 +177,8 @@ test('check: the facts that fail a call are the replay, a flash over the limit, 
   ]);
   assert.deepEqual(check.failures({ frames: { error: 'no frame' }, sound: { error: 'no decoder' } }), ['strip not drawn: no frame', 'soundtrack not decoded: no decoder']);
   assert.deepEqual([check.failures({ marks: 0 }), check.failures({ marks: 1 })], [['the drawing is empty: it paints no mark'], []]);
+  assert.deepEqual([check.failures({ marks: 1, showing: 0 }), check.failures({ marks: 3, showing: 0 })],
+    [['the drawing is empty: its one mark does not show on the sheet'], ['the drawing is empty: none of its 3 marks shows on the sheet']]);
   assert.deepEqual(check.emptyCells([{ frame: 0, detail: STRIP_RULES.floor }, { frame: 12, detail: STRIP_RULES.floor - 0.0001 }], 24), [{ frame: 12, seconds: 0.5, detail: 0.0049 }]);
   assert.deepEqual(check.emptyCells([{ frame: 0, detail: 0 }], null), [{ frame: 0, detail: 0 }]);
 });
@@ -316,4 +318,28 @@ test('still --check: the strip and the replay run in the launch that drew the PN
   assert.deepEqual(rec.looks, { strip: { path: path.join(dir, 's.png.strip.png'), width: 320, height: 443 } });
   assert.deepEqual(rec.checks.failed, ['frame 0 is empty: detail 0 under 0.005']);
   assert.equal(rec.outputs.length, 2);
+});
+
+test('still: an SVG that shows nothing is saved with a warning, on its line and in the record', async (t) => {
+  const dir = folder(t);
+  const save = async (name, draw, ...more) => {
+    fs.writeFileSync(path.join(dir, name + '.cjs'), `module.exports = { name: '${name}', size: { w: 40, h: 30 }, outputs: ['raster', 'vector'], time: { duration: 1, hz: 2 }, draw(g, s, t) { ${draw} } };`);
+    let record;
+    const { errors } = await captured(async () => { record = await still.main(['./' + name + '.cjs', '--out', name + '.svg', '--json', ...more], undefined, dir, () => {}); });
+    assert.equal(exitCode(), undefined, name);
+    return { outputs: record.outputs, told: errors.filter((line) => line.startsWith('still: warning: ')) };
+  };
+  for (const [name, draw, warning] of [
+    ['bare', '', 'the drawing is empty: it paints no mark'],
+    ['away', 'g.fillRect(50, 0, 9, 9);', 'the drawing is empty: its one mark does not show on the sheet'],
+    ['here', 'g.fillRect(5, 5, 9, 9);', undefined],
+  ]) {
+    const { outputs, told } = await save(name, draw);
+    assert.equal(outputs[0].warning, warning, name);
+    assert.deepEqual(told, warning ? ['still: warning: ' + warning] : [], name);
+    assert.ok(fs.existsSync(outputs[0].path), name);
+  }
+  // Of several seconds, only the frame that shows nothing is named.
+  const { outputs, told } = await save('leaves', 'g.fillRect(t > 0 ? 50 : 5, 5, 9, 9);', '--at', '0,0.5');
+  assert.deepEqual([outputs.map((o) => o.warning !== undefined), told.length], [[false, true], 1]);
 });

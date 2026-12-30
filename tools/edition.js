@@ -8,7 +8,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { parseArgs, isDeepStrictEqual } = require('node:util');
 const { cli, success } = require('./record.js');
 const { callerDirectory, loadExternal, slash, quote, hint } = require('./piece-input.js');
-const { compareFiles, describe, marksOf } = require('./lib/changes.js');
+const { compareFiles, describe, svgFacts } = require('./lib/changes.js');
 const { settings, recipeOptions } = require('./lib/settings.js');
 const { bundle, html, checkParses } = require('./build-page.js');
 const replayMod = require('./replay.js');
@@ -573,7 +573,7 @@ async function build(opts, cwd, dir, prior, copies) {
   // The last line is the record, whatever the piece itself printed. A fact that fails the check, such as an empty frame, is told and never stops the save.
   const drawn = format === 'svg' ? null : jsonLine(result.stdout);
   if (result.status !== 0 && !drawn?.checks?.failed.length) throw refuse(result.stderr.trim() || 'export failed');
-  const { ms, ...checks } = format === 'svg' ? withFailures({ marks: marksOf(fs.readFileSync(path.join(dir, art), 'utf8')).length })
+  const { ms, ...checks } = format === 'svg' ? withFailures(svgFacts(fs.readFileSync(path.join(dir, art), 'utf8')))
     : drawn.checks ?? (format === 'mp4' ? withFailures(exportFacts(drawn, drawn.decoded)) : {});
   // The report names the temporary directory, so the receipt keeps its facts. A film's strip and its soundtrack's picture stay, to look at.
   fs.rmSync(path.join(dir, art + '.json'), { force: true });

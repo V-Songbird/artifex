@@ -2,6 +2,7 @@
 
 /*@LAYOUT_INDEX
  * What stayed and what changed between two saved versions of one artwork.
+ *   svgFacts      how many marks an SVG holds, and whether any shows on its sheet
  *   svgChange     marks, matched one by one in Node, whatever order they are in
  *   pngChange     pixels, compared in Node, past the noise of a GPU redraw
  *   filmChange    encoded frames and sound in Node, then decoded frames in Edge
@@ -32,10 +33,12 @@ const PIXEL_LEVELS = 4;
 // tiles moved by over 19.
 const TILE = 16;
 const TILE_LEVELS = 7;
-const FILM_FRAMES = 24;
+const FILM_FRAMES = 48;
+// The changed stretches a sentence names one by one; the record holds them all.
+const STRETCHES = 6;
 
-/** The painted marks of an SVG this library wrote, each with the clips and gradients it draws through in place of their numbered names. */
-function marksOf(svg) {
+/** The painted marks of an SVG this library wrote, each `{ clips, tag }` with the clips and gradients it draws through in place of their numbered names. */
+function paintedIn(svg) {
   const defs = new Map();
   for (const [whole, , id] of svg.matchAll(/<(clipPath|linearGradient|radialGradient) id="([^"]+)".*?<\/\1>/gs)) defs.set(id, whole.replace(` id="${id}"`, ''));
   const resolved = (tag) => tag.replace(/url\(#([^)]+)\)/g, (name, id) => defs.get(id) ?? name);
@@ -43,9 +46,56 @@ function marksOf(svg) {
   for (const [tag] of svg.slice(svg.lastIndexOf('</defs>') + 1).matchAll(/<(?:rect|path) [^>]*\/>|<g [^>]*>|<\/g>/g)) {
     if (tag === '</g>') clips.pop();
     else if (tag.startsWith('<g ')) clips.push(resolved(tag));
-    else marks.push(clips.join('') + resolved(tag));
+    else marks.push({ clips: [...clips], tag: resolved(tag) });
   }
   return marks;
+}
+
+/** Each painted mark of `svg` as one text, equal for two marks that paint the same. */
+const marksOf = (svg) => paintedIn(svg).map(({ clips, tag }) => clips.join('') + tag);
+
+/** A box, [left, top, right, bottom], that holds every point of the path data `d`: a curve by its control points, an arc by its two radii. */
+function pathBox(d) {
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [, command, list] of d.matchAll(/([MLCA])([^MLCAZ]*)/g)) {
+    const v = (list.match(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/g) ?? []).map(Number);
+    const reach = command === 'A' ? 2 * Math.max(v[0], v[1]) : 0;
+    for (let i = command === 'A' ? 5 : 0; i + 1 < v.length; i += 2) {
+      box[0] = Math.min(box[0], v[i] - reach); box[1] = Math.min(box[1], v[i + 1] - reach);
+      box[2] = Math.max(box[2], v[i] + reach); box[3] = Math.max(box[3], v[i + 1] + reach);
+    }
+  }
+  return box;
+}
+
+/**
+ * `{ marks }`, how many marks an SVG this library wrote paints, with
+ * `showing: 0` when it paints some and none can show: each is wholly
+ * transparent, or lies outside the sheet or a clip it draws through. Boxes
+ * decide, so a mark they cannot rule out counts as showing.
+ */
+function svgFacts(svg) {
+  const marks = paintedIn(svg), sheet = /^<svg [^>]*viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg);
+  const attribute = (tag, name) => new RegExp(` ${name}="([^"]*)"`).exec(tag)?.[1];
+  const shows = ({ clips, tag }) => {
+    const d = attribute(tag, 'd');
+    const paint = attribute(tag, 'stroke') === undefined ? 'fill' : 'stroke';
+    if (attribute(tag, paint) === 'transparent' || attribute(tag, paint + '-opacity') === '0') return false;
+    // The one mark without path data is the sheet's own ground.
+    if (d === undefined) return true;
+    // A mitred corner reaches past its line by up to the limit, 10 unless the mark says so.
+    const pad = paint === 'stroke' ? Number(attribute(tag, 'stroke-width') ?? 1) / 2 * Math.max(2, Number(attribute(tag, 'stroke-miterlimit') ?? 10)) : 0;
+    const [left, top, right, bottom] = pathBox(d);
+    let seen = [Math.max(0, left - pad), Math.max(0, top - pad), Math.min(Number(sheet[1]), right + pad), Math.min(Number(sheet[2]), bottom + pad)];
+    for (const clip of clips) {
+      const cut = attribute(clip, 'd');
+      if (cut === undefined) continue;
+      const box = pathBox(cut);
+      seen = [Math.max(seen[0], box[0]), Math.max(seen[1], box[1]), Math.min(seen[2], box[2]), Math.min(seen[3], box[3])];
+    }
+    return seen[0] < seen[2] && seen[1] < seen[3];
+  };
+  return { marks: marks.length, ...(marks.length > 0 && sheet && !marks.some(shows) && { showing: 0 }) };
 }
 
 /** The width and height an SVG's root states, with their units. */
@@ -185,11 +235,90 @@ function readFilm(bytes) {
 }
 
 /**
+ * Where two films of `shared` frames can show different pictures: `runs`, each
+ * [first, last], and `edges`, the frames whose own bytes differ. A frame is
+ * drawn over the ones before it back to its key frame, so after an unequal
+ * frame every picture is in doubt until a key frame with equal bytes. Films
+ * not stored in the order they show are in doubt from end to end.
+ */
+function doubtful(was, now, shared) {
+  const inOrder = !was.video.reordered && !now.video.reordered && Buffer.from(was.video.avcC).equals(now.video.avcC);
+  const starts = [was, now].map(({ video }) => video.keys && new Set(video.keys));
+  const runs = [], edges = [];
+  let doubt = false;
+  for (let i = 0; i < shared; i++) {
+    if (!inOrder || !was.frames[i].equals(now.frames[i])) { edges.push(i); doubt = true; }
+    else if (starts.every((keys) => !keys || keys.has(i + 1))) doubt = false;
+    if (!doubt) continue;
+    if (runs.at(-1)?.[1] === i - 1) runs.at(-1)[1] = i;
+    else runs.push([i, i]);
+  }
+  return { runs, edges };
+}
+
+/** The stretches of `runs` that hold no frame of the set `seen`, each [first, last]. */
+function unlooked(runs, seen) {
+  const out = [];
+  for (const [first, last] of runs) {
+    for (let i = first, from = first; i <= last + 1; i++) {
+      if (i <= last && !seen.has(i)) continue;
+      if (i > from) out.push([from, i - 1]);
+      from = i + 1;
+    }
+  }
+  return out;
+}
+
+const lengthOf = ([first, last]) => last - first + 1;
+
+/**
+ * Up to `most` frames of `runs` to look at, in order. Where few bytes differ, a
+ * change starts or ends at one of `edges`, so each is looked at with the frame
+ * before it, and so is the last frame of each run. The rest are shared among
+ * the runs by length, at even steps from the first frame of each, and what is
+ * left over goes to the middle of the longest stretch still not looked at.
+ */
+function framesToSee({ runs, edges }, most = FILM_FRAMES) {
+  if (!runs.length) return [];
+  const firsts = new Set(runs.map(([first]) => first));
+  const near = new Set([...edges.flatMap((i) => (firsts.has(i) ? [i] : [i - 1, i])), ...runs.map(([, last]) => last)]);
+  const chosen = near.size <= most / 2 ? near : new Set();
+  const left = most - chosen.size;
+  // More runs than frames to look at: even steps through all of them end to end, so a long run is never passed over for short ones.
+  if (runs.length > left) {
+    const total = runs.reduce((all, run) => all + lengthOf(run), 0);
+    let at = 0, before = 0;
+    return Array.from({ length: left }, (_, k) => {
+      const step = Math.floor(k * total / left);
+      while (step >= before + lengthOf(runs[at])) before += lengthOf(runs[at++]);
+      return runs[at][0] + step - before;
+    });
+  }
+  const shares = runs.map((run) => ({ first: run[0], length: lengthOf(run), count: 1 }));
+  for (let n = shares.length; n < left; n++) {
+    const widest = shares.reduce((a, b) => (b.length / b.count > a.length / a.count ? b : a));
+    if (widest.count === widest.length) break;
+    widest.count++;
+  }
+  for (const { first, length, count } of shares) for (let k = 0; k < count; k++) chosen.add(first + Math.floor(k * length / count));
+  while (chosen.size < most) {
+    const rest = unlooked(runs, chosen);
+    if (!rest.length) break;
+    const [first, last] = rest.reduce((a, b) => (lengthOf(b) > lengthOf(a) ? b : a));
+    chosen.add(Math.floor((first + last) / 2));
+  }
+  return [...chosen].sort((a, b) => a - b);
+}
+
+/**
  * Two MP4 films. One browser encodes one film to the same bytes every time, so
- * equal bytes are an equal frame, or an equal soundtrack when they are heard at
- * equal times, and the frames before the first unequal one need no browser. From there on, up to FILM_FRAMES are
- * decoded and compared through `open`, check-browser's withEdge. Frames count
- * from 1, as edition --frame counts them. The box is as inPiece leaves it.
+ * equal bytes back to a key frame are an equal frame, or an equal soundtrack
+ * when they are heard at equal times, and need no browser. Of the others, up to
+ * FILM_FRAMES are decoded and compared through `open`, check-browser's withEdge.
+ * `stretches` holds each run of changed frames with its own box, no unchanged
+ * frame seen inside it, and `seen`, how many of its frames were looked at. `unseen` counts the frames not looked at and `gap` the
+ * most of them in a row. Frames
+ * count from 1, as edition --frame counts them. Boxes are as inPiece leaves them.
  */
 async function filmChange(before, after, open, width) {
   const was = readFilm(before), now = readFilm(after);
@@ -201,15 +330,13 @@ async function filmChange(before, after, open, width) {
   if (was.video.width !== size[0] || was.video.height !== size[1]) return { ...change, size, resizedFrom: [was.video.width, was.video.height] };
   if (was.hz !== now.hz) return { ...change, size, retimedFrom: was.hz };
   const shared = Math.min(was.frames.length, now.frames.length);
-  // Samples lie in the order they decode in, which is the order they show in unless the track is reordered.
-  const inOrder = !was.video.reordered && !now.video.reordered && Buffer.from(was.video.avcC).equals(now.video.avcC);
-  let identical = 0;
-  while (inOrder && identical < shared && was.frames[identical].equals(now.frames[identical])) identical++;
-  Object.assign(change, { size, identical, compared: 0, changed: [], box: null });
-  const later = shared - identical;
-  if (!later) return change;
-  const count = Math.min(FILM_FRAMES, later);
-  const frames = Array.from({ length: count }, (_, k) => identical + (count > 1 ? Math.round(k * (later - 1) / (count - 1)) : 0));
+  const doubt = doubtful(was, now, shared), { runs } = doubt;
+  const same = shared - runs.reduce((all, [first, last]) => all + last - first + 1, 0);
+  Object.assign(change, { size, identical: runs[0]?.[0] ?? shared, same, compared: 0, changed: [], box: null, stretches: [] });
+  if (!runs.length) return change;
+  const frames = framesToSee(doubt);
+  const passed = unlooked(runs, new Set(frames)).map(lengthOf);
+  Object.assign(change, { unseen: passed.reduce((all, n) => all + n, 0), gap: passed.reduce((most, n) => Math.max(most, n), 0) });
   const page = '<!doctype html><meta charset="utf-8"><title>edition</title>';
   const rows = await open(page, { command: 'edition', file: Buffer.concat([before, after]), timeoutMs: TIMEOUT_MS + frames.length * 1000 }, async (client, context) => {
     await waitFor(client, context, 'document.readyState === "complete"');
@@ -219,18 +346,23 @@ async function filmChange(before, after, open, width) {
     return found;
   });
   change.compared = rows.length;
+  const runOf = (frame) => runs.findIndex(([, last]) => frame <= last);
   rows.forEach((box, i) => {
     if (!box) return;
-    change.changed.push(frames[i] + 1);
+    const frame = frames[i] + 1;
+    change.changed.push(frame);
     change.box = union(change.box, box);
+    const open = i > 0 && rows[i - 1] && runOf(frames[i - 1]) === runOf(frames[i]) && change.stretches.at(-1);
+    if (open) Object.assign(open, { to: frame, seen: open.seen + 1, box: union(open.box, box) });
+    else change.stretches.push({ from: frame, to: frame, seen: 1, box });
   });
   return inPiece(change, width);
 }
 
-/** `change` with its box in the piece's own units, `width` of them across the picture, rounded outwards. */
+/** `change` with its boxes in the piece's own units, `width` of them across the picture, rounded outwards. */
 function inPiece(change, width = change.size[0]) {
   const scale = change.size[0] / width;
-  if (change.box) change.box = change.box.map((v, i) => (i < 2 ? Math.floor(v / scale) : Math.ceil((v + 1) / scale) - 1));
+  for (const held of [change, ...(change.stretches ?? [])]) if (held.box) held.box = held.box.map((v, i) => (i < 2 ? Math.floor(v / scale) : Math.ceil((v + 1) / scale) - 1));
   return change;
 }
 
@@ -258,7 +390,7 @@ const plural = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 function describe(change, name) {
   const says = (text) => `Compared with ${name}: ${text}${SOUND[change.sound] ?? ''}`;
   const { unit, size, resizedFrom, before, after, box } = change;
-  const inside = box && `inside x ${box[0]} to ${box[2]}, y ${box[1]} to ${box[3]}`;
+  const within = (b) => `inside x ${b[0]} to ${b[2]}, y ${b[1]} to ${b[3]}`, inside = box && within(box);
   if (change.unknown) return says(`UNKNOWN, the two were not measured: ${change.unknown}.`);
   if (unit === 'marks') {
     const { kept, reordered } = change;
@@ -274,12 +406,16 @@ function describe(change, name) {
     const kept = 100 * (1 - changed / (size[0] * size[1]));
     return says(`${kept > 99.9 ? 'over 99.9' : kept.toFixed(1)}% of the pixels stayed ${near ? `the same to within ${PIXEL_LEVELS} levels of 255` : 'exactly the same'}, and every ${near ? 'larger ' : ''}change is ${inside}.`);
   }
-  const { hz, identical, compared, changed, retimedFrom } = change;
+  const { hz, identical, same, compared, changed, stretches, unseen, gap, retimedFrom } = change;
   const length = before / (retimedFrom ?? hz) === after / hz ? '' : ` It runs ${(after / hz).toFixed(2)} s instead of ${(before / (retimedFrom ?? hz)).toFixed(2)} s.`;
   if (retimedFrom) return says(`the film went from ${retimedFrom} to ${hz} frames a second, so its frames were not compared.${length}`);
   if (!compared) return says(`${before === after ? 'every frame is' : `the ${plural(identical, 'frame')} they share are`} identical.${length}`);
-  const start = identical ? `the first ${identical === 1 ? 'frame is' : `${identical} frames are`} identical. Of ${compared} later` : `of ${compared}`;
-  return says(`${start} frames compared, ${changed.length || 'none'} changed by more than ${TILE_LEVELS} levels of 255${changed.length ? `, ${inside}` : ''}.${length}`);
+  const start = same > identical ? `${same} of the ${Math.min(before, after)} frames are identical. Of ${compared} other`
+    : identical ? `the first ${identical === 1 ? 'frame is' : `${identical} frames are`} identical. Of ${compared} later` : `of ${compared}`;
+  const named = stretches.slice(0, STRETCHES).map(({ from, to, seen, box: b }) => `${from === to ? `frame ${from}` : `frames ${from} to ${to}`}${seen <= to - from ? ` (${seen} looked at)` : ''} ${within(b)}`);
+  if (stretches.length > STRETCHES) named.push(`and ${stretches.length - STRETCHES} more up to frame ${changed.at(-1)}, all ${inside}`);
+  const limit = unseen ? ` Another ${plural(unseen, 'frame')} that may differ ${unseen === 1 ? 'was' : 'were'} not looked at, so a change that lasts ${gap === 1 ? 'one frame' : `${gap} frames or fewer`} can be missed.` : '';
+  return says(`${start} frames compared, ${changed.length || 'none'} changed by more than ${TILE_LEVELS} levels of 255${named.length ? `: ${named.join('; ')}` : ''}.${limit}${length}`);
 }
 
 /**
@@ -295,4 +431,4 @@ function earlier(text, file, cwd, refuse) {
   return at;
 }
 
-module.exports = { marksOf, svgChange, pngChange, filmChange, filmBoxes, compareFiles, describe, earlier };
+module.exports = { svgFacts, framesToSee, svgChange, pngChange, filmChange, filmBoxes, compareFiles, describe, earlier };

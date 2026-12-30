@@ -34,8 +34,8 @@ const { timeoutArg, rasterArg, withRaster, TIMEOUT_MS } = require('./check-brows
 const { callerDirectory, shown, quote, hint, resolvePiece, sessionInput, autoSessionInput, scriptArg, scriptedSessionInput, smallTargetsLine, keepSessionBeside } = require('./piece-input.js');
 const { settings, settingsText } = require('./lib/settings.js');
 const { success, cli } = require('./record.js');
-const { parseCheck, stillChecks, checkLine } = require('./check-run.js');
-const { compareFiles, describe, earlier } = require('./lib/changes.js');
+const { parseCheck, stillChecks, checkLine, failures } = require('./check-run.js');
+const { svgFacts, compareFiles, describe, earlier } = require('./lib/changes.js');
 
 const USAGE = 'usage: artifex still <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--set control=value ...] [--at s[,s...]] [--scale k] [--box WxH] [--plot 21cm|8.5in] [--against earlier.png|svg]'
   + ' [--session file.session.json | --events rows.json --ticks N] [--check[=strip,replay]] [--edge PATH] [--raster gpu|software] [--timeout-ms N] [--headed] [--json]';
@@ -295,6 +295,10 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
     const frame = target.piece.time ? `, the frame at ${at} s; artifex film saves the whole film` : '';
     say(`still: ${shown(file)}: ${manifest.piece} seed ${manifest.seed}${target.params ? ' with ' + settingsText(target.params) : ''}${options.box ? ` at box ${manifest.size.w}x${manifest.size.h}` : ''}${manifest.scale ? ' at scale ' + manifest.scale : ''}${plotText(plot)}${frame}. Check it with ${hint('replay', quote(here(file)), ...from)}`);
     for (const line of monotonyLines(monotony)) say(line);
+    // Told and never stops the save: an SVG that shows nothing.
+    const [warning] = options.svg ? failures(svgFacts(bytes.toString('utf8'))) : [];
+    if (warning) say('still: warning: ' + warning);
+    return warning && { warning };
   };
   // --raster in the record: software was confirmed in the page to draw in memory.
   const rastered = options.raster ? { raster: options.raster, ...(options.raster === 'software' && { rasterizer: 'memory' }) } : {};
@@ -303,9 +307,9 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   // Several seconds: a file each, listed with its second and 0-based frame.
   if (target.frames) {
     const outputs = target.frames.map((f, i) => {
-      keep(f.file, drawn[i], f.at);
+      const told = keep(f.file, drawn[i], f.at);
       const monotony = drawn[i].monotony;
-      return { path: f.file, at: f.at, frame: f.frame, bytes: drawn[i].bytes.length, ...size, ...(drawn[i].plot && { plot: drawn[i].plot }), ...(monotony && monotony.length && { monotony }) };
+      return { path: f.file, at: f.at, frame: f.frame, bytes: drawn[i].bytes.length, ...size, ...(drawn[i].plot && { plot: drawn[i].plot }), ...(monotony && monotony.length && { monotony }), ...told };
     });
     if (!options.json) return undefined;
     const record = success('still', { piece: drawn[0].manifest.piece, seed: drawn[0].manifest.seed, ...(target.params && { params: drawn[0].manifest.params }), at: options.at, ...rastered, outputs, ms: { total: Date.now() - started } });
@@ -313,7 +317,7 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
     return JSON.parse(record);
   }
   const { bytes, manifest, monotony, plot, checked = null } = drawn;
-  keep(target.file, drawn, options.at);
+  const told = keep(target.file, drawn, options.at);
   // Replay reads a session's frame beside the session it was played from.
   if (target.session) keepSessionBeside(target.session);
   let small = target.session && target.session.smallTargets ? target.session.smallTargets : null;
@@ -338,7 +342,7 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   const record = success('still', {
     ok: !(checked && checked.checks.failed.length),
     piece: manifest.piece, seed: manifest.seed, ...(target.params && { params: manifest.params }), at: options.at, ...rastered,
-    outputs: [{ path: target.file, bytes: bytes.length, ...size, ...(plot && { plot }) },
+    outputs: [{ path: target.file, bytes: bytes.length, ...size, ...(plot && { plot }), ...told },
       ...(strip ? [{ path: stripFile, bytes: fs.statSync(stripFile).size, width: strip.width, height: strip.height }] : [])],
     ms: { total: Date.now() - started },
     ...(monotony && monotony.length && { monotony }),

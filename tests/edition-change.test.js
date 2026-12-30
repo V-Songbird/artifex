@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { main } = require('../tools/edition.js');
-const { svgChange, pngChange, filmChange, filmBoxes, compareFiles, describe } = require('../tools/lib/changes.js');
+const { svgFacts, framesToSee, svgChange, pngChange, filmChange, filmBoxes, compareFiles, describe } = require('../tools/lib/changes.js');
 const { withSeekFrame } = require('../tools/lib/film-frame.js');
 const { VectorSurface } = require('../core/surface-vector.js');
 const { muxMp4, aacConfig } = require('../core/film.js');
@@ -156,21 +156,23 @@ test('pixels are compared past the noise of a redraw, and the box holds every ch
   assert.equal(describe(resized, 'v1'), 'Compared with v1: the picture went from 20 x 10 to 10 x 20 pixels, so nothing in it was compared.');
 });
 
-const film = ({ frames = 60, from = frames, tone = 1, width = 64, hz = 30, still = false } = {}) => Buffer.from(muxMp4({
-  video: { width, height: 48, timescale: hz * 1000, delta: 1000, avcC: EDGE_AVCC, samples: Array.from({ length: frames }, (_, i) => ({ data: Uint8Array.of(0, 0, 0, 4, 0x41, i & 255, i >= from ? 7 : 0, 9), key: i === 0 })) },
+const film = ({ frames = 60, from = frames, odd = (i) => i >= from, gop = frames, tone = 1, width = 64, hz = 30, still = false } = {}) => Buffer.from(muxMp4({
+  video: { width, height: 48, timescale: hz * 1000, delta: 1000, avcC: EDGE_AVCC, samples: Array.from({ length: frames }, (_, i) => ({ data: Uint8Array.of(0, 0, 0, 4, 0x41, i & 255, odd(i) ? 7 : 0, 9), key: i % gop === 0 })) },
   audio: still ? null : { sampleRate: 48000, channels: 2, asc: aacConfig(48000, 2), bitrate: 128000, priming: 0, samples: Array.from({ length: Math.ceil(frames / hz * 48000 / 1024) }, (_, i) => Uint8Array.of(0x21, i & 255, tone)) },
 }));
 
+// Stands for the page: `boxOf` gives what differs in each frame it is asked for, noted in `asked`.
+const pageWhere = (boxOf, asked = []) => async (page, options, work) => work({ send: async (method, { expression } = {}) => {
+  if (method !== 'Runtime.evaluate') return {};
+  if (!expression.includes('filmBoxes')) return { result: { value: true } };
+  const frames = JSON.parse(/\)\(\d+, (\[[^\]]*\])/.exec(expression)[1]);
+  asked.push({ frames, bytes: options.file.length });
+  return { result: { value: frames.map(boxOf) } };
+}, on() {}, off() {} }, { errors: [], version: {} });
+
 test('films say how much is byte for byte the same before a browser is asked for the rest', async () => {
   const asked = [];
-  // Stands for the page: the named frames from 40 on differ, in one tile.
-  const open = async (page, options, work) => work({ send: async (method, { expression } = {}) => {
-    if (method !== 'Runtime.evaluate') return {};
-    if (!expression.includes('filmBoxes')) return { result: { value: true } };
-    const frames = JSON.parse(/\)\(\d+, (\[[^\]]*\])/.exec(expression)[1]);
-    asked.push({ frames, bytes: options.file.length });
-    return { result: { value: frames.map((f) => (f >= 40 ? [16, 8, 23, 15] : null)) } };
-  }, on() {}, off() {} }, { errors: [], version: {} });
+  const open = pageWhere((f) => (f >= 40 ? [16, 8, 23, 15] : null), asked);
   const none = () => assert.fail('no browser is needed');
   assert.equal(describe(await filmChange(film(), film(), none), 'v1'), 'Compared with v1: every frame is identical. The soundtrack is identical.');
   assert.equal(describe(await filmChange(film({ frames: 30 }), film(), none), 'v1'),
@@ -180,13 +182,102 @@ test('films say how much is byte for byte the same before a browser is asked for
   assert.match(describe(await filmChange(film({ still: true }), film(), none), 'v1'), /every frame is identical\. It gained a soundtrack\./);
   const change = await filmChange(film(), film({ from: 20, tone: 2 }), open);
   assert.equal(change.identical, 20);
-  assert.equal(change.compared, 24);
+  assert.deepEqual([change.compared, change.unseen], [40, 0]);
   assert.deepEqual([asked[0].frames[0], asked[0].frames.at(-1), asked[0].bytes], [20, 59, film().length + film({ from: 20, tone: 2 }).length]);
-  assert.ok(change.changed.every((f) => f > 40) && change.changed.includes(60));
-  assert.equal(describe(change, 'v1'), `Compared with v1: the first 20 frames are identical. Of 24 later frames compared, ${change.changed.length} changed by more than 7 levels of 255, inside x 16 to 23, y 8 to 15. The soundtrack changed or was encoded again.`);
+  assert.deepEqual(change.stretches, [{ from: 41, to: 60, seen: 20, box: [16, 8, 23, 15] }]);
+  assert.equal(describe(change, 'v1'), 'Compared with v1: the first 20 frames are identical. Of 40 later frames compared, 20 changed by more than 7 levels of 255: frames 41 to 60 inside x 16 to 23, y 8 to 15. The soundtrack changed or was encoded again.');
   // A film drawn at 2.5 pixels for each of the piece's own units names the place in those units, rounded outwards.
-  assert.deepEqual((await filmChange(film(), film({ from: 20 }), open, 25.6)).box, [6, 3, 9, 6]);
-  assert.equal(describe({ ...change, identical: 0, compared: 3, changed: [], box: null, sound: 'none' }, 'v1'), 'Compared with v1: of 3 frames compared, none changed by more than 7 levels of 255.');
+  const scaled = await filmChange(film(), film({ from: 20 }), open, 25.6);
+  assert.deepEqual([scaled.box, scaled.stretches[0].box], [[6, 3, 9, 6], [6, 3, 9, 6]]);
+  assert.equal(describe({ ...change, identical: 0, same: 0, compared: 3, changed: [], stretches: [], box: null, sound: 'none' }, 'v1'), 'Compared with v1: of 3 frames compared, none changed by more than 7 levels of 255.');
+});
+
+// A film of 480 frames with a key frame every 60, as Edge wrote one of 16 s: a
+// wanted change in frames 0 to 29 and an accident in frames 210 to 227.
+const WANTED = [32, 0, 39, 7], ACCIDENT = [8, 40, 15, 47];
+const twoChanges = (f) => (f < 30 ? WANTED : f >= 210 && f < 228 ? ACCIDENT : null);
+
+test('a second change far from the wanted one is named with its own frames and place', async () => {
+  const asked = [], calm = { frames: 480, gop: 60, still: true };
+  // Edge wrote other bytes only where a change starts or ends.
+  const change = await filmChange(film(calm), film({ ...calm, odd: (i) => [0, 1, 30, 210, 228].includes(i) }), pageWhere(twoChanges, asked));
+  assert.deepEqual(change.stretches.map(({ from, to, box }) => ({ from, to, box })), [{ from: 1, to: 30, box: WANTED }, { from: 211, to: 228, box: ACCIDENT }]);
+  assert.deepEqual([change.identical, change.same, change.compared, change.unseen], [0, 390, 48, 42]);
+  // Pictures in doubt end at the next key frame, so no frame is asked for past it.
+  assert.ok(asked[0].frames.every((f) => f < 60 || (f >= 210 && f < 240)));
+  assert.match(describe(change, 'v1'), /^Compared with v1: 390 of the 480 frames are identical\. Of \d+ other frames compared, \d+ changed by more than 7 levels of 255: frames 1 to 30 \(\d+ looked at\) inside x 32 to 39, y 0 to 7; frames 211 to 228 \(\d+ looked at\) inside x 8 to 15, y 40 to 47\. Another 42 frames that may differ were not looked at, so a change that lasts \d frames or fewer can be missed\.$/);
+  // Every frame in doubt is looked at when they fit, so a change in one of them alone is seen, wherever it lies.
+  const few = { frames: 48, still: true };
+  for (const only of [23, 47]) {
+    const one = await filmChange(film(few), film({ ...few, odd: (i) => i === 0 }), pageWhere((f) => (f === only ? WANTED : null)));
+    assert.deepEqual([one.compared, one.unseen, one.changed], [48, 0, [only + 1]]);
+  }
+  // Without a key frame, equal bytes after an unequal frame still draw over another picture.
+  const open = await filmChange(film({ still: true }), film({ still: true, odd: (i) => i === 5 }), pageWhere((f) => (f >= 5 ? WANTED : null)));
+  assert.deepEqual([open.identical, open.same, open.stretches], [5, 5, [{ from: 6, to: 60, seen: 48, box: WANTED }]]);
+});
+
+test('a film whose bytes differ everywhere is compared at a bounded number of frames, and the reply says how short a change can be missed', async () => {
+  const noisy = (frames) => ({ frames, gop: 60, still: true }), grain = (i) => i % 60 !== 0;
+  const change = await filmChange(film(noisy(480)), film({ ...noisy(480), odd: grain }), pageWhere(twoChanges));
+  assert.deepEqual([change.compared, change.unseen, change.gap], [48, 472 - 48, 9]);
+  assert.deepEqual(change.stretches.map(({ box }) => box), [WANTED, ACCIDENT]);
+  assert.match(describe(change, 'v1'), /Another 424 frames that may differ were not looked at, so a change that lasts 9 frames or fewer can be missed\.$/);
+  // Two changes on either side of frames not looked at read as one stretch, which says how few of its frames were.
+  const apart = await filmChange(film(noisy(480)), film({ ...noisy(480), odd: grain }), pageWhere((f) => (f === 1 || f === 10 ? WANTED : null)));
+  assert.deepEqual(apart.stretches, [{ from: 2, to: 11, seen: 2, box: WANTED }]);
+  assert.match(describe(apart, 'v1'), /: frames 2 to 11 \(2 looked at\) inside x 32 to 39, y 0 to 7\. Another/);
+  // Wherever a change one frame longer than that lies, a frame of it is looked at.
+  const asked = [];
+  await filmChange(film(noisy(480)), film({ ...noisy(480), odd: grain }), pageWhere(() => null, asked));
+  for (let at = 0; at + 10 <= 480; at++) {
+    if (Array.from({ length: 10 }, (_, i) => at + i).some((f) => f % 60 === 0)) continue;
+    assert.ok(asked[0].frames.some((f) => f >= at && f < at + 10), 'a change from frame ' + at);
+  }
+  // More stretches between key frames than frames to look at: whole ones are passed over, and that is said.
+  const long = await filmChange(film(noisy(6000)), film({ ...noisy(6000), odd: grain }), pageWhere(() => null));
+  assert.deepEqual([long.compared, long.unseen, long.gap], [48, 5900 - 48, 59]);
+  assert.match(describe(long, 'v1'), /none changed by more than 7 levels of 255\. Another 5852 frames .* 59 frames or fewer can be missed\.$/);
+  // Forty-eight stretches of one frame and one of a thousand: the long one gets its share.
+  const runs = [...Array.from({ length: 48 }, (_, i) => [2 * i, 2 * i]), [100, 1099]];
+  const seen = framesToSee({ runs, edges: runs.flatMap(([first, last]) => [first, last]) });
+  assert.equal(seen.length, 48);
+  assert.ok(seen.filter((f) => f >= 100).length > 40);
+  // Many stretches: the sentence names six and counts the rest, and the record holds each.
+  const blinks = await filmChange(film({ frames: 48, still: true }), film({ frames: 48, still: true, odd: () => true }), pageWhere((f) => (f % 6 < 3 ? WANTED : null)));
+  assert.equal(blinks.stretches.length, 8);
+  assert.match(describe(blinks, 'v1'), /; frames 31 to 33 inside x 32 to 39, y 0 to 7; and 2 more up to frame 45, all inside x 32 to 39, y 0 to 7\.$/);
+});
+
+test('an SVG whose marks cannot show is told from one that shows any', () => {
+  const facts = (steps) => { const g = new VectorSurface({ w: 40, h: 30 }); steps(g); return svgFacts(g.toSVG()); };
+  const cut = (g, x) => { g.beginPath(); g.rect(x, 0, 10, 10); g.clip(); };
+  for (const [what, steps, marks, showing] of [
+    ['no mark', () => {}, 0],
+    ['right of the sheet', (g) => { g.fillRect(40, 0, 9, 9); g.fillRect(90, 0, 9, 9); }, 2, 0],
+    ['over its last column', (g) => g.fillRect(39, 0, 9, 9), 1],
+    ['above the sheet', (g) => g.fillRect(0, -9, 9, 9), 1, 0],
+    ['one of two on the sheet', (g) => { g.fillRect(90, 0, 9, 9); g.fillRect(1, 1, 2, 2); }, 2],
+    ['a line beside the sheet, too thin to reach it', (g) => { g.lineWidth = 1; g.beginPath(); g.moveTo(-6, 0); g.lineTo(-6, 30); g.stroke(); }, 1, 0],
+    ['a line beside the sheet, wide enough to reach it', (g) => { g.lineWidth = 14; g.beginPath(); g.moveTo(-6, 0); g.lineTo(-6, 30); g.stroke(); }, 1],
+    ['a disc far off', (g) => { g.beginPath(); g.arc(-50, 15, 10, 0, 7); g.fill(); }, 1, 0],
+    ['a disc whose ends lie off the sheet and whose body crosses it', (g) => { g.beginPath(); g.arc(-10, 15, 12, Math.PI / 2, -Math.PI / 2, true); g.fill(); }, 1],
+    ['cut away by a clip', (g) => { cut(g, 0); g.fillRect(20, 0, 9, 9); }, 1, 0],
+    ['kept by its clip', (g) => { cut(g, 20); g.fillRect(20, 0, 9, 9); }, 1],
+    ['wholly transparent', (g) => { g.globalAlpha = 0; g.fillRect(1, 1, 9, 9); }, 1, 0],
+  ]) assert.deepEqual(facts(steps), { marks, ...(showing === 0 && { showing }) }, what);
+  assert.equal(svgFacts(new VectorSurface({ w: 40, h: 30 }, { background: '#fff' }).toSVG()).showing, undefined);
+  assert.equal(svgFacts(new VectorSurface({ w: 40, h: 30 }, { background: 'transparent' }).toSVG()).showing, 0);
+  // A line another program wrote without its width is one unit wide.
+  assert.deepEqual(svgFacts('<svg viewBox="0 0 9 9"><path d="M1 1L8 8" fill="none" stroke="#000"/></svg>'), { marks: 1 });
+});
+
+test('a version that shows nothing is saved, and the reply says so', async (t) => {
+  const { said, file, run } = project(t, PIECE.replace("g.fillStyle = '#2b3a55'", "g.translate(500, 0); g.fillStyle = '#2b3a55'"));
+  const saved = await run('--out', 'v1');
+  assert.deepEqual(saved.checks.failed, ['the drawing is empty: none of its 9 marks shows on the sheet']);
+  assert.match(said.at(-1), /edition: checks: 9 marks\. Failed: the drawing is empty: none of its 9 marks shows on the sheet\./);
+  assert.ok(fs.existsSync(file('v1/art.svg')));
 });
 
 test('a soundtrack is identical when its packets, its decoder settings and when it is heard are, whichever tool wrote the film around them', async () => {

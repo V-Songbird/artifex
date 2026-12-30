@@ -263,6 +263,7 @@ function emptyCells(cells, hz) {
 function failures(checks) {
   const out = [];
   if (checks.marks === 0) out.push('the drawing is empty: it paints no mark');
+  else if (checks.showing === 0) out.push(`the drawing is empty: ${checks.marks === 1 ? 'its one mark does not show' : `none of its ${checks.marks} marks shows`} on the sheet`);
   // A comparison that could not run to its end says nothing of the output.
   if (checks.replay && !checks.replay.ok) out.push(('unread' in checks.replay ? 'replay did not finish: ' : 'replay does not match: ') + checks.replay.detail);
   const w = checks.flashes && checks.flashes.worst;
