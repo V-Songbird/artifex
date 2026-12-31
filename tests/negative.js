@@ -14204,6 +14204,27 @@ const MUTATIONS = [
     expect: 'more triangles of varied colour than the card has room for are refused, not tried for ever',
   },
   {
+    why: 'a speck runs over the border of its region',
+    file: 'skills/artifex/styles/paint.js',
+    from: '* s / e + 0.5) * Math.min(1, s * 1.6) * (pass ? pass(u, v) : 1);',
+    to: '* s / e + 0.5) * Math.min(1, s * 1.6);',
+    expect: 'a speck on the border of a region is cut there',
+  },
+  {
+    why: 'hatching without a gap is laid for ever',
+    file: 'skills/artifex/styles/paint.js',
+    from: 'if (!(gap > 0 && gap < Infinity && length[0] >= 0',
+    to: 'if (gap !== 0 && !(gap > 0 && gap < Infinity && length[0] >= 0',
+    expect: 'hatching and specks refuse a count that would never end',
+  },
+  {
+    why: 'a turned tip loses its corners',
+    file: 'skills/artifex/styles/paint.js',
+    from: 'reach = rad * (Math.abs(ca) + Math.abs(sa));',
+    to: 'reach = rad;',
+    expect: 'a tip of your own keeps its corners however it is turned',
+  },
+  {
     why: 'a tooth of endless octaves is summed for ever',
     file: 'skills/artifex/styles/paint.js',
     from: "  if (!Number.isInteger(octaves) || octaves < 1 || octaves > 16) throw",

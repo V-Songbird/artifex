@@ -501,6 +501,8 @@ function sheet(w, h, { seed = 1, ground = '#ffffff' } = {}) {
     }
   }
 
+  // The most specks or strokes one mark may lay.
+  const MOST = 4e7;
   const SPECKS = ['per', 'size', 'stretch', 'angle', 'turn', 'cluster', 'alpha', 'mode', 'inside', 'outside', 'cover', 'hard', 'name'];
   /**
    * Scattered specks: `per` of them in each 100 x 100 pixels of `shape`, `size`
@@ -513,16 +515,17 @@ function sheet(w, h, { seed = 1, ground = '#ffffff' } = {}) {
     const { per = 10, stretch = 1, angle = 0, turn = 0, cluster = null, alpha = 1, cover = 1, hard = 0.8, name = 'specks ' + marks++ } = opt, size = pair('specks', 'size', opt.size ?? [1, 3]);
     const r = region(shape), list = (Array.isArray(colours) && !Number.isFinite(colours[0]) ? colours : [colours]).map((c) => paintOf('specks', c));
     const mode = modeOf('specks', opt.mode), pass = gate(opt.inside, opt.outside), n = Math.round((r.w * r.h * per) / 1e4), c = field(cover, 'specks cover');
+    if (!(per >= 0 && n <= MOST)) throw bad('specks', `per takes 0 or more, and at most ${MOST} specks in all, got ${per}`);
     const C = cluster ? toothAt(R, toothSpec('specks', { size: cluster.size ?? 60, octaves: 2, name: name + ' cluster' })) : null, amount = cluster ? cluster.amount ?? 0.7 : 0;
     for (let i = 0; i < n; i++) {
       const x = r.x0 + R(name, 'x', i) * r.w, y = r.y0 + R(name, 'y', i) * r.h, xi = Math.floor(x), yi = Math.floor(y);
-      let keep = r.at(xi, yi) * c(x, y) * (pass ? pass(xi, yi) : 1);
+      let keep = r.at(xi, yi) * c(x, y) * (pass && pass(xi, yi) <= 0 ? 0 : 1);
       if (C) keep *= 1 - amount + amount * smooth((C(x, y) - 0.35) * 2.2);
       if (R(name, 'keep', i) >= keep) continue;
       const q = R(name, 'size', i), s = (size[0] + (size[1] - size[0]) * q * q) / 2, long = s * (1 + (stretch - 1) * R(name, 'long', i)), a = angle + turn * (R(name, 'turn', i) * 2 - 1);
       const ca = Math.cos(a), sa = Math.sin(a), paint = list[Math.floor(R(name, 'colour', i) * list.length)], reach = Math.max(s, long) + 1, e = 0.6 + (1 - hard) * s;
       for (let v = Math.max(0, Math.floor(y - reach)); v <= Math.min(h - 1, Math.ceil(y + reach)); v++) for (let u = Math.max(0, Math.floor(x - reach)); u <= Math.min(w - 1, Math.ceil(x + reach)); u++) {
-        const dx = u + 0.5 - x, dy = v + 0.5 - y, p = (dx * ca + dy * sa) / Math.max(0.3, long), o = (-dx * sa + dy * ca) / Math.max(0.3, s), k = clamp01((1 - Math.hypot(p, o)) * s / e + 0.5) * Math.min(1, s * 1.6);
+        const dx = u + 0.5 - x, dy = v + 0.5 - y, p = (dx * ca + dy * sa) / Math.max(0.3, long), o = (-dx * sa + dy * ca) / Math.max(0.3, s), k = clamp01((1 - Math.hypot(p, o)) * s / e + 0.5) * Math.min(1, s * 1.6) * (pass ? pass(u, v) : 1);
         if (k > 0) put(v * w + u, paint(u, v), k * alpha, mode);
       }
     }
@@ -601,8 +604,8 @@ function sheet(w, h, { seed = 1, ground = '#ffffff' } = {}) {
       const x = r.x0 + ((q % cols) + R(name, 'x', q)) * step, y = r.y0 + (((q / cols) | 0) + R(name, 'y', q)) * step;
       if (x < -size[1] || y < -size[1] || x > w + size[1] || y > h + size[1]) continue;
       const v = deep(x, y); if (R(name, 'press', q) >= v * 1.2 * c(x, y)) continue;
-      const rad = (size[0] + (size[1] - size[0]) * R(name, 'size', q)) / 2, a = F(x, y) + turn * (R(name, 'turn', q) * 2 - 1), ca = Math.cos(a), sa = Math.sin(a), flip = R(name, 'flip', q) < 0.5 ? -1 : 1, col = jittered(paint(x, y), jitter, name, q), al = A(x, y), open = dry * (1 - 0.8 * v), print = prints[Math.floor(R(name, 'tip', q) * TIP_MANY)], soft = 0.9 + (1 - clamp01(hard)) * rad;
-      for (let j = Math.max(0, Math.floor(y - rad)); j < Math.min(h, Math.ceil(y + rad)); j++) for (let i = Math.max(0, Math.floor(x - rad)); i < Math.min(w, Math.ceil(x + rad)); i++) {
+      const rad = (size[0] + (size[1] - size[0]) * R(name, 'size', q)) / 2, a = F(x, y) + turn * (R(name, 'turn', q) * 2 - 1), ca = Math.cos(a), sa = Math.sin(a), flip = R(name, 'flip', q) < 0.5 ? -1 : 1, col = jittered(paint(x, y), jitter, name, q), al = A(x, y), open = dry * (1 - 0.8 * v), print = prints[Math.floor(R(name, 'tip', q) * TIP_MANY)], soft = 0.9 + (1 - clamp01(hard)) * rad, reach = rad * (Math.abs(ca) + Math.abs(sa));
+      for (let j = Math.max(0, Math.floor(y - reach)); j < Math.min(h, Math.ceil(y + reach)); j++) for (let i = Math.max(0, Math.floor(x - reach)); i < Math.min(w, Math.ceil(x + reach)); i++) {
         const dx = (i + 0.5 - x) / rad, dy = (j + 0.5 - y) / rad, u = dx * ca + dy * sa, z = (-dx * sa + dy * ca) * flip;
         if (u <= -1 || u >= 1 || z <= -1 || z >= 1) continue;
         const o = (((z + 1) * TIP_N / 2) | 0) * TIP_N + (((u + 1) * TIP_N / 2) | 0), e = print.e[o];
@@ -645,9 +648,10 @@ function sheet(w, h, { seed = 1, ground = '#ffffff' } = {}) {
    */
   function hatch(shape, colour, opt = {}) {
     only('hatch', opt, HATCH);
-    const length = pair('hatch', 'length', opt.length ?? [20, 60]), { gap = 6, angle = -0.8, width = 1.6, cover = 1, wobble = 0.12, cross = null, alpha = 1, taper = [0.5, 0.3] } = opt, r = region(shape), A = field(angle, 'hatch angle'), c = field(cover, 'hatch cover'), name = 'hatch ' + marks++;
+    const length = pair('hatch', 'length', opt.length ?? [20, 60]), { gap = 6, angle = -0.8, width = 1.6, cover = 1, wobble = 0.12, cross = null, alpha = 1, taper = [0.5, 0.3] } = opt, r = region(shape), A = field(angle, 'hatch angle'), c = field(cover, 'hatch cover'), name = 'hatch ' + marks++, long = (length[0] + length[1]) / 2, cols = Math.ceil((1.8 * r.w * r.h) / (gap * long));
+    if (!(gap > 0 && gap < Infinity && length[0] >= 0 && length[1] >= 0 && long > 0 && cols <= MOST)) throw bad('hatch', `gap and length take pixels above 0, and at most ${MOST} strokes in all`);
     const set = (turn, floor, tag) => {
-      const list = [], long = (length[0] + length[1]) / 2, cols = Math.ceil((1.8 * r.w * r.h) / (gap * long));
+      const list = [];
       for (let i = 0; i < cols; i++) {
         let x = r.x0 + R(name, tag + 'x', i) * r.w, y = r.y0 + R(name, tag + 'y', i) * r.h;
         // Onto the nearest line of the set, so strokes run side by side.

@@ -99,6 +99,29 @@ test('inside and outside keep a mark in its place', () => {
   assert.ok(1 - mean(s, 0, 0, 30, 120) > 0.4, 'and paint where it belongs');
 });
 
+test('a speck on the border of a region is cut there', () => {
+  const s = sheet(120, 120, { seed: 2, ground: '#ffffff' }), at = (x, y) => s.px[(y * 120 + x) * 3], bright = (x0, x1) => { let least = 1; for (let y = 30; y < 90; y++) for (let x = x0; x < x1; x++) least = Math.min(least, at(x, y)); return least; };
+  s.specks('all', '#000000', { per: 200, size: [8, 12], inside: square(20, 20, 100, 100), outside: square(50, 20, 80, 100) });
+  assert.ok(bright(20, 50) < 0.1 && bright(80, 100) < 0.1, 'specks on both sides');
+  assert.equal(bright(50, 80), 1, 'none in the part kept out'); assert.equal(bright(0, 20), 1, 'none before the region'); assert.equal(bright(100, 120), 1, 'none past it');
+});
+
+test('hatching and specks refuse a count that would never end', () => {
+  const s = sheet(60, 60, { ground: '#ffffff' }), was = Float32Array.from(s.px);
+  // A loop without an end stops after a while instead of holding the run.
+  const answer = (f) => vm.runInNewContext('f()', { f }, { timeout: 5000 });
+  for (const opt of [{ gap: 0 }, { gap: -4 }, { gap: NaN }, { gap: Infinity }, { gap: 1e-12 }, { length: 0 }, { length: [-20, 10] }]) assert.throws(() => answer(() => s.hatch('all', '#000000', opt)), /paint hatch: gap and length/, JSON.stringify(opt));
+  for (const per of [Infinity, 1e300, NaN, -1]) assert.throws(() => answer(() => s.specks('all', '#000000', { per })), /paint specks: per takes/, String(per));
+  same(s.px, was); s.specks('all', '#000000', { per: 0 }); same(s.px, was);
+});
+
+test('a tip of your own keeps its corners however it is turned', () => {
+  // The same few square presses, straight and on their corner: half as wide again but for what they lie apart.
+  const wide = (angle) => { const s = sheet(160, 160, { seed: 4, ground: '#ffffff' }); s.stamp(square(78, 78, 82, 82), '#000000', { tip: () => 1, size: 60, gap: 0.05, edge: 1, uneven: 0, dry: 0, solid: false, angle, turn: 0, hard: 1 }); const at = Array.from({ length: 25600 }, (_, i) => i).filter((i) => s.px[i * 3] < 0.5).map((i) => i % 160); return at.reduce((a, b) => Math.max(a, b), 0) - at.reduce((a, b) => Math.min(a, b), 160); };
+  const straight = wide(0), turned = wide(Math.PI / 4);
+  assert.ok(straight >= 58 && straight < 68, `straight it is ${straight} wide`); assert.ok(turned > straight + 20, `and ${turned} on its corner`);
+});
+
 test('an option no mark knows is refused by its name', () => {
   const s = sheet(20, 20), box = square(4, 4, 16, 16);
   const calls = {
