@@ -37,7 +37,7 @@ Every tool's usage line names `artifex <command>` or the `node tools/<file>.js` 
 | `image` | `tools/image.js` | `image` | Convert an image into a declared `.image.js` module. |
 | `measure` | `tools/measure-reference.js` | `measure` | Measure a reference image's colours and region outlines as JSON. |
 | `styles` | `tools/styles.js` | `styles` | List, trust, check, and pack style packs. |
-| `api` | `tools/api.js` | `api` | Print core or `styles/kit.js` doc comments and signatures. |
+| `api` | `tools/api.js` | `api` | Print the doc comments and signatures of `core/` and of the shared modules in `styles/`. |
 | `doctor` | `tools/doctor.js` | `doctor` | Report Node, browser, and output export readiness. |
 | `edge` | `tools/warm-edge.js` | `edge` | Keep one browser open between calls, so many stills start faster ([a warm Edge](#a-warm-edge-for-many-stills)). |
 
@@ -152,7 +152,7 @@ Run it once in each sandbox an agent works in and keep the records. Covered by `
 
 ### A core export's signature
 
-`node "<library root>/tools/api.js" [<module> [<export>] | <module>.<export> | <export>]... [--json]` (`npm run api`) reads the module's source itself, so there is no second copy to keep. The modules are `core/<module>.js` and `styles/kit` (`skills/artifex/styles/kit.js`, also named `kit` or `artifex/styles/kit.js`). With an export it prints, in about 0.2 s:
+`node "<library root>/tools/api.js" [<module> [<export>] | <module>.<export> | <export>]... [--json]` (`npm run api`) reads the module's source itself, so there is no second copy to keep. The modules are `core/<module>.js` and the shared ones of `skills/artifex/styles/`: `styles/kit` (also named `kit` or `artifex/styles/kit.js`), `styles/paint` (also `paint`) and `styles/render`; `render` alone is `core/render.js`. With an export it prints, in about 0.2 s:
 
 - the export's `<file>:<line>`, following one `const { name } = require('./other.js')` to the module that declares it (`api.js deform drawMesh` prints `core/image.js:…`);
 - the comment directly above the declaration, as written;

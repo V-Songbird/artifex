@@ -879,7 +879,7 @@ function loadExternal(input, cwd = callerDirectory(), { confine } = {}) {
           ? [coreMatch[0], coreMatch[1] + '.js'] : coreMatch);
         const styleMatch = !confine && (/^artifex(?:-engine)?\/styles\/([^/\\]+)$/.exec(dependency.spec)
           || (dependency.spec === 'artifex-engine/skills/artifex/styles/kit.js' ? [dependency.spec, 'kit.js'] : null));
-        const style = styleMatch && (dependency.spec === 'artifex-engine/styles/kit' ? [styleMatch[0], 'kit.js'] : styleMatch);
+        const style = styleMatch && (/^artifex-engine\/styles\/(?:kit|paint|render)$/.test(dependency.spec) ? [styleMatch[0], styleMatch[1] + '.js'] : styleMatch);
         let resolved, depStyle = false;
         if (pack && !core) {
           const target = /^\.\.?\//.test(dependency.spec) && path.posix.join(path.posix.dirname(own), dependency.spec);

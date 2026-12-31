@@ -100,7 +100,7 @@ test('the built-in styles hold no subject, scene or example image for a piece to
   assert.deepEqual(list, [], 'builtin.json lists no style in the open library');
   const pictures = files.filter((file) => /\.(?:png|jpe?g|gif|svg)$/i.test(file));
   assert.deepEqual(pictures, [], 'only reference photos of a real material, as WebP under references/, belong here');
-  const known = new Set(['builtin.json', 'catalog.md', 'kit.js', ...list.flatMap((style) => [style.guide, style.module])]);
+  const known = new Set(['builtin.json', 'catalog.md', 'kit.js', 'paint.js', 'paint.md', 'render.js', 'render.md', 'render-gpu.js', ...list.flatMap((style) => [style.guide, style.module])]);
   assert.deepEqual(files.filter((file) => !file.startsWith('references') && !known.has(file)), [], 'every file is a style\'s guide or marks, or shared');
   for (const file of files.filter((one) => /\.c?js$/.test(one))) {
     const text = fs.readFileSync(path.join(styles.STYLES, file), 'utf8');
@@ -1544,4 +1544,15 @@ test('styles: packArgs refuses duplicate, empty, or flag-as-value options, main 
   assert.match(sources['marks.cjs'], /require\("artifex\/core\/num\.js"\)/);
   assert.match(sources['marks.cjs'], /require\("\.\/lib\/kit\.js"\)/);
   assert.ok('lib/kit.js' in sources);
+
+  // The painting sheet and the path tracer load by the names package.json exports, in a pack and in a piece, and bring what they require.
+  const made = project(t, {
+    'marks.js': "const { sheet } = require('artifex-engine/styles/paint');\nconst { stage } = require('artifex-engine/styles/render');\nmodule.exports = { sheet, stage };\n",
+    'piece.cjs': "const { sheet } = require('artifex-engine/styles/paint');\nconst { stage } = require('artifex-engine/styles/render');\nconst P = require('artifex/styles/paint.js'), S = require('artifex/styles/render.js');\nmodule.exports = { name: 'names', size: { w: 9, h: 9 }, time: null, outputs: ['raster'], state: () => ({ same: sheet === P.sheet && stage === S.stage }), draw(g) { g.fillRect(0, 0, 9, 9); } };\n",
+  });
+  const packed = styles.packSources([[path.join(made, 'marks.js'), 'marks.cjs']]);
+  assert.match(packed['marks.cjs'], /require\("\.\/lib\/paint\.js"\)[^]*require\("\.\/lib\/render\.js"\)/);
+  assert.deepEqual(['lib/paint.js', 'lib/render.js', 'lib/render-gpu.js'].filter((file) => !(file in packed)), []);
+  const { piece } = require('../tools/piece-input.js').loadExternal(path.join(made, 'piece.cjs'));
+  assert.equal(piece.state().same, true);
 });

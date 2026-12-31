@@ -140,6 +140,7 @@ A fixed source, seed, set of controls and machine give the same frame at the sam
 - `npx --no-install artifex --help`, every command above. `--no-install` keeps npx from fetching another package named `artifex`.
 - `require('artifex-engine')`, the workbench: open a piece, sample it, save versions and compare files. See [work on a piece in Node](docs/apis/work.md).
 - `require('artifex-engine/core/<file>.js')`, the drawing, geometry, colour, time and sound modules.
+- `require('artifex-engine/styles/paint.js')` and `require('artifex-engine/styles/render.js')`, a [sheet to paint on](skills/artifex/styles/paint.md) with dry brush, washes and hatching, and [3D scenes](skills/artifex/styles/render.md) with soft shadows, bounced light and glass.
 
 A browser page can load the modules with no install step, from an ES module CDN that takes them from a release on GitHub:
 

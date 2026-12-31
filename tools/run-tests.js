@@ -310,7 +310,7 @@ function edges(files, read) {
 // and tools a sample requires are edges from those docs, so only the docs and core/
 // (a sample may reach a core module through a path the docs do not spell) are listed.
 const READS = {
-  'tests/api-cli.test.js': { match: [/^core\/[^/]+\.js$/, /^docs\/apis\/[^/]+\.md$/, /^skills\/artifex\/styles\/kit\.js$/] },
+  'tests/api-cli.test.js': { match: [/^core\/[^/]+\.js$/, /^docs\/apis\/[^/]+\.md$/, /^skills\/artifex\/styles\/(?:kit|paint|render)\.js$/] },
   'tests/cli-help.test.js': { match: [/^tools\/[^/]+\.js$/], follow: [/^tools\/[^/]+\.js$/] },
   'tests/examples.test.js': {
     match: [/^core\/[^/]+\.js$/, /^examples\/[^/]+\.c?js$/, /^tools\/fixtures\/[^/]+\.cjs$/],

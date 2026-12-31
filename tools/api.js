@@ -8,7 +8,8 @@
 // comment above it also gets each line of docs/apis/*.md that names it in
 // code, and the lines that define it there. A function that returns an object
 // of functions declared in its body, as a factory does, also gets each of
-// those. The modules are core/*.js and styles/kit (skills/artifex/styles/kit.js).
+// those. The modules are core/*.js and the shared ones of skills/artifex/styles/:
+// styles/paint, styles/render and styles/kit.
 //
 //   node tools/api.js                     the modules
 //   node tools/api.js <module>            one line per export, in export order,
@@ -28,10 +29,10 @@ const { success, failure } = require('./record.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const DOCS = path.join(ROOT, 'docs', 'apis');
-const KIT = 'skills/artifex/styles/kit.js';
+const SHARED = ['paint', 'render', 'kit'].map((name) => ['styles/' + name, 'skills/artifex/styles/' + name + '.js']);
 const MODULES = new Map([
   ...fs.readdirSync(path.join(ROOT, 'core')).filter((f) => f.endsWith('.js')).map((f) => [f.slice(0, -3), 'core/' + f]),
-  ...(fs.existsSync(path.join(ROOT, KIT)) ? [['styles/kit', KIT]] : []),
+  ...SHARED.filter(([, file]) => fs.existsSync(path.join(ROOT, file))),
 ]);
 const USAGE = 'usage: artifex api [<module> [<export>] | <module>.<export> | <export>]... [--json]';
 const MAX_POINTERS = 10;
@@ -50,11 +51,11 @@ function source(file) {
   return sources.get(file);
 }
 
-/** The module a word names (`field`, `core/field.js`, `kit`, `artifex/styles/kit.js`), or null. */
+/** The module a word names (`field`, `core/field.js`, `kit`, `artifex/styles/kit.js`), or null; `render` is core/render.js, the other is `styles/render`. */
 function moduleOf(word) {
   const stem = word.replace(/\\/g, '/').replace(/^(?:skills\/)?(?:artifex\/)?(?:core\/)?/, '').replace(/\.js$/, '');
   if (MODULES.has(stem)) return stem;
-  return stem === 'kit' && MODULES.has('styles/kit') ? 'styles/kit' : null;
+  return MODULES.has('styles/' + stem) ? 'styles/' + stem : null;
 }
 
 const exportsOf = (mod) => Object.keys(require(path.join(ROOT, MODULES.get(mod))));
@@ -319,7 +320,7 @@ function moduleRecord(mod) {
 function resolve(query) {
   const { mod, name } = query;
   if (mod === null) {
-    const near = closest(query.given, [...MODULES.keys(), 'kit']);
+    const near = closest(query.given, [...MODULES.keys(), 'kit', 'paint']);
     return { cause: `no module ${query.given}; ` + (near ? 'the closest is ' + near : 'the modules are ' + [...MODULES.keys()].join(', ')) };
   }
   if (name === undefined) return { records: [moduleRecord(mod)] };

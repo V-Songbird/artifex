@@ -116,6 +116,8 @@ require('artifex/core/play.js') // session, rerun, checkSession, digest, film, c
 require('artifex/core/stroke-font.js') // text, width, display, metrics, glyph, missing, runCount, faces, KERN, GLYPHS, ascent, descent, leading
 require('artifex/core/captions.js') // LATIN_CPS, CJK_CPS, MIN_DURATION, readingTime, wrapCaption, fitCaption, timeCaptions, toVtt, toSrt
 require('<library root>/core/render.js') // drawFrame, renderVector, playheads, renderSound, exportShutter (with piece.js's validate and solve)
+require('artifex/styles/paint.js') // sheet, ramp, fringe, tuft, moved, noiseAt
+require('artifex/styles/render.js') // stage, box, hewn, ball, lathe, slab, tube, terrain, cushion, clay, blob, join, scatter, noiseAt
 require('artifex/core/film-scaffold.js') // filmScaffold({ SHOTS: [['first', 4]] }) -> fields (a piece is { name: 'my-film', ...fields }; GROUND paints the background from g and state), shotDuration(SHOTS) -> seconds
 ```
 
@@ -124,14 +126,16 @@ require('artifex/core/film-scaffold.js') // filmScaffold({ SHOTS: [['first', 4]]
 | Problem | Core modules |
 |---|---|
 | Variable-width/nib strokes, curves & morphing | `path.js` (`outline`, `litOutline`, `bandEdges`, `broadNib`, `pointedNib`, `skeletal`, `pathFrames`, `grow`), `geom.js` (`spline`, `bezier`, `hobby`, `fitBezier`, `keyOutline`, `morphOutline`) |
-| Booleans, offsets, meshes, Voronoi & scatters | `clip.js` (`union`, `intersection`, `difference`, `xor`, `offset`), `mesh.js` (`triangulate`, `delaunay`, `voronoi`), `spatial.js` (`poissonDisk`, `pointIndex`, `innerCircle`) |
+| Booleans, offsets, meshes, Voronoi & scatters | `clip.js`, `mesh.js`, `spatial.js` |
 | Fields, contours, streamlines & hatching | `rand.js` (`gradient2`, `periodic2`, `worley2`, `blue2`), `field.js` (`gradient`, `curl`, `warp`, `isolines`, `evenStreamlines`, `hatchField`, `gabor`) |
-| 3D solids: hidden lines, SDFs & PBR | `solid.js` (`camera`, `loft`, `tube`, `clipSolid`, `outlines`, `bvh`, `sdf*`, `marchSdf`, `sdfOutlines`), `raster3d.js`, `gltf.js` (`toGlb`) |
-| 3D jointed chains: IK, figures, skinning | `armature.js` (`reach`, `pose`, `fabrik`, `stance`, `project`, `chainOutline`, `volumeOutline`, `recess`), `path.js` (`crossContours`), `deform.js` (`shapeMesh`, `deformer`, `drawMesh`, `squashStretch`) |
+| 3D solids: hidden lines, SDFs & PBR | `solid.js` (`camera`, `loft`, `tube`, `clipSolid`, `outlines`, `bvh`, `sdf*`, `marchSdf`, `sdfOutlines`), `raster3d.js`, `gltf.js` |
+| Painted, printed or drawn material | [`styles/paint.js`](styles/paint.md): fills that break up, bristle strokes, washes, hairs, hatching |
+| 3D lit by traced light | [`styles/render.js`](styles/render.md): soft shadows, bounced light, glass, a lens; seconds a picture, where `raster3d.js` takes milliseconds |
+| 3D jointed chains: IK, figures, skinning | `armature.js`, `path.js` (`crossContours`), `deform.js` |
 | Growth, physics, fluids & particles | `grow.js` (`colonise`, `lsystem`, `differential`, `grayScott`), `sim.js` (`simulate`, `fluid`, `contactCues`), `particles.js` |
 | Perceptual/spectral colour, maps & paint | `colour.js` (`mix`, `mixOklch`, `mixPigment`, `mixSpectral`, `gradientStops`, `kelvin`, `toneMap`), `maps.js` (`guidedFilter`, `shade`, `inflateOutline`, `shadeNormal`, `inpaintMask`, `coc`, `variableBlur`, `toImage`), `medium.js` |
 | Camera rig, cuts, springs, gaits & captions | `camera.js` (`rig`), `time.js` (`shots`, `spring`, `follow`, `gaitAt`, `speechTrack`, `timeRemap`, `matchedCut`), `captions.js`, `layer.js` (`layer`, `sprite`, `partFrames`, `invFramePoint`) |
-| Web Audio DSP, synths & scores | `OfflineAudioContext`/`AudioBuffer`, `sound.js` (`sumInto`, `struck`, `subtractive`, `drum`, `texture`, `spatial`, `motionCurve`, `voice`, `formant`, `bowed`, `reed`, `impact`, `friction`, `bubble`, `wind`, `reverb`, `foley`, `virtualBass`, `haasWidth`, `decorrelate`), `instruments.js`, `score.js` |
+| Web Audio DSP, synths & scores | `OfflineAudioContext`/`AudioBuffer`, `sound.js`, `instruments.js`, `score.js` |
 
 ## Technical references
 

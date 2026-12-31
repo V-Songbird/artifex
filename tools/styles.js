@@ -641,7 +641,8 @@ function packSources(entries) {
       }
       if (!/^artifex\/core\//.test(spec)) {
         const style = /^artifex(?:-engine)?\/styles\/([^/\\]+\.js)$/.exec(spec)
-          || ((spec === 'artifex-engine/styles/kit' || spec === 'artifex-engine/skills/artifex/styles/kit.js') ? [spec, 'kit.js'] : null);
+          || (/^artifex-engine\/styles\/(?:kit|paint|render)$/.test(spec) ? [spec, path.posix.basename(spec) + '.js'] : null)
+          || (spec === 'artifex-engine/skills/artifex/styles/kit.js' ? [spec, 'kit.js'] : null);
         const target = style ? path.join(STYLES, style[1]) : createRequire(file).resolve(spec);
         const library = path.relative(ROOT, target).split(path.sep).join('/');
         if (/^core\/[^/]+\.js$/.test(library) || library === 'examples/stroke-font.js') spec = 'artifex/core/' + path.basename(library);

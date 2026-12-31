@@ -1,7 +1,7 @@
 ---
 type: knowledge
 summary: "Which focused tests cover each area of the engine, what the Node suite, the installed-Edge browser check and its forced fallbacks establish, how frames are compared, and how the mutation suite judges a mutation; read before changing a check, a contract key, an invariant or an export."
-related_files: ["tests/", "tests/negative.js", "tests/negative-runner.test.js", "tests/negative-reporter.js", "tests/mutation-patches.test.js", "tests/check-browser.test.js", "tests/page-build-errors.test.js", "tests/page-a11y.test.js", "tests/runtime-error-locations.test.js", "tools/run-tests.js", "tools/check-browser.js", "tools/replay.js", "tests/replay.test.js", "core/film.js", "core/flash.js", "tests/flash.test.js", "tools/flash-cli.js", "tests/flash-cli.test.js", "core/export.js", "core/webgpu-preview.js", "examples/pixel-field.js", "tests/webgpu-preview.test.js", "tests/page-preview.test.js", "tests/pixel-field.test.js", "tests/time.test.js", "core/camera.js", "tests/camera.test.js", "core/particles.js", "tests/particles.test.js", "tests/sound.test.js", "tests/finish.test.js", "core/image.js", "tests/image.test.js", "tools/fixtures/image-piece.cjs", "core/play.js", "tests/play.test.js", "tests/page-play.test.js", "tools/fixtures/play-piece.cjs", "tests/released.test.js", ".github/workflows/check.yml"]
+related_files: ["tests/", "tests/negative.js", "tests/negative-runner.test.js", "tests/negative-reporter.js", "tests/mutation-patches.test.js", "tests/check-browser.test.js", "tests/page-build-errors.test.js", "tests/page-a11y.test.js", "tests/runtime-error-locations.test.js", "tools/run-tests.js", "tools/check-browser.js", "tools/replay.js", "tests/replay.test.js", "core/film.js", "core/flash.js", "tests/flash.test.js", "tools/flash-cli.js", "tests/flash-cli.test.js", "core/export.js", "core/webgpu-preview.js", "examples/pixel-field.js", "tests/webgpu-preview.test.js", "tests/page-preview.test.js", "tests/pixel-field.test.js", "tests/time.test.js", "core/camera.js", "tests/camera.test.js", "core/particles.js", "tests/particles.test.js", "tests/sound.test.js", "tests/finish.test.js", "core/image.js", "tests/image.test.js", "tools/fixtures/image-piece.cjs", "core/play.js", "tests/play.test.js", "tests/page-play.test.js", "tools/fixtures/play-piece.cjs", "tests/released.test.js", "skills/artifex/styles/paint.js", "tests/paint.test.js", "skills/artifex/styles/render.js", "skills/artifex/styles/render-gpu.js", "tests/scene-render.test.js", "tests/scene-card.test.js", "tests/fixtures/scene-card.cjs", ".github/workflows/check.yml"]
 ---
 
 # Verifying changes
@@ -20,6 +20,18 @@ After changing [`tools/sound.js`](../../tools/sound.js), run
 sounds at known times, so it checks where the starts are found, that takes
 differ and repeat, and that an imitation copies no waveform. It cannot say
 whether a take sounds real: listen to takes of a real recording.
+
+After changing [`paint.js`](../../skills/artifex/styles/paint.md), run
+`node --test tests/paint.test.js`; after changing
+[`render.js`](../../skills/artifex/styles/render.md) or `render-gpu.js`, run
+`node --test tests/scene-render.test.js tests/scene-card.test.js`. Node has no
+graphics card, so those tests cover only what the processor prepares for one. The
+card itself is checked by drawing
+[`scene-card.cjs`](../../tests/fixtures/scene-card.cjs) in installed Edge:
+`node tools/still-cli.js ./tests/fixtures/scene-card.cjs --out out/scene-card.png`.
+It traces one scene on the processor and on the card and is refused when the two
+differ. A red corner in the picture means the browser had no card to use. No test
+says whether a painted or traced picture looks right: open it.
 
 `examples/pixel-field.js` is the authored CPU/WGSL reference for optional pixel
 previews. Run `node --test tests/piece.test.js tests/webgpu-preview.test.js tests/page-preview.test.js tests/pixel-field.test.js`

@@ -1,7 +1,7 @@
 ---
 type: knowledge
-summary: "Says what a named style is in Artifex, a guide of its marks and creative direction plus a module of functions that draw those marks, where installed styles are listed, and what the shared helpers in kit.js do; read when someone asks which styles exist or names one."
-related_files: ["skills/artifex/styles/builtin.json", "skills/artifex/styles/kit.js", "skills/artifex/SKILL.md", "tools/styles.js"]
+summary: "Says what a named style is in Artifex, a guide of its marks and creative direction plus a module of functions that draw those marks, where installed styles are listed, and what the shared modules kit.js, paint.js and render.js do; read when someone asks which styles exist or names one."
+related_files: ["skills/artifex/styles/builtin.json", "skills/artifex/styles/kit.js", "skills/artifex/styles/paint.md", "skills/artifex/styles/render.md", "skills/artifex/SKILL.md", "tools/styles.js"]
 ---
 
 # Style catalog
@@ -10,6 +10,7 @@ related_files: ["skills/artifex/styles/builtin.json", "skills/artifex/styles/kit
 
 - [Use a style](#use-a-style)
 - [Shared helpers](#shared-helpers)
+- [Painting and 3D](#painting-and-3d)
 - [Variable-width marks](#variable-width-marks)
 - [Installed style packs](#installed-style-packs)
 - [Reference photos](#reference-photos)
@@ -72,6 +73,19 @@ and option keys directly from source.
   `'high'`, `'mid'`, `'low'` or `'chiaroscuro'` preserving hue and alpha;
   `perceptualPalette(opt)` builds contrast-checked harmony swatches; `notan(samples, opt)`
   bins sampled colours into dark/mid/light shares and contrast span.
+
+## Painting and 3D
+
+Two more shared modules make pixels in memory, for any piece or style pack. They
+are tools, not styles: every colour, shape and light comes from the caller.
+
+| Module | What it gives | Guide |
+| --- | --- | --- |
+| `artifex/styles/paint.js` | A sheet painted with fills that break up on a tooth, bristle strokes, dabs, washes, hairs, hatching and light | [Painting in memory](paint.md) |
+| `artifex/styles/render.js` | 3D scenes with lamps of a real size, bounced light, gloss, glass and a lens, traced on the processor or the graphics card | [Building in 3D](render.md) |
+
+A scene of `render.js` can be the ground of a sheet of `paint.js`, with masks,
+outlines and light to paint by.
 
 ## Variable-width marks
 

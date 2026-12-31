@@ -54,6 +54,10 @@
     "./styles/kit.js": "./skills/artifex/styles/kit.js",
     "./styles/kit": "./skills/artifex/styles/kit.js",
     "./skills/artifex/styles/kit.js": "./skills/artifex/styles/kit.js",
+    "./styles/paint.js": "./skills/artifex/styles/paint.js",
+    "./styles/paint": "./skills/artifex/styles/paint.js",
+    "./styles/render.js": "./skills/artifex/styles/render.js",
+    "./styles/render": "./skills/artifex/styles/render.js",
     "./run": "./tools/run.js",
     "./run.js": "./tools/run.js",
     "./package.json": "./package.json"

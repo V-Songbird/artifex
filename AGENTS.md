@@ -10,7 +10,7 @@ In code it is a library, a command line and an agent skill around one idea, the 
 - Before changing a piece field, validation or rendering behaviour: [the piece API](docs/apis/piece-api.md), then [the runtime skill](skills/artifex/SKILL.md); `FIELDS` in [`core/piece.js`](core/piece.js) is the contract both describe.
 - Before running a command not listed below, or a flag you have not used: [the full command reference](docs/knowledge/development.md#commands) and [command-line tools](docs/knowledge/command-line-tools.md).
 - Before choosing which tests prove a change, or claiming a browser, export or visual result: [verifying changes](docs/knowledge/verification.md#focused-checks-by-area).
-- Before changing `kit.js` or style packs: [the style catalog](skills/artifex/styles/catalog.md) and [style packs](docs/apis/style-packs.md).
+- Before changing `kit.js`, `paint.js`, `render.js` or style packs: [the style catalog](skills/artifex/styles/catalog.md) and [style packs](docs/apis/style-packs.md).
 
 ## Rules that outrank everything
 
@@ -39,7 +39,7 @@ In code it is a library, a command line and an agent skill around one idea, the 
 | `npm run edition` / `npm run view` | Saves, revises, forks, checks, or restores editable local edition folders; inspects and diffs HTML, SVG, PNG, or PCM WAV (`artifex edition` / `artifex view`). | Seconds. |
 | `npm run sound -- <recording.wav>` | Writes new takes of a recording as WAV files: `--way changed\|imitated\|both`, `--takes`, `--pitch`, `--length`, `--echo`, `--reverb`. | Seconds. |
 | `npm run image` / `npm run measure` / `npm run styles` | Builds `.image.js` modules, extracts reference image colours/regions as JSON, or manages installed style packs. | Seconds. |
-| `npm run doctor` / `npm run api` / `npm run edge -- start\|status\|stop` | Checks machine export readiness, reads core/`kit.js` signatures from source, or manages a warm Edge instance (`artifex --help --json` lists every command's usage). | Seconds. |
+| `npm run doctor` / `npm run api` / `npm run edge -- start\|status\|stop` | Checks machine export readiness, reads the signatures of `core/` and of the shared modules in `styles/` from source, or manages a warm Edge instance (`artifex --help --json` lists every command's usage). | Seconds. |
 | `npm run negative` | Mutation suite: proves each check rejects its mutation. | Hours; CI runs it when started by hand. |
 
 ## Where things live
@@ -51,7 +51,7 @@ In code it is a library, a command line and an agent skill around one idea, the 
 | `tools/` | Every `npm run` and `artifex` command: `cli.js`, page build, Edge checks, `work.js`, `run.js`, `edition.js`, `view.js`, seeds, film, still, replay, stitch, styles. `tools/fixtures/` holds the three pieces `npm run browser` draws (`flash-film.cjs`, `image-piece.cjs`, `play-piece.cjs`), plus four test-only `*-probe.cjs` fixtures excluded from npm packs, since installs leave out `tests/`. |
 | `tests/` | Node tests (`*.test.js`), fixtures in `tests/fixtures/`, mutations in `tests/negative.js`. |
 | `skills/artifex/` | The runtime skill (`SKILL.md`), its `reference/` docs, the film scaffold. |
-| `skills/artifex/styles/` | The style catalog, the shared helpers `kit.js`, and an empty `builtin.json`. |
+| `skills/artifex/styles/` | The style catalog, the shared helpers `kit.js`, the painting sheet `paint.js` and the 3D path tracer `render.js` (its graphics card half is `render-gpu.js`) with their guides, and an empty `builtin.json`. |
 | `skills/style-pack/` | The skill for packing a style's guide, mark functions and their proof as an installable style pack. |
 | `docs/apis/`, `docs/knowledge/` | Public contracts and guides. [Contributing](docs/CONTRIBUTING.md) and [security](docs/SECURITY.md) sit in `docs/`. |
 | `out/` | Generated pages, artwork, sheets, films and reports. Ignored by Git. |
