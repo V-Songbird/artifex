@@ -1,9 +1,9 @@
 ---
 name: style-pack
-description: "Packages a visual style into an installable Artifex style pack — a guide.md teaching its marks and creative levers, a deterministic marks.js module, and a bounded proof.js verifier — via tools/styles.js pack. Use when asked to package, save, share, export, or publish a reusable style or make mark-drawing functions installable. Not for drawing a piece in an existing style (artifex) or trusting third-party packs."
+description: "Packages a visual style into an installable A·R·T style pack — a guide.md teaching its marks and creative levers, a deterministic marks.js module, and a bounded proof.js verifier — via tools/styles.js pack. Use when asked to package, save, share, export, or publish a reusable style or make mark-drawing functions installable. Not for drawing a piece in an existing style (artifex) or trusting third-party packs."
 argument-hint: "[style name and mark-drawing files]"
 license: FSL-1.1-ALv2
-compatibility: Requires Node 22 or later and the full Artifex plugin (core/piece.js above this folder). Browser not required for packing or mark proofs.
+compatibility: Requires Node 22 or later and the full A·R·T plugin (core/piece.js above this folder). Browser not required for packing or mark proofs.
 metadata:
   version: "0.6.1"
 ---

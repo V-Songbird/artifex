@@ -235,7 +235,7 @@ test('api: refusals', async (t) => {
     assert.equal(r.stdout, '');
     const lines = r.stderr.trim().split('\n');
     assert.deepEqual(lines.slice(0, -1), causes);
-    assert.match(lines.at(-1), /^usage: artifex api \[<module> \[<export>\] \| <module>\.<export> \| <export>\]\.\.\. \[--json\]$/);
+    assert.match(lines.at(-1), /^usage: art api \[<module> \[<export>\] \| <module>\.<export> \| <export>\]\.\.\. \[--json\]$/);
   };
   await t.test('a misspelled name names the closest module or export', () => refused(api('feild'), 'api: no module or export named feild; the closest is field'));
   await t.test('a misspelled module before a dot names the closest', () => refused(api('feild.curl'), 'api: no module feild; the closest is field'));
@@ -257,7 +257,7 @@ test('api: refusals', async (t) => {
 test('api: --help prints the usage line and exits 0', () => {
   const r = api('--help');
   assert.equal(r.status, 0);
-  assert.match(r.stdout, /^usage: artifex api \[<module> \[<export>\] /);
+  assert.match(r.stdout, /^usage: art api \[<module> \[<export>\] /);
 });
 
 test('api: run(args, io) forwards output to custom stdout and stderr writers', () => {

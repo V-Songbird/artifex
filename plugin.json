@@ -23,7 +23,7 @@
   "extensions": {
     "com.openai": {
       "interface": {
-        "displayName": "Artifex",
+        "displayName": "A·R·T",
         "category": "Design",
         "logo": "./assets/icon.png",
         "composerIcon": "./assets/icon.png"

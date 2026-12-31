@@ -162,8 +162,8 @@ test('a file made by another version, for another piece, box or outputs is refus
   const { svg, manifest } = renderVector(EXAMPLES.inversion);
   const saved = (m) => { const file = path.join(dir, 'x.svg'); fs.writeFileSync(file, withManifest(svg, m)); return file; };
   const older = { ...manifest, artifex: '0.0.1', seed: 5, params: { gap: 0.03, 'x; rm -r .': 1, named: 'y' } };
-  const refusal = 'replay: the file was made by artifex "0.0.1" and this is ' + VERSION + '; replay it with that version';
-  await assert.rejects(replay(saved(older)), { message: refusal + ', or save the piece again under another name with artifex still --seed 5 --set gap=0.03 --against ' + quote(path.join(dir, 'x.svg')) + ', which says what it draws differently now' });
+  const refusal = 'replay: the file was made by A·R·T "0.0.1" and this is ' + VERSION + '; replay it with that version';
+  await assert.rejects(replay(saved(older)), { message: refusal + ', or save the piece again under another name with art still --seed 5 --set gap=0.03 --against ' + quote(path.join(dir, 'x.svg')) + ', which says what it draws differently now' });
   await assert.rejects(replay(saved({ ...older, session: { file: 'x.session.json' } })), { message: refusal }, 'a frame of a session is not drawn from its seed and settings');
   // An empty temporary home, never the real one.
   const env = { ARTIFEX_HOME: path.join(dir, 'home') };
@@ -214,7 +214,7 @@ test('replay refuses --style before reading the file, since a style draws nothin
   // A style's name is no piece, so a file naming it is offered only --piece.
   await assert.rejects(replay(file, { env }), /no registered example is named "doodle"; pass its module with --piece$/);
   // No style of that name is installed, so the refusal names none; a pack's own guide and marks are named in cli.test.js.
-  const refused = /^Error: replay: --style draws nothing, since a style is a guide and the functions that draw its marks, not a picture; no style named "doodle"\. Available: none installed\. Packs are installed in .+\nusage: artifex replay /;
+  const refused = /^Error: replay: --style draws nothing, since a style is a guide and the functions that draw its marks, not a picture; no style named "doodle"\. Available: none installed\. Packs are installed in .+\nusage: art replay /;
   await assert.rejects(replay(file, { style: 'doodle', env }), refused);
   await assert.rejects(replay(path.join(dir, 'absent.svg'), { style: 'doodle', env }), refused);
   await assert.rejects(replay(file, { style: 'nosuch', env }), /^Error: replay: --style draws nothing, since a style is a guide and the functions that draw its marks, not a picture; no style named "nosuch"\. Available: /);
@@ -1772,7 +1772,7 @@ test('a file drawn from a saved session is drawn again from the session beside i
   await t.test('another piece', () => refused('other', { ...saved, piece: 'other' }, (beside) => new RegExp('^replay: ' + beside + ': session: the session is of piece "other", not play-piece$')));
   await t.test('not JSON', () => refused('broken', '{', (beside) => new RegExp('^replay: ' + beside + ' is not a session: ')));
   await t.test('no session beside it', () => refused('missing', null, (beside) => new RegExp('^replay: the file was drawn from the session game\\.session\\.json, and no file of that name is beside it at ' + beside + '; put the session file there$')));
-  await t.test('no session named', () => refused('unnamed', saved, () => /^replay: the file was drawn from a session and names no session file, \{"hz":60,"ticks":6,"digest":"fnv1a32:[0-9a-f]{8}"\}; artifex film and artifex still with --session make one that replay can check$/, play.film(piece, saved)));
+  await t.test('no session named', () => refused('unnamed', saved, () => /^replay: the file was drawn from a session and names no session file, \{"hz":60,"ticks":6,"digest":"fnv1a32:[0-9a-f]{8}"\}; art film and art still with --session make one that replay can check$/, play.film(piece, saved)));
 });
 
 test('a PNG from the page is checked against its scale, size and playhead before any browser starts', async (t) => {
@@ -2232,14 +2232,14 @@ test('replay reads every file type it knows by its bytes and names a file that c
   const bare = path.join(dir, 'bare.png');
   fs.writeFileSync(bare, png(1, 1));
   await assert.rejects(replay(bare, { piece: null }), /another program that saves a file again drops it$/);
-  await assert.rejects(replay(bare, { piece: './any.cjs' }), (error) => error.message.endsWith('drops it; save the piece again under another name with artifex still --against ' + quote(bare) + ', which says what it draws differently now'));
+  await assert.rejects(replay(bare, { piece: './any.cjs' }), (error) => error.message.endsWith('drops it; save the piece again under another name with art still --against ' + quote(bare) + ', which says what it draws differently now'));
   const webmFile = path.join(dir, 'bare.webm');
   fs.writeFileSync(webmFile, webm([0]));
   await assert.rejects(replay(webmFile, { piece: './any.cjs' }), /another program that saves a file again drops it$/, 'no command saves a WebM film');
   assert.throws(() => manifestOf(webm([0]), 'a.webm'), /a\.webm carries no replay manifest/);
   assert.throws(() => manifestOf(Buffer.from('hello'), 'a.txt'), /a\.txt is not an SVG, MP4, PNG or WebM file/);
   assert.throws(() => manifestOf(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'), 'bare.svg'), /bare\.svg carries no replay manifest/);
-  assert.throws(() => parseArgs([]), /usage: artifex replay/);
+  assert.throws(() => parseArgs([]), /usage: art replay/);
   assert.throws(() => parseArgs(['a.svg', 'b.svg']), /usage/);
   assert.throws(() => parseArgs(['a.svg', '--piece']), /usage/);
   assert.throws(() => parseArgs(['a.mp4', '--timeout-ms', '5']), /--timeout-ms takes an integer from 100 to 3600000 milliseconds per film \(default 60000\), got 5/);
@@ -2262,7 +2262,7 @@ test('by default replay prints its verdict, naming the first difference, and the
   t.after(() => { process.exitCode = exitCode; });
   const result = { file: path.join(dir, 'a.svg'), type: 'svg', manifest: { piece: 'a', seed: 3 }, match: false, detail: 'first difference at byte 12' };
   await main([result.file], async () => result, dir);
-  const verdict = `replay: ${result.file} (svg, a seed 3): DIFFERS: the file is not what its recipe draws on Artifex ${VERSION}, so it was changed after export, made by another version, or its piece has changed since; first difference at byte 12`;
+  const verdict = `replay: ${result.file} (svg, a seed 3): DIFFERS: the file is not what its recipe draws on A·R·T ${VERSION}, so it was changed after export, made by another version, or its piece has changed since; first difference at byte 12`;
   const file = path.join(dir, 'replay-a.svg.json');
   assert.deepEqual(logged, [verdict, 'report: ' + file.split(path.sep).join('/')]);
   assert.deepEqual(errors, [], 'without --json nothing goes to stderr');
@@ -2860,5 +2860,5 @@ test('replay parseArgs refuses duplicate flags and non-integer --seed encodings,
   const rec = JSON.parse(out[0]);
   assert.equal(rec.ok, true);
   assert.equal(rec.tool, 'replay');
-  assert.match(rec.usage, /^usage: artifex replay /);
+  assert.match(rec.usage, /^usage: art replay /);
 });

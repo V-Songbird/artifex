@@ -2006,7 +2006,7 @@ function planPage(plan) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Artifex — ${esc(plan.name)} plan</title>
+<title>A·R·T — ${esc(plan.name)} plan</title>
 <style>
 :root { --bg: #14151a; --fg: #e7e4dc; --dim: #8e8f99; --line: #2e313b; }
 body { margin: 0; padding: 24px; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; }
@@ -3885,7 +3885,7 @@ function page(names, count, t, paramNames = [], external = null, box = null, str
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Artifex — ${layout ? (layout.hz ? layout.cells.length + ' frames' : 'a still') : paramNames.length ? 'parameter sweep' : count + ' seeds'}</title>
+<title>A·R·T — ${layout ? (layout.hz ? layout.cells.length + ' frames' : 'a still') : paramNames.length ? 'parameter sweep' : count + ' seeds'}</title>
 <style>
   :root { --bg:#14151a; --fg:#e7e4dc; --dim:#8e8f99; --line:#2e313b;
           font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
@@ -4852,12 +4852,12 @@ function buildsInWorkers(source, jobs, count) {
   });
 }
 
-const USAGE = 'usage: artifex seeds [piece] [count] [playhead] [--param a[,b] [--seed n | --seeds n,n,...]] [--box WxH | --reframe t:WxH,...] [--gamut FOGRA39L.txt] [--png] [--json] [--timeout-ms N] [--edge PATH] [--browser-arg ARG] [--raster gpu|software]'
-  + ' | artifex seeds <piece> (--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>) [--seed n | --session file.session.json] [--events rows.json --ticks N] [--scale k] [--loupe [x,y] [--reference photo[@x,y] [--reference-scale k]]] [--sound] [--box WxH | --reframe t:WxH,...] [--gamut FOGRA39L.txt] [--figure name=colour[+colour...]]... [--png] [--json] [--timeout-ms N] [--edge PATH] [--browser-arg ARG] [--raster gpu|software]'
-  + ' | artifex seeds <piece> --inspect [--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>] [--seed n | --session file.session.json] [--events rows.json --ticks N] [--scale k] [--sound] [--box WxH | --reframe t:WxH,...] [--light-page] [--timeout-ms N] [--edge PATH] [--browser-arg ARG]'
-  + ' | artifex seeds --compare <render.png> <reference.png> [--threshold n] [--json]'
-  + ' | artifex seeds <piece> --plan [--seed n] [--json]'
-  + ' | artifex seeds --help [--all]';
+const USAGE = 'usage: art seeds [piece] [count] [playhead] [--param a[,b] [--seed n | --seeds n,n,...]] [--box WxH | --reframe t:WxH,...] [--gamut FOGRA39L.txt] [--png] [--json] [--timeout-ms N] [--edge PATH] [--browser-arg ARG] [--raster gpu|software]'
+  + ' | art seeds <piece> (--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>) [--seed n | --session file.session.json] [--events rows.json --ticks N] [--scale k] [--loupe [x,y] [--reference photo[@x,y] [--reference-scale k]]] [--sound] [--box WxH | --reframe t:WxH,...] [--gamut FOGRA39L.txt] [--figure name=colour[+colour...]]... [--png] [--json] [--timeout-ms N] [--edge PATH] [--browser-arg ARG] [--raster gpu|software]'
+  + ' | art seeds <piece> --inspect [--frames N | --at s,s,... | --shots [--cuts] | --contacts <list>] [--seed n | --session file.session.json] [--events rows.json --ticks N] [--scale k] [--sound] [--box WxH | --reframe t:WxH,...] [--light-page] [--timeout-ms N] [--edge PATH] [--browser-arg ARG]'
+  + ' | art seeds --compare <render.png> <reference.png> [--threshold n] [--json]'
+  + ' | art seeds <piece> --plan [--seed n] [--json]'
+  + ' | art seeds --help [--all]';
 const HELP_ALL = [
   USAGE,
   '',
@@ -4922,7 +4922,7 @@ function declaredValues(text, file, note = () => {}) {
   return values;
 }
 
-// Where a refusal sends the user for the characterization data that --gamut reads, which Artifex does not ship.
+// Where a refusal sends the user for the characterization data that --gamut reads, which A·R·T does not ship.
 const PRINT_DATA_HINT = 'download FOGRA39L.txt, Fogra\'s data for offset printing on coated paper, from https://registry.color.org/cmyk-registry/fogra39 and pass its path, such as --gamut FOGRA39L.txt';
 // The coverages, in percent, of the two-ink faces the print-gamut view reads.
 const PRINT_LEVELS = [0, 10, 20, 40, 70, 100];
@@ -5017,7 +5017,7 @@ function refuseStyle(args) {
     const arg = args[i];
     if (arg !== '--style' && !arg.startsWith('--style=')) continue;
     const name = arg === '--style' ? args[i + 1] : arg.slice(8);
-    throw refuse(!name || name.startsWith('--') ? '--style needs a style name; artifex styles lists them' : styleCause(name));
+    throw refuse(!name || name.startsWith('--') ? '--style needs a style name; art styles lists them' : styleCause(name));
   }
 }
 
@@ -5070,7 +5070,7 @@ function parseArgs(args) {
       if (gamut) throw refuse('use --gamut only once');
       // The characterization data file, found from the caller's directory and read by main.
       gamut = args[++i];
-      if (!gamut || gamut.startsWith('--')) throw refuse(`--gamut needs the characterization data the print-gamut view reads, which Artifex does not ship, got ${gotText(gamut)}; ${PRINT_DATA_HINT}`);
+      if (!gamut || gamut.startsWith('--')) throw refuse(`--gamut needs the characterization data the print-gamut view reads, which A·R·T does not ship, got ${gotText(gamut)}; ${PRINT_DATA_HINT}`);
     }
     else if (arg === '--light-page') lightPage = true;
     else if (arg === '--armature') {
@@ -5350,7 +5350,7 @@ function compareFiles({ compare, threshold, json }, print = console.log) {
   // library root; the command a size refusal gives gets its root here.
   let gap;
   try { gap = frameGap(read(compare.reference, 'reference'), read(compare.render, 'render'), threshold); } catch (e) {
-    throw new Error(e.message.replace('artifex still <piece> --scale k', hint('still', '"<piece>"', '--scale', '"<k>"')));
+    throw new Error(e.message.replace('art still <piece> --scale k', hint('still', '"<piece>"', '--scale', '"<k>"')));
   }
   const lines = frameText(gap);
   lines[0] = `${compare.render} against ${compare.reference}, ${lines[0]}`;

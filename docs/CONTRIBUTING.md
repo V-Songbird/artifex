@@ -1,12 +1,12 @@
 ---
 type: knowledge
-summary: "Explains how to change Artifex and which public contracts and checks to update before submitting a contribution."
+summary: "Explains how to change A·R·T and which public contracts and checks to update before submitting a contribution."
 related_files: ["core/piece.js", "core/render.js", "tests/negative.js", "tests/cli.test.js", "skills/artifex/SKILL.md", "plugin.json", ".claude-plugin/plugin.json"]
 ---
 
-# Contributing to Artifex
+# Contributing to A·R·T
 
-Read [What Artifex is](knowledge/artifex.md) first. It says what the project promises, what it refuses to do and [what may be added](knowledge/artifex.md#what-may-be-added), and a change is reviewed against it.
+Read [What A·R·T is](knowledge/artifex.md) first. It says what the project promises, what it refuses to do and [what may be added](knowledge/artifex.md#what-may-be-added), and a change is reviewed against it.
 
 Use the runtime pinned in [`.nvmrc`](../.nvmrc). No dependency installation or compilation step is required.
 The [development guide](knowledge/development.md) has the source entry points and commands.
@@ -37,11 +37,11 @@ If a change claims better performance, compare measurements with `npm run bench`
 
 ## Messages and terms
 
-Agents read the messages Artifex prints and act on them directly. Every refusal a command prints follows one pattern:
+Agents read the messages A·R·T prints and act on them directly. Every refusal a command prints follows one pattern:
 
 - It starts with the tool's name in lowercase and a colon, such as `film:`, `seeds:` or `styles pack:`.
 - It says what is wrong, then what was given: `film: --force takes no-aac or no-webgl2, got no-opus`.
-- It names the valid values when there are few, or the command that lists them: `artifex styles lists them`. A message names a command as `artifex <command>`, which runs in the repository and in an installed package alike; a next step the tool prints to run as is uses `node "<library root>/tools/<file>.js"`, which needs nothing on the path.
+- It names the valid values when there are few, or the command that lists them: `art styles lists them`. A message names a command as `art <command>`, which runs in the repository and in an installed package alike; a next step the tool prints to run as is uses `node "<library root>/tools/<file>.js"`, which needs nothing on the path.
 - It says what to do when that is not obvious, and whether anything was written, where that is known: `nothing was written`. The code that drives the browser says only what the browser did, since the command may have written a file before it opened one.
 - When the refusal is about the command's arguments, the tool's usage line follows on the next line.
 

@@ -553,7 +553,7 @@ copyEdition.onclick = async function () {
     statusNode.textContent = 'Use a studio export with --settings for these controls.';
     return;
   }
-  var text = 'artifex edition ' + ${JSON.stringify(edition)} + ' --from . --studio ${options.studioId} --seed ' + shown.seed;
+  var text = 'art edition ' + ${JSON.stringify(edition)} + ' --from . --studio ${options.studioId} --seed ' + shown.seed;
 ${options.editionFilm ? '' : `  if (current.time) text += ' --frame ' + (piece.frameIndex(current, shown.t) + 1);
 `}  Object.keys(shown.params).forEach(function (k) { text += ' --set ' + k + '=' + shown.params[k]; });
   var id = Array.from(crypto.getRandomValues(new Uint8Array(8)), function (v) { return v.toString(16).padStart(2, '0'); });
@@ -1400,7 +1400,7 @@ document.getElementById('video').onclick = function () {
   const playerPage = () => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Artifex</title>
+<title>A·R·T</title>
 <style>
 body { margin:0; background:#111; color:white; --fg:white; --dim:#ccc; --line:#555; --accent:#acf; font:14px sans-serif }
 main { position:fixed; inset:0; display:grid; place-items:center }
@@ -1526,7 +1526,7 @@ try {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Artifex examples</title>
+<title>A·R·T examples</title>
 <style>
   :root {
     --bg: #14151a; --panel: #1c1e25; --line: #2e313b;
@@ -1604,7 +1604,7 @@ try {
 <body${options.player ? ' class="player"' : ''}>
 <div class="wrap">
   <aside>
-    <h1>${caps('Artifex')}</h1>
+    <h1>${caps('A·R·T')}</h1>
     <p class="sub">${description}</p>
 
     <div class="pieces" id="pieces"></div>
@@ -1633,7 +1633,7 @@ try {
       </div>
       <div class="note" id="describe" role="status" aria-live="polite"></div>
       <div class="note" id="soundnote" role="status" aria-live="polite"></div>
-      <div class="note">Press on the piece, or focus it and use the keys, to play. Restart plays again from the same seed. PNG (and SVG when vector is declared) saves the current tick, and film buttons save the session played so far (pausing live play while exporting and resuming afterward), each downloading its matching .session.json companion for artifex replay.</div>
+      <div class="note">Press on the piece, or focus it and use the keys, to play. Restart plays again from the same seed. PNG (and SVG when vector is declared) saves the current tick, and film buttons save the session played so far (pausing live play while exporting and resuming afterward), each downloading its matching .session.json companion for art replay.</div>
     </div>
 
     <div class="group" id="paramsGroup" hidden>
@@ -2538,7 +2538,7 @@ async function exportFilm(opts) {
       r.sessionFile = target.file;
       r.sessionName = target.sessionName;
     }
-    // The exported solve's shot list, so artifex film marks its cuts without building the piece again:
+    // The exported solve's shot list, so art film marks its cuts without building the piece again:
     // plain copies, so the report always serialises, and null unless every shot lies within the film's frames.
     var list = s.state && s.state.cues && s.state.cues.shots;
     r.shots = Array.isArray(list) && list.length && list.every(function (x) {
@@ -2817,7 +2817,7 @@ function checkParses(page) {
   return true;
 }
 
-const USAGE = 'usage: artifex page [--player] [--json] [path/to/piece.cjs]';
+const USAGE = 'usage: art page [--player] [--json] [path/to/piece.cjs]';
 
 /** The page's file: out/index.html (the library's out/ from inside it, else the caller's), or <stem>-page.html in the piece's outputDirectory. */
 function pageFile(external, cwd) {
@@ -2836,7 +2836,7 @@ function main(argv = process.argv.slice(2)) {
   if (players > 1) throw refuse('give --player only once');
   const args = argv.filter((arg) => arg !== '--player' && arg !== '--json');
   const style = args[0] === '--style';
-  if (style && (!args[1] || args[1].startsWith('--'))) throw refuse('--style needs a style name; artifex styles lists them');
+  if (style && (!args[1] || args[1].startsWith('--'))) throw refuse('--style needs a style name; art styles lists them');
   const late = args.indexOf('--style', 1);
   if (late > 0 && !args[0].startsWith('-')) throw refuse('give a piece or --style, not both; got "' + args[0] + '" and ' + args.slice(late, late + 2).join(' '));
   const option = args.find((arg, i) => arg.startsWith('-') && !(style && i === 0));

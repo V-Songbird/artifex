@@ -12,7 +12,7 @@ function pinned(directory, id) {
   const saved = inspect(directory, id);
   if (saved.recipe.session) throw new Error('work: open an edition without a recording');
   if (saved.recipe.artifex !== VERSION) {
-    throw new Error('work: Artifex ' + saved.recipe.artifex + ' saved this edition and this is ' + VERSION + '. Save it again with artifex edition --from, which says what changed, and open that one');
+    throw new Error('work: A·R·T ' + saved.recipe.artifex + ' saved this edition and this is ' + VERSION + '. Save it again with art edition --from, which says what changed, and open that one');
   }
   return saved;
 }

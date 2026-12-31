@@ -20,7 +20,7 @@ test('the page markup names its controls, links each export to its note and anno
   assert.ok(page.includes(`<label class="label" for="t" style="margin-top:12px">${caps('Playhead')}</label>`));
   assert.ok(page.includes(`<label class="label" for="previewMode">${caps('Preview renderer')}</label>`));
   for (const text of ['Declared parameters', 'Box', 'Outputs', 'Measured']) assert.ok(page.includes(`<div class="label">${caps(text)}</div>`), text);
-  assert.ok(page.includes(`<h1>${caps('Artifex')}</h1>`));
+  assert.ok(page.includes(`<h1>${caps('A·R·T')}</h1>`));
   assert.doesNotMatch(page, /class="label"[^>]*>(?!<span aria-hidden="true">)/, 'no label is left without its named copy');
   assert.match(page, /\.sr \{[^}]*text-transform: none;/);
   assert.match(page, /<button id="film1"[^>]*aria-describedby="filmnote"[^>]*>MP4 1920 px<\/button>/);

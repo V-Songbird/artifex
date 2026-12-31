@@ -123,14 +123,14 @@ test('the style catalog lists every built-in style once, with its guide and mark
   assert.doesNotMatch(text, /!\[|<img\b/i);
 });
 
-test('styles list empty state guides to artifex api kit and artifex styles pack while --json stays compact', (t) => {
+test('styles list empty state guides to art api kit and art styles pack while --json stays compact', (t) => {
   const { dir, env } = tempHome(t);
   const lines = [];
   styles.list(env, false, (line) => lines.push(line));
   const text = lines.join('\n');
   assert.match(text, /No built-in styles or installed style packs\./);
-  assert.match(text, /artifex api kit/);
-  assert.match(text, /artifex styles pack/);
+  assert.match(text, /art api kit/);
+  assert.match(text, /art styles pack/);
   assert.match(text, new RegExp('Packs are installed in ' + escape(path.join(dir, 'styles')) + '\\.'));
   const jsonLines = [];
   styles.list(env, true, (line) => jsonLines.push(line));
@@ -153,7 +153,7 @@ test('style.json validation refuses each broken rule by name', () => {
   assert.throws(() => styles.validateManifest((({ summary, ...rest }) => rest)(good), 'pointillism'), /missing key "summary"/);
   assert.throws(() => styles.validateManifest([], 'pointillism'), /must be a JSON object/);
   refused({ stylePack: 3 }, /"stylePack" must be 2/);
-  refused({ stylePack: 1, piece: 'piece.cjs', sample: 'sample.svg' }, /^Error: style\.json: "stylePack" is 1, a pack that holds a piece and a sample; this library reads format 2, .*artifex styles pack$/);
+  refused({ stylePack: 1, piece: 'piece.cjs', sample: 'sample.svg' }, /^Error: style\.json: "stylePack" is 1, a pack that holds a piece and a sample; this library reads format 2, .*art styles pack$/);
   refused({ name: 'Pointillism' }, /"name" must be lowercase kebab-case/);
   refused({ name: 'dots_and_more' }, /"name" must be lowercase kebab-case/);
   refused({ name: 'a'.repeat(41) }, /at most 40 characters/);
@@ -240,7 +240,7 @@ test('trust records the hash of style.json and check refuses a pack changed sinc
   assert.deepEqual(record, { packs: { pointillism: { version: '1.0.0', sha256: sha(fs.readFileSync(path.join(pack.folder, 'style.json'))) } } });
   assert.equal(styles.scan(env).packs[0].trusted, true);
   const text = shown.join('\n');
-  assert.match(text, new RegExp('author: not given; license: not given; packed with Artifex ' + escape(VERSION) + '\\n  marks: dots, dash'));
+  assert.match(text, new RegExp('author: not given; license: not given; packed with A·R·T ' + escape(VERSION) + '\\n  marks: dots, dash'));
   for (const file of Object.keys(pack.manifest.files)) {
     const bytes = fs.readFileSync(path.join(pack.folder, file));
     assert.ok(text.includes('  ' + file + '  ' + bytes.length + ' bytes  sha256 ' + sha(bytes)), file);
@@ -248,7 +248,7 @@ test('trust records the hash of style.json and check refuses a pack changed sinc
   assert.match(text, /marks\.cjs .*\n {4}requires: artifex\/core\/rand\.js, \.\/lib\/ink\.js/);
   const lines = [];
   await styles.check('pointillism', env, (line) => lines.push(line));
-  assert.deepEqual(lines, ['check pointillism: 4 files match style.json, trusted, its guide has every heading, marks.cjs loads within the pack\'s own files and exports its 2 mark functions, and each draws the same twice inside its proof\'s box on Artifex ' + VERSION]);
+  assert.deepEqual(lines, ['check pointillism: 4 files match style.json, trusted, its guide has every heading, marks.cjs loads within the pack\'s own files and exports its 2 mark functions, and each draws the same twice inside its proof\'s box on A·R·T ' + VERSION]);
 
   // A new version, even with the same files, must be trusted again.
   pack.manifest.version = '1.0.1';
@@ -257,7 +257,7 @@ test('trust records the hash of style.json and check refuses a pack changed sinc
   styles.trust('pointillism', env, quiet);
   await styles.check('pointillism', env, quiet);
 
-  // A pack packed on another Artifex version is proved again on this one.
+  // A pack packed on another A·R·T version is proved again on this one.
   pack.manifest.artifex = '0.0.1';
   pack.write('style.json', JSON.stringify(pack.manifest));
   styles.trust('pointillism', env, quiet);
@@ -568,7 +568,7 @@ test('npm run styles resolves ARTIFEX_HOME from the caller and lists, prints JSO
   assert.equal(untrusted.status, 1);
   assert.match(untrusted.stderr, /node "[^"]+\/tools\/styles\.js" trust pointillism/);
   for (const args of [['check'], ['trust', 'a', 'b'], ['list', '--all'], ['remove', 'pointillism']]) {
-    assert.match(run(...args).stderr, /^styles: .+\nusage: artifex styles /, args.join(' '));
+    assert.match(run(...args).stderr, /^styles: .+\nusage: art styles /, args.join(' '));
   }
 });
 
@@ -740,7 +740,7 @@ test('pack refuses by name and writes nothing', async (t) => {
   fs.symlinkSync(author, existing.folder, 'junction');
   await refused({ replace: true }, /pointillism is a link; remove it yourself first$/);
   assert.deepEqual(fs.readdirSync(author).sort(), ['guide.md', 'ink.js', 'marks.js', 'none.js', 'piece.js', 'proof.js', 'thin.md'], 'a linked folder is left alone');
-  const usage = /^Error: styles pack: .+\nusage: artifex styles pack <marks\.js> --proof <proof\.js> --name <name> --guide <guide\.md> --summary <text> /;
+  const usage = /^Error: styles pack: .+\nusage: art styles pack <marks\.js> --proof <proof\.js> --name <name> --guide <guide\.md> --summary <text> /;
   for (const args of [['pack'], ['pack', 'marks.js'], ['pack', 'marks.js', '--name', 'dots', '--guide', 'guide.md', '--summary', 's'], ['pack', 'a.js', 'b.js', '--proof', 'p.js', '--name', 'dots', '--guide', 'g.md', '--summary', 's'],
     ['pack', 'marks.js', '--proof', 'p.js', '--name', 'dots', '--guide', 'guide.md', '--summary', 's', '--seed', '3'], ['pack', 'marks.js', '--summary']]) {
     await assert.rejects(styles.main(args, env, quiet), usage, args.join(' '));
@@ -1495,7 +1495,7 @@ test('styles --json: list, check and pack print one compact record on stdout and
     const refused = run(...args, '--json');
     assert.equal(refused.status, 1, args.join(' '));
     assert.deepEqual(one(refused), { ok: false, error }, args.join(' '));
-    assert.ok(refused.stderr.startsWith(error.message + '\nusage: artifex styles '), args.join(' ') + ' keeps its prose on stderr');
+    assert.ok(refused.stderr.startsWith(error.message + '\nusage: art styles '), args.join(' ') + ' keeps its prose on stderr');
   }
   const gone = run('check', 'pointillisme', '--json');
   assert.equal(gone.status, 1);
@@ -1503,7 +1503,7 @@ test('styles --json: list, check and pack print one compact record on stdout and
 });
 
 test('styles usage names every flag pack requires', () => {
-  assert.match(styles.USAGE, /^usage: artifex styles \[list\] \[--json\] \| artifex styles check <name> \[--json\] \| artifex styles trust <name> \| artifex styles pack <marks\.js> --proof <proof\.js> --name <name> --guide <guide\.md> --summary <text> /);
+  assert.match(styles.USAGE, /^usage: art styles \[list\] \[--json\] \| art styles check <name> \[--json\] \| art styles trust <name> \| art styles pack <marks\.js> --proof <proof\.js> --name <name> --guide <guide\.md> --summary <text> /);
   assert.doesNotMatch(styles.USAGE, /\n/, 'one line, so a refusal record takes its flags from it');
 });
 
@@ -1521,11 +1521,11 @@ test('styles: packArgs refuses duplicate, empty, or flag-as-value options, main 
   ]) assert.throws(() => styles.packArgs(args), pattern, args.join(' '));
 
   for (const [args, want] of [
-    [['--help', '--json'], /^usage: artifex styles \[list\]/],
-    [['-h', '--json'], /^usage: artifex styles \[list\]/],
-    [['pack', '--help', '--json'], /^usage: artifex styles pack /],
-    [['pack', '-h', '--json'], /^usage: artifex styles pack /],
-    [['--json', 'pack', '--help'], /^usage: artifex styles pack /],
+    [['--help', '--json'], /^usage: art styles \[list\]/],
+    [['-h', '--json'], /^usage: art styles \[list\]/],
+    [['pack', '--help', '--json'], /^usage: art styles pack /],
+    [['pack', '-h', '--json'], /^usage: art styles pack /],
+    [['--json', 'pack', '--help'], /^usage: art styles pack /],
   ]) {
     const out = [];
     await styles.main(args, process.env, (line) => out.push(String(line)));

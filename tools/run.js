@@ -7,9 +7,9 @@
 //
 //   const { open } = require('<library root>/tools/run.js');
 //   const s = await open();
-//   const still = await s.still('./piece.cjs', { seed: 7, at: 2 });   // artifex still ./piece.cjs --seed 7 --at 2 --json
-//   const film = await s.film('./piece.cjs', { check: true });         // artifex film ./piece.cjs --check --json
-//   const strip = await s.frames('./piece.cjs', { at: [0, 1.5, 3] });  // artifex seeds ./piece.cjs --at 0,1.5,3 --png --json
+//   const still = await s.still('./piece.cjs', { seed: 7, at: 2 });   // art still ./piece.cjs --seed 7 --at 2 --json
+//   const film = await s.film('./piece.cjs', { check: true });         // art film ./piece.cjs --check --json
+//   const strip = await s.frames('./piece.cjs', { at: [0, 1.5, 3] });  // art seeds ./piece.cjs --at 0,1.5,3 --png --json
 //   const built = await s.solve('./piece.cjs', { seed: 7 });           // the solved state's shape, no browser
 //   await s.close();
 //
@@ -134,14 +134,14 @@ async function open(options = {}, deps = {}) {
       const written = ![result, ...(result.scenes || [])].some((item) => item.dumpError);
       return { ...result, tool: 'replay', ok: written && (options.seed === undefined ? result.match : result.unread === undefined) };
     }),
-    /** `artifex still <piece> ... --json`: resolves to its record. */
+    /** `art still <piece> ... --json`: resolves to its record. */
     still: (piece, opts) => call(() => still.main(withTimeout([...argsOf('still', piece, opts), '--json']),
       (target, o) => still.drawStill(target, o, edge(!!target.session)), undefined, quiet)),
-    /** `artifex film <piece> ... --json`: resolves to its record. */
+    /** `art film <piece> ... --json`: resolves to its record. */
     film: (piece, opts) => call(() => film.main(withTimeout([...argsOf('film', piece, opts), '--json']),
       // film's main passes no browser for --crash-gpu, which crashes the browser's GPU process.
       (target, f, b, crashGpu, given) => film.exportFilm(target, f, b, crashGpu, given ? edge(true) : cold), undefined, quiet)),
-    /** `artifex seeds <piece> --frames n | --at s,s,... --png --json`: resolves to the strip's data. */
+    /** `art seeds <piece> --frames n | --at s,s,... --png --json`: resolves to the strip's data. */
     frames: (piece, opts = {}) => call(() => {
       const { at, count, ...rest } = opts || {};
       if ((at === undefined) === (count === undefined)) throw new Error('frames: give at: [seconds, ...] or count: n, not both\n' + USAGE);

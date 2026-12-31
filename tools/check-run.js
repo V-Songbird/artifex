@@ -1,6 +1,6 @@
 'use strict';
 
-// --check for artifex film and artifex still: in the browser launch that drew
+// --check for art film and art still: in the browser launch that drew
 // the output, draw a strip of it and replay it against its recipe, and gather
 // the facts its export already measured (a film's flashes and soundtrack
 // level). One record holds them; the call exits 1 only on a fact: the replay

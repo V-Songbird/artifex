@@ -32,7 +32,7 @@ const B = require('./lib/edge-cdp.js');
 const { success, cli, optionArgs } = require('./record.js');
 const { tryLock, alone } = require('./lib/lock.js');
 
-const USAGE = 'usage: artifex edge start [--idle-ms N] [--json] | status [--json] | stop [--json]';
+const USAGE = 'usage: art edge start [--idle-ms N] [--json] | status [--json] | stop [--json]';
 const ROOT = path.resolve(__dirname, '..');
 // One warm Edge per checkout, found by this file in the temporary directory.
 const STATE = path.join(os.tmpdir(), 'artifex-warm-edge-' + crypto.createHash('sha256').update(ROOT.toLowerCase()).digest('hex').slice(0, 12) + '.json');
@@ -343,7 +343,7 @@ async function start(idleMs = IDLE_MS, file = STATE, { launch = launchEdge, run 
   // The watcher outlives this command, as the browser does, and stops it when idle.
   run(process.execPath, [__filename, 'watch', String(idleMs)], { cwd, detached: true, stdio: 'ignore', windowsHide: true }).unref();
   return {
-    text: 'edge: running, process ' + state.pid + '; artifex still reuses it until artifex edge stop, or ' + idleMs + ' ms without a call',
+    text: 'edge: running, process ' + state.pid + '; art still reuses it until art edge stop, or ' + idleMs + ' ms without a call',
     record: { running: true, alreadyRunning: false, pid: state.pid, port: Number(state.port) || state.port, profile: state.profile, idleMs: state.idleMs },
   };
 }

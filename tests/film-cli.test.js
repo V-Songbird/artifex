@@ -50,8 +50,8 @@ test('film: --out must name an .mp4, so a slip never replaces a piece or its dat
 test('film: --force passes one of the browser check\'s conditions to withEdge and refuses no-h264 by name', () => {
   assert.deepEqual(parseArgs(['settle', '--force', 'no-aac']).browser, { timeoutMs: TIMEOUT_MS, force: 'no-aac' });
   assert.equal(parseArgs(['settle', '--force', 'no-webgl2']).browser.force, 'no-webgl2');
-  assert.throws(() => parseArgs(['settle', '--force', 'no-h264']), { message: /^film: --force no-h264 leaves the page only its WebM recording, which artifex film does not save; check that recording with node tools\/check-browser\.js --force no-h264 from the library root, which takes no piece and records the first film its run exports\nusage: artifex film / });
-  assert.throws(() => parseArgs(['settle', '--force', 'gpu-crash']), { message: /^film: --force gpu-crash only hides WebGL2 .*use --crash-gpu <ms>.*\nusage: artifex film / });
+  assert.throws(() => parseArgs(['settle', '--force', 'no-h264']), { message: /^film: --force no-h264 leaves the page only its WebM recording, which art film does not save; check that recording with node tools\/check-browser\.js --force no-h264 from the library root, which takes no piece and records the first film its run exports\nusage: art film / });
+  assert.throws(() => parseArgs(['settle', '--force', 'gpu-crash']), { message: /^film: --force gpu-crash only hides WebGL2 .*use --crash-gpu <ms>.*\nusage: art film / });
   for (const args of [['settle', '--force'], ['settle', '--force', 'no-opus'], ['settle', '--force', 'constructor'], ['settle', '--force', 'no-aac', '--force', 'no-webgl2']]) {
     assert.throws(() => parseArgs(args), /film: .*--force/, args.join(' '));
   }
@@ -78,7 +78,7 @@ test('film: a film goes under out/, beside an external piece, or where --out say
     fs.rmSync(home, { recursive: true, force: true });
   });
   assert.throws(() => filmTarget(parseArgs(['constructor']), cwd),
-    (e) => e.message.startsWith(`film: no example called "constructor". Known: ${Object.keys(EXAMPLES).join(', ')}. For your own piece, pass its path, such as ./constructor.cjs\nusage: artifex film `));
+    (e) => e.message.startsWith(`film: no example called "constructor". Known: ${Object.keys(EXAMPLES).join(', ')}. For your own piece, pass its path, such as ./constructor.cjs\nusage: art film `));
 });
 
 test('film: --reframe reads a box timeline written t:WxH,... and atBox refuses one the piece cannot play by name before Edge starts', async () => {
@@ -1250,6 +1250,6 @@ test('film: parseArgs refuses duplicate options and empty/whitespace values, and
     const rec = JSON.parse(out[0]);
     assert.equal(rec.ok, true, flag);
     assert.equal(rec.tool, 'film', flag);
-    assert.match(rec.usage, /^usage: artifex film /, flag);
+    assert.match(rec.usage, /^usage: art film /, flag);
   }
 });

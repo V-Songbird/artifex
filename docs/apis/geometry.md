@@ -103,7 +103,7 @@ Import these three from `core/spatial.js`, kept apart from `core/geom.js` like `
 
 Too few points, a bad `bounds` or a bad `R` or `name` throws `TypeError` naming the function; a non-finite point throws the same `geometry:` error as `core/geom.js`; a bad radius or precision throws `RangeError` naming the function.
 
-The sample requires `artifex/core/...`, which the Artifex tools resolve for a piece they load; a plain Node `require` does not, so load such a piece with `loadExternal` ([external pieces](../knowledge/command-line-tools.md#external-pieces)).
+The sample requires `artifex/core/...`, which the A·R·T tools resolve for a piece they load; a plain Node `require` does not, so load such a piece with `loadExternal` ([external pieces](../knowledge/command-line-tools.md#external-pieces)).
 
 ```js
 const { rng } = require('artifex/core/rand.js');

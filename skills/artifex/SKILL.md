@@ -3,12 +3,12 @@ name: artifex
 description: "Makes pictures, animations, films with sound, pen plotter sheets, self-contained pages, interactive pieces and 3D objects from code, and delivers a finished, checked PNG, SVG, MP4 or HTML file. Use when asked to draw, illustrate, animate or design something to look at or listen to, such as a poster, illustration, diagram, pattern, logo in motion, explainer or short film; to score it or fit sound to it; to make new takes of a recorded sound; to change one thing in an existing piece and keep the rest; to bring back an earlier version; or to check, replay or export one. Not for generating images from a prompt with a model, editing filmed footage, app or dashboard interfaces, or packaging a reusable style (style-pack)."
 argument-hint: "[what to make or change — optional size, format, seed or style pack]"
 license: FSL-1.1-ALv2
-compatibility: Requires Node 22+ and the full Artifex plugin or repository clone. PNG stills, films, --png strips, flash checks and PNG/MP4 replay draw in installed Microsoft Edge (or Chrome/Chromium); doctor says what this machine can export. Zero npm dependencies; no network access required.
+compatibility: Requires Node 22+ and the full A·R·T plugin or repository clone. PNG stills, films, --png strips, flash checks and PNG/MP4 replay draw in installed Microsoft Edge (or Chrome/Chromium); doctor says what this machine can export. Zero npm dependencies; no network access required.
 metadata:
   version: "0.6.1"
 ---
 
-# Artifex
+# A·R·T
 
 Subject-neutral engine ([subject neutrality](../../docs/knowledge/subject-neutrality.md), [verification limits](../../docs/knowledge/verification-culture.md)). Art direction comes only from the brief or a requested [style pack](#named-styles).
 

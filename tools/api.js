@@ -34,7 +34,7 @@ const MODULES = new Map([
   ...fs.readdirSync(path.join(ROOT, 'core')).filter((f) => f.endsWith('.js')).map((f) => [f.slice(0, -3), 'core/' + f]),
   ...SHARED.filter(([, file]) => fs.existsSync(path.join(ROOT, file))),
 ]);
-const USAGE = 'usage: artifex api [<module> [<export>] | <module>.<export> | <export>]... [--json]';
+const USAGE = 'usage: art api [<module> [<export>] | <module>.<export> | <export>]... [--json]';
 const MAX_POINTERS = 10;
 const BODY_LINES = 5;
 const DEFINITION_LINES = 12;

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// The artifex bin: `artifex <command> [args]` runs one command-line tool's own
+// The art bin: `art <command> [args]` runs one command-line tool's own
 // main in a child node process, with the caller's folder, environment and
 // streams, and exits with its status. `node "<library root>/tools/<file>.js"`
 // runs the same tool.
@@ -11,7 +11,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { success, failure, distance, optionArgs } = require('./record.js');
 
-const USAGE = 'usage: artifex <command> [args] | artifex <command> --help | artifex --help [--json]';
+const USAGE = 'usage: art <command> [args] | art <command> --help | art --help [--json]';
 
 // name, tool file, arguments put before the caller's, summary
 const COMMANDS = [
@@ -51,14 +51,14 @@ function usageOf(command) {
     if (depth === 0 && usage.startsWith(' | ', i)) { forms.push(''); i += 2; } else forms[forms.length - 1] += usage[i];
   }
   const form = forms.find((f) => command.extra.every((a) => f.includes(' ' + a)));
-  return command.extra.reduce((f, a) => f.replace(' ' + a, ''), form).replace(/^artifex [a-z]+/, 'artifex ' + command.name);
+  return command.extra.reduce((f, a) => f.replace(' ' + a, ''), form).replace(/^art [a-z]+/, 'art ' + command.name);
 }
 
 const index = () => [USAGE, ...COMMANDS.map((c) => '  ' + c.name.padEnd(9) + c.summary), 'Each command prints its own options for --help.'].join('\n');
 
 /** A refusal: its prose on stderr and, under --json, its record on stdout; exit 1. */
 function refuse(args, message, fields = {}) {
-  const error = new Error('artifex: ' + message + '\n' + USAGE);
+  const error = new Error('art: ' + message + '\n' + USAGE);
   console.error(error.message);
   if (optionArgs(args).includes('--json')) console.log(JSON.stringify({ ok: false, error: { ...failure(error), ...fields } }));
   return 1;
@@ -82,10 +82,10 @@ function main(args = process.argv.slice(2)) {
       console.log(json ? success('artifex', { usage: USAGE, commands: COMMANDS.map((c) => ({ name: c.name, summary: c.summary, usage: usageOf(c) })) }) : index());
       return 0;
     }
-    if (name === undefined) return refuse(args, 'name a command; artifex --help lists them');
-    if (name.startsWith('-')) return refuse(args, `name the command first, got ${name}; artifex --help lists them`);
+    if (name === undefined) return refuse(args, 'name a command; art --help lists them');
+    if (name.startsWith('-')) return refuse(args, `name the command first, got ${name}; art --help lists them`);
     const closest = COMMANDS.reduce((a, b) => (distance(name, b.name) < distance(name, a.name) ? b : a)).name;
-    return refuse(args, `unknown command "${name}"; did you mean ${closest}? artifex --help lists the commands`, { code: 'unknown-command', got: name, hint: closest });
+    return refuse(args, `unknown command "${name}"; did you mean ${closest}? art --help lists the commands`, { code: 'unknown-command', got: name, hint: closest });
   }
   // Only aliases and tools with text-only help need the wrapper's usage.
   if (help && (command.extra.length || (json && ['seeds', 'measure', 'api'].includes(name)))) {

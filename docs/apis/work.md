@@ -32,9 +32,9 @@ Use `require('artifex-engine')` in a Node project (`work`, `observe`, `view`, `c
 
 For synchronous media encoding without browser startup, `png` and `wav` (`tools/lib/native-write.js`) are also exported on `artifex-engine`.
 
-These functions open, compare and save pieces and files. To draw a frame yourself, use the modules under `core/`: `require('artifex-engine/core/render.js')` in a project that installed the package, `require('<library root>/core/render.js')` in a checkout, and `require('artifex/core/<file>.js')` only inside a piece, where the tools resolve it. `renderVector` returns the SVG of a piece that declares `'vector'`. A raster-only piece has no `svg` or `paths` in Node, because its pixels need a browser: measure them with `observe`, or save a file with `open`, `artifex still` or `artifex film`.
+These functions open, compare and save pieces and files. To draw a frame yourself, use the modules under `core/`: `require('artifex-engine/core/render.js')` in a project that installed the package, `require('<library root>/core/render.js')` in a checkout, and `require('artifex/core/<file>.js')` only inside a piece, where the tools resolve it. `renderVector` returns the SVG of a piece that declares `'vector'`. A raster-only piece has no `svg` or `paths` in Node, because its pixels need a browser: measure them with `observe`, or save a file with `open`, `art still` or `art film`.
 
-Frames are counted two ways. `work`, `observe` and `artifex edition --frame` count from 1. A playhead `t` runs from 0 to 1, and `clock.frame` and a film scaffold's keys count from 0. Frame `f` of a timeline of `n` frames is playhead `(f - 1) / (n - 1)`, or `(f - 1) / n` when it loops, because a loop leaves out the repeated last frame. `artifex still --at` and `artifex seeds --at` take seconds.
+Frames are counted two ways. `work`, `observe` and `art edition --frame` count from 1. A playhead `t` runs from 0 to 1, and `clock.frame` and a film scaffold's keys count from 0. Frame `f` of a timeline of `n` frames is playhead `(f - 1) / (n - 1)`, or `(f - 1) / n` when it loops, because a loop leaves out the repeated last frame. `art still --at` and `art seeds --at` take seconds.
 
 ## Edit a piece in Node
 
@@ -62,7 +62,7 @@ Keep the receipt SHA-256 (`saved.id`) separately. Open `wide/index.html` to revi
 ## Open and measure
 
 - `work(file)` opens a trusted local piece in memory without an edition or receipt. Paths resolve from the current working directory. Keep the source and its helpers trusted and stable throughout use. Interactive pieces and session recordings are unsupported.
-- `work(directory, id)` checks the receipt and inventory before executing saved code. A matching hash establishes identity only. Use trusted editions from this Artifex version; one from another version is saved again with `artifex edition --from`, which names both. Interactive pieces and recordings are unsupported. Each sample or batch rechecks the receipt and the active source files. Opening, forking, merging, undoing and saving recheck the full pinned edition, including its artwork.
+- `work(directory, id)` checks the receipt and inventory before executing saved code. A matching hash establishes identity only. Use trusted editions from this A·R·T version; one from another version is saved again with `art edition --from`, which names both. Interactive pieces and recordings are unsupported. Each sample or batch rechecks the receipt and the active source files. Opening, forking, merging, undoing and saving recheck the full pinned edition, including its artwork.
 - `w.info` reads metadata without running build stages or drawing: `name`, `sourceDigest`, `size`, `time`, `outputs`, current `seed` and `params`, `controls`, one-based `frame`, normalized `t`, `frames`, `dependencies` (`files` and library modules), `interventions`, `scope`, `build` stages (each with `name` and `reads`, where `null` means undeclared and `[]` means no direct parameter reads), and, for editions or pending forks, `id`, `format`, `pending` and `parentId`.
 - `w.sample(edit = {})` returns `{ seed, params, frame, t, state, svg, paths, scope }`, starting from the open work (loose pieces open at frame 1, `t = 0`). An edit accepts only `seed` (integer `0` through `4294967295`), `params` (any subset of declared controls as finite numbers within inclusive bounds) and `frame` (integer `1` through `info.frames`; stills have only frame 1, loops omit the repeated endpoint). Seed and parameter values of `-0` become `0` before solving, as in a saved JSON recipe. For vector output, `svg` contains the drawing with its recipe and `paths` holds the painted `<path .../>` tags in order (including repetitions, excluding `<defs>` clip definitions); both are `null` for raster-only pieces. Pixels and audio remain unobserved; equal path lists can still differ in clipping, and a change to `state` alone cannot prove a visible difference.
 - `await w.batch(edits, { workers = 1, observe } = {})` returns one `{ ok: true, value }` or `{ ok: false, error }` per edit in input order. Use `{}` to sample the open work; an array hole or `undefined` produces a failed item. All slots are validated and open source file bytes are rechecked before any observer or worker runs (a changed file fails the call; reopen after editing, though checks cannot prevent concurrent changes or every module resolution shift). Without `observe`, each value reports `{ seed, params, frame, t, stateChanged, paths, scope }` against the open work: changed top-level enumerable state keys (`stateChanged`) and, for vector output (`null` otherwise), `paths` with `count`, `orderedChanged`, and order-independent `added`/`removed` counts (counting duplicates separately). Pass `workers` from `1` to `8` to distribute valid edits round-robin (skipping invalid slots, starting at most one worker per valid edit, and staying on the calling thread for fewer than two valid edits; an unexpected worker exit stops the rest and rejects the batch). `observe(sample)` runs in order on the caller and may return a promise; with multiple workers it receives structured clones of full samples, so keep batches small and data plain or use `workers: 1` for functions and custom prototypes.
@@ -131,7 +131,7 @@ observe('./first.cjs', jobs, ({ rgba, width }) => {
 
 ## Keep an editable delivery
 
-Save [your first piece](../../README.md#write-a-piece) as `first.cjs`. With the `artifex` command installed, run `artifex edition ./first.cjs --out first --seed 7`. Open `first/index.html` and choose **Open studio**, adjust controls, and run **Copy edition command** inside `first` (keeping `--studio` and `--from .`). From a checkout:
+Save [your first piece](../../README.md#write-a-piece) as `first.cjs`. With the `art` command installed, run `art edition ./first.cjs --out first --seed 7`. Open `first/index.html` and choose **Open studio**, adjust controls, and run **Copy edition command** inside `first` (keeping `--studio` and `--from .`). From a checkout:
 
 ```shell
 node tools/cli.js edition ./first.cjs --out out/first --seed 7
@@ -147,9 +147,9 @@ See [editable editions](../knowledge/command-line-tools.md#editable-editions) fo
 Already have a drawing, a web page or a recording? Run `node tools/view.js assets/icon.png` from a checkout. With `artifex-engine` installed locally, try these commands in the folder holding your files.
 
 ```shell
-npx --no-install artifex view drawing.svg --out first.png
-npx --no-install artifex view revision.svg --against first.png --out second.png
-npx --no-install artifex view loop.wav --against take.wav --json
+npx --no-install art view drawing.svg --out first.png
+npx --no-install art view revision.svg --against first.png --out second.png
+npx --no-install art view loop.wav --against take.wav --json
 ```
 
 PNG and mono or stereo PCM16 or PCM24 WAV need only Node. For example, `await require('artifex-engine').view('loop.wav', { ranges: [[0, 0.1]] })` measures the first tenth of a second of a recording at least that long. Use trusted, self-contained HTML or SVG with Edge. HTML runs its scripts. SVG loads as an image at intrinsic size. Choose new output names outside saved editions on a local volume that permits hard links.

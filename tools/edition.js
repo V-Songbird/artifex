@@ -18,23 +18,23 @@ const { exportFacts, failures, checkLine } = require('./check-run.js');
 const { timeoutArg } = require('./lib/edge-cdp.js');
 const { VERSION, frameCount, frameDen, frameIndex, frameT } = require('../core/piece.js');
 
-const USAGE = 'usage: artifex edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--frame N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--studio ID] [--expect SHA256] [--history-bytes N]] [--reference ID] [--session FILE] [--workers N] [--timeout-ms N] [--json] | artifex edition --check DIR [--expect SHA256] [--json] | artifex edition --restore DIR [--version N] [--expect SHA256] --out NEW_DIR|NEW_FILE [--json]';
+const USAGE = 'usage: art edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--frame N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--studio ID] [--expect SHA256] [--history-bytes N]] [--reference ID] [--session FILE] [--workers N] [--timeout-ms N] [--json] | art edition --check DIR [--expect SHA256] [--json] | art edition --restore DIR [--version N] [--expect SHA256] --out NEW_DIR|NEW_FILE [--json]';
 const examples = [
   'Save a version. Then edit the piece, or add --set, and save the next one from it. The reply says what stayed the same.',
-  '  artifex edition ./piece.cjs --out v1',
-  '  artifex edition ./piece.cjs --from v1 --out v2',
-  '  artifex edition ./piece.cjs --from v2 --set width=160 --out v3',
+  '  art edition ./piece.cjs --out v1',
+  '  art edition ./piece.cjs --from v1 --out v2',
+  '  art edition ./piece.cjs --from v2 --set width=160 --out v3',
   'Check the folder against a separately saved receipt SHA-256. No code runs.',
-  '  artifex edition --check v1 --expect SHA256',
+  '  art edition --check v1 --expect SHA256',
   'In the studio, use Copy edition command. Keep --studio to check the folder before running the piece.',
   'Match the edition number in index.html. For a timed still, --frame starts at 1.',
-  '  artifex edition ./piece.cjs --from v1 --frame 4 --out v2',
+  '  art edition ./piece.cjs --from v1 --frame 4 --out v2',
   'Have just a still and the trusted code that drew it? Load its settings before changing a control.',
-  '  artifex edition ./revision.cjs --settings ./art.svg --set width=160 --out v2',
+  '  art edition ./revision.cjs --settings ./art.svg --set width=160 --out v2',
   'See the versions a folder keeps, then bring one back byte for byte: its whole folder, or its artwork alone. No code runs.',
-  '  artifex edition --check v3',
-  '  artifex edition --restore v3 --version 1 --out first',
-  '  artifex edition --restore v3 --version 1 --out first.svg',
+  '  art edition --check v3',
+  '  art edition --restore v3 --version 1 --out first',
+  '  art edition --restore v3 --version 1 --out first.svg',
 ];
 const refuse = (message) => new Error('edition: ' + message + '\n' + USAGE);
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -407,7 +407,7 @@ function edits(record, prior, piece) {
   const now = record.recipe, before = prior.recipe, found = [];
   const step = (name, from, to) => { if (from !== to) found.push(name + ' ' + from + ' → ' + to); };
   if (record.fork) found.push('the program');
-  step('Artifex', before.artifex, now.artifex);
+  step('A·R·T', before.artifex, now.artifex);
   if (prior.clock !== undefined && !isDeepStrictEqual(record.clock, prior.clock)) found.push('the timeline');
   if (piece.time && record.format !== 'mp4') step('frame', frameOf(prior, piece), frameOf(record, piece));
   step('seed', before.seed, now.seed);
@@ -425,10 +425,10 @@ function view(record, prior, piece, digest) {
   const key = Object.keys(recipe.params).find((name) => /^[a-zA-Z_][\w.-]*$/.test(name));
   const setting = key ? '--set ' + key + '=' + recipe.params[key] : recipe.session ? '' : '--seed ' + recipe.seed;
   const entry = studioEntry(source, piece);
-  const edit = setting && entry && '<h2>Make another edition</h2><p>From this folder with Artifex installed, change '
+  const edit = setting && entry && '<h2>Make another edition</h2><p>From this folder with A·R·T installed, change '
     + (key ? escapeHtml(key) + ' (' + piece.params[key].min + ' to ' + piece.params[key].max + ')' : 'the seed')
     + ' and choose a new folder. Other settings carry forward.</p>'
-    + '<code>' + escapeHtml('artifex edition ' + entry + ' --from . --studio ' + record.studioId + ' ' + setting + ' --out ../next') + '</code>';
+    + '<code>' + escapeHtml('art edition ' + entry + ' --from . --studio ' + record.studioId + ' ' + setting + ' --out ../next') + '</code>';
   function panel(title, data, stem) {
     const r = data.recipe;
     const file = stem + '.' + format;
@@ -453,7 +453,7 @@ function view(record, prior, piece, digest) {
       + (data.reference ? '<p>Reference · ' + escapeHtml(data.reference) + '</p>' : '') + '</section>';
   }
   return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-    + '<title>' + escapeHtml(recipe.piece) + ' · Artifex</title><style>'
+    + '<title>' + escapeHtml(recipe.piece) + ' · A·R·T</title><style>'
     + 'body{margin:4vw auto;padding:0 5vw;max-width:72rem;font:1rem/1.6 system-ui;color:#142c32;background:#f5f4ee}'
     + 'h1,h2{line-height:1.2}h1{font-size:clamp(2rem,6vw,4rem);margin:.2em 0}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr));gap:2em}'
     + 'section{border-top:2px solid}img,video{display:block;width:100%;height:min(44vh,72vw);object-fit:contain;background:white}'
@@ -464,13 +464,13 @@ function view(record, prior, piece, digest) {
     + (record.change ? '<strong>' + escapeHtml(changedText(record.change)) + '</strong><p>' + escapeHtml(describe(record.change, 'the previous version')) + '</p>' : '') + '<p>Replay of this edition · ' + escapeHtml(scope) + '</p>'
     + '<main>' + (prior ? panel('Previous', prior, 'previous') : '') + panel('Current', record, 'art') + '</main>'
     + (prior ? '<p>To bring the previous version back whole, byte for byte, without running code. Add --expect with the artwork or receipt SHA-256 saved at approval to prove it is the one approved.</p>'
-      + '<code>artifex edition --restore . --version ' + record.history.length + ' --out ../version-' + record.history.length + '</code>' : '')
+      + '<code>art edition --restore . --version ' + record.history.length + ' --out ../version-' + record.history.length + '</code>' : '')
     + (edit || '')
     + (record.settingsDigest ? '<p>The imported file provided settings. Replay checked the new artwork. Its embedded source details may differ from the imported file.</p>' : '')
     + (recipe.session ? '<p>Revise a recording with --set to keep the input log and seed.</p>'
-      : entry && !piece.play ? '<p>Open the studio and choose <b>Copy edition command</b>. Run it from this folder with Artifex installed to keep the selected ' + (timed ? 'still and ' : '') + 'controls in a new sibling folder.</p>'
+      : entry && !piece.play ? '<p>Open the studio and choose <b>Copy edition command</b>. Run it from this folder with A·R·T installed to keep the selected ' + (timed ? 'still and ' : '') + 'controls in a new sibling folder.</p>'
       : '<p>For another edition, export from the studio and use --settings with that file and --from with this folder. Stills keep the selected frame. Films cover the full timeline.</p>')
-    + '<p>Editable source · ' + escapeHtml(source) + ' · Artifex ' + escapeHtml(recipe.artifex) + ' · <a href="edition.json">File inventory and history</a></p>'
+    + '<p>Editable source · ' + escapeHtml(source) + ' · A·R·T ' + escapeHtml(recipe.artifex) + ' · <a href="edition.json">File inventory and history</a></p>'
     + '<p>Keep this folder private. Only open trusted code. ' + (reference || prior?.reference ? 'References are labels. ' : '') + 'Keep approval evidence separately.</p></html>';
 }
 
@@ -550,7 +550,7 @@ async function build(opts, cwd, dir, prior, copies) {
     if (manifest.artifex !== VERSION && manifest.piece === external.piece.name) {
       const params = Object.fromEntries(Object.entries(manifest.params ?? {}).filter(([key]) => Object.hasOwn(external.piece.params, key)));
       const frame = external.piece.time && type !== 'mp4' && Number.isFinite(manifest.t) ? ' --frame ' + (frameIndex(external.piece, manifest.t) + 1) : '';
-      throw refuse(opts.settings + ' was made by artifex ' + JSON.stringify(manifest.artifex) + ' and this is ' + VERSION + ', so give its settings yourself: ' + recipeOptions({ seed: manifest.seed, params }) + frame);
+      throw refuse(opts.settings + ' was made by A·R·T ' + JSON.stringify(manifest.artifex) + ' and this is ' + VERSION + ', so give its settings yourself: ' + recipeOptions({ seed: manifest.seed, params }) + frame);
     }
     if (manifest.artifex !== VERSION || manifest.piece !== external.piece.name || !manifest.sourceDigest
       || (!matching && !archived) || manifest.session || (!prior && !['svg', 'png'].includes(type))) {

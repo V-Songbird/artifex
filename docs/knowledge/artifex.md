@@ -1,12 +1,12 @@
 ---
 type: knowledge
-summary: "Says what Artifex is for: why it exists, its mission and vision, the four promises and how each is judged, what it makes, what it refuses to do, and the rule for adding anything; read before proposing, adding or removing a feature."
+summary: "Says what A·R·T is for: why it exists, its mission and vision, the four promises and how each is judged, what it makes, what it refuses to do, and the rule for adding anything; read before proposing, adding or removing a feature."
 related_files: ["README.md", "AGENTS.md", "skills/artifex/SKILL.md", "docs/CONTRIBUTING.md", "docs/knowledge/subject-neutrality.md", "docs/knowledge/verification-culture.md", "tests/promise.test.js"]
 ---
 
-# What Artifex is
+# What A·R·T is
 
-Artifex is the workshop where a coding agent makes pictures, animations and films. You ask in a sentence and receive a finished, checked file. When you ask for a change, what you named changes and the rest stays.
+A·R·T is the workshop where a coding agent makes pictures, animations and films. You ask in a sentence and receive a finished, checked file. When you ask for a change, what you named changes and the rest stays.
 
 This page says why it exists, what belongs in it and how to judge it. The rest of the repository answers to it.
 
@@ -19,7 +19,7 @@ A coding agent can already draw with code, and a strong one can finish a film al
 - **A correction stays small only by care.** Ask for twenty more leaves and, when one running list of random numbers feeds the whole drawing, every bird in the sky jumps too. Nothing says so unless somebody compares.
 - **The program often stays behind.** You receive a file. When what made it was left in a temporary folder, the picture you approved last month cannot be drawn again, and changing one thing in it means repairing the finished file.
 
-Artifex exists so that the tools, the checks and the program are there before you ask and stay when the work is delivered. What to draw, and whether it is any good, belongs to the person who asked.
+A·R·T exists so that the tools, the checks and the program are there before you ask and stay when the work is delivered. What to draw, and whether it is any good, belongs to the person who asked.
 
 ## Mission
 
@@ -36,7 +36,7 @@ Asking for art becomes as dependable as asking for code: you can review it, corr
 | **You ask** | A finished file in the format you wanted, looked at and measured before you open it | A new agent, given one sentence and no manual, has to deliver it on the first try |
 | **You correct it** | What you named changes, and the reply says what stayed the same | The marks, pixels, frames and sound outside the change are equal |
 | **You come back** | Any version you saved, the picture and its program, ready to continue from | The restored folder equals the saved one, file by file |
-| **You doubt it** | A file that holds its own recipe, and a redraw from its program that tests it | An altered file fails `artifex replay`, which compares every byte of an SVG, every pixel of a PNG within a small tolerance and [a sample of a film](output-formats.md#replaying-a-saved-file) |
+| **You doubt it** | A file that holds its own recipe, and a redraw from its program that tests it | An altered file fails `art replay`, which compares every byte of an SVG, every pixel of a PNG within a small tolerance and [a sample of a film](output-formats.md#replaying-a-saved-file) |
 
 These four are the whole product. A feature that improves none of them does not belong here, however good it is.
 
@@ -79,7 +79,7 @@ A GLB model holds no recipe, so keep the piece that wrote it. Neither does a WAV
 
 Name the promise it improves and show the improvement against doing without it. Then:
 
-- **A function in `core/`** needs all four: it fixes a fault seen in finished pieces, or makes possible something within [what Artifex makes](#what-it-makes) that a piece cannot do well today; no existing function solves it in about ten lines; writing it correctly by hand is long or has a known trap; and an agent uses it when one line names it. That no piece uses it yet is not a reason to refuse it.
+- **A function in `core/`** needs all four: it fixes a fault seen in finished pieces, or makes possible something within [what A·R·T makes](#what-it-makes) that a piece cannot do well today; no existing function solves it in about ten lines; writing it correctly by hand is long or has a known trap; and an agent uses it when one line names it. That no piece uses it yet is not a reason to refuse it.
 - **A command or an option** replaces steps that agents already take by hand.
 - **A check** measures a fact and fails on a planted fault.
 - **A style** is never added to the library. It is a style pack.
@@ -90,7 +90,7 @@ An idea that does not pass is dropped, and whoever proposed it is told why and w
 
 ## Limits to know before you rely on it
 
-- A piece is a program, and the library cannot prove that arbitrary drawing code is pure. `artifex replay` tests the file instead, and needs the unchanged program and the version of Artifex that made it.
+- A piece is a program, and the library cannot prove that arbitrary drawing code is pure. `art replay` tests the file instead, and needs the unchanged program and the version of A·R·T that made it.
 - The same source, machine and browser draw the same picture; a GPU may move a few pixels by a few levels. Other browsers can differ. See [verification limits](verification-culture.md).
 - SVG files and pages need only Node. PNG and MP4 files need Microsoft Edge on the machine, or Chrome or Chromium, where saving films has not been tested.
 - The checks find empty frames, flashes, broken recipes and faults in the contract. They cannot say whether the picture is good, so look at it.

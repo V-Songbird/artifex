@@ -2,7 +2,7 @@
 
 // Replay a saved file from the recipe it carries.
 //
-// An SVG, PNG, MP4 or WebM film that Artifex saved names the library version,
+// An SVG, PNG, MP4 or WebM film that A·R·T saved names the library version,
 // the piece, its seed and parameters, and the frame, scale or frame grid it was
 // drawn from. This reads that manifest back and finds the piece: the registered
 // example of that name or the module the caller passes with --piece, never a
@@ -48,7 +48,7 @@ const freshEdge = (page, options, work) => require('./warm-edge.js').freshEdge(p
 const { frameGap, FRAME_THRESHOLD, FRAME_GRID } = require('./lib/frame-gap.js');
 const { success, cli } = require('./record.js');
 
-const USAGE = 'usage: artifex replay <file> [--piece ./piece.cjs ...] [--edge PATH] [--raster gpu|software] [--timeout-ms N] [--headed] [--json] [--seed N] [--dump DIR] [--save-frames 0,24,2.5s] [--lag other.mp4 --at 2.5s] [--region x,y,w,h]';
+const USAGE = 'usage: art replay <file> [--piece ./piece.cjs ...] [--edge PATH] [--raster gpu|software] [--timeout-ms N] [--headed] [--json] [--seed N] [--dump DIR] [--save-frames 0,24,2.5s] [--lag other.mp4 --at 2.5s] [--region x,y,w,h]';
 // Matches npm run film's ceiling so any film exported up to an hour can be replayed.
 const MAX_TIMEOUT_MS = 3600000;
 
@@ -74,7 +74,7 @@ const READERS = {
 };
 
 /** What still works for a file no replay can judge: still and film compare the pictures themselves, whoever made them. Neither saves a WebM film. */
-const saveAgain = (type, file, lead, options = '') => (type === 'webm' ? '' : `${lead}save the piece again under another name with artifex ${type === 'mp4' ? 'film' : 'still'} ${options}--against ${quote(file)}, which says what it draws differently now`);
+const saveAgain = (type, file, lead, options = '') => (type === 'webm' ? '' : `${lead}save the piece again under another name with art ${type === 'mp4' ? 'film' : 'still'} ${options}--against ${quote(file)}, which says what it draws differently now`);
 
 /** The file's type and the manifest it carries; throws naming why there is none, then `next(type)`, what else to do with the file. */
 function manifestOf(bytes, name = 'the file', next = () => '') {
@@ -97,7 +97,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
  */
 function pieceFor(manifest, modulePath = null, cwd = callerDirectory(), loaded = null, next = '') {
   if (manifest.artifex !== VERSION) {
-    throw new Error(`replay: the file was made by artifex ${JSON.stringify(manifest.artifex)} and this is ${VERSION}; replay it with that version${next}`);
+    throw new Error(`replay: the file was made by A·R·T ${JSON.stringify(manifest.artifex)} and this is ${VERSION}; replay it with that version${next}`);
   }
   let piece, external = null;
   if (modulePath) {
@@ -146,7 +146,7 @@ function pieceFor(manifest, modulePath = null, cwd = callerDirectory(), loaded =
 function sessionFor(file, manifest, piece) {
   const s = manifest.session;
   if (!s || typeof s !== 'object' || typeof s.file !== 'string' || !s.file || path.basename(s.file) !== s.file) {
-    throw new Error(`replay: the file was drawn from a session and names no session file, ${JSON.stringify(s)}; artifex film and artifex still with --session make one that replay can check`);
+    throw new Error(`replay: the file was drawn from a session and names no session file, ${JSON.stringify(s)}; art film and art still with --session make one that replay can check`);
   }
   const beside = path.join(path.dirname(file), s.file);
   let text, saved, film;
@@ -1569,7 +1569,7 @@ function dumpSound(dump, s, verdict, codec, wavs, shift = 0) {
  * packet that the next scene's sound starts in.
  */
 function coverScenes(bytes, scenes, hz) {
-  const refuse = (what) => { throw new Error(`replay: the joined film's manifest ${what}, so part of the film would be compared with nothing; join its scenes again with artifex stitch`); };
+  const refuse = (what) => { throw new Error(`replay: the joined film's manifest ${what}, so part of the film would be compared with nothing; join its scenes again with art stitch`); };
   const { tracks } = readMp4(bytes), video = tracks.find((t) => t.kind === 'vide'), audio = tracks.find((t) => t.kind === 'soun'), held = video ? video.samples : 0;
   const starts = [0];
   for (const [k, scene] of scenes.entries()) {
@@ -1670,7 +1670,7 @@ function parseArgs(args) {
     }
     else if (a === '--style') {
       if (out.style) throw refuse('one --style at a time');
-      out.style = value(a, 'a style name; artifex styles lists them');
+      out.style = value(a, 'a style name; art styles lists them');
     }
     else if (a === '--edge') {
       if (out.browser.edge !== undefined) throw refuse('give --edge only once');
@@ -1764,7 +1764,7 @@ async function main(args = process.argv.slice(2), run = replay, dir) {
     if (failed) process.exitCode = 1;
     return;
   }
-  const differs = `DIFFERS: the file is not what its recipe draws on Artifex ${VERSION}, so it was changed after export, made by another version${result.type === 'svg' ? '' : ' or browser, drawn with another --raster or differently by the GPU'}${result.type === 'mp4' ? ', saved at too low a --bitrate' : ''}, or its piece has changed since`;
+  const differs = `DIFFERS: the file is not what its recipe draws on A·R·T ${VERSION}, so it was changed after export, made by another version${result.type === 'svg' ? '' : ' or browser, drawn with another --raster or differently by the GPU'}${result.type === 'mp4' ? ', saved at too low a --bitrate' : ''}, or its piece has changed since`;
   // A film the browser would not show to its end was not judged there, so nothing says that it changed.
   const unread = 'not compared to its end, so neither a match nor a difference';
   say(`replay: ${result.file} (${result.type}, ${made}): ${result.match ? 'matches' : result.unread === undefined ? differs : unread}; ${result.detail}`);

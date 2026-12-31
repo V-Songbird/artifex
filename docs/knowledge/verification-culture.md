@@ -1,6 +1,6 @@
 ---
 type: knowledge
-summary: "Defines Artifex's reproducibility and verification limits; read before claiming identical output or completed visual validation."
+summary: "Defines A·R·T's reproducibility and verification limits; read before claiming identical output or completed visual validation."
 related_files: ["core/rand.js", "core/render.js", "tests/negative.js", "skills/artifex/SKILL.md"]
 ---
 
@@ -8,7 +8,7 @@ related_files: ["core/rand.js", "core/render.js", "tests/negative.js", "skills/a
 
 A repeated seed and playhead must reproduce a frame when the piece source, input data, parameters, output configuration, JavaScript engine, and rendering backend remain fixed. Drawing must not depend on previous calls or elapsed wall-clock time. A replay manifest records inputs, not the source code or execution environment.
 
-Artifex does not promise byte-identical artwork across JavaScript engines. ECMAScript allows implementation-dependent numerical approximations for functions including [sin](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.sin), [cos](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.cos), [exp](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.exp), and [hypot](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.hypot). A deterministic random source does not remove that limit from downstream geometry. Canvas rasterization, antialiasing, and encoding can also vary between backends.
+A·R·T does not promise byte-identical artwork across JavaScript engines. ECMAScript allows implementation-dependent numerical approximations for functions including [sin](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.sin), [cos](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.cos), [exp](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.exp), and [hypot](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.hypot). A deterministic random source does not remove that limit from downstream geometry. Canvas rasterization, antialiasing, and encoding can also vary between backends.
 
 Use evidence that matches the claim:
 

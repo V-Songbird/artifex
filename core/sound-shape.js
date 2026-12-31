@@ -244,7 +244,7 @@ const checked = new WeakSet();
  * A new take of a sound learned from a recording, heard at `at` seconds, for any subject. Returns a
  * mono buffer source; pan it, or place it with `spatial`, and sum it with others through `sumInto`.
  *
- * `shape` is the module that `artifex sound <recording.wav> --shape` wrote. It holds how loud each
+ * `shape` is the module that `art sound <recording.wav> --shape` wrote. It holds how loud each
  * narrow band was and which tones lasted, and no sample of the recording: each take fills that with
  * new noise from `R`, then gives every part its own pitch (up to 2 semitones either way), length,
  * tone and level. Another `name` is another take, so give each event its own: 'step 0', 'step 1'.
@@ -271,7 +271,7 @@ function imitation(ctx, R, name, at, spec) {
   need(who, 'level', level, Number.isFinite(level) && level >= 0, 'a linear level, 0 or more');
   if (!checked.has(shape)) {
     const why = fault(shape);
-    if (why) throw new RangeError(`${who}: shape must be the module that artifex sound --shape wrote, as in require('./door.sound.js'); ${why}`);
+    if (why) throw new RangeError(`${who}: shape must be the module that art sound --shape wrote, as in require('./door.sound.js'); ${why}`);
     checked.add(shape);
   }
   let parts = shape.parts.map((p, i, all) => ({ ...p, to: i + 1 < all.length ? all[i + 1].from : shape.samples }));

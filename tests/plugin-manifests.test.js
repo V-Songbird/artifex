@@ -89,7 +89,7 @@ test('the icon is a square PNG every host takes, where each host looks for it', 
 });
 
 test('Codex presentation lives in the root manifest, so no second Codex manifest can drift from it', () => {
-  assert.strictEqual(read('plugin.json').extensions['com.openai'].interface.displayName, 'Artifex');
+  assert.strictEqual(read('plugin.json').extensions['com.openai'].interface.displayName, 'A·R·T');
   assert.strictEqual(exists('.codex-plugin/plugin.json'), false, '.codex-plugin/plugin.json is back: Codex reads it only when extensions.com.openai is absent');
   assert.strictEqual(exists('gemini-extension.json'), false, 'no Gemini manifest: that host is out of scope');
 });

@@ -57,7 +57,7 @@ function tryLock(file) {
 }
 
 const refusal = (file, tool, limitMs) => new Error(tool + ': waited ' + limitMs / 1000 + ' s for ' + file + ', which '
-  + (holder(file) ? 'process ' + holder(file) + ' holds' : 'names no process') + '; nothing was changed. If no artifex command is running, delete that file and try again');
+  + (holder(file) ? 'process ' + holder(file) + ' holds' : 'names no process') + '; nothing was changed. If no art command is running, delete that file and try again');
 
 /** Run `work` alone among those that take the lock `file`, waiting for it up to `limitMs`; a refusal is said as `tool`'s. */
 function aloneSync(file, tool, work, { limitMs = 10000 } = {}) {

@@ -1,6 +1,6 @@
-# Artifex
+# A·R·T
 
-The workshop where a coding agent makes pictures, animations and films: asked for in a sentence, delivered as a finished file, changed one thing at a time. [What Artifex is](docs/knowledge/artifex.md) holds its purpose, its four promises, its limits and the rule for adding anything.
+The workshop where a coding agent makes pictures, animations and films: asked for in a sentence, delivered as a finished file, changed one thing at a time. [What A·R·T is](docs/knowledge/artifex.md) holds its purpose, its four promises, its limits and the rule for adding anything.
 
 In code it is a library, a command line and an agent skill around one idea, the *piece*: a seeded `.cjs` file that renders to a page, PNG, SVG and an MP4 film with sound. CommonJS on Node 22 or later, pinned in [`.nvmrc`](.nvmrc). Nothing to install or build: no dependencies, no compile step. Run every command from the repository root.
 
@@ -19,6 +19,7 @@ In code it is a library, a command line and an agent skill around one idea, the 
 - Pure-tool neutrality: shared helpers, `tools/` and `skills/artifex/` assume nothing about subject matter AND prescribe no art direction, composition, palette, lighting, anatomy, story structure or authoring ceremony ([subject neutrality](docs/knowledge/subject-neutrality.md)). Tools and scaffolds validate mathematical, contract and accessibility invariants only, never throwing on an aesthetic choice unless the piece asks with `LINT`; `skills/artifex/` documents engine APIs and CLI flags only (under 54,000 bytes of Markdown in `SKILL.md` and `reference/` together, enforced in `tests/skill-limits.test.js`).
 - External piece pages bundle only reached modules (`reach()`), never all `core/` or `examples/`, so delivered output stays lean against standalone HTML.
 - When the public contract changes, `FIELDS`, [the piece API](docs/apis/piece-api.md) and [the runtime skill](skills/artifex/SKILL.md) with its references change together.
+- **The product is A·R·T and its command is `art`; `artifex` stays where saved work depends on it.** Never rename `artifex/core`, `artifex/styles` and `artifex-engine` imports, the marks inside saved files, `~/.artifex`, `ARTIFEX_` settings or the `artifex` command: [which names stay](docs/knowledge/development.md#plugin-metadata).
 - Public files never link to or depend on private working records; `tests/skill-links.test.js` lists those folders and refuses such a link.
 - The open library ships no named style and no showcase site: `builtin.json` stays empty (`tests/styles.test.js` checks it). Styles come as style packs.
 
@@ -36,10 +37,10 @@ In code it is a library, a command line and an agent skill around one idea, the 
 | `npm run seeds -- <piece> 9 0.5` | Contact sheets, parameter sweeps, time strips (`--frames`, `--at`, `--shots`), and `--inspect` PNG + JSON; `--png` and `--json` draw in Edge. | Seconds to minutes. |
 | `npm run film -- <piece>` / `npm run still -- <piece>` | Saves an MP4 film or one frame (PNG or Node-only `--out file.svg`); `--check` strips and replays in one Edge launch. | Seconds to minutes. |
 | `npm run flashes -- <piece>` / `npm run replay -- <file>` / `npm run stitch -- <a.mp4> <b.mp4> -o <out.mp4>` | Counts WCAG 2.3.1 flashes, replays saved outputs against manifests, or joins scene MP4s. | Seconds to minutes. |
-| `npm run edition` / `npm run view` | Saves, revises, forks, checks, or restores editable local edition folders; inspects and diffs HTML, SVG, PNG, or PCM WAV (`artifex edition` / `artifex view`). | Seconds. |
+| `npm run edition` / `npm run view` | Saves, revises, forks, checks, or restores editable local edition folders; inspects and diffs HTML, SVG, PNG, or PCM WAV (`art edition` / `art view`). | Seconds. |
 | `npm run sound -- <recording.wav>` | Writes new takes of a recording as WAV files: `--way changed\|imitated\|both`, `--takes`, `--pitch`, `--length`, `--echo`, `--reverb`. | Seconds. |
 | `npm run image` / `npm run measure` / `npm run styles` | Builds `.image.js` modules, extracts reference image colours/regions as JSON, or manages installed style packs. | Seconds. |
-| `npm run doctor` / `npm run api` / `npm run edge -- start\|status\|stop` | Checks machine export readiness, reads the signatures of `core/` and of the shared modules in `styles/` from source, or manages a warm Edge instance (`artifex --help --json` lists every command's usage). | Seconds. |
+| `npm run doctor` / `npm run api` / `npm run edge -- start\|status\|stop` | Checks machine export readiness, reads the signatures of `core/` and of the shared modules in `styles/` from source, or manages a warm Edge instance (`art --help --json` lists every command's usage). | Seconds. |
 | `npm run negative` | Mutation suite: proves each check rejects its mutation. | Hours; CI runs it when started by hand. |
 
 ## Where things live
@@ -48,7 +49,7 @@ In code it is a library, a command line and an agent skill around one idea, the 
 | --- | --- |
 | `core/` | The library: contract and validation (`piece.js`), drawing and sound rendering, film export, geometry, fields, time, simulation, sound. |
 | `examples/` | Registered example pieces, listed in `examples/index.js`; the tools find them by that name. |
-| `tools/` | Every `npm run` and `artifex` command: `cli.js`, page build, Edge checks, `work.js`, `run.js`, `edition.js`, `view.js`, seeds, film, still, replay, stitch, styles. `tools/fixtures/` holds the three pieces `npm run browser` draws (`flash-film.cjs`, `image-piece.cjs`, `play-piece.cjs`), plus four test-only `*-probe.cjs` fixtures excluded from npm packs, since installs leave out `tests/`. |
+| `tools/` | Every `npm run` and `art` command: `cli.js`, page build, Edge checks, `work.js`, `run.js`, `edition.js`, `view.js`, seeds, film, still, replay, stitch, styles. `tools/fixtures/` holds the three pieces `npm run browser` draws (`flash-film.cjs`, `image-piece.cjs`, `play-piece.cjs`), plus four test-only `*-probe.cjs` fixtures excluded from npm packs, since installs leave out `tests/`. |
 | `tests/` | Node tests (`*.test.js`), fixtures in `tests/fixtures/`, mutations in `tests/negative.js`. |
 | `skills/artifex/` | The runtime skill (`SKILL.md`), its `reference/` docs, the film scaffold. |
 | `skills/artifex/styles/` | The style catalog, the shared helpers `kit.js`, the painting sheet `paint.js` and the 3D path tracer `render.js` (its graphics card half is `render-gpu.js`) with their guides, and an empty `builtin.json`. |

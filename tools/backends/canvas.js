@@ -2,7 +2,7 @@
 
 // A parity backend that draws a piece in Node through a Canvas2D package the
 // caller has installed: skia-canvas, @napi-rs/canvas or canvaskit-wasm, the
-// first found in that order. Artifex depends on none of them. The package is
+// first found in that order. A·R·T depends on none of them. The package is
 // looked for from the caller's directory first, then from the library's own.
 //
 //   node "<library root>/tools/parity.js" --a edge --b "<library root>/tools/backends/canvas.js"

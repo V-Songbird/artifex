@@ -27,7 +27,7 @@ const OUTPUTS = ['svg', 'page', 'png', 'mp4'];
 const TIMEOUT_MS = 30000, MAX_TIMEOUT_MS = 300000;
 const FFMPEG_TIMEOUT_MS = 1500;
 const FILM = { size: { w: 1920, h: 1080 }, time: { hz: 30 } };
-const USAGE = 'usage: artifex doctor [--need svg,page,png,mp4] [--edge PATH] [--timeout-ms ' + TIMEOUT_MS + '] [--json | --human] [--verbose]';
+const USAGE = 'usage: art doctor [--need svg,page,png,mp4] [--edge PATH] [--timeout-ms ' + TIMEOUT_MS + '] [--json | --human] [--verbose]';
 const refuse = (cause) => new Error('doctor: ' + cause + '\n' + USAGE);
 
 function parseArgs(args) {
@@ -183,7 +183,7 @@ function formatHuman(record, verbose = false) {
       ? `${browser.version} (${browser.source}: ${browser.path})`
       : `${unanswered(outputs.png.why) ? 'no answer yet' : 'failed to start'} (${browser.source}: ${browser.path})`;
   return [
-    `artifex ${record.artifex} | node ${record.node} | ${record.platform} ${record.arch}${record.user.root ? ' (root)' : ''} | ${record.ok ? 'ok' : 'failed'} (${record.ms} ms)`,
+    `A·R·T ${record.artifex} | node ${record.node} | ${record.platform} ${record.arch}${record.user.root ? ' (root)' : ''} | ${record.ok ? 'ok' : 'failed'} (${record.ms} ms)`,
     `library: ${record.libraryRoot}`,
     `browser: ${browserLine}`,
     'outputs:',

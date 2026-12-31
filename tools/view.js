@@ -9,7 +9,7 @@ const { callerDirectory, shown } = require('./piece-input.js');
 const { timeoutArg, rasterArg } = require('./lib/edge-cdp.js');
 const { png, preparePng, wav } = require('./lib/native-read.js');
 
-const USAGE = 'usage: artifex view <file.html|file.svg|file.png|file.wav> [--against FILE] [--out NEW.png] [--width N --height N] [--timeout-ms N] [--raster gpu|software] [--json]';
+const USAGE = 'usage: art view <file.html|file.svg|file.png|file.wav> [--against FILE] [--out NEW.png] [--width N --height N] [--timeout-ms N] [--raster gpu|software] [--json]';
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const refuse = message => new Error('view: ' + message);
 
@@ -281,7 +281,7 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), print
       return print(json ? success('view', { usage: USAGE }) : [USAGE,
         'Trusted self-contained HTML or SVG runs in Edge. Save the initial image with --out. Set both dimensions for HTML only.',
         'Compare any image to a matching PNG, or compare mono/stereo PCM16 or PCM24 WAV files. PNG and WAV need only Node.',
-        'Example: artifex view draft.svg --out draft.png --against previous.png',
+        'Example: art view draft.svg --out draft.png --against previous.png',
         'For clicks, keys and more captures see view() in docs/apis/work.md.'].join('\n'));
     }
     const report = await runView(file, options, undefined, cwd);

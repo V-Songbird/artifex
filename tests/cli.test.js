@@ -42,7 +42,7 @@ test('every tool prints its usage and exits 0 for --help and -h', async () => {
     assert.equal(r.status, 0, `${r.file} ${r.flag}: ${r.stderr}`);
     assert.match(r.stdout, /^usage: [^\n]+\n$/, `${r.file} ${r.flag}`);
   }
-  assert.match((await run('tools/styles.js', 'pack', '--help')).stdout, /^usage: artifex styles pack <marks\.js> --proof <proof\.js> /, 'pack has a usage of its own');
+  assert.match((await run('tools/styles.js', 'pack', '--help')).stdout, /^usage: art styles pack <marks\.js> --proof <proof\.js> /, 'pack has a usage of its own');
 });
 
 test('sound: a refused argument is named, then the usage line', () => {
@@ -70,8 +70,8 @@ test('page: a refused argument is named, then the usage line', async () => {
   const cases = [
     [['--bogus'], 'page: unknown option --bogus'],
     [['a.cjs', '--bogus'], 'page: unknown option --bogus'],
-    [['--style'], 'page: --style needs a style name; artifex styles lists them'],
-    [['--style', '--json'], 'page: --style needs a style name; artifex styles lists them'],
+    [['--style'], 'page: --style needs a style name; art styles lists them'],
+    [['--style', '--json'], 'page: --style needs a style name; art styles lists them'],
     [['a.cjs', 'b.cjs'], 'page: one piece per page, got "a.cjs" and "b.cjs"'],
     [['--style', 'dots', 'b.cjs'], 'page: one piece per page, got "dots" and "b.cjs"'],
     [['a.cjs', '--style', 'dots'], 'page: give a piece or --style, not both; got "a.cjs" and --style dots'],
@@ -80,7 +80,7 @@ test('page: a refused argument is named, then the usage line', async () => {
     [['--player=1'], 'page: unknown option --player=1'],
     [['-p'], 'page: unknown option -p'],
     [['--player', 'a.cjs', 'b.cjs'], 'page: one piece per page, got "a.cjs" and "b.cjs"'],
-    [['--player', '--style'], 'page: --style needs a style name; artifex styles lists them'],
+    [['--player', '--style'], 'page: --style needs a style name; art styles lists them'],
   ];
   const runs = await Promise.all(cases.map(([args]) => run('tools/build-page.js', ...args)));
   cases.forEach(([args, cause], i) => {
@@ -291,7 +291,7 @@ test('seeds: every other argument refusal is named, then the usage line', async 
     [['drift', '--png', '--png'], 'seeds: use --png only once'],
     [['readout', '--frames', '3', '--png', '--json', '--png'], 'seeds: use --png only once'],
     [['readout', '--png', '--timeout-ms'], 'seeds: --timeout-ms needs a number of milliseconds'],
-    [['--style'], 'seeds: --style needs a style name; artifex styles lists them'],
+    [['--style'], 'seeds: --style needs a style name; art styles lists them'],
     [['refit', '--box', '405x720', '--box', '405x720'], 'seeds: use --box or --reframe only once'],
     [['refit', '--box', 'x'], 'seeds: --box needs a box as WIDTHxHEIGHT, such as 405x720'],
     [['refit', '--box', '405x720', '--reframe', '0:405x720'], 'seeds: use --box or --reframe only once'],
@@ -337,13 +337,13 @@ test('seeds: every other argument refusal is named, then the usage line', async 
     [['readout', '--frames', '3', '--two-values', '0.1,1.2'], 'seeds: --two-values needs the dark value 0.2 or more under the light one, both from 0 to 1, as a declared two-value film holds them, got 0.1,1.2'],
     [['readout', '--frames', '3', '--two-values', '0.1,0.9', '--two-values', '0.1,0.9'], 'seeds: use --two-values only once'],
     [['drift', '--two-values', '0.1,0.9'], 'seeds: --two-values reads the frames of a time strip; add --frames, --at, --shots or --contacts'],
-    [['drift', '--gamut'], 'seeds: --gamut needs the characterization data the print-gamut view reads, which Artifex does not ship, got nothing; download FOGRA39L.txt, Fogra\'s data for offset printing on coated paper, from https://registry.color.org/cmyk-registry/fogra39 and pass its path, such as --gamut FOGRA39L.txt'],
+    [['drift', '--gamut'], 'seeds: --gamut needs the characterization data the print-gamut view reads, which A·R·T does not ship, got nothing; download FOGRA39L.txt, Fogra\'s data for offset printing on coated paper, from https://registry.color.org/cmyk-registry/fogra39 and pass its path, such as --gamut FOGRA39L.txt'],
     [['--inspect'], 'seeds: name one piece for --inspect'],
     [['drift', '--inspect', '--inspect'], 'seeds: use --inspect only once'],
     [['drift', '--inspect', '--param', 'reach'], 'seeds: --inspect holds the seed and parameters; drop --param'],
     [['drift', '--inspect', '--seeds', '1,2'], 'seeds: --inspect draws at one seed, set with --seed; drop --seeds'],
     [['drift', '3', '--inspect'], 'seeds: --inspect inspects one piece with its own strip defaults, not a count or playhead'],
-    [['drift', '--gamut', '--json'], 'seeds: --gamut needs the characterization data the print-gamut view reads, which Artifex does not ship, got --json; download FOGRA39L.txt, Fogra\'s data for offset printing on coated paper, from https://registry.color.org/cmyk-registry/fogra39 and pass its path, such as --gamut FOGRA39L.txt'],
+    [['drift', '--gamut', '--json'], 'seeds: --gamut needs the characterization data the print-gamut view reads, which A·R·T does not ship, got --json; download FOGRA39L.txt, Fogra\'s data for offset printing on coated paper, from https://registry.color.org/cmyk-registry/fogra39 and pass its path, such as --gamut FOGRA39L.txt'],
     [['drift', '--gamut', 'a.txt', '--gamut', 'b.txt'], 'seeds: use --gamut only once'],
     [['drift', '0'], 'seeds: count must be an integer >= 1, got 0'],
     [['drift', '3', 'x'], 'seeds: playhead must be a number, got x'],
@@ -435,7 +435,7 @@ test('film: every other argument refusal is named, then the usage line', async (
     [['readout', '--out', 'film.mov'], 'film: --out must name an .mp4 file, got film.mov'],
     [['readout', '--seed', '-1'], 'film: --seed takes a whole number from 0 to 4294967295, got -1'],
     [['readout', '--seed', '7.5'], 'film: --seed takes a whole number from 0 to 4294967295, got 7.5'],
-    [['settle', '--force', 'no-h264'], 'film: --force no-h264 leaves the page only its WebM recording, which artifex film does not save; check that recording with node tools/check-browser.js --force no-h264 from the library root, which takes no piece and records the first film its run exports'],
+    [['settle', '--force', 'no-h264'], 'film: --force no-h264 leaves the page only its WebM recording, which art film does not save; check that recording with node tools/check-browser.js --force no-h264 from the library root, which takes no piece and records the first film its run exports'],
   ]) await t.test(args.join(' '), () => assert.throws(() => parseArgs(args), refusal(cause)));
   for (const [args, prefix] of [
     [['constructor'], 'film: no example called "constructor".'],
@@ -931,7 +931,7 @@ test('still: the replay hint prints its file and --piece paths with forward slas
     console.log = log;
     fs.rmSync(path.join(ROOT, folder), { recursive: true, force: true });
   }
-  assert.deepEqual(lines, [`still: ${folder}/frame.png: hatch-film seed 1, the frame at 0 s; artifex film saves the whole film.`
+  assert.deepEqual(lines, [`still: ${folder}/frame.png: hatch-film seed 1, the frame at 0 s; art film saves the whole film.`
     + ` Check it with node "${ROOT.split(path.sep).join('/')}/tools/replay.js" "${folder}/frame.png" --piece "tests/fixtures/hatch-film.cjs"`]);
 });
 
@@ -1321,7 +1321,7 @@ test('styles: a refused argument or command is named, then the usage line', asyn
     [['remove', 'dots'], 'styles: unknown command "remove"'],
     [['list', 'dots'], 'styles: list takes no style name, got "dots"'],
     [['trust', 'dots', '--json'], 'styles: --json belongs to list, check and pack, not trust'],
-    [['trust'], 'styles: trust needs a style name; artifex styles lists them'],
+    [['trust'], 'styles: trust needs a style name; art styles lists them'],
     [['check', 'a', 'b'], 'styles: check takes one style name, got "a" "b"'],
   ]) await assert.rejects(main(args, {}, () => {}), refusal(cause), args.join(' '));
   for (const [args, cause] of [
@@ -1406,7 +1406,7 @@ test('image: a PNG becomes a module a piece declares, shrunk by area average, wi
   await main(['grid.png', '--source', 'made from code', '--rights', 'the tests\'; MIT'], dir, noEdge);
   const file = path.join(dir, 'grid.image.js');
   const text = fs.readFileSync(file, 'utf8');
-  assert.match(text, /^\/\/ grid\.png, decoded for an Artifex piece's images by artifex image\.\n\/\/ Source: "made from code"\n\/\/ Rights: "the tests'; MIT"\n\/\/ 4 x 2 pixels, RGB, fnv1a32:[0-9a-f]{8}\.\n/);
+  assert.match(text, /^\/\/ grid\.png, decoded for an A·R·T piece's images by art image\.\n\/\/ Source: "made from code"\n\/\/ Rights: "the tests'; MIT"\n\/\/ 4 x 2 pixels, RGB, fnv1a32:[0-9a-f]{8}\.\n/);
   const img = require(file);
   const p = validate({ name: 'x', size: { w: 4, h: 2 }, draw() {}, images: { grid: img } });
   assert.deepEqual(Array.from(solve(p).state.images.grid.data), bytes, 'the bytes as the PNG holds them');
@@ -1515,9 +1515,9 @@ test('film and still: a piece declaring play.targets synthesizes auto-sessions w
 
   // --check reads a timed film or a frame drawn without a session, refused before Edge starts.
   await assert.rejects(film.main([piecePath, '--check'], async () => assert.fail('no film is exported'), dir),
-    refusal('film: give --check only for a timed piece: a session\'s film is checked by artifex replay beside its session'));
+    refusal('film: give --check only for a timed piece: a session\'s film is checked by art replay beside its session'));
   await assert.rejects(still.main([piecePath, '--at', '0.5', '--check'], async () => assert.fail('no frame is drawn'), dir),
-    refusal('still: give --check only for a frame drawn without a session: a session\'s frame is checked by artifex replay beside its session'));
+    refusal('still: give --check only for a frame drawn without a session: a session\'s frame is checked by art replay beside its session'));
 });
 
 test('film and still: --check argument refusals are named, then the usage line', async (t) => {
@@ -1527,8 +1527,8 @@ test('film and still: --check argument refusals are named, then the usage line',
     [film.parseArgs, ['readout', '--check=sound'], 'film: --check takes strip, replay or both, comma-separated, got "sound"'],
     [film.parseArgs, ['readout', '--check', '--crash-gpu', '10'], 'film: give --check or --crash-gpu, not both: a crashed export is a probe, not a film to check'],
     [still.parseArgs, ['specimen', '--check=strip,strip'], 'still: --check names each check once, got strip,strip'],
-    [still.parseArgs, ['specimen', '--check', '--out', 'a.svg'], 'still: --check draws and replays a PNG in Edge, and an SVG is drawn in Node; check the SVG with artifex replay'],
-    [still.parseArgs, ['specimen', '--check', '--session', 'a.session.json'], 'still: give --check only without --session: a session\'s frame is checked by artifex replay beside its session'],
+    [still.parseArgs, ['specimen', '--check', '--out', 'a.svg'], 'still: --check draws and replays a PNG in Edge, and an SVG is drawn in Node; check the SVG with art replay'],
+    [still.parseArgs, ['specimen', '--check', '--session', 'a.session.json'], 'still: give --check only without --session: a session\'s frame is checked by art replay beside its session'],
   ]) await t.test(args.join(' '), () => assert.throws(() => parse(args), refusal(cause)));
 });
 
@@ -1619,13 +1619,13 @@ test('still and film: --check --json emits ok: false on failed checks while pres
   });
 });
 
-test('artifex bin: inspect --help prints inspect usage, duplicate --inspect is not injected twice, and tools/cli.js is executable in git', async (t) => {
-  await t.test('inspect --help and -h print artifex inspect usage', async () => {
+test('art bin: inspect --help prints inspect usage, duplicate --inspect is not injected twice, and tools/cli.js is executable in git', async (t) => {
+  await t.test('inspect --help and -h print art inspect usage', async () => {
     for (const flag of ['--help', '-h']) {
       const r = await run('tools/cli.js', 'inspect', flag);
       assert.equal(r.status, 0, r.stderr);
-      assert.match(r.stdout, /^usage: artifex inspect <piece> \[--frames N \|[^\n]+\n$/);
-      assert.doesNotMatch(r.stdout, /artifex seeds /);
+      assert.match(r.stdout, /^usage: art inspect <piece> \[--frames N \|[^\n]+\n$/);
+      assert.doesNotMatch(r.stdout, /art seeds /);
     }
   });
   await t.test('inspect with explicit --inspect does not append a duplicate --inspect', async () => {
@@ -1652,7 +1652,7 @@ test('artifex bin: inspect --help prints inspect usage, duplicate --inspect is n
   }
 });
 
-test('artifex emits one help record for each command, including aliases', async () => {
+test('art emits one help record for each command, including aliases', async () => {
   const { COMMANDS } = require('../tools/cli.js');
   for (const { name } of COMMANDS) {
     const { status, stdout, stderr } = await run('tools/cli.js', name, '-h', '--json');
@@ -1660,7 +1660,7 @@ test('artifex emits one help record for each command, including aliases', async 
     const rec = JSON.parse(stdout);
     assert.equal(rec.tool, name);
     assert.equal(rec.ok, true);
-    assert.match(rec.usage, new RegExp('^usage: artifex ' + name + '\\b'));
+    assert.match(rec.usage, new RegExp('^usage: art ' + name + '\\b'));
   }
 });
 

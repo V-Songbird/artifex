@@ -677,7 +677,7 @@ function webmNote(p, reason) {
       + ' the piece declares, and an MP4 is never written without it.'
     : frames + ' and without sound, because this browser cannot encode the MP4 film. For the MP4'
       + (p.sound ? ' with its soundtrack' : '') + ', open this page in a browser that encodes MP4, such as current'
-      + ' Edge or Chrome, or run npm run film -- <piece> in the Artifex folder.')
+      + ' Edge or Chrome, or run npm run film -- <piece> in the A·R·T folder.')
     + ' If this browser cannot keep up with the frame rate, the recording can lose frames or play unevenly, and then nothing is saved.';
 }
 

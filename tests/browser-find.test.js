@@ -145,8 +145,8 @@ test('a browser that refuses to run as root is answered with --browser-arg and A
     .catch((error) => error.message);
   const browser = await run(undefined);
   assert.ok(browser.endsWith('\nbrowser: the browser refuses to run as root with its own sandbox; if this container is the sandbox, pass --browser-arg --no-sandbox'
-    + ' or set ARTIFEX_BROWSER_ARGS=--no-sandbox (Artifex never adds it)'), browser);
+    + ' or set ARTIFEX_BROWSER_ARGS=--no-sandbox (A·R·T never adds it)'), browser);
   assert.doesNotMatch(browser, /outside the sandbox/);
   const film = await run('film');
-  assert.ok(film.endsWith('\nfilm: the browser refuses to run as root with its own sandbox; if this container is the sandbox, set ARTIFEX_BROWSER_ARGS=--no-sandbox (Artifex never adds it)'), film);
+  assert.ok(film.endsWith('\nfilm: the browser refuses to run as root with its own sandbox; if this container is the sandbox, set ARTIFEX_BROWSER_ARGS=--no-sandbox (A·R·T never adds it)'), film);
 });

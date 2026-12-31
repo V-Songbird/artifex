@@ -30,7 +30,7 @@ const { withEdge, waitFor, evaluateInPieces, pageErrors, timeoutArg } = require(
 const { callerDirectory, shown, slash, variant, resolvePiece, autoSessionInput, scriptArg, scriptedSessionInput, smallTargetsLine } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
 
-const USAGE = 'usage: artifex flashes <piece | ./piece.cjs> [--from s] [--to s] [--seed n] [--scale n] [--shutter n]'
+const USAGE = 'usage: art flashes <piece | ./piece.cjs> [--from s] [--to s] [--seed n] [--scale n] [--shutter n]'
   + ' [--box WxH] [--reframe t:WxH,...] [--session file.session.json | --events rows.json --ticks N] [--mark] [--out file.png] [--json]'
   + ' [--edge PATH] [--timeout-ms N] [--headed]';
 const TIMEOUT_MS = 600000, MAX_TIMEOUT_MS = 3600000;

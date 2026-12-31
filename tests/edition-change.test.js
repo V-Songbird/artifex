@@ -96,14 +96,14 @@ test('a longer or slower timeline is a change like any other, and a still past i
   assert.deepEqual(later.history.map((row) => row.t), [0.75, 5 / 9]);
 });
 
-test('a version saved by another Artifex can be changed, and the reply names both', async (t) => {
+test('a version saved by another A·R·T can be changed, and the reply names both', async (t) => {
   const { run, file } = project(t);
   await run('--out', 'v1');
   const receipt = JSON.parse(fs.readFileSync(file('v1/edition.json'), 'utf8'));
   receipt.recipe.artifex = '0.0.1';
   fs.writeFileSync(file('v1/edition.json'), JSON.stringify(receipt));
   const next = await run('--from', 'v1', '--set', 'drops=9', '--out', 'v2');
-  assert.match(next.change.edits[0], /^Artifex 0\.0\.1 → \d/);
+  assert.match(next.change.edits[0], /^A·R·T 0\.0\.1 → \d/);
 });
 
 test('marks are matched by what they paint, whatever number their gradient or clip was given', () => {

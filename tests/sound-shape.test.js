@@ -117,7 +117,7 @@ test('imitation refuses what it cannot play, naming the sound and the value', ()
   assert.ok(samples(play('air', 0, { shape: quiet })).length > 0.4 * SR, 'a sound with no start in it still plays whole');
   for (const [spec, says] of [
     [undefined, /imitation x: spec must be an object, got undefined/],
-    [{}, /imitation x: shape must be the module that artifex sound --shape wrote.*it is not one/],
+    [{}, /imitation x: shape must be the module that art sound --shape wrote.*it is not one/],
     [{ shape: { ...shape, bands: shape.bands.slice(1) } }, /its bands hold \d+ levels, not \d+/],
     [{ shape: { ...shape, loud: '\\' + shape.loud.slice(1) } }, /its loud hold a character that is no level/],
     [{ shape: { ...shape, samples: 0 } }, /its numbers are damaged/],
@@ -133,7 +133,7 @@ test('imitation refuses what it cannot play, naming the sound and the value', ()
   assert.throws(() => play('x', -1, { shape }), /at must be a time in seconds, 0 or later, got -1/);
 });
 
-test('artifex sound --shape writes a module a piece can play, and refuses what would change nothing in it', (t) => {
+test('art sound --shape writes a module a piece can play, and refuses what would change nothing in it', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sound-shape-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'door.wav'), wav(SR, [door], { bits: 24 }));

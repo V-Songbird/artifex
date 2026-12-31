@@ -496,7 +496,7 @@ test('contact sheet: every mode refuses a missing or flag-like --style name as a
   for (const [mode, base] of modes) {
     for (const [form, extra] of [['--style', ['--style']], ['--style --json', ['--style', '--json']], ['--style=', ['--style=']]]) {
       await t.test(`${mode} ${form}`, () => {
-        assert.throws(() => parseArgs([...base, ...extra]), (e) => /--style needs a style name; artifex styles lists them/.test(e.message) && !/no style named/.test(e.message));
+        assert.throws(() => parseArgs([...base, ...extra]), (e) => /--style needs a style name; art styles lists them/.test(e.message) && !/no style named/.test(e.message));
       });
     }
   }
@@ -669,8 +669,8 @@ test('contact sheet: the line seeds prints for a still says a still, not "1 of 1
 });
 
 test('contact sheet: a still strip is titled a still, and a timeline piece with one frame keeps its frames', () => {
-  assert.match(page(['specimen'], 1, 1, [], null, null, stillArgs().strip), /<title>Artifex — a still<\/title>/);
-  assert.match(page(['readout'], 1, 1, [], null, null, { at: [0] }), /<title>Artifex — 1 frames<\/title>/);
+  assert.match(page(['specimen'], 1, 1, [], null, null, stillArgs().strip), /<title>A·R·T — a still<\/title>/);
+  assert.match(page(['readout'], 1, 1, [], null, null, { at: [0] }), /<title>A·R·T — 1 frames<\/title>/);
 });
 
 test('contact sheet: a still strip captions and reports the still, with no frame or hold sentence', () => {
@@ -686,10 +686,10 @@ test('contact sheet: --timeout-ms sets the --png browser limit and refuses a mis
   assert.equal(parseArgs(['drift', '--png', '--timeout-ms', '100']).timeoutMs, 100, 'a seed sheet takes it too');
   assert.equal('timeoutMs' in parseArgs(['drift', '--png']), false, 'without it the browser keeps its default');
   for (const bad of [['--png', '--timeout-ms'], ['--png', '--timeout-ms', '--frames', '3']]) {
-    assert.throws(() => parseArgs(['readout', ...bad]), /^Error: seeds: --timeout-ms needs a number of milliseconds\nusage: artifex seeds /, bad.join(' '));
+    assert.throws(() => parseArgs(['readout', ...bad]), /^Error: seeds: --timeout-ms needs a number of milliseconds\nusage: art seeds /, bad.join(' '));
   }
   for (const ms of ['99', '3600001', '1.5', 'soon']) {
-    assert.throws(() => parseArgs(['readout', '--png', '--timeout-ms', ms]), new RegExp(`^Error: seeds: --timeout-ms takes an integer from 100 to 3600000 milliseconds \\(default 60000\\), got ${ms.replace('.', '\\.')}\\nusage: artifex seeds `), ms);
+    assert.throws(() => parseArgs(['readout', '--png', '--timeout-ms', ms]), new RegExp(`^Error: seeds: --timeout-ms takes an integer from 100 to 3600000 milliseconds \\(default 60000\\), got ${ms.replace('.', '\\.')}\\nusage: art seeds `), ms);
   }
   assert.throws(() => parseArgs(['readout', '--timeout-ms', '1000']), /--timeout-ms limits the browser that --png or --json starts; add one/);
   assert.throws(() => parseArgs(['readout', '--png', '--timeout-ms', '1000', '--timeout-ms', '2000']), /use --timeout-ms only once/);

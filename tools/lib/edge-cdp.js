@@ -817,7 +817,7 @@ async function inOneEdge(page, options, work) {
     const tool = options.command ?? 'browser';
     if (ROOT_REFUSED.test(browserLog)) {
       failure.message += '\n' + tool + ': the browser refuses to run as root with its own sandbox; if this container is the sandbox, '
-        + (tool === 'browser' ? 'pass --browser-arg --no-sandbox or ' : '') + 'set ARTIFEX_BROWSER_ARGS=--no-sandbox (Artifex never adds it)';
+        + (tool === 'browser' ? 'pass --browser-arg --no-sandbox or ' : '') + 'set ARTIFEX_BROWSER_ARGS=--no-sandbox (A·R·T never adds it)';
     } else if (sandboxStopped(failure.message, context.phase)) failure.message += '\n' + tool + SANDBOX_HINT;
   } finally {
     clearTimeout(timer);

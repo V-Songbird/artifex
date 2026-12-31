@@ -6218,7 +6218,7 @@ const MUTATIONS = [
     file: 'tools/stitch.js',
     from: 'if (k + 1 < plan.length && media <= until - 1) throw',
     to: 'if (false) throw',
-    expect: 'films that one decoder cannot play alike, or that Artifex did not export, are refused by name',
+    expect: 'films that one decoder cannot play alike, or that A·R·T did not export, are refused by name',
   },
   {
     why: 'a joined film whose packets differ in length is measured by its first one',
@@ -7834,13 +7834,13 @@ const MUTATIONS = [
     why: "styles usage hides the flags pack requires behind an ellipsis",
     file: 'tools/styles.js',
     from: "  + PACK_USAGE.slice('usage: '.length).replace(' [--title', ' [--json] [--title');",
-    to: "  + 'artifex styles pack <marks.js> …';",
+    to: "  + 'art styles pack <marks.js> …';",
     expect: "styles usage names every flag pack requires",
   },
   {
     why: 'check or trust without a style name is refused with the usage line alone',
     file: 'tools/styles.js',
-    from: "  if (!name) throw refuse(command + ' needs a style name; artifex styles lists them');",
+    from: "  if (!name) throw refuse(command + ' needs a style name; art styles lists them');",
     to: '  if (!name) throw new Error(USAGE);',
     expect: 'styles: a refused argument or command is named, then the usage line',
   },
@@ -9952,7 +9952,7 @@ const MUTATIONS = [
   {
     why: 'npm run page -- --style without a name is refused with the usage line alone',
     file: 'tools/build-page.js',
-    from: "  if (style && (!args[1] || args[1].startsWith('--'))) throw refuse('--style needs a style name; artifex styles lists them');",
+    from: "  if (style && (!args[1] || args[1].startsWith('--'))) throw refuse('--style needs a style name; art styles lists them');",
     to: "  if (style && (!args[1] || args[1].startsWith('--'))) throw new Error(USAGE);",
     expect: 'page: a refused argument is named, then the usage line',
   },
@@ -10145,8 +10145,8 @@ const MUTATIONS = [
   {
     why: 'a second npm run film --force no-h264 explains WebM instead of saying one --force is taken',
     file: 'tools/film-cli.js',
-    from: "      if (out.browser.force) throw refuse('give --force only once');\n      // Without H.264 the page offers only its WebM recording, which this command does not save.\n      if (force === 'no-h264') throw refuse('--force no-h264 leaves the page only its WebM recording, which artifex film does not save; check that recording with node tools/check-browser.js --force no-h264 from the library root, which takes no piece and records the first film its run exports');\n",
-    to: "      // Without H.264 the page offers only its WebM recording, which this command does not save.\n      if (force === 'no-h264') throw refuse('--force no-h264 leaves the page only its WebM recording, which artifex film does not save; check that recording with node tools/check-browser.js --force no-h264 from the library root, which takes no piece and records the first film its run exports');\n      if (out.browser.force) throw refuse('give --force only once');\n",
+    from: "      if (out.browser.force) throw refuse('give --force only once');\n      // Without H.264 the page offers only its WebM recording, which this command does not save.\n      if (force === 'no-h264') throw refuse('--force no-h264 leaves the page only its WebM recording, which art film does not save; check that recording with node tools/check-browser.js --force no-h264 from the library root, which takes no piece and records the first film its run exports');\n",
+    to: "      // Without H.264 the page offers only its WebM recording, which this command does not save.\n      if (force === 'no-h264') throw refuse('--force no-h264 leaves the page only its WebM recording, which art film does not save; check that recording with node tools/check-browser.js --force no-h264 from the library root, which takes no piece and records the first film its run exports');\n      if (out.browser.force) throw refuse('give --force only once');\n",
     expect: 'film: a refused argument is named, then the usage line',
   },
   {
@@ -10588,7 +10588,7 @@ const MUTATIONS = [
     file: 'tools/stitch.js',
     from: '  if (!sameBytes(b.video.entry, a.video.entry)) refuse(',
     to: '  if (false) refuse(',
-    expect: 'films that one decoder cannot play alike, or that Artifex did not export, are refused by name',
+    expect: 'films that one decoder cannot play alike, or that A·R·T did not export, are refused by name',
   },
   {
     why: 'replay hears a joined film\'s scene from the film\'s start, not where it lies',

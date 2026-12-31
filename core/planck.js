@@ -83,7 +83,7 @@
     return output2;
   };
   var math_random = function() {
-    throw new Error("planck: random is not available in Artifex; use the piece's R");
+    throw new Error("planck: random is not available in A·R·T; use the piece's R");
   };
   var EPSILON = 1e-9;
   var isFinite = Number.isFinite;

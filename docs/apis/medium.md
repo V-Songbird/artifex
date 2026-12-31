@@ -156,7 +156,7 @@ result recognizable at thumbnail size, then check edges and material at output s
 | Opaque, expressive oil paint | Connected body-paint masses with `paint`, local pickup and curing | Strokes turn planes and overlap; selected ridges carry light instead of covering every form equally. |
 | Flat geometric composition | Public [path](../../core/path.js) and [clip](../../core/clip.js) operations on the drawing surface | Clean silhouettes, deliberate spacing and flat color relationships; no simulated paper or paint is required. |
 
-The medium is one Artifex tool, not a requirement for every artwork. A mixture
+The medium is one A·R·T tool, not a requirement for every artwork. A mixture
 of operations is useful when the visible result serves the chosen language.
 Audit the rendered image without its style label: a recipe name or a count of
 paint calls does not establish that the style reads. Check subject, style and
@@ -705,7 +705,7 @@ The water layer:
 
 The body paint: a wet layer over a dry one, with bristles that each lay down and pick up paint.
 
-These parts are Artifex's own:
+These parts are A·R·T's own:
 
 - the brush's flood past its bristles into standing water;
 - the bead along a tilted wash's low edge, and the drips it lets go;

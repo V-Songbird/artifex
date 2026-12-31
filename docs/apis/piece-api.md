@@ -1,6 +1,6 @@
 ---
 type: api_spec
-summary: "Shows a runnable custom Artifex piece and the public validation, noise, responsive-box, curve-contact and spatial-relation, interactive-piece and session, solving, build-stage reuse, rendering, closed-loop and drawing-rate, camera-rig, key-outline, depth-armature, closed-volume and recess, cross-contour, path-growing, simulation, particle and ribbon, static-layer, sprite, image, filled-solid raster, colour-dissolve, soundtrack, film-finish and cast-shadow entry points."
+summary: "Shows a runnable custom A·R·T piece and the public validation, noise, responsive-box, curve-contact and spatial-relation, interactive-piece and session, solving, build-stage reuse, rendering, closed-loop and drawing-rate, camera-rig, key-outline, depth-armature, closed-volume and recess, cross-contour, path-growing, simulation, particle and ribbon, static-layer, sprite, image, filled-solid raster, colour-dissolve, soundtrack, film-finish and cast-shadow entry points."
 related_files:
   - core/piece.js
   - core/sim.js
@@ -125,7 +125,7 @@ A timeline declares `time: { duration, hz, loop?, soundPreroll? }` with `duratio
 
 `draw(surface, state, t, clock)` receives a normalized, quantized playhead. Use `clock.frame` for frame-indexed simulation snapshots instead of advancing state inside `draw`. `clock` also exposes `frames`, `seconds`, `duration` (the declared `time.duration`, 0 for a still), `hz`, and `loop`.
 
-For more than one frame, a looping timeline uses `i/n` and a non-looping timeline uses `i/(n-1)`. A single-frame timeline uses playhead zero. Drawing and export use one frame grid, computed inside Artifex; a piece only receives `t` and `clock` in `draw` and never computes the grid itself.
+For more than one frame, a looping timeline uses `i/n` and a non-looping timeline uses `i/(n-1)`. A single-frame timeline uses playhead zero. Drawing and export use one frame grid, computed inside A·R·T; a piece only receives `t` and `clock` in `draw` and never computes the grid itself.
 
 For fixed source, input data, parameters, output configuration, and execution environment, repeated seed/playhead pairs must produce the same frame. Use addressed randomness from [`core/rand.js`](../../core/rand.js); do not make drawing depend on prior calls or wall-clock time.
 
@@ -407,7 +407,7 @@ Each cut lands on the frame nearest its time, `round(hz * elapsed)`, and shots a
 
 Within a shot, `span(shot.start, shot.end - 1, clock.frame)` runs from `0` on its first frame to `1` on its last. `(clock.frame - shot.start) / (shot.end - shot.start)` is the fraction of the shot's time instead; it reaches `1` only at the next cut. A cut is always a hard cut: the module has no transitions.
 
-The samples on this page require `artifex/core/...`, which the Artifex tools resolve for a piece they load; a plain Node `require` does not, so load such a piece with `loadExternal` ([external pieces](../knowledge/command-line-tools.md#external-pieces)).
+The samples on this page require `artifex/core/...`, which the A·R·T tools resolve for a piece they load; a plain Node `require` does not, so load such a piece with `loadExternal` ([external pieces](../knowledge/command-line-tools.md#external-pieces)).
 
 ```js
 const { ease, tween, shots, shotAt } = require('artifex/core/time.js');
@@ -1855,7 +1855,7 @@ No bundled example sets a control on every frame; a piece that does gives the Au
 
 For a delay feeding a nonlinear effect, mixing the tail into the output can sound different from sending it through the effect with the next attack. Set `time.soundPreroll: true` on a loop with `sound` to let the graph process both together. Only this mode adds `timeline.cycleStarts`, the two start times in seconds. Schedule every source and its automation at both offsets through the same effects. Scheduling just the first pass loses the dry events in the exported cycle.
 
-Save this as `echo.cjs` and run `artifex film ./echo.cjs`. The tone at `clock.frame === 45` echoes a quarter second later, at `clock.frame === 3` of the next pass.
+Save this as `echo.cjs` and run `art film ./echo.cjs`. The tone at `clock.frame === 45` echoes a quarter second later, at `clock.frame === 3` of the next pass.
 
 ```js
 module.exports = {
@@ -1943,7 +1943,7 @@ To measure the decode again, run `node tests/fixtures/measure-compressed-track.j
 
 ### Sounds learned from a recording
 
-`artifex sound <recording.wav> --shape` writes `<recording>.sound.js`, a module that holds how loud each narrow band of the recording was from moment to moment and which tones lasted, and no sample of it. [`core/sound-shape.js`](../../core/sound-shape.js) plays it: every call of `imitation` fills that shape with new seeded noise and changes each of its parts, as [an imitated take](../knowledge/command-line-tools.md#new-takes-of-a-recording) is, so no two steps, knocks or slams of a film are the same.
+`art sound <recording.wav> --shape` writes `<recording>.sound.js`, a module that holds how loud each narrow band of the recording was from moment to moment and which tones lasted, and no sample of it. [`core/sound-shape.js`](../../core/sound-shape.js) plays it: every call of `imitation` fills that shape with new seeded noise and changes each of its parts, as [an imitated take](../knowledge/command-line-tools.md#new-takes-of-a-recording) is, so no two steps, knocks or slams of a film are the same.
 
 ```js
 const { rng } = require('artifex/core/rand.js');

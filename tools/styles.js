@@ -91,7 +91,7 @@ function pathProblem(file) {
 function validateManifest(m, folder) {
   const bad = (why) => { throw new Error('style.json: ' + why); };
   if (!m || typeof m !== 'object' || Array.isArray(m)) bad('must be a JSON object');
-  if (m.stylePack === 1) bad('"stylePack" is 1, a pack that holds a piece and a sample; this library reads format 2, a guide and mark functions with their proof, so pack the style\'s mark functions again with artifex styles pack');
+  if (m.stylePack === 1) bad('"stylePack" is 1, a pack that holds a piece and a sample; this library reads format 2, a guide and mark functions with their proof, so pack the style\'s mark functions again with art styles pack');
   for (const key of Object.keys(m)) if (!KEYS.includes(key)) bad('unknown key "' + key + '"');
   for (const key of KEYS) if (!OPTIONAL.has(key) && !Object.hasOwn(m, key)) bad('missing key "' + key + '"');
   if (m.stylePack !== FORMAT) bad('"stylePack" must be ' + FORMAT + ', the format this library reads');
@@ -255,7 +255,7 @@ function trust(name, env = process.env, log = console.log) {
   verify(style);
   const m = style.manifest;
   log('Pack ' + style.name + ' ' + m.version + ' in ' + style.folder);
-  log('  author: ' + (m.author || 'not given') + '; license: ' + (m.license || 'not given') + '; packed with Artifex ' + m.artifex);
+  log('  author: ' + (m.author || 'not given') + '; license: ' + (m.license || 'not given') + '; packed with A·R·T ' + m.artifex);
   log('  marks: ' + m.marks.join(', '));
   for (const [file, hash] of Object.entries(m.files)) {
     const full = path.join(style.folder, file);
@@ -572,7 +572,7 @@ async function check(name, env = process.env, log = console.log) {
   if (problem) throw new Error('style: ' + style.name + "'s guide " + style.manifest.guide + ' ' + problem);
   const names = provePack(style.folder, style.manifest, 'style: ' + style.name + ': ');
   log('check ' + style.name + ': ' + Object.keys(style.manifest.files).length + ' files match style.json, trusted, its guide has every heading, '
-    + style.manifest.module + ' loads within the pack\'s own files and exports its ' + names.length + ' mark functions, and each draws the same twice inside its proof\'s box on Artifex ' + VERSION);
+    + style.manifest.module + ' loads within the pack\'s own files and exports its ' + names.length + ' mark functions, and each draws the same twice inside its proof\'s box on A·R·T ' + VERSION);
   return { name: style.name, source: 'installed', version: style.manifest.version, folder: style.folder, files: Object.keys(style.manifest.files), marks: names, artifex: VERSION };
 }
 
@@ -746,7 +746,7 @@ async function pngInEdge(external, name, seed, t, width, browser = {}, box = nul
   return Array.isArray(t) ? drawn.map(shot) : shot(drawn);
 }
 
-const PACK_USAGE = 'usage: artifex styles pack <marks.js> --proof <proof.js> --name <name> --guide <guide.md> --summary <text> '
+const PACK_USAGE = 'usage: art styles pack <marks.js> --proof <proof.js> --name <name> --guide <guide.md> --summary <text> '
   + '[--title <text>] [--version <v>] [--author <text>] [--license <spdx>] [--replace]';
 
 function packArgs(args) {
@@ -865,8 +865,8 @@ function list(env = process.env, json = false, log = console.log) {
   const width = Math.max(0, ...styles.map((s) => s.name.length), ...problems.map((p) => p.name.length));
   if (!styles.length) {
     log('No built-in styles or installed style packs.');
-    log('Shared helpers live in artifex/styles/kit.js; inspect exports with artifex api kit.');
-    log('Create a style pack with artifex styles pack (see artifex styles pack --help).');
+    log('Shared helpers live in artifex/styles/kit.js; inspect exports with art api kit.');
+    log('Create a style pack with art styles pack (see art styles pack --help).');
   }
   for (const s of styles) {
     const where = s.source === 'builtin' ? 'built in' : 'installed ' + s.version + ', packed with ' + s.artifex + ', ' + (s.trusted ? 'trusted' : 'not trusted');
@@ -878,7 +878,7 @@ function list(env = process.env, json = false, log = console.log) {
   log('Packs are installed in ' + dir + '.');
 }
 
-const USAGE = 'usage: artifex styles [list] [--json] | artifex styles check <name> [--json] | artifex styles trust <name> | '
+const USAGE = 'usage: art styles [list] [--json] | art styles check <name> [--json] | art styles trust <name> | '
   + PACK_USAGE.slice('usage: '.length).replace(' [--title', ' [--json] [--title');
 
 /**
@@ -903,7 +903,7 @@ async function main(args = process.argv.slice(2), env = process.env, log = conso
   if (command === 'list' && name) throw refuse('list takes no style name, got "' + name + '"');
   if (command === 'list') return list(env, json, log);
   if (json && command === 'trust') throw refuse('--json belongs to list, check and pack, not trust');
-  if (!name) throw refuse(command + ' needs a style name; artifex styles lists them');
+  if (!name) throw refuse(command + ' needs a style name; art styles lists them');
   if (extra.length) throw refuse(command + ' takes one style name, got "' + rest.slice(1).join('" "') + '"');
   return command === 'check' ? record('check', await check(name, env, say)) : trust(name, env, log);
 }

@@ -1,6 +1,6 @@
 'use strict';
 
-// The artifex bin: one name that runs every command-line tool, a command index
+// The art bin: one name that runs every command-line tool, a command index
 // small enough to read in one call, and a package that carries the tools, the
 // examples they name and the runtime skill.
 
@@ -48,9 +48,9 @@ function packed() {
   return pack.files.map((f) => f.path.replace(/\\/g, '/'));
 }
 
-test('package.json names the artifex bin and ships the tools, the examples and the runtime skill', () => {
+test('package.json names art and artifex as one command and ships the tools, the examples and the runtime skill', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.deepEqual(pkg.bin, { artifex: 'tools/cli.js' });
+  assert.deepEqual(pkg.bin, { art: 'tools/cli.js', artifex: 'tools/cli.js' });
   assert.equal(pkg.scripts.edition, 'node tools/edition.js');
   assert.equal(pkg.scripts.view, 'node tools/view.js');
   const source = fs.readFileSync(CLI, 'utf8');
@@ -77,12 +77,29 @@ test('npm pack lists tools/cli.js and skills/artifex/SKILL.md, and leaves out th
   assert.deepEqual(missing, [], 'a shipped module requires one npm pack leaves out');
 });
 
-test('artifex --help prints one line per command in at most 1,500 bytes', async () => {
+test('a picture saved under the first name is still recognised and drawn again the same', async (t) => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'art-before-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // The bytes 0.6.1 saved before the command was called art, with only the version brought up to this one, which replay asks for.
+  const { VERSION } = require('../core/piece.js');
+  const saved = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10" viewBox="0 0 20 10"><metadata id="artifex-manifest">'
+    + JSON.stringify({ artifex: VERSION, piece: 'mark', seed: 3, size: { w: 20, h: 10 }, outputs: ['raster', 'vector'], params: {},
+      sourceDigest: 'a471f847ec41fbe507010a51ccbd3282eb8809c8257d4715944893bc686db684', t: 0 }).replaceAll('"', '&quot;')
+    + '</metadata><path d="M2 1L10 1L10 5L2 5Z" fill="#000000"/></svg>';
+  const piece = path.join(dir, 'mark.cjs'), file = path.join(dir, 'mark.svg');
+  fs.writeFileSync(piece, "module.exports = { name: 'mark', size: { w: 20, h: 10 }, outputs: ['raster', 'vector'], draw(g) { g.fillRect(2, 1, 8, 4); } };\n");
+  fs.writeFileSync(file, saved);
+  const r = await runAsync(CLI, 'replay', file, '--piece', piece, '--json');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(r.stdout).match, true, r.stdout);
+});
+
+test('art --help prints one line per command in at most 1,500 bytes', async () => {
   const [r, short] = await Promise.all([rootHelp(), runAsync(CLI, '-h')]);
   assert.equal(r.status, 0, r.stderr);
-  assert.ok(Buffer.byteLength(r.stdout) <= 1500, `artifex --help is ${Buffer.byteLength(r.stdout)} bytes`);
+  assert.ok(Buffer.byteLength(r.stdout) <= 1500, `art --help is ${Buffer.byteLength(r.stdout)} bytes`);
   const lines = r.stdout.trimEnd().split('\n');
-  assert.match(lines[0], /^usage: artifex <command> /);
+  assert.match(lines[0], /^usage: art <command> /);
   const named = lines.slice(1).map((l) => /^ {2}([a-z]+) +\S/.exec(l)).filter(Boolean).map((m) => m[1]);
   assert.deepEqual(named, COMMANDS);
   assert.equal(short.stdout, r.stdout, '-h prints the same index');
@@ -172,8 +189,8 @@ test('a still studio copies the drawn frame and exact controls into a fresh edit
   api.setSeed(0);
   api.setT(0.79);
   await button.onclick();
-  assert.match(copied, /^artifex edition "\.\/source\/diseño mío\.cjs" --from \. --studio [0-9a-f]{32} --seed 0 --frame 4 --set width=96 --out \.\.\/revision-[0-9a-f]+$/);
-  const [, entry, args] = copied.match(/^artifex edition "([^"]+)" (.*)$/);
+  assert.match(copied, /^art edition "\.\/source\/diseño mío\.cjs" --from \. --studio [0-9a-f]{32} --seed 0 --frame 4 --set width=96 --out \.\.\/revision-[0-9a-f]+$/);
+  const [, entry, args] = copied.match(/^art edition "([^"]+)" (.*)$/);
   const edition = require('../tools/edition.js');
   const other = run(dir, source, '--frame', '1', '--out', 'other', '--reference', 'different approval');
   assert.notEqual(original.studioId, other.studioId);
@@ -241,13 +258,13 @@ test('a still studio copies the drawn frame and exact controls into a fresh edit
 test('doctor honors human help through the bin and consumes its edge path before looking for flags', async () => {
   const result = await runAsync(CLI, 'doctor', '--help', '--json', '--human');
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^usage: artifex doctor /);
+  assert.match(result.stdout, /^usage: art doctor /);
   const opts = require('../tools/doctor.js').parseArgs(['--edge', '-h']);
   assert.equal(opts.edge, '-h');
   assert.equal(opts.help, false);
 });
 
-test('artifex --help --json prints the index as one record: name, summary and usage per command', async () => {
+test('art --help --json prints the index as one record: name, summary and usage per command', async () => {
   const [r, textRes, helps] = await Promise.all([runAsync(CLI, '--help', '--json'), rootHelp(), indexedHelp()]);
   assert.equal(r.status, 0, r.stderr);
   const lines = r.stdout.trimEnd().split('\n');
@@ -255,7 +272,7 @@ test('artifex --help --json prints the index as one record: name, summary and us
   const record = JSON.parse(lines[0]);
   assert.equal(record.ok, true);
   assert.equal(record.tool, 'artifex');
-  assert.match(record.usage, /^usage: artifex <command> /);
+  assert.match(record.usage, /^usage: art <command> /);
   assert.deepEqual(record.commands.map((c) => c.name), COMMANDS);
   const text = textRes.stdout;
   for (const c of record.commands) {
@@ -266,21 +283,21 @@ test('artifex --help --json prints the index as one record: name, summary and us
     assert.equal(ownRes.status, 0, `${c.name}: ${ownRes.stderr}`);
     const own = ownRes.stdout.split('\n').find((l) => l.startsWith('usage: ')).slice('usage: '.length);
     if (c.name === 'inspect') {
-      // inspect is seeds --inspect: the --inspect form of seeds' usage, named as artifex inspect.
-      assert.match(c.usage, /^artifex inspect <piece> \[--frames N \| --at s,s,\.\.\. \| .*\[--timeout-ms N\] \[--edge PATH\] \[--browser-arg ARG\]$/);
+      // inspect is seeds --inspect: the --inspect form of seeds' usage, named as art inspect.
+      assert.match(c.usage, /^art inspect <piece> \[--frames N \| --at s,s,\.\.\. \| .*\[--timeout-ms N\] \[--edge PATH\] \[--browser-arg ARG\]$/);
     }
     assert.equal(c.usage, own, c.name);
   }
 });
 
-test('every indexed command answers --help with exit 0 and a usage line naming artifex <command>', async () => {
+test('every indexed command answers --help with exit 0 and a usage line naming art <command>', async () => {
   const helps = await indexedHelp();
   for (const name of COMMANDS) {
     const r = helps.get(name);
     assert.equal(r.status, 0, `${name}: ${r.stderr}`);
     const usage = r.stdout.split('\n').find((l) => l.startsWith('usage: '));
     assert.ok(usage, `${name} --help prints no usage line: ${r.stdout}`);
-    assert.ok(usage.startsWith(`usage: artifex ${name} `), `${name}: ${usage.slice(0, 120)}`);
+    assert.ok(usage.startsWith(`usage: art ${name} `), `${name}: ${usage.slice(0, 120)}`);
   }
 });
 
@@ -296,7 +313,7 @@ test('no message an indexed tool prints names npm run, which an installed packag
   assert.deepEqual(found, []);
 });
 
-test('every shipped tool\'s usage line names artifex <command> or the node form, never npm run', async () => {
+test('every shipped tool\'s usage line names art <command> or the node form, never npm run', async () => {
   const tools = fs.readdirSync(path.join(ROOT, 'tools')).filter((f) => f.endsWith('.js') && !DEV_ONLY.includes(f) && f !== 'cli.js'
     && /require\.main === module/.test(fs.readFileSync(path.join(ROOT, 'tools', f), 'utf8')));
   assert.ok(tools.length >= 14, tools.join(', '));
@@ -307,9 +324,9 @@ test('every shipped tool\'s usage line names artifex <command> or the node form,
   for (const [file, r] of results) {
     assert.equal(r.status, 0, `${file}: ${r.stderr}`);
     assert.ok(!/npm run/.test(r.stdout), `${file}: ${r.stdout.slice(0, 160)}`);
-    assert.match(r.stdout, /^usage: (?:artifex [a-z]+|node tools\/[\w.-]+\.js)\b/m, file);
+    assert.match(r.stdout, /^usage: (?:art [a-z]+|node tools\/[\w.-]+\.js)\b/m, file);
   }
-  assert.match(pack.stdout, /^usage: artifex styles pack <marks\.js> /, 'styles pack');
+  assert.match(pack.stdout, /^usage: art styles pack <marks\.js> /, 'styles pack');
 });
 
 test('a bundled vector piece can reuse a native path from module scope in SVG', () => {
@@ -326,7 +343,7 @@ test('a bundled vector piece can reuse a native path from module scope in SVG', 
   assert.match(require('../core/export.js').svg(p, solve(p), 0), /<path /);
 });
 
-test('artifex runs the tool\'s own main: same output and exit status as the node form', async () => {
+test('art runs the tool\'s own main: same output and exit status as the node form', async () => {
   const pairs = [['stitch', 'stitch.js', ['a.mp4']], ['api', 'api.js', ['no-such-module']], ['styles', 'styles.js', ['list', '--json']]];
   const ran = await Promise.all(pairs.map(async ([name, file, args]) => [
     name,
@@ -340,7 +357,7 @@ test('artifex runs the tool\'s own main: same output and exit status as the node
   }
 });
 
-test('artifex refuses an unknown command with the closest name, and no command at all', async (t) => {
+test('art refuses an unknown command with the closest name, and no command at all', async (t) => {
   const [unknown, unknownHelp, unknownJson, noCmd, optFirst] = await Promise.all([
     runAsync(CLI, 'stil', 'bloom'),
     runAsync(CLI, 'stil', '--help'),
@@ -351,12 +368,12 @@ test('artifex refuses an unknown command with the closest name, and no command a
   await t.test('unknown command', () => {
     assert.equal(unknown.status, 1);
     assert.equal(unknown.stdout, '');
-    assert.match(unknown.stderr, /^artifex: unknown command "stil"; did you mean still\? artifex --help lists the commands\nusage: artifex <command> [^\n]+\n$/);
+    assert.match(unknown.stderr, /^art: unknown command "stil"; did you mean still\? art --help lists the commands\nusage: art <command> [^\n]+\n$/);
   });
   await t.test('unknown command asked for --help', () => {
     assert.equal(unknownHelp.status, 1);
     assert.equal(unknownHelp.stdout, '');
-    assert.match(unknownHelp.stderr, /^artifex: unknown command "stil"; did you mean still\?/);
+    assert.match(unknownHelp.stderr, /^art: unknown command "stil"; did you mean still\?/);
   });
   await t.test('unknown command under --json', () => {
     assert.equal(unknownJson.status, 1);
@@ -368,15 +385,15 @@ test('artifex refuses an unknown command with the closest name, and no command a
   });
   await t.test('no command', () => {
     assert.equal(noCmd.status, 1);
-    assert.match(noCmd.stderr, /^artifex: name a command; artifex --help lists them\nusage: artifex <command> [^\n]+\n$/);
+    assert.match(noCmd.stderr, /^art: name a command; art --help lists them\nusage: art <command> [^\n]+\n$/);
   });
   await t.test('an option before the command', () => {
     assert.equal(optFirst.status, 1);
-    assert.match(optFirst.stderr, /^artifex: name the command first, got --json; artifex --help lists them\nusage: /);
+    assert.match(optFirst.stderr, /^art: name the command first, got --json; art --help lists them\nusage: /);
   });
 });
 
-test('artifex view and edition honor end-of-options guards for shared flags and point view help to docs/apis/work.md', async () => {
+test('art view and edition honor end-of-options guards for shared flags and point view help to docs/apis/work.md', async () => {
   const { commonArgs } = require('../tools/cli.js');
   assert.deepEqual(commonArgs(['view', '--help', '--json', '--', 'x']), { help: true, json: true });
   assert.deepEqual(commonArgs(['view', '--', '--help', '--json']), { help: false, json: false });

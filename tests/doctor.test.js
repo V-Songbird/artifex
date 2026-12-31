@@ -142,11 +142,11 @@ test('doctor: no browser, or one that will not start, says why for PNG and MP4 a
 
   await t.test('a launch failure keeps its first line and the doctor hints, not the browser log', async () => {
     const failed = async () => { throw new Error('browser: Edge exited before completion (1) during startup\nEdge diagnostics:\n[0101] Running as root without --no-sandbox is not supported.\n'
-      + 'doctor: the browser refuses to run as root with its own sandbox; if this container is the sandbox, set ARTIFEX_BROWSER_ARGS=--no-sandbox (Artifex never adds it)'); };
+      + 'doctor: the browser refuses to run as root with its own sandbox; if this container is the sandbox, set ARTIFEX_BROWSER_ARGS=--no-sandbox (A·R·T never adds it)'); };
     const r = await doctor(parseArgs([]), { find: found, edge: failed, env: {}, platform: 'linux' });
     assert.deepEqual(r.browser, { path: EDGE, source: 'install', version: null });
     assert.equal(r.outputs.png.why, 'browser: Edge exited before completion (1) during startup; doctor: the browser refuses to run as root with its own sandbox;'
-      + ' if this container is the sandbox, set ARTIFEX_BROWSER_ARGS=--no-sandbox (Artifex never adds it)');
+      + ' if this container is the sandbox, set ARTIFEX_BROWSER_ARGS=--no-sandbox (A·R·T never adds it)');
     assert.equal(r.outputs.mp4.why, r.outputs.png.why);
   });
 });
@@ -377,7 +377,7 @@ test('doctor: --json is idempotent with default JSON and --human prints a plain-
     assert.equal(good.code, 0);
     assert.equal(good.lines.length, 1);
     assert.throws(() => JSON.parse(good.lines[0]), 'human summary is plain text, not JSON');
-    assert.match(good.lines[0], /^artifex .+ \| node .+ \| linux .+ \| ok \(\d+ ms\)\n/);
+    assert.match(good.lines[0], /^A·R·T .+ \| node .+ \| linux .+ \| ok \(\d+ ms\)\n/);
     assert.match(good.lines[0], /browser: HeadlessEdg\/154\.0\.0\.0 \(install: \/usr\/bin\/chromium\)/);
     assert.match(good.lines[0], /  svg:  ok\n  page: ok\n  png:  ok\n  mp4:  ok \(h264, aac\)/);
     assert.doesNotMatch(good.lines[0], /nodeAudio/);

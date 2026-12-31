@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// Join MP4 films that Artifex exported into one film, without encoding again.
+// Join MP4 films that A·R·T exported into one film, without encoding again.
 //
 // A long film is made scene by scene, since one tab cannot hold minutes of
 // frames and sound at once. Each scene's film is read with core/film.js's
@@ -47,7 +47,7 @@ const { callerDirectory } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
 const { beside, replace } = require('./lib/save.js');
 
-const USAGE = 'usage: artifex stitch <a.mp4> <b.mp4> [more.mp4 ...] -o <out.mp4> [--json] [--joins]';
+const USAGE = 'usage: art stitch <a.mp4> <b.mp4> [more.mp4 ...] -o <out.mp4> [--json] [--joins]';
 
 // --joins measures the last frame before a join and the first after it at most
 // this many pixels wide.
@@ -102,9 +102,9 @@ function readScene({ name, head, size, read }) {
   let file;
   try { file = readMp4(head, { size, read }); } catch (e) { throw new Error(`stitch: ${name} is not a readable MP4: ${e.message.replace(/^film: /, '')}`); }
   const manifest = file.manifest;
-  if (!manifest) throw new Error(`stitch: ${name} carries no replay manifest, so it is no film Artifex exported`);
+  if (!manifest) throw new Error(`stitch: ${name} carries no replay manifest, so it is no film A·R·T exported`);
   if (manifest.scenes) throw new Error(`stitch: ${name} is already a joined film; join the films of its scenes in one run`);
-  if (!manifest.film) throw new Error(`stitch: ${name}'s manifest has no frame grid, so it is no film Artifex exported`);
+  if (!manifest.film) throw new Error(`stitch: ${name}'s manifest has no frame grid, so it is no film A·R·T exported`);
   const video = file.tracks.find((t) => t.kind === 'vide');
   const audio = file.tracks.find((t) => t.kind === 'soun') || null;
   try {
@@ -161,7 +161,7 @@ function joinSound(scenes, starts, hz) {
     // packet; the last scene's until the film's end is covered.
     const until = k + 1 < plan.length ? first + samples(starts[k + 1]) - plan[k + 1].lead : first + samples(starts[k + 1]);
     // The writer gives every AAC packet 1024 samples.
-    if (own.codec === 'mp4a' && durations.some((d) => d !== 1024)) throw new Error(`stitch: ${s.name}'s AAC packets are not all 1024 samples long, so it is no film Artifex exported`);
+    if (own.codec === 'mp4a' && durations.some((d) => d !== 1024)) throw new Error(`stitch: ${s.name}'s AAC packets are not all 1024 samples long, so it is no film A·R·T exported`);
     const opened = media + durations.slice(skip, skip + SETTLE[own.codec]).reduce((n, d) => n + d, 0);
     const kept = packets.length;
     for (let j = skip; j < durations.length && media < until; j++) {

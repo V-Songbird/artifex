@@ -15,8 +15,9 @@ const { VERSION, frameIndex } = require('../core/piece.js');
 const { withManifest } = require('./svg-manifest.js');
 
 function project(t) {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex edition '));
-  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'art edition '));
+  // A save just stopped can hold the folder for a moment on Windows; only the asynchronous removal waits for it.
+  t.after(() => fs.promises.rm(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const file = (name) => path.join(cwd, name);
   const read = (name) => fs.readFileSync(file(name), 'utf8');
   const write = (name, text) => fs.writeFileSync(file(name), text);
@@ -48,7 +49,7 @@ test('a moved edition redraws using its own inputs, preserves the exact prior st
   assert.deepEqual(Object.keys(first.files).filter((name) => name.startsWith('source/')).sort(),
     ['source/helpers/grid.js', 'source/helpers/size.json', 'source/my piece.cjs']);
   assert.match(first.scope, /byte for byte/);
-  assert.doesNotMatch(read('one/edition.json'), /edition-|artifex edition /);
+  assert.doesNotMatch(read('one/edition.json'), /edition-|art edition /);
   fs.renameSync(file('one'), file('moved'));
   write('helpers/size.json', '{"w":72,"h":64}');
   const trusted = 'moved/source/my piece.cjs';
@@ -99,7 +100,7 @@ test('a studio export carries back both the seed and a separately named seed par
   await assert.rejects(run(name, '--out', 'wrong', '--from', 'next', '--settings', 'selected.svg'), /matching edition/);
   // Another version's file says its settings, which these options give again.
   write('older.svg', withManifest(chosen.svg, { ...chosen.manifest, artifex: '0.0.1' }));
-  await assert.rejects(run(name, '--out', 'older', '--settings', 'older.svg'), (error) => error.message.startsWith('edition: older.svg was made by artifex "0.0.1" and this is ' + VERSION
+  await assert.rejects(run(name, '--out', 'older', '--settings', 'older.svg'), (error) => error.message.startsWith('edition: older.svg was made by A·R·T "0.0.1" and this is ' + VERSION
     + ', so give its settings yourself: --seed 31 --set seed=8 --set n=4 --frame ' + (frameIndex(piece, 0.75) + 1) + '\n'));
   const back = await run(name, '--from', 'next', '--out', 'back', '--seed', '7', '--set', 'n=2', '--set', 'seed=5');
   assert.equal(back.recipe.t, 0.75);
@@ -254,7 +255,7 @@ test('an edition says what its export measured, keeps the strip to look at, and 
   // The piece's own console.log comes before the record, and a failed fact exits 1.
   reply = { status: 1, stdout: 'drawing\n' + JSON.stringify({ ok: false, tool: 'film', outputs: [], checks }) + '\n', stderr: '' };
   const said = [];
-  // A piece with a timeline is saved as its film, the one `artifex film` draws, without being asked.
+  // A piece with a timeline is saved as its film, the one `art film` draws, without being asked.
   const saved = await main(['dusk.cjs', '--out', 'v1'], path.dirname(file('x')), (text) => said.push(text));
   assert.deepEqual([path.basename(spawned[0]), spawned.includes('--check=strip'), spawned.includes('--scale')], ['film-cli.js', true, false]);
   // Its studio copies a command for the next film, which has no frame to name.

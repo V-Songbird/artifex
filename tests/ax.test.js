@@ -85,14 +85,14 @@ test('a page or sheet line is an output; a library file quoting one is not', asy
   }
 });
 
-test('an artifex bin call that refuses in JSON is a refusal, and a pure-JSON success is the first output', () => {
+test('an art bin call that refuses in JSON is a refusal, and a pure-JSON success is the first output', () => {
   const refusal = '{"ok":false,"error":{"code":"unknown-key","message":"piece: invalid module p.cjs: params: unknown key\\nsecond line"}}';
   const record = score([
-    call('a', 'Bash', { command: 'artifex still ./p.cjs --json' }),
+    call('a', 'Bash', { command: 'art still ./p.cjs --json' }),
     result('a', 'Exit code 1\n' + refusal, true),
-    call('b', 'Bash', { command: 'cd /work && npx artifex still ./p.cjs --json' }),
+    call('b', 'Bash', { command: 'cd /work && npx art still ./p.cjs --json' }),
     result('b', '{"ok":true,"tool":"still","piece":"p","outputs":[{"path":"/work/p.png","bytes":10}],"ms":{"total":5}}'),
-    call('c', 'Bash', { command: 'cd /work && artifex film ./p.cjs --json | head -c 400' }),
+    call('c', 'Bash', { command: 'cd /work && art film ./p.cjs --json | head -c 400' }),
     result('c', refusal),
     call('d', 'Bash', { command: 'git -C /src/artifex status' }),
     result('d', 'Exit code 128\nfatal: not a git repository', true),
@@ -109,9 +109,9 @@ test('an artifex bin call that refuses in JSON is a refusal, and a pure-JSON suc
 
 test('a JSON record with outputs or an inspect readout is an output; an empty one or a library file is not', async (t) => {
   const cases = [
-    ['an inspect readout', call('x', 'Bash', { command: 'artifex seeds ./p.cjs --inspect' }), result('x', '{"cells":[],"inspect":{"png":["/work/p-inspect.png"]}}'), 2],
+    ['an inspect readout', call('x', 'Bash', { command: 'art seeds ./p.cjs --inspect' }), result('x', '{"cells":[],"inspect":{"png":["/work/p-inspect.png"]}}'), 2],
     ['a record read from a log', call('x', 'Read', { file_path: '/work/still.log' }), result('x', '1\tstill: drawing\n2\t{"ok":true,"tool":"still","outputs":[{"path":"/work/p.png"}]}'), 2],
-    ['a record with no outputs', call('x', 'Bash', { command: 'artifex still ./p.cjs --json' }), result('x', '{"ok":true,"tool":"still","outputs":[]}'), null],
+    ['a record with no outputs', call('x', 'Bash', { command: 'art still ./p.cjs --json' }), result('x', '{"ok":true,"tool":"still","outputs":[]}'), null],
     ['a library file quoting a record', call('x', 'Read', { file_path: '/lib/docs/knowledge/command-line-tools.md' }), result('x', '9\t{"ok":true,"tool":"still","outputs":[{"path":"p.png"}]}'), null],
   ];
   for (const [name, c, r, expected] of cases) {
@@ -122,7 +122,7 @@ test('a JSON record with outputs or an inspect readout is an output; an empty on
   }
 });
 
-test('an Artifex MCP tool call that errors is a refusal, and one that makes a film is an output', () => {
+test('an A·R·T MCP tool call that errors is a refusal, and one that makes a film is an output', () => {
   const record = score([
     call('a', 'mcp__artifex__film', { piece: './p.cjs' }),
     result('a', [{ type: 'text', text: 'film: ./p.cjs has no timeline\nusage: ...' }], true),

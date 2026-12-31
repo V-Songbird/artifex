@@ -511,7 +511,7 @@ test('flashes: parseArgs refuses single-hyphen flags, whitespace numeric values 
   const rec = JSON.parse(out[0]);
   assert.equal(rec.ok, true);
   assert.equal(rec.tool, 'flashes');
-  assert.match(rec.usage, /^usage: artifex flashes /);
+  assert.match(rec.usage, /^usage: art flashes /);
 });
 
 test('flashes: countFlashes bundles core/finish and conditional core/play so external pieces run in-page without mocks', async (t) => {

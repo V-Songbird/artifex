@@ -20,7 +20,7 @@ const { beside, writeBeside, swap, HELD } = require('./lib/save.js');
 const { callerDirectory, shown } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
 
-const USAGE = 'usage: artifex sound <recording.wav> [--takes N] [--way changed|imitated|both] [--seed N] [--pitch semitones] [--length ratio] [--echo seconds] [--reverb seconds] [--out folder] [--json] | artifex sound <recording.wav> --shape [--out folder] [--json]';
+const USAGE = 'usage: art sound <recording.wav> [--takes N] [--way changed|imitated|both] [--seed N] [--pitch semitones] [--length ratio] [--echo seconds] [--reverb seconds] [--out folder] [--json] | art sound <recording.wav> --shape [--out folder] [--json]';
 const { SR, TAU, gain, each, round, mono, filter, varispeed, both, BANDS, WIDE, SPARSE, STEP, envelope, power, sing, swell, imitate, retake, LEVELS, HOP, LOUD_HOP, held } = DSP;
 const MAX_SECONDS = 30;
 const WAYS = ['changed', 'imitated'];
@@ -467,7 +467,7 @@ function publish(files) {
 /** Writes the learned shape as a module a piece requires, beside the recording or in the --out folder. */
 function saveShape(sig, options, file, stem, cwd, started) {
   const shape = pack(sig), folder = options.out ? path.resolve(cwd, options.out) : path.dirname(file), target = path.join(folder, stem + '.sound.js');
-  const text = `// The shape of a sound, learned from a recording by artifex sound --shape. It holds levels and tones, and no sample of it.\n'use strict';\n\nmodule.exports = ${JSON.stringify(shape)};\n`, bytes = Buffer.byteLength(text);
+  const text = `// The shape of a sound, learned from a recording by art sound --shape. It holds levels and tones, and no sample of it.\n'use strict';\n\nmodule.exports = ${JSON.stringify(shape)};\n`, bytes = Buffer.byteLength(text);
   fs.mkdirSync(folder, { recursive: true });
   publish([{ part: writeBeside(target, text), target }]);
   const heard = shape.parts.filter((p) => p.kind !== 'opening'), starts = heard.map((p) => round(p.from / SR, 3)), strikes = heard.flatMap((p, i) => (p.main ? [i] : []));

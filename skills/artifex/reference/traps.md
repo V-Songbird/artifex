@@ -12,4 +12,4 @@ Read with [the core skill](../SKILL.md). Each item breaks determinism, fidelity 
 - **Vacuous zero-difference checks.** `diff === 0` alone passes on a blank canvas; require a floor of drawn pixels too.
 - **Timing deferred Canvas2D submission.** Force it (e.g. 1×1 `getImageData` on a scratch canvas) before stopping a frame timer.
 - **Dead or cyclic endpoint parameters.** Verify every `params` knob moves output across `min`, `value` and `max` (`seeds --param <key> --json` checks `sensitivity.state`).
-- **Browser launch.** An agent sandbox (such as Windows `workspace-write`) can block Edge at launch: re-run outside it. Root Chromium in containers needs `ARTIFEX_BROWSER_ARGS=--no-sandbox` (Artifex never adds it). No-browser refusals list every path checked.
+- **Browser launch.** An agent sandbox (such as Windows `workspace-write`) can block Edge at launch: re-run outside it. Root Chromium in containers needs `ARTIFEX_BROWSER_ARGS=--no-sandbox` (A·R·T never adds it). No-browser refusals list every path checked.

@@ -1,6 +1,6 @@
 'use strict';
 
-// --check on artifex film and artifex still: the strip, the replay and the
+// --check on art film and art still: the strip, the replay and the
 // facts the export measured, in the one browser launch that drew the output,
 // in one record, with exit 1 only on a fact.
 

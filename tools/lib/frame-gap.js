@@ -26,7 +26,7 @@ function frameGap(reference, render, threshold = FRAME_THRESHOLD) {
   const { width: W, height: H } = reference;
   if (render.width !== W || render.height !== H) {
     throw new Error(`seeds: the render is ${render.width} x ${render.height} px and the reference ${W} x ${H} px; the comparison is pixel by pixel at the same place and rescales nothing,`
-      + ' so draw the render at the reference\'s size, such as with artifex still <piece> --scale k, or crop the reference to the render\'s');
+      + ' so draw the render at the reference\'s size, such as with art still <piece> --scale k, or crop the reference to the render\'s');
   }
   const round = (v) => +v.toFixed(4), cols = Math.min(FRAME_GRID, W), rows = Math.min(FRAME_GRID, H);
   const off = new Float64Array(cols * rows), area = new Float64Array(cols * rows);

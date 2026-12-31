@@ -118,7 +118,7 @@ test('still: parseArgs refuses empty/blank numeric values and duplicate flags, a
   const rec = JSON.parse(printed[0]);
   assert.equal(rec.ok, true);
   assert.equal(rec.tool, 'still');
-  assert.match(rec.usage, /^usage: artifex still /);
+  assert.match(rec.usage, /^usage: art still /);
 });
 
 test('still: --set draws the piece at that setting and records it, in a file named by it', async (t) => {

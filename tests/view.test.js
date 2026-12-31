@@ -57,7 +57,7 @@ test('the package measures a file directly and the installed command reports the
   const bad = run('before.png', '--agains', 'before.png');
   assert.equal(bad.status, 1);
   assert.equal(JSON.parse(bad.stdout).error.hint, '--against');
-  assert.match(bad.stderr, /usage: artifex view/);
+  assert.match(bad.stderr, /usage: art view/);
 });
 
 test('direct and browser images expose independent RGBA copies outside JSON', async t => {

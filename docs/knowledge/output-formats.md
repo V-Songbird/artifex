@@ -1,6 +1,6 @@
 ---
 type: knowledge
-summary: "Explains Artifex's page, PNG, SVG, MP4 and WebM outputs, soundtracks, and the checks and limitations of each format."
+summary: "Explains A·R·T's page, PNG, SVG, MP4 and WebM outputs, soundtracks, and the checks and limitations of each format."
 related_files: ["core/render.js", "core/film.js", "core/export.js", "tests/fixtures/hatch-film.cjs", "tests/fixtures/noise-film.cjs", "tests/fixtures/gradient-film.cjs", "core/webgpu-preview.js", "core/surface-vector.js", "examples/inversion.js", "examples/pixel-field.js", "examples/readout.js", "tools/build-page.js", "tools/check-browser.js", "tools/piece-input.js", "tools/contact-sheet.js", "tools/render-examples.js", "tests/examples.test.js", "tests/external-piece.test.js", "tests/film.test.js", "tests/page-build-errors.test.js", "tests/page-preview.test.js", "tools/replay.js", "tests/replay.test.js", "tools/film-cli.js", "tests/film-cli.test.js", "tools/stitch.js", "tests/stitch.test.js", "core/image.js", "tools/fixtures/image-piece.cjs"]
 ---
 
@@ -351,7 +351,7 @@ Encoding at 192 kbps moved loudness by at most 0.05 LU, and all ten films replay
 
 A film of many minutes is too large to draw and sound in one browser tab, so make it scene by scene and join the scene films with `npm run stitch -- a.mp4 b.mp4 ... -o film.mp4`. [`tools/stitch.js`](../../tools/stitch.js) copies their encoded samples into one MP4 with `muxMp4` from [`core/film.js`](../../core/film.js). Nothing is encoded again, so the join takes seconds and loses no quality. The command line is described in [joining films](command-line-tools.md#joining-films).
 
-Only films that Artifex exported can be joined, and all of them must share one decoder. Each film is first checked as the export checks it (see [MP4](#mp4)). Then each is compared with the first film. The command refuses a film, naming it and the difference, when it has:
+Only films that A·R·T exported can be joined, and all of them must share one decoder. Each film is first checked as the export checks it (see [MP4](#mp4)). Then each is compared with the first film. The command refuses a film, naming it and the difference, when it has:
 
 - another size or frame rate;
 - another H.264 configuration: a different `avc1` sample entry, which another bitrate can cause;
@@ -379,7 +379,7 @@ A codec decodes each packet together with the packet before it. So at every join
 
 `npm run replay` checks each scene of a joined film against its own recipe; see [replaying a saved file](#replaying-a-saved-file).
 
-Joined files use 32-bit box sizes and chunk offsets, like every Artifex film, so `npm run stitch` refuses films holding more than about 4 GiB of media together. It does not load the films into memory. It reads each scene's samples from disk as it writes them to the joined film, so its memory grows with the number of samples, not with the size of the films. Eight 8-second scenes at 1920 x 1080, 215 MB in all, joined with a peak of 83 MB of memory. The joined film is written beside the `-o` file with `.part` added to its name, and it takes the `-o` name only after it passes the file check.
+Joined files use 32-bit box sizes and chunk offsets, like every A·R·T film, so `npm run stitch` refuses films holding more than about 4 GiB of media together. It does not load the films into memory. It reads each scene's samples from disk as it writes them to the joined film, so its memory grows with the number of samples, not with the size of the films. Eight 8-second scenes at 1920 x 1080, 215 MB in all, joined with a peak of 83 MB of memory. The joined film is written beside the `-o` file with `.part` added to its name, and it takes the `-o` name only after it passes the file check.
 
 In installed Edge 153, AAC and Opus films joined from three to five scenes, one of them a length that is no whole number of packets, replayed with every scene a match. With one scene's seed changed in the joined manifest, replay named that scene as different.
 

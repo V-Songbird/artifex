@@ -134,7 +134,7 @@ test('a film without a soundtrack joins its frames alone', async () => {
   assert.deepEqual(joins, [{ seconds: 0.5 }]);
 });
 
-test('films that one decoder cannot play alike, or that Artifex did not export, are refused by name', async () => {
+test('films that one decoder cannot play alike, or that A·R·T did not export, are refused by name', async () => {
   const aac = await filmOf(scene('a', 0.5));
   const refused = async (other, pattern, first = aac) => assert.match(grab(() => stitch(named(first, other))).message, pattern);
   await refused(await filmOf(scene('b', 0.5, { size: { w: 64, h: 48 } })), /^stitch: b\.mp4 is 64 x 48 and a\.mp4 is 32 x 24; films join only at one size, frame rate and codec configuration$/);
@@ -152,7 +152,7 @@ test('films that one decoder cannot play alike, or that Artifex did not export, 
   // A film with no recipe, one already joined, one the export's own check refuses, and bytes that are no MP4.
   const t = readMp4(aac).tracks[0];
   const bare = muxMp4({ video: { width: 32, height: 24, timescale: 30000, delta: 1000, avcC: t.avcC, samples: samplesOf(aac, 'vide').map((d, i) => ({ data: Uint8Array.from(d), key: i === 0 })) } });
-  await refused(bare, /^stitch: b\.mp4 carries no replay manifest, so it is no film Artifex exported$/);
+  await refused(bare, /^stitch: b\.mp4 carries no replay manifest, so it is no film A·R·T exported$/);
   await refused(stitch(named(aac, aac)).bytes, /^stitch: b\.mp4 is already a joined film; join the films of its scenes in one run$/);
   const short = Buffer.from(aac);
   short.write('"frames":16', Buffer.from(aac).indexOf('"frames":15'), 'latin1');
@@ -181,9 +181,9 @@ test('the command joins the films it names into the file -o names, never over on
   assert.equal(readMp4(new Uint8Array(fs.readFileSync(joined))).manifest.scenes.length, 2);
   assert.deepEqual(lines, [`stitch: ${joined}: 2 scenes, 45 frames (1.500 s), 32 x 24 at 30 Hz, AAC; scene 2's sound starts 2.67 ms after its first frame`]);
   assert.throws(() => main(['a.mp4', 'b.mp4', '-o', 'b.mp4'], dir), /^Error: stitch: -o b\.mp4 names one of the films to join; write the joined film elsewhere$/);
-  assert.throws(() => parseArgs(['a.mp4', 'b.mp4']), /name the joined film with -o <out\.mp4>\nusage: artifex stitch/);
+  assert.throws(() => parseArgs(['a.mp4', 'b.mp4']), /name the joined film with -o <out\.mp4>\nusage: art stitch/);
   assert.throws(() => parseArgs(['a.mp4', '-o', 'x.mp4']), /name at least two films to join/);
-  assert.throws(() => parseArgs(['a.mp4', 'b.mp4', '-o', 'x.mov']), /^Error: stitch: -o must name an \.mp4 file, got x\.mov\nusage: artifex stitch/);
+  assert.throws(() => parseArgs(['a.mp4', 'b.mp4', '-o', 'x.mov']), /^Error: stitch: -o must name an \.mp4 file, got x\.mov\nusage: art stitch/);
   assert.throws(() => parseArgs(['a.mp4', 'b.mp4', '-o']), /-o needs the \.mp4 file to write/);
   assert.throws(() => parseArgs(['a.mp4', 'b.mp4', '--fast', '-o', 'x.mp4']), /unknown option --fast/);
   assert.deepEqual(parseArgs(['a.mp4', 'b.mp4', '--out', 'x.mp4']), { films: ['a.mp4', 'b.mp4'], out: 'x.mp4' });
@@ -390,7 +390,7 @@ test('--joins reads each join of a joined film: a planted 5% shift as a jump, an
 
 test('--joins is taken beside -o, and without -o the command still asks for the film to write', () => {
   assert.deepEqual(parseArgs(['a.mp4', 'b.mp4', '-o', 'x.mp4', '--joins']), { films: ['a.mp4', 'b.mp4'], out: 'x.mp4', joins: true });
-  assert.throws(() => parseArgs(['a.mp4', 'b.mp4', '--joins']), /^Error: stitch: name the joined film with -o <out\.mp4>\nusage: artifex stitch .* \[--joins\]$/);
+  assert.throws(() => parseArgs(['a.mp4', 'b.mp4', '--joins']), /^Error: stitch: name the joined film with -o <out\.mp4>\nusage: art stitch .* \[--joins\]$/);
 });
 
 // ---- replaying a joined film ------------------------------------------------
@@ -428,7 +428,7 @@ test('replay takes the manifest of every join, and refuses one that covers less 
   for (const [aac, size] of [[true, 1024], [false, 960]]) {
     const bytes = await joined(aac, 30, 30, 15, 21), refused = (change, what) => assert.throws(() => covers(bytes, change), (error) => {
       assert.ok(error.message.startsWith("replay: the joined film's manifest " + what), error.message);
-      assert.ok(error.message.endsWith(', so part of the film would be compared with nothing; join its scenes again with artifex stitch'), error.message);
+      assert.ok(error.message.endsWith(', so part of the film would be compared with nothing; join its scenes again with art stitch'), error.message);
       return true;
     });
     refused((s) => s.pop(), 'ends at frame 45 of the 66 the film holds');
@@ -463,7 +463,7 @@ test('replay takes the manifest of every join, and refuses one that covers less 
   fs.writeFileSync(file, Buffer.from(text.replace('"frames":[144,288]', '"frames":[144,280]'), 'latin1'));
   let opened = 0;
   await assert.rejects(replayTool.replay(file, { withEdge: async () => { opened++; }, browser: { edge: path.join(dir, 'no-edge.exe') } }),
-    { message: "replay: the joined film's manifest ends at frame 280 of the 288 the film holds, so part of the film would be compared with nothing; join its scenes again with artifex stitch" });
+    { message: "replay: the joined film's manifest ends at frame 280 of the 288 the film holds, so part of the film would be compared with nothing; join its scenes again with art stitch" });
   assert.equal(opened, 0, 'no browser opened');
 });
 
@@ -633,7 +633,7 @@ test('replay prints a joined film\'s verdict and a line for each scene', async (
   assert.equal(out.length, 1, 'stdout holds the report alone');
   assert.equal(JSON.parse(out[0]).scenes.length, 2, 'and it parses as JSON');
   assert.deepEqual(lines, [
-    `replay: j.mp4 (mp4, 2 scenes): DIFFERS: the file is not what its recipe draws on Artifex ${require('../core/piece.js').VERSION}, so it was changed after export, made by another version or browser, drawn with another --raster or differently by the GPU, saved at too low a --bitrate, or its piece has changed since; scene 2 (b) differs: frame 3 is off`,
+    `replay: j.mp4 (mp4, 2 scenes): DIFFERS: the file is not what its recipe draws on A·R·T ${require('../core/piece.js').VERSION}, so it was changed after export, made by another version or browser, drawn with another --raster or differently by the GPU, saved at too low a --bitrate, or its piece has changed since; scene 2 (b) differs: frame 3 is off`,
     '  scene 1, frames 0 to 29 (a seed 5): matches; fine',
     '  scene 2, frames 30 to 44 (b seed 5): DIFFERS; frame 3 is off',
   ]);
@@ -699,6 +699,6 @@ test('stitch: parseArgs refuses duplicate or empty -o/--out and main supports --
     const rec = JSON.parse(out[0]);
     assert.equal(rec.ok, true, flag);
     assert.equal(rec.tool, 'stitch', flag);
-    assert.match(rec.usage, /^usage: artifex stitch /, flag);
+    assert.match(rec.usage, /^usage: art stitch /, flag);
   }
 });

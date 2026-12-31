@@ -26,7 +26,7 @@ const { withEdge, waitFor, evaluateInPieces, pageErrors, timeoutArg } = require(
 const { callerDirectory, shown } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
 
-const USAGE = 'usage: artifex image <image> --source <text> --rights <text> [--out file.image.js] [--width N] [--channels 1|3|4] [--raw] [--no-trim] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
+const USAGE = 'usage: art image <image> --source <text> --rights <text> [--out file.image.js] [--width N] [--channels 1|3|4] [--raw] [--no-trim] [--edge PATH] [--timeout-ms N] [--headed] [--json]';
 /** A refused argument: its cause, then the usage line. */
 const refuse = (cause) => new Error('image: ' + cause + '\n' + USAGE);
 
@@ -279,7 +279,7 @@ function imageModule(decoded, options, name) {
     `  pixels: '${declared.pixels}',`,
   ];
   const text = [
-    `// ${name.replace(BREAKS, escape)}, decoded for an Artifex piece's images by artifex image.`,
+    `// ${name.replace(BREAKS, escape)}, decoded for an A·R·T piece's images by art image.`,
     `// Source: ${literal(options.source)}`,
     `// Rights: ${literal(options.rights)}`,
     `// ${w} x ${h} pixels, ${kind}${w === sw ? '' : `, area-averaged from ${sw} x ${sh}`}, ${fullDigest}.`,

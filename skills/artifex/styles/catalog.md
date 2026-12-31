@@ -1,6 +1,6 @@
 ---
 type: knowledge
-summary: "Says what a named style is in Artifex, a guide of its marks and creative direction plus a module of functions that draw those marks, where installed styles are listed, and what the shared modules kit.js, paint.js and render.js do; read when someone asks which styles exist or names one."
+summary: "Says what a named style is in A·R·T, a guide of its marks and creative direction plus a module of functions that draw those marks, where installed styles are listed, and what the shared modules kit.js, paint.js and render.js do; read when someone asks which styles exist or names one."
 related_files: ["skills/artifex/styles/builtin.json", "skills/artifex/styles/kit.js", "skills/artifex/styles/paint.md", "skills/artifex/styles/render.md", "skills/artifex/SKILL.md", "tools/styles.js"]
 ---
 
@@ -15,7 +15,7 @@ related_files: ["skills/artifex/styles/builtin.json", "skills/artifex/styles/kit
 - [Installed style packs](#installed-style-packs)
 - [Reference photos](#reference-photos)
 
-Artifex can draw any subject in a named style. Each style is knowledge in two
+A·R·T can draw any subject in a named style. Each style is knowledge in two
 files, never a picture to copy:
 
 - **The guide** (`guide.md`): what makes the style read as itself, how each
@@ -40,7 +40,7 @@ lists installed packs.
 ## Shared helpers
 
 Shared helpers live in [`kit.js`](kit.js), importable by any piece or style pack
-as `artifex/styles/kit.js`. Run `artifex api kit` (or
+as `artifex/styles/kit.js`. Run `art api kit` (or
 `node "<library root>/tools/api.js" kit <export>`) for exact signatures, defaults
 and option keys directly from source.
 
@@ -99,7 +99,7 @@ joints and mottles hairline widths.
 Style packs live under `~/.artifex/styles/` (or `$ARTIFEX_HOME/styles`). Each pack
 bundles a guide, a mark module and a deterministic proof; it holds no piece.
 Run `node "<library root>/tools/styles.js"` to list installed packs, their trust
-state, marks and file paths, or `artifex styles pack --help` to package your own
+state, marks and file paths, or `art styles pack --help` to package your own
 (see [style packs](../../../docs/apis/style-packs.md)). For an uninstalled style,
 follow [Named styles](../SKILL.md#named-styles).
 

@@ -89,7 +89,7 @@ A proof is refused when it names a function the module does not export, when it 
 | `stylePack` | `2`, the format version. A format 1 pack, which held a piece and a sample, is refused with the command to pack its mark functions again. |
 | `name` | Lowercase kebab-case (`a-z`, `0-9` and single hyphens), at most 40 characters, equal to the folder name, and not a [Windows device name](#windows-device-names). |
 | `title`, `summary`, `version` | Nonempty single lines of text. `summary` is the style's signature in words. `version` is the pack's own version, for people. |
-| `artifex` | The Artifex version the pack was made and proved with. `check` proves the pack again on the version you run. |
+| `artifex` | The A·R·T version the pack was made and proved with. `check` proves the pack again on the version you run. |
 | `author`, `license` | Optional nonempty single lines of text. |
 | `guide` | A `.md` file listed in `files`. |
 | `module` | A `.cjs` or `.js` file listed in `files`: the mark functions. |
@@ -165,7 +165,7 @@ On an installed pack, it runs these steps in order and stops at the first failur
 5. Requires the module to export functions and no piece, and the names in `marks` to be exactly its functions, in order.
 6. Runs [the proof](#the-proof) of each mark function.
 
-Steps 4 to 6 run pack code. A pass shows each mark draws the same twice inside its box on this machine and this Artifex version. It does not show that the marks look right; judge that by eye in a piece of your own.
+Steps 4 to 6 run pack code. A pass shows each mark draws the same twice inside its box on this machine and this A·R·T version. It does not show that the marks look right; judge that by eye in a piece of your own.
 
 ## Make a pack
 

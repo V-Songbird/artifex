@@ -9,14 +9,14 @@ const USAGE = 'usage: node tools/ax.js <transcript.jsonl> [--root <library root>
 const refuse = (cause) => new Error('ax: ' + cause + '\n' + USAGE);
 
 const norm = (p) => String(p).replace(/\\+/g, '/').replace(/\/+$/, '');
-// An Artifex tool run: `tools/<file>.js`, `npm run`, or the `artifex` bin where a
-// command starts (`artifex still`, `npx artifex film`, `node_modules/.bin/artifex page`).
-const TOOL_COMMAND = /(?:^|[\s"'/])tools\/[\w.-]+\.js\b|\bnpm\b[^|;&]*\brun\b|(?:^|[;&|(]\s*)(?:npx\s+(?:-\S+\s+)*)?(?:[^\s;&|()]*\/)?artifex(?:\.cmd)?\s+[a-z]/m;
-// An Artifex tool names what it wrote first: `still: <file>.svg: ...`, or a page
+// An A·R·T tool run: `tools/<file>.js`, `npm run`, or the `artifex` bin where a
+// command starts (`art still`, `npx art film`, `node_modules/.bin/artifex page`).
+const TOOL_COMMAND = /(?:^|[\s"'/])tools\/[\w.-]+\.js\b|\bnpm\b[^|;&]*\brun\b|(?:^|[;&|(]\s*)(?:npx\s+(?:-\S+\s+)*)?(?:[^\s;&|()]*\/)?art(?:ifex)?(?:\.cmd)?\s+[a-z]/m;
+// An A·R·T tool names what it wrote first: `still: <file>.svg: ...`, or a page
 // or sheet as `<file>.html  12.3 kB`. Under --json it prints a record instead.
 const OUTPUT_LINE = /^\s*(?:\d+\t)?(?:[a-z][\w -]*: \S[^\n]*\.(?:png|svg|mp4|html): |\S[^\n]*\.(?:png|svg|mp4|html) {2}\d)/im;
 const IMAGE = /\.(?:png|jpe?g|gif|webp)$/i;
-// A tool of an MCP server named for Artifex; still, film, page and seeds write a file.
+// A tool of an MCP server named for A·R·T; still, film, page and seeds write a file.
 const ARTIFEX_MCP = /^mcp__.*artifex.*__/i;
 const MCP_OUTPUT = /__(?:still|film|page|seeds)$/;
 // A hook or permission denial is the harness's, not the tool's.

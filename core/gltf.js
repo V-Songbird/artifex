@@ -10,7 +10,7 @@
 
 const ARRAY_BUFFER = 34962;
 const FLOAT = 5126;
-// Artifex models with z up and glTF with y up: the root node turns the model a
+// A·R·T models with z up and glTF with y up: the root node turns the model a
 // quarter turn about x, so the stored points stay exactly the mesh's own.
 const Z_UP = [-Math.SQRT1_2, 0, 0, Math.SQRT1_2];
 

@@ -6,7 +6,7 @@ related_files: ["core/field.js", "core/rand.js", "core/geom.js", "examples/conto
 
 # Fields and paths
 
-Import helpers from `core/field.js`. The samples below require `artifex/core/...`, which the Artifex tools resolve for a piece they load; a plain Node `require` does not, so load such a piece with `loadExternal` ([external pieces](../knowledge/command-line-tools.md#external-pieces)). A scalar field is a pure function `(x, y) => number`; a vector field returns a finite two-element `[dx, dy]` array. Coordinates and finite-difference distances use the field's own units. Derivative and tracing helpers choose no noise source; `gabor(R, options)` takes the caller's addressed `R = rng(seed)`. No helper chooses a seed, palette, or drawing surface.
+Import helpers from `core/field.js`. The samples below require `artifex/core/...`, which the A·R·T tools resolve for a piece they load; a plain Node `require` does not, so load such a piece with `loadExternal` ([external pieces](../knowledge/command-line-tools.md#external-pieces)). A scalar field is a pure function `(x, y) => number`; a vector field returns a finite two-element `[dx, dy]` array. Coordinates and finite-difference distances use the field's own units. Derivative and tracing helpers choose no noise source; `gabor(R, options)` takes the caller's addressed `R = rng(seed)`. No helper chooses a seed, palette, or drawing surface.
 
 ## Grid sampling
 

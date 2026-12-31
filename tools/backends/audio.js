@@ -1,7 +1,7 @@
 'use strict';
 
 // A sound backend that renders a piece's soundtrack in Node through
-// node-web-audio-api, when the caller has installed it. Artifex depends on it
+// node-web-audio-api, when the caller has installed it. A·R·T depends on it
 // nowhere. The package is looked for from the caller's directory first, then
 // from the library's own.
 //

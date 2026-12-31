@@ -43,7 +43,7 @@ const { parseCheck, cueFrames, filmChecks, checkLine } = require('./check-run.js
 const { compareFiles, describe, earlier } = require('./lib/changes.js');
 const { saveWhole } = require('./lib/save.js');
 
-const USAGE = 'usage: artifex film <piece | ./piece.cjs> [--out file.mp4] [--seed n] [--set control=value ...] [--scale n, default 1920 / long edge, at least 1] [--bitrate bit/s] [--shutter n] [--workers n] [--reframe t:WxH,t:WxH,...] [--against earlier.mp4]'
+const USAGE = 'usage: art film <piece | ./piece.cjs> [--out file.mp4] [--seed n] [--set control=value ...] [--scale n, default 1920 / long edge, at least 1] [--bitrate bit/s] [--shutter n] [--workers n] [--reframe t:WxH,t:WxH,...] [--against earlier.mp4]'
   + ' [--session file.session.json | --events rows.json --ticks N] [--fps n] [--captions vtt|srt|both] [--force no-aac|no-webgl2] [--crash-gpu ms] [--check[=strip,replay]] [--edge PATH] [--raster gpu|software] [--timeout-ms N] [--headed] [--json]';
 // A long film takes minutes to draw and encode; the deadline still ends a hung export.
 const TIMEOUT_MS = 600000, MAX_TIMEOUT_MS = 3600000;
@@ -168,7 +168,7 @@ function parseArgs(args) {
       const force = value(i++);
       if (out.browser.force) throw refuse('give --force only once');
       // Without H.264 the page offers only its WebM recording, which this command does not save.
-      if (force === 'no-h264') throw refuse('--force no-h264 leaves the page only its WebM recording, which artifex film does not save; check that recording with node tools/check-browser.js --force no-h264 from the library root, which takes no piece and records the first film its run exports');
+      if (force === 'no-h264') throw refuse('--force no-h264 leaves the page only its WebM recording, which art film does not save; check that recording with node tools/check-browser.js --force no-h264 from the library root, which takes no piece and records the first film its run exports');
       // The crash itself comes from --crash-gpu; FORCED's gpu-crash only hides WebGL2.
       if (force === 'gpu-crash') throw refuse('--force gpu-crash only hides WebGL2 and crashes nothing here; use --crash-gpu <ms> to crash the GPU process that many milliseconds into the export');
       if (!Object.hasOwn(FORCED, force)) throw refuse('--force takes no-aac or no-webgl2, got ' + force);
@@ -495,7 +495,7 @@ async function main(args = process.argv.slice(2), run = exportFilm, cwd = caller
   const target = filmTarget(options, cwd);
   const against = options.against && earlier(options.against, target.file, cwd, refuse);
   if (options.check) {
-    if (target.session) throw refuse('give --check only for a timed piece: a session\'s film is checked by artifex replay beside its session');
+    if (target.session) throw refuse('give --check only for a timed piece: a session\'s film is checked by art replay beside its session');
     Object.assign(target, { check: options.check, cues: checkCues(target) });
   }
   // A warm Edge from npm run edge -- start, when one runs; crashing a GPU process takes a cold one.

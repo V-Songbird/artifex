@@ -667,7 +667,7 @@ function checkSession(p, file) {
   const no = (cause) => new PieceError('session: ' + cause);
   if (!file || typeof file !== 'object' || Array.isArray(file)) throw no('a session is a JSON object, as the page\'s save session writes it');
   if (file.piece !== p.name) throw no(`the session is of piece ${JSON.stringify(file.piece)}, not ${p.name}`);
-  if (file.artifex !== VERSION) throw no(`the session was made by artifex ${JSON.stringify(file.artifex)} and this is ${VERSION}; run it with that version`);
+  if (file.artifex !== VERSION) throw no(`the session was made by A·R·T ${JSON.stringify(file.artifex)} and this is ${VERSION}; run it with that version`);
   if (file.hz !== p.play.hz) throw no(`the session ticks ${JSON.stringify(file.hz)} times a second and ${p.name} ticks ${p.play.hz}`);
   if (!file.size || file.size.w !== p.size.w || file.size.h !== p.size.h) {
     throw no(`the session was played at ${JSON.stringify(file.size)} and ${p.name} draws at ${JSON.stringify({ w: p.size.w, h: p.size.h })}`);

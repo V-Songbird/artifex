@@ -253,7 +253,7 @@ test('record.js failure strips multi-line usage blocks, handles =values for hint
   const multi = failure(new Error('parity: unknown option --piec\n' + multiUsage));
   assert.deepEqual(multi, { code: 'unknown-option', message: 'parity: unknown option --piec', got: '--piec', hint: '--pieces' });
 
-  const eq = failure(new Error('still: unknown option --sed=3\nusage: artifex still <piece> [--seed n] [--edge PATH] [--json]'));
+  const eq = failure(new Error('still: unknown option --sed=3\nusage: art still <piece> [--seed n] [--edge PATH] [--json]'));
   assert.deepEqual(eq, { code: 'unknown-option', message: 'still: unknown option --sed=3', got: '--sed=3', hint: '--seed' });
 
   const errLines = [], outLines = [];
@@ -271,11 +271,11 @@ test('record.js failure strips multi-line usage blocks, handles =values for hint
 
 test('film, styles, stitch and page emit compact JSON usage records for --help --json with empty stderr', async () => {
   const cases = [
-    ['tools/film-cli.js', ['--help', '--json'], 'film', /^usage: artifex film /],
-    ['tools/styles.js', ['--help', '--json'], 'styles', /^usage: artifex styles /],
-    ['tools/styles.js', ['pack', '--help', '--json'], 'styles', /^usage: artifex styles pack /],
-    ['tools/stitch.js', ['--help', '--json'], 'stitch', /^usage: artifex stitch /],
-    ['tools/build-page.js', ['--help', '--json'], 'page', /^usage: artifex page /],
+    ['tools/film-cli.js', ['--help', '--json'], 'film', /^usage: art film /],
+    ['tools/styles.js', ['--help', '--json'], 'styles', /^usage: art styles /],
+    ['tools/styles.js', ['pack', '--help', '--json'], 'styles', /^usage: art styles pack /],
+    ['tools/stitch.js', ['--help', '--json'], 'stitch', /^usage: art stitch /],
+    ['tools/build-page.js', ['--help', '--json'], 'page', /^usage: art page /],
   ];
   const runs = await Promise.all(cases.map(([file, args]) => run(file, args)));
   cases.forEach(([, , tool, pattern], i) => {

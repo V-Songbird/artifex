@@ -1,6 +1,6 @@
 ---
 type: knowledge
-summary: "Explains how to report Artifex vulnerabilities privately, the supported code, and the trust boundaries when running pieces and tools."
+summary: "Explains how to report A·R·T vulnerabilities privately, the supported code, and the trust boundaries when running pieces and tools."
 related_files: ["package.json", "core/piece.js", "tools/build-page.js", "tools/styles.js", ".github/workflows/check.yml", ".github/dependabot.yml"]
 ---
 
@@ -22,7 +22,7 @@ Regenerate exported pages after updating the source; existing exports do not upd
 
 ## Trust boundaries
 
-Artifex pieces are executable JavaScript. Node tools load the example modules and any piece path you pass them, and generated pages execute bundled drawing code in the browser.
+A·R·T pieces are executable JavaScript. Node tools load the example modules and any piece path you pass them, and generated pages execute bundled drawing code in the browser.
 Only run pieces and plugins you trust, or use an isolated environment with appropriate operating-system restrictions.
 Contract validation checks structure and declared capabilities; it is not a sandbox for untrusted code.
 

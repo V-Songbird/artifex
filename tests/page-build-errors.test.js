@@ -432,7 +432,7 @@ test('a PNG saved from the page names its recipe and the scale it was drawn at',
 
 test('the page tells a script why it offers WebM, from the decision its note is written from', async () => {
   const notes = {
-    h264: /^4 frames, recorded in real time and without sound, because this browser cannot encode the MP4 film\. For the MP4(?: with its soundtrack)?, open this page in a browser that encodes MP4, such as current Edge or Chrome, or run npm run film -- <piece> in the Artifex folder\. If this browser cannot keep up with the frame rate, the recording can lose frames or play unevenly, and then nothing is saved\.$/,
+    h264: /^4 frames, recorded in real time and without sound, because this browser cannot encode the MP4 film\. For the MP4(?: with its soundtrack)?, open this page in a browser that encodes MP4, such as current Edge or Chrome, or run npm run film -- <piece> in the A·R·T folder\. If this browser cannot keep up with the frame rate, the recording can lose frames or play unevenly, and then nothing is saved\.$/,
     soundtrack: /^4 frames, recorded in real time\. The film is silent: this browser encodes neither AAC nor Opus/,
   };
   const cases = [

@@ -104,7 +104,7 @@ test('twenty more leaves leave every bird where it was', async (t) => {
   await t.test('with one running list, the leaves stay and all 12 birds jump', () => assert.deepEqual(kept(false), [40, 0]));
 });
 
-test('everything the identity page says Artifex makes is made here', async (t) => {
+test('everything the identity page says A·R·T makes is made here', async (t) => {
   const page = read('docs/knowledge/artifex.md');
   const table = page.slice(page.indexOf('\n## What it makes'), page.indexOf('\n## What it does not do'));
   const promised = [...table.matchAll(/^\| ([^|]+) \|/gm)].map(([, name]) => name.trim()).filter((name) => name !== 'Work' && !name.startsWith('---'));

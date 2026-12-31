@@ -1972,7 +1972,7 @@ async function exportFilm(piece, solved, env, opt = {}) {
     throw new Error(`film: workers must be a whole number from 1 to 32, got ${chosenWorkers}`);
   }
   const bundle = opt.bundle || env.bundle || null;
-  // One thread unless the caller asks for a pool, which artifex film does with --workers. In installed
+  // One thread unless the caller asks for a pool, which art film does with --workers. In installed
   // Edge 11 of 22 finished films gave other bytes on four workers, though the two of them checked did
   // not repeat on one thread either. A film of pixels made in memory, which repeated in 15 exports on
   // one thread, gave other bytes in 1 of 59 on four, on a computer kept busy.

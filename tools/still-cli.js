@@ -38,7 +38,7 @@ const { parseCheck, stillChecks, checkLine, failures } = require('./check-run.js
 const { svgFacts, compareFiles, describe, earlier } = require('./lib/changes.js');
 const { saveWhole } = require('./lib/save.js');
 
-const USAGE = 'usage: artifex still <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--set control=value ...] [--at s[,s...]] [--scale k] [--box WxH] [--plot 21cm|8.5in] [--against earlier.png|svg]'
+const USAGE = 'usage: art still <piece | ./piece.cjs> [--out file.png|file.svg] [--seed n] [--set control=value ...] [--at s[,s...]] [--scale k] [--box WxH] [--plot 21cm|8.5in] [--against earlier.png|svg]'
   + ' [--session file.session.json | --events rows.json --ticks N] [--check[=strip,replay]] [--edge PATH] [--raster gpu|software] [--timeout-ms N] [--headed] [--json]';
 /** A refused argument: its cause, then the usage line. */
 const refuse = (cause) => new Error('still: ' + cause + '\n' + USAGE);
@@ -148,11 +148,11 @@ function parseArgs(args) {
   if (out.plot && !out.svg) throw refuse('--plot prepares an SVG for a pen plotter; name it with --out file.svg');
   if (out.svg && out.raster) throw refuse('--raster chooses where Edge draws a PNG, and an SVG is drawn in Node');
   out.browser = withRaster(out.browser, out.raster);
-  if (out.check && out.svg) throw refuse('--check draws and replays a PNG in Edge, and an SVG is drawn in Node; check the SVG with artifex replay');
+  if (out.check && out.svg) throw refuse('--check draws and replays a PNG in Edge, and an SVG is drawn in Node; check the SVG with art replay');
   const scripted = out.events != null || out.ticks != null;
-  if (out.check && scripted) throw refuse('give --check only without --events and --ticks: a session\'s frame is checked by artifex replay beside its session');
+  if (out.check && scripted) throw refuse('give --check only without --events and --ticks: a session\'s frame is checked by art replay beside its session');
   if (Array.isArray(out.at) && scripted) throw refuse('give one --at with --events and --ticks: a session\'s frames are drawn one at a time');
-  if (out.check && out.session) throw refuse('give --check only without --session: a session\'s frame is checked by artifex replay beside its session');
+  if (out.check && out.session) throw refuse('give --check only without --session: a session\'s frame is checked by art replay beside its session');
   if (Array.isArray(out.at) && out.check) throw refuse('give --check with one --at: it strips and replays one PNG');
   if (Array.isArray(out.at) && out.session) throw refuse('give one --at with --session: a session\'s frames are drawn one at a time');
   return out;
@@ -278,7 +278,7 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   const started = Date.now();
   const options = parseArgs(args);
   const target = stillTarget(options, cwd);
-  if (options.check && target.session) throw refuse('give --check only for a frame drawn without a session: a session\'s frame is checked by artifex replay beside its session');
+  if (options.check && target.session) throw refuse('give --check only for a frame drawn without a session: a session\'s frame is checked by art replay beside its session');
   if (options.against && target.frames) throw refuse('--against compares one frame with one file; give --at one second');
   const against = options.against && earlier(options.against, target.file, cwd, refuse);
   const drawn = await draw(target, options);
@@ -293,7 +293,7 @@ async function main(args = process.argv.slice(2), draw = drawStill, cwd = caller
   const keep = (file, { bytes, manifest, monotony, plot }, at) => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     saveWhole(file, bytes, 'still');
-    const frame = target.piece.time ? `, the frame at ${at} s; artifex film saves the whole film` : '';
+    const frame = target.piece.time ? `, the frame at ${at} s; art film saves the whole film` : '';
     say(`still: ${shown(file)}: ${manifest.piece} seed ${manifest.seed}${target.params ? ' with ' + settingsText(target.params) : ''}${options.box ? ` at box ${manifest.size.w}x${manifest.size.h}` : ''}${manifest.scale ? ' at scale ' + manifest.scale : ''}${plotText(plot)}${frame}. Check it with ${hint('replay', quote(here(file)), ...from)}`);
     for (const line of monotonyLines(monotony)) say(line);
     // Told and never stops the save: an SVG that shows nothing.

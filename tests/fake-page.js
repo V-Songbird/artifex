@@ -1,6 +1,6 @@
 'use strict';
 
-// Stand-in browser page host for running the built Artifex page inside a vm
+// Stand-in browser page host for running the built A·R·T page inside a vm
 // sandbox, kept separate from tests/fake-media.js so pure audio/canvas tests
 // do not pull tools/build-page.js or examples/ into their dependency graph.
 

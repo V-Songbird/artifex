@@ -46,7 +46,7 @@ test('warmState is null for a missing file and for an Edge that no longer runs',
 });
 
 test('npm run edge refuses anything but start, status or stop', async () => {
-  await assert.rejects(main([]), /^Error: edge: name a command\nusage: artifex edge start \[--idle-ms N\] \[--json\] \| status \[--json\] \| stop \[--json\]$/);
+  await assert.rejects(main([]), /^Error: edge: name a command\nusage: art edge start \[--idle-ms N\] \[--json\] \| status \[--json\] \| stop \[--json\]$/);
   await assert.rejects(main(['launch']), /^Error: edge: unknown command launch\n/);
   await assert.rejects(main(['start', '--idle', '5']), /^Error: edge: unknown command start --idle 5\n/);
   await assert.rejects(main(['status', '--idle-ms', '5000']), /^Error: edge: unknown command status --idle-ms 5000\n/);
@@ -678,6 +678,6 @@ test('warm-edge CLI supports -h, --help, and --json records on success and refus
     const parsed = JSON.parse(raw);
     assert.equal(parsed.ok, true);
     assert.equal(parsed.tool, 'edge');
-    assert.match(parsed.usage, /^usage: artifex edge /);
+    assert.match(parsed.usage, /^usage: art edge /);
   }
 });
