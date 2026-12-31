@@ -79,7 +79,7 @@ A GLB model holds no recipe, so keep the piece that wrote it. Neither does a WAV
 
 Name the promise it improves and show the improvement against doing without it. Then:
 
-- **A function in `core/`** needs all four: the fault it fixes appears in at least three finished pieces; no existing function solves it in about ten lines; writing it correctly by hand is long or has a known trap; and an agent uses it when one line names it.
+- **A function in `core/`** needs all four: it fixes a fault seen in finished pieces, or makes possible something within [what Artifex makes](#what-it-makes) that a piece cannot do well today; no existing function solves it in about ten lines; writing it correctly by hand is long or has a known trap; and an agent uses it when one line names it. That no piece uses it yet is not a reason to refuse it.
 - **A command or an option** replaces steps that agents already take by hand.
 - **A check** measures a fact and fails on a planted fault.
 - **A style** is never added to the library. It is a style pack.
