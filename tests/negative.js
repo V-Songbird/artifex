@@ -14029,14 +14029,14 @@ const MUTATIONS = [
   },
   {
     why: 'every band of an imitation takes the same noise, which adds up between them and buries the sound',
-    file: 'tools/sound.js',
+    file: 'core/sound-shape.js',
     from: 'Math.floor(((k * 0.618034) % 1) * n)',
     to: '0',
     expect: 'an imitation adds no noise that its recording does not have',
   },
   {
     why: 'a part made longer is read past its end, so it stops dead before the next one',
-    file: 'tools/sound.js',
+    file: 'core/sound-shape.js',
     from: 'const far = n - Math.min(N, total - to)',
     to: 'const far = Infinity',
     expect: 'a sound made longer lasts to its end',
@@ -14064,7 +14064,7 @@ const MUTATIONS = [
   },
   {
     why: 'two parts of a take are both heard for 12 ms, so a low sound swells at every join',
-    file: 'tools/sound.js',
+    file: 'core/sound-shape.js',
     from: 'const JOIN = 0.004;',
     to: 'const JOIN = 0.012;',
     expect: 'a hum that goes on under the strikes does not swell where two parts meet',
@@ -14075,6 +14075,41 @@ const MUTATIONS = [
     from: 'if (old) fs.renameSync(old, target); else fs.rmSync(target, { force: true });',
     to: '',
     expect: 'takes that cannot all be saved leave the ones that were there',
+  },
+  {
+    why: 'a learned sound begins at its time instead of being heard at it',
+    file: 'core/sound-shape.js',
+    from: 'Math.round(at * SR) - lead',
+    to: 'Math.round(at * SR)',
+    expect: 'the sound asked for is heard at its time, whatever comes before it',
+  },
+  {
+    why: 'every event of a film plays the same take',
+    file: 'core/sound-shape.js',
+    from: 'R(`${name} ${entity}`, key, i), { from }',
+    to: 'R(entity, key, i), { from }',
+    expect: 'a take repeats with its name and seed, and every other name is another take',
+  },
+  {
+    why: 'a packed shape keeps its levels too seldom to follow the sound',
+    file: 'core/sound-shape.js',
+    from: 'Math.round(SR / (4 * Math.min(420',
+    to: 'Math.round(SR / (0.25 * Math.min(420',
+    expect: 'a packed shape sounds like the whole one, in less room than the recording',
+  },
+  {
+    why: 'the scuff after a step is played as a step',
+    file: 'tools/sound.js',
+    from: 'p.main = !own.lesser && ',
+    to: 'p.main = ',
+    expect: 'single plays a strike, never the scuff beside it',
+  },
+  {
+    why: 'a damaged shape is played',
+    file: 'core/sound-shape.js',
+    from: 'if (why) throw new RangeError(',
+    to: 'if (false) throw new RangeError(',
+    expect: 'imitation refuses what it cannot play, naming the sound and the value',
   },
   // --- the painting sheet and the path tracer --------------------------------
   {

@@ -15,10 +15,12 @@ that `artifex edition` prints, run `node --test tests/promise.test.js`. It runs
 those commands as printed, from a folder outside the library, and makes each kind
 of work the page lists. The PNG and MP4 files are `npm run browser`'s.
 
-After changing [`tools/sound.js`](../../tools/sound.js), run
-`node --test tests/sound-takes.test.js`. It builds its recordings from known
-sounds at known times, so it checks where the starts are found, that takes
-differ and repeat, and that an imitation copies no waveform. It cannot say
+After changing [`tools/sound.js`](../../tools/sound.js) or
+[`core/sound-shape.js`](../../core/sound-shape.js), run
+`node --test tests/sound-takes.test.js tests/sound-shape.test.js`. They build
+their recordings from known sounds at known times, so they check where the
+starts are found, that takes differ and repeat, that an imitation copies no
+waveform, and that a piece hears each sound at its time. They cannot say
 whether a take sounds real: listen to takes of a real recording.
 
 After changing [`paint.js`](../../skills/artifex/styles/paint.md), run

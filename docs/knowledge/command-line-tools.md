@@ -32,7 +32,7 @@ Every tool's usage line names `artifex <command>` or the `node tools/<file>.js` 
 | `replay` | `tools/replay.js` | `replay` | Redraw a saved SVG, PNG, MP4, or WebM against its manifest. |
 | `edition` | `tools/edition.js` | `edition` | Save a version, save the next one from it and learn what stayed the same, or restore any of them. |
 | `view` | `tools/view.js` | `view` | Inspect or compare trusted HTML, SVG, PNG, or PCM WAV. |
-| `sound` | `tools/sound.js` | `sound` | Write new takes of a recording as WAV files. |
+| `sound` | `tools/sound.js` | `sound` | Write new takes of a recording as WAV files, or its shape for a piece to play. |
 | `stitch` | `tools/stitch.js` | `stitch` | Join scene MP4s into one film preserving scene recipes. |
 | `image` | `tools/image.js` | `image` | Convert an image into a declared `.image.js` module. |
 | `measure` | `tools/measure-reference.js` | `measure` | Measure a reference image's colours and region outlines as JSON. |
@@ -971,6 +971,7 @@ Run `node --test tests/flash.test.js tests/flash-cli.test.js tests/cli.test.js` 
 artifex sound door.wav
 artifex sound steps.wav --way changed --takes 8 --seed 3 --out steps
 artifex sound impact.wav --way imitated --pitch -5 --reverb 1.8 --json
+artifex sound door.wav --shape
 ```
 
 `npm run sound -- <recording.wav>` finds where the sounds in a recording start, cuts it there, changes each part on its own and joins the parts again, so a door or a row of footsteps never repeats exactly. It runs in Node alone.
@@ -979,6 +980,8 @@ artifex sound impact.wav --way imitated --pitch -5 --reverb 1.8 --json
 - **`--way imitated`** learns how loud each narrow band is from moment to moment, and the tones that last, then fills that shape with new seeded noise and new tones before changing the parts the same way. No sample of the recording is in the result. These takes are made in mono; `--reverb` puts any take in a stereo room.
 - **`--way both`**, the default, writes both kinds. `--takes` (4 unless given, up to 16) counts the takes of each kind.
 - **`--pitch`** in semitones, **`--length`** as a ratio, **`--echo`** in seconds between repeats and **`--reverb`** in seconds until the room goes quiet apply to every take, in that order.
+
+- **`--shape`** writes no take. It saves what imitated takes are made from as `<recording>.sound.js`, beside the recording or in the `--out` folder, for a piece to play [a new take at every event of its film](../apis/piece-api.md#sounds-learned-from-a-recording). The reply lists where each sound starts, in the order a piece's `event` counts them, and which ones `single` picks from. The other options belong to a take, so they are refused with it.
 
 The recording is a mono or stereo PCM WAV of 16 or 24 bits, from 0.05 to 30 seconds long. The takes are 24-bit WAV files at 48,000 Hz, as loud as the recording unless that would peak over -1 dB. They are named `<recording>-changed-1.wav` and so on, in `<recording>-takes` beside the recording or in the `--out` folder, and replace takes of the same name there, all of them or, when one cannot be replaced, none. The recording is never written to. The same recording, options and `--seed` give the same takes, and asking for more leaves the earlier ones as they were.
 

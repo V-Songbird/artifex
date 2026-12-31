@@ -2,111 +2,31 @@
 'use strict';
 /*@LAYOUT_INDEX*/
 // New takes of a recording, as WAV files, in plain Node.
-//   signal        filter, varispeed, stretch, fft, echo, room, loudness, cells
+//   signal        fft, echo, room, loudness, cells
 //   events        where a recording's sounds start, found from its own levels
-//   learn/imitate band levels and lasting tones, filled with new seeded noise
-//   retake        cut at the events, each part changed on its own and rejoined
-//   takesOf       the takes of one call; parseArgs and main are the command
+//   learn         band levels and lasting tones; core/sound-shape.js fills them
+//   partsOf       the recording cut at its events
+//   takesOf       the takes of one call; pack the shape a piece plays
+//   parseArgs     with main, the command
 // A signal is a list of one or two Float64Array channels at 48000 Hz.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { rng } = require('../core/rand.js');
+const { DSP } = require('../core/sound-shape.js');
 const native = require('./lib/native-read.js');
 const { wav } = require('./lib/native-write.js');
 const { callerDirectory, shown } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
 
-const USAGE = 'usage: artifex sound <recording.wav> [--takes N] [--way changed|imitated|both] [--seed N] [--pitch semitones] [--length ratio] [--echo seconds] [--reverb seconds] [--out folder] [--json]';
-const SR = 48000, TAU = Math.PI * 2, MAX_SECONDS = 30;
+const USAGE = 'usage: artifex sound <recording.wav> [--takes N] [--way changed|imitated|both] [--seed N] [--pitch semitones] [--length ratio] [--echo seconds] [--reverb seconds] [--out folder] [--json] | artifex sound <recording.wav> --shape [--out folder] [--json]';
+const { SR, TAU, gain, each, round, mono, filter, varispeed, both, BANDS, WIDE, SPARSE, STEP, envelope, power, sing, swell, imitate, retake, LEVELS, HOP, LOUD_HOP, held } = DSP;
+const MAX_SECONDS = 30;
 const WAYS = ['changed', 'imitated'];
-const JOIN = 0.004; // seconds two neighbouring parts share while one fades out: over more, what goes on through both is heard twice
 
-const db = (v) => 20 * Math.log10(Math.max(1e-12, v)), gain = (d) => 10 ** (d / 20);
-const semis = (v) => 2 ** (v / 12);
-const each = (sig, fn) => sig.map(fn);
+const db = (v) => 20 * Math.log10(Math.max(1e-12, v));
 const peak = (sig) => sig.reduce((m, ch) => ch.reduce((a, v) => Math.max(a, Math.abs(v)), m), 0);
-/** One channel that stands for the sound: the middle, or the louder side when the two cancel out. */
-function mono(sig) {
-  if (sig.length === 1) return sig[0];
-  const middle = sig[0].map((v, i) => (v + sig[1][i]) / 2), [left, right] = sig.map(power);
-  return power(middle) < 0.1 * Math.max(left, right) ? sig[left >= right ? 0 : 1] : middle;
-}
-const round = (v, digits = 2) => Number(v.toFixed(digits));
-
-/** One second-order section: 'low', 'high', 'band', 'lowshelf' or 'highshelf'. */
-function filter(sig, kind, hz, { q = 0.7071, boost = 0 } = {}) {
-  const w = (TAU * Math.min(hz, SR * 0.47)) / SR, c = Math.cos(w), al = Math.sin(w) / (2 * q), A = 10 ** (boost / 40), s = 2 * Math.sqrt(A) * al;
-  const [b0, b1, b2, a0, a1, a2] = {
-    low: [(1 - c) / 2, 1 - c, (1 - c) / 2, 1 + al, -2 * c, 1 - al],
-    high: [(1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + al, -2 * c, 1 - al],
-    band: [al, 0, -al, 1 + al, -2 * c, 1 - al],
-    lowshelf: [A * (A + 1 - (A - 1) * c + s), 2 * A * (A - 1 - (A + 1) * c), A * (A + 1 - (A - 1) * c - s), A + 1 + (A - 1) * c + s, -2 * (A - 1 + (A + 1) * c), A + 1 + (A - 1) * c - s],
-    highshelf: [A * (A + 1 + (A - 1) * c + s), -2 * A * (A - 1 + (A + 1) * c), A * (A + 1 + (A - 1) * c - s), A + 1 - (A - 1) * c + s, 2 * (A - 1 - (A + 1) * c), A + 1 - (A - 1) * c - s],
-  }[kind].map((v, _, all) => v / all[3]);
-  return each(sig, (x) => {
-    const y = new Float64Array(x.length);
-    for (let i = 0, x1 = 0, x2 = 0, y1 = 0, y2 = 0; i < x.length; i++) {
-      const v = (b0 * x[i] + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0;
-      x2 = x1; x1 = x[i]; y2 = y1; y1 = v; y[i] = v;
-    }
-    return y;
-  });
-}
-
-/** Tape speed: pitch and length move together. */
-function varispeed(sig, rate) {
-  if (rate === 1) return sig;
-  const src = rate > 1 ? filter(filter(sig, 'low', (SR * 0.45) / rate), 'low', (SR * 0.45) / rate) : sig;
-  return each(src, (x) => {
-    const n = Math.max(1, Math.round(x.length / rate)), y = new Float64Array(n), at = (k) => x[Math.min(x.length - 1, Math.max(0, k))];
-    for (let i = 0; i < n; i++) {
-      const p = i * rate, k = Math.floor(p), f = p - k, a = at(k - 1), b = at(k), c = at(k + 1), d = at(k + 2);
-      y[i] = b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
-    }
-    return y;
-  });
-}
-
-/**
- * Length without pitch: overlapped windows, each taken where it best continues
- * the last. The first `hold` seconds, the attack, are copied as they are.
- */
-function stretch(sig, ratio, hold = 0) {
-  if (ratio === 1) return sig;
-  const n = sig[0].length, total = Math.max(1, Math.round(n * ratio));
-  const keep = Math.min(Math.round(hold * SR), Math.floor(Math.min(n, total) / 4)), rest = Math.min(n, total) - keep;
-  // Under 5 ms there is no window to repeat, and no pitch to hear move.
-  if (rest < 256) return varispeed(sig, n / total);
-  let N = 2048;
-  while (N * 2 > rest) N /= 2;
-  const x = mono(sig), H = N / 2, seek = Math.min(480, N / 4), body = (total - keep) / (n - keep);
-  const out = each(sig, () => new Float64Array(total + N)), sum = new Float64Array(total + N);
-  const win = Float64Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos((TAU * (i + 0.5)) / N));
-  const put = (from, to, first) => {
-    for (let i = 0; i < N && to + i < total + N; i++) {
-      const w = first && i < H ? 1 : win[i], s = from + i;
-      sum[to + i] += w;
-      if (s >= 0 && s < n) sig.forEach((ch, c) => { out[c][to + i] += ch[s] * w; });
-    }
-  };
-  let last = keep;
-  put(keep, keep, true);
-  for (let to = keep + H; to < total; to += H) {
-    // No window reads the held attack again, or past the end of the sound, which would stop it dead: the last ones end where it ends.
-    const far = n - Math.min(N, total - to), aim = Math.min(far, keep + Math.round((to - keep) / body)), next = last + H;
-    let best = 0, score = -Infinity;
-    for (let d = Math.max(-seek, keep - aim); d <= Math.min(seek, far - aim); d += 4) {
-      let dot = 0, e = 1e-9;
-      for (let i = 0; i < H; i += 4) { const a = x[aim + d + i] || 0; dot += a * (x[next + i] || 0); e += a * a; }
-      if (dot / Math.sqrt(e) > score) { score = dot / Math.sqrt(e); best = d; }
-    }
-    last = aim + best;
-    put(last, to, false);
-  }
-  return each(sig, (ch, c) => Float64Array.from({ length: total }, (_, i) => (i < keep ? ch[i] : out[c][i] / Math.max(0.05, sum[i]))));
-}
 
 function fft(re, im, back = false) {
   const n = re.length;
@@ -167,8 +87,6 @@ function room(sig, seconds, R) {
     return Float64Array.from({ length: len }, (_, i) => (x[i] || 0) + ar[i]);
   });
 }
-
-const fade = (sig, inS, outS) => each(sig, (x) => x.map((v, i) => v * Math.min(1, i / Math.max(1, inS * SR), (x.length - 1 - i) / Math.max(1, outS * SR))));
 
 /**
  * Loudest 400 ms as the broadcast rule weighs it, in LUFS; a shorter sound is padded. The channels
@@ -244,21 +162,7 @@ function attack(x, near) {
   return Math.max(0, from + (k - 2) * W);
 }
 
-const reversed = (x) => x.slice().reverse();
-/** Filtered forwards and backwards, so nothing moves in time. */
-const both = (x, kind, hz, q) => reversed(filter([reversed(filter([x], kind, hz, { q })[0])], kind, hz, { q })[0]);
-const BANDS = Array.from({ length: 52 }, (_, k) => 36 * (19000 / 36) ** (k / 51)), WIDE = BANDS[1] / BANDS[0] - 1, SPARSE = 16;
-/** The level of a band around `hz` at every sample. Plain loops: this runs for every band of every take. */
-function envelope(x, hz) {
-  const square = new Float64Array(x.length);
-  for (let i = 0; i < x.length; i++) square[i] = x[i] * x[i];
-  const e = both(square, 'low', Math.min(420, Math.max(12, hz * WIDE * 0.9)), 0.6);
-  for (let i = 0; i < e.length; i++) e[i] = Math.sqrt(Math.max(0, e[i]));
-  return e;
-}
-function power(x) { let s = 0; for (let i = 0; i < x.length; i++) s += x[i] * x[i]; return s; }
-
-const STEP = 240, SPAN = 2048, SURE = 10; // samples from one point of a tone to the next, samples of its spectrum, and points that prove it
+const SPAN = 2048, SURE = 10; // samples of a tone's spectrum, and points that prove it
 /**
  * Peaks of one spectrum after another joined into lines, each peak to the nearest one within
  * `reach` octaves. `peaks(m, top, at)` names those of the spectrum `m` seen through `W` samples,
@@ -345,34 +249,6 @@ function joined(steady, quick) {
   return lines.filter((l) => l.length >= SURE);
 }
 
-/** How a line leaves off at either end: 25 ms on the way it was going, down to nothing. Stopped at once, a tone clicks. */
-function ending(line, way) {
-  const end = way < 0 ? line[0] : line.at(-1), turn = Math.max(-0.08, Math.min(0.08, Math.log2(end[1] / (way < 0 ? line[3] : line.at(-4))[1]) / 3));
-  return [1, 2, 3, 4, 5].map((k) => [end[0] + way * k * STEP, end[1] * 2 ** (turn * k), end[2] * Math.cos((k * Math.PI) / 10)]);
-}
-
-/** The tones sung again by sines, each from a new phase. */
-function sing(tracks, n, R) {
-  const out = new Float64Array(n);
-  tracks.forEach((t, j) => {
-    let turn = TAU * R('tone', 'phase', j);
-    const own = 1 + 0.004 * (2 * R('tone', 'tune', j) - 1), points = [...ending(t, -1).reverse(), ...t, ...ending(t, 1)];
-    for (let k = 1; k < points.length; k++) for (let i = 0; i < STEP; i++) {
-      const u = i / STEP, at = points[k - 1][0] + i;
-      turn += (TAU * own * (points[k - 1][1] + (points[k][1] - points[k - 1][1]) * u)) / SR;
-      if (at >= 0 && at < n) out[at] += Math.sin(turn) * (points[k - 1][2] + (points[k][2] - points[k - 1][2]) * u);
-    }
-  });
-  return out;
-}
-
-/** Level over 10 ms at every sample. */
-function swell(x) {
-  const n = x.length, W = 240, s = new Float64Array(n + 1);
-  for (let i = 0; i < n; i++) s[i + 1] = s[i] + x[i] * x[i];
-  return Float64Array.from({ length: n }, (_, i) => { const a = Math.max(0, i - W), b = Math.min(n, i + W); return Math.sqrt(Math.max(0, s[b] - s[a]) / (b - a)); });
-}
-
 let leaks = null;
 /** The share of band `k`'s noise that a measurement of band `b` hears: both filters, forwards and backwards. Worked out when first asked for. */
 function leak() {
@@ -411,33 +287,6 @@ function learn(x) {
   return { n: x.length, tracks, loud: swell(x), bands: cleared(bands) };
 }
 
-/** A new sound with that shape, holding no sample of the recording. */
-function imitate(shape, R) {
-  const { n, loud } = shape, noise = Float64Array.from({ length: n }, (_, i) => 2 * R('noise', 'n', i) - 1), out = new Float64Array(n);
-  // Each band leans up to 2 dB by seed, neighbours together.
-  const lean = (k) => { const p = k / 7, j = Math.floor(p), u = p - j; return 2 * ((1 - u) * (2 * R('lean', 'b', j) - 1) + u * (2 * R('lean', 'b', j + 1) - 1)); };
-  shape.bands.forEach((sparse, k) => {
-    const hz = BANDS[k], e = new Float64Array(n);
-    for (let i = 0; i < n; i++) { const p = i / SPARSE, j = Math.floor(p); e[i] = sparse[j] + (sparse[j + 1] - sparse[j]) * (p - j); }
-    // Each band takes the noise from another place: the same noise in two bands adds up to more than either.
-    const from = Math.floor(((k * 0.618034) % 1) * n), turned = new Float64Array(n);
-    turned.set(noise.subarray(from));
-    turned.set(noise.subarray(0, from), n - from);
-    const carrier = both(turned, 'band', hz, 0.62 / WIDE), own = envelope(carrier, hz), floor = 0.25 * Math.sqrt(power(own) / n);
-    // Filtering again keeps each band's fast changes inside the band.
-    for (let i = 0; i < n; i++) carrier[i] = (carrier[i] * e[i]) / Math.max(own[i], floor, 1e-9);
-    const kept = both(carrier, 'band', hz, 0.4 / WIDE);
-    const g = Math.sqrt(power(e) / (power(kept) || 1)) * gain(lean(k));
-    for (let i = 0; i < n; i++) out[i] += kept[i] * g;
-  });
-  if (shape.tracks.length) sing(shape.tracks, n, R).forEach((v, i) => { out[i] += v; });
-  // Narrow low bands start to swell before a hit: never louder than the recording was then.
-  const now = swell(out), sum = new Float64Array(n + 1);
-  for (let i = 0; i < n; i++) sum[i + 1] = sum[i] + Math.min(1, (1.3 * Math.max(loud[i], loud[Math.max(0, i - 190)], loud[Math.min(n - 1, i + 60)])) / (now[i] + 1e-9));
-  // It may start in mid-swing where the recording did not, so its first half millisecond is eased in.
-  return out.map((v, i) => { const a = Math.max(0, i - 48), b = Math.min(n, i + 48); return (v * Math.min(1, i / 24) * (sum[b] - sum[a])) / (b - a); });
-}
-
 /** The recording's parts, from each event to the next: [{ from, to, kind, twin }], in samples. */
 function partsOf(x) {
   const found = events(x), parts = [];
@@ -456,6 +305,7 @@ function partsOf(x) {
   const groups = [], hits = parts.filter((p) => p.kind === 'hit').map((p) => ({ p, ...face(p) }));
   // A heel and the scuff after it can sound alike, but trading them would break the walk: a hit
   // that a louder one stands close to only trades with others like that.
+  const loudest = hits.reduce((m, h) => Math.max(m, h.top), -Infinity);
   for (const h of hits) h.lesser = hits.some((o) => Math.abs(o.p.from - h.p.from) < 0.35 * SR && o.top > h.top + 3);
   // One inside a sound that goes on would be moved with a piece of it, leaving it cut at both places.
   const loud = swell(x);
@@ -464,44 +314,14 @@ function partsOf(x) {
   const same = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0) / Math.sqrt(power(a) * power(b) || 1) > 0.5;
   parts.forEach((p, i) => { p.twin = i; });
   hits.forEach(({ p, ...own }) => {
+    // One of its strikes stands for the recording when it is no scuff beside a louder one, nor far quieter than the rest.
+    p.main = !own.lesser && own.top > loudest - 12;
     if (!own.alone) return;
     const i = parts.indexOf(p), long = p.to - p.from;
     const group = groups.find((g) => g.lesser === own.lesser && Math.abs(g.top - own.top) < 8 && Math.max(g.long / long, long / g.long) < 1.5 && g.all.reduce((s, v, b) => s + Math.abs(v - own.all[b]), 0) / g.all.length < 6 && same(g.bed, own.bed) && Math.abs(g.start - own.start) < 6 && Math.abs(g.end - own.end) < 6);
     if (group) p.twin = group.i; else groups.push({ ...own, long, i });
   });
   return parts;
-}
-
-/**
- * `sig` cut at `parts`, each part varied by `pick(name, lo, hi)`, a seeded number
- * in a range, and joined again. `pitch` and `length` are asked of the whole take and
- * applied part by part, so each attack stays whole and each start is known.
- * Returns the sound and what was done to each part.
- */
-function retake(sig, parts, R, pitch, length) {
-  const pick = (name, lo, hi) => lo + (hi - lo) * R(name, 'take', 0), join = Math.round(JOIN * SR);
-  const order = parts.map((_, i) => i);
-  for (const twin of new Set(parts.map((p) => p.twin))) {
-    const slots = order.filter((i) => parts[i].twin === twin), shuffled = [...slots].sort((a, b) => R('order', 'k', a) - R('order', 'k', b));
-    slots.forEach((slot, k) => { order[slot] = shuffled[k]; });
-  }
-  let at = 0;
-  const pieces = order.map((from, i) => {
-    const p = parts[from], hit = p.kind === 'hit', last = i === order.length - 1;
-    const change = { semitones: pick(`pitch ${i}`, -2, 2), length: pick(`length ${i}`, 0.88, 1.16), low: pick(`low ${i}`, -3, 3), high: pick(`high ${i}`, -3, 3), level: pick(`level ${i}`, -3, 1) };
-    // A struck thing gets smaller or larger, so its pitch and length move together; a long sound glides.
-    // Longer by the join, whose end fades under the next part: nothing of the part that used to follow comes along.
-    const long = p.to - p.from, rate = semis(change.semitones + pitch), want = (long * change.length * length) / (hit ? semis(change.semitones) : 1) + (last ? 0 : join);
-    let piece = varispeed(stretch(sig.map((ch) => ch.slice(p.from, p.to)), (want * rate) / long, hit ? 0.05 : 0), rate);
-    piece = filter(filter(piece, 'lowshelf', 260, { boost: change.low }), 'highshelf', 3200, { boost: change.high });
-    piece = fade(piece, i ? 0.002 : 0, last ? 0.03 : JOIN).map((ch) => ch.map((v) => v * gain(change.level)));
-    const start = at, lasts = Math.max(1, piece[0].length - (last ? 0 : join));
-    at += lasts;
-    return { piece, start, done: { part: from + 1, kind: p.kind, at: round(start / SR, 3), ...Object.fromEntries(Object.entries({ ...change, length: lasts / long / length }).map(([k, v]) => [k, round(v)])) } };
-  });
-  const total = pieces.reduce((m, p) => Math.max(m, p.start + p.piece[0].length), 0);
-  const out = sig.map((_, c) => { const y = new Float64Array(total); for (const p of pieces) p.piece[c].forEach((v, i) => { y[p.start + i] += v; }); return y; });
-  return { sig: out, parts: pieces.map((p) => p.done) };
 }
 
 /**
@@ -527,6 +347,21 @@ function takesOf(sig, { takes = 4, way = 'both', seed = 1, pitch = 0, length = 1
     }
   }
   return { events: parts.filter((p) => p.kind !== 'opening').map((p) => round(p.from / SR, 3)), takes: make() };
+}
+
+/** What a piece needs to play new imitated takes of `sig` with core/sound-shape.js: plain data, holding no sample of it. */
+function pack(sig) {
+  const whole = mono(sig), parts = partsOf(whole);
+  // A first sound with next to nothing before it starts the shape, so it lands on its time exactly.
+  const lead = parts[0].kind === 'opening' ? 0 : events(whole)[0].at, x = whole.slice(lead), { n, tracks, loud, bands } = learn(x), top = bands.reduce((m, b) => b.reduce((a, v) => Math.max(a, v), m), 0), most = peak([x]);
+  const line = (list, count, step, over) => Array.from({ length: count }, (_, i) => LEVELS[Math.max(0, Math.min(LEVELS.length - 1, Math.round(LEVELS.length - 1 + db(list[Math.min(list.length - 1, i * step)] / over))))]).join('');
+  return {
+    kind: 'artifex sound shape 1', samples: n, peak: most, top,
+    parts: parts.map(({ from, kind, twin, main }) => ({ from: Math.max(0, from - lead), kind, twin, ...(main ? { main } : {}) })),
+    tones: tracks.map((t) => [t[0][0], t.map((q) => round(q[1], 1)), t.map((q) => round(db(q[2]), 1))]),
+    loud: line(loud, held(n, LOUD_HOP), LOUD_HOP, most),
+    bands: bands.map((b, k) => line(b, held(n, HOP[k]), HOP[k] / SPARSE, top)).join(''),
+  };
 }
 
 /** Every take of one recording at once: takesOf with `takes` as a list. */
@@ -565,10 +400,10 @@ function parseArgs(args) {
       out.file = a;
       continue;
     }
-    if (!NUMBERS[a] && !['--way', '--out', '--json'].includes(a)) throw refuse('unknown option ' + a);
+    if (!NUMBERS[a] && !['--way', '--out', '--json', '--shape'].includes(a)) throw refuse('unknown option ' + a);
     if (seen.has(a)) throw refuse(`give ${a} only once`);
     seen.add(a);
-    if (a === '--json') { out.json = true; continue; }
+    if (a === '--json' || a === '--shape') { out[a.slice(2)] = true; continue; }
     const v = args[i + 1] === undefined || args[i + 1].startsWith('--') ? null : args[++i], got = v === null ? 'nothing' : v;
     if (a === '--out') {
       if (v === null || !v.trim()) throw refuse('--out needs the folder to write the takes in');
@@ -583,6 +418,8 @@ function parseArgs(args) {
     }
   }
   if (out.file === null) throw refuse('name the recording, a .wav file');
+  const idle = out.shape && [...seen].find((a) => a === '--way' || NUMBERS[a]);
+  if (idle) throw refuse(`--shape saves what every take is made from, so ${idle} changes nothing in it; give the piece's imitation its pitch, length and seed`);
   return out;
 }
 
@@ -611,6 +448,25 @@ function publish(files) {
   for (const { old } of swapped) if (old) fs.rmSync(old, { force: true });
 }
 
+/** Writes the learned shape as a module a piece requires, beside the recording or in the --out folder. */
+function saveShape(sig, options, file, stem, cwd, started) {
+  const shape = pack(sig), folder = options.out ? path.resolve(cwd, options.out) : path.dirname(file), target = path.join(folder, stem + '.sound.js');
+  const text = `// The shape of a sound, learned from a recording by artifex sound --shape. It holds levels and tones, and no sample of it.\n'use strict';\n\nmodule.exports = ${JSON.stringify(shape)};\n`, bytes = Buffer.byteLength(text);
+  const part = `${target}.${crypto.randomUUID()}.part`;
+  fs.mkdirSync(folder, { recursive: true });
+  try {
+    fs.writeFileSync(part, text, { flag: 'wx' });
+    publish([{ part, target }]);
+  } finally { fs.rmSync(part, { force: true }); }
+  const heard = shape.parts.filter((p) => p.kind !== 'opening'), starts = heard.map((p) => round(p.from / SR, 3)), strikes = heard.flatMap((p, i) => (p.main ? [i] : []));
+  const unchecked = ['how its takes sound: no one has listened to them', 'whether high gliding tones survived, the known weak point of an imitation', 'whether you may publish sound made from this recording'];
+  const tell = options.json ? console.error : console.log;
+  tell(`sound: ${shown(target)}: ${round(shape.samples / SR)} s learned, ${(bytes / 1000).toFixed(1)} kB; ${starts.length ? `its sounds, event 0 to ${starts.length - 1}, start at ${starts.join(', ')} s; single picks ${strikes.length ? `from event ${strikes.join(', ')}` : 'none, since none is struck'}` : 'no start found, so it plays as one part'}`);
+  tell(`  in the piece: const { imitation } = require('artifex/core/sound-shape.js'); imitation(ctx, R, 'hit 0', seconds, { shape: require('./${stem}.sound.js') })`);
+  tell('  not checked: ' + unchecked.join('; '));
+  if (options.json) console.log(success('sound', { piece: null, seed: null, recording: file, events: starts, strikes, unchecked, outputs: [{ path: target, bytes, seconds: round(shape.samples / SR) }], ms: { total: Date.now() - started } }));
+}
+
 // Relative paths resolve from the caller's directory. One take is held at a time:
 // each is written under a name of its own, and they take theirs once all are whole.
 function main(args = process.argv.slice(2), cwd = callerDirectory()) {
@@ -623,6 +479,7 @@ function main(args = process.argv.slice(2), cwd = callerDirectory()) {
     throw e;
   }
   const sig = readRecording(bytes, options.file), stem = path.basename(file, path.extname(file));
+  if (options.shape) return saveShape(sig, options, file, stem, cwd, started);
   const folder = options.out ? path.resolve(cwd, options.out) : path.join(path.dirname(file), stem + '-takes');
   const made = takesOf(sig, options), files = [];
   fs.mkdirSync(folder, { recursive: true });
@@ -662,6 +519,6 @@ function main(args = process.argv.slice(2), cwd = callerDirectory()) {
   }
 }
 
-module.exports = { SR, events, learn, imitate, makeTakes, readRecording, cells, parseArgs, main, USAGE };
+module.exports = { SR, events, learn, imitate, pack, makeTakes, readRecording, cells, parseArgs, main, USAGE };
 
 if (require.main === module) cli(main);

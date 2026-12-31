@@ -1941,6 +1941,37 @@ Two decodes at 48 kHz, and two renders of the soundtrack, held the same bits, an
 
 To measure the decode again, run `node tests/fixtures/measure-compressed-track.js`, which prints its figures as one line of JSON and writes the track it made to `out/compressed-track.aac`. To measure replay again, run `npm run film -- ./tests/fixtures/compressed-track.js --out out/compressed-track.mp4`, then `npm run replay -- out/compressed-track.mp4 --piece ./tests/fixtures/compressed-track.js`.
 
+### Sounds learned from a recording
+
+`artifex sound <recording.wav> --shape` writes `<recording>.sound.js`, a module that holds how loud each narrow band of the recording was from moment to moment and which tones lasted, and no sample of it. [`core/sound-shape.js`](../../core/sound-shape.js) plays it: every call of `imitation` fills that shape with new seeded noise and changes each of its parts, as [an imitated take](../knowledge/command-line-tools.md#new-takes-of-a-recording) is, so no two steps, knocks or slams of a film are the same.
+
+```js
+const { rng } = require('artifex/core/rand.js');
+const { sumInto } = require('artifex/core/sound.js');
+const { imitation } = require('artifex/core/sound-shape.js');
+const gravel = require('./gravel.sound.js'), door = require('./door.sound.js');
+// In the piece:
+sound(ctx, state) {
+  const R = rng(state.seed);
+  sumInto(ctx, [
+    ...state.footfalls.map((frame, i) => imitation(ctx, R, 'step ' + i, frame / 30, { shape: gravel, single: true, level: 0.4 })),
+    imitation(ctx, R, 'door', 3.2, { shape: door, event: 1 }),
+  ], ctx.destination);
+}
+```
+
+`imitation(ctx, R, name, at, spec)` returns a mono `AudioBufferSourceNode`; pan it, or place it with `spatial`. Another `name` or seed is another take, so give each event its own name. The same name, seed and `spec` give the same samples, whatever `at` is.
+
+| `spec` | Contract |
+| --- | --- |
+| `shape` | Required: the module `--shape` wrote. One whose lists do not fit it is refused. |
+| `event` | Which sound of the recording is heard at `at`, counted from 0 in the starts the command lists. Default: the first. What comes before it, such as the creak before a slam, plays before `at`; what would fall before the film starts is left out. |
+| `single` | `true` plays one sound alone: the one `event` names, or a seeded one of the recording's strikes, leaving out those far quieter than the loudest and those close beside a louder one, such as the scuff after a step. It ends where the recording's next sound starts, so a blast that goes on through the next one is cut short: play that whole. Default `false`. |
+| `pitch`, `length` | Semitones from -24 to 24 (default 0) and a ratio from 0.25 to 4 (default 1), for the whole take. |
+| `level` | Where the recording's own loudest sample would sit, linear (default 1). Takes land a few dB either side, so leave headroom. |
+
+A module takes about 37 kB for each second of the recording, against 96 kB for the same second as a 16-bit mono WAV, and a take about 0.4 s to make for each second it lasts. Cut the recording to the sound you want first. Levels are kept in steps of 1 dB: on recordings of a gravel step, a door, footsteps and a blast, a packed shape's imitation stayed within 0.2 dB on average of the unpacked one made from the same noise, where another take is about 3 dB away. In a 30 fps film of eight such hits, each was heard within 8 ms of its frame, and the film replayed as matching. No tool here can say whether a take sounds real: listen to the film.
+
 ### Sound functions
 
 [`core/sound.js`](../../core/sound.js) also builds sounds for any subject; no function names an instrument.

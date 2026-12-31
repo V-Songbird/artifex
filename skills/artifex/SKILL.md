@@ -56,7 +56,7 @@ Run `node "<library root>/tools/cli.js" --help --json` for all commands; each to
 | Frame-exact MP4 + audio | `film-cli.js "./my-piece.cjs" --check` (long edge 1920 px unless `--scale`; `--bitrate 8000000` for a smaller file) |
 | Sweeps, strips & metrics | `contact-sheet.js "./my-piece.cjs" --inspect` · `contact-sheet.js "./my-piece.cjs" 9 0.5 --png --json` |
 | View HTML/SVG/PNG/WAV | `view.js "./file.png" --json` (`--against`, `--out`; [Node API](../../docs/apis/work.md#view-an-existing-file)) |
-| New takes of a WAV | `sound.js "./door.wav"` ([changed, imitated, effects](../../docs/knowledge/command-line-tools.md#new-takes-of-a-recording)) |
+| New takes of a WAV | `sound.js "./door.wav"` (`--shape` for a film; [changed, imitated, effects](../../docs/knowledge/command-line-tools.md#new-takes-of-a-recording)) |
 | Flash / stitch / replay | `flash-cli.js "./my-piece.cjs"` · `stitch.js "./s1.mp4" "./s2.mp4" -o "./full.mp4" --joins` · `replay.js "./out.png" --piece "./my-piece.cjs"` |
 | Core export signature | `api.js field evenStreamlines` (`api.js field` lists exports) |
 | Image / measure / styles / doctor | `image.js "./p.jpg" --source "…" --rights "…"` · `measure-reference.js "./ref.jpg" --regions 24 --out "./ref.json"` · `styles.js --json` · `doctor.js --human` |
@@ -112,6 +112,7 @@ require('artifex/core/sim.js') // simulate, chain, ring, grid, fluid, contactCue
 require('artifex/core/particles.js') // particles
 require('artifex/core/medium.js') // medium, pigment
 require('artifex/core/sound.js') // sumInto, voice, ambience, room, reverb, pluck, struck, subtractive, formant, formantVisemes, bowed, reed, modes, impact, drum, shaker, friction, bubble, wind, texture, chip, spatial, foley, motionCurve, ducking, duck, hertz, scoreCurves, virtualBass, haasWidth, decorrelate
+require('artifex/core/sound-shape.js') // imitation, DSP
 require('artifex/core/play.js') // session, rerun, checkSession, digest, film, cueNode, cueEstimate, renderCues, targetsAt, targetBounds, hitTarget, targetCenter, hitPoint, smallTargets, panelAt, pointerParallax, autoSession, CUE_KINDS, MAX_EVENTS, MAX_TICKS, MIN_TARGET_PX, MAX_TARGETS, MAX_LIVE_CUES
 require('artifex/core/stroke-font.js') // text, width, display, metrics, glyph, missing, runCount, faces, KERN, GLYPHS, ascent, descent, leading
 require('artifex/core/captions.js') // LATIN_CPS, CJK_CPS, MIN_DURATION, readingTime, wrapCaption, fitCaption, timeCaptions, toVtt, toSrt
