@@ -5,7 +5,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
+const { EventEmitter, once } = require('node:events');
+const { Readable } = require('node:stream');
 const { createHash } = require('node:crypto');
 const { main } = require('../tools/edition.js');
 const { replay } = require('../tools/replay.js');
@@ -26,6 +28,15 @@ function project(t) {
   write('my piece.cjs', "module.exports = {name:'grid',size:require('./helpers/grid.js'),outputs:['raster','vector'],"
     + "params:{n:{min:1,max:9,value:2,meaning:'row count'}},draw(g,s){for(let i=0;i<s.params.n;i++)g.fillRect(0,i*6,40,4)}};");
   return { cwd, file, read, write, run };
+}
+
+/** Answer the tool an edition starts with what `answer(args)` returns: { status, stdout, stderr }. */
+function answerTool(t, answer) {
+  t.mock.method(require('node:child_process'), 'spawn', (cmd, args) => {
+    const { status, stdout, stderr } = answer(args), child = new EventEmitter();
+    setImmediate(() => child.emit('close', status));
+    return Object.assign(child, { stdout: Readable.from([Buffer.from(stdout)]), stderr: Readable.from([Buffer.from(stderr)]) });
+  });
 }
 
 test('a moved edition redraws using its own inputs, preserves the exact prior studio and never implies approval', async (t) => {
@@ -225,14 +236,13 @@ test('edition retries transient Windows EPERM and EBUSY publish errors during st
 });
 
 test('an edition says what its export measured, keeps the strip to look at, and never drops finished work over a fact', async (t) => {
-  const childProcess = require('node:child_process');
   const replayMod = require('../tools/replay.js');
   const { file, read, write, run } = project(t);
   write('dusk.cjs', "module.exports = { name: 'dusk', size: { w: 40, h: 40 }, outputs: ['raster'], time: { duration: 1, hz: 10 }, draw(g, s, t) { g.fillRect(0, 0, 40 * t, 4); } };");
   const empty = 'frame 0 (0 s) is empty: detail 0 under 0.005';
   const checks = { frames: { shown: 9, empty: [{ frame: 0, seconds: 0, detail: 0 }] }, flashes: { general: 0, red: 0 }, failed: [empty], ms: { strip: 12 } };
   let reply, spawned;
-  t.mock.method(childProcess, 'spawnSync', (cmd, args) => {
+  answerTool(t, (args) => {
     spawned = args;
     const art = args[args.indexOf('--out') + 1];
     fs.writeFileSync(art, 'film');
@@ -264,12 +274,11 @@ test('an edition says what its export measured, keeps the strip to look at, and 
 });
 
 test('an edition hands its film the workers and the time limit, gives its replay that limit, and says why one thread drew it', async (t) => {
-  const childProcess = require('node:child_process');
   const replayMod = require('../tools/replay.js');
   const { write, run } = project(t);
   write('slow.cjs', "module.exports = { name: 'slow', size: { w: 40, h: 40 }, outputs: ['raster', 'vector'], time: { duration: 1, hz: 10 }, draw(g, s, t) { g.fillRect(0, 0, 40 * t, 4); } };");
   let spawned, replayed, extra = {};
-  t.mock.method(childProcess, 'spawnSync', (cmd, args) => {
+  answerTool(t, (args) => {
     spawned = args.slice(2);
     fs.writeFileSync(args[args.indexOf('--out') + 1], 'film');
     return { status: 0, stdout: JSON.stringify({ ok: true, tool: 'film', outputs: [], checks: { failed: [] }, ...extra }) + '\n', stderr: '' };
@@ -315,6 +324,52 @@ test('an edition that cannot take its name is kept whole and named', async (t) =
   assert.equal((await run('--check', 'three')).check, 'inventory');
 });
 
+test('a piece that prints more than 1 MiB is saved', (t) => {
+  const { cwd, read, write } = project(t);
+  write('noisy.cjs', read('my piece.cjs').replace('draw(g,s){', "draw(g,s){for(let i=0;i<48;i++)console.log('x'.repeat(65536));"));
+  const { status, stdout, stderr } = spawnSync(process.execPath, [path.resolve(__dirname, '../tools/cli.js'), 'edition', 'noisy.cjs', '--out', 'one', '--json'], { cwd, encoding: 'utf8', maxBuffer: Infinity });
+  assert.equal(status, 0, stderr.slice(0, 2000));
+  assert.ok(stdout.length > 2 ** 20, 'the piece printed that much');
+  assert.equal(JSON.parse(stdout.trim().split('\n').at(-1)).artworkDigest, createHash('sha256').update(read('one/art.svg')).digest('hex'));
+  assert.equal((read('one/art.svg').match(/<path\b/g) || []).length, 2);
+});
+
+test('a save removes what a stopped save left, never a complete edition, a running save or a folder it cannot judge', async (t) => {
+  const { cwd, run, file, read, write } = project(t);
+  const stages = () => fs.readdirSync(cwd).filter((name) => name.startsWith('.edition-')).sort();
+  const first = await run('my piece.cjs', '--out', 'one');
+  assert.deepEqual(stages(), []);
+  // Loading this piece waits, so its save stays in the middle until it is stopped.
+  write('held.cjs', 'if (process.env.ARTIFEX_TEST_HOLD) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);\n' + read('my piece.cjs'));
+  async function hold(out) {
+    const before = stages();
+    const child = spawn(process.execPath, [path.resolve(__dirname, '../tools/cli.js'), 'edition', 'held.cjs', '--out', out], { cwd, env: { ...process.env, ARTIFEX_TEST_HOLD: '1' }, stdio: 'ignore' });
+    const closed = once(child, 'close');
+    const stop = async () => { child.kill('SIGKILL'); await closed; };
+    t.after(stop);
+    for (const until = Date.now() + 30000; ; await new Promise((resolve) => setTimeout(resolve, 20))) {
+      const stage = stages().find((name) => !before.includes(name));
+      if (stage) return { stage, stop };
+      assert.ok(child.exitCode === null && Date.now() < until, 'the save started its folder');
+    }
+  }
+  const stopped = await hold('two'), running = await hold('three');
+  await stopped.stop();
+  fs.mkdirSync(file(stopped.stage + '/source'));
+  write(stopped.stage + '/source/held.cjs', 'half');
+  // The same stopped process's name on a whole edition, on another machine's folder, and a folder that names no process.
+  const whole = stopped.stage.slice(0, -6) + 'whole1', elsewhere = stopped.stage.replace(/^\.edition-[0-9a-f]{8}/, '.edition-zzzzzzzz'), unnamed = '.edition-AbC123';
+  fs.cpSync(file('one'), file(whole), { recursive: true });
+  for (const name of [elsewhere, unnamed]) fs.mkdirSync(file(name));
+  const kept = [whole, elsewhere, unnamed];
+  await run('my piece.cjs', '--out', 'four');
+  assert.deepEqual(stages(), [...kept, running.stage].sort());
+  assert.equal((await run('--check', whole)).id, first.id);
+  await running.stop();
+  await run('--restore', 'one', '--out', 'back.svg');
+  assert.deepEqual(stages(), kept.sort(), 'bringing a version back clears too');
+});
+
 test('an edition of an SVG counts its marks, and names a size it did not take from an imported file', async (t) => {
   const { read, write, run } = project(t);
   const saved = await run('my piece.cjs', '--out', 'one');
@@ -333,7 +388,6 @@ test('an edition of an SVG counts its marks, and names a size it did not take fr
 });
 
 test('MP4 editions keep the picture of their soundtrack, revise the session a film played by itself, and guard CLI help past --', async (t) => {
-  const childProcess = require('node:child_process');
   const replayMod = require('../tools/replay.js');
   const { VERSION } = require('../core/piece.js');
   const { optionsOf } = require('../tools/edition.js');
@@ -358,7 +412,7 @@ test('MP4 editions keep the picture of their soundtrack, revise the session a fi
     size: { w: 40, h: 40 }, hz: 10, ticks: 2, log: [[1, 'down', 16, 16]],
   };
   const spawned = [];
-  t.mock.method(childProcess, 'spawnSync', (cmd, args) => {
+  answerTool(t, (args) => {
     spawned.push(args);
     const outFile = args[args.indexOf('--out') + 1];
     const dir = path.dirname(outFile);

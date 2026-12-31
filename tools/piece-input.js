@@ -960,6 +960,11 @@ function loadExternal(input, cwd = callerDirectory(), { confine } = {}) {
     catch (error) { throw new Error('piece: cannot load ' + path.resolve(cwd, one) + ': ' + error.message); }
     if (confine && !listed(entry)) throw new Error('piece: ' + entry + ' is not a listed file of ' + root);
     const id = visit(entry);
+    if (library.has(id)) {
+      const EXAMPLES = require('../examples/index.js'), module = require(path.join(ROOT, id)), known = Object.keys(EXAMPLES).find((name) => EXAMPLES[name] === module);
+      throw new Error('piece: ' + entry + ' is ' + (known ? 'the example ' + known + ', which still, film and seeds draw by its name, ' + known + '. To change it or save an edition of it, give a copy of it in your own folder'
+        : 'a module of the library, not a piece. To build on it, give a piece in your own folder') + ', with its library files required as \'artifex/core/<file>.js\'');
+    }
     let piece;
     try { piece = validate(run(id)); }
     // A PieceError's diagnostic stays on the refusal, so a --json record can carry its code, path, expected and got,

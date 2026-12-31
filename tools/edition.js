@@ -1,9 +1,11 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { createHash, randomBytes } = require('node:crypto');
 const childProcess = require('node:child_process');
+const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const { parseArgs, isDeepStrictEqual } = require('node:util');
 const { cli, success } = require('./record.js');
@@ -228,6 +230,26 @@ function requireOwnCopy(file, from, source) {
   throw refuse('that file belongs to the saved version. Give ' + quote(path.join(from, source)) + ' to change its settings, or edit your own copy of the program outside the folder');
 }
 
+// A folder being drawn is named by its machine and process, so a later save can tell one left by a process that was stopped.
+const STAGE = '.edition-' + hash(process.platform + ' ' + os.hostname()).slice(0, 8) + '-';
+const ended = (pid) => { try { process.kill(pid, 0); return false; } catch (error) { return error.code === 'ESRCH'; } };
+
+/**
+ * A new folder in `parent` to draw in, after removing those that stopped processes left there.
+ * One with an edition.json is a complete edition that only lacks its name, so it stays. A process
+ * on another machine, or a folder that names none, cannot be judged from here, so it stays too.
+ */
+function newStage(parent) {
+  for (const item of fs.readdirSync(parent, { withFileTypes: true })) {
+    const pid = item.isDirectory() && item.name.startsWith(STAGE) && /^([1-9]\d*)-[a-zA-Z0-9]{6}$/.exec(item.name.slice(STAGE.length))?.[1];
+    const left = path.join(parent, item.name);
+    // Its process first: once that has ended, no edition.json can still arrive.
+    if (!pid || !ended(Number(pid)) || fs.existsSync(path.join(left, 'edition.json'))) continue;
+    try { fs.rmSync(left, { recursive: true, force: true }); } catch { /* something holds it open: a later save removes it */ }
+  }
+  return fs.mkdtempSync(path.join(parent, STAGE + process.pid + '-'));
+}
+
 function requireNewPath(dest) {
   if (fs.lstatSync(dest, { throwIfNoEntry: false })) throw refuse('choose a new path, ' + dest + ' already exists');
   let parent = path.dirname(dest);
@@ -287,7 +309,7 @@ async function restore(dir, { version, expect }, dest) {
   const { file } = match, found = { check: 'restore', version: match.version, versions: archive.saved.history.length + 1, matchedBy: !expect ? 'number' : expect === match.id ? 'receipt' : 'artwork' };
   requireNewPath(dest);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
-  const stage = fs.mkdtempSync(path.join(path.dirname(dest), '.edition-'));
+  const stage = newStage(path.dirname(dest));
   try {
     if (!extension) {
       const { source } = rebuild(dir, archive.saved, lineage(archive).find((item) => item.index === match.version - 1), stage);
@@ -482,6 +504,25 @@ function historyCopies(from, { saved, chain }, limit) {
 const jsonLine = (text) => { try { return JSON.parse(text.trim().split('\n').at(-1)); } catch { return null; } };
 const withFailures = (checks) => ({ ...checks, failed: failures(checks) });
 
+/** The end of what `stream` says, at least its last `limit` bytes when it says more. */
+async function endOf(stream, limit) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of stream) {
+    chunks.push(chunk);
+    size += chunk.length;
+    while (size - chunks[0].length >= limit) size -= chunks.shift().length;
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/** Run one of the tools in its own process. A piece may print any amount: only the end is kept, where the record and the refusal are. */
+async function runTool(args) {
+  const child = childProcess.spawn(process.execPath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const [stdout, stderr, [status]] = await Promise.all([endOf(child.stdout, 2 ** 24), endOf(child.stderr, 2 ** 16), once(child, 'close')]);
+  return { status, stdout, stderr };
+}
+
 async function build(opts, cwd, dir, prior, copies) {
   const external = loadExternal(opts.piece, cwd);
   const time = external.piece.time;
@@ -574,8 +615,7 @@ async function build(opts, cwd, dir, prior, copies) {
   // A session's frames are checked by their replay alone.
   const played = saved || (external.piece.play && format === 'mp4');
   if (format !== 'svg') args.push('--json', ...(played ? [] : ['--check=strip']));
-  const result = childProcess.spawnSync(process.execPath, args, { encoding: 'utf8', windowsHide: true });
-  if (result.error) throw result.error;
+  const result = await runTool(args);
   // The last line is the record, whatever the piece itself printed. A fact that fails the check, such as an empty frame, is told and never stops the save.
   const drawn = format === 'svg' ? null : jsonLine(result.stdout);
   if (result.status !== 0 && !drawn?.checks?.failed.length) throw refuse(result.stderr.trim() || 'export failed');
@@ -670,7 +710,7 @@ async function main(args = process.argv.slice(2), cwd = callerDirectory(), print
     if (prior) requireOwnCopy(path.resolve(cwd, opts.piece), from, prior.source);
     requireNewPath(dir);
     fs.mkdirSync(path.dirname(dir), { recursive: true });
-    const stage = fs.mkdtempSync(path.join(path.dirname(dir), '.edition-'));
+    const stage = newStage(path.dirname(dir));
     let whole = false;
     try {
       await build(opts, cwd, stage, prior, copies);

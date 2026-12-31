@@ -1187,6 +1187,28 @@ test('loadExternal: a require imports() did not read is refused by name, not res
   assert.throws(() => loadExternal('./piece.cjs', dir), refused('the page cannot bundle it'), 'without confine too');
 });
 
+test('an example given by its file is refused with its name and how to change it, and both work', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-example-path-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const out = path.join(dir, 'art.svg'), source = path.join(ROOT, 'examples', 'automaton.js');
+  for (const args of [['tools/still-cli.js', 'examples/automaton.js', '--out', out], ['tools/edition.js', source, '--out', path.join(dir, 'v1')]]) {
+    const { status, stderr } = await run(...args);
+    assert.equal(status, 1);
+    assert.ok(stderr.includes('piece: ' + source + ' is the example automaton, which still, film and seeds draw by its name, automaton. To change it or save an edition of it, give a copy of it in your own folder, with its library files required as \'artifex/core/<file>.js\''), stderr);
+  }
+  assert.deepEqual(fs.readdirSync(dir), [], 'nothing was written');
+  const { loadExternal } = require('../tools/piece-input.js');
+  assert.throws(() => loadExternal(['examples/automaton.js'], ROOT), /is the example automaton/, 'in a list too');
+  assert.throws(() => loadExternal('core/rand.js', ROOT), /rand\.js is a module of the library, not a piece\. To build on it, /);
+  // What the refusal says to do.
+  const named = await run('tools/still-cli.js', 'automaton', '--out', out);
+  assert.equal(named.status, 0, named.stderr);
+  fs.writeFileSync(path.join(dir, 'mine.cjs'), fs.readFileSync(source, 'utf8').replaceAll("'../core/", "'artifex/core/"));
+  const saved = await run('tools/edition.js', path.join(dir, 'mine.cjs'), '--out', path.join(dir, 'v1'));
+  assert.equal(saved.status, 0, saved.stderr);
+  assert.ok(fs.existsSync(path.join(dir, 'v1', 'art.svg')));
+});
+
 test('imports: reading a long one-line source takes time in step with its length', () => {
   const { imports } = require('../tools/piece-input.js');
   // Strings and regular expressions on one line, as a bundled helper has: a
