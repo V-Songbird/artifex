@@ -14091,9 +14091,16 @@ const MUTATIONS = [
     expect: 'a hum that goes on under the strikes does not swell where two parts meet',
   },
   {
+    why: 'two runs joining films into one target write one unfinished file',
+    file: 'tools/stitch.js',
+    from: '  const part = beside(target);',
+    to: "  const part = target + '.part';",
+    expect: 'two processes joining different films into one target at once both finish, and the target is one film whole',
+  },
+  {
     why: 'a save that fails part-way leaves some new takes in place of the earlier ones',
     file: 'tools/sound.js',
-    from: 'if (old) fs.renameSync(old, target); else fs.rmSync(target, { force: true });',
+    from: 'if (old && (there === null || there === own)) swap(old, target); else if (old) fs.rmSync(old, { force: true });',
     to: '',
     expect: 'takes that cannot all be saved leave the ones that were there',
   },

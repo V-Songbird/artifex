@@ -10,13 +10,13 @@
 //   parseArgs     with main, the command
 // A signal is a list of one or two Float64Array channels at 48000 Hz.
 
-const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { rng } = require('../core/rand.js');
 const { DSP } = require('../core/sound-shape.js');
 const native = require('./lib/native-read.js');
 const { wav } = require('./lib/native-write.js');
+const { beside, writeBeside, swap, HELD } = require('./lib/save.js');
 const { callerDirectory, shown } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
 
@@ -425,39 +425,51 @@ function parseArgs(args) {
 
 const span = (parts, key, unit) => { const v = parts.map((p) => p[key]), lo = Math.min(...v), hi = Math.max(...v); return lo === hi ? `${lo}${unit}` : `${lo} to ${hi}${unit}`; };
 
-/** Every finished take under its name, or none: when one cannot go there, the files that were there come back. */
+/** Which file has this name now, or null: a run that shares the folder may have put its own there. */
+const which = (file) => fs.lstatSync(file, { bigint: true, throwIfNoEntry: false })?.ino ?? null;
+
+/**
+ * Every finished take under its name, or none: when one cannot go there, the files that were there
+ * come back. The new ones stay beside them when another program holds the name, and go otherwise.
+ */
 function publish(files) {
   const swapped = [];
   let now;
   try {
     for (const { part, target } of files) {
       now = target;
-      const there = fs.lstatSync(target, { throwIfNoEntry: false }), old = there && `${part.slice(0, -5)}.old.wav`;
+      const there = fs.lstatSync(target, { throwIfNoEntry: false });
       if (there?.isDirectory()) throw Object.assign(new Error('a folder'), { code: 'it is a folder' });
-      if (old) fs.renameSync(target, old);
-      swapped.push({ target, old });
-      fs.renameSync(part, target);
+      let old = there ? beside(target, 'old') : null;
+      // Another run may set the same file aside first; then there is none to bring back.
+      if (old) try { swap(target, old); } catch (e) { if (e.code !== 'ENOENT') throw e; old = null; }
+      swapped.push({ part, target, old, own: which(part) });
+      swap(part, target);
     }
   } catch (e) {
     const apart = [];
-    for (const { target, old } of swapped.reverse()) {
-      try { if (old) fs.renameSync(old, target); else fs.rmSync(target, { force: true }); } catch { apart.push(old ? `the take that was at ${target} is now at ${old}` : `a new take was left at ${target}`); }
+    for (const { part, target, old, own } of swapped.reverse()) {
+      try {
+        const there = which(target);
+        if (there === own) swap(target, part);
+        // A file another run finished there since is newer than the one set aside.
+        if (old && (there === null || there === own)) swap(old, target); else if (old) fs.rmSync(old, { force: true });
+      } catch { apart.push(old ? `the take that was at ${target} is now at ${old}` : `a new take was left at ${target}`); }
     }
-    throw new Error(`sound: could not replace ${now} (${e.code}); ${apart.length ? apart.join('; ') : 'no take was saved, and the files that were there are as they were'}. Close or move what has that name, or name another folder with --out`, { cause: e });
+    const kept = HELD.includes(e.code) ? files.map((f) => f.part).filter((part) => fs.existsSync(part)) : [];
+    if (!kept.length) for (const { part } of files) fs.rmSync(part, { force: true });
+    const before = apart.length ? apart.join('; ') : `${kept.length ? 'no take has its name yet' : 'no take was saved'}, and the files that were there are as they were`;
+    throw new Error(`sound: could not replace ${now} (${e.code}); ${before}. ${kept.length ? `What was made is whole at ${kept.join(', ')}; close what holds the old one, then rename each` : 'Close or move what has that name, or name another folder with --out'}`, { cause: e });
   }
-  for (const { old } of swapped) if (old) fs.rmSync(old, { force: true });
+  for (const { old } of swapped) if (old) fs.rmSync(old, { force: true, maxRetries: 5, retryDelay: 50 });
 }
 
 /** Writes the learned shape as a module a piece requires, beside the recording or in the --out folder. */
 function saveShape(sig, options, file, stem, cwd, started) {
   const shape = pack(sig), folder = options.out ? path.resolve(cwd, options.out) : path.dirname(file), target = path.join(folder, stem + '.sound.js');
   const text = `// The shape of a sound, learned from a recording by artifex sound --shape. It holds levels and tones, and no sample of it.\n'use strict';\n\nmodule.exports = ${JSON.stringify(shape)};\n`, bytes = Buffer.byteLength(text);
-  const part = `${target}.${crypto.randomUUID()}.part`;
   fs.mkdirSync(folder, { recursive: true });
-  try {
-    fs.writeFileSync(part, text, { flag: 'wx' });
-    publish([{ part, target }]);
-  } finally { fs.rmSync(part, { force: true }); }
+  publish([{ part: writeBeside(target, text), target }]);
   const heard = shape.parts.filter((p) => p.kind !== 'opening'), starts = heard.map((p) => round(p.from / SR, 3)), strikes = heard.flatMap((p, i) => (p.main ? [i] : []));
   const unchecked = ['how its takes sound: no one has listened to them', 'whether high gliding tones survived, the known weak point of an imitation', 'whether you may publish sound made from this recording'];
   const tell = options.json ? console.error : console.log;
@@ -485,16 +497,14 @@ function main(args = process.argv.slice(2), cwd = callerDirectory()) {
   fs.mkdirSync(folder, { recursive: true });
   try {
     for (const { sig: own, ...t } of made.takes) {
-      const target = path.join(folder, `${stem}-${t.way}-${t.take}.wav`), part = `${target}.${crypto.randomUUID()}.part`, data = wav(SR, own, { bits: 24 });
-      const fd = fs.openSync(part, 'wx');
-      files.push({ t, target, part, bytes: data.length, channels: own.length });
-      try { fs.writeFileSync(fd, data); } finally { fs.closeSync(fd); }
+      const target = path.join(folder, `${stem}-${t.way}-${t.take}.wav`), data = wav(SR, own, { bits: 24 });
+      files.push({ t, target, part: writeBeside(target, data), bytes: data.length, channels: own.length });
     }
-    publish(files);
   } catch (e) {
     for (const f of files) fs.rmSync(f.part, { force: true });
     throw e;
   }
+  publish(files);
   const unchecked = [
     'how the takes sound: no one has listened to them',
     'whether each start found is the one an ear would choose',

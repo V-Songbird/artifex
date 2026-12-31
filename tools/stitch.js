@@ -45,6 +45,7 @@ const { readMp4, muxMp4, writeMp4, filmCheck } = require('../core/film.js');
 const { flashNote } = require('../core/flash.js');
 const { callerDirectory } = require('./piece-input.js');
 const { success, cli } = require('./record.js');
+const { beside, replace } = require('./lib/save.js');
 
 const USAGE = 'usage: artifex stitch <a.mp4> <b.mp4> [more.mp4 ...] -o <out.mp4> [--json] [--joins]';
 
@@ -244,30 +245,32 @@ function stitch(films) {
  * Join the films at `films`, [{ name, file }] in playing order, into the file
  * `target`, holding neither them nor it: each sample is read from its scene as
  * it is written, and the joined file is checked as it is read back. The film is
- * written beside `target` and takes its name only once it passes; returns
- * { report, joins } as stitch does.
+ * written beside `target`, under a name no other run takes, and takes the
+ * target's name only once it passes; one that then cannot stays where it is, and
+ * the error names it. Returns { report, joins } as stitch does.
  */
 function stitchFile(films, target) {
   const sources = [];
-  const part = target + '.part';
+  const part = beside(target);
+  let result;
   try {
     for (const f of films) sources.push(source(f));
     const { film, finish } = join(sources);
-    const fd = fs.openSync(part, 'w');
+    const fd = fs.openSync(part, 'wx');
     try {
       writeMp4(film, (p) => { for (let at = 0; at < p.length;) at += fs.writeSync(fd, p, at); });
+      fs.fsyncSync(fd);
     } finally { fs.closeSync(fd); }
     const out = source({ name: target, file: part });
-    let result;
     try { result = finish(readMp4(out.head, out)); } finally { out.close(); }
-    fs.renameSync(part, target);
-    return result;
   } catch (e) {
     fs.rmSync(part, { force: true });
     throw e;
   } finally {
     for (const s of sources) s.close();
   }
+  replace(part, target, 'stitch');
+  return result;
 }
 
 // Serialized into a page holding the bundle: decodes window `w`'s samples

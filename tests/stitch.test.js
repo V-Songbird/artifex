@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
+const { spawn } = require('node:child_process');
 
 const { validate, solve } = require('../core/piece.js');
 const { exportFilm, readMp4, muxMp4, normalizeLoudness } = require('../core/film.js');
@@ -209,6 +210,74 @@ test('the command streams the joined film to disk, byte for byte the film joined
   const target = path.join(dir, 'refused.mp4');
   assert.throws(() => stitchFile(onDisk([films[0], films[3]]), target), /^Error: stitch: b\.mp4 runs at 24 frames a second and a\.mp4 at 30;/);
   assert.deepEqual(fs.readdirSync(dir).filter((f) => f.startsWith('refused')), [], 'no joined film and no part of one');
+});
+
+test('two processes joining different films into one target at once both finish, and the target is one film whole', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-stitch-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const long = await filmOf(scene('a', 1)), short = await filmOf(scene('b', 0.5)), at = (name) => path.join(dir, name);
+  fs.writeFileSync(at('a.mp4'), long);
+  fs.writeFileSync(at('b.mp4'), short);
+  const whole = [[long, short], [short, long]].map((films) => stitch(named(...films)).bytes);
+  assert.notDeepEqual(samplesOf(whole[0], 'vide'), samplesOf(whole[1], 'vide'), 'the two films hold different frames');
+  // Each process stops part-way through its film until the other is part-way through its own.
+  const child = (own, other, films) => new Promise((resolve) => {
+    const code = `const fs = require('node:fs'), { writeSync } = fs, deadline = Date.now() + 30000; let n = 0;
+      fs.writeSync = (...args) => {
+        if (++n === 10) { fs.writeFileSync(${JSON.stringify(at(own))}, ''); while (!fs.existsSync(${JSON.stringify(at(other))})) if (Date.now() > deadline) throw new Error('the other process never wrote'); }
+        return writeSync(...args);
+      };
+      require(${JSON.stringify(path.join(__dirname, '..', 'tools', 'stitch.js'))}).main(${JSON.stringify([...films, '-o', 'film.mp4'])}, ${JSON.stringify(dir)});`;
+    const run = spawn(process.execPath, ['-e', code], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let said = '';
+    run.stderr.on('data', (d) => { said += d; });
+    run.on('close', (status) => resolve([status, said]));
+  });
+  const ends = await Promise.all([child('one', 'two', ['a.mp4', 'b.mp4']), child('two', 'one', ['b.mp4', 'a.mp4'])]);
+  assert.deepEqual(ends, [[0, ''], [0, '']]);
+  const film = new Uint8Array(fs.readFileSync(at('film.mp4')));
+  const saved = whole.find((bytes) => readMp4(bytes).manifest.scenes[0].recipe.piece === readMp4(film).manifest.scenes[0].recipe.piece);
+  for (const kind of ['vide', 'soun']) assert.deepEqual(samplesOf(film, kind), samplesOf(saved, kind), `${kind}: every sample is of the film the recipe names`);
+  assert.ok(Buffer.from(film).equals(saved), 'and so is every other byte');
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['a.mp4', 'b.mp4', 'film.mp4', 'one', 'two'], 'no part of a film is left');
+});
+
+test('a joined film whose target is held for a moment is saved, and one held for good stays whole where the message says', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-stitch-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const films = await Promise.all([scene('a', 1), scene('b', 0.5)].map((p) => filmOf(p))), target = path.join(dir, 'film.mp4');
+  const list = films.map((bytes, i) => { const file = path.join(dir, i + '.mp4'); fs.writeFileSync(file, bytes); return { name: i + '.mp4', file }; });
+  const whole = Buffer.from(stitch(named(...films)).bytes), { renameSync } = fs;
+  let refusals = 2;
+  const held = t.mock.method(fs, 'renameSync', (...args) => { if (refusals-- > 0) throw Object.assign(new Error('held'), { code: 'EPERM' }); return renameSync(...args); });
+  fs.writeFileSync(target, 'old');
+  stitchFile(list, target);
+  assert.ok(fs.readFileSync(target).equals(whole), 'saved on the third try');
+  fs.writeFileSync(target, 'old');
+  refusals = Infinity;
+  const said = grab(() => stitchFile(list, target)).message;
+  held.mock.restore();
+  assert.equal(fs.readFileSync(target, 'utf8'), 'old');
+  const left = fs.readdirSync(dir).filter((name) => /^film\.part-[0-9a-f]+\.mp4$/.test(name));
+  assert.equal(left.length, 1);
+  assert.ok(said.startsWith(`stitch: could not replace ${target} (EPERM), which is as it was. The new file is whole at ${path.join(dir, left[0])};`), said);
+  assert.ok(fs.readFileSync(path.join(dir, left[0])).equals(whole));
+});
+
+test('a page is never written under its own name before it is whole', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-page-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const piece = path.join(dir, 'dot.cjs'), page = path.join(dir, 'dot-page.html'), { writeFileSync } = fs;
+  fs.writeFileSync(piece, "module.exports = { name: 'dot', size: { w: 8, h: 8 }, seed: 1, draw(g) { g.fillRect(0, 0, 4, 4); } };\n");
+  fs.writeFileSync(page, 'old');
+  t.mock.method(console, 'log', () => {});
+  const full = t.mock.method(fs, 'writeFileSync', (file, data, ...rest) => { writeFileSync(file, data.slice(0, 9), ...rest); throw new Error('disk full'); });
+  assert.throws(() => require('../tools/build-page.js').main([piece]), /disk full/);
+  full.mock.restore();
+  assert.equal(fs.readFileSync(page, 'utf8'), 'old');
+  require('../tools/build-page.js').main([piece]);
+  assert.match(fs.readFileSync(page, 'utf8'), /^<!doctype html>[\s\S]*<\/html>\s*$/);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['dot-page.html', 'dot.cjs']);
 });
 
 // ---- reading the joins of a joined film -------------------------------------

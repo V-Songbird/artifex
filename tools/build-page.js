@@ -15,6 +15,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { loadExternal, shown, outputDirectory, errorAt, browserPath2D } = require('./piece-input.js');
 const { blank, stripComments } = require('./js-comments.js');
+const { saveWhole } = require('./lib/save.js');
 require('./record.js').setErrorAt(errorAt);
 
 const ROOT = path.join(__dirname, '..');
@@ -2859,7 +2860,7 @@ function main(argv = process.argv.slice(2)) {
   checkParses(page);
   const file = pageFile(external);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, page);
+  saveWhole(file, page, 'page');
   const count = ids.length + (external ? external.moduleCount : 0);
   // Under --json stdout holds only the record, so the prose goes to stderr.
   (json ? console.error : console.log)(`${shown(file)}  ${(Buffer.byteLength(page) / 1024).toFixed(1)} kB  ${count} modules, no dependencies`);
@@ -2890,7 +2891,7 @@ function bundle(external = null, ids = pageModules(external), options = {}) {
   return meta ? `${BUNDLE_META_PREFIX}${JSON.stringify(meta)} */\n${source}` : source;
 }
 
-module.exports = { modules, checkResolvable, reach, pageModules, SHELL_MODULES, checkParses, bundle, bundleMeta, parseBundle, html, wrap, pageFile, extractRequires, optionalScript, MODULES, USAGE };
+module.exports = { modules, checkResolvable, reach, pageModules, SHELL_MODULES, checkParses, bundle, bundleMeta, parseBundle, html, wrap, pageFile, extractRequires, optionalScript, MODULES, USAGE, main };
 
 // Requirable, so the resolution check can be tested. Without this the only
 // check the delivery tool has would itself be unchecked. It runs after the

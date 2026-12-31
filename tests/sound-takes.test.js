@@ -12,7 +12,7 @@ const { spawnSync } = require('node:child_process');
 const { rng } = require('../core/rand.js');
 const native = require('../tools/lib/native-read.js');
 const { wav } = require('../tools/lib/native-write.js');
-const { SR, events, learn, imitate, makeTakes, readRecording, cells } = require('../tools/sound.js');
+const { SR, events, learn, imitate, makeTakes, readRecording, cells, main } = require('../tools/sound.js');
 
 const TOOL = path.join(__dirname, '..', 'tools', 'sound.js');
 const R = rng(5);
@@ -406,6 +406,57 @@ test('takes that cannot all be saved leave the ones that were there', (t) => {
   assert.equal(run(dir, 'steps.wav', '--takes', '3', '--way', 'changed', '--seed', '9', '--out', 'out').status, 0);
   assert.deepEqual(fs.readdirSync(out).sort(), ['steps-changed-1.wav', 'steps-changed-2.wav', 'steps-changed-3.wav'], 'nothing it set aside is left');
   assert.ok(!fs.readFileSync(path.join(out, 'steps-changed-1.wav')).equals(before), 'and the first take is replaced');
+});
+
+test('takes are saved while another run works on the same names, and a name held for good keeps the new takes beside it', (t) => {
+  const dir = inFolder(t), out = path.join(dir, 'out'), at = (n) => path.join(out, `steps-changed-${n}.wav`), { renameSync } = fs;
+  fs.writeFileSync(path.join(dir, 'steps.wav'), wav(SR, [steps]));
+  t.mock.method(console, 'log', () => {});
+  const make = (seed) => main(['steps.wav', '--takes', '2', '--way', 'changed', '--seed', String(seed), '--out', 'out'], dir);
+  const all = () => [1, 2].map((n) => fs.readFileSync(at(n)).toString('base64'));
+  const refused = (code) => { throw Object.assign(new Error(code), { code }); };
+  make(1);
+  const first = all();
+  // Each rename is refused once, as while another process swaps the same name, and the first take is set aside by that process.
+  const tried = new Set();
+  const busy = t.mock.method(fs, 'renameSync', (from, to) => {
+    const name = [from, to].join();
+    if (!tried.has(name)) { tried.add(name); refused('EPERM'); }
+    if (from === at(1)) fs.rmSync(from);
+    return renameSync(from, to);
+  });
+  make(2);
+  busy.mock.restore();
+  const second = all();
+  second.forEach((take, i) => assert.ok(take !== first[i], `take ${i + 1} is the new one`));
+  assert.deepEqual(fs.readdirSync(out).sort(), ['steps-changed-1.wav', 'steps-changed-2.wav'], 'nothing is left beside them');
+
+  // The second name is held for good: the earlier takes stay, and the new ones wait whole where the message says.
+  const held = t.mock.method(fs, 'renameSync', (from, to) => (from === at(2) || to === at(2) ? refused('EBUSY') : renameSync(from, to)));
+  let said;
+  try { make(1); } catch (e) { said = e.message; }
+  held.mock.restore();
+  assert.match(said, /^sound: could not replace .*steps-changed-2\.wav \(EBUSY\); no take has its name yet, and the files that were there are as they were\. What was made is whole at /);
+  assert.ok(all().every((take, i) => take === second[i]), 'the earlier takes are as they were');
+  const parts = fs.readdirSync(out).filter((name) => name.includes('.part-')).sort();
+  assert.equal(fs.readdirSync(out).length, 4, 'two earlier takes and two new ones');
+  parts.forEach((name, i) => {
+    assert.ok(said.includes(path.join(out, name)), name);
+    assert.ok(fs.readFileSync(path.join(out, name)).toString('base64') === first[i], `${name} is whole`);
+  });
+
+  // A take another run finished there meanwhile is not taken away with this run's own.
+  for (const name of parts) fs.rmSync(path.join(out, name));
+  const other = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (from !== at(2) && to !== at(2)) return renameSync(from, to);
+    fs.writeFileSync(path.join(dir, 'theirs'), 'theirs');
+    renameSync(path.join(dir, 'theirs'), at(1));
+    return refused('EXDEV');
+  });
+  assert.throws(() => make(1), /\(EXDEV\); no take was saved/);
+  other.mock.restore();
+  assert.equal(fs.readFileSync(at(1), 'utf8'), 'theirs');
+  assert.deepEqual(fs.readdirSync(out).sort(), ['steps-changed-1.wav', 'steps-changed-2.wav']);
 });
 
 test('the command writes whole WAV files that match its record and leaves the recording alone', (t) => {
