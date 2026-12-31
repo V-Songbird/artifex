@@ -369,6 +369,42 @@ test('a warm Edge that a call closed no longer runs, whatever program has its pr
   assert.deepEqual(await after(), ['cold drawn', GONE], 'once its profile is gone too');
 });
 
+test('of two calls that meet a tab lock a stopped call left, one takes the tab, even when it does so between the other\'s look and its removal', async (t) => {
+  const ended = spawnSync(process.execPath, ['-e', '']).pid;
+  // The last thing a call looks at before it judges the lock: the process it names, or its age when it names none.
+  for (const [left, look] of [[String(ended), 'readFileSync'], ['', 'statSync']]) {
+    await t.test(left ? 'a lock that names an ended process' : 'a lock that names no process', async (t) => {
+      const warm = await warmBrowser(t), lock = path.join(warm.profile, 'artifex-tab.lock'), real = fs[look];
+      fs.writeFileSync(lock, left);
+      fs.utimesSync(lock, 1000, 1000);
+      let met = false, second;
+      t.mock.method(fs, look, (file, ...rest) => {
+        const seen = real.call(fs, file, ...rest);
+        // A call takes the tab before it first waits, so the second holds it when this returns.
+        if (!met && String(file) === lock) { met = true; second = warm.call(async () => 'second'); }
+        return seen;
+      });
+      const first = warm.call(async () => 'first');
+      assert.deepEqual([await first, await second], ['cold first', 'second']);
+      assert.deepEqual(fs.readdirSync(warm.profile).filter((name) => name.includes('lock')), [], 'no lock is left');
+    });
+  }
+});
+
+test('a tab lock that names no process is another call\'s until it is 5 seconds old', async (t) => {
+  const warm = await warmBrowser(t), lock = path.join(warm.profile, 'artifex-tab.lock');
+  let now = 1000000;
+  t.mock.method(Date, 'now', () => now);
+  fs.writeFileSync(lock, '');
+  fs.utimesSync(lock, 1000, 1000);
+  now += 4999;
+  assert.equal(await warm.call(async () => 'drawn'), 'cold drawn');
+  assert.equal(warm.held(), true, 'the lock is left alone');
+  now += 1;
+  assert.equal(await warm.call(async () => 'drawn'), 'drawn');
+  assert.equal(warm.held(), false);
+});
+
 test('a call ends its connections to a warm Edge it closes, and leaves those to one that stays open', async (t) => {
   const warm = await warmBrowser(t), other = net.createServer().listen(0, '127.0.0.1'), sockets = [];
   await once(other, 'listening');

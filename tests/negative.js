@@ -6445,6 +6445,27 @@ const MUTATIONS = [
     expect: 'a warm Edge that a call closed no longer runs, whatever program has its process id now',
   },
   {
+    why: 'a call removes a tab lock that names no process without another look, so it removes one just taken',
+    file: 'tools/warm-edge.js',
+    from: 'try { if (nameless(lock)) fs.rmSync(',
+    to: 'try { fs.rmSync(',
+    expect: 'of two calls that meet a tab lock a stopped call left, one takes the tab, even when it does so between the other\'s look and its removal',
+  },
+  {
+    why: 'a tab lock that names no process is never cleared, so no later call takes the tab',
+    file: 'tools/warm-edge.js',
+    from: '      if (!free) clearNameless(lock);\n',
+    to: '',
+    expect: 'a tab lock that names no process is another call\'s until it is 5 seconds old',
+  },
+  {
+    why: 'a tab lock that names no process yet is taken from the call that is writing it',
+    file: 'tools/warm-edge.js',
+    from: ' && Date.now() - fs.statSync(lock).mtimeMs >= 5000;',
+    to: ';',
+    expect: 'a tab lock that names no process is another call\'s until it is 5 seconds old',
+  },
+  {
     why: 'a warm browser is closed for a graphics process it ended as it started, before it drew',
     file: 'tools/warm-edge.js',
     from: '      if (drew === undefined) await B.firstDrawing(client, (what) => controller.abort(B.lostGraphics(what)));\n',

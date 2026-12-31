@@ -65,24 +65,31 @@ function warmState(file = STATE) {
 function takeLock(profile, still = () => true) {
   if (isClosed(profile)) return null;
   const lock = path.join(profile, LOCK);
+  // The first try may only clear what a stopped call left.
   for (let i = 0; i < 2; i++) {
+    let free;
     try {
-      fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
-      if (!still()) { fs.rmSync(lock, { force: true }); return null; }
-      touch(profile);
-      return () => { touch(profile); fs.rmSync(lock, { force: true }); };
-    } catch (error) {
-      if (error.code !== 'EEXIST') return null;
-      let holder = 0, ageMs = 0;
-      try {
-        holder = Number(fs.readFileSync(lock, 'utf8'));
-        ageMs = Date.now() - fs.statSync(lock).mtimeMs;
-      } catch { /* released meanwhile */ }
-      if (holder ? running(holder) : ageMs < 5000) return null;
-      fs.rmSync(lock, { force: true });
-    }
+      free = tryLock(lock);
+      if (!free) clearNameless(lock);
+    } catch { return null; /* profile removed meanwhile */ }
+    if (!free) continue;
+    if (!still()) { free(); return null; }
+    touch(profile);
+    return () => { touch(profile); free(); };
   }
   return null;
+}
+
+/** Whether `lock` names no process and is at least 5 s old: whoever made it stopped before it wrote its id. */
+function nameless(lock) {
+  try { return !Number(fs.readFileSync(lock, 'utf8')) && Date.now() - fs.statSync(lock).mtimeMs >= 5000; } catch { return false; }
+}
+
+/** Remove a nameless lock, which tryLock leaves alone, as it removes an ended process's: under a lock of its own, after another look. */
+function clearNameless(lock) {
+  const release = nameless(lock) && tryLock(lock + '.clear');
+  if (!release) return;
+  try { if (nameless(lock)) fs.rmSync(lock, { force: true }); } finally { release(); }
 }
 
 /** Mark `profile`'s warm Edge as used now. */
