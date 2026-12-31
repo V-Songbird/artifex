@@ -24,6 +24,7 @@ const COMMANDS = [
   ['replay', 'replay.js', [], 'Redraws a saved file from the recipe it carries and compares.'],
   ['edition', 'edition.js', [], 'Save a version, change it and learn what stayed the same, or bring one back.'],
   ['view', 'view.js', [], 'Inspect trusted HTML, SVG, PNG or PCM WAV and compare two versions.'],
+  ['sound', 'sound.js', [], 'New takes of a recording, as WAV files.'],
   ['stitch', 'stitch.js', [], 'Joins scene films into one film without encoding again.'],
   ['image', 'image.js', [], 'Turns an image into a module a piece declares in images.'],
   ['measure', 'measure-reference.js', [], 'A reference image\'s size, colours and region outlines as JSON.'],

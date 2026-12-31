@@ -13,7 +13,7 @@ const { execFile, spawnSync } = require('node:child_process');
 const ROOT = path.join(__dirname, '..');
 const CLI = path.join(ROOT, 'tools', 'cli.js');
 const DEV_ONLY = ['run-tests.js', 'lint-unread.js', 'bench.js', 'bench-sim.js', 'render-examples.js', 'markdown-samples.js', 'ax.js', 'parity.js'];
-const COMMANDS = ['still', 'film', 'page', 'seeds', 'inspect', 'flashes', 'replay', 'edition', 'view', 'stitch', 'image', 'measure', 'styles', 'api', 'doctor', 'edge'];
+const COMMANDS = ['still', 'film', 'page', 'seeds', 'inspect', 'flashes', 'replay', 'edition', 'view', 'sound', 'stitch', 'image', 'measure', 'styles', 'api', 'doctor', 'edge'];
 
 /** `node <file> ...args` from the library root with closed stdin, resolving `{ status, stdout, stderr }`. */
 const runAsync = (file, ...args) => new Promise((resolve, reject) => {

@@ -1,7 +1,7 @@
 ---
 type: knowledge
-summary: "How to run Artifex's command-line tools on external pieces and style packs, draw contact sheets, sweeps and time strips, save a still or a film, count flashes without exporting a film, join scene films, replay a saved file, turn an image into a module a piece declares and measure a reference image, and which tests cover each; read before using or changing one of these commands."
-related_files: ["tools/piece-input.js", "tools/run-tests.js", "tools/bench-sim.js", "tools/styles.js", "tools/contact-sheet.js", "tools/still-cli.js", "tests/cli.test.js", "tools/film-cli.js", "tools/check-run.js", "tests/check-run.test.js", "tools/flash-cli.js", "core/flash.js", "core/export.js", "core/film.js", "tools/build-page.js", "tools/js-comments.js", "tools/stitch.js", "tests/stitch.test.js", "tools/replay.js", "tools/check-browser.js", "tests/external-piece.test.js", "tests/styles.test.js", "tests/contact-sheet.test.js", "tests/fixtures/print-characterization-synthetic.txt", "tests/film-cli.test.js", "tests/flash-cli.test.js", "tests/flash.test.js", "tests/replay.test.js", "tests/fixtures/empty-film.cjs", "tests/fixtures/noise-film.cjs", "tests/fixtures/grain-film.cjs", "tests/fixtures/burst-film.cjs", "tests/fixtures/peak-film.cjs", "tests/fixtures/light-film.cjs", "tests/fixtures/activity-film.cjs", "tools/measure-reference.js", "tests/measure-reference.test.js", "tools/image.js", "tools/doctor.js", "tests/doctor.test.js", "tools/api.js", "tests/api-cli.test.js"]
+summary: "How to run Artifex's command-line tools on external pieces and style packs, draw contact sheets, sweeps and time strips, save a still or a film, count flashes without exporting a film, make new takes of a recording, join scene films, replay a saved file, turn an image into a module a piece declares and measure a reference image, and which tests cover each; read before using or changing one of these commands."
+related_files: ["tools/piece-input.js", "tools/run-tests.js", "tools/bench-sim.js", "tools/styles.js", "tools/contact-sheet.js", "tools/still-cli.js", "tests/cli.test.js", "tools/film-cli.js", "tools/check-run.js", "tests/check-run.test.js", "tools/flash-cli.js", "core/flash.js", "core/export.js", "core/film.js", "tools/build-page.js", "tools/js-comments.js", "tools/sound.js", "tests/sound-takes.test.js", "tools/stitch.js", "tests/stitch.test.js", "tools/replay.js", "tools/check-browser.js", "tests/external-piece.test.js", "tests/styles.test.js", "tests/contact-sheet.test.js", "tests/fixtures/print-characterization-synthetic.txt", "tests/film-cli.test.js", "tests/flash-cli.test.js", "tests/flash.test.js", "tests/replay.test.js", "tests/fixtures/empty-film.cjs", "tests/fixtures/noise-film.cjs", "tests/fixtures/grain-film.cjs", "tests/fixtures/burst-film.cjs", "tests/fixtures/peak-film.cjs", "tests/fixtures/light-film.cjs", "tests/fixtures/activity-film.cjs", "tools/measure-reference.js", "tests/measure-reference.test.js", "tools/image.js", "tools/doctor.js", "tests/doctor.test.js", "tools/api.js", "tests/api-cli.test.js"]
 ---
 
 # Command-line tools
@@ -10,7 +10,7 @@ These sections detail the commands listed in [developing Artifex](development.md
 
 ## One command: `artifex`
 
-[`tools/cli.js`](../../tools/cli.js) is the `artifex` bin of the `artifex-engine` package. `artifex <command> [args]` runs one tool's own main in a child Node process, in the caller's folder, and exits with its status, so its output, refusals and files are the same as `node "<library root>/tools/<file>.js" [args]`, which keeps working. The commands are `still`, `film`, `page`, `seeds`, `inspect` (`seeds` with `--inspect`), `flashes`, `replay`, `edition`, `view`, `stitch`, `image`, `measure`, `styles`, `api`, `doctor` and `edge`.
+[`tools/cli.js`](../../tools/cli.js) is the `artifex` bin of the `artifex-engine` package. `artifex <command> [args]` runs one tool's own main in a child Node process, in the caller's folder, and exits with its status, so its output, refusals and files are the same as `node "<library root>/tools/<file>.js" [args]`, which keeps working. The commands are `still`, `film`, `page`, `seeds`, `inspect` (`seeds` with `--inspect`), `flashes`, `replay`, `edition`, `view`, `sound`, `stitch`, `image`, `measure`, `styles`, `api`, `doctor` and `edge`.
 
 - `artifex --help` prints the usage line, then one line per command with what it makes, in under 1,500 bytes; `artifex <command> --help` prints that tool's own usage line with every option.
 - `artifex --help --json` prints the index as one JSON record: `{ ok, tool, usage, commands: [{ name, summary, usage }] }`, where each command's `usage` is the line its tool's own `--help` prints, without `usage: `, and `inspect`'s is the `--inspect` form of `seeds`' usage, named `artifex inspect`.
@@ -32,6 +32,7 @@ Every tool's usage line names `artifex <command>` or the `node tools/<file>.js` 
 | `replay` | `tools/replay.js` | `replay` | Redraw a saved SVG, PNG, MP4, or WebM against its manifest. |
 | `edition` | `tools/edition.js` | `edition` | Save a version, save the next one from it and learn what stayed the same, or restore any of them. |
 | `view` | `tools/view.js` | `view` | Inspect or compare trusted HTML, SVG, PNG, or PCM WAV. |
+| `sound` | `tools/sound.js` | `sound` | Write new takes of a recording as WAV files. |
 | `stitch` | `tools/stitch.js` | `stitch` | Join scene MP4s into one film preserving scene recipes. |
 | `image` | `tools/image.js` | `image` | Convert an image into a declared `.image.js` module. |
 | `measure` | `tools/measure-reference.js` | `measure` | Measure a reference image's colours and region outlines as JSON. |
@@ -963,6 +964,33 @@ npm run flashes -- ./my-piece.cjs --from 2 --to 5 --mark --out out/check.png
 ```
 
 Run `node --test tests/flash.test.js tests/flash-cli.test.js tests/cli.test.js` for `opt.over`, `opt.startFrame`, `opt.mark`, worker parity, CLI argument parsing, target/range/session validation, stand-in canvas counting, and output formatting. Real rasterization parity needs installed Edge.
+
+## New takes of a recording
+
+```shell
+artifex sound door.wav
+artifex sound steps.wav --way changed --takes 8 --seed 3 --out steps
+artifex sound impact.wav --way imitated --pitch -5 --reverb 1.8 --json
+```
+
+`npm run sound -- <recording.wav>` finds where the sounds in a recording start, cuts it there, changes each part on its own and joins the parts again, so a door or a row of footsteps never repeats exactly. It runs in Node alone.
+
+- **`--way changed`** works on the recording itself. Each part gets its own pitch (up to 2 semitones either way), length, tone (up to 3 dB in the lows and in the highs) and level. Struck sounds that are alike, such as footsteps, may also change places, unless they are part of a sound that goes on around them or their surroundings differ.
+- **`--way imitated`** learns how loud each narrow band is from moment to moment, and the tones that last, then fills that shape with new seeded noise and new tones before changing the parts the same way. No sample of the recording is in the result. These takes are made in mono; `--reverb` puts any take in a stereo room.
+- **`--way both`**, the default, writes both kinds. `--takes` (4 unless given, up to 16) counts the takes of each kind.
+- **`--pitch`** in semitones, **`--length`** as a ratio, **`--echo`** in seconds between repeats and **`--reverb`** in seconds until the room goes quiet apply to every take, in that order.
+
+The recording is a mono or stereo PCM WAV of 16 or 24 bits, from 0.05 to 30 seconds long. The takes are 24-bit WAV files at 48,000 Hz, as loud as the recording unless that would peak over -1 dB. They are named `<recording>-changed-1.wav` and so on, in `<recording>-takes` beside the recording or in the `--out` folder, and replace takes of the same name there, all of them or, when one cannot be replaced, none. The recording is never written to. The same recording, options and `--seed` give the same takes, and asking for more leaves the earlier ones as they were.
+
+The reply lists where each sound starts, what changed in each take and what was not checked. With `--json`, each of `outputs` holds `parts`: for every part in playing order, which `part` of the recording it is, where it starts (`at`), its `kind` (`hit`, `swell` or `opening`), and its `semitones`, `length`, `low`, `high` and `level`.
+
+Limits:
+
+- Struck sounds are found best. Notes that start while others still ring can be missed, and a dense texture is cut into many small parts.
+- Tones are imitated one at a time. Where several cross, such as a chorus of chirps, some turn into noise.
+- An imitated creak or squeal loses part of its high tones.
+- A tone that goes on under the strikes takes a new pitch with each part, so its level can jump for a few milliseconds where two parts meet.
+- No tool here can say whether a take sounds real, or whether you may publish sound made from a recording. Listen to each take, and check the recording's licence.
 
 ## Joining films
 

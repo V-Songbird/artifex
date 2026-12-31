@@ -78,6 +78,7 @@
     "edition": "node tools/edition.js",
     "stitch": "node tools/stitch.js",
     "view": "node tools/view.js",
+    "sound": "node tools/sound.js",
     "styles": "node tools/styles.js",
     "measure": "node tools/measure-reference.js",
     "image": "node tools/image.js",

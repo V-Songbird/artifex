@@ -71,6 +71,7 @@ In this table `<piece>` is your own `.cjs` file, and `artifex` is short for `nod
 | **SVG** | `artifex still <piece> --out file.svg` | Node | Byte for byte |
 | **MP4** with sound | `artifex film <piece>` | Edge or Chrome | Up to 24 frames at 240 px wide, at 30 dB or better, and the sound block by block |
 | **HTML page** | `artifex page <piece> [--player]` | Node | The files saved from the page carry their own recipe; a `--player` page only plays |
+| **WAV** | `artifex sound <recording.wav>` | Node | Holds no recipe: the same recording, options and seed make the same [takes](docs/knowledge/command-line-tools.md#new-takes-of-a-recording) again |
 
 `--plot 21cm` turns an SVG drawn only with solid strokes into a pen plotter's page of that width, one layer per pen. A 3D object can also leave as a [GLB model](docs/apis/solids.md). An interactive piece leaves as a page, and a recorded session as a film. [Output formats](docs/knowledge/output-formats.md) holds the details and limits of each.
 

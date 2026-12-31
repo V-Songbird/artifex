@@ -36,13 +36,34 @@ const refusal = (cause, rest = '') => ({ message: new RegExp('^' + escape(cause)
 test('every tool prints its usage and exits 0 for --help and -h', async () => {
   const tools = ['tools/build-page.js', 'tools/contact-sheet.js', 'tools/film-cli.js', 'tools/flash-cli.js', 'tools/still-cli.js', 'tools/replay.js', 'tools/styles.js',
     'tools/check-browser.js', 'tests/negative.js',
-    'tools/bench.js', 'tools/bench-sim.js', 'tools/render-examples.js', 'tools/lint-unread.js', 'tools/stitch.js', 'tools/measure-reference.js', 'tools/image.js'];
+    'tools/bench.js', 'tools/bench-sim.js', 'tools/render-examples.js', 'tools/lint-unread.js', 'tools/stitch.js', 'tools/measure-reference.js', 'tools/image.js', 'tools/sound.js'];
   const runs = await Promise.all(tools.flatMap((file) => ['--help', '-h'].map((flag) => run(file, flag).then((r) => ({ file, flag, ...r })))));
   for (const r of runs) {
     assert.equal(r.status, 0, `${r.file} ${r.flag}: ${r.stderr}`);
     assert.match(r.stdout, /^usage: [^\n]+\n$/, `${r.file} ${r.flag}`);
   }
   assert.match((await run('tools/styles.js', 'pack', '--help')).stdout, /^usage: artifex styles pack <marks\.js> --proof <proof\.js> /, 'pack has a usage of its own');
+});
+
+test('sound: a refused argument is named, then the usage line', () => {
+  const { parseArgs } = require('../tools/sound.js');
+  for (const [args, cause] of [
+    [[], 'sound: name the recording, a .wav file'],
+    [['a.wav', 'b.wav'], 'sound: one recording at a time, got "a.wav" and "b.wav"'],
+    [['a.wav', '--bogus'], 'sound: unknown option --bogus'],
+    [['a.wav', '--json', '--json'], 'sound: give --json only once'],
+    [['a.wav', '--takes', '0'], 'sound: --takes takes a whole number from 1 to 16, got 0'],
+    [['a.wav', '--takes', '17'], 'sound: --takes takes a whole number from 1 to 16, got 17'],
+    [['a.wav', '--way', 'copied'], 'sound: --way takes changed, imitated or both, got copied'],
+    [['a.wav', '--seed', '1.5'], 'sound: --seed takes a whole number, 0 or more, got 1.5'],
+    [['a.wav', '--pitch', '-25'], 'sound: --pitch takes semitones from -24 to 24, got -25'],
+    [['a.wav', '--length', '4.1'], 'sound: --length takes a ratio from 0.25 to 4, got 4.1'],
+    [['a.wav', '--echo'], 'sound: --echo takes the seconds between repeats, from 0.02 to 2, got nothing'],
+    [['a.wav', '--reverb', '11'], 'sound: --reverb takes the seconds a room takes to go quiet, from 0.1 to 10, got 11'],
+    [['a.wav', '--out', '--json'], 'sound: --out needs the folder to write the takes in'],
+  ]) assert.throws(() => parseArgs(args), refusal(cause), args.join(' '));
+  assert.deepEqual(parseArgs(['a.wav', '--takes', '16', '--pitch', '-24', '--length', '0.25', '--way', 'imitated']),
+    { file: 'a.wav', takes: 16, way: 'imitated', seed: 1, pitch: -24, length: 0.25 }, 'the last value each range allows');
 });
 
 test('page: a refused argument is named, then the usage line', async () => {

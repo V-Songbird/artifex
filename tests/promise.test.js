@@ -182,5 +182,28 @@ test('everything the identity page says Artifex makes is made here', async (t) =
     assert.equal(Buffer.from(glb.subarray(0, 4)).toString(), 'glTF');
     assert.equal(Buffer.from(glb).readUInt32LE(8), glb.length);
   });
+  await t.test('New takes of a recorded sound', () => {
+    made.push('New takes of a recorded sound');
+    // Two knocks, as a phone or a recorder would save them.
+    const knocks = Float64Array.from({ length: 48000 }, (_, i) => 0.5 * Math.sin(i * 0.05) * Math.exp(-(i % 24000) / 2000));
+    fs.writeFileSync(at('knocks.wav'), require('../tools/lib/native-write.js').wav(48000, [knocks]));
+    const { events, outputs } = JSON.parse(ok('sound', './knocks.wav', '--takes', '2', '--json'));
+    assert.deepEqual(events.map((s) => Math.round(s * 10) / 10), [0, 0.5]);
+    assert.deepEqual(outputs.map((o) => path.basename(o.path)), ['knocks-changed-1.wav', 'knocks-changed-2.wav', 'knocks-imitated-1.wav', 'knocks-imitated-2.wav']);
+    for (const o of outputs) {
+      const take = require('../tools/lib/native-read.js').wav(fs.readFileSync(o.path)), [heard] = take.samples();
+      assert.equal(take.sampleRate, 48000);
+      assert.ok(Math.abs(take.seconds - o.seconds) < 0.01, `${o.path} lasts ${take.seconds} s`);
+      // Both knocks ring on for 100 ms and die away evenly, with no jump from one sample to the next.
+      const steep = heard.reduce((m, v, i) => (i ? Math.max(m, Math.abs(v - heard[i - 1])) : m), 0);
+      assert.ok(steep < 0.25, `${o.path} jumps by ${steep} between two samples`);
+      assert.equal(o.parts.length, 2);
+      for (const { at: start } of o.parts) for (let k = 0, before = 0.1; k < 10; k++) {
+        const from = Math.round((start + 0.01 * k) * 48000), level = Math.hypot(...heard.slice(from, from + 480)) / Math.sqrt(480);
+        assert.ok(level > 0.4 * before, `${o.path} falls from ${before} to ${level} ${10 * k} ms into the knock at ${start} s`);
+        before = level;
+      }
+    }
+  });
   await t.test('the page promises these and nothing else', () => assert.deepEqual(promised, made));
 });

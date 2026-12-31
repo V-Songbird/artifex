@@ -37,6 +37,7 @@ In code it is a library, a command line and an agent skill around one idea, the 
 | `npm run film -- <piece>` / `npm run still -- <piece>` | Saves an MP4 film or one frame (PNG or Node-only `--out file.svg`); `--check` strips and replays in one Edge launch. | Seconds to minutes. |
 | `npm run flashes -- <piece>` / `npm run replay -- <file>` / `npm run stitch -- <a.mp4> <b.mp4> -o <out.mp4>` | Counts WCAG 2.3.1 flashes, replays saved outputs against manifests, or joins scene MP4s. | Seconds to minutes. |
 | `npm run edition` / `npm run view` | Saves, revises, forks, checks, or restores editable local edition folders; inspects and diffs HTML, SVG, PNG, or PCM WAV (`artifex edition` / `artifex view`). | Seconds. |
+| `npm run sound -- <recording.wav>` | Writes new takes of a recording as WAV files: `--way changed\|imitated\|both`, `--takes`, `--pitch`, `--length`, `--echo`, `--reverb`. | Seconds. |
 | `npm run image` / `npm run measure` / `npm run styles` | Builds `.image.js` modules, extracts reference image colours/regions as JSON, or manages installed style packs. | Seconds. |
 | `npm run doctor` / `npm run api` / `npm run edge -- start\|status\|stop` | Checks machine export readiness, reads core/`kit.js` signatures from source, or manages a warm Edge instance (`artifex --help --json` lists every command's usage). | Seconds. |
 | `npm run negative` | Mutation suite: proves each check rejects its mutation. | Hours; CI runs it when started by hand. |

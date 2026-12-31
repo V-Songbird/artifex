@@ -51,8 +51,9 @@ These four are the whole product. A feature that improves none of them does not 
 | Self-contained page | One HTML file that loads nothing else |
 | Interactive piece | One HTML file, and a film of a recorded session |
 | 3D object | Any of the above, or a GLB model |
+| New takes of a recorded sound | WAV files |
 
-A GLB model holds no recipe, so keep the piece that wrote it.
+A GLB model holds no recipe, so keep the piece that wrote it. Neither does a WAV, so keep the recording and the command.
 
 [`tests/promise.test.js`](../../tests/promise.test.js) works from a folder outside the library: it makes each of these that Node can draw alone, lives the four promises and plants the fault each one prevents. It runs the commands itself, so whether a new agent manages it on the first try is judged by trial, not by this test. `npm run browser` makes PNG and MP4 files in a real browser and checks them.
 
@@ -60,6 +61,7 @@ A GLB model holds no recipe, so keep the piece that wrote it.
 
 - **Generate images with a model.** Every mark comes from code you can read and change.
 - **Edit footage.** It makes films. It does not cut, grade or caption video that somebody recorded.
+- **Invent a sound from a description.** New takes start from a recording you supply. A film's own sound is written in its piece.
 - **Give you an editor to click in.** You talk to your agent. The controls on a page are for looking and for choosing values.
 - **Decide taste.** It assumes no subject and prescribes no composition, palette, story or mood; see [subject neutrality](subject-neutrality.md). A style worth keeping is packed and installed as a [style pack](../apis/style-packs.md), never built in.
 - **Promise cheaper, faster or prettier.** Those depend on the agent, the request and the eye of whoever looks.
