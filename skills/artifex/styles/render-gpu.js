@@ -88,11 +88,12 @@ function finer(view, world, varied, most = 160) {
  * along its first side and along its second (times 1024); and at every texel the
  * linear colour and the facing of the surface there. A triangle the eye meets
  * gets a texel a pixel, the others a few, and one of `FEW` pixels or less only
- * its corners, each read once for all the triangles that share it. `varied` is 2
- * for a part whose colour or relief is a function, 1 for one tinted at its
+ * its corners, each read once for all the triangles that share it. Beside them
+ * stand how rough it is there and its gloss, which `read` leaves in `shine`.
+ * `varied` is 2 for a part whose colour, relief or shine is a function, 1 for one tinted at its
  * corners, 0 for one colour.
  */
-function grids(view, world, parts, read, varied) {
+function grids(view, world, parts, read, varied, shine = [0, 0]) {
   const { A, N, C, of, V, count, nearest, hit, corners } = world, seen = new Uint8Array(count), size = new Int32Array(count), from = new Int32Array(count);
   const { eye, F, X, Y, wide, half, w, h } = view;
   const glass = parts.some((q) => q.clear);
@@ -145,10 +146,10 @@ function grids(view, world, parts, read, varied) {
   const jumps = [];
   // Colour and facing at a corner of a small triangle, its relief as far apart as the triangle is wide.
   // A corner is kept twice, for the triangles met from the front and from behind.
-  const once = new Float32Array(corners * 12), had = new Uint8Array(corners * 2), got = new Float32Array(6);
+  const once = new Float32Array(corners * 16), had = new Uint8Array(corners * 2), got = new Float32Array(8);
   const corner = (i, m, side, q, M) => {
     const id = V[i * 3 + m] < 0 ? -1 : V[i * 3 + m] * 2 + (side < 0 ? 1 : 0);
-    if (id >= 0 && had[id]) { for (let j = 0; j < 6; j++) got[j] = once[id * 6 + j]; return; }
+    if (id >= 0 && had[id]) { for (let j = 0; j < 8; j++) got[j] = once[id * 8 + j]; return; }
     const o = i * 9, p = [0, 1, 2].map((j) => A[o + j] + (m ? A[o + m * 3 + j] : 0)), l = side / (Math.hypot(N[o + m * 3], N[o + m * 3 + 1], N[o + m * 3 + 2]) || 1);
     let nx = N[o + m * 3] * l, ny = N[o + m * 3 + 1] * l, nz = N[o + m * 3 + 2] * l;
     const c = read(q, p, [nx, ny, nz], q.shape.c ? [C[o + m * 3], C[o + m * 3 + 1], C[o + m * 3 + 2]] : null);
@@ -158,8 +159,8 @@ function grids(view, world, parts, read, varied) {
       const wx = r[0] * bx + r[1] * by + r[2] * bz, wy = r[3] * bx + r[4] * by + r[5] * bz, wz = r[6] * bx + r[7] * by + r[8] * bz, on = wx * nx + wy * ny + wz * nz;
       nx -= wx - on * nx; ny -= wy - on * ny; nz -= wz - on * nz; const k = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz); nx *= k; ny *= k; nz *= k;
     }
-    got[0] = c[0]; got[1] = c[1]; got[2] = c[2]; got[3] = nx; got[4] = ny; got[5] = nz;
-    if (id >= 0) { had[id] = 1; for (let j = 0; j < 6; j++) once[id * 6 + j] = got[j]; }
+    got[0] = c[0]; got[1] = c[1]; got[2] = c[2]; got[3] = nx; got[4] = ny; got[5] = nz; got[6] = shine[0]; got[7] = shine[1];
+    if (id >= 0) { had[id] = 1; for (let j = 0; j < 8; j++) once[id * 8 + j] = got[j]; }
   };
   for (let i = 0; i < count; i++) {
     if (!varied[of[i]]) continue;
@@ -169,9 +170,9 @@ function grids(view, world, parts, read, varied) {
     const side = seen[i] && gx * (A[o] - eye[0]) + gy * (A[o + 1] - eye[1]) + gz * (A[o + 2] - eye[2]) > 0 ? -1 : 1;
     if (a === 1 && b === 1) {
       const at = from[i] * 4;
-      for (let m = 0; m < 3; m++) { corner(i, m, side, q, M); for (let j = 0; j < 3; j++) { tone[at + m * 4 + j] = got[j]; face[at + m * 4 + j] = got[3 + j]; } }
+      for (let m = 0; m < 3; m++) { corner(i, m, side, q, M); for (let j = 0; j < 3; j++) { tone[at + m * 4 + j] = got[j]; face[at + m * 4 + j] = got[3 + j]; } tone[at + m * 4 + 3] = got[6]; face[at + m * 4 + 3] = got[7]; }
       // The far texel of its one cell, set so the cell is flat over the triangle.
-      for (let j = 0; j < 3; j++) { tone[at + 12 + j] = tone[at + 4 + j] + tone[at + 8 + j] - tone[at + j]; face[at + 12 + j] = face[at + 4 + j] + face[at + 8 + j] - face[at + j]; }
+      for (let j = 0; j < 4; j++) { tone[at + 12 + j] = tone[at + 4 + j] + tone[at + 8 + j] - tone[at + j]; face[at + 12 + j] = face[at + 4 + j] + face[at + 8 + j] - face[at + j]; }
       continue;
     }
     // Only cells that touch the triangle are ever read.
@@ -191,7 +192,7 @@ function grids(view, world, parts, read, varied) {
       const u = m / a, v = n / b, t = 1 - u - v, at = (from[i] + n * row + m) * 4;
       let nx = N[o] * t + N[o + 3] * u + N[o + 6] * v, ny = N[o + 1] * t + N[o + 4] * u + N[o + 7] * v, nz = N[o + 2] * t + N[o + 5] * u + N[o + 8] * v;
       const l = ((nx * gx + ny * gy + nz * gz < 0 ? -1 : 1) * side) / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1); nx *= l; ny *= l; nz *= l;
-      const c = read(q, [A[o] + A[o + 3] * u + A[o + 6] * v, A[o + 1] + A[o + 4] * u + A[o + 7] * v, A[o + 2] + A[o + 5] * u + A[o + 8] * v], [nx, ny, nz], q.shape.c ? [C[o] * t + C[o + 3] * u + C[o + 6] * v, C[o + 1] * t + C[o + 4] * u + C[o + 7] * v, C[o + 2] * t + C[o + 5] * u + C[o + 8] * v] : null);
+      const c = read(q, [A[o] + A[o + 3] * u + A[o + 6] * v, A[o + 1] + A[o + 4] * u + A[o + 7] * v, A[o + 2] + A[o + 5] * u + A[o + 8] * v], [nx, ny, nz], q.shape.c ? [C[o] * t + C[o + 3] * u + C[o + 6] * v, C[o + 1] * t + C[o + 4] * u + C[o + 7] * v, C[o + 2] * t + C[o + 5] * u + C[o + 8] * v] : null), [rough, gloss] = shine;
       if (q.bump && det > 0) {
         const at0 = n * row + m, ku = used(m + 1, n) ? 1 : -1, kv = used(m, n + 1) ? 1 : -1, d1 = (high[at0 + ku] - high[at0]) * ku, d2 = (high[at0 + kv * row] - high[at0]) * kv, gg = Math.max(g11, g22);
         let c1 = (d1 * g22 - d2 * g12) / det, c2 = (d2 * g11 - d1 * g12) / det, e1 = p1, e2 = p2;
@@ -199,7 +200,7 @@ function grids(view, world, parts, read, varied) {
         const bx = c1 * e1[0] + c2 * e2[0], by = c1 * e1[1] + c2 * e2[1], bz = c1 * e1[2] + c2 * e2[2], wx = M.r[0] * bx + M.r[1] * by + M.r[2] * bz, wy = M.r[3] * bx + M.r[4] * by + M.r[5] * bz, wz = M.r[6] * bx + M.r[7] * by + M.r[8] * bz, on = wx * nx + wy * ny + wz * nz;
         nx -= wx - on * nx; ny -= wy - on * ny; nz -= wz - on * nz; const k = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz); nx *= k; ny *= k; nz *= k;
       }
-      tone[at] = c[0]; tone[at + 1] = c[1]; tone[at + 2] = c[2]; face[at] = nx; face[at + 1] = ny; face[at + 2] = nz;
+      tone[at] = c[0]; tone[at + 1] = c[1]; tone[at + 2] = c[2]; tone[at + 3] = rough; face[at] = nx; face[at + 1] = ny; face[at + 2] = nz; face[at + 3] = gloss;
     }
     if (!q.colour || !seen[i]) continue;
     // Where the colour jumps, the mean of what lies round the texel, or its edge would show steps.
@@ -229,7 +230,7 @@ const VERTEX = '#version 300 es\nvoid main() { gl_Position = vec4(float(gl_Verte
 const SHADER = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
 uniform sampler2D tNode, tTri, tNor, tTone, tFace, tPart, tLight, tSky, s0, s1, s2, s3;
-uniform int lamps, suns, shown, first, paths, bounces, thin, only;
+uniform int lamps, suns, shown, first, paths, bounces, thin, only, beams;
 uniform uint seed, whole, stride[14];
 uniform ivec2 size;
 uniform vec3 eye, F, X, Y;
@@ -290,7 +291,7 @@ void round4(int from, int steps, float u, float v, out ivec4 w, out vec4 m) {
   float a = clamp(x - float(i), 0.0, 1.0), b = clamp(y - float(j), 0.0, 1.0);
   w = ivec4(r, r + 1, r + nu + 1, r + nu + 2); m = vec4((1.0 - a) * (1.0 - b), a * (1.0 - b), (1.0 - a) * b, a * b);
 }
-vec3 mixed(sampler2D s, ivec4 w, vec4 m) { return texelFetch(s, at(w.x), 0).xyz * m.x + texelFetch(s, at(w.y), 0).xyz * m.y + texelFetch(s, at(w.z), 0).xyz * m.z + texelFetch(s, at(w.w), 0).xyz * m.w; }
+vec4 mixed(sampler2D s, ivec4 w, vec4 m) { return texelFetch(s, at(w.x), 0) * m.x + texelFetch(s, at(w.y), 0) * m.y + texelFetch(s, at(w.z), 0) * m.z + texelFetch(s, at(w.w), 0) * m.w; }
 vec3 sky(vec3 d) {
   vec2 p = vec2((atan(d.y, d.x) / (2.0 * PI) + 0.5) * 512.0 - 0.5, acos(clamp(d.z, -1.0, 1.0)) / PI * 256.0 - 0.5), f = fract(p);
   ivec2 q = ivec2(floor(p)); int x0 = (q.x + 512) % 512, x1 = (q.x + 513) % 512, y0 = clamp(q.y, 0, 255), y1 = clamp(q.y + 1, 0, 255);
@@ -300,7 +301,7 @@ vec3 sky(vec3 d) {
 vec3 round1(vec3 n, vec3 v) { float s = n.z < 0.0 ? -1.0 : 1.0, q = -1.0 / (s + n.z), b = n.x * n.y * q; return vec3((1.0 + s * n.x * n.x * q) * v.x + b * v.y + n.x * v.z, s * b * v.x + (s + n.y * n.y * q) * v.y + n.y * v.z, -s * n.x * v.x - n.y * v.y + n.z * v.z); }
 vec3 cone(vec3 d, float cosine, vec2 u) { float z = 1.0 - u.x * (1.0 - cosine), r = sqrt(max(0.0, 1.0 - z * z)), a = u.y * 2.0 * PI; return round1(d, vec3(cos(a) * r, sin(a) * r, z)); }
 // What of a lamp's light passes: thin things let their share by, coloured.
-vec3 passes(vec3 o, vec3 l, float reach) {
+vec3 passes(vec3 o, vec3 l, float reach, bool solid) {
   vec3 by = vec3(1.0);
   for (int i = 0; i < (thin == 1 ? 12 : 1); i++) {
     Hit h = meet(o, l, reach, thin == 0);
@@ -308,9 +309,9 @@ vec3 passes(vec3 o, vec3 l, float reach) {
     if (thin == 0) return vec3(0.0);
     int q = int(texelFetch(tTri, at(h.i * 3), 0).w) * 4;
     vec4 matter = texelFetch(tPart, at(q + 1), 0), tint = texelFetch(tPart, at(q), 0); float clear = texelFetch(tPart, at(q + 3), 0).x;
-    if (matter.w <= 0.0 && clear <= 0.0) return vec3(0.0);
+    if (matter.w <= 0.0 && (clear <= 0.0 || solid)) return vec3(0.0);
     vec3 c = tint.xyz;
-    if (tint.w > 0.5) { ivec4 w; vec4 m; round4(int(texelFetch(tTri, at(h.i * 3 + 1), 0).w), int(texelFetch(tTri, at(h.i * 3 + 2), 0).w), h.u, h.v, w, m); c = mixed(tTone, w, m); }
+    if (tint.w > 0.5) { ivec4 w; vec4 m; round4(int(texelFetch(tTri, at(h.i * 3 + 1), 0).w), int(texelFetch(tTri, at(h.i * 3 + 2), 0).w), h.u, h.v, w, m); c = mixed(tTone, w, m).xyz; }
     by *= clear > 0.0 ? 0.95 * sqrt(c) : matter.w * c; o += l * (h.t + 1e-4); reach -= h.t + 1e-4;
   }
   return vec3(0.0);
@@ -350,20 +351,24 @@ void main() {
       int q = h.i * 3;
       vec4 t0 = texelFetch(tTri, at(q), 0), t1 = texelFetch(tTri, at(q + 1), 0), t2 = texelFetch(tTri, at(q + 2), 0);
       vec4 tint = texelFetch(tPart, at(int(t0.w) * 4), 0), matter = texelFetch(tPart, at(int(t0.w) * 4 + 1), 0), glow = texelFetch(tPart, at(int(t0.w) * 4 + 2), 0);
+      vec4 skin = texelFetch(tPart, at(int(t0.w) * 4 + 3), 0);
       vec3 place = o + d * h.t, g = normalize(cross(t1.xyz, t2.xyz)), n, c = tint.xyz;
-      if (tint.w > 0.5) { ivec4 w; vec4 m; round4(int(t1.w), int(t2.w), h.u, h.v, w, m); c = mixed(tTone, w, m); n = mixed(tFace, w, m); }
+      if (tint.w > 0.5) { ivec4 w; vec4 m; round4(int(t1.w), int(t2.w), h.u, h.v, w, m); vec4 a = mixed(tTone, w, m), b1 = mixed(tFace, w, m); c = a.xyz; n = b1.xyz; if (skin.w > 0.5) { matter.x = clamp(a.w, 0.03, 1.0); matter.y = clamp(b1.w, 0.0, 1.0); } }
       else n = texelFetch(tNor, at(q), 0).xyz * (1.0 - h.u - h.v) + texelFetch(tNor, at(q + 1), 0).xyz * h.u + texelFetch(tNor, at(q + 2), 0).xyz * h.v;
       n = normalize(n);
       bool leaves = dot(g, d) > 0.0;
       if (leaves) g = -g;
       if (dot(n, g) < 0.0) n = -n;
-      float clear = texelFetch(tPart, at(int(t0.w) * 4 + 3), 0).x, rough = matter.x, gloss = matter.y, metal = matter.z, through = matter.w, shine = gloss > 0.0 || metal > 0.0 ? 1.0 : 0.0;
+      float clear = skin.x, rough = matter.x, gloss = matter.y, metal = matter.z, through = matter.w, shine = gloss > 0.0 || metal > 0.0 ? 1.0 : 0.0;
       float cosv = max(1e-4, -dot(d, n)), fw = pow(1.0 - min(1.0, cosv), 5.0) * (1.0 - 0.7 * rough) * shine;
       vec3 f0 = vec3(gloss * (1.0 - metal)) + c * metal, Fr = f0 + (1.0 - f0) * fw;
       float ps = clamp(max(Fr.x, max(Fr.y, Fr.z)), 0.0, 1.0);
       if (b == 0 && beyond == 0) { bool mirror = metal > 0.5 || clear > 0.0 || (rough < 0.2 && gloss > 0.3); E.w += 1.0; T += vec4(mirror ? vec3(1.0) : max(vec3(0.03), c), h.t); D += vec4(n, 0.0); }
       if (glow.w > 0.5) { if (b == 0 && beyond == 0) E.xyz += glow.xyz; else sum += tr * min(vec3(most), glow.xyz); }
       float e = 1e-4 * max(1.0, h.t * 0.2), kd = clear > 0.0 ? 0.0 : 1.0 - metal, a2 = rough * rough * rough * rough;
+      // Varnish lies smooth over the relief: it shines by the facing below it, and what is under it gets the rest.
+      float coat = skin.y, cr = skin.z, ca = cr * cr * cr * cr, cc = 1.0, Fc = 0.0; vec3 v0 = n;
+      if (coat > 0.0) { v0 = normalize(texelFetch(tNor, at(q), 0).xyz * (1.0 - h.u - h.v) + texelFetch(tNor, at(q + 1), 0).xyz * h.u + texelFetch(tNor, at(q + 2), 0).xyz * h.v); if (dot(v0, g) < 0.0) v0 = -v0; cc = max(1e-4, -dot(d, v0)); Fc = coat * (0.04 + 0.96 * pow(1.0 - min(1.0, cc), 5.0) * (1.0 - 0.7 * cr)); }
       // Lamps and suns: up to four where the eye looks, one after a bounce.
       int picks = clear > 0.0 && b + beyond > 0 ? 0 : b == 0 ? min(total, 4) : min(total, 1);
       for (int s = 0; s < picks; s++) {
@@ -376,13 +381,17 @@ void main() {
           float s2 = a.w * a.w / d2, cosine = sqrt(1.0 - s2); l = cone(to / far, cosine, v); power = m.xyz * (2.0 * s2 / (1.0 + cosine));
           float along = dot(to, l); reach = along - sqrt(max(0.0, a.w * a.w - (d2 - along * along)));
         } else { l = cone(a.xyz, a.w, v); power = m.xyz; }
-        float cl = dot(n, l), side = 1.0; bool front = dot(g, l) > 0.0; vec3 f;
+        float cl = dot(n, l), side = 1.0; bool front = dot(g, l) > 0.0; vec3 f = vec3(0.0);
         if (front && cl > 0.0) {
           vec3 half1 = normalize(l - d); float nh = max(0.0, dot(n, half1)), vh = max(0.0, -dot(d, half1)), spec = 0.0;
           if (rough >= 0.12 && ps > 0.0) { float den = nh * nh * (a2 - 1.0) + 1.0, kk = (rough + 1.0) * (rough + 1.0) / 8.0; spec = a2 / (den * den) / ((cosv * (1.0 - kk) + kk) * (cl * (1.0 - kk) + kk)) / 4.0; }
           f = cl * (c * kd * (1.0 - through) * (1.0 - Fr) + spec * (f0 + (1.0 - f0) * pow(1.0 - vh, 5.0) * shine * (1.0 - 0.7 * rough)));
-        } else if (!front && through > 0.0 && cl < 0.0 && b == 0) { side = -1.0; f = -cl * c * through; } else continue;
-        vec3 by = passes(place + g * e * side, l, reach - e * 2.0);
+        } else if (!front && through > 0.0 && cl < 0.0 && b == 0) { side = -1.0; f = -cl * c * through; } else if (!front || coat <= 0.0) continue;
+        if (front && coat > 0.0) {
+          f *= 1.0 - Fc; float cx = dot(v0, l);
+          if (cx > 0.0 && cr >= 0.12) { vec3 half1 = normalize(l - d); float nh = max(0.0, dot(v0, half1)), vh = max(0.0, -dot(d, half1)), den = nh * nh * (ca - 1.0) + 1.0, kk = (cr + 1.0) * (cr + 1.0) / 8.0; f += cx * (ca / (den * den) / ((cc * (1.0 - kk) + kk) * (cx * (1.0 - kk) + kk)) / 4.0) * coat * (0.04 + 0.96 * pow(1.0 - vh, 5.0) * (1.0 - 0.7 * cr)); }
+        }
+        vec3 by = passes(place + g * e * side, l, reach - e * 2.0, beams > 0 && b == 0 && beyond == 0);
         if (max(by.x, max(by.y, by.z)) <= 0.0) continue;
         vec3 got = tr * f * by * power * boost; sum += b == 0 ? got : min(vec3(most), got);
       }
@@ -402,12 +411,13 @@ void main() {
       if (b == bounces) break;
       // Where the path goes on: a shine, a pass through, or off the matte colour.
       u = pair(3 + b * 5);
-      float p1 = ps > 0.0 ? clamp(ps, 0.1, 0.9) : 0.0;
-      if (part(hash(pix * 3u + k * 1013u + uint(b * 977 + 5))) < p1) {
-        float al = rough * rough, ct = sqrt((1.0 - u.x) / (1.0 + (al * al - 1.0) * u.x)), st = sqrt(max(0.0, 1.0 - ct * ct)), a = u.y * 2.0 * PI;
-        d = reflect(d, round1(n, vec3(cos(a) * st, sin(a) * st, ct)));
+      float p1 = ps > 0.0 ? clamp(ps, 0.1, 0.9) : 0.0; bool coated = false;
+      if (coat > 0.0) { float pc = clamp(Fc, 0.1, 0.9); coated = part(hash(pix * 13u + k * 1381u + uint(b * 613 + 17))) < pc; tr *= coated ? Fc / pc : (1.0 - Fc) / (1.0 - pc); }
+      if (coated || part(hash(pix * 3u + k * 1013u + uint(b * 977 + 5))) < p1) {
+        float al = coated ? cr * cr : rough * rough, ct = sqrt((1.0 - u.x) / (1.0 + (al * al - 1.0) * u.x)), st = sqrt(max(0.0, 1.0 - ct * ct)), a = u.y * 2.0 * PI;
+        d = reflect(d, round1(coated ? v0 : n, vec3(cos(a) * st, sin(a) * st, ct)));
         if (dot(d, g) <= 0.0) break;
-        tr *= Fr / p1; sharp = rough < 0.12; o = place + g * e;
+        if (!coated) tr *= Fr / p1; sharp = (coated ? cr : rough) < 0.12; o = place + g * e;
       } else {
         float side = through > 0.0 && part(hash(pix * 5u + k * 733u + uint(b * 389 + 11))) < through ? -1.0 : 1.0, st = sqrt(u.x), a = u.y * 2.0 * PI;
         d = round1(n * side, vec3(cos(a) * st, sin(a) * st, sqrt(1.0 - u.x)));
@@ -418,7 +428,7 @@ void main() {
       if (m < 0.003) break;
       if (b > 1) { float live = min(0.95, m); if (part(hash(pix * 7u + k * 499u + uint(b * 211 + 3))) > live) break; tr /= live; }
     }
-    float y = dot(sum, vec3(0.3, 0.6, 0.1)); L += vec4(sum, y * y);
+    float y = dot(sum, vec3(0.3, 0.6, 0.1)); L += vec4(sum, y * y); if ((k & 1u) == 1u) D.w += y;
   }
   o0 = texelFetch(s0, p, 0) + L; o1 = texelFetch(s1, p, 0) + E; o2 = texelFetch(s2, p, 0) + T; o3 = texelFetch(s3, p, 0) + D;
 }
@@ -440,7 +450,10 @@ vec4 near(ivec2 p) { return texelFetch(from, clamp(p, ivec2(0), size - 1), 0); }
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   vec4 T = texelFetch(s2, p, 0) / all; vec3 al = max(vec3(0.03), T.xyz);
-  if (stage == 0) { vec4 L = texelFetch(s0, p, 0) / all; float m = tone(L.xyz), a = tone(T.xyz); o = vec4(L.xyz / al, max(0.0, L.w - m * m) / max(1.0, all - 1.0) / (a > 0.0 ? a * a : 1.0)); return; }
+  if (stage == 0) { vec4 L = texelFetch(s0, p, 0) / all; float m = tone(L.xyz), a = tone(T.xyz);
+    // Paths are spread evenly, so they stray less than as many cast by chance: how far their two halves stand apart tells.
+    float odd = texelFetch(s3, p, 0).w, n = floor(all / 2.0), e = n > 0.0 ? (odd / n - (m * all - odd) / (all - n)) / 2.0 : m;
+    o = vec4(L.xyz / al, e * e / (a > 0.0 ? a * a : 1.0)); return; }
   vec4 c = near(p);
   if (stage == 1) {
     float a = 0.0, b = 0.0, t = tone(c.xyz);
@@ -449,7 +462,7 @@ void main() {
   }
   if (stage == 2) { float s = 0.0, n = 0.0; for (int y = -4; y <= 4; y++) for (int x = -4; x <= 4; x++) { float k = exp(-float(x * x + y * y) / 5.12); s += k * near(p + ivec2(x, y)).w; n += k; } o = vec4(c.xyz, s / n); return; }
   if (stage == 4) { o = vec4(c.xyz * al, 1.0); return; }
-  float z0 = T.w, l0 = tone(c.xyz), tol = 1.0 / (3.2 * sqrt(max(0.0, c.w)) + 0.004 + 0.012 * l0);
+  float z0 = T.w, l0 = tone(c.xyz), tol = 1.0 / (3.2 * sqrt(max(0.0, c.w)) + 0.001 + 0.002 * l0);
   vec3 n0 = texelFetch(s3, p, 0).xyz / all;
   float zx = texelFetch(s2, ivec2(p.x < size.x - 1 ? p.x + 1 : p.x - 1, p.y), 0).w / all, zy = texelFetch(s2, ivec2(p.x, p.y < size.y - 1 ? p.y + 1 : p.y - 1), 0).w / all, gz = max(min(abs(zx - z0), abs(zy - z0)), z0 * 0.002) + 1e-6;
   vec4 sum = vec4(0.0); float w = 0.0;
@@ -509,16 +522,16 @@ function pairs({ box, from, size }) {
  * `gather(finer)` gives the triangles, `read(part, place, facing, tint)` the
  * linear colour of a surface there.
  */
-function trace(view, { gather, parts, lamps, suns, skyAt, read }) {
+function trace(view, { gather, parts, lamps, suns, skyAt, read, shine }) {
   const gl = card();
   if (!gl) return null;
-  try { return traced(gl, view, { gather, parts, lamps, suns, skyAt, read }); } finally { leave(gl); }
+  try { return traced(gl, view, { gather, parts, lamps, suns, skyAt, read, shine }); } finally { leave(gl); }
 }
-function traced(gl, view, { gather, parts, lamps, suns, skyAt, read }) {
+function traced(gl, view, { gather, parts, lamps, suns, skyAt, read, shine }) {
   // What a function gives must be read beforehand; a tint only mixes three corners.
-  const varied = parts.map((q) => (q.colour || q.bump ? 2 : q.flat ? 0 : 1));
+  const varied = parts.map((q) => (q.colour || q.bump || q.varies ? 2 : q.flat ? 0 : 1));
   const world = gather((all) => finer(view, all, varied.map((v) => v > 1))), { A, N, of, count, tree } = world, order = tree.order;
-  const { size, from, tone, face, rows } = grids(view, world, parts, read, varied);
+  const { size, from, tone, face, rows } = grids(view, world, parts, read, varied, shine);
   const fail = (what) => { throw new Error('render shoot: the graphics card ' + what + '; leave `gpu` out to trace on the processor'); };
   const room = gl.getParameter(gl.MAX_TEXTURE_SIZE), sound = (what) => { if (!gl.isContextLost() && gl.getError() !== gl.NO_ERROR) fail(what); };
   const whole = () => { if (!gl.isContextLost() && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) fail('cannot hold sums of light'); };
@@ -546,7 +559,7 @@ function traced(gl, view, { gather, parts, lamps, suns, skyAt, read }) {
     tri[p + 3] = of[i]; tri[p + 7] = from[i]; tri[p + 11] = size[i];
   }
   const matter = new Float32Array(parts.length * 16);
-  parts.forEach((q, i) => { matter.set([...(q.flat || [0, 0, 0]), varied[i] ? 1 : 0, q.rough, q.gloss, q.metal, q.through, ...(q.glow || [0, 0, 0]), q.glow ? 1 : 0, q.clear, 0, 0, 0], i * 16); });
+  parts.forEach((q, i) => { matter.set([...(q.flat || [0, 0, 0]), varied[i] ? 1 : 0, q.rough, q.gloss, q.metal, q.through, ...(q.glow || [0, 0, 0]), q.glow ? 1 : 0, q.clear, q.coat, q.coatRough, q.varies ? 1 : 0], i * 16); });
   const lights = new Float32Array(Math.max(1, lamps.length + suns.length) * 8);
   lamps.forEach((l, i) => lights.set([...l.at, l.r, ...l.c, l.seen ? 1 : 0], i * 8));
   suns.forEach((s, i) => lights.set([...s.d, s.cos, ...s.c, 0], (lamps.length + i) * 8));
@@ -556,7 +569,7 @@ function traced(gl, view, { gather, parts, lamps, suns, skyAt, read }) {
   const { w, h, paths } = view, sums = [0, 1].map(() => { const t = [0, 1, 2, 3].map(() => texture(8, w, h, null)), f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); t.forEach((q, j) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + j, gl.TEXTURE_2D, q, 0)); gl.drawBuffers([0, 1, 2, 3].map((j) => gl.COLOR_ATTACHMENT0 + j)); whole(); return { t, f }; });
   sound('has no room for this scene');
   NAMES.forEach((name, i) => gl.uniform1i(U(name), i));
-  for (const [name, v] of Object.entries({ lamps: lamps.length, suns: suns.length, shown: lamps.some((l) => l.seen) ? lamps.length : 0, bounces: view.bounces, thin: parts.some((q) => q.through > 0 || q.clear) ? 1 : 0 })) gl.uniform1i(U(name), v);
+  for (const [name, v] of Object.entries({ lamps: lamps.length, suns: suns.length, beams: view.beams ? 1 : 0, shown: lamps.some((l) => l.seen) ? lamps.length : 0, bounces: view.bounces, thin: parts.some((q) => q.through > 0 || q.clear) ? 1 : 0 })) gl.uniform1i(U(name), v);
   for (const [name, v] of Object.entries({ tall: view.half, wide: view.wide, focus: view.fd, aperture: view.aperture, most: view.most })) gl.uniform1f(U(name), v);
   for (const name of ['eye', 'F', 'X', 'Y']) gl.uniform3fv(U(name), view[name]);
   const all = Math.ceil(paths), passes = Math.ceil(all / PATHS), first = U('first'), one = new Float32Array(4);

@@ -14127,6 +14127,48 @@ const MUTATIONS = [
     expect: 'a lathe with every corner sharp has a facing at each, and no box or tube has a triangle without a size',
   },
   {
+    why: 'varnish follows the relief below it',
+    file: 'skills/artifex/styles/render.js',
+    from: 'const cx = vx * lx + vy * ly + vz * lz;',
+    to: 'const cx = nx * lx + ny * ly + nz * lz;',
+    expect: 'varnish shines smoothly over relief, and neither adds light nor loses it',
+  },
+  {
+    why: 'what lies under varnish keeps the light the varnish turned back',
+    file: 'skills/artifex/styles/render.js',
+    from: '(1 - Fc) / (1 - pc)',
+    to: '1 / (1 - pc)',
+    expect: 'varnish shines smoothly over relief, and neither adds light nor loses it',
+  },
+  {
+    why: 'a function for how rough a part is changes nothing',
+    file: 'skills/artifex/styles/render.js',
+    from: 'const ro = q.varies ? shine[0] : q.rough, gs = q.varies ? shine[1] : q.gloss;\n          const cosv',
+    to: 'const ro = q.rough, gs = q.varies ? shine[1] : q.gloss;\n          const cosv',
+    expect: 'how rough a part is and its gloss may change from place to place',
+  },
+  {
+    why: 'light that glass gathers also goes straight through it',
+    file: 'skills/artifex/styles/render.js',
+    from: '(!q.clear || solid)) return false;',
+    to: '!q.clear) return false;',
+    expect: 'a ball of glass gathers light where its lens would, and a pane loses only what its skins turn back',
+  },
+  {
+    why: 'light that glass gathers falls on a part as if its shine did not vary',
+    file: 'skills/artifex/styles/render.js',
+    from: 'const ro = q.varies ? shine[0] : q.rough, gs = q.varies ? shine[1] : q.gloss;\n        const cosv',
+    to: 'const ro = q.rough, gs = q.varies ? shine[1] : q.gloss;\n        const cosv',
+    expect: 'a ball of glass gathers light where its lens would, and a pane loses only what its skins turn back',
+  },
+  {
+    why: 'light bends into glass as if it left it',
+    file: 'skills/artifex/styles/render.js',
+    from: 'const n1 = out ? q.clear : 1 / q.clear, s2 = n1 * n1 * (1 - Math.min(1, cosv * cosv)), ct = Math.sqrt(Math.max(0, 1 - s2)), R1 = (n1 * cosv - ct) / (n1 * cosv + ct), R2 = (n1 * ct - cosv) / (n1 * ct + cosv), back =',
+    to: 'const n1 = out ? 1 / q.clear : q.clear, s2 = n1 * n1 * (1 - Math.min(1, cosv * cosv)), ct = Math.sqrt(Math.max(0, 1 - s2)), R1 = (n1 * cosv - ct) / (n1 * cosv + ct), R2 = (n1 * ct - cosv) / (n1 * ct + cosv), back =',
+    expect: 'a ball of glass gathers light where its lens would, and a pane loses only what its skins turn back',
+  },
+  {
     why: 'a tube that bends square to its way falls flat',
     file: 'skills/artifex/styles/render.js',
     from: 'e = k * k > 0.75 ?',
@@ -14262,8 +14304,8 @@ const MUTATIONS = [
   {
     why: 'light goes through glass without turning',
     file: 'skills/artifex/styles/render.js',
-    from: 'const n1 = out ? q.clear : 1 / q.clear,',
-    to: 'const n1 = 1,',
+    from: 'if (++beyond > 12) break;\n            const n1 = out ? q.clear : 1 / q.clear,',
+    to: 'if (++beyond > 12) break;\n            const n1 = 1,',
     expect: 'a clear ball loses no light, turns what is behind it round, and lets a lamp through',
   },
   {
@@ -14311,8 +14353,8 @@ const MUTATIONS = [
   {
     why: 'a thin thing lets no light through',
     file: 'skills/artifex/styles/render.js',
-    from: '        if (!q.through && !q.clear) return false;',
-    to: '        if (!q.clear) return false;',
+    from: '        if (!q.through && (!q.clear || solid)) return false;',
+    to: '        if (!q.clear || solid) return false;',
     expect: 'a thing between a lamp and the floor stops its light, or passes the share it lets through',
   },
   {

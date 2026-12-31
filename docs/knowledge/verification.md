@@ -30,8 +30,8 @@ card itself is checked by drawing
 [`scene-card.cjs`](../../tests/fixtures/scene-card.cjs) in installed Edge:
 `node tools/still-cli.js ./tests/fixtures/scene-card.cjs --out out/scene-card.png`.
 It traces one scene on the processor and on the card and is refused when the two
-differ. A red corner in the picture means the browser had no card to use. No test
-says whether a painted or traced picture looks right: open it.
+differ, or when the browser has no card to use. No test says whether a painted or
+traced picture looks right: open it.
 
 `examples/pixel-field.js` is the authored CPU/WGSL reference for optional pixel
 previews. Run `node --test tests/piece.test.js tests/webgpu-preview.test.js tests/page-preview.test.js tests/pixel-field.test.js`

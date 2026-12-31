@@ -435,6 +435,13 @@ test('a line or an outline that leaves a shape no body is refused', () => {
   assert.ok(slab([[0, 0], [1, 0], [1, 0.001], [0, 0.001]], 1).t.length, 'a thin strip is a shape');
 });
 
+test('a shape keeps its facings at any size, and a cushion thinner than its step keeps its skin', () => {
+  const line = [[0, 0], [1, 0], [1, 1], [0, 1]], one = lathe(line).n;
+  for (const k of [1e-3, 1e-5, 1e-7]) { const n = lathe(line.map((q) => q.map((v) => v * k))).n; assert.equal(n.length, one.length); assert.ok(n.every((v, i) => Math.abs(v - one[i]) < 1e-3), `at ${k} of its size`); }
+  for (const thick of [0.01, 0.05, 0.1, 0.12]) { const c = cushion([[0, 0], [2, 0], [2, 2], [0, 2]], thick, { step: 0.1 }), z = c.p.filter((_, i) => i % 3 === 2); near(Math.max(...z), thick / 2, thick * 0.1, `the top of a cushion ${thick} thick`); near(Math.min(...z), -thick / 2, thick * 0.1, 'and its foot'); }
+  assert.throws(() => slab([[0, 0], [1, 0], [0, 1]], Infinity), /render slab:/); assert.throws(() => cushion([[0, 0], [1, 0], [0, 1]], Infinity), /render cushion: takes a thickness above 0/);
+});
+
 test('a cushion of too many cells is refused before any is measured', () => {
   for (const step of [1e-6, -1, NaN]) assert.throws(() => cushion([[0, 0], [2, 0], [2, 2], [0, 2]], 0.6, { step }), /render cushion: step/, String(step));
 });
@@ -564,4 +571,54 @@ test('a field that gives no number inside the span is refused with the place', (
   for (const from of [0, 0.9]) assert.throws(() => blob((x, y, z) => (x > from ? NaN : Math.hypot(x, y, z) - 1), { span, step: 0.1 }), /render blob: the field gives no number at -?[\d.]+, -?[\d.]+, -?[\d.]+/);
   // Far away a field may say that nothing is near.
   assert.ok(blob((x, y, z) => { const d = Math.hypot(x, y, z) - 1; return d > 0.4 ? Infinity : d; }, { span, step: 0.1 }).p.every(Number.isFinite));
+});
+
+test('varnish shines smoothly over relief, and neither adds light nor loses it', () => {
+  // Under a sky of 1 a white thing is 1 with whatever lies over it.
+  const white = (matter) => { const s = stage({ sky: 1 }); s.add(ball(1, { sides: 64 }), { colour: '#ffffff', gloss: 0, ...matter }); return glance(s.shoot(40, 40, { eye: [0, -8, 0], target: [0, 0, 0], lens: 10, samples: 64, bounces: 4, calm: false }), 20, 20, 12); };
+  near(white({ coat: 1 }), 1, 0.01, 'white under varnish'); near(white({ coat: { amount: 0.5, rough: 0.3 } }), 1, 0.01, 'white under half of it');
+  // On a black floor only the varnish shines: the same over deep relief as over none.
+  const floor = (matter) => { const s = stage({ sky: 0 }); s.add(box([4, 4, 0.1]), { colour: '#000000', gloss: 0, ...matter }); s.lamp({ at: [0, 2, 2], radius: 0.4, power: 20 }); return s.shoot(40, 30, { eye: [0, -2, 2], target: [0, 0, 0], samples: 16, calm: false }).light; };
+  const bump = (x, y) => 0.02 * Math.sin(x * 40) * Math.sin(y * 40), shiny = floor({ coat: 0.8, bump });
+  assert.ok(Math.max(...shiny) > 0.5, 'the lamp shows in the varnish'); assert.ok(Math.max(...floor({ bump })) < 1e-6, 'and nowhere without it');
+  same(shiny, floor({ coat: 0.8 }));
+  for (const coat of [-0.1, 2, { amount: 0.5, rough: 3 }, { thick: 1 }]) assert.throws(() => stage().add(ball(1), { coat }), /render add/, JSON.stringify(coat));
+});
+
+test('how rough a part is and its gloss may change from place to place', () => {
+  const view = { eye: [0, -3, 3], target: [0, 0, 0], samples: 8, calm: false }, floor = (matter) => { const s = stage({ sky: '#8090a0' }); s.add(box([4, 4, 0.1]), { colour: '#806040', ...matter }); s.lamp({ at: [0, 2, 2], radius: 0.4, power: 9 }); return s.shoot(40, 30, view); };
+  same(floor({ rough: () => 0.3, gloss: () => 0.2 }).light, floor({ rough: 0.3, gloss: 0.2 }).light);
+  // Black on both sides, and a sky to reflect on one of them only.
+  const s = stage({ sky: 1 }); s.add(box([4, 4, 0.1]), { colour: '#000000', gloss: ([x]) => (x > 0 ? 0.5 : 0) });
+  const half = s.shoot(40, 30, view);
+  assert.ok(glance(half, 28, 15) > 0.4 && glance(half, 12, 15) < 1e-6, `${glance(half, 28, 15)} and ${glance(half, 12, 15)}`);
+  for (const [matter, says] of [[{ rough: () => 2 }, /rough takes 0 to 1, and its function gave 2/], [{ gloss: () => undefined }, /gloss takes 0 to 1, and its function gave undefined/]]) assert.throws(() => floor(matter), says);
+});
+
+test('a ball of glass gathers light where its lens would, and a pane loses only what its skins turn back', () => {
+  const under = (shape, high, matter, opt = {}) => { const s = stage({ sky: 0 }); s.add(box([12, 12, 0.2]), { colour: '#ffffff', gloss: 0 }, { at: [0, 0, -0.1] }); if (shape) s.add(shape, { clear: 1.5, ...matter }, { at: [0, 0, high] }); s.sun({ from: [0, 0, 1], size: 0.2 }); return s.shoot(80, 80, { eye: [0, -30, 4], target: [0, 0, 0], lens: 1.6, samples: 2, bounces: 1, calm: false, beams: 2e5, ...opt }); };
+  // The floor in a band across the middle, where the axis of the glass meets it.
+  const row = (shot, q = 1) => Array.from({ length: 80 }, (_, x) => { let c = 0; for (let y = 38; y < 42; y++) c += shot.light[(y * 80 + x) * 3 + q] / 4; return c; });
+  near(row(under(null))[40], 1, 0.01, 'the open floor');
+  // Rays near the axis meet 0.75 of its width from its middle, those farther out sooner.
+  const lens = ball(0.5, { sides: 96 }), [near1, far] = [0.7, 2.5].map((high) => row(under(lens, high)));
+  assert.ok(Math.max(...near1) > 8, `where the light meets it is ${Math.max(...near1)}`); assert.ok(Math.max(...far) < 0.6, `and past that ${Math.max(...far)}`);
+  // 0.3 aside of the axis, still under the ball: most of its light has gone to the middle.
+  const aside = 40 + Math.round(0.3 / (2 * Math.tan(0.8 * Math.PI / 180) * Math.hypot(30, 4) / 80));
+  // Only the outermost rays land there: by Snell's law those from 0.465 to 0.466 of the axis, with some 3 parts in 4 let through.
+  near(near1[aside], 0.16, 0.04, 'beside the bright place');
+  assert.ok(row(under(lens, 0.7, {}, { beams: 0 }))[aside] > 0.7, 'light that goes straight stays there');
+  // Two skins turn back 4 parts in 100 each, and a little of that comes back.
+  const pane = row(under(box([3, 3, 0.1]), 2)); near(pane.reduce((a, b) => a + b) / 80, 0.923, 0.03, 'the floor under a pane');
+  const red = under(lens, 0.7, { colour: [0.9, 0.2, 0.2] }); assert.ok(Math.max(...row(red, 0)) > 5 * Math.max(...row(red, 1)), 'red glass gathers red light');
+  same(under(lens, 0.7).light, under(lens, 0.7).light);
+  const bare = (beams) => { const s = stage({ sky: 0.2 }); s.add(ball(1), { colour: '#808080' }); s.sun({ from: [1, -1, 1] }); return s.shoot(20, 20, { eye: [0, -5, 0], target: [0, 0, 0], samples: 4, beams }).light; };
+  same(bare(1e4), bare(0));
+  // Few rays among many lights are still all sent, each for its share of the light.
+  const few = (suns) => { const s = stage({ sky: 0 }); s.add(box([12, 12, 0.2]), { colour: '#ffffff', gloss: 0 }, { at: [0, 0, -0.1] }); s.add(box([0.3, 0.3, 0.01]), { clear: 1.5 }, { at: [0, 0, 0.1] }); for (let i = 0; i < suns; i++) s.sun({ from: [0, 0, 1], size: 0.2 }); const shot = (beams) => s.shoot(80, 80, { eye: [0, -30, 4], target: [0, 0, 0], lens: 1.6, samples: 2, bounces: 1, calm: false, beams }).light.reduce((a, b) => Math.max(a, b)); return shot(1); };
+  const one = few(1); assert.ok(one > 10, `one ray lights one pixel: ${one}`); near(few(3), 3 * one, 0.1 * one, 'one ray among three suns');
+  // The light falls on the matter the eye sees, also where its shine is a function of the facing.
+  const lit = (matter) => { const s = stage({ sky: 0 }); s.add(box([12, 12, 0.2]), { colour: '#c08040', bump: (x, y) => 0.01 * Math.sin(x * 60) * Math.sin(y * 60), ...matter }, { at: [0, 0, -0.1] }); s.add(lens, { clear: 1.5 }, { at: [0, 0, 0.7] }); s.sun({ from: [0, 0, 1], size: 0.2 }); return s.shoot(40, 40, { eye: [0, -30, 4], target: [0, 0, 0], lens: 1.6, samples: 2, bounces: 1, calm: false, beams: 2e4 }).light; };
+  same(lit({ rough: () => 0.1, gloss: (at, face) => (face[2] > 0.99999 ? 0.5 : 0) }), lit({ rough: 0.1, gloss: 0.5 }));
+  for (const beams of [-1, 1e9, 0.5, '2']) assert.throws(() => under(lens, 1, {}, { beams }), /shoot: beams takes a whole number of rays/, String(beams));
 });

@@ -72,26 +72,28 @@ Its parts are `ball(at, radius or [x, y, z])`, `limb(line, radii)`, `block(at, s
 
 ## Matter
 
-`{ colour, rough, gloss, metal, glow, bump, through, clear, name }`
+`{ colour, rough, gloss, coat, metal, glow, bump, through, clear, name }`
 
 - `colour` is `'#rrggbb'`, `[r, g, b]` or `(place, facing, tint, world) => colour`, with `place` and `facing` in the shape's own measures and `world` its place in the scene. `noiseAt(seed, { size, octaves })(x, y, z)` gives -1 to 1 to vary it by.
-- `rough` runs from 0, a mirror, to 1; it is 0.6 unless set, or 0.12 on something `clear`. `gloss`, 0 to 1 and 0.04 unless set, is how much the surface reflects straight on, and `metal: 1` tints that reflection with `colour`.
+- `rough` runs from 0, a mirror, to 1; it is 0.6 unless set, or 0.12 on something `clear`. `gloss`, 0 to 1 and 0.04 unless set, is how much the surface reflects straight on, and `metal: 1` tints that reflection with `colour`. `rough` and `gloss` also take a function with the arguments of `colour`, so one part can be dull in one place and shine in another.
+- `coat`, 0 to 1 or `{ amount, rough }`, is a clear varnish over all of that: it lies smooth over the relief and reflects what stands near, while the matter below keeps its own `rough`. Its own is 0.12 unless set.
 - `bump: (x, y, z) => height`, in scene units, gives fine relief without more triangles.
 - `glow`, a colour or `{ colour, power }`, shines by itself. It lights other things only where a bounced path finds it, which is noisy; a `lamp` is aimed at from everywhere.
-- `through`, 0 to 1, lets light pass a thin thing. `clear` bends what is seen through a closed shape: 1.5 is glass, 1.33 water; `colour` tints it. A filled vessel is two shapes, the vessel and what it holds.
+- `through`, 0 to 1, lets light pass a thin thing. `clear` bends what is seen through a closed shape: 1.5 is glass, 1.33 water; `colour` tints it and the light that leaves it, so glass of a strong colour throws a shadow of that colour, nearly white glass a pale one, and a part that is not `clear` a dark one. A filled vessel is two shapes, the vessel and what it holds.
 - `name` is what `shot.mask(name)` finds.
 
 ## Light
 
 - `scene.lamp({ at, radius, colour, power, seen, name })`: `power` is how bright it makes a white surface one unit away, and falls with the square of the distance. The larger `radius` is against the distance, the softer the shadows. `seen: true` shows the lamp itself. A lamp inside a closed shape lights nothing outside it unless the shape has `through`, which passes that share of the light, or `clear`, which passes nearly all of it; `colour` tints both.
 - `scene.sun({ from, colour, power, size, name })`: light from far away; `size` in degrees softens its shadows.
+- Light crosses what is `clear` in a straight line unless `shoot` has `beams`: `beams: 4e6` follows that many rays from the lamps and suns as they bend, so glass gathers light into bright places and leaves others dark. It counts where the eye sees a place directly; what shows through glass or in a mirror keeps the straight light.
 - `stage({ sky })`: light from all round, a number, a colour, `{ top, horizon, ground, power }` or `([x, y, z]) => [r, g, b]` in linear light. At 1 it lights a white thing fully.
 
 `shoot({ ..., apart: true })` traces each light on its own, by its name, with `sky` and `glow` for the rest; `develop({ mix: { lamp: 1.6, sky: [0.3, 0.3, 0.4] } })` then weighs them without tracing again.
 
 ## Lens and developing
 
-`scene.shoot(w, h, { eye, target, lens, up, focus, aperture, samples, gpu, bounces, calm, most, apart })`: `lens` is degrees from top to bottom, `up` tilts the frame, `aperture` is the radius of the lens and blurs what is nearer or farther than `focus`, a place or a distance.
+`scene.shoot(w, h, { eye, target, lens, up, focus, aperture, samples, gpu, bounces, beams, calm, most, apart })`: `lens` is degrees from top to bottom, `up` tilts the frame, `aperture` is the radius of the lens and blurs what is nearer or farther than `focus`, a place or a distance.
 
 `shot.develop({ exposure, shoulder, film, bloom, haze, back, mix })` returns the picture as `(x, y) => [r, g, b]` for the `ground` of a sheet or for `lay`:
 
@@ -117,5 +119,6 @@ Every one of these is a function of `(x, y)` that a sheet of [`paint.js`](paint.
 - `samples` is paths a pixel on the processor: 4 to try, 16 to 64 to finish. Noise is then filtered out unless `calm: false`. `bounces` is 3 unless set, and `most` caps the light of one stray path.
 - `gpu: 300`, or some hundreds, traces that many paths a pixel on the graphics card of the browser that draws the still or film. Where there is no card, and in Node, `samples` is used instead; `shot.card` says which. `still` stops a drawing after 60 seconds: `--timeout-ms 600000` gives it ten minutes. `node "<library root>/tools/warm-edge.js" start` keeps a browser open between stills.
 - **The same seed gives the same bytes on every machine only without `gpu`.** Another kind of graphics card may differ in the last digit, and `replay` compares the picture with the file within its [tolerance](../../../docs/knowledge/output-formats.md), so expect the same picture, not the same bytes, on another machine.
+- `beams` are followed on the processor, also with `gpu`: a million takes a few seconds in a small scene and more in a full one. Too few leave the light that glass gathers grainy.
 - A scene holds at most 3 million triangles, and is refused above that. Work grows with the pixels, the samples and the number of lamps.
 - Noise that stays marks a place lit only by light that found it by chance, such as a `glow` or a bounce: a `lamp` there, more `sky`, or more paths removes it.

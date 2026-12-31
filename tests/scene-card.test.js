@@ -74,6 +74,16 @@ test('the colour read beforehand on a surface is the colour of the place', () =>
   assert.ok(g.size[1] < g.size[0] && read < g.texels + 1, 'one out of sight has few');
 });
 
+test('how rough a place is and its gloss stand beside its colour and its facing', () => {
+  const w = world(), shine = [0, 0], part = { shape: { c: null }, place: { at: [0, 0, 0], r: [1, 0, 0, 0, 1, 0, 0, 0, 1], s: [1, 1, 1] }, bump: null };
+  w.nearest = () => { w.hit.i = 0; return true; };
+  const g = grids(eye, w, [part], (q, [x, , z]) => { shine[0] = 0.5 + x * 0.1; shine[1] = 0.5 + z * 0.2; return [0.5, 0.5, 0.5]; }, [2], shine);
+  for (let i = 0; i < 2; i++) {
+    const a = g.size[i] % 1024, b = Math.floor(g.size[i] / 1024), o = i * 9;
+    for (const [m, n] of [[0, 0], [a, 0], [0, b]]) { const at = (g.from[i] + n * (a + 1) + m) * 4 + 3, x = w.A[o] + (w.A[o + 3] * m) / a + (w.A[o + 6] * n) / b, z = w.A[o + 2] + (w.A[o + 5] * m) / a + (w.A[o + 8] * n) / b; assert.ok(Math.abs(g.tone[at] - 0.5 - x * 0.1) < 1e-5 && Math.abs(g.face[at] - 0.5 - z * 0.2) < 1e-5, `triangle ${i}, texel ${m} ${n}: ${g.tone[at]} and ${g.face[at]}`); }
+  }
+});
+
 test('the skin found block by block is the skin of the whole field', () => {
   const c = clay({ melt: 0.05 }).ball([0, 0, 0], [0.5, 0.4, 0.6]);
   for (let i = 0; i < 14; i++) c.limb(Array.from({ length: 7 }, (_, j) => [Math.cos(i * 0.45 + j * 0.12) * (0.5 + 0.03 * j), Math.sin(i * 0.45 + j * 0.12) * (0.42 + 0.03 * j), 0.5 - j * 0.12]), (u) => 0.06 * (1 - u) + 0.01, { melt: 0.02, ...(i % 3 === 0 && { turn: [0.1, 0, 0.2] }) });

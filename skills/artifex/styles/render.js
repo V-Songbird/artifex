@@ -65,12 +65,14 @@ const shape = (p, n, t, c) => ({ p: Float32Array.from(p), n: Float32Array.from(n
 // that turn from its own by less than `crease` radians.
 function facings(p, t, crease = 0.7) {
   const n = t.length / 3, F = new Float64Array(n * 3), key = new Map(), at = new Int32Array(t.length), rows = [];
+  // Corners are one where they lie together to a hundred thousandth, of the shape's size if that is under 1.
+  const wide = [0, 1, 2].map((k) => { let a = Infinity, b = -Infinity; for (let i = k; i < p.length; i += 3) { if (p[i] < a) a = p[i]; if (p[i] > b) b = p[i]; } return b - a; }), fine = 1e5 / Math.min(1, Math.max(...wide) || 1);
   for (let i = 0; i < n; i++) {
     const [a, b, c] = [t[i * 3] * 3, t[i * 3 + 1] * 3, t[i * 3 + 2] * 3];
     const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
     F[i * 3] = uy * vz - uz * vy; F[i * 3 + 1] = uz * vx - ux * vz; F[i * 3 + 2] = ux * vy - uy * vx;
     for (const [q, v] of [[0, a], [1, b], [2, c]]) {
-      const k = Math.round(p[v] * 1e5) + ',' + Math.round(p[v + 1] * 1e5) + ',' + Math.round(p[v + 2] * 1e5);
+      const k = Math.round(p[v] * fine) + ',' + Math.round(p[v + 1] * fine) + ',' + Math.round(p[v + 2] * fine);
       let id = key.get(k);
       if (id === undefined) { id = rows.length; key.set(k, id); rows.push([]); }
       rows[id].push(i); at[i * 3 + q] = id;
@@ -265,7 +267,7 @@ function room(rings, r) {
 /** A flat outline [[x, y], ...] with a thickness along z round 0, its edges rounded by `round`, or by as much as fits; `holes` are outlines cut through it. */
 function slab(outline, thick, { round = 0, steps = 3, holes = [], crease = 0.6 } = {}) {
   if (!Array.isArray(outline) || outline.length < 3 || !outline.every((q) => isVec(q, 2))) throw bad('slab', 'takes an outline [[x, y], ...] of three places or more');
-  if (!(thick > 0)) throw bad('slab', 'takes a thickness above 0');
+  if (!(thick > 0 && thick < Infinity)) throw bad('slab', 'takes a thickness above 0');
   if (!(round >= 0)) throw bad('slab', `round takes a number from 0, got ${round}`);
   if (round > 0 && !(Number.isInteger(steps) && steps > 0)) throw bad('slab', `steps takes a whole number above 0, got ${steps}`);
   const tidy = (r, ccw) => { const q = r.filter((v, i) => { const w = r[(i + 1) % r.length]; return Math.hypot(v[0] - w[0], v[1] - w[1]) > 1e-9; }); return (areaOf(q) > 0) === ccw ? q : q.reverse(); };
@@ -418,11 +420,12 @@ function blob(field, { span, step, loose = 1.5, tint = null, about = null } = {}
 /** A flat outline swollen like a cushion, `thick` at its middle; `rise` is how far in from the edge it goes on rising and `sharp` 0 (round) to 1 (a seam) shapes its edge. */
 function cushion(outline, thick, { rise, step, sharp = 0.35 } = {}) {
   if (!Array.isArray(outline) || outline.length < 3 || !outline.every((q) => isVec(q, 2))) throw bad('cushion', 'takes an outline [[x, y], ...] of three places or more');
-  if (!(thick > 0)) throw bad('cushion', 'takes a thickness above 0');
+  if (!(thick > 0 && thick < Infinity)) throw bad('cushion', 'takes a thickness above 0');
   const xs = outline.map((q) => q[0]), ys = outline.map((q) => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), big = Math.max(x1 - x0, y1 - y0), s = step ?? big / 64;
   if (!(s > 0)) throw bad('cushion', `step takes a number above 0, got ${s}`);
   const d2 = (x, y) => { let d = Infinity, inside = false; for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) { const [ax, ay] = outline[j], [bx, by] = outline[i], ex = bx - ax, ey = by - ay, t = clamp01(((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey || 1)); d = Math.min(d, (x - ax - ex * t) ** 2 + (y - ay - ey * t) ** 2); if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside; } return inside ? Math.sqrt(d) : -Math.sqrt(d); };
-  const pad = 3 * s, nx = Math.ceil((x1 - x0 + 2 * pad) / s) + 1, ny = Math.ceil((y1 - y0 + 2 * pad) / s) + 1, nz = Math.ceil((thick + 2 * pad) / s) + 1;
+  // A layer of the grid lies in the middle of the cushion, so that a thin one is met.
+  const pad = 3 * s, low = -s * Math.ceil((thick / 2 + pad) / s), nx = Math.ceil((x1 - x0 + 2 * pad) / s) + 1, ny = Math.ceil((y1 - y0 + 2 * pad) / s) + 1, nz = Math.round((-2 * low) / s) + 1;
   if (nx * ny * nz > 4e7) throw bad('cushion', `step makes ${nx} x ${ny} x ${nz} cells; use a longer one`);
   let G = new Float32Array(nx * ny), most = 0;
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const v = d2(x0 - pad + i * s, y0 - pad + j * s); G[j * nx + i] = v; if (v > most) most = v; }
@@ -430,7 +433,7 @@ function cushion(outline, thick, { rise, step, sharp = 0.35 } = {}) {
   G = G.map((v) => (v <= 0 ? v : (thick / 2) * (1 - (1 - Math.min(1, v / R)) ** 2) ** pow));
   const S = blurPlane(G.map((v) => Math.max(v, 0)), nx, ny, 1.4);
   const h = (x, y) => { const u = Math.min(nx - 1.001, Math.max(0, (x - x0 + pad) / s)), v = Math.min(ny - 1.001, Math.max(0, (y - y0 + pad) / s)), i = u | 0, j = v | 0, a = u - i, b = v - j, o = j * nx + i, M = (F) => (F[o] * (1 - a) + F[o + 1] * a) * (1 - b) + (F[o + nx] * (1 - a) + F[o + nx + 1] * a) * b, g = M(G); return g > 0 ? M(S) : g; };
-  return blob((x, y, z) => (Math.abs(z) - h(x, y)) * 0.6, { span: [[x0 - pad, y0 - pad, -thick / 2 - pad], [x1 + pad, y1 + pad, thick / 2 + pad]], step: s, loose: 4 });
+  return blob((x, y, z) => (Math.abs(z) - h(x, y)) * 0.6, { span: [[x0 - pad, y0 - pad, low], [x1 + pad, y1 + pad, -low]], step: s, loose: 4 });
 }
 
 /**
@@ -556,7 +559,7 @@ function build(A, count) {
 
 // ---- stage ------------------------------------------------------------------
 
-const MATTER = ['colour', 'rough', 'gloss', 'metal', 'glow', 'bump', 'through', 'clear', 'name'];
+const MATTER = ['colour', 'rough', 'gloss', 'metal', 'glow', 'bump', 'through', 'clear', 'coat', 'name'];
 
 /**
  * A scene. `sky` lights it from all round: a number, a colour, { top, horizon,
@@ -578,8 +581,9 @@ function stage({ seed = 1, sky = 0 } = {}) {
   /**
    * Put a shape in the scene. `matter`: `colour` ('#rrggbb', [r, g, b] or a
    * function (place, facing, tint, world) => colour, in the shape's own
-   * measures), `rough` 0 (mirror) to 1, `gloss` 0 to 1 how much it shines,
-   * `metal`, `glow` (a colour or { colour, power } it gives off), `bump`
+   * measures), `rough` 0 (mirror) to 1, `gloss` 0 to 1 how much it shines, each
+   * a number or a function like `colour`, `coat` 0 to 1 or { amount, rough } a
+   * smooth clear varnish over it all, `metal`, `glow` (a colour or { colour, power } it gives off), `bump`
    * (x, y, z) => height for fine relief, `through` 0 to 1 the light that passes
    * through it, as through a lampshade, a leaf or an ear, `clear` how much a
    * closed shape one sees through bends what is behind it: 1.5 glass, 1.33 water.
@@ -589,12 +593,14 @@ function stage({ seed = 1, sky = 0 } = {}) {
   function part(within, what, matter = {}, place = {}) {
     if (!what || !what.p || !what.t) throw bad('add', 'takes a shape, such as box([1, 1, 1])');
     only('add', matter, MATTER);
-    const { clear = 0 } = matter, { rough = clear ? 0.12 : 0.6, gloss = 0.04, metal = 0, through = 0 } = matter;
+    const { clear = 0 } = matter, plain = clear ? 0.12 : 0.6, { metal = 0, through = 0 } = matter, roughAt = typeof matter.rough === 'function' ? matter.rough : null, glossAt = typeof matter.gloss === 'function' ? matter.gloss : null, rough = roughAt ? plain : matter.rough ?? plain, gloss = glossAt ? 0.04 : matter.gloss ?? 0.04;
+    if (matter.coat && typeof matter.coat === 'object') only('add coat', matter.coat, ['amount', 'rough']);
+    const { amount: coat = 1, rough: coatRough = 0.12 } = matter.coat && typeof matter.coat === 'object' ? matter.coat : { amount: matter.coat ?? 0 };
     if (clear && !(clear >= 1 && clear <= 3)) throw bad('add', `clear takes 1.5 for glass, 1.33 for water, from 1 to 3, got ${clear}`);
-    for (const [k, v] of Object.entries({ rough, gloss, metal, through })) if (!(v >= 0 && v <= 1)) throw bad('add', `${k} takes 0 to 1, got ${v}`);
+    for (const [k, v] of Object.entries({ rough, gloss, metal, through, coat, 'coat rough': coatRough })) if (!(v >= 0 && v <= 1)) throw bad('add', `${k} takes 0 to 1, got ${v}`);
     const g = matter.glow, glow = g == null ? null : typeof g === 'object' && !Array.isArray(g) ? light('add glow', g.colour ?? '#ffffff').map((v) => v * (g.power ?? 1)) : light('add glow', g);
     const c = matter.colour, tint = c == null && what.c;
-    parts.push({ shape: what, place: nested(within, placeOf('add', place)), name: matter.name, colour: typeof c === 'function' ? c : null, flat: typeof c === 'function' || tint ? null : light('add', c ?? (clear ? '#ffffff' : '#cccccc')), rough: Math.max(clear ? 0.12 : 0.03, rough), gloss: clear ? ((clear - 1) / (clear + 1)) ** 2 : gloss, metal: clear ? 0 : metal, glow, bump: matter.bump || null, through: clear ? 0 : through, clear, id: parts.length });
+    parts.push({ shape: what, place: nested(within, placeOf('add', place)), name: matter.name, colour: typeof c === 'function' ? c : null, flat: typeof c === 'function' || tint ? null : light('add', c ?? (clear ? '#ffffff' : '#cccccc')), rough: Math.max(clear ? 0.12 : 0.03, rough), gloss: clear ? ((clear - 1) / (clear + 1)) ** 2 : gloss, varies: !clear && !!(roughAt || glossAt), roughAt, glossAt, coat: clear ? 0 : coat, coatRough: Math.max(0.03, coatRough), metal: clear ? 0 : metal, glow, bump: matter.bump || null, through: clear ? 0 : through, clear, id: parts.length });
     return parts.length - 1;
   }
   /**
@@ -703,11 +709,16 @@ function stage({ seed = 1, sky = 0 } = {}) {
   }
 
   // The colour of a part at a place of its surface, in linear light, and in
-  // `relief` the facing its fine relief gives it there.
-  const relief = [0, 0, 0];
+  // `relief` the facing its fine relief gives it there, in `shine` how rough it is and its gloss.
+  const relief = [0, 0, 0], shine = [0, 0];
+  const share = (name, v) => { if (!(v >= 0 && v <= 1)) throw bad('add', `${name} takes 0 to 1, and its function gave ${v}`); return v; };
   function read(q, x, y, z, nx, ny, nz, tint, bumpy) {
     const M = q.place, ax = x - M.at[0], ay = y - M.at[1], az = z - M.at[2], r = M.r, qx = (r[0] * ax + r[3] * ay + r[6] * az) / M.s[0], qy = (r[1] * ax + r[4] * ay + r[7] * az) / M.s[1], qz = (r[2] * ax + r[5] * ay + r[8] * az) / M.s[2];
     const c = q.colour ? light('add colour', q.colour([qx, qy, qz], [(r[0] * nx + r[3] * ny + r[6] * nz), (r[1] * nx + r[4] * ny + r[7] * nz), (r[2] * nx + r[5] * ny + r[8] * nz)], tint && tint.map(toSRGB), [x, y, z])) : q.flat || tint;
+    if (q.varies) {
+      const at = [qx, qy, qz], face = [(r[0] * nx + r[3] * ny + r[6] * nz), (r[1] * nx + r[4] * ny + r[7] * nz), (r[2] * nx + r[5] * ny + r[8] * nz)], own = tint && tint.map(toSRGB);
+      shine[0] = q.roughAt ? Math.max(0.03, share('rough', q.roughAt(at, face, own, [x, y, z]))) : q.rough; shine[1] = q.glossAt ? share('gloss', q.glossAt(at, face, own, [x, y, z])) : q.gloss;
+    }
     if (q.bump && bumpy) {
       const e = 2e-3 / Math.max(Math.abs(M.s[0]), 1e-6), h0 = q.bump(qx, qy, qz), bx = (q.bump(qx + e, qy, qz) - h0) / e, by = (q.bump(qx, qy + e, qz) - h0) / e, bz = (q.bump(qx, qy, qz + e) - h0) / e;
       const wx = r[0] * bx + r[1] * by + r[2] * bz, wy = r[3] * bx + r[4] * by + r[5] * bz, wz = r[6] * bx + r[7] * by + r[8] * bz, m = wx * nx + wy * ny + wz * nz;
@@ -717,7 +728,7 @@ function stage({ seed = 1, sky = 0 } = {}) {
     return c;
   }
 
-  const SHOT = ['eye', 'target', 'lens', 'up', 'focus', 'aperture', 'samples', 'gpu', 'bounces', 'calm', 'most', 'apart'];
+  const SHOT = ['eye', 'target', 'lens', 'up', 'focus', 'aperture', 'samples', 'gpu', 'bounces', 'beams', 'calm', 'most', 'apart'];
   /**
    * The picture of the scene, `w` x `h`, from `eye` to `target`, `lens` degrees
    * high. `focus` (a place or a distance) and `aperture` (the lens's radius)
@@ -725,6 +736,8 @@ function stage({ seed = 1, sky = 0 } = {}) {
    * 64 to finish), `bounces` of light (default 3), `calm` false keeps the noise.
    * `gpu` paths a pixel, some hundreds, are traced instead on the graphics card
    * of the page that draws, in seconds; where there is none, `samples` holds.
+   * `beams` rays, some millions, are followed from the lamps through what is
+   * `clear`, bending there, so glass gathers light; 0 lets light cross it straight.
    * `apart` traces every light on its own, so that `develop({ mix })` can weigh
    * them afterwards without tracing again. Returns { develop, mask, contour,
    * project, depth, facing, colour, w, h, card, lights }.
@@ -734,10 +747,11 @@ function stage({ seed = 1, sky = 0 } = {}) {
     // A host may set `artifex.crew` to share the rows of a picture among threads
     // that run the same piece; its `fast` asks for a quarter of the pixels.
     const crew = globalThis[Symbol.for('artifex.crew')] || null, part = crew && crew.fast ? 2 : 1, w = Math.ceil(width / part), h = Math.ceil(height / part);
-    const { eye, target, lens = 40, up = [0, 0, 1], focus, aperture = 0, samples = 16, gpu = 0, bounces = 3, calm: smoothen = true, most = 6, apart = false } = opt;
+    const { eye, target, lens = 40, up = [0, 0, 1], focus, aperture = 0, samples = 16, gpu = 0, bounces = 3, beams = 0, calm: smoothen = true, most = 6, apart = false } = opt;
     if (!isVec(eye) || !isVec(target)) throw bad('shoot', 'takes { eye: [x, y, z], target: [x, y, z], lens in degrees }');
     if (!(samples >= 1)) throw bad('shoot', 'samples takes 1 or more');
     if (!(gpu >= 0)) throw bad('shoot', 'gpu takes the paths a pixel to trace on the graphics card, or 0');
+    if (!(Number.isInteger(beams) && beams >= 0 && beams <= 1e8)) throw bad('shoot', `beams takes a whole number of rays to follow from the lamps through what is clear, up to 100 million, or 0, got ${beams}`);
     const S = samples < 2 ? 1 : 2 * Math.round((part > 1 ? Math.min(8, samples) : samples) / 2);
     const nrm = (v) => { const l = Math.hypot(...v) || 1; return v.map((q) => q / l); }, cr = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     const F = nrm(target.map((v, i) => v - eye[i])), X = nrm(cr(F, up)), Y = cr(X, F), half = Math.tan((lens * Math.PI) / 360), wide = (half * width) / height;
@@ -758,7 +772,7 @@ function stage({ seed = 1, sky = 0 } = {}) {
     function once(on) {
     const above = on.sky ? skyAt : () => DARK, seen = lamps.filter((l) => l.seen).map((l) => (on.lamps.includes(l) ? l : { ...l, c: DARK }));
     if (gpu && !crew) {
-      const got = trace({ w, h, eye, F, X, Y, half, wide, fd, aperture, bounces, most, paths: gpu, seed: seed32, calm: smoothen }, { gather, parts: on.glow ? parts : parts.map((q) => (q.glow ? { ...q, glow: null } : q)), lamps: [...on.lamps.filter((l) => !l.seen), ...seen], suns: on.suns, skyAt: above, read: (q, p, f, tint) => read(q, ...p, ...f, tint, false) });
+      const got = trace({ w, h, eye, F, X, Y, half, wide, fd, aperture, bounces, most, beams, paths: gpu, seed: seed32, calm: smoothen }, { gather, shine, parts: on.glow ? parts : parts.map((q) => (q.glow ? { ...q, glow: null } : q)), lamps: [...on.lamps.filter((l) => !l.seen), ...seen], suns: on.suns, skyAt: above, read: (q, p, f, tint) => read(q, ...p, ...f, tint, false) });
       if (got) return finished(got.planes, got.ids);
     }
     const W = gather(), { nearest, hit, N, C, of } = W;
@@ -793,14 +807,14 @@ function stage({ seed = 1, sky = 0 } = {}) {
     // What stands between a place and a lamp lets by the light `through` it.
     const thin = P.some((q) => q.through > 0 || q.clear);
     let pr = 1, pg = 1, pb = 1;
-    const open = (x, y, z, reach) => {
+    const open = (x, y, z, reach, solid) => {
       if (!thin) return !nearest(x, y, z, lx, ly, lz, reach, true);
       pr = pg = pb = 1;
       let gone = 0;
       for (let i = 0; i < 12; i++) {
         if (!nearest(x + lx * gone, y + ly * gone, z + lz * gone, lx, ly, lz, reach - gone, false)) return true;
         const q = P[of[hit.i]];
-        if (!q.through && !q.clear) return false;
+        if (!q.through && (!q.clear || solid)) return false;
         const c = q.flat || toneMet(q, x + lx * (gone + hit.t), y + ly * (gone + hit.t), z + lz * (gone + hit.t));
         // A clear shape is met twice, going in and coming out.
         if (q.clear) { pr *= 0.95 * Math.sqrt(c[0]); pg *= 0.95 * Math.sqrt(c[1]); pb *= 0.95 * Math.sqrt(c[2]); } else { pr *= q.through * c[0]; pg *= q.through * c[1]; pb *= q.through * c[2]; }
@@ -839,19 +853,23 @@ function stage({ seed = 1, sky = 0 } = {}) {
           const out = gx * dx + gy * dy + gz * dz > 0;
           if (out) { gx = -gx; gy = -gy; gz = -gz; }
           if (nx * gx + ny * gy + nz * gz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+          const vx = nx, vy = ny, vz = nz;
           let c = q.flat;
-          if (q.colour || q.bump || !c) {
+          if (q.colour || q.bump || q.varies || !c) {
             const tint = q.shape.c ? [C[o] * t + C[o + 3] * u + C[o + 6] * v, C[o + 1] * t + C[o + 4] * u + C[o + 7] * v, C[o + 2] * t + C[o + 5] * u + C[o + 8] * v] : null;
             c = read(q, x, y, z, nx, ny, nz, tint, b < 2); [nx, ny, nz] = relief;
           }
-          const cosv = Math.max(1e-4, -(dx * nx + dy * ny + dz * nz)), metal = q.metal, f0r = q.gloss * (1 - metal) + c[0] * metal, f0g = q.gloss * (1 - metal) + c[1] * metal, f0b = q.gloss * (1 - metal) + c[2] * metal, fw = (1 - cosv) ** 5 * (1 - 0.7 * q.rough) * (q.gloss > 0 || metal > 0 ? 1 : 0);
+          const ro = q.varies ? shine[0] : q.rough, gs = q.varies ? shine[1] : q.gloss;
+          const cosv = Math.max(1e-4, -(dx * nx + dy * ny + dz * nz)), metal = q.metal, f0r = gs * (1 - metal) + c[0] * metal, f0g = gs * (1 - metal) + c[1] * metal, f0b = gs * (1 - metal) + c[2] * metal, fw = (1 - cosv) ** 5 * (1 - 0.7 * ro) * (gs > 0 || metal > 0 ? 1 : 0);
           const Fr = f0r + (1 - f0r) * fw, Fg = f0g + (1 - f0g) * fw, Fb = f0b + (1 - f0b) * fw, ps = clamp01(Math.max(Fr, Fg, Fb));
           if (b === 0 && !beyond) {
             Cov[pix] += 1; Z[pix] += far; Nm[pix * 3] += nx; Nm[pix * 3 + 1] += ny; Nm[pix * 3 + 2] += nz;
-            const m = metal > 0.5 || q.clear || (q.rough < 0.2 && q.gloss > 0.3) ? 1 : 0; Al[pix * 3] += (m ? 1 : Math.max(0.03, c[0])); Al[pix * 3 + 1] += (m ? 1 : Math.max(0.03, c[1])); Al[pix * 3 + 2] += (m ? 1 : Math.max(0.03, c[2]));
+            const m = metal > 0.5 || q.clear || (ro < 0.2 && gs > 0.3) ? 1 : 0; Al[pix * 3] += (m ? 1 : Math.max(0.03, c[0])); Al[pix * 3 + 1] += (m ? 1 : Math.max(0.03, c[1])); Al[pix * 3 + 2] += (m ? 1 : Math.max(0.03, c[2]));
           }
           if (q.glow && on.glow) { if (b === 0 && !beyond) { Em[pix * 3] += q.glow[0]; Em[pix * 3 + 1] += q.glow[1]; Em[pix * 3 + 2] += q.glow[2]; } else { cr0 += tr * Math.min(most, q.glow[0]); cg0 += tg * Math.min(most, q.glow[1]); cb0 += tb * Math.min(most, q.glow[2]); } }
-          const e = 1e-4 * Math.max(1, far * 0.2), kd = q.clear ? 0 : 1 - metal, a2 = q.rough ** 4, th = q.through;
+          const e = 1e-4 * Math.max(1, far * 0.2), kd = q.clear ? 0 : 1 - metal, a2 = ro ** 4, th = q.through;
+          // Varnish lies smooth over the relief: it shines by the facing below it, and what is under it gets the rest.
+          const cc = q.coat ? Math.max(1e-4, -(dx * vx + dy * vy + dz * vz)) : 1, Fc = q.coat * (0.04 + 0.96 * (1 - Math.min(1, cc)) ** 5 * (1 - 0.7 * q.coatRough)), ca = q.coatRough ** 4;
           // Lamps and suns: all of them where the eye looks, one after a bounce.
           const total = q.clear && (b || beyond) ? 0 : lit.length + sunny.length, first = b === 0 ? 0 : Math.floor(((mix(pix + k * 7 + b * 131) >>> 8) / 16777216) * total), last = b === 0 ? total : Math.min(total, first + 1), boost = b === 0 ? 1 : total;
           for (let j = first; j < last; j++) {
@@ -864,11 +882,21 @@ function stage({ seed = 1, sky = 0 } = {}) {
             if (front && cl > 0) {
               const hx = lx - dx, hy = ly - dy, hz = lz - dz, hl = 1 / Math.sqrt(hx * hx + hy * hy + hz * hz), nh = Math.max(0, (nx * hx + ny * hy + nz * hz) * hl), vh = Math.max(0, -(dx * hx + dy * hy + dz * hz) * hl);
               let spec = 0;
-              if (q.rough >= 0.12 && ps > 0) { const den = nh * nh * (a2 - 1) + 1, D = a2 / (Math.PI * den * den), kk = ((q.rough + 1) ** 2) / 8, gv = 1 / (cosv * (1 - kk) + kk), gl = 1 / (cl * (1 - kk) + kk); spec = (D * gv * gl) / 4 * Math.PI; }
-              const ff = (1 - vh) ** 5 * (q.gloss > 0 || metal > 0 ? 1 - 0.7 * q.rough : 0), w0 = kd * (1 - th);
+              if (ro >= 0.12 && ps > 0) { const den = nh * nh * (a2 - 1) + 1, D = a2 / (Math.PI * den * den), kk = ((ro + 1) ** 2) / 8, gv = 1 / (cosv * (1 - kk) + kk), gl = 1 / (cl * (1 - kk) + kk); spec = (D * gv * gl) / 4 * Math.PI; }
+              const ff = (1 - vh) ** 5 * (gs > 0 || metal > 0 ? 1 - 0.7 * ro : 0), w0 = kd * (1 - th);
               dr = cl * (c[0] * w0 * (1 - Fr) + spec * (f0r + (1 - f0r) * ff)); dg = cl * (c[1] * w0 * (1 - Fg) + spec * (f0g + (1 - f0g) * ff)); db = cl * (c[2] * w0 * (1 - Fb) + spec * (f0b + (1 - f0b) * ff));
-            } else if (!front && th > 0 && cl < 0 && b === 0) { sside = -1; cl = -cl; dr = cl * c[0] * th; dg = cl * c[1] * th; db = cl * c[2] * th; } else continue;
-            if (!open(x + gx * e * sside, y + gy * e * sside, z + gz * e * sside, reach - e * 2)) continue;
+            } else if (!front && th > 0 && cl < 0 && b === 0) { sside = -1; cl = -cl; dr = cl * c[0] * th; dg = cl * c[1] * th; db = cl * c[2] * th; } else if (!front || !q.coat) continue;
+            if (front && q.coat) {
+              dr *= 1 - Fc; dg *= 1 - Fc; db *= 1 - Fc;
+              const cx = vx * lx + vy * ly + vz * lz;
+              if (cx > 0 && q.coatRough >= 0.12) {
+                const hx = lx - dx, hy = ly - dy, hz = lz - dz, hl = 1 / Math.sqrt(hx * hx + hy * hy + hz * hz), nh = Math.max(0, (vx * hx + vy * hy + vz * hz) * hl), vh = Math.max(0, -(dx * hx + dy * hy + dz * hz) * hl), den = nh * nh * (ca - 1) + 1, kk = ((q.coatRough + 1) ** 2) / 8;
+                const add = cx * (ca / (den * den) / ((cc * (1 - kk) + kk) * (cx * (1 - kk) + kk)) / 4) * q.coat * (0.04 + 0.96 * (1 - vh) ** 5 * (1 - 0.7 * q.coatRough));
+                dr += add; dg += add; db += add;
+              }
+              if (!(dr + dg + db > 0)) continue;
+            }
+            if (!open(x + gx * e * sside, y + gy * e * sside, z + gz * e * sside, reach - e * 2, beams > 0 && b === 0 && !beyond)) continue;
             if (thin) { dr *= pr; dg *= pg; db *= pb; }
             const cap = b === 0 ? Infinity : most;
             cr0 += Math.min(cap, tr * dr * lr * boost); cg0 += Math.min(cap, tg * dg * lg * boost); cb0 += Math.min(cap, tb * db * lb * boost);
@@ -895,12 +923,14 @@ function stage({ seed = 1, sky = 0 } = {}) {
           // Where the path goes on: a shine, a pass through, or off the matte colour.
           pair(3 + b * 5);
           const pick = (mix(pix * 3 + k * 1013 + b * 977 + 5) >>> 8) / 16777216, p1 = ps > 0 ? Math.min(0.9, Math.max(0.1, ps)) : 0;
-          if (pick < p1) {
-            const al = q.rough * q.rough, ct = Math.sqrt((1 - u0) / (1 + (al * al - 1) * u0)), st = Math.sqrt(Math.max(0, 1 - ct * ct)), a = u1 * 2 * Math.PI, sg0 = nz < 0 ? -1 : 1, qq = -1 / (sg0 + nz), bb = nx * ny * qq, mx = Math.cos(a) * st, my = Math.sin(a) * st;
-            const hx = (1 + sg0 * nx * nx * qq) * mx + bb * my + nx * ct, hy = sg0 * bb * mx + (sg0 + ny * ny * qq) * my + ny * ct, hz = -sg0 * nx * mx - ny * my + nz * ct, m = -2 * (dx * hx + dy * hy + dz * hz);
+          let coated = false;
+          if (q.coat) { const pc = Math.min(0.9, Math.max(0.1, Fc)); coated = (mix(pix * 13 + k * 1381 + b * 613 + 17) >>> 8) / 16777216 < pc; const w1 = coated ? Fc / pc : (1 - Fc) / (1 - pc); tr *= w1; tg *= w1; tb *= w1; }
+          if (coated || pick < p1) {
+            const fx = coated ? vx : nx, fy = coated ? vy : ny, fz = coated ? vz : nz, al = coated ? q.coatRough * q.coatRough : ro * ro, ct = Math.sqrt((1 - u0) / (1 + (al * al - 1) * u0)), st = Math.sqrt(Math.max(0, 1 - ct * ct)), a = u1 * 2 * Math.PI, sg0 = fz < 0 ? -1 : 1, qq = -1 / (sg0 + fz), bb = fx * fy * qq, mx = Math.cos(a) * st, my = Math.sin(a) * st;
+            const hx = (1 + sg0 * fx * fx * qq) * mx + bb * my + fx * ct, hy = sg0 * bb * mx + (sg0 + fy * fy * qq) * my + fy * ct, hz = -sg0 * fx * mx - fy * my + fz * ct, m = -2 * (dx * hx + dy * hy + dz * hz);
             dx += hx * m; dy += hy * m; dz += hz * m;
             if (dx * gx + dy * gy + dz * gz <= 0) break;
-            tr *= Fr / p1; tg *= Fg / p1; tb *= Fb / p1; sharp = q.rough < 0.12; ox = x + gx * e; oy = y + gy * e; oz = z + gz * e;
+            if (!coated) { tr *= Fr / p1; tg *= Fg / p1; tb *= Fb / p1; } sharp = (coated ? q.coatRough : ro) < 0.12; ox = x + gx * e; oy = y + gy * e; oz = z + gz * e;
           } else {
             const side = th > 0 && (mix(pix * 5 + k * 733 + b * 389 + 11) >>> 8) / 16777216 < th ? -1 : 1, ct = Math.sqrt(1 - u0), st = Math.sqrt(u0), a = u1 * 2 * Math.PI, mxn = nx * side, myn = ny * side, mzn = nz * side, sg0 = mzn < 0 ? -1 : 1, qq = -1 / (sg0 + mzn), bb = mxn * myn * qq, mx = Math.cos(a) * st, my = Math.sin(a) * st;
             dx = (1 + sg0 * mxn * mxn * qq) * mx + bb * my + mxn * ct; dy = sg0 * bb * mx + (sg0 + myn * myn * qq) * my + myn * ct; dz = -sg0 * mxn * mx - myn * my + mzn * ct;
@@ -924,9 +954,101 @@ function stage({ seed = 1, sky = 0 } = {}) {
     function finished([light0, spread, tone, face, far, glow, cover], ids = null) {
       const out = smoothen && !ids ? calm(light0, spread, tone, face, far, w, h) : light0;
       for (let i = 0; i < out.length; i++) out[i] += glow[i];
+      const more = beams ? beamed(on, { count: beams, w, h, eye, F, X, Y, half, wide, fd, aperture, seed: seed32 }) : null;
+      if (more) { const [E, spread2] = more, soft = smoothen ? calm(E, spread2, new Float32Array(E.length).fill(1), face, far, w, h, false) : E; for (let i = 0; i < out.length; i++) out[i] += soft[i] * tone[i]; }
       return [out, far, face, tone, cover, ids];
     }
     }
+  }
+
+  /**
+   * Light followed from the lamps through what is clear, bending at every skin,
+   * to the first thing it cannot pass: it gathers in one place and leaves
+   * another darker. What the eye sees of it, straight, goes to its pixel. Answers
+   * with that light, before the colour of things, and how far each pixel's may be
+   * off, or null where nothing clear is lit.
+   */
+  function beamed(on, { count, w, h, eye, F, X, Y, half, wide, fd, aperture, seed }) {
+    const { nearest, hit, A, N, C, of, count: all } = gather(), E = new Float32Array(w * h * 3), S = new Float32Array(w * h), skins = [];
+    for (let i = 0; i < all; i++) if (parts[of[i]].clear) skins.push(i);
+    let turn = seed ^ 0x5bd1e995, lx = 0, ly = 0, lz = 0, reach = 0, gx = 0, gy = 0, gz = 0;
+    const any = () => { turn = (turn + 0x6d2b79f5) | 0; let t = Math.imul(turn ^ (turn >>> 15), 1 | turn); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    // Towards a place of the light, and its strength at x, y, z.
+    const towards = (l, x, y, z, u, v) => {
+      let d = l.d, cos = l.cos, solid = 1, d2 = 0, ax = 0, ay = 0, az = 0;
+      if (l.at) { ax = l.at[0] - x; ay = l.at[1] - y; az = l.at[2] - z; d2 = ax * ax + ay * ay + az * az; if (d2 <= l.r * l.r) return 0; const far = Math.sqrt(d2); d = [ax / far, ay / far, az / far]; cos = Math.sqrt(1 - (l.r * l.r) / d2); solid = 2 * (1 - cos); }
+      const c = 1 - u * (1 - cos), r = Math.sqrt(Math.max(0, 1 - c * c)), a = v * 2 * Math.PI, s = d[2] < 0 ? -1 : 1, q = -1 / (s + d[2]), b = d[0] * d[1] * q, p = Math.cos(a) * r, o = Math.sin(a) * r;
+      lx = (1 + s * d[0] * d[0] * q) * p + b * o + d[0] * c; ly = s * b * p + (s + d[1] * d[1] * q) * o + d[1] * c; lz = -s * d[0] * p - d[1] * o + d[2] * c;
+      reach = 1e9;
+      if (l.at) { const m = ax * lx + ay * ly + az * lz; reach = m - Math.sqrt(Math.max(0, l.r * l.r - (d2 - m * m))); }
+      return solid;
+    };
+    // The true facing of a triangle, and its size.
+    const facing = (i) => { const o = i * 9; gx = A[o + 4] * A[o + 8] - A[o + 5] * A[o + 7]; gy = A[o + 5] * A[o + 6] - A[o + 3] * A[o + 8]; gz = A[o + 3] * A[o + 7] - A[o + 4] * A[o + 6]; const l = Math.sqrt(gx * gx + gy * gy + gz * gz) || 1; gx /= l; gy /= l; gz /= l; return l / 2; };
+    // Rays start on the clear skins that a light meets first, by how much of it each may take.
+    const lights = [...on.lamps, ...on.suns], upto = new Float64Array(lights.length * skins.length);
+    let total = 0;
+    lights.forEach((l, j) => {
+      skins.forEach((i, m) => {
+        const o = i * 9, size = facing(i), x = A[o] + (A[o + 3] + A[o + 6]) / 3, y = A[o + 1] + (A[o + 4] + A[o + 7]) / 3, z = A[o + 2] + (A[o + 5] + A[o + 8]) / 3, k = towards(l, x, y, z, 0, 0), cos = gx * lx + gy * ly + gz * lz, slack = l.at ? 0.3 : 0.05;
+        if (k && cos > -slack) total += size * k * (0.3 * l.c[0] + 0.6 * l.c[1] + 0.1 * l.c[2]) * Math.max(0.05, cos) * (nearest(x + gx * 1e-4, y + gy * 1e-4, z + gz * 1e-4, lx, ly, lz, reach - 2e-4, true) ? 0.1 : 1);
+        upto[j * skins.length + m] = total;
+      });
+    });
+    if (!(total > 0)) return null;
+    const spot = (2 * half / h) * (2 * wide / w);
+    for (let j = 0, m = 0; j < count; j++) {
+      const mark = ((j + any()) / count) * total;
+      while (m < upto.length - 1 && upto[m] <= mark) m++;
+      const l = lights[Math.floor(m / skins.length)], take = upto[m] - (m ? upto[m - 1] : 0);
+      if (!take) continue;
+      let i = skins[m % skins.length], u = Math.sqrt(any()), v = any() * u; u = 1 - u;
+      const size = facing(i), o = i * 9;
+      let x = A[o] + A[o + 3] * u + A[o + 6] * v, y = A[o + 1] + A[o + 4] * u + A[o + 7] * v, z = A[o + 2] + A[o + 5] * u + A[o + 8] * v;
+      const k = towards(l, x, y, z, any(), any()), cos = gx * lx + gy * ly + gz * lz;
+      if (!k || cos <= 0 || nearest(x + gx * 1e-4, y + gy * 1e-4, z + gz * 1e-4, lx, ly, lz, reach - 2e-4, true)) continue;
+      const own = (k * cos * size * total) / (take * count);
+      let r = l.c[0] * own, g = l.c[1] * own, b = l.c[2] * own, dx = -lx, dy = -ly, dz = -lz;
+      for (let skin = 0; skin < 12; skin++) {
+        const q = parts[of[i]], a = i * 9, t = 1 - u - v;
+        let nx = N[a] * t + N[a + 3] * u + N[a + 6] * v, ny = N[a + 1] * t + N[a + 4] * u + N[a + 7] * v, nz = N[a + 2] * t + N[a + 5] * u + N[a + 8] * v;
+        { const s = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1); nx *= s; ny *= s; nz *= s; }
+        facing(i);
+        const out = gx * dx + gy * dy + gz * dz > 0;
+        if (out) { gx = -gx; gy = -gy; gz = -gz; }
+        if (nx * gx + ny * gy + nz * gz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+        let c = q.flat;
+        if (q.colour || q.bump || q.varies || !c) { c = read(q, x, y, z, nx, ny, nz, q.shape.c ? [C[a] * t + C[a + 3] * u + C[a + 6] * v, C[a + 1] * t + C[a + 4] * u + C[a + 7] * v, C[a + 2] * t + C[a + 5] * u + C[a + 8] * v] : null, true); [nx, ny, nz] = relief; }
+        const ro = q.varies ? shine[0] : q.rough, gs = q.varies ? shine[1] : q.gloss;
+        const cosv = Math.max(1e-4, -(dx * nx + dy * ny + dz * nz));
+        if (!q.clear) {
+          // At rest: seen from the eye, or lost.
+          let ex = eye[0], ey = eye[1], ez = eye[2];
+          if (aperture > 0) { const s = aperture * Math.sqrt(any()), f = any() * 2 * Math.PI, p1 = s * Math.cos(f), p2 = s * Math.sin(f); ex += X[0] * p1 + Y[0] * p2; ey += X[1] * p1 + Y[1] * p2; ez += X[2] * p1 + Y[2] * p2; }
+          const wx = x - ex, wy = y - ey, wz = z - ez, deep = wx * F[0] + wy * F[1] + wz * F[2], far = Math.sqrt(wx * wx + wy * wy + wz * wz), seen = -(wx * gx + wy * gy + wz * gz) / far;
+          if (deep <= 1e-6 || seen <= 0) break;
+          // Where the line from the lens to here crosses the plane in focus says the pixel.
+          const s = fd / deep, fx = ex + wx * s - eye[0], fy = ey + wy * s - eye[1], fz = ez + wz * s - eye[2], px = Math.floor(((fx * X[0] + fy * X[1] + fz * X[2]) / fd / wide + 1) / 2 * w), py = Math.floor((1 - (fx * Y[0] + fy * Y[1] + fz * Y[2]) / fd / half) / 2 * h);
+          if (px < 0 || py < 0 || px >= w || py >= h || nearest(ex, ey, ez, wx / far, wy / far, wz / far, far * (1 - 1e-4), true)) break;
+          const ce = Math.max(1e-4, seen), up = (1 - Math.min(1, ce)) ** 5, bare = (1 - q.metal) * (1 - q.through) * (1 - gs - (1 - gs) * up * (1 - 0.7 * ro) * (gs > 0 ? 1 : 0)) * (1 - q.coat * (0.04 + 0.96 * up * (1 - 0.7 * q.coatRough)));
+          // Relief turns a place towards the light or away from it, as under a lamp.
+          const lean = q.bump ? Math.min(3, cosv / Math.max(0.05, -(dx * gx + dy * gy + dz * gz))) : 1, give = (bare * lean * seen) / (far * far * spot * (deep / far) ** 3), at = py * w + px;
+          // A thing whose shine hides its colour is kept as white by the picture's planes.
+          const own = q.metal > 0.5 || (ro < 0.2 && gs > 0.3) ? c : null;
+          r *= give * (own ? own[0] : 1); g *= give * (own ? own[1] : 1); b *= give * (own ? own[2] : 1);
+          E[at * 3] += r; E[at * 3 + 1] += g; E[at * 3 + 2] += b; S[at] += (0.3 * r + 0.6 * g + 0.1 * b) ** 2;
+          break;
+        }
+        const n1 = out ? q.clear : 1 / q.clear, s2 = n1 * n1 * (1 - Math.min(1, cosv * cosv)), ct = Math.sqrt(Math.max(0, 1 - s2)), R1 = (n1 * cosv - ct) / (n1 * cosv + ct), R2 = (n1 * ct - cosv) / (n1 * ct + cosv), back = s2 >= 1 ? 1 : (R1 * R1 + R2 * R2) / 2, e = any() < back ? 1e-4 : -1e-4;
+        if (e > 0) { const f = 2 * cosv; dx += nx * f; dy += ny * f; dz += nz * f; } else { const f = n1 * cosv - ct; dx = dx * n1 + nx * f; dy = dy * n1 + ny * f; dz = dz * n1 + nz * f; r *= Math.sqrt(c[0]); g *= Math.sqrt(c[1]); b *= Math.sqrt(c[2]); }
+        if ((dx * gx + dy * gy + dz * gz) * e <= 0) break;
+        { const s = 1 / Math.sqrt(dx * dx + dy * dy + dz * dz); dx *= s; dy *= s; dz *= s; }
+        x += gx * e; y += gy * e; z += gz * e;
+        if (!nearest(x, y, z, dx, dy, dz, 1e9, false)) break;
+        i = hit.i; u = hit.u; v = hit.v; x += dx * hit.t; y += dy * hit.t; z += dz * hit.t;
+      }
+    }
+    return [E, S];
   }
 
   // What a shot answers with, once its light is known.
@@ -1090,7 +1212,7 @@ function larger(a, w, h, W, H) {
 // The noise of few paths taken out: the light, parted from the colour of
 // things, is averaged with ever wider neighbours that face the same way, lie
 // as deep and differ by no more than the noise itself does.
-function calm(L, L2, Al, Nm, Z, w, h) {
+function calm(L, L2, Al, Nm, Z, w, h, stray = true) {
   const n = w * h;
   let I = new Float32Array(n * 3), V = new Float32Array(n);
   for (let i = 0; i < n; i++) {
@@ -1102,7 +1224,7 @@ function calm(L, L2, Al, Nm, Z, w, h) {
   // of the second brightest round it.
   const tone = new Float32Array(n);
   for (let i = 0; i < n; i++) tone[i] = 0.3 * I[i * 3] + 0.6 * I[i * 3 + 1] + 0.1 * I[i * 3 + 2];
-  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+  if (stray) for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
     const i = y * w + x;
     let a = 0, b = 0;
     for (const j of [i - w - 1, i - w, i - w + 1, i - 1, i + 1, i + w - 1, i + w, i + w + 1]) { const v = tone[j]; if (v > a) { b = a; a = v; } else if (v > b) b = v; }
