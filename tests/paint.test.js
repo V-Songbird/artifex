@@ -36,6 +36,39 @@ test('one seed gives one picture, and another seed another', () => {
   assert.notEqual(draw(7), draw(8));
 });
 
+test('a named mark can go, or come, without moving a pixel of the others', () => {
+  const kinds = {
+    'dry stroke': (s, box, name) => s.stroke([[box[0][0], 40], [box[1][0], 40]], 24, '#335577', { tooth: 3, dry: 0.6, name }),
+    wash: (s, box, name) => s.wash(box, '#66aa88', { bleed: 3, name }),
+    hatch: (s, box, name) => s.hatch(box, '#112233', { inside: box, name }),
+    dots: (s, box, name) => s.dots(box, '#112233', { jitter: 1, name }),
+    dabs: (s, box, name) => s.dabs(box, '#aa6633', { gap: 24, inside: box, name }),
+    stamp: (s, box, name) => s.stamp(box, '#aa6633', { solid: false, gap: 0.6, inside: box, name }),
+    specks: (s, box, name) => s.specks(box, '#112233', { per: 400, inside: box, name }),
+  };
+  // Three marks in cells of 100 pixels, the middle one left out or not: how many pixels differ in each cell.
+  const moved = (mark, named, last = () => {}) => {
+    const draw = (gone) => { const s = sheet(300, 80, { seed: 3 }); for (const i of [0, 1, 2]) if (i !== gone) mark(s, square(100 * i + 15, 15, 100 * i + 85, 65), named ? 'mark ' + i : undefined); last(s); return s.px; };
+    const all = draw(-1), less = draw(1), cells = [0, 0, 0];
+    for (let i = 0; i < all.length; i += 3) if (all[i] !== less[i] || all[i + 1] !== less[i + 1] || all[i + 2] !== less[i + 2]) cells[Math.floor((i / 3 % 300) / 100)]++;
+    return cells;
+  };
+  for (const [kind, mark] of Object.entries(kinds)) {
+    const [before, own, after] = moved(mark, true);
+    assert.ok(own > 100, `${kind}: the mark itself went, ${own} pixels`);
+    assert.deepEqual([before, after], [0, 0], `${kind}: the others stayed`);
+    assert.ok(moved(mark, false)[2] > 100, `${kind}: without a name the later one moves`);
+    const one = sheet(100, 80, { seed: 3 }), two = sheet(100, 80, { seed: 3 }), box = square(15, 15, 85, 65);
+    mark(one, box, 'one'); mark(two, box, 'two');
+    assert.ok(one.px.some((v, i) => v !== two.px[i]), `${kind}: another name is another grain`);
+  }
+  // The same for a hand that strays over the whole picture, after marks without a name.
+  const line = (s, box) => s.stroke([[box[0][0], 40], [box[1][0], 40]], 8, '#335577'), hand = (name) => (s) => s.wander({ size: 20, amount: 6, name });
+  const [before, own, after] = moved(line, false, hand('hand'));
+  assert.ok(own > 100); assert.deepEqual([before, after], [0, 0], 'a named wander');
+  assert.ok(moved(line, false, hand())[2] > 100, 'a wander without a name moves the rest');
+});
+
 test('a clean shape covers its exact area, and a ring wound the other way cuts a hole', () => {
   const s = sheet(200, 160, { ground: '#ffffff' });
   s.lay(round(100, 80, 50, 720), '#000000');

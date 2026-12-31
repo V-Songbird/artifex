@@ -43,6 +43,7 @@ The sheet's own size is the detail it holds: `--scale` above 1 on the still comm
 - **`inside` and `outside`** keep a mark in or out of a shape.
 - **`mode`** is `multiply`, `screen`, `overlay`, `soft`, `darken`, `lighten` or `add`; without it paint covers.
 - **`tooth`** is the surface that breaks thin paint up: a size in pixels or `{ kind, size, stretch, angle, octaves, gain, name }`. `kind` is `cloud` (clumps; more `octaves` and `gain` add small ones), `grain` (single specks), `ridge` (veins), `cell` (flat chips) or `weave` (threads). Two marks with the same tooth and `name` break in the same places; another `name` breaks elsewhere.
+- **`name`** ties the random choices of a `stroke`, `wash`, `hatch`, `dots`, `dabs`, `stamp`, `specks` or `wander` to a word of your own instead of to its place in the order. Two marks of one kind with the same `name` break alike.
 - **`size`, `length` and the `width` of a fringe** are a number or `[least, most]`.
 
 ## Marks
@@ -81,7 +82,7 @@ The sheet's own size is the detail it holds: `--scale` above 1 on the still comm
 
 - Marks are laid in the order they are called and each covers what is under it.
 - Under a `tooth`, `cover` below 0.1 leaves almost nothing unless `hard` is near 1.
-- **Changing one mark and keeping the rest.** `stroke`, `wash`, `hatch`, `dots` and `wander` take their random choices from the seed and from how many marks came before them, so adding or removing a mark moves the grain of the later ones. `dabs`, `stamp` and `specks` do the same unless they are given a `name`. A new mark laid last, or `alpha: 0` on a `stroke` instead of removing it, leaves the others as they were. A `tooth` and a `mottle` depend only on their own `name`.
+- **Changing one mark and keeping the rest.** Give every `stroke`, `wash`, `hatch`, `dots`, `dabs`, `stamp`, `specks` and `wander` a `name` of its own, such as `s.wash(shape, colour, { name: 'left leaf' })`: then adding or removing one changes only the pixels it covers. Without a `name` these take their random choices from how many unnamed marks came before them, so adding or removing one moves the grain of the later unnamed ones; a new mark laid last leaves the others as they were. Naming a mark that had no name changes its grain once, and that of the unnamed marks after it. A `tooth` and a `mottle` depend only on their own `name`.
 - An unknown option of a fill, a mark or `grade` is refused with the list of those it takes.
 - A sheet holds at most 2^24 pixels (4096 x 4096). Time grows with the area painted and the number of marks.
 

@@ -944,6 +944,17 @@ function bounds(points) {
   return [left, top, right, bottom];
 }
 
+/** The box, [left, top, right, bottom], of what a `<path>` this surface wrote inks, stroke width, caps and miters included. */
+function inkBox(tag) {
+  const stroked = attrOf(tag, 'stroke') !== null, box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const sub of subpathsOf(attrOf(tag, 'd'))) {
+    const pts = flatten(sub), reach = stroked ? strokeReach(tag, pts, sub.closed) : 0, [left, top, right, bottom] = bounds(pts);
+    box[0] = Math.min(box[0], left - reach); box[1] = Math.min(box[1], top - reach);
+    box[2] = Math.max(box[2], right + reach); box[3] = Math.max(box[3], bottom + reach);
+  }
+  return box;
+}
+
 /** A grid of the opaque fills, so each stroke visits nearby fills once. */
 function fillIndex(fills, w, h) {
   const size = 64, cells = new Map();
@@ -1296,4 +1307,4 @@ function plotSVG(svg, options = undefined) {
   return { svg: svg.slice(0, bodyAt) + out.join(''), before: plotFigures(before), after: plotFigures(after) };
 }
 
-module.exports = { VectorSurface, RASTER_ONLY, svgManifest, plotSVG };
+module.exports = { VectorSurface, RASTER_ONLY, svgManifest, plotSVG, inkBox };

@@ -3,7 +3,7 @@
 /*@LAYOUT_INDEX
  * What stayed and what changed between two saved versions of one artwork.
  *   svgFacts      how many marks an SVG holds, and whether any shows on its sheet
- *   svgChange     marks, matched one by one in Node, whatever order they are in
+ *   svgChange     marks, matched one by one in Node, whatever order they are in, and where the others are
  *   pngChange     pixels, compared in Node, past the noise of a GPU redraw
  *   filmChange    encoded frames and sound in Node, then decoded frames in Edge
  *   compareFiles  picks one of them by format, up to COMPARE_BYTES
@@ -18,6 +18,7 @@ const { png } = require('./native-read.js');
 const { TIMEOUT_MS, evaluate, waitFor, pageErrors } = require('./edge-cdp.js');
 const { seekFrame, withSeekFrame } = require('./film-frame.js');
 const { readMp4 } = require('../../core/film.js');
+const { inkBox } = require('../../core/surface-vector.js');
 
 // Both files are held in memory, so two larger ones are left uncompared.
 const COMPARE_BYTES = 512 * 1024 * 1024;
@@ -34,7 +35,8 @@ const PIXEL_LEVELS = 4;
 const TILE = 16;
 const TILE_LEVELS = 7;
 const FILM_FRAMES = 48;
-// The changed stretches a sentence names one by one; the record holds them all.
+// The changed stretches of a film, or the places of marks, a sentence names one
+// by one. The record holds every stretch, and one box round all the marks.
 const STRETCHES = 6;
 
 /** The painted marks of an SVG this library wrote, each `{ clips, tag }` with the clips and gradients it draws through in place of their numbered names. */
@@ -51,8 +53,8 @@ function paintedIn(svg) {
   return marks;
 }
 
-/** Each painted mark of `svg` as one text, equal for two marks that paint the same. */
-const marksOf = (svg) => paintedIn(svg).map(({ clips, tag }) => clips.join('') + tag);
+/** A painted mark as one text, equal for two marks that paint the same. */
+const textOf = ({ clips, tag }) => clips.join('') + tag;
 
 /** A box, [left, top, right, bottom], that holds every point of the path data `d`: a curve by its control points, an arc by its two radii. */
 function pathBox(d) {
@@ -68,6 +70,45 @@ function pathBox(d) {
   return box;
 }
 
+const attribute = (tag, name) => new RegExp(` ${name}="([^"]*)"`).exec(tag)?.[1];
+
+/** A box that holds all a path can paint, quick to find and often too large. */
+function looseBox(tag) {
+  // A mitred corner reaches past its line by up to the limit, 10 unless the mark says so.
+  const pad = attribute(tag, 'stroke') === undefined ? 0 : Number(attribute(tag, 'stroke-width') ?? 1) / 2 * Math.max(2, Number(attribute(tag, 'stroke-miterlimit') ?? 10));
+  const [left, top, right, bottom] = pathBox(attribute(tag, 'd'));
+  return [left - pad, top - pad, right + pad, bottom + pad];
+}
+
+/** The width and height of the sheet in the units its marks are drawn in, or null. */
+const drawnOn = (svg) => /^<svg [^>]*viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg)?.slice(1).map(Number) ?? null;
+
+/** The part of the `w` x `h` sheet a mark can show in, through its clips, or null when it cannot show; `boxOf` gives the box of one path. */
+function shownBox({ clips, tag }, [w, h], boxOf) {
+  const paint = attribute(tag, 'stroke') === undefined ? 'fill' : 'stroke';
+  if (attribute(tag, paint) === 'transparent' || attribute(tag, paint + '-opacity') === '0') return null;
+  let seen = [0, 0, w, h];
+  for (const part of [tag, ...clips]) {
+    // The one mark without path data is the sheet's own ground.
+    if (attribute(part, 'd') === undefined) continue;
+    const box = boxOf(part);
+    seen = [Math.max(seen[0], box[0]), Math.max(seen[1], box[1]), Math.min(seen[2], box[2]), Math.min(seen[3], box[3])];
+  }
+  return seen[0] < seen[2] && seen[1] < seen[3] ? seen : null;
+}
+
+/**
+ * Where `marks` show on their sheet: how many do, the boxes of the first
+ * STRETCHES of them in the order painted, and one box round all. Boxes are in
+ * the piece's units, rounded outwards. A path another program wrote in a form
+ * this library does not is placed no closer than the sheet.
+ */
+function placesOf(marks, sheet) {
+  const boxOf = (tag) => (/^M[MLCAZ0-9e+ .-]*$/.test(attribute(tag, 'd')) ? inkBox(tag) : [0, 0, ...sheet]);
+  const boxes = marks.map((mark) => shownBox(mark, sheet, boxOf)).filter(Boolean).map((box) => box.map((v, i) => (i < 2 ? Math.floor(v) : Math.ceil(v))));
+  return { shown: boxes.length, places: boxes.slice(0, STRETCHES), box: boxes.reduce(union, null) };
+}
+
 /**
  * `{ marks }`, how many marks an SVG this library wrote paints, with
  * `showing: 0` when it paints some and none can show: each is wholly
@@ -75,44 +116,27 @@ function pathBox(d) {
  * decide, so a mark they cannot rule out counts as showing.
  */
 function svgFacts(svg) {
-  const marks = paintedIn(svg), sheet = /^<svg [^>]*viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg);
-  const attribute = (tag, name) => new RegExp(` ${name}="([^"]*)"`).exec(tag)?.[1];
-  const shows = ({ clips, tag }) => {
-    const d = attribute(tag, 'd');
-    const paint = attribute(tag, 'stroke') === undefined ? 'fill' : 'stroke';
-    if (attribute(tag, paint) === 'transparent' || attribute(tag, paint + '-opacity') === '0') return false;
-    // The one mark without path data is the sheet's own ground.
-    if (d === undefined) return true;
-    // A mitred corner reaches past its line by up to the limit, 10 unless the mark says so.
-    const pad = paint === 'stroke' ? Number(attribute(tag, 'stroke-width') ?? 1) / 2 * Math.max(2, Number(attribute(tag, 'stroke-miterlimit') ?? 10)) : 0;
-    const [left, top, right, bottom] = pathBox(d);
-    let seen = [Math.max(0, left - pad), Math.max(0, top - pad), Math.min(Number(sheet[1]), right + pad), Math.min(Number(sheet[2]), bottom + pad)];
-    for (const clip of clips) {
-      const cut = attribute(clip, 'd');
-      if (cut === undefined) continue;
-      const box = pathBox(cut);
-      seen = [Math.max(seen[0], box[0]), Math.max(seen[1], box[1]), Math.min(seen[2], box[2]), Math.min(seen[3], box[3])];
-    }
-    return seen[0] < seen[2] && seen[1] < seen[3];
-  };
-  return { marks: marks.length, ...(marks.length > 0 && sheet && !marks.some(shows) && { showing: 0 }) };
+  const marks = paintedIn(svg), sheet = drawnOn(svg);
+  return { marks: marks.length, ...(marks.length > 0 && sheet && !marks.some((mark) => shownBox(mark, sheet, looseBox)) && { showing: 0 }) };
 }
 
 /** The width and height an SVG's root states, with their units. */
 const sheetOf = (svg) => { const root = /^<svg [^>]*>/.exec(svg)?.[0] ?? ''; return ['width', 'height'].map((name) => new RegExp(` ${name}="([^"]*)"`).exec(root)?.[1]); };
 
-/** How many marks `after` shares with `before`, repeats counted, whether the shared ones are painted in another order, and the sheet's size when it changed. */
+/** How many marks `after` shares with `before`, repeats counted, whether the shared ones are painted in another order, where the `removed` and the `added` ones show, and the sheet's size when it changed. */
 function svgChange(before, after) {
   const size = sheetOf(after), sizeWas = sheetOf(before);
-  const was = marksOf(before), now = marksOf(after);
+  const was = paintedIn(before), now = paintedIn(after), wasTexts = was.map(textOf), nowTexts = now.map(textOf);
   const count = (marks) => marks.reduce((all, mark) => all.set(mark, (all.get(mark) ?? 0) + 1), new Map());
-  const inWas = count(was), inNow = count(now);
-  const shared = (marks) => {
-    const left = new Map([...inWas].map(([mark, n]) => [mark, Math.min(n, inNow.get(mark) ?? 0)]));
-    return marks.filter((mark) => { const n = left.get(mark) ?? 0; if (n) left.set(mark, n - 1); return n > 0; });
+  const inWas = count(wasTexts), inNow = count(nowTexts);
+  const split = (marks, texts) => {
+    const left = new Map([...inWas].map(([text, n]) => [text, Math.min(n, inNow.get(text) ?? 0)])), shared = [], alone = [];
+    texts.forEach((text, i) => { const n = left.get(text) ?? 0; if (n) { left.set(text, n - 1); shared.push(text); } else alone.push(marks[i]); });
+    return { shared, alone };
   };
-  const kept = shared(was), order = shared(now);
-  return { unit: 'marks', before: was.length, after: now.length, kept: kept.length, reordered: kept.some((mark, i) => mark !== order[i]), ...(size.join() !== sizeWas.join() && { size, resizedFrom: sizeWas }) };
+  const { shared: kept, alone: removed } = split(was, wasTexts), { shared: order, alone: added } = split(now, nowTexts);
+  const places = (key, marks, svg) => { const sheet = marks.length ? drawnOn(svg) : null; return sheet && { [key]: placesOf(marks, sheet) }; };
+  return { unit: 'marks', before: was.length, after: now.length, kept: kept.length, reordered: kept.some((mark, i) => mark !== order[i]), ...places('removed', removed, before), ...places('added', added, after), ...(size.join() !== sizeWas.join() && { size, resizedFrom: sizeWas }) };
 }
 
 /** Pixels that differ by more than PIXEL_LEVELS, the box that holds them, [left, top, right, bottom], its last pixels included, and `near`, the pixels that differ by less. */
@@ -395,9 +419,16 @@ function describe(change, name) {
   if (unit === 'marks') {
     const { kept, reordered } = change;
     const order = (reordered ? ' Some are painted in another order.' : '') + (resizedFrom ? ` The sheet went from ${resizedFrom.join(' x ')} to ${size.join(' x ')}.` : '');
+    const where = (word, found, count) => {
+      if (!found) return '';
+      const named = found.places.map(within);
+      if (found.shown > named.length) named.push(`and ${found.shown - named.length} more, all ${within(found.box)}`);
+      if (found.shown < count) named.push(found.shown ? `${count - found.shown} out of sight` : 'none shows on the sheet');
+      return ` ${word}: ${named.join('; ')}.`;
+    };
     const all = before === 1 ? 'its one mark' : `all ${plural(before, 'mark')}`;
     if (kept === before && kept === after) return says(`${all} ${before === 1 ? 'is' : 'are'} the same.${order || ' The picture did not change.'}`);
-    return says(`${kept === before ? all : `${kept} of its ${plural(before, 'mark')}`} stayed exactly the same${kept === before ? '' : `, ${before - kept} removed`}${kept === after ? '' : `, ${after - kept} added`}.${order}`);
+    return says(`${kept === before ? all : `${kept} of its ${plural(before, 'mark')}`} stayed exactly the same${kept === before ? '' : `, ${before - kept} removed`}${kept === after ? '' : `, ${after - kept} added`}.${where('Removed', change.removed, before - kept)}${where('Added', change.added, after - kept)}${order}`);
   }
   if (resizedFrom) return says(`the picture went from ${resizedFrom.join(' x ')} to ${size.join(' x ')} pixels, so nothing in it was compared.`);
   if (unit === 'pixels') {

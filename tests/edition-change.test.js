@@ -42,13 +42,14 @@ test('an edited program is saved from the version before it in one call, and the
   assert.match(said.at(-1), /For a change, edit the piece or add --set key=value, then run node ".*edition\.js" ".*rain\.cjs" --from ".*v1" --out "<new folder>"/);
   write(PIECE.replace('#2b3a55', '#141c2b'));
   const second = await run('--from', 'v1', '--out', 'v2');
-  assert.deepEqual(second.change, { edits: ['the program'], unit: 'marks', before: 9, after: 9, kept: 8, reordered: false });
-  assert.match(said.at(-1), /\nChanged: the program\.\nCompared with v1: 8 of its 9 marks stayed exactly the same, 1 removed, 1 added\.\n/);
+  const everywhere = { shown: 1, places: [[0, 0, 60, 80]], box: [0, 0, 60, 80] };
+  assert.deepEqual(second.change, { edits: ['the program'], unit: 'marks', before: 9, after: 9, kept: 8, reordered: false, removed: everywhere, added: everywhere });
+  assert.match(said.at(-1), /\nChanged: the program\.\nCompared with v1: 8 of its 9 marks stayed exactly the same, 1 removed, 1 added\. Removed: inside x 0 to 60, y 0 to 80\. Added: inside x 0 to 60, y 0 to 80\.\n/);
   assert.match(page('v2'), /Changed: the program\..*Compared with the previous version: 8 of its 9 marks/);
   assert.equal(second.history[0].id, first.id);
   const third = await run('--from', 'v2', '--set', 'drops=10', '--out', 'v3');
-  assert.deepEqual(third.change, { edits: ['drops 8 → 10'], unit: 'marks', before: 9, after: 11, kept: 9, reordered: false });
-  assert.match(said.at(-1), /Compared with v2: all 9 marks stayed exactly the same, 2 added\./);
+  assert.deepEqual(third.change, { edits: ['drops 8 → 10'], unit: 'marks', before: 9, after: 11, kept: 9, reordered: false, added: { shown: 2, places: [[12, 17, 13, 20], [13, 19, 15, 22]], box: [12, 17, 15, 22] } });
+  assert.match(said.at(-1), /Compared with v2: all 9 marks stayed exactly the same, 2 added\. Added: inside x 12 to 13, y 17 to 20; inside x 13 to 15, y 19 to 22\./);
 });
 
 test('a value changed in the code is the value drawn, and one someone set by hand stays set', async (t) => {
@@ -116,7 +117,7 @@ test('marks are matched by what they paint, whatever number their gradient or cl
   const before = draw((g) => { glow(g, '#f00'); cut(g, 20); });
   // One more gradient and clip in front renumber the others: nothing but the two new marks is new.
   const more = draw((g) => { glow(g, '#00f'); cut(g, 5); glow(g, '#f00'); cut(g, 20); });
-  assert.deepEqual(svgChange(before, more), { unit: 'marks', before: 2, after: 4, kept: 2, reordered: false });
+  assert.deepEqual(svgChange(before, more), { unit: 'marks', before: 2, after: 4, kept: 2, reordered: false, added: { shown: 2, places: [[0, 0, 40, 10], [0, 10, 5, 20]], box: [0, 0, 40, 20] } });
   // The mark inside a clip changes with its clip, and a mark with its gradient, although their own tags read the same.
   const clip = svgChange(before, draw((g) => { glow(g, '#f00'); cut(g, 30); }));
   assert.deepEqual([clip.kept, clip.after], [1, 2]);
@@ -126,6 +127,33 @@ test('marks are matched by what they paint, whatever number their gradient or cl
   assert.equal(describe(swapped, 'v1'), 'Compared with v1: all 2 marks are the same. Some are painted in another order.');
   const twice = svgChange(draw((g) => { cut(g, 20); cut(g, 20); }), draw((g) => cut(g, 20)));
   assert.deepEqual([twice.before, twice.after, twice.kept], [2, 1, 1]);
+});
+
+test('marks removed and added are placed by the ink they leave on the sheet', () => {
+  const draw = (...steps) => { const g = new VectorSurface({ w: 200, h: 100 }); for (const step of [(s) => s.fillRect(0, 0, 5, 5), ...steps]) { g.save(); step(g); g.restore(); } return g.toSVG(); };
+  const line = (width, ...pts) => (g) => { g.lineWidth = width; g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); };
+  for (const [what, step, box] of [
+    ['a disc, by its round and not by its radii', (g) => { g.beginPath(); g.arc(100, 50, 19.5, 0, 7); g.fill(); }, [80, 30, 120, 70]],
+    ['a line, by its width and no mitre it does not have', line(4, [50, 50], [90, 50]), [48, 48, 92, 52]],
+    ['a right corner, by its mitre', line(10, [50, 80], [50, 40], [90, 40]), [42, 32, 98, 88]],
+    ['the part a clip lets through', (g) => { g.beginPath(); g.rect(20, 20, 10, 10); g.clip(); g.fillRect(0, 0, 200, 100); }, [20, 20, 30, 30]],
+    ['the part on the sheet', (g) => g.fillRect(190, -20, 50, 40), [190, 0, 200, 20]],
+    ['a turned square', (g) => { g.translate(100, 50); g.rotate(Math.PI / 4); g.fillRect(-10, -10, 20, 20); }, [85, 35, 115, 65]],
+  ]) {
+    const place = { shown: 1, places: [box], box }, gone = svgChange(draw(step), draw()), come = svgChange(draw(), draw(step));
+    assert.deepEqual([gone.removed, gone.added, come.removed, come.added], [place, undefined, undefined, place], what);
+  }
+  const square = (x) => (g) => g.fillRect(x, 10, 4, 4), off = (g) => g.fillRect(300, 0, 9, 9);
+  assert.equal(describe(svgChange(draw(square(20), off, square(90)), draw(square(90), square(40))), 'v1'),
+    'Compared with v1: 2 of its 4 marks stayed exactly the same, 2 removed, 1 added. Removed: inside x 20 to 24, y 10 to 14; 1 out of sight. Added: inside x 40 to 44, y 10 to 14.');
+  assert.match(describe(svgChange(draw(off), draw()), 'v1'), /1 removed\. Removed: none shows on the sheet\.$/);
+  // Many marks: the sentence names six and gives one box round all of them.
+  const many = svgChange(draw(), draw(...Array.from({ length: 8 }, (_, i) => square(10 + 20 * i))));
+  assert.deepEqual([many.added.shown, many.added.places.length, many.added.box], [8, 6, [10, 10, 154, 14]]);
+  assert.match(describe(many, 'v1'), /; inside x 110 to 114, y 10 to 14; and 2 more, all inside x 10 to 154, y 10 to 14\.$/);
+  // Paths this library does not write are placed no closer than the sheet, and never stop the comparison.
+  const other = (d) => `<svg viewBox="0 0 9 9"><path d="${d}"/></svg>`;
+  assert.deepEqual(svgChange(other('m1,1h3v3z'), other('m2,2h3v3z')).removed.box, [0, 0, 9, 9]);
 });
 
 test('a sheet that changed size is said to have changed, though every mark on it stayed', () => {

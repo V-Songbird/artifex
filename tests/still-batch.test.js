@@ -193,8 +193,8 @@ test('still: --against says what changed since an earlier file, and refuses befo
   const run = (args, draw = drawStill) => main(['./dots.cjs', ...args, '--json'], (...given) => { drawn++; return draw(...given); }, dir, () => {});
   await run(['--out', 'two.svg']);
   const { change } = await run(['--out', 'four.svg', '--set', 'dots=4', '--against', 'two.svg']);
-  assert.deepEqual(change, { against: path.join(dir, 'two.svg'), unit: 'marks', before: 2, after: 4, kept: 2, reordered: false });
-  assert.equal(said.at(-1), 'still: Compared with two.svg: all 2 marks stayed exactly the same, 2 added.');
+  assert.deepEqual(change, { against: path.join(dir, 'two.svg'), unit: 'marks', before: 2, after: 4, kept: 2, reordered: false, added: { shown: 2, places: [[8, 2, 10, 4], [12, 2, 14, 4]], box: [8, 2, 14, 4] } });
+  assert.equal(said.at(-1), 'still: Compared with two.svg: all 2 marks stayed exactly the same, 2 added. Added: inside x 8 to 10, y 2 to 4; inside x 12 to 14, y 2 to 4.');
   // A PNG drawn at twice the size names the place in the piece's own units: pixels 25 to 28 are units 12 to 14.
   const picture = (right) => async () => {
     const rgba = new Uint8Array(40 * 20 * 4).fill(255);

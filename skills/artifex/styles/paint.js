@@ -422,7 +422,7 @@ function sheet(w, h, { seed = 1, ground = '#ffffff' } = {}) {
     return r;
   }
 
-  const STROKE = ['taper', 'press', 'tooth', 'hard', 'dry', 'edge', 'alpha', 'mode', 'inside', 'outside', 'mottle'];
+  const STROKE = ['taper', 'press', 'tooth', 'hard', 'dry', 'edge', 'alpha', 'mode', 'inside', 'outside', 'mottle', 'name'];
   /**
    * One stroke `width` wide along the line `pts`. `taper` is the share of it
    * that narrows at each end (a number or [start, end]) and `press(u)` scales
@@ -459,7 +459,7 @@ function sheet(w, h, { seed = 1, ground = '#ffffff' } = {}) {
         if (r2 < best[j]) { best[j] = r2; along[j] = at[i - 1] + l * t; side[j] = (qx * dy - qy * dx) / l; }
       }
     }
-    const name = 'stroke ' + marks++, spec = tooth == null ? null : { ...toothSpec('stroke', tooth), name };
+    const name = opt.name ?? 'stroke ' + marks++, spec = tooth == null ? null : { ...toothSpec('stroke', tooth), name };
     const T = spec ? toothAt(R, { ...spec, angle: 0 }) : null, soften = (1 - clamp01(hard)) * 0.5 + 0.02, e = Math.max(0.8, edge);
     for (let y = y0, j = 0; y < y1; y++) for (let x = x0; x < x1; x++, j++) {
       if (best[j] === Infinity) continue;
@@ -618,7 +618,7 @@ function sheet(w, h, { seed = 1, ground = '#ffffff' } = {}) {
     }
   }
 
-  const WASH = ['density', 'rim', 'pool', 'grain', 'bleed', 'tooth', 'inside', 'outside', 'cover'];
+  const WASH = ['density', 'rim', 'pool', 'grain', 'bleed', 'tooth', 'inside', 'outside', 'cover', 'name'];
   /**
    * Transparent wet colour over what is there: it stains, so two washes darken.
    * `density` is how much of it there is, `rim` { width, amount } the dark line
@@ -627,8 +627,8 @@ function sheet(w, h, { seed = 1, ground = '#ffffff' } = {}) {
    */
   function wash(shape, colour, opt = {}) {
     only('wash', opt, WASH);
-    const { density = 1, rim: dry = {}, pool = {}, grain = 0.15, bleed = 0, tooth: paper = 3, cover = 1 } = opt, { width = 5, amount = 0.5 } = dry, { size = 90, amount: uneven = 0.35 } = pool;
-    const r = region(shape, { pad: Math.ceil(bleed * 1.5 + 2) }), d = depthOf(r), paint = paintOf('wash', colour), pass = gate(opt.inside, opt.outside), c = field(cover, 'wash cover'), T = toothAt(R, toothSpec('wash', paper)), P = toothAt(R, toothSpec('wash', { size, octaves: 4, name: 'pool ' + marks++ })), E = toothAt(R, toothSpec('wash', { size: Math.max(10, bleed * 3), octaves: 3, gain: 0.45, name: 'creep' }));
+    const { density = 1, rim: dry = {}, pool = {}, grain = 0.15, bleed = 0, tooth: paper = 3, cover = 1, name = marks++ } = opt, { width = 5, amount = 0.5 } = dry, { size = 90, amount: uneven = 0.35 } = pool;
+    const r = region(shape, { pad: Math.ceil(bleed * 1.5 + 2) }), d = depthOf(r), paint = paintOf('wash', colour), pass = gate(opt.inside, opt.outside), c = field(cover, 'wash cover'), T = toothAt(R, toothSpec('wash', paper)), P = toothAt(R, toothSpec('wash', { size, octaves: 4, name: 'pool ' + name })), E = toothAt(R, toothSpec('wash', { size: Math.max(10, bleed * 3), octaves: 3, gain: 0.45, name: 'creep' }));
     for (let y = Math.max(0, -r.y0); y < r.h && y + r.y0 < h; y++) for (let x = Math.max(0, -r.x0); x < r.w && x + r.x0 < w; x++) {
       const i = y * r.w + x, X = x + r.x0, Y = y + r.y0, e = d[i] + (bleed ? bleed * (E(X, Y) * 1.6 - 0.8) : 0), a = clamp01(e + 0.5);
       if (a <= 0) continue;
@@ -639,7 +639,7 @@ function sheet(w, h, { seed = 1, ground = '#ffffff' } = {}) {
     }
   }
 
-  const HATCH = ['gap', 'angle', 'length', 'width', 'cover', 'wobble', 'cross', 'alpha', 'mode', 'inside', 'outside', 'taper'];
+  const HATCH = ['gap', 'angle', 'length', 'width', 'cover', 'wobble', 'cross', 'alpha', 'mode', 'inside', 'outside', 'taper', 'name'];
   /**
    * Tone made of lines: strokes `gap` pixels apart along `angle` (a number or
    * (x, y) => angle), each `length` [least, most] long and `width` wide, laid
@@ -648,7 +648,7 @@ function sheet(w, h, { seed = 1, ground = '#ffffff' } = {}) {
    */
   function hatch(shape, colour, opt = {}) {
     only('hatch', opt, HATCH);
-    const length = pair('hatch', 'length', opt.length ?? [20, 60]), { gap = 6, angle = -0.8, width = 1.6, cover = 1, wobble = 0.12, cross = null, alpha = 1, taper = [0.5, 0.3] } = opt, r = region(shape), A = field(angle, 'hatch angle'), c = field(cover, 'hatch cover'), name = 'hatch ' + marks++, long = (length[0] + length[1]) / 2, cols = Math.ceil((1.8 * r.w * r.h) / (gap * long));
+    const length = pair('hatch', 'length', opt.length ?? [20, 60]), { gap = 6, angle = -0.8, width = 1.6, cover = 1, wobble = 0.12, cross = null, alpha = 1, taper = [0.5, 0.3], name = 'hatch ' + marks++ } = opt, r = region(shape), A = field(angle, 'hatch angle'), c = field(cover, 'hatch cover'), long = (length[0] + length[1]) / 2, cols = Math.ceil((1.8 * r.w * r.h) / (gap * long));
     if (!(gap > 0 && gap < Infinity && length[0] >= 0 && length[1] >= 0 && long > 0 && cols <= MOST)) throw bad('hatch', `gap and length take pixels above 0, and at most ${MOST} strokes in all`);
     const set = (turn, floor, tag) => {
       const list = [];
@@ -666,11 +666,11 @@ function sheet(w, h, { seed = 1, ground = '#ffffff' } = {}) {
     set(0, 0, 'a'); if (cross != null) set(cross, 0.5, 'b');
   }
 
-  const DOTS = ['gap', 'angle', 'cover', 'most', 'soft', 'alpha', 'mode', 'inside', 'outside', 'jitter'];
+  const DOTS = ['gap', 'angle', 'cover', 'most', 'soft', 'alpha', 'mode', 'inside', 'outside', 'jitter', 'name'];
   /** Tone made of a screen of dots `gap` pixels apart at `angle`, each as large as `cover` asks there (`most` the share of the gap a full one takes); `jitter` strays them, as stippling does. */
   function dots(shape, colour, opt = {}) {
     only('dots', opt, DOTS);
-    const { gap = 8, angle = 0.4, cover = 0.5, most = 1.2, soft = 0.8, alpha = 1, jitter = 0 } = opt, r = region(shape), c = field(cover, 'dots cover'), paint = paintOf('dots', colour), mode = modeOf('dots', opt.mode), pass = gate(opt.inside, opt.outside), ca = Math.cos(angle), sa = Math.sin(angle), s = Math.floor(R('dots', 'seed', marks++) * 4294967296) | 0;
+    const { gap = 8, angle = 0.4, cover = 0.5, most = 1.2, soft = 0.8, alpha = 1, jitter = 0 } = opt, r = region(shape), c = field(cover, 'dots cover'), paint = paintOf('dots', colour), mode = modeOf('dots', opt.mode), pass = gate(opt.inside, opt.outside), ca = Math.cos(angle), sa = Math.sin(angle), s = Math.floor((opt.name === undefined ? R('dots', 'seed', marks++) : R(opt.name, 'dots')) * 4294967296) | 0;
     for (let y = Math.max(0, r.y0); y < Math.min(h, r.y0 + r.h); y++) for (let x = Math.max(0, r.x0); x < Math.min(w, r.x0 + r.w); x++) {
       const m = r.at(x, y); if (m <= 0) continue;
       const u = (x * ca + y * sa) / gap, v = (-x * sa + y * ca) / gap, i = Math.floor(u), j = Math.floor(v), q = hash2(i, j, s), pu = i + 0.5 + jitter * ((q & 1023) / 1023 - 0.5), pv = j + 0.5 + jitter * (((q >>> 10) & 1023) / 1023 - 0.5), cx = (pu * ca - pv * sa) * gap, cy = (pu * sa + pv * ca) * gap;
@@ -691,8 +691,8 @@ function sheet(w, h, { seed = 1, ground = '#ffffff' } = {}) {
   }
 
   /** Let every outline stray as a hand does: the picture moved by up to `amount` pixels, wandering over `size`. */
-  function wander({ size = 60, amount = 2, octaves = 2, inside, outside } = {}) {
-    const was = Float32Array.from(px), pass = gate(inside, outside), name = 'wander ' + marks++, A = toothAt(R, toothSpec('wander', { size, octaves, name: name + 'x' })), B = toothAt(R, toothSpec('wander', { size, octaves, name: name + 'y' }));
+  function wander({ size = 60, amount = 2, octaves = 2, inside, outside, name = 'wander ' + marks++ } = {}) {
+    const was = Float32Array.from(px), pass = gate(inside, outside), A = toothAt(R, toothSpec('wander', { size, octaves, name: name + 'x' })), B = toothAt(R, toothSpec('wander', { size, octaves, name: name + 'y' }));
     each((x, y, i) => {
       const g = (pass ? pass(x | 0, y | 0) : 1) * amount * 2; if (g <= 0) return;
       const u = Math.min(w - 1.001, Math.max(0, x - 0.5 + (A(x, y) - 0.5) * g)), v = Math.min(h - 1.001, Math.max(0, y - 0.5 + (B(x, y) - 0.5) * g)), a = u | 0, b = v | 0, s = u - a, t = v - b, o = (b * w + a) * 3, e = a < w - 1 ? 3 : 0, f = b < h - 1 ? w * 3 : 0;
