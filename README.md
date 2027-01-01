@@ -147,8 +147,8 @@ A browser page can load the modules with no install step, from an ES module CDN 
 ```html
 <canvas id="art" width="400" height="300"></canvas>
 <script type="module">
-  import { validate, solve } from 'https://esm.sh/gh/V-Songbird/artifex@v0.6.1/core/piece.js';
-  import { drawFrame } from 'https://esm.sh/gh/V-Songbird/artifex@v0.6.1/core/render.js';
+  import { validate, solve } from 'https://esm.sh/gh/V-Songbird/artifex@v0.7.0/core/piece.js';
+  import { drawFrame } from 'https://esm.sh/gh/V-Songbird/artifex@v0.7.0/core/render.js';
 
   const piece = validate({
     name: 'first',

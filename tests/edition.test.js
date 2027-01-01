@@ -342,9 +342,10 @@ test('a save removes what a stopped save left, never a complete edition, a runni
   assert.deepEqual(stages(), []);
   // Loading this piece waits, so its save stays in the middle until it is stopped.
   write('held.cjs', 'if (process.env.ARTIFEX_TEST_HOLD) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);\n' + read('my piece.cjs'));
+  // The tool itself, not through cli.js: outside Windows, stopping cli.js leaves the tool it started running.
   async function hold(out) {
     const before = stages();
-    const child = spawn(process.execPath, [path.resolve(__dirname, '../tools/cli.js'), 'edition', 'held.cjs', '--out', out], { cwd, env: { ...process.env, ARTIFEX_TEST_HOLD: '1' }, stdio: 'ignore' });
+    const child = spawn(process.execPath, [path.resolve(__dirname, '../tools/edition.js'), 'held.cjs', '--out', out], { cwd, env: { ...process.env, ARTIFEX_TEST_HOLD: '1' }, stdio: 'ignore' });
     const closed = once(child, 'close');
     const stop = async () => { child.kill('SIGKILL'); await closed; };
     t.after(stop);
