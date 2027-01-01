@@ -3,8 +3,8 @@
 // The js samples in the runtime skill (SKILL.md and the reference docs) are what an
 // agent copies into a piece. This test runs them, so a sample that throws fails CI.
 //
-// Which samples run: every fenced js block, with `artifex/core/<file>`,
-// `artifex/styles/<file>` and `<library root>/<path>` resolved to this repository.
+// Which samples run: every fenced js block, with `art/core/<file>`,
+// `art/styles/<file>` and `<library root>/<path>` resolved to this repository.
 // Each runs alone in a child process with a timeout, as the body of a function,
 // so a hanging sample fails fast and one sample cannot leak into the next.
 //
@@ -24,7 +24,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
-const SKILL = path.join(ROOT, 'skills', 'artifex');
+const SKILL = path.join(ROOT, 'skills', 'art');
 const TIMEOUT = 20000;
 
 // How many samples run clean today; a sample that drops to a fragment changes it.
@@ -54,8 +54,8 @@ function child() {
   const join = (...parts) => require('node:path').join(root, ...parts);
   const resolve = (spec) => {
     let match;
-    if ((match = /^artifex\/core\/(.+)$/.exec(spec))) return join('core', match[1]);
-    if ((match = /^artifex\/styles\/(.+)$/.exec(spec))) return join('skills', 'artifex', 'styles', match[1]);
+    if ((match = /^art\/core\/(.+)$/.exec(spec))) return join('core', match[1]);
+    if ((match = /^art\/styles\/(.+)$/.exec(spec))) return join('skills', 'art', 'styles', match[1]);
     if ((match = /^<library root>\/(.+)$/.exec(spec))) return join(match[1]);
     return spec;
   };
@@ -92,7 +92,7 @@ const isFragment = (result) => result.kind === 'syntax' || result.kind === 'unde
 function docs() {
   const reference = fs.readdirSync(path.join(SKILL, 'reference')).filter((name) => name.endsWith('.md')).sort();
   return ['SKILL.md', ...reference.map((name) => 'reference/' + name)].map((name) => ({
-    doc: 'skills/artifex/' + name,
+    doc: 'skills/art/' + name,
     samples: extractSamples(fs.readFileSync(path.join(SKILL, name), 'utf8')),
   }));
 }
@@ -150,25 +150,25 @@ test('extractSamples reads js fences, indented ones too, with their heading, and
   ]);
 });
 
-test('a sample that runs clean is ok, and artifex/core, artifex/styles and <library root> resolve to the repository', () => {
+test('a sample that runs clean is ok, and art/core, art/styles and <library root> resolve to the repository', () => {
   const ok = runSample([
-    "const { clamp01 } = require('artifex/core/num.js');",
+    "const { clamp01 } = require('art/core/num.js');",
     "const { loadExternal } = require('<library root>/tools/piece-input.js');",
-    "const styles = require('artifex/styles/builtin.json');",
+    "const styles = require('art/styles/builtin.json');",
     "if (clamp01(2) !== 1 || typeof loadExternal !== 'function' || !styles) throw new Error('wrong module');",
   ].join('\n'));
   assert.equal(ok.kind, 'ok', ok.message);
 });
 
 test('a broken sample fails: it calls a core function that does not exist', () => {
-  const result = runSample("const { nothingHere } = require('artifex/core/num.js');\nnothingHere(1);");
+  const result = runSample("const { nothingHere } = require('art/core/num.js');\nnothingHere(1);");
   assert.equal(result.kind, 'threw');
   assert.match(result.message, /nothingHere is not a function/);
   assert.ok(!isFragment(result));
 });
 
 test('a broken sample fails: it requires a core module that does not exist', () => {
-  const result = runSample("require('artifex/core/no-such-module.js');");
+  const result = runSample("require('art/core/no-such-module.js');");
   assert.equal(result.kind, 'threw');
 });
 
@@ -189,7 +189,7 @@ test('an undeclared name thrown from inside a required module is broken, not a f
 });
 
 test('a fragment that uses a name it never declares is skipped', () => {
-  const result = runSample("const { lerp } = require('artifex/core/num.js');\nconst y = lerp(400, 120, clock.seconds);");
+  const result = runSample("const { lerp } = require('art/core/num.js');\nconst y = lerp(400, 120, clock.seconds);");
   assert.equal(result.kind, 'undeclared');
   assert.ok(isFragment(result));
 });
@@ -207,7 +207,7 @@ test('a known failure must throw its own error: a different throw fails the chec
   const own = runSample("require('./placeholder.cjs');");
   assert.equal(own.kind, 'threw');
   assert.equal(knownFailureProblem(entry, own), '');
-  const other = runSample("require('artifex/core/no-such-module.js');");
+  const other = runSample("require('art/core/no-such-module.js');");
   assert.equal(other.kind, 'threw');
   assert.match(knownFailureProblem(entry, other), /now throws something else/);
   assert.match(knownFailureProblem(entry, runSample('1;')), /no longer fails/);

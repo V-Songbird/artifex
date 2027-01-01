@@ -16,7 +16,7 @@ const { warmEdge, warmState, launchEdge, holdsProfile, idleFor, watchIdle, main,
 
 // A call the warm Edge must not take goes to withEdge with the same arguments.
 test('warmEdge leaves to a cold Edge every call that could change the page, or with no warm Edge', async () => {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-'));
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'art-warm-test-'));
   try {
     const state = { pid: process.pid, port: 1, profile, version: {} };
     const work = async () => 'work';
@@ -28,7 +28,7 @@ test('warmEdge leaves to a cold Edge every call that could change the page, or w
       assert.deepEqual(calls, [['<p>', options, work]]);
     }
     // A tab another live process holds is busy: the call goes cold too.
-    fs.writeFileSync(path.join(profile, 'artifex-tab.lock'), String(process.pid));
+    fs.writeFileSync(path.join(profile, 'art-tab.lock'), String(process.pid));
     let cold = 0;
     assert.equal(await warmEdge('<p>', {}, work, { cold: async () => { cold++; return 'cold'; }, state }), 'cold');
     assert.equal(cold, 1);
@@ -36,7 +36,7 @@ test('warmEdge leaves to a cold Edge every call that could change the page, or w
 });
 
 test('warmState is null for a missing file and for an Edge that no longer runs', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-warm-test-'));
   try {
     assert.equal(warmState(path.join(dir, 'none.json')), null);
     const file = path.join(dir, 'state.json');
@@ -58,24 +58,24 @@ test('npm run edge refuses anything but start, status or stop', async () => {
 
 // A replay's film is served at /file beside a page loaded for that call alone.
 test('warmEdge takes a fresh call that serves a file, and leaves a reused page\'s file to a cold Edge', async () => {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-'));
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'art-warm-test-'));
   try {
     const state = { pid: process.pid, port: 1, profile, version: {} };
-    const used = path.join(profile, 'artifex-last-use');
+    const used = path.join(profile, 'art-last-use');
     const cold = async () => 'cold';
     await warmEdge('<p>', { file: Buffer.from('film') }, async () => 'work', { cold, state });
     assert.equal(fs.existsSync(used), false, 'a reused page\'s file never takes the tab');
     // Port 1 answers nothing, so the call ends cold, after it took and left the tab.
     await warmEdge('<p>', { file: Buffer.from('film'), fresh: true }, async () => 'work', { cold, state });
     assert.equal(fs.existsSync(used), true, 'a fresh call with a file took the tab');
-    assert.equal(fs.existsSync(path.join(profile, 'artifex-tab.lock')), false, 'and left it');
+    assert.equal(fs.existsSync(path.join(profile, 'art-tab.lock')), false, 'and left it');
   } finally { fs.rmSync(profile, { recursive: true, force: true }); }
 });
 
 test('a warm Edge stops itself after idleMs without a call, never while a call holds its tab', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-warm-test-'));
   try {
-    const file = path.join(dir, 'state.json'), used = path.join(dir, 'artifex-last-use'), lock = path.join(dir, 'artifex-tab.lock');
+    const file = path.join(dir, 'state.json'), used = path.join(dir, 'art-last-use'), lock = path.join(dir, 'art-tab.lock');
     const state = { pid: process.pid, port: 1, profile: dir, version: {} };
     fs.writeFileSync(file, JSON.stringify(state));
     fs.writeFileSync(used, '');
@@ -190,7 +190,7 @@ test('elsewhere than on Windows a script\'s own browser that does not close is k
 });
 
 test('elsewhere than on Windows a browser holds its profile while its process runs on it, whatever lock a crash left', (t) => {
-  const profile = '/tmp/artifex-browser-1-a', line = '/opt/msedge\0--user-data-dir=' + profile + '\0--headless=new\0';
+  const profile = '/tmp/art-browser-1-a', line = '/opt/msedge\0--user-data-dir=' + profile + '\0--headless=new\0';
   const holds = (text, platform = 'linux') => holdsProfile({ pid: 7, profile }, { platform, line: (pid) => { assert.equal(pid, 7); return text; } });
   let lock = 'host-7';
   t.mock.method(fs, 'readlinkSync', () => lock);
@@ -204,9 +204,9 @@ test('elsewhere than on Windows a browser holds its profile while its process ru
 });
 
 test('watchIdle releases its tab lock in try/finally when close throws', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-warm-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const file = path.join(dir, 'state.json'), used = path.join(dir, 'artifex-last-use'), lock = path.join(dir, 'artifex-tab.lock');
+  const file = path.join(dir, 'state.json'), used = path.join(dir, 'art-last-use'), lock = path.join(dir, 'art-tab.lock');
   const state = { pid: process.pid, port: 1, profile: dir, version: {} };
   fs.writeFileSync(file, JSON.stringify(state));
   fs.writeFileSync(used, '');
@@ -231,7 +231,7 @@ test('watchIdle releases its tab lock in try/finally when close throws', async (
 });
 
 test('warmEdge null-guards empty or non-page /json/list responses and falls back to cold Edge', async (t) => {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-'));
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'art-warm-test-'));
   t.after(() => fs.rmSync(profile, { recursive: true, force: true }));
   let body = '[]';
   let statusCode = 200;
@@ -253,14 +253,14 @@ test('warmEdge null-guards empty or non-page /json/list responses and falls back
     });
     assert.equal(out, 'cold', `${code} ${payload}`);
     assert.equal(coldCalls, 1);
-    assert.equal(fs.existsSync(path.join(profile, 'artifex-tab.lock')), false, 'tab lock is released after fallback');
+    assert.equal(fs.existsSync(path.join(profile, 'art-tab.lock')), false, 'tab lock is released after fallback');
   }
 });
 
 // A warm browser whose graphics process is a real one, `graphics`, that a test ends; `file` names it as start does.
 // Its page draws once `onDrawing` settles. With `stuck` closing it fails, and with `unlisted` it lists no graphics process.
 async function warmBrowser(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-')), profile = path.join(dir, 'profile'), page = {};
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-warm-test-')), profile = path.join(dir, 'profile'), page = {};
   const warm = { profile, file: path.join(dir, 'state.json'), asked: 0, loads: 0, said: [], cold: [], closed: [] };
   fs.mkdirSync(profile);
   const stand = () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
@@ -278,16 +278,16 @@ async function warmBrowser(t) {
     async send(method, { expression } = {}) {
       if (method === 'Page.navigate') { warm.loads++; delete page.key; return {}; }
       if (expression === edge.SAME_RASTER) await warm.onDrawing?.(signal);
-      const set = /^globalThis\.__artifexWarmKey = (.*)$/.exec(expression ?? '');
+      const set = /^globalThis\.__artWarmKey = (.*)$/.exec(expression ?? '');
       if (set) page.key = JSON.parse(set[1]);
-      return { result: { value: expression === 'globalThis.__artifexWarmKey || null' ? page.key ?? null : true } };
+      return { result: { value: expression === 'globalThis.__artWarmKey || null' ? page.key ?? null : true } };
     },
   }));
   const state = { pid: process.pid, port: server.address().port, profile, version: { webSocketDebuggerUrl: 'ws://127.0.0.1:1/browser' } };
   fs.writeFileSync(warm.file, JSON.stringify(state));
   warm.port = state.port;
   const cold = async (html, options, work) => { warm.cold.push(options); return 'cold ' + await work(); };
-  warm.held = () => fs.existsSync(path.join(profile, 'artifex-tab.lock'));
+  warm.held = () => fs.existsSync(path.join(profile, 'art-tab.lock'));
   const close = async (closing, options) => { warm.closed.push([closing.pid, options, warm.held() ? 'tab held' : 'tab free']); if (warm.stuck) throw new Error('edge: could not stop its browser, process 7'); };
   warm.call = (work) => warmEdge('<p>', { command: 'still' }, work, { cold, state, close });
   return warm;
@@ -375,7 +375,7 @@ test('of two calls that meet a tab lock a stopped call left, one takes the tab, 
   // The last thing a call looks at before it judges the lock: the process it names, or its age when it names none.
   for (const [left, look] of [[String(ended), 'readFileSync'], ['', 'statSync']]) {
     await t.test(left ? 'a lock that names an ended process' : 'a lock that names no process', async (t) => {
-      const warm = await warmBrowser(t), lock = path.join(warm.profile, 'artifex-tab.lock'), real = fs[look];
+      const warm = await warmBrowser(t), lock = path.join(warm.profile, 'art-tab.lock'), real = fs[look];
       fs.writeFileSync(lock, left);
       fs.utimesSync(lock, 1000, 1000);
       let met = false, second;
@@ -393,7 +393,7 @@ test('of two calls that meet a tab lock a stopped call left, one takes the tab, 
 });
 
 test('a tab lock that names no process is another call\'s until it is 5 seconds old', async (t) => {
-  const warm = await warmBrowser(t), lock = path.join(warm.profile, 'artifex-tab.lock');
+  const warm = await warmBrowser(t), lock = path.join(warm.profile, 'art-tab.lock');
   let now = 1000000;
   t.mock.method(Date, 'now', () => now);
   fs.writeFileSync(lock, '');
@@ -493,7 +493,7 @@ test('elsewhere launchEdge ends the whole group of the process whose launch fail
 });
 
 test('a launch that failed ends what the process it started had started too, such as the browser behind a script', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-')), file = path.join(dir, 'pid'), browser = () => Number(fs.readFileSync(file, 'utf8'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-warm-test-')), file = path.join(dir, 'pid'), browser = () => Number(fs.readFileSync(file, 'utf8'));
   const alive = () => { try { process.kill(browser(), 0); return true; } catch { return false; } };
   t.after(() => { try { process.kill(browser(), 'SIGKILL'); } catch { /* it has ended */ } fs.rmSync(dir, { recursive: true, force: true }); });
   const script = `const fs = require('node:fs'), file = ${JSON.stringify(file)};
@@ -510,7 +510,7 @@ test('a warm Edge takes only the calls whose environment chooses the browser it 
   const { state, asked } = await launched(t);
   const looks = async () => { asked.length = 0; assert.equal(await warmEdge('<p>', {}, async () => 'warm', { state, cold: async () => 'cold' }), 'cold'); return asked.includes('/json/list'); };
   assert.equal(await looks(), true, 'the settings it was started with');
-  for (const [name, value] of [['EDGE_PATH', 'X:/another.exe'], ['CHROME_PATH', 'X:/another.exe'], ['PUPPETEER_EXECUTABLE_PATH', 'X:/another.exe'], ['ARTIFEX_BROWSER_ARGS', '--disable-accelerated-2d-canvas']]) {
+  for (const [name, value] of [['EDGE_PATH', 'X:/another.exe'], ['CHROME_PATH', 'X:/another.exe'], ['PUPPETEER_EXECUTABLE_PATH', 'X:/another.exe'], ['ART_BROWSER_ARGS', '--disable-accelerated-2d-canvas'], ['ARTIFEX_BROWSER_ARGS', '--disable-accelerated-2d-canvas']]) {
     const before = process.env[name];
     process.env[name] = value;
     try { assert.equal(await looks(), false, name); } finally { if (before === undefined) delete process.env[name]; else process.env[name] = before; }
@@ -532,7 +532,7 @@ test('edge start leaves the folder it was run in free to rename or delete', asyn
 
 // Runs `edge start` in `count` processes at once, whose launch takes half a second and gives this process's id: what each printed, and what they launched and watched.
 async function startsAtOnce(t, count, before = () => {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-')), file = path.join(dir, 'state.json');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-warm-test-')), file = path.join(dir, 'state.json');
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   before(file);
   const script = `const fs = require('node:fs'), path = require('node:path'), { main } = require(${JSON.stringify(path.join(__dirname, '..', 'tools', 'warm-edge.js'))});
@@ -574,7 +574,7 @@ test('of several edge starts at once one launches a browser and its watcher, and
 });
 
 test('edge stop waits for a start under way and closes its browser, and the idle watcher closes none meanwhile', async (t) => {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-browser-warm-')), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-test-')), file = path.join(dir, 'state.json');
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'art-browser-warm-')), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-warm-test-')), file = path.join(dir, 'state.json');
   t.after(() => { for (const one of [profile, dir]) fs.rmSync(one, { recursive: true, force: true }); });
   const state = { pid: process.pid, port: 1, profile, version: { webSocketDebuggerUrl: 'ws://127.0.0.1:1/browser' } }, said = [], log = (line) => said.push(line);
   let launched;
@@ -588,7 +588,7 @@ test('edge stop waits for a start under way and closes its browser, and the idle
   assert.deepEqual([fs.readdirSync(dir), fs.existsSync(profile)], [[], false]);
   // A command holds the state file: the watcher waits, however long the browser has been idle.
   fs.mkdirSync(profile);
-  fs.writeFileSync(path.join(profile, 'artifex-last-use'), '');
+  fs.writeFileSync(path.join(profile, 'art-last-use'), '');
   fs.writeFileSync(file, JSON.stringify(state));
   fs.writeFileSync(file + '.lock', String(process.pid));
   const did = [];
@@ -597,7 +597,7 @@ test('edge stop waits for a start under way and closes its browser, and the idle
   // A call that ends just after the watcher found the browser idle counts: it waits again.
   fs.writeFileSync(file, JSON.stringify(state));
   let clock = Date.now() + 1e6, asked = 0;
-  const now = () => { if (asked++ === 1) fs.utimesSync(path.join(profile, 'artifex-last-use'), clock / 1000, clock / 1000); return clock; };
+  const now = () => { if (asked++ === 1) fs.utimesSync(path.join(profile, 'art-last-use'), clock / 1000, clock / 1000); return clock; };
   did.length = 0;
   await watchIdle(1000, { file, now, wait: async (ms) => { did.push('wait'); clock += ms; }, close: async () => { did.push('close'); } });
   assert.deepEqual(did, ['wait', 'close']);
@@ -612,7 +612,7 @@ test('launchEdge names its profile by its owner, and on a launch timeout stops i
       try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
     }
   });
-  for (const [owner, name] of [[undefined, /^artifex-browser-warm-/], [4242, /^artifex-browser-4242-/]]) {
+  for (const [owner, name] of [[undefined, /^art-browser-warm-/], [4242, /^art-browser-4242-/]]) {
     spawnedPid = null;
     await assert.rejects(
       launchEdge({
@@ -645,7 +645,7 @@ test('warm-edge CLI supports -h, --help, and --json records on success and refus
     assert.equal(r.stdout.trim(), USAGE);
   }
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-warm-cli-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-warm-cli-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'state.json');
 

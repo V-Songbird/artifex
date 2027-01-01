@@ -827,12 +827,12 @@ test('external core/medium.js bundles include core/webgpu-preview.js for stepGpu
   const { loadExternal } = require('../tools/piece-input.js');
   const { pageModules, bundle, checkResolvable } = require('../tools/build-page.js');
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-medium-gpu-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-medium-gpu-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'medium-gpu.cjs');
   fs.writeFileSync(file, [
     "'use strict';",
-    "const { medium, pigment } = require('artifex/core/medium.js');",
+    "const { medium, pigment } = require('art/core/medium.js');",
     "const ink = pigment('#2b3a9c');",
     'module.exports = {',
     "  name: 'medium-gpu',",

@@ -9,7 +9,7 @@ related_files: ["core/medium.js", "core/colour.js", "core/layer.js", "core/image
 `core/medium.js` keeps a sheet of paper as a grid of cells and lets a piece act on it in order: wet it, wash it, stroke it, tilt it, let it dry, paint into it. Each call leaves the sheet changed for the next, so a stroke into a wet wash bleeds and a stroke over dried paint lies on top. The picture is what the sheet holds when the piece asks for it.
 
 ```js
-const { medium, pigment } = require('artifex/core/medium.js');
+const { medium, pigment } = require('art/core/medium.js');
 const sheet = medium({ width: 960, height: 540, cell: 1, seed: 7, paper: { grain: 7, tooth: 0.55 } });
 const ultra = pigment('#2b3a9c', { granulation: 0.8, staining: 0.2, density: 0.7 });
 sheet.wash([[330, 40], [620, 40], [620, 240], [330, 240]], { water: 1.2 });   // clean water
@@ -199,13 +199,13 @@ turns. An internal construction boundary does not require a visible contour.
 Keep light and shadow paint optically separate when
 mixing would close their value gap. Public `paint` snapshots or a dry-brush
 mark over colored masses, such as one built on `bristles` in
-[`kit.js`](../../skills/artifex/styles/kit.js), can both supply marks; choose the one that serves the material. Turn
+[`kit.js`](../../skills/art/styles/kit.js), can both supply marks; choose the one that serves the material. Turn
 strokes around rounded forms and carry fold directions through changes of plane.
 Reserve stronger accents for a reason; texture need not cover every region.
 
 Preserve the value groups, not necessarily the visible flat fills of the study.
 In charcoal or pencil, construct those groups with overlapping broken marks;
-`bristles` in [`kit.js`](../../skills/artifex/styles/kit.js) breaks a stroke
+`bristles` in [`kit.js`](../../skills/art/styles/kit.js) breaks a stroke
 on the paper's tooth. Judge the resulting coverage: sparse dark marks
 over light paper can lighten a shadow even when their pigment color is correct.
 
@@ -257,9 +257,9 @@ crossing are shared data. `outline` constructs the whole band once;
 `intersection` assigns the visible parts to their respective planes.
 
 ```js
-const { spline } = require('artifex/core/geom.js');
-const { outline } = require('artifex/core/path.js');
-const { intersection } = require('artifex/core/clip.js');
+const { spline } = require('art/core/geom.js');
+const { outline } = require('art/core/path.js');
+const { intersection } = require('art/core/clip.js');
 const seam = [[50, 130], [240, 160]];
 const crossing = [145, 145]; // Midpoint of this seam.
 const planes = [
@@ -376,7 +376,7 @@ Review wrist direction, thumb/finger grouping, elbow silhouette and apparent
 limb volume in the preparation, contact and release poses before painting the
 whole sequence. Keep this drawing review separate from the contact-coordinate check.
 See [authored time](piece-api.md#authored-time) and
-[motion and armature](../../skills/artifex/reference/contract.md#motion-and-armature).
+[motion and armature](../../skills/art/reference/contract.md#motion-and-armature).
 
 Build a static background once, then construct each painted drawing during
 `build`. Reuse pigment objects, a stable paper seed and stable logical mark
@@ -387,7 +387,7 @@ Inspect their motion. Discard each mutable sheet after copying its rendered
 pixels, and budget retained RGBA drawings at four bytes per cell each.
 
 For a three-second, 24 fps film, 72 output frames held in twos need 36 drawings.
-`drawingAt(clock, 2).index` from `artifex/core/time.js` selects their index; it
+`drawingAt(clock, 2).index` from `art/core/time.js` selects their index; it
 does not generate in-between drawings. Publish separate `Uint8Array` image
 buffers and let `draw` select and display one. Drawing or scrubbing must not
 advance `step`, `dry` or `cure`. Optical backdrops preserve appearance, not the
@@ -650,7 +650,7 @@ that counter alone.
 Pass a lower sheet's rendered image as `backdrop` when rendering the upper sheet. The upper pigments act on the supplied colors through the existing absorption/scattering model. Untouched pixels retain the lower image's exact bytes, and the upper sheet does not add a second paper surface.
 
 ```js
-const { medium, pigment } = require('artifex/core/medium.js');
+const { medium, pigment } = require('art/core/medium.js');
 const lower = medium({ width: 240, height: 180, seed: 7 });
 const upper = medium({ width: 240, height: 180, seed: 7 });
 lower.wash([[20, 20], [180, 20], [180, 140], [20, 140]], {

@@ -155,7 +155,7 @@ async function doctor(options, { find = findEdge, edge = withEdge, ffmpeg = prob
   return {
     ok: options.need.every((name) => outputs[name].ok),
     tool: 'doctor',
-    artifex: VERSION,
+    art: VERSION,
     node: process.version,
     platform,
     arch: process.arch,
@@ -183,7 +183,7 @@ function formatHuman(record, verbose = false) {
       ? `${browser.version} (${browser.source}: ${browser.path})`
       : `${unanswered(outputs.png.why) ? 'no answer yet' : 'failed to start'} (${browser.source}: ${browser.path})`;
   return [
-    `A·R·T ${record.artifex} | node ${record.node} | ${record.platform} ${record.arch}${record.user.root ? ' (root)' : ''} | ${record.ok ? 'ok' : 'failed'} (${record.ms} ms)`,
+    `A·R·T ${record.art} | node ${record.node} | ${record.platform} ${record.arch}${record.user.root ? ' (root)' : ''} | ${record.ok ? 'ok' : 'failed'} (${record.ms} ms)`,
     `library: ${record.libraryRoot}`,
     `browser: ${browserLine}`,
     'outputs:',

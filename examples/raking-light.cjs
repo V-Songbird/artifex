@@ -11,9 +11,9 @@
 
 'use strict';
 
-const { rng } = require('artifex/core/rand.js');
-const { stroke, clipPolyline, boxOf } = require('artifex/core/path.js');
-const { box, cylinder, loft, place, camera, outlines, bvh } = require('artifex/core/solid.js');
+const { rng } = require('art/core/rand.js');
+const { stroke, clipPolyline, boxOf } = require('art/core/path.js');
+const { box, cylinder, loft, place, camera, outlines, bvh } = require('art/core/solid.js');
 
 const W = 1200;
 const H = 900;

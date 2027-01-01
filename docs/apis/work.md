@@ -20,28 +20,28 @@ related_files:
 
 # Work on a piece in Node
 
-Use `require('artifex-engine')` in a Node project (`work`, `observe`, `view`, `compare`, `open`, `png`, `wav`), or require the files under `tools/` in a checkout. Every function executes only trusted local source and media.
+Use `require('@oscinium/art')` in a Node project (`work`, `observe`, `view`, `compare`, `open`, `png`, `wav`), or require the files under `tools/` in a checkout. Every function executes only trusted local source and media.
 
 | Tool | Export / module | Use it for |
 | --- | --- | --- |
-| `work(input, pin)` | `artifex-engine` (`tools/work.js`) | Open a trusted piece or pinned edition in Node (`info`, `sample`, `batch`, `fork`, `merge`, `undo`, `save`). |
-| `observe(source, jobs, project, config)` | `artifex-engine` (`tools/work.js` / `tools/media.js`) | Measure drawn pixels, offline audio, or interactive ticks across seeds and params in one Edge session. |
-| `open(options)` | `artifex-engine` / `artifex-engine/run` (`tools/run.js`) | Launch one headless Edge browser across sequential `still`, `film`, `frames`, `inspect`, `seeds`, `replay`, and `solve` calls. |
-| `view(file, options, action)` | `artifex-engine` (`tools/view.js`) | Measure or compare trusted local HTML, SVG, PNG, or PCM WAV files (or PNG/WAV `Buffer`s). |
-| `compare(sources, options, action)` | `artifex-engine` (`tools/lib/compare.js`) | Compare 1–12 trusted HTML drafts in a local browser and report distinguishing `steps` and `ties`. |
+| `work(input, pin)` | `@oscinium/art` (`tools/work.js`) | Open a trusted piece or pinned edition in Node (`info`, `sample`, `batch`, `fork`, `merge`, `undo`, `save`). |
+| `observe(source, jobs, project, config)` | `@oscinium/art` (`tools/work.js` / `tools/media.js`) | Measure drawn pixels, offline audio, or interactive ticks across seeds and params in one Edge session. |
+| `open(options)` | `@oscinium/art` / `@oscinium/art/run` (`tools/run.js`) | Launch one headless Edge browser across sequential `still`, `film`, `frames`, `inspect`, `seeds`, `replay`, and `solve` calls. |
+| `view(file, options, action)` | `@oscinium/art` (`tools/view.js`) | Measure or compare trusted local HTML, SVG, PNG, or PCM WAV files (or PNG/WAV `Buffer`s). |
+| `compare(sources, options, action)` | `@oscinium/art` (`tools/lib/compare.js`) | Compare 1–12 trusted HTML drafts in a local browser and report distinguishing `steps` and `ties`. |
 
-For synchronous media encoding without browser startup, `png` and `wav` (`tools/lib/native-write.js`) are also exported on `artifex-engine`.
+For synchronous media encoding without browser startup, `png` and `wav` (`tools/lib/native-write.js`) are also exported on `@oscinium/art`.
 
-These functions open, compare and save pieces and files. To draw a frame yourself, use the modules under `core/`: `require('artifex-engine/core/render.js')` in a project that installed the package, `require('<library root>/core/render.js')` in a checkout, and `require('artifex/core/<file>.js')` only inside a piece, where the tools resolve it. `renderVector` returns the SVG of a piece that declares `'vector'`. A raster-only piece has no `svg` or `paths` in Node, because its pixels need a browser: measure them with `observe`, or save a file with `open`, `art still` or `art film`.
+These functions open, compare and save pieces and files. To draw a frame yourself, use the modules under `core/`: `require('@oscinium/art/core/render.js')` in a project that installed the package, `require('<library root>/core/render.js')` in a checkout, and `require('art/core/<file>.js')` only inside a piece, where the tools resolve it. `renderVector` returns the SVG of a piece that declares `'vector'`. A raster-only piece has no `svg` or `paths` in Node, because its pixels need a browser: measure them with `observe`, or save a file with `open`, `art still` or `art film`.
 
 Frames are counted two ways. `work`, `observe` and `art edition --frame` count from 1. A playhead `t` runs from 0 to 1, and `clock.frame` and a film scaffold's keys count from 0. Frame `f` of a timeline of `n` frames is playhead `(f - 1) / (n - 1)`, or `(f - 1) / n` when it loops, because a loop leaves out the repeated last frame. `art still --at` and `art seeds --at` take seconds.
 
 ## Edit a piece in Node
 
-With `artifex-engine` installed locally, save [the first piece](../../README.md#write-a-piece) as `first.cjs`. Run this in a CommonJS file beside it.
+With `@oscinium/art` installed locally, save [the first piece](../../README.md#write-a-piece) as `first.cjs`. Run this in a CommonJS file beside it.
 
 ```js
-const { work } = require('artifex-engine');
+const { work } = require('@oscinium/art');
 
 async function draw() {
   const w = work('./first.cjs');
@@ -92,7 +92,7 @@ The result includes `directory`, `id`, `recipe`, replay `scope`, the names of pa
 For a one-second piece at 24 frames per second with sound, compare the red channel of the first pixel and the peak of the left channel during each selected frame.
 
 ```js
-const { observe } = require('artifex-engine');
+const { observe } = require('@oscinium/art');
 
 async function compare() {
   const jobs = [7, 8].map(seed => ({ seed, frames: [1, 12, 24], audio: true }));
@@ -117,7 +117,7 @@ Results follow job order. Each gives `scope` (`canvas` or `play`), effective see
 With Microsoft Edge installed, run this separate Node script beside `first.cjs` to print RGB values at `(180, 100)` across two rectangle widths:
 
 ```js
-const { observe } = require('artifex-engine');
+const { observe } = require('@oscinium/art');
 const jobs = [100, 160].map(width => ({ params: { width }, frames: [1] }));
 observe('./first.cjs', jobs, ({ rgba, width }) => {
   const i = 4 * (100 * width + 180);
@@ -127,7 +127,7 @@ observe('./first.cjs', jobs, ({ rgba, width }) => {
 
 ## One browser for a script
 
-`open(options)` is exported on `artifex-engine` (`tools/work.js`) and `artifex-engine/run` (`tools/run.js`). It launches headless Edge once and runs sequential `still`, `film`, `frames`, `inspect`, `seeds`, `replay`, and `solve` calls against that browser session, resolving each to its `--json` tool record. See [one browser for a script](../knowledge/command-line-tools.md#one-browser-for-a-script) for options, refusals, and `close()`.
+`open(options)` is exported on `@oscinium/art` (`tools/work.js`) and `@oscinium/art/run` (`tools/run.js`). It launches headless Edge once and runs sequential `still`, `film`, `frames`, `inspect`, `seeds`, `replay`, and `solve` calls against that browser session, resolving each to its `--json` tool record. See [one browser for a script](../knowledge/command-line-tools.md#one-browser-for-a-script) for options, refusals, and `close()`.
 
 ## Keep an editable delivery
 
@@ -144,7 +144,7 @@ See [editable editions](../knowledge/command-line-tools.md#editable-editions) fo
 
 ## View an existing file
 
-Already have a drawing, a web page or a recording? Run `node tools/view.js assets/icon.png` from a checkout. With `artifex-engine` installed locally, try these commands in the folder holding your files.
+Already have a drawing, a web page or a recording? Run `node tools/view.js assets/icon.png` from a checkout. With `@oscinium/art` installed locally, try these commands in the folder holding your files.
 
 ```shell
 npx --no-install art view drawing.svg --out first.png
@@ -152,12 +152,12 @@ npx --no-install art view revision.svg --against first.png --out second.png
 npx --no-install art view loop.wav --against take.wav --json
 ```
 
-PNG and mono or stereo PCM16 or PCM24 WAV need only Node. For example, `await require('artifex-engine').view('loop.wav', { ranges: [[0, 0.1]] })` measures the first tenth of a second of a recording at least that long. Use trusted, self-contained HTML or SVG with Edge. HTML runs its scripts. SVG loads as an image at intrinsic size. Choose new output names outside saved editions on a local volume that permits hard links.
+PNG and mono or stereo PCM16 or PCM24 WAV need only Node. For example, `await require('@oscinium/art').view('loop.wav', { ranges: [[0, 0.1]] })` measures the first tenth of a second of a recording at least that long. Use trusted, self-contained HTML or SVG with Edge. HTML runs its scripts. SVG loads as an image at intrinsic size. Choose new output names outside saved editions on a local volume that permits hard links.
 
 To inspect a click without writing image files, save this as `look.cjs` beside a trusted `demo.html` with a button. Run `node look.cjs`.
 
 ```js
-const { view } = require('artifex-engine');
+const { view } = require('@oscinium/art');
 
 async function look() {
   const report = await view('demo.html', {}, async ({ input, controls, snap }) => {
@@ -183,10 +183,10 @@ For PNG and WAV inputs, `report.bytes()` returns a fresh Buffer of the exact byt
 
 ## Compare HTML drafts
 
-Run trusted HTML strings directly in a local browser with `artifex-engine` installed. Scripts execute. These buttons look alike and respond identically to a mouse. Only the second responds to touch.
+Run trusted HTML strings directly in a local browser with `@oscinium/art` installed. Scripts execute. These buttons look alike and respond identically to a mouse. Only the second responds to touch.
 
 ```js
-const { compare } = require('artifex-engine');
+const { compare } = require('@oscinium/art');
 const drafts = [
   `<button onpointerdown="if (event.pointerType === 'mouse') this.textContent='Done'">Show</button>`,
   `<button onpointerdown="this.textContent='Done'">Show</button>`,
@@ -227,10 +227,10 @@ JSON serialization of an array omits these extra properties. Save `{ rows, steps
 
 ## Make a PNG or WAV in Node
 
-With `artifex-engine` installed locally, save this as `make.cjs` and run `node make.cjs`. Both functions return new Buffers. The writes below fail if the names already exist.
+With `@oscinium/art` installed locally, save this as `make.cjs` and run `node make.cjs`. Both functions return new Buffers. The writes below fail if the names already exist.
 
 ```js
-const { png, wav } = require('artifex-engine');
+const { png, wav } = require('@oscinium/art');
 const { writeFileSync } = require('node:fs');
 
 const rgb = Uint8Array.of(255, 0, 0, 0, 0, 255);
@@ -242,7 +242,7 @@ writeFileSync('tone.wav', wav(48000, [tone], { bits: 24 }), { flag: 'wx' });
 Save the next example as `edit.cjs` beside those files and run `node edit.cjs`. Each call to `rgba()` or `samples()` gives you a fresh copy. For exact audio comparisons, `pcm()` returns signed integers in one `Int16Array` per channel for 16 bits or one `Int32Array` per channel for 24 bits.
 
 ```js
-const { view, png, wav } = require('artifex-engine');
+const { view, png, wav } = require('@oscinium/art');
 const { writeFileSync } = require('node:fs');
 
 async function edit() {
@@ -269,10 +269,10 @@ The examples above create a picture and a recording, then edit fresh copies of t
 
 Pass an encoded PNG or WAV Buffer to `view` as the input, as `against`, or both. You can also compare HTML or SVG captures against a PNG Buffer. Each Buffer is copied on input. Its record contains only `sha256`. For a PNG or WAV file or Buffer, each `report.bytes()` returns an independent copy of the measured encoding. JSON omits the bytes.
 
-For example, check a draft before saving it in a CommonJS file with `artifex-engine` installed locally.
+For example, check a draft before saving it in a CommonJS file with `@oscinium/art` installed locally.
 
 ```js
-const { view, png } = require('artifex-engine');
+const { view, png } = require('@oscinium/art');
 const { writeFileSync } = require('node:fs');
 
 async function save() {

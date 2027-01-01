@@ -21,8 +21,8 @@ Read with [the core skill](../SKILL.md) and the [soundtrack API](../../../docs/a
 `bars({ bpm, beats, start, swing })` (`core/time.js`) and `core/score.js` (`hertz` in `core/sound.js` converts MIDI to Hz):
 
 ```js
-const { bars } = require('artifex/core/time.js');
-const { barCuts, euclid, scale, extendChord, lead, express, phraseGrid } = require('artifex/core/score.js');
+const { bars } = require('art/core/time.js');
+const { barCuts, euclid, scale, extendChord, lead, express, phraseGrid } = require('art/core/score.js');
 const grid = bars({ bpm: 120, beats: 4, swing: 0.2 });
 const cuts = barCuts([3.8, 4.2], { bpm: 120, beats: 4 });
 const voiced = lead([48, 55, 62, 67], extendChord({ root: 5, minor: true }, '7'));

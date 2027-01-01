@@ -11,7 +11,7 @@
 
 'use strict';
 
-const { validate, solve, clockAt, PieceError, SESSION, VERSION } = require('./piece.js');
+const { validate, solve, clockAt, PieceError, SESSION, VERSION, madeBy } = require('./piece.js');
 const { rng } = require('./rand.js');
 const { digest: bytesDigest } = require('./image.js');
 const { sumInto, voice, pluck, formant, bowed, reed, impact, shaker, friction, bubble, wind, chip, ambience, room } = require('./sound.js');
@@ -667,7 +667,7 @@ function checkSession(p, file) {
   const no = (cause) => new PieceError('session: ' + cause);
   if (!file || typeof file !== 'object' || Array.isArray(file)) throw no('a session is a JSON object, as the page\'s save session writes it');
   if (file.piece !== p.name) throw no(`the session is of piece ${JSON.stringify(file.piece)}, not ${p.name}`);
-  if (file.artifex !== VERSION) throw no(`the session was made by A·R·T ${JSON.stringify(file.artifex)} and this is ${VERSION}; run it with that version`);
+  if (madeBy(file) !== VERSION) throw no(`the session was made by A·R·T ${JSON.stringify(madeBy(file))} and this is ${VERSION}; run it with that version`);
   if (file.hz !== p.play.hz) throw no(`the session ticks ${JSON.stringify(file.hz)} times a second and ${p.name} ticks ${p.play.hz}`);
   if (!file.size || file.size.w !== p.size.w || file.size.h !== p.size.h) {
     throw no(`the session was played at ${JSON.stringify(file.size)} and ${p.name} draws at ${JSON.stringify({ w: p.size.w, h: p.size.h })}`);
@@ -817,7 +817,7 @@ function film(piece, file, name = null, opt = {}) {
   // The cues are the session's: played once to its end, here, to find them.
   const cues = rerun(p, file).sounds;
   return validate({
-    [Symbol.for('artifex.sourceDigest')]: p[Symbol.for('artifex.sourceDigest')],
+    [Symbol.for('art.sourceDigest')]: p[Symbol.for('art.sourceDigest')],
     name: p.name, size: { w: p.size.w, h: p.size.h }, seed: file.seed, params, outputs: p.outputs.slice(),
     ...(p.images && { images: p.images }),
     ...(p.finish && { finish: p.finish }),

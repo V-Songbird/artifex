@@ -103,11 +103,11 @@ Import these three from `core/spatial.js`, kept apart from `core/geom.js` like `
 
 Too few points, a bad `bounds` or a bad `R` or `name` throws `TypeError` naming the function; a non-finite point throws the same `geometry:` error as `core/geom.js`; a bad radius or precision throws `RangeError` naming the function.
 
-The sample requires `artifex/core/...`, which the A·R·T tools resolve for a piece they load; a plain Node `require` does not, so load such a piece with `loadExternal` ([external pieces](../knowledge/command-line-tools.md#external-pieces)).
+The sample requires `art/core/...`, which the A·R·T tools resolve for a piece they load; a plain Node `require` does not, so load such a piece with `loadExternal` ([external pieces](../knowledge/command-line-tools.md#external-pieces)).
 
 ```js
-const { rng } = require('artifex/core/rand.js');
-const { pointIndex, innerCircle, poissonDisk } = require('artifex/core/spatial.js');
+const { rng } = require('art/core/rand.js');
+const { pointIndex, innerCircle, poissonDisk } = require('art/core/spatial.js');
 const pts = poissonDisk(rng(3), 'seeds', [0, 0, 200, 100], 8);
 const near = pointIndex(pts).within(pts[0], 20); // 0, pts[0] itself, and its neighbours' indices
 innerCircle([[0, 0], [100, 0], [100, 60], [0, 60]], [[[20, 10], [50, 10], [50, 50], [20, 50]]], 0.01);

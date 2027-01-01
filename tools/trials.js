@@ -57,7 +57,7 @@ function trials(source, base = {}) {
   const frames = frameCount(piece);
   const vector = piece.outputs.includes('vector');
   const scope = { state: true, paths: vector, pixels: false, audio: false };
-  const sourceDigest = piece[Symbol.for('artifex.sourceDigest')];
+  const sourceDigest = piece[Symbol.for('art.sourceDigest')];
 
   const opened = modules.map(({ file }) => ({ file, digest: fingerprint(file) }));
 

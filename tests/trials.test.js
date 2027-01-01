@@ -10,7 +10,7 @@ const { renderVector } = require('../core/render.js');
 const { loadExternal } = require('../tools/piece-input.js');
 
 function fixture(t, vector = true) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-trials-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-trials-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'work.cjs');
   fs.writeFileSync(path.join(dir, 'unit.json'), '2');

@@ -12,8 +12,8 @@ Read with [the core skill](../SKILL.md), [geometry](../../../docs/apis/geometry.
 Compile variable-width marks to closed polygons via `outline(pts, width, options)` (`core/path.js`), painted with `fill` (`nonzero`, never `evenodd` or `stroke`):
 
 ```js
-const { fill, outline } = require('artifex/core/path.js');
-const { resample } = require('artifex/core/geom.js');
+const { fill, outline } = require('art/core/path.js');
+const { resample } = require('art/core/geom.js');
 fill(g, outline(resample(pts, 2), (u) => 6 * 4 * u * (1 - u)));
 ```
 
@@ -24,7 +24,7 @@ fill(g, outline(resample(pts, 2), (u) => 6 * 4 * u * (1 - u)));
 - **Smoothing and fitting (`core/geom.js`).** `chaikin` cuts corners inside the hull; `catmullRom(pts, samples, close, { alpha: 0.5 })` interpolates vertices without cusps; `spline(pts, spacing, { corners, close, alpha })` preserves sharp `corners`; `hobby(pts, { close })` solves curvature-continuous cubics for `bezier`; `fitBezier(pts, tolerance, { corners })` fits cubics to noisy samples:
 
 ```js
-const { fitBezier, bezier } = require('artifex/core/geom.js');
+const { fitBezier, bezier } = require('art/core/geom.js');
 const samples = Array.from({ length: 40 }, (_, i) => [i * 4, Math.sin(i * 0.2) * 20]);
 const clean = bezier(fitBezier(samples, 1.5), 2);
 if (clean.length < 2) throw new Error('expected sampled curve');

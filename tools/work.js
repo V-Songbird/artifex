@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
-const { frameIndex, VERSION } = require('../core/piece.js');
+const { frameIndex, VERSION, madeBy } = require('../core/piece.js');
 const { main, inspect, checkReceipt, carry } = require('./edition.js');
 const { trials } = require('./trials.js');
 
@@ -11,8 +11,8 @@ function pinned(directory, id) {
   if (!id) throw new Error('work: supply the separately saved edition receipt SHA-256');
   const saved = inspect(directory, id);
   if (saved.recipe.session) throw new Error('work: open an edition without a recording');
-  if (saved.recipe.artifex !== VERSION) {
-    throw new Error('work: A·R·T ' + saved.recipe.artifex + ' saved this edition and this is ' + VERSION + '. Save it again with art edition --from, which says what changed, and open that one');
+  if (madeBy(saved.recipe) !== VERSION) {
+    throw new Error('work: A·R·T ' + madeBy(saved.recipe) + ' saved this edition and this is ' + VERSION + '. Save it again with art edition --from, which says what changed, and open that one');
   }
   return saved;
 }

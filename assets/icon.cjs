@@ -1,4 +1,4 @@
-// The Artifex icon: the Compass Swift, a swift in a steep climb built from
+// The A·R·T icon: the Compass Swift, a swift in a steep climb built from
 // compass arcs and Bezier curves only, made to be read at 48 pixels as well as
 // at 1024. assets/icon.png and assets/icon.svg are this piece at seed 1; from
 // the repository root, draw them again with
@@ -26,8 +26,8 @@
 
 'use strict';
 
-const { path } = require('artifex/styles/kit.js');
-const { bezier } = require('artifex/core/geom.js');
+const { path } = require('art/styles/kit.js');
+const { bezier } = require('art/core/geom.js');
 
 const S = 1024;
 const CLIMB = 38 * Math.PI / 180;   // the body's axis above the horizon
@@ -116,7 +116,7 @@ function draw(g, s) {
 }
 
 module.exports = {
-  name: 'artifex-icon',
+  name: 'art-icon',
   size: { w: S, h: S },
   seed: 1,
   outputs: ['raster', 'vector'],

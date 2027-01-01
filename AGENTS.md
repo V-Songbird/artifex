@@ -1,25 +1,25 @@
 # A·R·T
 
-The workshop where a coding agent makes pictures, animations and films: asked for in a sentence, delivered as a finished file, changed one thing at a time. [What A·R·T is](docs/knowledge/artifex.md) holds its purpose, its four promises, its limits and the rule for adding anything.
+The workshop where a coding agent makes pictures, animations and films: asked for in a sentence, delivered as a finished file, changed one thing at a time. [What A·R·T is](docs/knowledge/art.md) holds its purpose, its four promises, its limits and the rule for adding anything.
 
 In code it is a library, a command line and an agent skill around one idea, the *piece*: a seeded `.cjs` file that renders to a page, PNG, SVG and an MP4 film with sound. CommonJS on Node 22 or later, pinned in [`.nvmrc`](.nvmrc). Nothing to install or build: no dependencies, no compile step. Run every command from the repository root.
 
 ## Start here
 
-- Before proposing, adding or removing a feature: [What may be added](docs/knowledge/artifex.md#what-may-be-added).
-- Before changing a piece field, validation or rendering behaviour: [the piece API](docs/apis/piece-api.md), then [the runtime skill](skills/artifex/SKILL.md); `FIELDS` in [`core/piece.js`](core/piece.js) is the contract both describe.
+- Before proposing, adding or removing a feature: [What may be added](docs/knowledge/art.md#what-may-be-added).
+- Before changing a piece field, validation or rendering behaviour: [the piece API](docs/apis/piece-api.md), then [the runtime skill](skills/art/SKILL.md); `FIELDS` in [`core/piece.js`](core/piece.js) is the contract both describe.
 - Before running a command not listed below, or a flag you have not used: [the full command reference](docs/knowledge/development.md#commands) and [command-line tools](docs/knowledge/command-line-tools.md).
 - Before choosing which tests prove a change, or claiming a browser, export or visual result: [verifying changes](docs/knowledge/verification.md#focused-checks-by-area).
-- Before changing `kit.js`, `paint.js`, `render.js` or style packs: [the style catalog](skills/artifex/styles/catalog.md) and [style packs](docs/apis/style-packs.md).
+- Before changing `kit.js`, `paint.js`, `render.js` or style packs: [the style catalog](skills/art/styles/catalog.md) and [style packs](docs/apis/style-packs.md).
 
 ## Rules that outrank everything
 
 - Every change improves one of the four promises (you ask, you correct it, you come back, you doubt it) or keeps one working. What improves none is not added.
 - `main` is the only line of development. Work lands on it whole, with its tests and docs, or is dropped with its reason; no branch, draft or worktree is kept as a place for ideas.
-- Pure-tool neutrality: shared helpers, `tools/` and `skills/artifex/` assume nothing about subject matter AND prescribe no art direction, composition, palette, lighting, anatomy, story structure or authoring ceremony ([subject neutrality](docs/knowledge/subject-neutrality.md)). Tools and scaffolds validate mathematical, contract and accessibility invariants only, never throwing on an aesthetic choice unless the piece asks with `LINT`; `skills/artifex/` documents engine APIs and CLI flags only (under 54,000 bytes of Markdown in `SKILL.md` and `reference/` together, enforced in `tests/skill-limits.test.js`).
+- Pure-tool neutrality: shared helpers, `tools/` and `skills/art/` assume nothing about subject matter AND prescribe no art direction, composition, palette, lighting, anatomy, story structure or authoring ceremony ([subject neutrality](docs/knowledge/subject-neutrality.md)). Tools and scaffolds validate mathematical, contract and accessibility invariants only, never throwing on an aesthetic choice unless the piece asks with `LINT`; `skills/art/` documents engine APIs and CLI flags only (under 54,000 bytes of Markdown in `SKILL.md` and `reference/` together, enforced in `tests/skill-limits.test.js`).
 - External piece pages bundle only reached modules (`reach()`), never all `core/` or `examples/`, so delivered output stays lean against standalone HTML.
-- When the public contract changes, `FIELDS`, [the piece API](docs/apis/piece-api.md) and [the runtime skill](skills/artifex/SKILL.md) with its references change together.
-- **The product is A·R·T and its command is `art`; `artifex` stays where saved work depends on it.** Never rename `artifex/core`, `artifex/styles` and `artifex-engine` imports, the marks inside saved files, `~/.artifex`, `ARTIFEX_` settings or the `artifex` command: [which names stay](docs/knowledge/development.md#plugin-metadata).
+- When the public contract changes, `FIELDS`, [the piece API](docs/apis/piece-api.md) and [the runtime skill](skills/art/SKILL.md) with its references change together.
+- **The product is A·R·T, its command is `art` and its npm package is `@oscinium/art`.** What was saved or written under its first name, `artifex`, is still read: never remove a reader listed in [the first name](docs/knowledge/development.md#the-first-name), nor change the word that salts the seeds in `core/rand.js`.
 - Public files never link to or depend on private working records; `tests/skill-links.test.js` lists those folders and refuses such a link.
 - The open library ships no named style and no showcase site: `builtin.json` stays empty (`tests/styles.test.js` checks it). Styles come as style packs.
 
@@ -51,8 +51,8 @@ In code it is a library, a command line and an agent skill around one idea, the 
 | `examples/` | Registered example pieces, listed in `examples/index.js`; the tools find them by that name. |
 | `tools/` | Every `npm run` and `art` command: `cli.js`, page build, Edge checks, `work.js`, `run.js`, `edition.js`, `view.js`, seeds, film, still, replay, stitch, styles. `tools/fixtures/` holds the three pieces `npm run browser` draws (`flash-film.cjs`, `image-piece.cjs`, `play-piece.cjs`), plus four test-only `*-probe.cjs` fixtures excluded from npm packs, since installs leave out `tests/`. |
 | `tests/` | Node tests (`*.test.js`), fixtures in `tests/fixtures/`, mutations in `tests/negative.js`. |
-| `skills/artifex/` | The runtime skill (`SKILL.md`), its `reference/` docs, the film scaffold. |
-| `skills/artifex/styles/` | The style catalog, the shared helpers `kit.js`, the painting sheet `paint.js` and the 3D path tracer `render.js` (its graphics card half is `render-gpu.js`) with their guides, and an empty `builtin.json`. |
+| `skills/art/` | The runtime skill (`SKILL.md`), its `reference/` docs, the film scaffold. |
+| `skills/art/styles/` | The style catalog, the shared helpers `kit.js`, the painting sheet `paint.js` and the 3D path tracer `render.js` (its graphics card half is `render-gpu.js`) with their guides, and an empty `builtin.json`. |
 | `skills/style-pack/` | The skill for packing a style's guide, mark functions and their proof as an installable style pack. |
 | `docs/apis/`, `docs/knowledge/` | Public contracts and guides. [Contributing](docs/CONTRIBUTING.md) and [security](docs/SECURITY.md) sit in `docs/`. |
 | `out/` | Generated pages, artwork, sheets, films and reports. Ignored by Git. |
@@ -63,7 +63,7 @@ In code it is a library, a command line and an agent skill around one idea, the 
 
 - Refusal messages follow one pattern, and `tests/cli.test.js` checks them: see [messages and terms](docs/CONTRIBUTING.md#messages-and-terms).
 - Generated output goes under `out/`; an external piece's sheets go beside it.
-- To run an external piece from a Node script, load it with `loadExternal` from `tools/piece-input.js`; a plain `require` cannot resolve its `artifex/core/...` imports.
+- To run an external piece from a Node script, load it with `loadExternal` from `tools/piece-input.js`; a plain `require` cannot resolve its `art/core/...` imports.
 
 ## Pitfalls
 

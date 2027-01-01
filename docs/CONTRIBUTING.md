@@ -1,12 +1,12 @@
 ---
 type: knowledge
 summary: "Explains how to change A·R·T and which public contracts and checks to update before submitting a contribution."
-related_files: ["core/piece.js", "core/render.js", "tests/negative.js", "tests/cli.test.js", "skills/artifex/SKILL.md", "plugin.json", ".claude-plugin/plugin.json"]
+related_files: ["core/piece.js", "core/render.js", "tests/negative.js", "tests/cli.test.js", "skills/art/SKILL.md", "plugin.json", ".claude-plugin/plugin.json"]
 ---
 
 # Contributing to A·R·T
 
-Read [What A·R·T is](knowledge/artifex.md) first. It says what the project promises, what it refuses to do and [what may be added](knowledge/artifex.md#what-may-be-added), and a change is reviewed against it.
+Read [What A·R·T is](knowledge/art.md) first. It says what the project promises, what it refuses to do and [what may be added](knowledge/art.md#what-may-be-added), and a change is reviewed against it.
 
 Use the runtime pinned in [`.nvmrc`](../.nvmrc). No dependency installation or compilation step is required.
 The [development guide](knowledge/development.md) has the source entry points and commands.
@@ -20,7 +20,7 @@ Open the pull request against `main`, the only branch. A style is not a change t
 ## Change the contract
 
 Core helpers must work across subjects. Keep algorithms specific to one example with that example.
-The [runtime skill](../skills/artifex/SKILL.md) describes the authoring constraints.
+The [runtime skill](../skills/art/SKILL.md) describes the authoring constraints.
 
 When changing contract fields or rendering behavior, reconcile the [piece API](apis/piece-api.md), [output formats](knowledge/output-formats.md), and runtime skill.
 Keep shared plugin metadata consistent across the [root manifest](../plugin.json), [Claude Code's](../.claude-plugin/plugin.json), `package.json` and both marketplace catalogs.

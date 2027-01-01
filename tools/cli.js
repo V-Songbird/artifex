@@ -79,7 +79,7 @@ function main(args = process.argv.slice(2)) {
   const command = COMMANDS.find((c) => c.name === name);
   if (!command) {
     if ((name === undefined || name.startsWith('-')) && help) {
-      console.log(json ? success('artifex', { usage: USAGE, commands: COMMANDS.map((c) => ({ name: c.name, summary: c.summary, usage: usageOf(c) })) }) : index());
+      console.log(json ? success('art', { usage: USAGE, commands: COMMANDS.map((c) => ({ name: c.name, summary: c.summary, usage: usageOf(c) })) }) : index());
       return 0;
     }
     if (name === undefined) return refuse(args, 'name a command; art --help lists them');

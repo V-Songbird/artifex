@@ -77,16 +77,16 @@ function layer(g, state, key, box, paint, opt = {}) {
   }
   const at = place(g, box);
   if (!at) return direct(g, state, paint);
-  // workerMain in core/film.js sets __artifexFrameWorker in each frame worker,
-  // and after the page's lead frames sets __artifexWorkerLead with the keys
+  // workerMain in core/film.js sets __artFrameWorker in each frame worker,
+  // and after the page's lead frames sets __artWorkerLead with the keys
   // seen and layer ids copied on the page, tagged by canvas role ('f' for the
   // film canvas, 's' for any scratch canvas). Keys seen during the lead frames
   // copy on a worker's first draw only for ids the page copied on that role,
   // keeping single-use canvases, zooms and moving clipped layers on the page's
   // direct path, while late static layers not seen in the lead frames still
   // copy on first draw.
-  const lead = globalThis.__artifexWorkerLead;
-  const leadRec = globalThis.__artifexLead;
+  const lead = globalThis.__artWorkerLead;
+  const leadRec = globalThis.__artLead;
   const clipped = !(at.dx >= 0 && at.dy >= 0 && at.dx + at.w <= g.canvas.width && at.dy + at.h <= g.canvas.height);
   let solves = caches.get(g.canvas);
   if (!solves) caches.set(g.canvas, solves = new WeakMap());
@@ -97,7 +97,7 @@ function layer(g, state, key, box, paint, opt = {}) {
   const role = lead && lead.film ? (g.canvas === lead.film ? 'f' : 's') : '';
   const recRole = leadRec && leadRec.film ? (g.canvas === leadRec.film ? 'f' : 's') : '';
   if (leadRec) leadRec.seen.add(`${recRole}:${key}`);
-  const inWorker = globalThis.__artifexFrameWorker === true
+  const inWorker = globalThis.__artFrameWorker === true
     && (!lead || !lead.seen.has(`${role}:${key}`) || lead.copied.has(`${role}:${id}`));
   const entry = cache.entries.get(id);
   if (entry === 'direct' || (entry === undefined && !inWorker)) {

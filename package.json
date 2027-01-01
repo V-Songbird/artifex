@@ -1,6 +1,6 @@
 {
-  "name": "artifex-engine",
-  "version": "0.7.0",
+  "name": "@oscinium/art",
+  "version": "0.8.0",
   "description": "Ask your coding agent for a picture, an animation or a film with sound. Get a finished, checked file. Then change one thing and keep the rest.",
   "license": "FSL-1.1-ALv2",
   "author": {
@@ -32,7 +32,7 @@
   "files": [
     "core/",
     "examples/",
-    "skills/artifex/",
+    "skills/art/",
     "tools/",
     "!tools/run-tests.js",
     "!tools/lint-unread.js",
@@ -52,13 +52,13 @@
     ".": "./tools/work.js",
     "./core/*.js": "./core/*.js",
     "./core/*": "./core/*.js",
-    "./styles/kit.js": "./skills/artifex/styles/kit.js",
-    "./styles/kit": "./skills/artifex/styles/kit.js",
-    "./skills/artifex/styles/kit.js": "./skills/artifex/styles/kit.js",
-    "./styles/paint.js": "./skills/artifex/styles/paint.js",
-    "./styles/paint": "./skills/artifex/styles/paint.js",
-    "./styles/render.js": "./skills/artifex/styles/render.js",
-    "./styles/render": "./skills/artifex/styles/render.js",
+    "./styles/kit.js": "./skills/art/styles/kit.js",
+    "./styles/kit": "./skills/art/styles/kit.js",
+    "./skills/art/styles/kit.js": "./skills/art/styles/kit.js",
+    "./styles/paint.js": "./skills/art/styles/paint.js",
+    "./styles/paint": "./skills/art/styles/paint.js",
+    "./styles/render.js": "./skills/art/styles/render.js",
+    "./styles/render": "./skills/art/styles/render.js",
     "./run": "./tools/run.js",
     "./run.js": "./tools/run.js",
     "./package.json": "./package.json"

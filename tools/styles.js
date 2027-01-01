@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 
-// The style registry: the built-in styles in skills/artifex/styles/builtin.json
-// and the style packs installed under <ARTIFEX_HOME>/styles, listed and named
+// The style registry: the built-in styles in skills/art/styles/builtin.json
+// and the style packs installed under <ART_HOME>/styles, listed and named
 // together. A style is knowledge, never a picture: a guide to its marks and
 // creative direction, and a module of functions that draw those marks. A pack
 // adds a proof that runs each function twice inside a box. Listing and
@@ -18,7 +18,7 @@ const vm = require('node:vm');
 const crypto = require('node:crypto');
 const { createRequire } = require('node:module');
 const { VERSION } = require('../core/piece.js');
-const { callerDirectory, imports, hint } = require('./piece-input.js');
+const { callerDirectory, imports, hint, libraryName } = require('./piece-input.js');
 const { bundle, html } = require('./build-page.js');
 const { pngWithManifest } = require('../core/export.js');
 const { VectorSurface } = require('../core/surface-vector.js');
@@ -28,10 +28,10 @@ const { aloneSync } = require('./lib/lock.js');
 const { saveWhole } = require('./lib/save.js');
 
 const ROOT = path.resolve(__dirname, '..');
-const STYLES = path.resolve(__dirname, '..', 'skills', 'artifex', 'styles');
+const STYLES = path.resolve(__dirname, '..', 'skills', 'art', 'styles');
 const CORE = fs.readdirSync(path.join(ROOT, 'core')).filter((file) => file.endsWith('.js'));
 const FORMAT = 2;
-const KEYS = ['stylePack', 'name', 'title', 'version', 'artifex', 'summary', 'author', 'license', 'guide', 'module', 'proof', 'marks', 'files'];
+const KEYS = ['stylePack', 'name', 'title', 'version', 'art', 'summary', 'author', 'license', 'guide', 'module', 'proof', 'marks', 'files'];
 const OPTIONAL = new Set(['author', 'license']);
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
@@ -45,9 +45,12 @@ const deviceProblem = (name) => { const device = DEVICE.exec(name); return devic
 const LOADABLE = /\.(?:c?js|mjs|json)$/i;
 const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 
-/** `ARTIFEX_HOME`, relative to the caller's directory, or ~/.artifex. */
+/** `ART_HOME`, relative to the caller's directory, or ~/.art; ARTIFEX_HOME and a ~/.artifex from before 0.8.0 serve when those are missing. */
 function home(env = process.env) {
-  return env.ARTIFEX_HOME ? path.resolve(callerDirectory(process.cwd(), env), env.ARTIFEX_HOME) : path.join(os.homedir(), '.artifex');
+  const given = env.ART_HOME || env.ARTIFEX_HOME;
+  if (given) return path.resolve(callerDirectory(process.cwd(), env), given);
+  const now = path.join(os.homedir(), '.art'), before = path.join(os.homedir(), '.artifex');
+  return !fs.existsSync(now) && fs.existsSync(before) ? before : now;
 }
 
 // A built-in style: its guide and a module of functions that draw its marks.
@@ -92,13 +95,15 @@ function validateManifest(m, folder) {
   const bad = (why) => { throw new Error('style.json: ' + why); };
   if (!m || typeof m !== 'object' || Array.isArray(m)) bad('must be a JSON object');
   if (m.stylePack === 1) bad('"stylePack" is 1, a pack that holds a piece and a sample; this library reads format 2, a guide and mark functions with their proof, so pack the style\'s mark functions again with art styles pack');
+  // A pack made before 0.8.0 names the version that packed it `artifex`.
+  if (Object.hasOwn(m, 'artifex') && !Object.hasOwn(m, 'art')) { const { artifex, ...rest } = m; m = { ...rest, art: artifex }; }
   for (const key of Object.keys(m)) if (!KEYS.includes(key)) bad('unknown key "' + key + '"');
   for (const key of KEYS) if (!OPTIONAL.has(key) && !Object.hasOwn(m, key)) bad('missing key "' + key + '"');
   if (m.stylePack !== FORMAT) bad('"stylePack" must be ' + FORMAT + ', the format this library reads');
   if (typeof m.name !== 'string' || !NAME.test(m.name) || m.name.length > 40) bad('"name" must be lowercase kebab-case, at most 40 characters');
   if (deviceProblem(m.name)) bad('"name" ' + deviceProblem(m.name));
   if (m.name !== folder) bad('"name" is "' + m.name + '" but the folder is "' + folder + '"');
-  for (const key of ['title', 'version', 'artifex', 'summary', 'author', 'license']) {
+  for (const key of ['title', 'version', 'art', 'summary', 'author', 'license']) {
     if (Object.hasOwn(m, key) && (typeof m[key] !== 'string' || !m[key].trim() || /[\x00-\x1f]/.test(m[key]))) bad('"' + key + '" must be a nonempty line of text');
   }
   if (!m.files || typeof m.files !== 'object' || Array.isArray(m.files)) bad('"files" must map each file to its SHA-256');
@@ -166,7 +171,7 @@ function scan(env = process.env) {
     packs.push({
       name: m.name, title: m.title, summary: m.summary, source: 'installed',
       guide: path.join(folder, m.guide), module: path.join(folder, m.module), marks: m.marks, proof: path.join(folder, m.proof),
-      version: m.version, artifex: m.artifex, trusted: trusted[m.name]?.sha256 === hash,
+      version: m.version, art: m.art, trusted: trusted[m.name]?.sha256 === hash,
       author: m.author, license: m.license, folder, manifest: m, hash,
     });
   }
@@ -255,7 +260,7 @@ function trust(name, env = process.env, log = console.log) {
   verify(style);
   const m = style.manifest;
   log('Pack ' + style.name + ' ' + m.version + ' in ' + style.folder);
-  log('  author: ' + (m.author || 'not given') + '; license: ' + (m.license || 'not given') + '; packed with A·R·T ' + m.artifex);
+  log('  author: ' + (m.author || 'not given') + '; license: ' + (m.license || 'not given') + '; packed with A·R·T ' + m.art);
   log('  marks: ' + m.marks.join(', '));
   for (const [file, hash] of Object.entries(m.files)) {
     const full = path.join(style.folder, file);
@@ -287,7 +292,7 @@ function setTrust(name, entry, env) {
 /**
  * The pack file `entry` run as CommonJS, reading nothing but the pack's
  * listed `files` and the library's core/: each require names a listed file by
- * its path from the requiring file, or artifex/core/<file>.js. `cache` shares
+ * its path from the requiring file, or art/core/<file>.js. `cache` shares
  * the modules between entries.
  */
 function loadConfined(folder, files, entry, cache = new Map()) {
@@ -301,12 +306,13 @@ function loadConfined(folder, files, entry, cache = new Map()) {
       try { module.exports = JSON.parse(text); } catch (error) { throw new Error('style: ' + file + ' is not valid JSON: ' + error.message); }
       return module.exports;
     }
-    const local = (spec) => {
-      const coreMatch = /^artifex(?:-engine)?\/core\/([^/\\]+)$/.exec(spec);
-      const coreFile = coreMatch && (spec.startsWith('artifex-engine/') && !coreMatch[1].endsWith('.js') ? coreMatch[1] + '.js' : coreMatch[1]);
+    const local = (given) => {
+      const spec = libraryName(given);
+      const coreMatch = /^(?:@oscinium\/)?art\/core\/([^/\\]+)$/.exec(spec);
+      const coreFile = coreMatch && (spec.startsWith('@oscinium/art/') && !coreMatch[1].endsWith('.js') ? coreMatch[1] + '.js' : coreMatch[1]);
       if (coreFile && CORE.includes(coreFile)) return require(path.join(ROOT, 'core', coreFile));
       const target = /^\.\.?\//.test(spec) && path.posix.join(path.posix.dirname(file), spec);
-      if (!target || !files.includes(target)) throw new Error('style: ' + file + ' requires ' + spec + ', which is not a listed file of the pack or artifex/core/<file>.js');
+      if (!target || !files.includes(target)) throw new Error('style: ' + file + ' requires ' + given + ', which is not a listed file of the pack or art/core/<file>.js');
       return run(target);
     };
     vm.runInThisContext('(function (module, exports, require) {' + text + '\n})', { filename: full })(module, module.exports, local);
@@ -573,7 +579,7 @@ async function check(name, env = process.env, log = console.log) {
   const names = provePack(style.folder, style.manifest, 'style: ' + style.name + ': ');
   log('check ' + style.name + ': ' + Object.keys(style.manifest.files).length + ' files match style.json, trusted, its guide has every heading, '
     + style.manifest.module + ' loads within the pack\'s own files and exports its ' + names.length + ' mark functions, and each draws the same twice inside its proof\'s box on A·R·T ' + VERSION);
-  return { name: style.name, source: 'installed', version: style.manifest.version, folder: style.folder, files: Object.keys(style.manifest.files), marks: names, artifex: VERSION };
+  return { name: style.name, source: 'installed', version: style.manifest.version, folder: style.folder, files: Object.keys(style.manifest.files), marks: names, art: VERSION };
 }
 
 // The headings every guide has, in this order, each matched by its start.
@@ -610,7 +616,7 @@ function helperName(file) {
  * pairs such as the module as marks.cjs and its proof as proof.cjs, and each
  * local helper or JSON file they reach as lib/<name>, with every literal
  * require rewritten to its new place. The library's core/ becomes
- * artifex/core/<file>.js, as does examples/stroke-font.js, which re-exports
+ * art/core/<file>.js, as does examples/stroke-font.js, which re-exports
  * core's; a built-in style's module is copied as a helper; any other library
  * file is refused, since only core/ is API.
  */
@@ -633,21 +639,21 @@ function packSources(entries) {
     found.set(file, one);
     if (/\.json$/i.test(file)) return;
     for (const dependency of imports(text, file)) {
-      let spec = dependency.spec;
-      const engineCore = /^artifex-engine\/core\/([^/\\]+)$/.exec(spec);
+      let spec = libraryName(dependency.spec);
+      const engineCore = /^@oscinium\/art\/core\/([^/\\]+)$/.exec(spec);
       if (engineCore) {
         const coreFile = engineCore[1].endsWith('.js') ? engineCore[1] : engineCore[1] + '.js';
-        if (CORE.includes(coreFile)) spec = 'artifex/core/' + coreFile;
+        if (CORE.includes(coreFile)) spec = 'art/core/' + coreFile;
       }
-      if (!/^artifex\/core\//.test(spec)) {
-        const style = /^artifex(?:-engine)?\/styles\/([^/\\]+\.js)$/.exec(spec)
-          || (/^artifex-engine\/styles\/(?:kit|paint|render)$/.test(spec) ? [spec, path.posix.basename(spec) + '.js'] : null)
-          || (spec === 'artifex-engine/skills/artifex/styles/kit.js' ? [spec, 'kit.js'] : null);
+      if (!/^art\/core\//.test(spec)) {
+        const style = /^(?:@oscinium\/)?art\/styles\/([^/\\]+\.js)$/.exec(spec)
+          || (/^@oscinium\/art\/styles\/(?:kit|paint|render)$/.test(spec) ? [spec, path.posix.basename(spec) + '.js'] : null)
+          || (spec === '@oscinium/art/skills/art/styles/kit.js' ? [spec, 'kit.js'] : null);
         const target = style ? path.join(STYLES, style[1]) : createRequire(file).resolve(spec);
         const library = path.relative(ROOT, target).split(path.sep).join('/');
-        if (/^core\/[^/]+\.js$/.test(library) || library === 'examples/stroke-font.js') spec = 'artifex/core/' + path.basename(library);
+        if (/^core\/[^/]+\.js$/.test(library) || library === 'examples/stroke-font.js') spec = 'art/core/' + path.basename(library);
         else if (LIBRARY_EXAMPLE.test(library)) {
-          throw new Error('pack: ' + file + ' requires ' + dependency.spec + ', the library file ' + library + '; a pack may require only its own files and artifex/core/<file>.js');
+          throw new Error('pack: ' + file + ' requires ' + dependency.spec + ', the library file ' + library + '; a pack may require only its own files and art/core/<file>.js');
         } else {
           walk(target);
           spec = path.posix.relative(path.posix.dirname(nameOf(file)), nameOf(target));
@@ -671,13 +677,13 @@ function packSources(entries) {
 // the one piece the page holds. Resolves to the recipe and the PNG as base64.
 // Its refusals open with `tool`, the command the user ran.
 async function drawPng(name, seed, t, width, box, tool = 'styles', params = {}) {
-  const api = window.__artifex;
+  const api = window.__art;
   const refuse = (cause) => new Error(tool + ': ' + cause + '; nothing was written');
   // A PieceError is a refusal; a piece's own Error keeps its stack, wrapped so evaluate never shows it as a tool's refusal.
   const failed = (e) => (e && e.name === 'PieceError' ? refuse(e.message) : new Error('drawing ' + name + ' threw: ' + (e && e.stack || e)));
   let p, solved, drawn;
   // Only the sheets this build makes, not those of the page's own first preview.
-  if (window.__artifexStrokeLog) window.__artifexStrokeLog.length = 0;
+  if (window.__artStrokeLog) window.__artStrokeLog.length = 0;
   try {
     const declared = api.piece.validate(api.examples[name]);
     p = box ? api.piece.validate(api.piece.atBox(declared, box)) : declared;
@@ -695,7 +701,7 @@ async function drawPng(name, seed, t, width, box, tool = 'styles', params = {}) 
   let text = '';
   for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(at, at + 0x8000));
   // Each painting-medium sheet the build made, when STROKE_LOG logged them: its monotony report.
-  const sheets = window.__artifexStrokeLog || [];
+  const sheets = window.__artStrokeLog || [];
   const shutter = api.render.exportShutter ? api.render.exportShutter(p) : undefined;
   return { manifest: Object.assign({}, solved.manifest, { t: drawn, scale: scale }, shutter ? { shutter: shutter } : null), png: btoa(text), monotony: sheets.map(function (s) { return s.monotony(); }) };
 }
@@ -706,13 +712,13 @@ async function drawPng(name, seed, t, width, box, tool = 'styles', params = {}) 
 const STROKE_LOG = `(function () {
   var made = __mods['core/medium.js'];
   if (!made) return;
-  window.__artifexStrokeLog = [];
+  window.__artStrokeLog = [];
   __mods['core/medium.js'] = function (module, exports, require) {
     made(module, exports, require);
     var plain = module.exports.medium;
     module.exports.medium = function (opt) {
       var sheet = plain(Object.assign({}, opt, { log: true }));
-      window.__artifexStrokeLog.push(sheet);
+      window.__artStrokeLog.push(sheet);
       return sheet;
     };
   };
@@ -732,9 +738,9 @@ const STROKE_LOG = `(function () {
 async function pngInEdge(external, name, seed, t, width, browser = {}, box = null, edge = withEdge, tool = 'styles', session = null, strokeLog = false, params = null) {
   const code = bundle(external) + (strokeLog ? '\n' + STROKE_LOG : '');
   const drawn = await edge(html(code, external ? { count: 1 } : {}), { ...browser, command: tool }, async (client, context) => {
-    await waitFor(client, context, 'document.readyState === "complete" && !!window.__artifex');
+    await waitFor(client, context, 'document.readyState === "complete" && !!window.__art');
     context.phase = 'drawing ' + name;
-    if (session) await evaluate(client, 'window.__artifex.session(' + JSON.stringify(session.file) + ', ' + JSON.stringify(session.name) + '), true');
+    if (session) await evaluate(client, 'window.__art.session(' + JSON.stringify(session.file) + ', ' + JSON.stringify(session.name) + '), true');
     // An array of playheads draws each, in order, on the one loaded page.
     const values = [];
     // evaluate() shows a page refusal of `tool` ("still: ...") as its message alone.
@@ -775,7 +781,7 @@ function packArgs(args) {
  * `options.proof`, as the pack `options.name`: copy both and the files they
  * reach, rewriting their requires; write style.json; prove each mark from the
  * copy; and only when every mark is proved, install the pack in
- * <ARTIFEX_HOME>/styles/<name> and trust it. The pack is built in a folder of
+ * <ART_HOME>/styles/<name> and trust it. The pack is built in a folder of
  * its own beside styles/, removed whatever happens, so a failure leaves the
  * install folder and any pack it replaces as they were.
  */
@@ -814,7 +820,7 @@ async function pack(options, env = process.env, log = console.log) {
     const marks = markNames(loadConfined(stage, Object.keys(files), 'marks.cjs'), module, 'pack: ');
     const title = options.title || /^# +(.+)$/m.exec(guide.toString('utf8'))[1].trim();
     const m = validateManifest({
-      stylePack: FORMAT, name, title, version: options.version || '1.0.0', artifex: VERSION, summary: options.summary,
+      stylePack: FORMAT, name, title, version: options.version || '1.0.0', art: VERSION, summary: options.summary,
       ...(options.author && { author: options.author }), ...(options.license && { license: options.license }),
       guide: 'guide.md', module: 'marks.cjs', proof: 'proof.cjs', marks, files,
     }, name);
@@ -865,11 +871,11 @@ function list(env = process.env, json = false, log = console.log) {
   const width = Math.max(0, ...styles.map((s) => s.name.length), ...problems.map((p) => p.name.length));
   if (!styles.length) {
     log('No built-in styles or installed style packs.');
-    log('Shared helpers live in artifex/styles/kit.js; inspect exports with art api kit.');
+    log('Shared helpers live in art/styles/kit.js; inspect exports with art api kit.');
     log('Create a style pack with art styles pack (see art styles pack --help).');
   }
   for (const s of styles) {
-    const where = s.source === 'builtin' ? 'built in' : 'installed ' + s.version + ', packed with ' + s.artifex + ', ' + (s.trusted ? 'trusted' : 'not trusted');
+    const where = s.source === 'builtin' ? 'built in' : 'installed ' + s.version + ', packed with ' + s.art + ', ' + (s.trusted ? 'trusted' : 'not trusted');
     log(s.name.padEnd(width) + '  ' + where + '  ' + s.title + ': ' + s.summary);
     log(' '.repeat(width) + '  marks: ' + s.marks.join(', '));
     log(' '.repeat(width) + '  guide: ' + s.guide + '  module: ' + s.module);

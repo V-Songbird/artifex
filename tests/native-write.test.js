@@ -5,10 +5,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { tmpdir } = require('node:os');
-const { png, wav, view } = require('artifex-engine');
+const { png, wav, view } = require('@oscinium/art');
 
 function decode(t, name, bytes) {
-  const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(tmpdir()), 'artifex-write-'));
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(tmpdir()), 'art-write-'));
   t.after(() => fs.rmSync(dir, { recursive: true }));
   const file = path.join(dir, name);
   fs.writeFileSync(file, bytes, { flag: 'wx' });

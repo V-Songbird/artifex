@@ -6,7 +6,7 @@ related_files: ["core/field.js", "core/rand.js", "core/geom.js", "examples/conto
 
 # Fields and paths
 
-Import helpers from `core/field.js`. The samples below require `artifex/core/...`, which the A·R·T tools resolve for a piece they load; a plain Node `require` does not, so load such a piece with `loadExternal` ([external pieces](../knowledge/command-line-tools.md#external-pieces)). A scalar field is a pure function `(x, y) => number`; a vector field returns a finite two-element `[dx, dy]` array. Coordinates and finite-difference distances use the field's own units. Derivative and tracing helpers choose no noise source; `gabor(R, options)` takes the caller's addressed `R = rng(seed)`. No helper chooses a seed, palette, or drawing surface.
+Import helpers from `core/field.js`. The samples below require `art/core/...`, which the A·R·T tools resolve for a piece they load; a plain Node `require` does not, so load such a piece with `loadExternal` ([external pieces](../knowledge/command-line-tools.md#external-pieces)). A scalar field is a pure function `(x, y) => number`; a vector field returns a finite two-element `[dx, dy]` array. Coordinates and finite-difference distances use the field's own units. Derivative and tracing helpers choose no noise source; `gabor(R, options)` takes the caller's addressed `R = rng(seed)`. No helper chooses a seed, palette, or drawing surface.
 
 ## Grid sampling
 
@@ -15,7 +15,7 @@ Import helpers from `core/field.js`. The samples below require `artifex/core/...
 Bounds are finite `[x0, y0, x1, y1]` with positive, finite extents. The first sample determines whether the result is a scalar `Float64Array` or an array of copied vector pairs. Every later sample must have the same type. Reusing one array inside a vector callback is safe: sampling copies its values.
 
 ```js
-const { sampleGrid, isolines } = require('artifex/core/field.js');
+const { sampleGrid, isolines } = require('art/core/field.js');
 const values = sampleGrid((x, y) => x * x + y * y, 80, 60, [-2, -1.5, 2, 1.5]);
 const { paths } = isolines(values, 80, 60, [0.25, 1, 2]);
 // Convert grid coordinates into a 1000 by 750 drawing domain.
@@ -63,7 +63,7 @@ If an advance leaves the bounds, it is discarded and the walk ends; the path is 
 `streamlines(field, seeds, options)` applies the same options independently to each seed and returns one polyline per seed in the original order. Empty walks remain empty entries; paths are never joined across seeds.
 
 ```js
-const { curl, streamlines } = require('artifex/core/field.js');
+const { curl, streamlines } = require('art/core/field.js');
 const flow = curl((x, y) => (x * x + y * y) / 2);
 const paths = streamlines(flow, [[1, 0], [2, 0]], { step: 0.02, steps: 200 });
 ```
@@ -112,7 +112,7 @@ Without `separation` and `minLength`, `streamlines` returns exactly what it retu
 It returns the polylines in the order laid. It takes no random source: the same field, bounds and options give the same lines. With the default lattice, every lattice point where the field is not still has a line within `separation`, unless `minLength` dropped that line. A line that closes on itself, as round a vortex, ends where it meets its own start. The bounds may hold at most 2^22 cells of `separation`; more is refused.
 
 ```js
-const { evenStreamlines } = require('artifex/core/field.js');
+const { evenStreamlines } = require('art/core/field.js');
 const lines = evenStreamlines(flow, [-1, -1, 1, 1], { separation: 0.05, minLength: 0.12 });
 ```
 
@@ -139,8 +139,8 @@ The lines are placed without reading the tone, which only cuts them. So under a 
 All the lines are laid over the box of the region before they are cut. A box, one `spacing` wider on each side, holding more than 2^22 cells of `spacing` is refused before any line is laid. The cost follows that box and `spacing`, whatever the tone: a 1000 by 1000 box at spacing 5 took 174 ms in Node on one machine. In a film where only the paint moves, compute the lines once in `solve`.
 
 ```js
-const { hatchField } = require('artifex/core/field.js');
-const { stroke } = require('artifex/core/path.js');
+const { hatchField } = require('art/core/field.js');
+const { stroke } = require('art/core/path.js');
 const ring = [[100, 100], [700, 100], [700, 700], [100, 700]];
 const lines = hatchField(ring, (x) => (x - 100) / 600, (x, y) => Math.atan2(y - 900, x - 400) + Math.PI / 2, { spacing: 6 });
 for (const pts of lines) stroke(g, pts);
@@ -165,8 +165,8 @@ for (const pts of lines) stroke(g, pts);
 Each impulse uses an even cosine carrier and a compactly supported `C1` radial envelope that reaches zero with zero slope at the kernel radius, so values and finite-difference `gradient` / `curl` reads cross Poisson cell boundaries without seams, and flipping an axial vector `[vx, vy]` to `[-vx, -vy]` leaves every sample unchanged. Evaluations cache recent Poisson cells internally without changing any output bit: repeated or out-of-order calls return identical numbers. Extreme coordinates whose cell indices leave safe integers throw `RangeError`.
 
 ```js
-const { rng } = require('artifex/core/rand.js');
-const { gabor, sampleGrid } = require('artifex/core/field.js');
+const { rng } = require('art/core/rand.js');
+const { gabor, sampleGrid } = require('art/core/field.js');
 
 const R = rng(7);
 const surface = gabor(R, {

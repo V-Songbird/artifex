@@ -70,7 +70,7 @@ function startsAsSaid({ sig, parts }, within, what = '') {
   const heard = events(sig[0]).map((e) => e.at / SR), said = parts.slice(1).map((p) => p.at);
   assert.ok(heard.length === said.length && said.every((at, i) => Math.abs(at - heard[i]) < within), `${what}parts said to start at ${said.join(', ')} s; sounds start at ${heard.join(', ')}`);
 }
-const inFolder = (t) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-takes-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
+const inFolder = (t) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-takes-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
 const run = (dir, ...args) => spawnSync(process.execPath, [TOOL, ...args], { cwd: dir, encoding: 'utf8', timeout: 60000 });
 
 test('every struck sound is found where it starts, and none in steady noise', () => {

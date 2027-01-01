@@ -25,7 +25,7 @@ const withoutDoc = (line) => line.replace(/\. Looks: .*films\.md#look-at-a-film$
 const ADVICE = /\b(look at|open (it|this|these)|LOOK\b|review|should)/i;
 
 function folder(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-state-lines-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-state-lines-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const piece = path.join(dir, 'looks-film.cjs');
   fs.copyFileSync(path.join(__dirname, 'fixtures', 'looks-film.cjs'), piece);

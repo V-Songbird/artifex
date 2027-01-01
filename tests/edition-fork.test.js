@@ -8,7 +8,7 @@ const { createHash } = require('node:crypto');
 const { main, inspect } = require('../tools/edition.js');
 
 function project(t) {
-  const cwd = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'artifex-fork-'));
+  const cwd = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'art-fork-'));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   const file = (name) => path.join(cwd, name);
   const write = (name, bytes) => fs.writeFileSync(file(name), bytes);

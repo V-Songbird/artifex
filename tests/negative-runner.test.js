@@ -32,7 +32,7 @@ function captured(stdout, status = 0, extra = {}) {
 }
 
 // Short, like the runner's own names: a runner test nests a whole run inside a copy.
-const FIXTURE_PREFIX = 'artifex-rt-';
+const FIXTURE_PREFIX = 'art-rt-';
 
 /**
  * Whether a process has exited. Where PID 1 is not an init, as in a container,
@@ -299,7 +299,7 @@ test('failed control exits 2, prints its failing assertion and removes only its 
   });`);
   const runner = copyRunner(dir);
   const tempRoot = path.join(dir, 'temp');
-  const unrelated = path.join(tempRoot, 'artifex-negative-unrelated');
+  const unrelated = path.join(tempRoot, 'art-negative-unrelated');
   fs.mkdirSync(unrelated, { recursive: true });
   fs.writeFileSync(path.join(unrelated, 'keep.txt'), 'unrelated work');
   // Observe allocation in the real CLI process; leave creation and cleanup real.
@@ -331,7 +331,7 @@ test('failed control exits 2, prints its failing assertion and removes only its 
   assert.equal(path.dirname(allocated), tempRoot);
   assert.ok(path.basename(allocated).startsWith(RUN_PREFIX), allocated);
   assert.equal(fs.existsSync(allocated), false, 'the failed control must release its own source copy');
-  assert.deepEqual(fs.readdirSync(tempRoot), ['artifex-negative-unrelated']);
+  assert.deepEqual(fs.readdirSync(tempRoot), ['art-negative-unrelated']);
   assert.equal(fs.readFileSync(path.join(unrelated, 'keep.txt'), 'utf8'), 'unrelated work');
 });
 
@@ -344,10 +344,10 @@ test('a new run removes the copies of stopped runs and keeps their evidence and 
     [`${RUN_PREFIX}${gone}-stopped`]: ['control', 'm3', path.join('infrastructure', 'm3')],
     [`${RUN_PREFIX}${gone}-copies`]: ['control', 'm0'],
     [`${RUN_PREFIX}${process.pid}-live`]: ['m1'],
-    'artifex-negative-AbC123': ['m2'],
-    [`artifex-negative-${gone}-older`]: ['m4'],
-    'artifex-negative-unrelated': ['keep'],
-    'artifex-rt-other': ['tests'],
+    'art-negative-AbC123': ['m2'],
+    [`art-negative-${gone}-older`]: ['m4'],
+    'art-negative-unrelated': ['keep'],
+    'art-rt-other': ['tests'],
   };
   for (const [name, entries] of Object.entries(seeded)) {
     for (const entry of entries) {
@@ -364,10 +364,10 @@ test('a new run removes the copies of stopped runs and keeps their evidence and 
   assert.equal(fs.readFileSync(path.join(tempRoot, `${RUN_PREFIX}${gone}-stopped`, 'infrastructure', 'm3', 'file'), 'utf8'), 'kept');
   assert.equal(list(`${RUN_PREFIX}${gone}-copies`), null, 'a stopped run without evidence is removed');
   assert.deepEqual(list(`${RUN_PREFIX}${process.pid}-live`), ['m1'], 'a live run is never touched');
-  assert.deepEqual(list('artifex-negative-AbC123'), ['m2'], 'a root without a runner pid is not this sweep\'s');
-  assert.deepEqual(list(`artifex-negative-${gone}-older`), ['m4'], 'a root named before the short prefix is not this sweep\'s');
-  assert.deepEqual(list('artifex-negative-unrelated'), ['keep']);
-  assert.deepEqual(list('artifex-rt-other'), ['tests']);
+  assert.deepEqual(list('art-negative-AbC123'), ['m2'], 'a root without a runner pid is not this sweep\'s');
+  assert.deepEqual(list(`art-negative-${gone}-older`), ['m4'], 'a root named before the short prefix is not this sweep\'s');
+  assert.deepEqual(list('art-negative-unrelated'), ['keep']);
+  assert.deepEqual(list('art-rt-other'), ['tests']);
   assert.deepEqual(fs.readdirSync(tempRoot).sort(), Object.keys(seeded).filter((name) => !name.endsWith('-copies')).sort(),
     'the run removed its own root and nothing else');
 });
@@ -379,15 +379,15 @@ test('mutation suite deadlines have a finite default and reject invalid override
     return { status: 0, signal: null, stdout: PASS_TAP, stderr: '' };
   };
   const defaultResult = await runSuite('.', execute);
-  assert.equal(requested, process.env.ARTIFEX_NEGATIVE_TIMEOUT_MS === undefined
-    ? 300000 : Number(process.env.ARTIFEX_NEGATIVE_TIMEOUT_MS));
+  assert.equal(requested, process.env.ART_NEGATIVE_TIMEOUT_MS === undefined
+    ? 300000 : Number(process.env.ART_NEGATIVE_TIMEOUT_MS));
   assert.equal(defaultResult.timeoutMs, requested);
   assert.equal(defaultResult.timedOut, false);
   await runSuite('.', execute, 1234);
   assert.equal(requested, 1234);
   for (const invalid of [0, -1, 0.5, Infinity, NaN, '', 'not-a-number', 2147483648]) {
     await assert.rejects(runSuite('.', () => { throw Error('must not launch'); }, invalid),
-      /ARTIFEX_NEGATIVE_TIMEOUT_MS/);
+      /ART_NEGATIVE_TIMEOUT_MS/);
   }
 });
 
@@ -436,7 +436,7 @@ test('timed-out control stops its actual process tree, keeps its evidence and pr
     setInterval(() => {}, 1000);`);
   const runner = copyRunner(dir);
   const tempRoot = path.join(dir, 'temp');
-  const unrelated = path.join(tempRoot, 'artifex-negative-unrelated');
+  const unrelated = path.join(tempRoot, 'art-negative-unrelated');
   fs.mkdirSync(unrelated, { recursive: true });
   fs.writeFileSync(path.join(unrelated, 'keep.txt'), 'unrelated work');
   const observer = path.join(dir, 'observe.cjs');
@@ -458,7 +458,7 @@ test('timed-out control stops its actual process tree, keeps its evidence and pr
   // every attempt must still time out and release its own copy.
   for (const deadline of [1500, 6000, 24000]) {
     fs.rmSync(fixtureFile, { force: true });
-    const env = { ...process.env, TEMP: tempRoot, TMP: tempRoot, TMPDIR: tempRoot, ARTIFEX_NEGATIVE_TIMEOUT_MS: String(deadline) };
+    const env = { ...process.env, TEMP: tempRoot, TMP: tempRoot, TMPDIR: tempRoot, ART_NEGATIVE_TIMEOUT_MS: String(deadline) };
     delete env.NODE_TEST_CONTEXT;
     const result = spawnSync(process.execPath, ['--require', observer, runner], {
       cwd: dir, encoding: 'utf8', env, windowsHide: true, timeout: deadline + 70000,
@@ -483,7 +483,7 @@ test('timed-out control stops its actual process tree, keeps its evidence and pr
       assert.equal(fs.existsSync(made), false, 'the killed suite leaves no fixture behind');
     }
     fs.rmSync(allocated, { recursive: true, force: true });
-    assert.deepEqual(fs.readdirSync(tempRoot), ['artifex-negative-unrelated']);
+    assert.deepEqual(fs.readdirSync(tempRoot), ['art-negative-unrelated']);
     if (ownedPids.length) break;
   }
   assert.ok(fs.existsSync(fixtureFile), 'the killed suite made a fixture');
@@ -642,7 +642,7 @@ test('mutation shards hold every mutation exactly once and narrow the other filt
 
 /** Run the runner's main on a fixture project with its own mutations, capturing what it prints. */
 async function runMain(t, args, mutations, root) {
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-main-test-'));
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'art-main-test-'));
   const saved = ['TEMP', 'TMP', 'TMPDIR'].map((key) => [key, process.env[key]]);
   for (const [key] of saved) process.env[key] = tempRoot;
   const lines = [];
@@ -1027,10 +1027,10 @@ test('the CI guide names the shards, parallel copies and time cap the workflow g
 });
 
 test('the workflow runs, by itself, every test file that waits to be asked before it opens Edge', () => {
-  const asks = /process\.env\.ARTIFEX_EDGE_TESTS\b/;
+  const asks = /process\.env\.ART_EDGE_TESTS\b/;
   const files = fs.readdirSync(__dirname).filter((name) => name.endsWith('.test.js') && asks.test(fs.readFileSync(path.join(__dirname, name), 'utf8')));
-  assert.ok(files.length, 'no test file reads ARTIFEX_EDGE_TESTS');
+  assert.ok(files.length, 'no test file reads ART_EDGE_TESTS');
   const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'check.yml'), 'utf8').replace(/\r\n/g, '\n');
   const run = `run: node --test ${files.map((name) => 'tests/' + name).join(' ')}`;
-  assert.match(workflow.split(`        ${run}\n`)[1] || '', /^        env:\n          ARTIFEX_EDGE_TESTS: 1\n/, `check.yml has no step with ARTIFEX_EDGE_TESTS: 1 and "${run}"`);
+  assert.match(workflow.split(`        ${run}\n`)[1] || '', /^        env:\n          ART_EDGE_TESTS: 1\n/, `check.yml has no step with ART_EDGE_TESTS: 1 and "${run}"`);
 });

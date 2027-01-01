@@ -30,7 +30,7 @@ test('drift keeps the same washes on a reused page canvas and a worker starting 
   t.after(() => {
     if (old) globalThis.OffscreenCanvas = old;
     else delete globalThis.OffscreenCanvas;
-    delete globalThis.__artifexFrameWorker;
+    delete globalThis.__artFrameWorker;
   });
   globalThis.OffscreenCanvas = class {
     constructor(width, height) { fakeCanvas(Object.assign(this, { width, height }), recorder); }
@@ -65,7 +65,7 @@ test('drift keeps the same washes on a reused page canvas and a worker starting 
   assert.equal(measured.images.length, 0, 'a measurement proxy still sees individual marks');
   assert.ok(measured.marks.length > 0);
 
-  globalThis.__artifexFrameWorker = true;
+  globalThis.__artFrameWorker = true;
   const worker = new OffscreenCanvas(100, 70).getContext('2d');
   frame(worker, 0.6, 0.1);
   frame(worker, 0.25, 0.1);

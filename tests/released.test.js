@@ -50,7 +50,7 @@ function extract() {
     .map(([, oid, file]) => ({ oid, file }));
   assert.ok(files.length > 20, `released: ${RELEASE_NAME} lists only ${files.length} files under core/`);
   const blobs = git(['cat-file', '--batch'], files.map((f) => f.oid).join('\n') + '\n');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-released-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-released-'));
   fs.mkdirSync(path.join(dir, 'core'));
   let at = 0;
   for (const { oid, file } of files) {

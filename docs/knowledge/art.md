@@ -1,7 +1,7 @@
 ---
 type: knowledge
 summary: "Says what A·R·T is for: why it exists, its mission and vision, the four promises and how each is judged, what it makes, what it refuses to do, and the rule for adding anything; read before proposing, adding or removing a feature."
-related_files: ["README.md", "AGENTS.md", "skills/artifex/SKILL.md", "docs/CONTRIBUTING.md", "docs/knowledge/subject-neutrality.md", "docs/knowledge/verification-culture.md", "tests/promise.test.js"]
+related_files: ["README.md", "AGENTS.md", "skills/art/SKILL.md", "docs/CONTRIBUTING.md", "docs/knowledge/subject-neutrality.md", "docs/knowledge/verification-culture.md", "tests/promise.test.js"]
 ---
 
 # What A·R·T is

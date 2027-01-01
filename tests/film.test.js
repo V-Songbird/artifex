@@ -27,7 +27,7 @@ const celt = (n) => Array.from({ length: n }, (_, i) => Uint8Array.of(0xfc, i & 
 // A recipe to carry: a name with characters past Latin-1, and a parameter no
 // binary fraction holds exactly.
 const MANIFEST = {
-  artifex: '0.1.0', piece: 'señal ✳', seed: 3, size: { w: 64, h: 48 }, outputs: ['raster'], params: { reach: 0.1 },
+  art: '0.1.0', piece: 'señal ✳', seed: 3, size: { w: 64, h: 48 }, outputs: ['raster'], params: { reach: 0.1 },
   film: { frames: 48, hz: 24, loop: false, scale: 1 },
 };
 
@@ -460,7 +460,7 @@ test('a film carries its replay manifest in a user-data box, and no sample byte 
   const uuid = boxBytes(carried, 'uuid');
   assert.deepEqual(uuid.slice(8, 24), [0x8b, 0x2f, 0xd9, 0x66, 0xe9, 0x23, 0x43, 0x30, 0xa2, 0x8e, 0x6d, 0x82, 0x58, 0x7d, 0x1e, 0xc9]);
   assert.ok(uuid.slice(24).every((b) => b < 0x80), 'ASCII only');
-  assert.ok(String.fromCharCode(...uuid.slice(24)).startsWith('{"artifex":"0.1.0","piece":"se\\u00f1al \\u2733","seed":3,'));
+  assert.ok(String.fromCharCode(...uuid.slice(24)).startsWith('{"art":"0.1.0","piece":"se\\u00f1al \\u2733","seed":3,'));
   const size = (at) => new DataView(carried.buffer).getUint32(at);
   const [moov] = boxesOf(carried, 'moov'), [udta] = boxesOf(carried, 'udta'), [mdat] = boxesOf(carried, 'mdat');
   assert.ok(udta > moov && udta + size(udta) <= moov + size(moov) && udta < mdat, 'in moov, before the media data');
@@ -712,7 +712,7 @@ test('an exported film names its piece, seed, parameters, frame grid and scale',
   const reach = { reach: { value: 0.5, min: 0, max: 1, meaning: 'how far the bar reaches' } };
   const draw = (g, s, t) => g.fillRect(0, 0, 64 * t * s.params.reach + 1, 48);
   const want = (loop, scale) => ({
-    artifex: VERSION, piece: 'film-fixture', seed: 7, size: { w: 64, h: 48 }, outputs: ['raster'],
+    art: VERSION, piece: 'film-fixture', seed: 7, size: { w: 64, h: 48 }, outputs: ['raster'],
     params: { reach: 0.25 }, film: { frames: 48, hz: 24, loop, scale },
   });
   const { p } = piece({ params: reach, draw });
@@ -2100,7 +2100,7 @@ test('the loudness section of output-formats.md, and the pages that restate it, 
   states('docs/knowledge/verification.md', barPhrase, `the limiter to ${L.target} LUFS under ${L.ceiling.mp4a} dBTP`, `to its ${L.depth} dB depth`,
     `measure ${L.target} LUFS within 0.1 once decoded`, `under the ${L.ceiling.mp4a} dBTP ceiling for AAC`,
     `more than ${L.short} LU under ${L.target} LUFS; at exactly ${(L.target - L.short).toFixed(2)} LUFS`);
-  states('skills/artifex/reference/sound.md', `soundtrack to ${L.target} LUFS`, `would pass ${L.ceiling.mp4a} dBTP`, `quieter than ${L.target} LUFS`, `[${L.short} LU]`);
+  states('skills/art/reference/sound.md', `soundtrack to ${L.target} LUFS`, `would pass ${L.ceiling.mp4a} dBTP`, `quieter than ${L.target} LUFS`, `[${L.short} LU]`);
   states('docs/apis/piece-api.md', `brings it to ${L.target} LUFS`, `would pass ${L.ceiling.mp4a} dBTP`, `more than ${L.short} LU under ${L.target} LUFS`);
 });
 
@@ -3239,7 +3239,7 @@ test('a frame worker\'s layers show their copy from the first draw, on its frame
   assert.deepEqual(other.painted, ['1 1', '2 2', '0 0'], 'two direct draws, then put');
 });
 
-test('a frame worker sets __artifexFrameWorkerGpu only for GPU-backed page-DOM passes and applies sync messages to shutter and layer state', async () => {
+test('a frame worker sets __artFrameWorkerGpu only for GPU-backed page-DOM passes and applies sync messages to shutter and layer state', async () => {
   const frames = playheads(validate(require('../examples/readout.js')));
   for (const [route, memory, pageDom, rasterizer, wantGpu] of [
     ['gpu', false, true, null, true],
@@ -3261,14 +3261,14 @@ test('a frame worker sets __artifexFrameWorkerGpu only for GPU-backed page-DOM p
     workerMain(scope, require('../core/piece.js'), require('../core/render.js'), require('../examples/index.js'), rgbaToNV12);
     await scope.onmessage({ data: { kind: 'init', name: 'readout', seed: 1, state: {}, heads: frames, width: 96, height: 64, scale: 1, route, memory, pageDom, rasterizer, fw: 24, fh: 16 } });
     assert.deepEqual(scope.said, { kind: 'ready' });
-    assert.equal(scope.__artifexFrameWorkerGpu, wantGpu, `route=${route} memory=${memory} pageDom=${pageDom} rasterizer=${rasterizer}`);
-    assert.equal(scope.__artifexWorkerShutterGpu, false);
-    assert.equal(scope.__artifexWorkerLead, null);
+    assert.equal(scope.__artFrameWorkerGpu, wantGpu, `route=${route} memory=${memory} pageDom=${pageDom} rasterizer=${rasterizer}`);
+    assert.equal(scope.__artWorkerShutterGpu, false);
+    assert.equal(scope.__artWorkerLead, null);
     await scope.onmessage({ data: { kind: 'sync', shutterGpu: true, seen: ['f:ground'], copied: ['f:ground@1:0,0,96,64:96x64'] } });
-    assert.equal(scope.__artifexWorkerShutterGpu, true);
-    assert.deepEqual([...scope.__artifexWorkerLead.seen], ['f:ground']);
-    assert.deepEqual([...scope.__artifexWorkerLead.copied], ['f:ground@1:0,0,96,64:96x64']);
-    assert.ok(scope.__artifexWorkerLead.film instanceof scope.OffscreenCanvas);
+    assert.equal(scope.__artWorkerShutterGpu, true);
+    assert.deepEqual([...scope.__artWorkerLead.seen], ['f:ground']);
+    assert.deepEqual([...scope.__artWorkerLead.copied], ['f:ground@1:0,0,96,64:96x64']);
+    assert.ok(scope.__artWorkerLead.film instanceof scope.OffscreenCanvas);
   }
 
   // exportFilm sends sync with lead-frame seen keys and copied layer ids after POOL_LEAD frames and before the first batch.
@@ -3431,7 +3431,7 @@ test('core/film.js defaults to CPU export and lazy-loads core/webgpu-preview.js 
     time: { duration: 0.25, hz: 8 },
     preview: {
       kind: 'webgpu-pixels',
-      wgsl: 'fn artifexPixel(p: vec2f) -> vec3f { return vec3f(0.4, 0.5, 0.6); }',
+      wgsl: 'fn artPixel(p: vec2f) -> vec3f { return vec3f(0.4, 0.5, 0.6); }',
       uniforms: () => [],
     },
     draw(g) { g.fillRect(0, 0, 32, 16); },

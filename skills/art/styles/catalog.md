@@ -1,7 +1,7 @@
 ---
 type: knowledge
 summary: "Says what a named style is in A·R·T, a guide of its marks and creative direction plus a module of functions that draw those marks, where installed styles are listed, and what the shared modules kit.js, paint.js and render.js do; read when someone asks which styles exist or names one."
-related_files: ["skills/artifex/styles/builtin.json", "skills/artifex/styles/kit.js", "skills/artifex/styles/paint.md", "skills/artifex/styles/render.md", "skills/artifex/SKILL.md", "tools/styles.js"]
+related_files: ["skills/art/styles/builtin.json", "skills/art/styles/kit.js", "skills/art/styles/paint.md", "skills/art/styles/render.md", "skills/art/SKILL.md", "tools/styles.js"]
 ---
 
 # Style catalog
@@ -34,13 +34,13 @@ lists installed packs.
 1. Decide the piece's own idea first; see [Named styles](../SKILL.md#named-styles).
 2. Read the style's guide in full (signature, marks, creative direction, pitfalls).
 3. Direct framing, scale, value, motion and timing for your subject.
-4. Require the pack's module as `artifex/styles/<name>.js` and pass your own geometry.
+4. Require the pack's module as `art/styles/<name>.js` and pass your own geometry.
 5. Check marks in 100% crops (`--loupe`) against the guide's signature.
 
 ## Shared helpers
 
 Shared helpers live in [`kit.js`](kit.js), importable by any piece or style pack
-as `artifex/styles/kit.js`. Run `art api kit` (or
+as `art/styles/kit.js`. Run `art api kit` (or
 `node "<library root>/tools/api.js" kit <export>`) for exact signatures, defaults
 and option keys directly from source.
 
@@ -81,8 +81,8 @@ are tools, not styles: every colour, shape and light comes from the caller.
 
 | Module | What it gives | Guide |
 | --- | --- | --- |
-| `artifex/styles/paint.js` | A sheet painted with fills that break up on a tooth, bristle strokes, dabs, washes, hairs, hatching and light | [Painting in memory](paint.md) |
-| `artifex/styles/render.js` | 3D scenes with lamps of a real size, bounced light, gloss, glass and a lens, traced on the processor or the graphics card | [Building in 3D](render.md) |
+| `art/styles/paint.js` | A sheet painted with fills that break up on a tooth, bristle strokes, dabs, washes, hairs, hatching and light | [Painting in memory](paint.md) |
+| `art/styles/render.js` | 3D scenes with lamps of a real size, bounced light, gloss, glass and a lens, traced on the processor or the graphics card | [Building in 3D](render.md) |
 
 A scene of `render.js` can be the ground of a sheet of `paint.js`, with masks,
 outlines and light to paint by.
@@ -90,13 +90,13 @@ outlines and light to paint by.
 ## Variable-width marks
 
 Fill a variable-width mark as one ribbon per run using `outline(pts, width)` from
-`artifex/core/path.js` (see [variable-width strokes](../reference/geometry-fields.md#variable-width-strokes)).
+`art/core/path.js` (see [variable-width strokes](../reference/geometry-fields.md#variable-width-strokes)).
 Splitting a stroke wherever width changes leaves seams, darkens translucent
 joints and mottles hairline widths.
 
 ## Installed style packs
 
-Style packs live under `~/.artifex/styles/` (or `$ARTIFEX_HOME/styles`). Each pack
+Style packs live under `~/.art/styles/` (or `$ART_HOME/styles`). Each pack
 bundles a guide, a mark module and a deterministic proof; it holds no piece.
 Run `node "<library root>/tools/styles.js"` to list installed packs, their trust
 state, marks and file paths, or `art styles pack --help` to package your own

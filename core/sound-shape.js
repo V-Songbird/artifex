@@ -229,7 +229,7 @@ function need(who, key, v, ok, what) { if (!ok) throw new RangeError(`${who}: ${
 
 /** Why `shape` is not a learned sound, or null. */
 function fault(shape) {
-  if (!shape || typeof shape !== 'object' || shape.kind !== 'artifex sound shape 1') return 'it is not one';
+  if (!shape || typeof shape !== 'object' || !['art sound shape 1', 'artifex sound shape 1'].includes(shape.kind)) return 'it is not one';
   const n = shape.samples;
   if (!Number.isSafeInteger(n) || n < 1 || !(shape.peak > 0) || !(shape.top > 0) || !Array.isArray(shape.parts) || !shape.parts.length || !Array.isArray(shape.tones)) return 'its numbers are damaged';
   for (const [key, size] of [['loud', held(n, LOUD_HOP)], ['bands', HOP.reduce((s, hop) => s + held(n, hop), 0)]]) {

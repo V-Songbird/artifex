@@ -17,11 +17,11 @@ const { open, argsOf } = require('../tools/run.js');
 
 const ROOT = path.join(__dirname, '..');
 // A browser that runs on a profile of its own, with an id that no process has.
-const STATE = { pid: 2 ** 22 + 11, port: 1, profile: fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-run-')), version: {} };
+const STATE = { pid: 2 ** 22 + 11, port: 1, profile: fs.mkdtempSync(path.join(os.tmpdir(), 'art-run-')), version: {} };
 test.after(() => fs.rmSync(STATE.profile, { recursive: true, force: true }));
 
 const scratch = (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-run-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-run-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
@@ -336,7 +336,7 @@ test('a script that ends takes its browser with it, but not the program that has
   const closes = [], { s, profile, pid, letGo, end, ended } = await ending(t, { close: async () => { closes.push('close'); } });
   end();
   assert.deepEqual(ended, [pid]);
-  fs.writeFileSync(path.join(profile, 'artifex-closed'), '');
+  fs.writeFileSync(path.join(profile, 'art-closed'), '');
   end();
   assert.deepEqual(ended, [pid], 'closed by a call, while Windows still holds its profile');
   await letGo();

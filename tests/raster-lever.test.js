@@ -19,7 +19,7 @@ const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const refusal = (cause) => ({ message: new RegExp('^' + escape(cause) + '\\nusage: [^\\n]+$') });
 
 const scratch = (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-raster-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-raster-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 };

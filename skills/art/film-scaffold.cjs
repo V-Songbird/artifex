@@ -6,13 +6,13 @@
 // `focus` and `diagnostics`, and `peak` for `contact-sheet.js` strips (`--shots`,
 // `--cuts`, `--contacts`, `--plan`, `--sound`, `--two-values`; an optional
 // `// two values: <darkL> <lightL>` comment sets default `--two-values`, see
-// skills/artifex/reference/films.md#colour-across-the-film).
+// skills/art/reference/films.md#colour-across-the-film).
 
 'use strict';
 
-const { filmScaffold, shotDuration } = require('artifex/core/film-scaffold.js');
+const { filmScaffold, shotDuration } = require('art/core/film-scaffold.js');
 // Import time helpers when authored tracks or paint callbacks need them:
-// const { span, ease, keys } = require('artifex/core/time.js');
+// const { span, ease, keys } = require('art/core/time.js');
 
 const W = 1280;
 const H = 720;
@@ -117,7 +117,7 @@ const ELEMENTS = [];
 // THE BEATS, in seconds, in playing order:
 // { at, intensity, element, changes, knows, asks, answers, rise, forward }.
 // `intensity` in [0, 1] sets `s.cues.peak` (see
-// skills/artifex/reference/films.md#plan-intensity-with-the-story). `element`
+// skills/art/reference/films.md#plan-intensity-with-the-story). `element`
 // names an on-screen ELEMENTS row and `changes` is a non-empty description.
 // Post-cut settle (< 6 frames at 24 fps), `asks`/`answers`/`LEFT_OPEN` matching,
 // monotonic `rise`, > W / 3 `FOCUS` eye jumps, and missing or off-screen sound
@@ -170,8 +170,8 @@ const FOCUS = [];
 // Where the subject travels towards a goal, give the goal a mark too and note
 // on each row whether it shows: in view, far, hidden or behind the subject. At
 // the crisis it is not in plain view; nothing checks it. See
-// skills/artifex/reference/films.md#plan-the-film and
-// skills/artifex/reference/films.md#continuity.
+// skills/art/reference/films.md#plan-the-film and
+// skills/art/reference/films.md#continuity.
 //   { shot: 'first', marks: { a: [420, 520], b: [860, 500] }, line: ['a', 'b'] },
 const BLOCKING = [];
 

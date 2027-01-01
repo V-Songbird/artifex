@@ -35,19 +35,19 @@ const { tryLock, alone } = require('./lib/lock.js');
 const USAGE = 'usage: art edge start [--idle-ms N] [--json] | status [--json] | stop [--json]';
 const ROOT = path.resolve(__dirname, '..');
 // One warm Edge per checkout, found by this file in the temporary directory.
-const STATE = path.join(os.tmpdir(), 'artifex-warm-edge-' + crypto.createHash('sha256').update(ROOT.toLowerCase()).digest('hex').slice(0, 12) + '.json');
-const LOCK = 'artifex-tab.lock';
+const STATE = path.join(os.tmpdir(), 'art-warm-edge-' + crypto.createHash('sha256').update(ROOT.toLowerCase()).digest('hex').slice(0, 12) + '.json');
+const LOCK = 'art-tab.lock';
 // Touched as each call takes and leaves the tab: the idle watcher reads its time.
-const USED = 'artifex-last-use';
+const USED = 'art-last-use';
 // The id of the graphics process that its first call drew on, 0 while it lists none.
-const DREW = 'artifex-graphics';
+const DREW = 'art-graphics';
 // Marks what Windows still holds of a warm Edge that a call closed, until start or stop removes it.
-const CLOSED = 'artifex-closed';
+const CLOSED = 'art-closed';
 // Held beside a state file while a command or the idle watcher starts or closes the browser it names.
 const changing = (file) => file + '.lock';
 const IDLE_MS = 600000;
 // What the environment says of the browser to start, as findEdge and browserArgs read it.
-const choices = () => ['EDGE_PATH', 'CHROME_PATH', 'PUPPETEER_EXECUTABLE_PATH', 'ARTIFEX_BROWSER_ARGS'].map((name) => process.env[name] ?? '').join('\n');
+const choices = () => ['EDGE_PATH', 'CHROME_PATH', 'PUPPETEER_EXECUTABLE_PATH', 'ART_BROWSER_ARGS', 'ARTIFEX_BROWSER_ARGS'].map((name) => process.env[name] ?? '').join('\n');
 
 const running = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
 
@@ -194,7 +194,7 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
       replaced = drew > 0 && ids.graphics !== drew;
       if (replaced || graphics.ended()) throw B.lostGraphics();
       const key = crypto.createHash('sha256').update(page).digest('hex');
-      if (fresh || await B.evaluate(client, 'globalThis.__artifexWarmKey || null') !== key) {
+      if (fresh || await B.evaluate(client, 'globalThis.__artWarmKey || null') !== key) {
         options.listen?.(client, context);
         context.phase = 'page navigation';
         server = await B.servePage(page, options.file);
@@ -203,7 +203,7 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
         // A fresh call's work, a film or a sheet, changes the page: it is never reused.
         if (!fresh) {
           await B.waitFor(client, context, 'document.readyState === "complete"');
-          await B.evaluate(client, 'globalThis.__artifexWarmKey = ' + JSON.stringify(key));
+          await B.evaluate(client, 'globalThis.__artWarmKey = ' + JSON.stringify(key));
         }
       }
       ready = true;
@@ -220,7 +220,7 @@ async function warmEdge(page, options, work, { cold = B.withEdge, state = warmSt
   } catch (error) {
     if (!(signal.aborted ? signal.reason.lostGraphics : error.lostGraphics || graphics?.alone())) {
       // A call that failed may have left the page changed: the next one loads it again.
-      await B.evaluate(client, 'delete globalThis.__artifexWarmKey').catch(() => {});
+      await B.evaluate(client, 'delete globalThis.__artWarmKey').catch(() => {});
       throw Object.assign(new Error(signal.aborted ? 'browser: timed out after ' + (options.timeoutMs ?? B.TIMEOUT_MS) + ' ms during ' + context.phase
         : error.pageRefusal ? error.message : error.message + ' during ' + context.phase), !signal.aborted && error.errorAt && { errorAt: error.errorAt });
     }
@@ -272,7 +272,7 @@ async function launchEdge({
 } = {}) {
   const found = await findEdge(edge), within = ' within ' + (timeoutMs === 15000 ? '15 s' : timeoutMs + ' ms');
   const failed = (error) => Object.assign(new Error('edge: Edge launch failed: ' + error.message), { code: error.code });
-  const profile = await fsp.mkdtemp(path.join(await fsp.realpath(os.tmpdir()), 'artifex-browser-' + owner + '-'));
+  const profile = await fsp.mkdtemp(path.join(await fsp.realpath(os.tmpdir()), 'art-browser-' + owner + '-'));
   let child, port, version, pid;
   let spawnError = null;
   try {

@@ -43,7 +43,7 @@ function packed() {
   assert.equal(r.status, 0, r.stderr);
   // npm 10 prints an array of packages; npm 11 an object keyed by package name.
   const out = JSON.parse(r.stdout);
-  const pack = Array.isArray(out) ? out[0] : out['artifex-engine'];
+  const pack = Array.isArray(out) ? out[0] : out['@oscinium/art'];
   assert.ok(pack && Array.isArray(pack.files), `npm pack --json printed no file list: ${r.stdout.slice(0, 200)}`);
   return pack.files.map((f) => f.path.replace(/\\/g, '/'));
 }
@@ -58,9 +58,9 @@ test('package.json names art and artifex as one command and ships the tools, the
   assert.ok(!source.includes('\r'), 'cli.js has LF line endings');
 });
 
-test('npm pack lists tools/cli.js and skills/artifex/SKILL.md, and leaves out the development-only tools', () => {
+test('npm pack lists tools/cli.js and skills/art/SKILL.md, and leaves out the development-only tools', () => {
   const files = packed();
-  for (const want of ['tools/cli.js', 'tools/view.js', 'tools/backends/canvas.js', 'tools/backends/audio.js', 'tools/lib/native-page.js', 'tools/lib/native-read.js', 'skills/artifex/SKILL.md', 'skills/artifex/styles/kit.js', 'examples/index.js', 'tools/js-comments.js', 'tools/record.js', 'core/piece.js']) {
+  for (const want of ['tools/cli.js', 'tools/view.js', 'tools/backends/canvas.js', 'tools/backends/audio.js', 'tools/lib/native-page.js', 'tools/lib/native-read.js', 'skills/art/SKILL.md', 'skills/art/styles/kit.js', 'examples/index.js', 'tools/js-comments.js', 'tools/record.js', 'core/piece.js']) {
     assert.ok(files.includes(want), `npm pack leaves out ${want}`);
   }
   for (const name of DEV_ONLY) assert.ok(!files.includes('tools/' + name), `npm pack ships the development-only tools/${name}`);
@@ -77,21 +77,20 @@ test('npm pack lists tools/cli.js and skills/artifex/SKILL.md, and leaves out th
   assert.deepEqual(missing, [], 'a shipped module requires one npm pack leaves out');
 });
 
-test('a picture saved under the first name is still recognised and drawn again the same', async (t) => {
+test('a picture saved under the first name is read, and the answer says which version made it and how to save it again', async (t) => {
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'art-before-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  // The bytes 0.6.1 saved before the command was called art, with only the version brought up to this one, which replay asks for.
-  const { VERSION } = require('../core/piece.js');
+  // The bytes 0.6.1 saved.
   const saved = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10" viewBox="0 0 20 10"><metadata id="artifex-manifest">'
-    + JSON.stringify({ artifex: VERSION, piece: 'mark', seed: 3, size: { w: 20, h: 10 }, outputs: ['raster', 'vector'], params: {},
+    + JSON.stringify({ artifex: '0.6.1', piece: 'mark', seed: 3, size: { w: 20, h: 10 }, outputs: ['raster', 'vector'], params: {},
       sourceDigest: 'a471f847ec41fbe507010a51ccbd3282eb8809c8257d4715944893bc686db684', t: 0 }).replaceAll('"', '&quot;')
     + '</metadata><path d="M2 1L10 1L10 5L2 5Z" fill="#000000"/></svg>';
   const piece = path.join(dir, 'mark.cjs'), file = path.join(dir, 'mark.svg');
   fs.writeFileSync(piece, "module.exports = { name: 'mark', size: { w: 20, h: 10 }, outputs: ['raster', 'vector'], draw(g) { g.fillRect(2, 1, 8, 4); } };\n");
   fs.writeFileSync(file, saved);
-  const r = await runAsync(CLI, 'replay', file, '--piece', piece, '--json');
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(JSON.parse(r.stdout).match, true, r.stdout);
+  const r = await runAsync(CLI, 'replay', file, '--piece', piece);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /the file was made by A·R·T "0\.6\.1" and this is .*save the piece again under another name with .*--seed 3/s);
 });
 
 test('art --help prints one line per command in at most 1,500 bytes', async () => {
@@ -106,7 +105,7 @@ test('art --help prints one line per command in at most 1,500 bytes', async () =
 });
 
 test('edition shows a time-only change for frozen source and identifies the imported settings file', async (t) => {
-  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'artifex-frame-'));
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'art-frame-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = (...names) => path.join(dir, ...names);
   fs.writeFileSync(file('take.cjs'), `const p = { name: 'take', size: { w: 20, h: 10 }, outputs: ['raster', 'vector'],
@@ -158,7 +157,7 @@ test('edition shows a time-only change for frozen source and identifies the impo
 });
 
 test('a still studio copies the drawn frame and exact controls into a fresh editable edition', async (t) => {
-  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'artifex-studio-'));
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'art-studio-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const source = path.join(dir, 'diseño mío.cjs'), first = path.join(dir, 'first');
   const piece = "globalThis.editionSourceRan = true; module.exports = {name:'take',size:{w:20,h:20},outputs:['raster','vector'],boxes:{w:[10,40],h:[10,40]},"
@@ -178,7 +177,7 @@ test('a still studio copies the drawn frame and exact controls into a fresh edit
       window, document, navigator: { clipboard }, crypto: require('node:crypto').webcrypto,
       performance, Blob, URL, setTimeout, clearTimeout, location: { search: '' }, history: { replaceState() {} }, cancelAnimationFrame() {}, addEventListener() {},
     });
-    return { api: window.__artifex, button: elements.get('copyEdition'), command: elements.get('editionCommand'),
+    return { api: window.__art, button: elements.get('copyEdition'), command: elements.get('editionCommand'),
       status: elements.get('editionStatus'), width: elements.get('params').children[0].children[0] };
   }
   const original = run(dir, source, '--frame', '1', '--out', first);
@@ -271,7 +270,7 @@ test('art --help --json prints the index as one record: name, summary and usage 
   assert.equal(lines.length, 1, 'one line');
   const record = JSON.parse(lines[0]);
   assert.equal(record.ok, true);
-  assert.equal(record.tool, 'artifex');
+  assert.equal(record.tool, 'art');
   assert.match(record.usage, /^usage: art <command> /);
   assert.deepEqual(record.commands.map((c) => c.name), COMMANDS);
   const text = textRes.stdout;

@@ -12,7 +12,7 @@ Read with [the core skill](../SKILL.md#what-the-library-gives-you).
 - **Chroma-only drain.** Mix in OKLCh toward equal-lightness grey (`L ** 3` linear) so lightness and hue hold:
 
 ```js
-const { hex, mixOklch, oklch, rgb, toSRGB } = require('artifex/core/colour.js');
+const { hex, mixOklch, oklch, rgb, toSRGB } = require('art/core/colour.js');
 const greyOf = (c) => { const v = toSRGB(oklch(c)[0] ** 3); return hex([v, v, v, rgb(c)[3]]); };
 const drain = (c, u) => mixOklch(c, greyOf(c), u);
 ```

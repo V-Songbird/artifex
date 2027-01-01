@@ -200,7 +200,7 @@ test('a solve already knows the recipe, minus the playhead it cannot know', () =
   const m = solve(p, 9).manifest;
   assert.equal(m.seed, 9);
   assert.equal('t' in m, false, 'solve has no playhead, and must not invent one');
-  assert.equal(m.artifex, require('../package.json').version,
+  assert.equal(m.art, require('../package.json').version,
     'core/piece.js carries the version as a literal because the page bundler takes .js only; '
     + 'this is the check that stops the literal drifting');
 });
@@ -445,7 +445,7 @@ test('a piece drawn from an image renders an SVG of its marks alone, whose manif
 });
 
 test('expose asks for a GPU-backed shutter canvas only when a frame worker is told the page promoted it, and records its context during lead frames', (t) => {
-  t.after(() => { delete globalThis.__artifexWorkerShutterGpu; delete globalThis.__artifexLeadExposure; });
+  t.after(() => { delete globalThis.__artWorkerShutterGpu; delete globalThis.__artLeadExposure; });
   const { fakeCanvas } = require('./fake-media.js');
   const { nullSurface } = require('../tools/bench.js');
   const p = validate({
@@ -461,8 +461,8 @@ test('expose asks for a GPU-backed shutter canvas only when a frame worker is to
       return c;
     };
     const surface = fakeCanvas({ width: 12, height: 8 }, nullSurface).getContext('2d');
-    if (flag === undefined) delete globalThis.__artifexWorkerShutterGpu; else globalThis.__artifexWorkerShutterGpu = flag;
-    if (lead) globalThis.__artifexLeadExposure = lead; else delete globalThis.__artifexLeadExposure;
+    if (flag === undefined) delete globalThis.__artWorkerShutterGpu; else globalThis.__artWorkerShutterGpu = flag;
+    if (lead) globalThis.__artLeadExposure = lead; else delete globalThis.__artLeadExposure;
     drawFrame(surface, p, solve(p, 1), 0, { export: true, createCanvas });
     return { asked, pixels: Array.from(surface.getImageData(0, 0, 12, 8).data) };
   };
@@ -585,10 +585,10 @@ test('a shutter with jitter smooths the edges of filled solids, and leaves them 
   assert.ok(offsets.every((v) => Math.abs(v) < 1e-9), `a frame that already holds the shift lands off whole pixels: ${offsets}`);
   same(draw(1), one);
   // A frame exposed inside another's draw takes its own shift and gives the other's back.
-  const shifts = [], still = validate({ name: 'inner', size: { w: W, h: H }, outputs: ['raster'], draw: () => shifts.push(globalThis.__artifexShutterShift) });
+  const shifts = [], still = validate({ name: 'inner', size: { w: W, h: H }, outputs: ['raster'], draw: () => shifts.push(globalThis.__artShutterShift) });
   const shutter = { samples: 2, angle: 0, jitter: 1 }, inside = () => drawFrame(canvas(W, H).getContext('2d'), still, solve(still, 1), 0, { shutter: { ...shutter, jitter: 0 }, createCanvas: canvas });
-  const holder = validate({ name: 'outer', size: { w: W, h: H }, outputs: ['raster'], draw() { const mine = globalThis.__artifexShutterShift; inside(); assert.equal(globalThis.__artifexShutterShift, mine); } });
+  const holder = validate({ name: 'outer', size: { w: W, h: H }, outputs: ['raster'], draw() { const mine = globalThis.__artShutterShift; inside(); assert.equal(globalThis.__artShutterShift, mine); } });
   drawFrame(canvas(W, H).getContext('2d'), holder, solve(holder, 1), 0, { shutter, createCanvas: canvas });
   assert.deepEqual(shifts, [[0, 0], [0, 0], [0, 0], [0, 0]]);
-  assert.equal(globalThis.__artifexShutterShift, undefined);
+  assert.equal(globalThis.__artShutterShift, undefined);
 });

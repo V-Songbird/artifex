@@ -3,7 +3,7 @@
 
 // Save a piece's MP4 film from the command line.
 //
-// The film is made by the page's own __artifex.film(), in installed Edge on
+// The film is made by the page's own __art.film(), in installed Edge on
 // check-browser's withEdge lifecycle, so the file is the one the page's MP4
 // button saves: the same frames, soundtrack, levelling and replay manifest.
 // This adds no exporter of its own; it carries the bytes back and writes them.
@@ -279,12 +279,12 @@ function filmTarget(options, cwd = callerDirectory()) {
 // timeline `reframe`, at `seed` and with the controls in `params` when those are
 // given, or the film of the saved `session` ({ file, name }) when one is given,
 // with `opts` ({ scale, bitrate, shutter, workers }) passed through. The film's bytes stay in
-// `globalThis.__artifexFilmBytes` for readFilmBytes to carry back by POST,
+// `globalThis.__artFilmBytes` for readFilmBytes to carry back by POST,
 // avoiding a whole-file string past V8's string limit. A film with sound also
 // returns `picture(bytes, report)`, the picture of its decoded soundtrack, as
 // `sound`.
 async function exportInPage(name, opts, reframe = null, picture = null, seed = null, session = null, params = null) {
-  const api = window.__artifex;
+  const api = window.__art;
   if (session) {
     if (session.fps !== undefined) api.session(session.file, session.name, { fps: session.fps });
     else api.session(session.file, session.name);
@@ -296,11 +296,11 @@ async function exportInPage(name, opts, reframe = null, picture = null, seed = n
   if (params) api.setParams(params);
   const report = await api.film(opts);
   // Read by crashAfter: past here, a crash would land on the transfer, not the export.
-  globalThis.__artifexFilmEnded = true;
+  globalThis.__artFilmEnded = true;
   const bytes = new Uint8Array(await report.blob.arrayBuffer());
   delete report.blob;
   const sound = report.sound && picture ? await picture(bytes, report) : null;
-  globalThis.__artifexFilmBytes = bytes;
+  globalThis.__artFilmBytes = bytes;
   return { report, length: bytes.length, sound };
 }
 
@@ -308,7 +308,7 @@ async function readFilmBytes(client, length) {
   try {
     return await receiveBinary(client, length);
   } finally {
-    await evaluate(client, 'delete globalThis.__artifexFilmBytes').catch(() => {});
+    await evaluate(client, 'delete globalThis.__artFilmBytes').catch(() => {});
   }
 }
 
@@ -319,7 +319,7 @@ async function readFilmBytes(client, length) {
 // cut where each of `shots` after the first starts and each silent stretch shaded, so what shows is what the
 // file plays: { png, seconds, driftMs, lufs, dbtp, peakDb, rmsDb: { min, max }, rises }, the PNG in
 // base64, or { error } when the browser cannot decode it or it holds no samples.
-async function soundInPage(bytes, report, width, wave, rows, shots = null, loudness = typeof window !== 'undefined' && window.__artifex && window.__artifex.loudness) {
+async function soundInPage(bytes, report, width, wave, rows, shots = null, loudness = typeof window !== 'undefined' && window.__art && window.__art.loudness) {
   try {
     const buffer = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(bytes.slice().buffer);
     const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
@@ -356,7 +356,7 @@ async function crashAfter(client, context, exported, ms) {
   exported.then(() => { ended = true; }, () => { ended = true; });
   await Promise.race([delay(ms, undefined, { signal: context.signal, ref: false }), exported.catch(() => {})]);
   // An export that ends within the next CDP round trip still counts as crashed, though the crash hits its transfer.
-  if (ended || await evaluate(client, 'globalThis.__artifexFilmEnded === true')) return false;
+  if (ended || await evaluate(client, 'globalThis.__artFilmEnded === true')) return false;
   await client.send('Browser.crashGpuProcess');
   return true;
 }
@@ -370,7 +370,7 @@ async function exportFilm(target, film = {}, browser = {}, crashGpu, edge = with
   const page = html(bundle(target.external), target.external ? { count: 1 } : {});
   // The page draws a film again in memory when its graphics are lost, which --crash-gpu is there to show.
   return edge(page, { ...browser, command: 'film', recovers: true, ...(crashGpu !== undefined && { once: true }) }, async (client, context) => {
-    await waitFor(client, context, 'document.readyState === "complete" && !!window.__artifex');
+    await waitFor(client, context, 'document.readyState === "complete" && !!window.__art');
     context.phase = 'film export ' + target.name;
     // The export's metadata and soundtrack picture return through evaluateInPieces;
     // the film's bytes cross afterward as a binary POST to a one-use loopback URL.
@@ -383,8 +383,8 @@ async function exportFilm(target, film = {}, browser = {}, crashGpu, edge = with
     const { report, length = 0, sound } = await exported;
     pageErrors(client, context);
     context.phase = 'film transfer ' + target.name;
-    // --check reads the film in this page after its transfer, which clears __artifexFilmBytes.
-    if (target.check) await evaluate(client, 'window.__replayBytes = globalThis.__artifexFilmBytes, true');
+    // --check reads the film in this page after its transfer, which clears __artFilmBytes.
+    if (target.check) await evaluate(client, 'window.__replayBytes = globalThis.__artFilmBytes, true');
     const bytes = await readFilmBytes(client, length);
     pageErrors(client, context);
     const checked = target.check ? await filmChecks(client, context, bytes, report, sound, target) : null;
@@ -427,7 +427,7 @@ function contactKeys(target) {
 }
 // A strip's file name as npm run seeds writes it (contact-sheet's sheetStem), after the piece's stem:
 // the look, a contact list with its case hash, then the seed, sound and box suffixes.
-const FILMS_MD = path.join(__dirname, '..', 'skills', 'artifex', 'reference', 'films.md');
+const FILMS_MD = path.join(__dirname, '..', 'skills', 'art', 'reference', 'films.md');
 const STRIP_NAME = /^-(seeds|frames|at|shots|contacts-[\w$.]+(?:-[0-9a-f]{6})?)(?:-loupe)?(-seed\d+)?(-sound)?(-reframe|-\d+x\d+)?(?:-reference)?\.html$/;
 
 /**

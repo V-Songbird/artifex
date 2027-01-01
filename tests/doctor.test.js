@@ -12,7 +12,7 @@ const { parseArgs, doctor, formatHuman, main, probeFfmpeg, probeNodeRaster, prob
 const ROOT = path.resolve(__dirname, '..');
 
 async function tempDir(t) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-doctor-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-doctor-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -71,10 +71,10 @@ test('doctor: a machine where every output works gives one record with each fiel
   const record = await doctor(parseArgs([]), { find: found, edge: fakeEdge(everything, seen), env: {}, platform: 'linux',
     ffmpeg: async () => ({ ok: true, version: '9.1' }), raster: () => ({ ok: true, package: 'skia-canvas', version: '4.0.2' }),
     audio: () => ({ ok: true, package: 'node-web-audio-api', version: '2.3.0' }) });
-  assert.deepEqual(Object.keys(record), ['ok', 'tool', 'artifex', 'node', 'platform', 'arch', 'user', 'libraryRoot', 'browser', 'outputs', 'optional', 'ms']);
+  assert.deepEqual(Object.keys(record), ['ok', 'tool', 'art', 'node', 'platform', 'arch', 'user', 'libraryRoot', 'browser', 'outputs', 'optional', 'ms']);
   assert.equal(record.ok, true);
   assert.equal(record.tool, 'doctor');
-  assert.equal(record.artifex, require('../core/piece.js').VERSION);
+  assert.equal(record.art, require('../core/piece.js').VERSION);
   assert.equal(record.node, process.version);
   assert.equal(record.platform, 'linux');
   assert.equal(typeof record.user.root, 'boolean');
@@ -142,11 +142,11 @@ test('doctor: no browser, or one that will not start, says why for PNG and MP4 a
 
   await t.test('a launch failure keeps its first line and the doctor hints, not the browser log', async () => {
     const failed = async () => { throw new Error('browser: Edge exited before completion (1) during startup\nEdge diagnostics:\n[0101] Running as root without --no-sandbox is not supported.\n'
-      + 'doctor: the browser refuses to run as root with its own sandbox; if this container is the sandbox, set ARTIFEX_BROWSER_ARGS=--no-sandbox (A·R·T never adds it)'); };
+      + 'doctor: the browser refuses to run as root with its own sandbox; if this container is the sandbox, set ART_BROWSER_ARGS=--no-sandbox (A·R·T never adds it)'); };
     const r = await doctor(parseArgs([]), { find: found, edge: failed, env: {}, platform: 'linux' });
     assert.deepEqual(r.browser, { path: EDGE, source: 'install', version: null });
     assert.equal(r.outputs.png.why, 'browser: Edge exited before completion (1) during startup; doctor: the browser refuses to run as root with its own sandbox;'
-      + ' if this container is the sandbox, set ARTIFEX_BROWSER_ARGS=--no-sandbox (A·R·T never adds it)');
+      + ' if this container is the sandbox, set ART_BROWSER_ARGS=--no-sandbox (A·R·T never adds it)');
     assert.equal(r.outputs.mp4.why, r.outputs.png.why);
   });
 });
@@ -392,7 +392,7 @@ test('doctor: --json is idempotent with default JSON and --human prints a plain-
     assert.match(bad.lines[0], /mp4:  unavailable \(h264=no, aac=no\): /);
 
     const rootSummary = formatHuman({
-      ok: false, artifex: '0.4.0', node: 'v22.0.0', platform: 'linux', arch: 'x64',
+      ok: false, art: '0.4.0', node: 'v22.0.0', platform: 'linux', arch: 'x64',
       user: { root: true }, libraryRoot: '/lib', browser: { path: EDGE, source: 'install', version: null },
       outputs: { svg: { ok: true }, page: { ok: true }, png: { ok: false, why: 'launch failed' }, mp4: { ok: false, h264: false, aac: false, why: 'launch failed' } },
       optional: { nodeRaster: { ok: false, why: 'none' }, nodeAudio: { ok: false, why: 'none' }, ffmpeg: { ok: false, why: 'no ffmpeg on PATH' } },

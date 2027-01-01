@@ -40,7 +40,7 @@ function field(seed, x, y, salt, prepared) {
 // evaluation is approximate; native pixel comparisons establish its tolerance.
 const WGSL = `
 fn pfHash(cell: vec2i, salt: u32) -> f32 {
-  var h = artifex.seed ^ (bitcast<u32>(cell.x) * 0x9e3779b1u)
+  var h = art.seed ^ (bitcast<u32>(cell.x) * 0x9e3779b1u)
     ^ (bitcast<u32>(cell.y) * 0x85ebca77u) ^ salt;
   h = (h ^ (h >> 16u)) * 0x7feb352du;
   h = (h ^ (h >> 15u)) * 0x846ca68bu;
@@ -63,18 +63,18 @@ fn pfNoise(p: vec2f, salt: u32) -> f32 {
 fn pfField(start: vec2f, salt: u32) -> f32 {
   var sum = 0.0;
   for (var octave = 0u; octave < 4u; octave++) {
-    sum += artifex.values[1][octave] * pfNoise(start * artifex.values[2][octave],
+    sum += art.values[1][octave] * pfNoise(start * art.values[2][octave],
       salt ^ (octave * 0x632be5abu));
   }
-  return sum / artifex.values[0].z;
+  return sum / art.values[0].z;
 }
 
-fn artifexPixel(position: vec2f) -> vec3f {
-  let uv = position / vec2f(artifex.size);
-  let frequency = artifex.values[0].x;
-  let warp = artifex.values[0].y;
-  let seconds = artifex.time.y;
-  let p = vec2f((uv.x - 0.5) * (artifex.time.z / artifex.time.w), uv.y - 0.5)
+fn artPixel(position: vec2f) -> vec3f {
+  let uv = position / vec2f(art.size);
+  let frequency = art.values[0].x;
+  let warp = art.values[0].y;
+  let seconds = art.time.y;
+  let p = vec2f((uv.x - 0.5) * (art.time.z / art.time.w), uv.y - 0.5)
     * frequency + vec2f(seconds * 0.5, seconds * -0.25);
   // The warp fields drift on their own paths, so the distortion itself evolves.
   let wx = pfField(p * 0.5 + vec2f(17.0 + seconds * 0.35, 29.0 - seconds * 0.3), 0xa511e9b3u) - 0.5;

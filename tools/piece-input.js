@@ -33,7 +33,7 @@ function closestCore(name) {
   const best = closest(name.replace(/\.js$/, ''), CORE.map((f) => f.slice(0, -3)));
   return best && best + '.js';
 }
-const PATH2D_OPS = Symbol.for('artifex.path2d.ops');
+const PATH2D_OPS = Symbol.for('art.path2d.ops');
 
 function isPath2D(value) {
   return Boolean(value) && typeof value === 'object' && Array.isArray(value[PATH2D_OPS]);
@@ -796,17 +796,21 @@ function escapeScriptData(source) {
   return out + escapeCode(source.slice(at));
 }
 
+/** A library path as it is written now: pieces made before 0.8.0 say artifex/ or artifex-engine/. */
+const libraryName = (spec) => spec.replace(/^artifex-engine(?=\/)/, '@oscinium/art').replace(/^artifex(?=\/)/, 'art')
+  .replace(/^(@oscinium\/art\/skills\/)artifex(?=\/)/, '$1art');
+
 // `input` is one piece path, or a list of them. A list shares one module table,
 // so a helper two pieces require is defined once, and says which modules each
 // piece reaches, so a caller can split the definitions per piece, and which
 // library modules the pieces require, all together and each piece's own
 // (`library`), so a caller can bundle only those.
-// `require('artifex/core/<file>.js')` names a library core module from any folder,
-// and `require('artifex/styles/<file>.js')` a built-in style's marks, or else an
+// `require('art/core/<file>.js')` (`artifex/core/` before 0.8.0) names a library core module from any folder,
+// and `require('art/styles/<file>.js')` a built-in style's marks, or else an
 // installed style pack's module when the pack matches its style.json and is
 // trusted, bundled with its listed files as the piece's own modules.
 // `confine: { root, files }` refuses every piece and require other than those
-// files (paths relative to root, forward slashes) and artifex/core modules.
+// files (paths relative to root, forward slashes) and art/core modules.
 // Node runs the pieces from the same module table and sources the page gets.
 function loadExternal(input, cwd = callerDirectory(), { confine } = {}) {
   installPath2D();
@@ -822,14 +826,14 @@ function loadExternal(input, cwd = callerDirectory(), { confine } = {}) {
     return fold(real) === fold(given) ? slash(path.relative(root, real)) : name;
   }));
   const listed = (file) => files.has(slash(path.relative(root, realPath(file))));
-  const outside = (file, spec) => new Error('piece: ' + file + ' requires ' + spec + ', which is not a listed file of ' + root + ' or artifex/core/<file>.js');
-  // Installed style packs this call reached, by real folder: a pack's own files require only its listed files and artifex/core.
+  const outside = (file, spec) => new Error('piece: ' + file + ' requires ' + spec + ', which is not a listed file of ' + root + ' or art/core/<file>.js');
+  // Installed style packs this call reached, by real folder: a pack's own files require only its listed files and art/core.
   const packs = [];
   const packOf = (real) => packs.find((pack) => { const within = path.relative(pack.real, real); return within && !within.startsWith('..') && !path.isAbsolute(within); });
   // The module of the installed pack `module` (`<name>.js`) names, once its files match its style.json and it is
   // trusted as it is now, before any of its code is read; refused after `where` otherwise.
   function installedPack(module, where) {
-    const missing = where + 'skills/artifex/styles/ has no module ' + module;
+    const missing = where + 'skills/art/styles/ has no module ' + module;
     let pack = null;
     try { pack = module.endsWith('.js') ? require('./styles.js').resolve(module.slice(0, -3)) : null; }
     catch (error) { throw new Error(missing + ', and ' + error.message.replace(/^style: /, '')); }
@@ -874,16 +878,17 @@ function loadExternal(input, cwd = callerDirectory(), { confine } = {}) {
       const pack = packOf(real), own = pack && slash(path.relative(pack.real, real));
       for (const dependency of dependencies) {
         if (isBuiltin(dependency.spec)) throw new Error('piece: Node builtin ' + dependency.spec + ' cannot run in the browser (' + file + ')');
-        const coreMatch = /^artifex(?:-engine)?\/core\/([^/\\]+)$/.exec(dependency.spec);
-        const core = coreMatch && (dependency.spec.startsWith('artifex-engine/') && !coreMatch[1].endsWith('.js')
+        const named = libraryName(dependency.spec);
+        const coreMatch = /^(?:@oscinium\/)?art\/core\/([^/\\]+)$/.exec(named);
+        const core = coreMatch && (named.startsWith('@oscinium/art/') && !coreMatch[1].endsWith('.js')
           ? [coreMatch[0], coreMatch[1] + '.js'] : coreMatch);
-        const styleMatch = !confine && (/^artifex(?:-engine)?\/styles\/([^/\\]+)$/.exec(dependency.spec)
-          || (dependency.spec === 'artifex-engine/skills/artifex/styles/kit.js' ? [dependency.spec, 'kit.js'] : null));
-        const style = styleMatch && (/^artifex-engine\/styles\/(?:kit|paint|render)$/.test(dependency.spec) ? [styleMatch[0], styleMatch[1] + '.js'] : styleMatch);
+        const styleMatch = !confine && (/^(?:@oscinium\/)?art\/styles\/([^/\\]+)$/.exec(named)
+          || (named === '@oscinium/art/skills/art/styles/kit.js' ? [named, 'kit.js'] : null));
+        const style = styleMatch && (/^@oscinium\/art\/styles\/(?:kit|paint|render)$/.test(named) ? [styleMatch[0], styleMatch[1] + '.js'] : styleMatch);
         let resolved, depStyle = false;
         if (pack && !core) {
           const target = /^\.\.?\//.test(dependency.spec) && path.posix.join(path.posix.dirname(own), dependency.spec);
-          if (!target || !Object.hasOwn(pack.files, target)) throw new Error('piece: the style pack ' + pack.name + ': ' + own + ' requires ' + dependency.spec + ', which is not a listed file of the pack or artifex/core/<file>.js');
+          if (!target || !Object.hasOwn(pack.files, target)) throw new Error('piece: the style pack ' + pack.name + ': ' + own + ' requires ' + dependency.spec + ', which is not a listed file of the pack or art/core/<file>.js');
           resolved = path.join(pack.real, target);
           depStyle = fromStyle;
         }
@@ -895,7 +900,7 @@ function loadExternal(input, cwd = callerDirectory(), { confine } = {}) {
           resolved = path.join(ROOT, 'core', core[1]);
         }
         else if (style) {
-          resolved = path.join(ROOT, 'skills', 'artifex', 'styles', style[1]);
+          resolved = path.join(ROOT, 'skills', 'art', 'styles', style[1]);
           if (!style[1].endsWith('.js') || !fs.existsSync(resolved)) resolved = installedPack(style[1], 'piece: cannot resolve ' + dependency.spec + ' from ' + file + ': ');
           depStyle = true;
         }
@@ -906,7 +911,7 @@ function loadExternal(input, cwd = callerDirectory(), { confine } = {}) {
           if (confine && !listed(resolved)) throw outside(file, dependency.spec + ' (' + resolved + ')');
           if (fromStyle && dependency.spec[0] === '.') {
             const depRel = inLibrary(realPath(resolved)) ?? inLibrary(resolved);
-            if (depRel && slash(depRel).startsWith('skills/artifex/styles/')) depStyle = true;
+            if (depRel && slash(depRel).startsWith('skills/art/styles/')) depStyle = true;
           }
         }
         dependency.id = visit(resolved, depStyle);
@@ -963,7 +968,7 @@ function loadExternal(input, cwd = callerDirectory(), { confine } = {}) {
     if (library.has(id)) {
       const EXAMPLES = require('../examples/index.js'), module = require(path.join(ROOT, id)), known = Object.keys(EXAMPLES).find((name) => EXAMPLES[name] === module);
       throw new Error('piece: ' + entry + ' is ' + (known ? 'the example ' + known + ', which still, film and seeds draw by its name, ' + known + '. To change it or save an edition of it, give a copy of it in your own folder'
-        : 'a module of the library, not a piece. To build on it, give a piece in your own folder') + ', with its library files required as \'artifex/core/<file>.js\'');
+        : 'a module of the library, not a piece. To build on it, give a piece in your own folder') + ', with its library files required as \'art/core/<file>.js\'');
     }
     let piece;
     try { piece = validate(run(id)); }
@@ -980,7 +985,7 @@ function loadExternal(input, cwd = callerDirectory(), { confine } = {}) {
     const reached = [...reach(id)];
     // Hash the source in dependency order, independent of path and bundle-local module ids.
     const sourceDigest = createHash('sha256').update(reached.map((key) => fingerprints.get(key)).join('')).digest('hex');
-    piece[Symbol.for('artifex.sourceDigest')] = sourceDigest;
+    piece[Symbol.for('art.sourceDigest')] = sourceDigest;
     byName.set(piece.name, { entry, id, sourceDigest });
     pieces.push({ entry, id, piece, modules: reached, library: [...new Set(reached.flatMap((m) => libraries.get(m)))] });
   }
@@ -989,7 +994,7 @@ function loadExternal(input, cwd = callerDirectory(), { confine } = {}) {
     + 'module.exports = Object.create(null);\n'
     + 'function tagged(piece, digest) {\n'
     + '  var fields = Object.getOwnPropertyDescriptors(piece);\n'
-    + '  fields[Symbol.for("artifex.sourceDigest")] = { value: digest, enumerable: true };\n'
+    + '  fields[Symbol.for("art.sourceDigest")] = { value: digest, enumerable: true };\n'
     + '  return Object.create(Object.getPrototypeOf(piece), fields);\n'
     + '}\n'
     + names.map((name) => 'module.exports[' + json(name) + '] = tagged(require(' + json(byName.get(name).id) + '), ' + json(byName.get(name).sourceDigest) + ');\n').join('')
@@ -1069,4 +1074,5 @@ function errorAt(text) {
   return null;
 }
 
-module.exports = { mapBundleStack, errorAt, closest, callerDirectory, isPiecePath, outputStem, imports, loadExternal, inLibrary, realPath, slash, quote, quoteWord, hint, shown, outRoot, editionAround, variant, outputDirectory, resolvePiece, sessionInput, autoSessionInput, scriptArg, scriptedSession, scriptedSessionInput, smallTargetsLine, keepSessionBeside, PATH2D_OPS, isPath2D, installPath2D, browserPath2D };
+module.exports = {
+  libraryName, mapBundleStack, errorAt, closest, callerDirectory, isPiecePath, outputStem, imports, loadExternal, inLibrary, realPath, slash, quote, quoteWord, hint, shown, outRoot, editionAround, variant, outputDirectory, resolvePiece, sessionInput, autoSessionInput, scriptArg, scriptedSession, scriptedSessionInput, smallTargetsLine, keepSessionBeside, PATH2D_OPS, isPath2D, installPath2D, browserPath2D };

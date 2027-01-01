@@ -1,10 +1,10 @@
 'use strict';
 
-// The export comments under "What the library gives you" in skills/artifex/SKILL.md
+// The export comments under "What the library gives you" in skills/art/SKILL.md
 // must name exactly what each core module exports, so a helper added to a module
 // cannot go unlisted there, nor a removed one stay listed. Every core module must
 // be either listed there or named in the paragraph on the modules left out, which
-// skills/artifex/reference/library.md holds.
+// skills/art/reference/library.md holds.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -12,13 +12,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const root = path.join(__dirname, '..');
-const skill = fs.readFileSync(path.join(root, 'skills/artifex/SKILL.md'), 'utf8');
-const library = fs.readFileSync(path.join(root, 'skills/artifex/reference/library.md'), 'utf8');
+const skill = fs.readFileSync(path.join(root, 'skills/art/SKILL.md'), 'utf8');
+const library = fs.readFileSync(path.join(root, 'skills/art/reference/library.md'), 'utf8');
 const coreFiles = fs.readdirSync(path.join(root, 'core')).filter((f) => f.endsWith('.js'));
 
-// A SKILL.md sample line such as `require('artifex/core/<module>.js')`; the
+// A SKILL.md sample line such as `require('art/core/<module>.js')`; the
 // render.js line spells its prefix `<library root>/`.
-const REQUIRE_LINE = /^require\('(?:artifex|<library root>)\/core\/([\w-]+)\.js'\)\s*(.*)$/;
+const REQUIRE_LINE = /^require\('(?:art|<library root>)\/core\/([\w-]+)\.js'\)\s*(.*)$/;
 
 // Maps each module to the comment text after its require line, joined across
 // the `//` lines that follow it.

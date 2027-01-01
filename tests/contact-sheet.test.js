@@ -219,13 +219,13 @@ test('contact sheet: a whole-number span samples exact whole values, so a piece 
 });
 
 test('contact sheet: a grid covers the Cartesian product with the first parameter in columns', (t) => {
-  // An empty ARTIFEX_HOME, so an installed pack cannot change the unknown-name hint below.
+  // An empty ART_HOME, so an installed pack cannot change the unknown-name hint below.
   const fs = require('node:fs');
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-seeds-home-'));
-  const saved = process.env.ARTIFEX_HOME;
-  process.env.ARTIFEX_HOME = home;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'art-seeds-home-'));
+  const saved = process.env.ART_HOME;
+  process.env.ART_HOME = home;
   t.after(() => {
-    if (saved === undefined) delete process.env.ARTIFEX_HOME; else process.env.ARTIFEX_HOME = saved;
+    if (saved === undefined) delete process.env.ART_HOME; else process.env.ART_HOME = saved;
     fs.rmSync(home, { recursive: true, force: true });
   });
   const p = validate(EXAMPLES.drift);
@@ -525,7 +525,7 @@ test('contact sheet: --session draws a saved session as a time strip at its own 
   const play = require('../core/play.js');
   const s = play.session(EXAMPLES.noughts, 9);
   for (let k = 1; k <= 90; k++) s.advance(k === 5 ? [{ kind: 'down', x: 130, y: 120 }] : []);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-session-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-session-'));
   try {
     fs.writeFileSync(path.join(dir, 'game.session.json'), JSON.stringify(s.save()));
     const args = parseArgs(['noughts', '--frames', '6', '--session', 'game.session.json']);
@@ -540,7 +540,7 @@ test('contact sheet: --session draws a saved session as a time strip at its own 
     assert.ok(cells.every((cell) => cell.seed === 9), 'the session\'s seed');
     assert.equal(path.basename(sheetStem(['noughts'], [], null, null, strip)), 'noughts-frames-game');
     const html = page(['noughts'], 6, 1, [], null, null, strip);
-    assert.match(html, /var SESSION = \{"file":\{"artifex"/);
+    assert.match(html, /var SESSION = \{"file":\{"art"/);
     assert.match(html, /req\('core\/play\.js'\)\.film\(EX\[NAMES\[0\]\], SESSION\.file, SESSION\.name\)/);
     // What a session fixes is refused beside it, and a strip of a piece with play needs one.
     assert.throws(() => parseArgs(['noughts', '--session', 'game.session.json']), /--session draws a saved session as a time strip; add --frames/);
@@ -557,7 +557,7 @@ test('contact sheet: --session draws a saved session as a time strip at its own 
 
 test('contact sheet: an --at strip survives a later --loupe strip of the same piece', async () => {
   const { writePieces } = require('../tools/check-browser.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-1239-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-1239-'));
   try {
     const external = { stem: 'mine', directory: dir };
     const stem = (argv) => { const a = parseArgs(argv); return sheetStem(a.names, a.paramNames, external, a.box, a.strip, a.seeds, a.views); };
@@ -595,7 +595,7 @@ test('contact sheet: --at seconds a frame apart that fall in one frame are named
   assert.equal(last.status, 0, last.stderr);
   assert.match(last.stderr, /fall in frame 239, .* such as 7\.95,7\.983$/m, 'the film\'s last frame is paired with the frame before it');
   assert.deepEqual(planStrip(drift, { at: [7.95, 7.983] }).cells.map((cell) => cell.frame), [238, 239], 'the suggested centres are inside the film');
-  const dir = require('node:fs').mkdtempSync(path.join(os.tmpdir(), 'artifex-one-frame-'));
+  const dir = require('node:fs').mkdtempSync(path.join(os.tmpdir(), 'art-one-frame-'));
   try {
     const piece = path.join(dir, 'one-frame.cjs');
     require('node:fs').writeFileSync(piece, "module.exports = { name: 'one-frame', size: { w: 64, h: 36 }, seed: 1, time: { hz: 30, duration: 1 / 30 },"
@@ -1636,7 +1636,7 @@ test('contact sheet: a --contacts strip breaks change and hold at each contact\'
   assert.deepEqual(flags.holds.map((h) => [h.from.cell, h.to.cell, h.seconds]), [[0, 1, 6], [2, 3, 6]]);
   assert.deepEqual(rows.map((cell) => cell.hold), [null, 0, null, 0]);
   // A contact whose row crosses a cut: its light is judged in each shot apart.
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-light-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-light-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'light-contact.cjs');
   fs.writeFileSync(file, "module.exports = { name: 'light-contact', size: { w: 100, h: 50 }, seed: 1, time: { duration: 2, hz: 10 },"
@@ -1682,7 +1682,7 @@ test('contact sheet: a strip does not compare the light of a cell that follows a
   // Two shots, the first's light at the left, the second's at the right; two shots
   // named alike are refused. The loupe draw of frame 14, on the film canvas wider
   // than the 640-pixel cell, throws.
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-light-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-light-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const write = (second) => {
     const file = path.join(dir, `light-fail-${second}.cjs`);
@@ -1721,7 +1721,7 @@ test('contact sheet: a strip does not compare the light of a cell that follows a
 });
 
 test('contact sheet: a strip cell whose draw throws before its frame is measured carries the stack of its error and a null change', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-early-fail-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-early-fail-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'early-fail.cjs');
   fs.writeFileSync(file, "module.exports = { name: 'early-fail', size: { w: 100, h: 50 }, seed: 1, time: { duration: 2, hz: 10 },"
@@ -1736,7 +1736,7 @@ test('contact sheet: a strip cell whose draw throws before its frame is measured
 
 test('contact sheet: a strip cell that fails after its frame is drawn counts no change in any beat, nor does the cell after it', (t) => {
   // Frames 0, 4, 8, 11, 15 and 19; the loupe draw of frame 8, wider than the 640-pixel cell, throws.
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-late-fail-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-late-fail-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'late-fail.cjs');
   fs.writeFileSync(file, "module.exports = { name: 'late-fail', size: { w: 100, h: 50 }, seed: 1, time: { duration: 2, hz: 10 },"
@@ -1807,7 +1807,7 @@ test('contact sheet: a --frames or --at strip Edge draws skips the Node build, a
 });
 
 test('contact sheet: a --frames strip of a piece whose state() throws plans its cells and writes its page, so the page draws them failed', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-state-fail-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-state-fail-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'state-fail.cjs');
   fs.writeFileSync(file, "module.exports = { name: 'state-fail', size: { w: 100, h: 50 }, seed: 1, time: { duration: 2, hz: 10 },"
@@ -1824,7 +1824,7 @@ test('contact sheet: a --frames strip of a piece whose state() throws plans its 
 });
 
 test('contact sheet: a seeds run builds the piece once for a --frames, --contacts or --shots strip and its page', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-build-once-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-build-once-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'build-once.cjs');
   fs.writeFileSync(file, "module.exports = { name: 'build-once', size: { w: 100, h: 50 }, seed: 1, time: { duration: 2, hz: 10 },"
@@ -1846,7 +1846,7 @@ test('contact sheet: shotList refuses a shot list that names two shots alike, by
 });
 
 test('contact sheet: a page that tags its own shots refuses a shot list that names two shots alike with planStrip\'s message, and fails every cell with it', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-twice-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-twice-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'twice.cjs');
   fs.writeFileSync(file, "module.exports = { name: 'twice', size: { w: 100, h: 50 }, seed: 1, time: { duration: 2, hz: 10 },"
@@ -1864,7 +1864,7 @@ test('contact sheet: a page that tags its own shots refuses a shot list that nam
 });
 
 test('contact sheet: seeds main hands a --json strip to the page to tag, refuses the sheet the page refused, and a plain run captures nothing', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-twice-main-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-twice-main-'));
   const argv = process.argv, error = console.error, log = console.log;
   t.after(() => {
     process.argv = argv; console.error = error; console.log = log;
@@ -1896,7 +1896,7 @@ test('contact sheet: seeds main hands a --json strip to the page to tag, refuses
 });
 
 test('contact sheet: a refused --png strip leaves no earlier image under its name', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-refused-png-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-refused-png-'));
   const argv = process.argv, error = console.error, log = console.log;
   t.after(() => {
     process.argv = argv; console.error = error; console.log = log;
@@ -1979,7 +1979,7 @@ test('contact sheet: a strip measures no change, hold or light across a cut, on 
 });
 
 test('contact sheet: a strip flags a cell unscaled on its own line when its draw resets the cell\'s scale, but not a device-pixel copy or a cell at scale 1', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-reset-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-reset-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const load = (name, draw) => {
     const file = path.join(dir, name + '.cjs');
@@ -2110,12 +2110,12 @@ test('contact sheet: applyInspectDefaults and buildInspect report coreModules, b
 });
 
 test('contact sheet: main() with --inspect attaches sheet.inspect to stdout JSON and writes the -inspect sheet', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-inspect-main-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-inspect-main-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'probe.cjs');
   fs.writeFileSync(file, [
-    "const { rng } = require('artifex/core/rand.js');",
-    "const { poissonDisk } = require('artifex/core/spatial.js');",
+    "const { rng } = require('art/core/rand.js');",
+    "const { poissonDisk } = require('art/core/spatial.js');",
     'module.exports = {',
     "  name: 'ext-inspect', size: { w: 120, h: 80 }, seed: 2,",
     '  play: {',

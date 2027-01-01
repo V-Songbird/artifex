@@ -9,15 +9,15 @@ const USAGE = 'usage: node tools/ax.js <transcript.jsonl> [--root <library root>
 const refuse = (cause) => new Error('ax: ' + cause + '\n' + USAGE);
 
 const norm = (p) => String(p).replace(/\\+/g, '/').replace(/\/+$/, '');
-// An A·R·T tool run: `tools/<file>.js`, `npm run`, or the `artifex` bin where a
-// command starts (`art still`, `npx art film`, `node_modules/.bin/artifex page`).
+// An A·R·T tool run: `tools/<file>.js`, `npm run`, or the `art` bin where a
+// command starts (`art still`, `npx art film`, `node_modules/.bin/art page`).
 const TOOL_COMMAND = /(?:^|[\s"'/])tools\/[\w.-]+\.js\b|\bnpm\b[^|;&]*\brun\b|(?:^|[;&|(]\s*)(?:npx\s+(?:-\S+\s+)*)?(?:[^\s;&|()]*\/)?art(?:ifex)?(?:\.cmd)?\s+[a-z]/m;
 // An A·R·T tool names what it wrote first: `still: <file>.svg: ...`, or a page
 // or sheet as `<file>.html  12.3 kB`. Under --json it prints a record instead.
 const OUTPUT_LINE = /^\s*(?:\d+\t)?(?:[a-z][\w -]*: \S[^\n]*\.(?:png|svg|mp4|html): |\S[^\n]*\.(?:png|svg|mp4|html) {2}\d)/im;
 const IMAGE = /\.(?:png|jpe?g|gif|webp)$/i;
 // A tool of an MCP server named for A·R·T; still, film, page and seeds write a file.
-const ARTIFEX_MCP = /^mcp__.*artifex.*__/i;
+const ART_MCP = /^mcp__(?:.*_)?art(?:ifex)?(?:_.*)?__/i;
 const MCP_OUTPUT = /__(?:still|film|page|seeds)$/;
 // A hook or permission denial is the harness's, not the tool's.
 const HARNESS = /^(?:\S+ hook (?:error|blocking)|Permission (?:to use|for this) |<tool_use_error>|The user doesn't want )/;
@@ -80,7 +80,7 @@ function score(lines, root) {
     const json = records(body);
     const refused = json.find((r) => r.ok === false);
     const said = refused && firstLine(refused.error?.message ?? refused.error);
-    const mcp = ARTIFEX_MCP.test(call.name);
+    const mcp = ART_MCP.test(call.name);
     if (toolCommand && (exit > 0 || refused)) {
       const own = body.replace(/^Exit code \d+\n/, '').split('\n').map((l) => l.trim())
         .filter((l) => l && !/^exit[ =:]\s*\d+$/i.test(l) && !/^(?:npm|>) /.test(l));

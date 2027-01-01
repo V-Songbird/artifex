@@ -25,7 +25,7 @@ function previewModule(module) {
             finish() {
               if (!hooks.isCurrent()) { resolve({ stale: true }); return; }
               hooks.present({ seed: s.seed, t });
-              resolve({ stale: false, t: window.__artifex.piece.frameT(p, t), totalMs: 2 });
+              resolve({ stale: false, t: window.__art.piece.frameT(p, t), totalMs: 2 });
             },
           });
         });

@@ -497,7 +497,7 @@ test('inflateRaw decodes stored, fixed-Huffman and dynamic-Huffman RFC 1951 stre
       assert.equal(diff, -1, `payload ${idx} level ${level} first differing byte`);
     }
   }
-  const sampleRaw = zlib.deflateRawSync(Buffer.from('artifex synchronous inflate check'));
+  const sampleRaw = zlib.deflateRawSync(Buffer.from('art synchronous inflate check'));
   assert.throws(() => inflateRaw('not bytes'), /TypeError: inflateRaw: expected a Uint8Array/);
   assert.throws(() => inflateRaw(sampleRaw, 5), /RangeError: inflateRaw: output exceeds expected 5 bytes/);
   assert.throws(() => inflateRaw(sampleRaw, 999), /RangeError: inflateRaw: decoded \d+ bytes, expected 999 bytes/);

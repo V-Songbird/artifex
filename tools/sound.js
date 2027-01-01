@@ -356,7 +356,7 @@ function pack(sig) {
   const lead = parts[0].kind === 'opening' ? 0 : events(whole)[0].at, x = whole.slice(lead), { n, tracks, loud, bands } = learn(x), top = bands.reduce((m, b) => b.reduce((a, v) => Math.max(a, v), m), 0), most = peak([x]);
   const line = (list, count, step, over) => Array.from({ length: count }, (_, i) => LEVELS[Math.max(0, Math.min(LEVELS.length - 1, Math.round(LEVELS.length - 1 + db(list[Math.min(list.length - 1, i * step)] / over))))]).join('');
   return {
-    kind: 'artifex sound shape 1', samples: n, peak: most, top,
+    kind: 'art sound shape 1', samples: n, peak: most, top,
     parts: parts.map(({ from, kind, twin, main }) => ({ from: Math.max(0, from - lead), kind, twin, ...(main ? { main } : {}) })),
     tones: tracks.map((t) => [t[0][0], t.map((q) => round(q[1], 1)), t.map((q) => round(db(q[2]), 1))]),
     loud: line(loud, held(n, LOUD_HOP), LOUD_HOP, most),
@@ -474,7 +474,7 @@ function saveShape(sig, options, file, stem, cwd, started) {
   const unchecked = ['how its takes sound: no one has listened to them', 'whether high gliding tones survived, the known weak point of an imitation', 'whether you may publish sound made from this recording'];
   const tell = options.json ? console.error : console.log;
   tell(`sound: ${shown(target)}: ${round(shape.samples / SR)} s learned, ${(bytes / 1000).toFixed(1)} kB; ${starts.length ? `its sounds, event 0 to ${starts.length - 1}, start at ${starts.join(', ')} s; single picks ${strikes.length ? `from event ${strikes.join(', ')}` : 'none, since none is struck'}` : 'no start found, so it plays as one part'}`);
-  tell(`  in the piece: const { imitation } = require('artifex/core/sound-shape.js'); imitation(ctx, R, 'hit 0', seconds, { shape: require('./${stem}.sound.js') })`);
+  tell(`  in the piece: const { imitation } = require('art/core/sound-shape.js'); imitation(ctx, R, 'hit 0', seconds, { shape: require('./${stem}.sound.js') })`);
   tell('  not checked: ' + unchecked.join('; '));
   if (options.json) console.log(success('sound', { piece: null, seed: null, recording: file, events: starts, strikes, unchecked, outputs: [{ path: target, bytes, seconds: round(shape.samples / SR) }], ms: { total: Date.now() - started } }));
 }

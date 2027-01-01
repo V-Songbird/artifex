@@ -63,7 +63,7 @@ test('browser CLI validates deadlines and never requires a browser for help', ()
 });
 
 test('browser discovery reports an actionable missing-Edge error', async () => {
-  await assert.rejects(findEdge(path.join(os.tmpdir(), 'artifex-no-such-edge', 'msedge.exe')), /; use --edge PATH, EDGE_PATH or CHROME_PATH \(no browser is downloaded\)$/);
+  await assert.rejects(findEdge(path.join(os.tmpdir(), 'art-no-such-edge', 'msedge.exe')), /; use --edge PATH, EDGE_PATH or CHROME_PATH \(no browser is downloaded\)$/);
   assert.equal(await findEdge(process.execPath), process.execPath);
 });
 
@@ -78,7 +78,7 @@ test('browser discovery looks for Edge first, then Chrome, then Chromium, on eve
     assert.equal(sorted(order(list)), 'edge,chrome,chromium', platform + ': ' + list.join(' | '));
   }
   // A machine with Chrome and no Edge: the lookup finds Chrome; with neither, the error names all three.
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-browsers-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-browsers-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const env = { ProgramFiles: dir }, chrome = path.join(dir, 'Google', 'Chrome', 'Application', 'chrome.exe');
   await assert.rejects(findEdge(undefined, env, 'win32'), (error) => error.message.startsWith('browser: no browser was found at '
@@ -93,7 +93,7 @@ test('browser discovery looks for Edge first, then Chrome, then Chromium, on eve
 });
 
 test('a relative --edge or EDGE_PATH resolves from the folder npm was run in', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-edge-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-edge-'));
   const fake = path.join(dir, 'msedge-fake');
   writeFileSync(fake, '');
   const root = path.resolve(__dirname, '..');
@@ -108,7 +108,7 @@ test('a relative --edge or EDGE_PATH resolves from the folder npm was run in', a
 });
 
 test('the missing-Edge refusal names the resolved path it tried, from the folder npm was run in', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-edge-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-edge-'));
   try {
     const env = { npm_lifecycle_event: 'browser', npm_package_json: path.join(path.resolve(__dirname, '..'), 'package.json'), INIT_CWD: dir };
     const tried = path.join(dir, 'no-such-edge');
@@ -262,7 +262,7 @@ test('npm run browser refuses a page PieceError naming the example or film it ca
     await assert.rejects(runBrowserCheck({ pagePath: __filename }, { edge: refusing(inspectFilm) }),
       { message: 'browser: readout: sound: a soundtrack needs a timeline', pageRefusal: true });
   });
-  // The page validates every example as it loads, before window.__artifex, so
+  // The page validates every example as it loads, before window.__art, so
   // that error names no example and keeps its stack.
   await t.test('the page load', async () => {
     const description = 'PieceError: sound: a soundtrack needs a timeline' + stack;
@@ -299,7 +299,7 @@ test('CDP disconnect rejects every pending request', async (t) => {
 
 test('browser launch failure closes owned resources without changing signal listeners', async () => {
   const tempRoot = await fs.realpath(os.tmpdir());
-  const prefix = 'artifex-browser-' + process.pid + '-';
+  const prefix = 'art-browser-' + process.pid + '-';
   const before = (await fs.readdir(tempRoot)).filter((name) => name.startsWith(prefix));
   const listeners = ['SIGINT', 'SIGTERM'].map((signal) => process.listenerCount(signal));
   // Node is a known executable which rejects Edge's command-line flags. This
@@ -361,7 +361,7 @@ test('an Edge launcher that exits 0 hands the browser over: the run goes on to i
   await new Promise((resolve) => devtools.listen(0, '127.0.0.1', resolve));
   t.after(() => devtools.close());
   const tempRoot = await fs.realpath(os.tmpdir());
-  const prefix = 'artifex-browser-' + process.pid + '-';
+  const prefix = 'art-browser-' + process.pid + '-';
   const before = (await fs.readdir(tempRoot)).filter((name) => name.startsWith(prefix));
   // The stand-in's port answers, its socket refuses: the run reaches the CDP connection, not "Edge exited".
   await assert.rejects(
@@ -409,7 +409,7 @@ async function realBrowsers(t, { memory = false } = {}) {
 }
 const AGAIN = 'still: the browser lost its graphics process while it drew; drawing again in a new one';
 const REFUSED = (which) => 'still: ' + which + ' browser lost its graphics process while it drew; nothing it drew was kept; run it again, outside any command sandbox, '
-  + 'or set ARTIFEX_BROWSER_ARGS=--disable-accelerated-2d-canvas to draw in memory';
+  + 'or set ART_BROWSER_ARGS=--disable-accelerated-2d-canvas to draw in memory';
 
 test('what a browser drew is never handed over once its graphics process has ended: it is drawn again in a new one', async (t) => {
   await t.test('a picture that came back, empty and with no error', async (t) => {
@@ -610,7 +610,7 @@ test('a relaunched browser that exits just before its kill off Windows is alread
 });
 
 test('browser stop ends the real owned tree before it returns', { skip: process.platform !== 'win32' && 'taskkill tree stop is Windows-only' }, async (t) => {
-  const pidsFile = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-stop-test-')), 'pids.json');
+  const pidsFile = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'art-stop-test-')), 'pids.json');
   t.after(() => fs.rm(path.dirname(pidsFile), { recursive: true, force: true }));
   const root = spawn(process.execPath, ['-e', `const c = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
     require('node:fs').writeFileSync(${JSON.stringify(pidsFile)}, JSON.stringify([process.pid, c.pid])); setInterval(() => {}, 1000);`], { stdio: 'ignore', windowsHide: true });
@@ -628,7 +628,7 @@ test('browser stop ends the real owned tree before it returns', { skip: process.
 
 test('browser profile removal retries a busy owned profile and refuses anything else', async () => {
   const tempRoot = await fs.realpath(os.tmpdir());
-  const profile = path.join(tempRoot, 'artifex-browser-test-busy');
+  const profile = path.join(tempRoot, 'art-browser-test-busy');
   const busy = (message) => Object.assign(new Error(message), { code: 'EBUSY' });
   let calls = 0;
   await removeProfile(profile, { limitMs: 5000, rm: async () => { if (++calls < 3) throw busy('busy'); } });
@@ -639,7 +639,7 @@ test('browser profile removal retries a busy owned profile and refuses anything 
   calls = 0;
   await assert.rejects(removeProfile(profile, { rm: async () => { calls++; throw Object.assign(new Error('denied'), { code: 'EACCES' }); } }), /denied/);
   assert.equal(calls, 1, 'other failures are not retried');
-  for (const outside of [path.join(tempRoot, 'other-profile'), path.join(tempRoot, 'artifex-browser-x', 'nested'), os.homedir()]) {
+  for (const outside of [path.join(tempRoot, 'other-profile'), path.join(tempRoot, 'art-browser-x', 'nested'), os.homedir()]) {
     await assert.rejects(removeProfile(outside, { rm: () => assert.fail('removed ' + outside) }), /refusing cleanup outside/);
   }
 });
@@ -666,7 +666,7 @@ const failing = (code) => Object.assign(new Error(code + ': the profile cannot b
 /** A temporary directory of the test's own, which os.tmpdir() gives until the test ends. */
 async function ownTemp(t) {
   const { rm } = fs; // a test's own mock is still in place when its hooks run
-  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-temp-')));
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'art-temp-')));
   for (const name of ['TEMP', 'TMP', 'TMPDIR']) {
     const before = process.env[name];
     process.env[name] = dir;
@@ -718,7 +718,7 @@ async function silentPort(t, processes) {
 }
 
 test('on Windows a command ends every process of its browser, answers, and ends, whatever Windows still holds of that browser', async (t) => {
-  const dir = await ownTemp(t), pids = path.join(dir, 'pids.json'), left = path.join(dir, 'artifex-browser-2147483646-left');
+  const dir = await ownTemp(t), pids = path.join(dir, 'pids.json'), left = path.join(dir, 'art-browser-2147483646-left');
   await fs.mkdir(left);
   let ids;
   const started = () => (ids ??= JSON.parse(readFileSync(pids, 'utf8')));
@@ -758,7 +758,7 @@ test('dropBrowser ends a browser that gives no answer by its process id, leaves 
   const dir = await ownTemp(t), awake = setInterval(() => {}, 1000); // no timer of a stand-in's holds the test open
   t.after(() => clearInterval(awake));
   let made = 0;
-  const profile = async () => { const at = path.join(dir, 'artifex-browser-1-' + made++); await fs.mkdir(at); await fs.writeFile(path.join(at, 'DevToolsActivePort'), '1\n' + BROWSER_ENDPOINT); return at; };
+  const profile = async () => { const at = path.join(dir, 'art-browser-1-' + made++); await fs.mkdir(at); await fs.writeFile(path.join(at, 'DevToolsActivePort'), '1\n' + BROWSER_ENDPOINT); return at; };
   const gone = async (at) => assert.rejects(fs.access(at), { code: 'ENOENT' });
   let asked = 0;
   /** A browser that answers with `processInfo`, or, without one, never. */
@@ -821,8 +821,8 @@ test('what a command cannot remove of its browser is said on standard error and 
 
 test('removeLeft removes two profiles of ended commands a launch, and never a running command\'s, a warm browser\'s, a held one or another folder', async (t) => {
   const dir = await ownTemp(t), ended = 2147483646;
-  const names = ['artifex-browser-' + ended + '-a', 'artifex-browser-' + ended + '-b', 'artifex-browser-' + ended + '-c'];
-  const kept = ['artifex-browser-' + process.pid + '-mine', 'artifex-browser-warm-1', 'artifex-browser-', 'other-artifex-browser-' + ended + '-d'];
+  const names = ['art-browser-' + ended + '-a', 'art-browser-' + ended + '-b', 'art-browser-' + ended + '-c'];
+  const kept = ['art-browser-' + process.pid + '-mine', 'art-browser-warm-1', 'art-browser-', 'other-art-browser-' + ended + '-d'];
   for (const name of [...names, ...kept]) await fs.mkdir(path.join(dir, name));
   const there = async () => (await fs.readdir(dir)).sort();
   await removeLeft({ platform: 'linux' });
@@ -852,7 +852,7 @@ test('the browser check gives every browser it opens mustCleanUp, which waits fo
   assert.match(failure.message, /^browser: cleanup failed: profile .*: EACCES: the profile cannot be removed$/);
   assert.equal(failure.report, 'drawn');
 
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-must-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-must-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const FIXTURE = path.join(__dirname, '..', 'tools', 'fixtures', 'image-piece.cjs');
   const external = loadExternal(FIXTURE, __dirname), [name] = external.names, { piece } = external, { w, h } = piece.size;
@@ -928,7 +928,7 @@ test('by default the browser check prints its summary and the path of its full r
   const logged = [], errors = [];
   t.mock.method(console, 'log', (line) => logged.push(line));
   t.mock.method(console, 'error', (line) => errors.push(line));
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-report-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-report-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const report = { browser: 'Edge/1', mode: 'headless', pieces: [{ name: 'a' }], films: [], errors: [] };
   const file = path.join(dir, 'out', 'browser.json');
@@ -1033,7 +1033,7 @@ test('a GPU-crash run crashes the GPU process once a third of the first pass is 
       async send(method, params) {
         sent.push(method);
         if (method === 'Browser.crashGpuProcess') return {};
-        assert.equal(params.expression, 'globalThis.__artifexFilmDone || null');
+        assert.equal(params.expression, 'globalThis.__artFilmDone || null');
         return { result: { value: steps[Math.min(read++, steps.length - 1)] } };
       },
     };
@@ -1070,7 +1070,7 @@ test('a GPU-crash run passes only a film that reports its canvas lost after the 
       crashed: 0,
       async send(method, params) {
         if (method === 'Browser.crashGpuProcess') { this.crashed++; return {}; }
-        if (params.expression === 'globalThis.__artifexFilmDone || null') return { result: { value: { done: 16, total: 48, restart: null } } };
+        if (params.expression === 'globalThis.__artFilmDone || null') return { result: { value: { done: 16, total: 48, restart: null } } };
         return inner.send(method, params);
       },
     };
@@ -1151,7 +1151,7 @@ function pageOf(films, still = { size: [40, 20], painted: 255, unpainted: 0 }, p
     const film = '((frameMatch, soundMatch, loudnessMatch) => ' + INSPECT_FILM + '(';
     const name = () => JSON.parse(/^"[^"]*"/.exec(expression.slice(film.length))[0]);
     if (expression.startsWith('document.readyState')) return true;
-    if (expression === 'window.__artifex.names') return ['a'];
+    if (expression === 'window.__art.names') return ['a'];
     if (called(inspectPiece)) return { name: 'a' };
     if (called(inspectStill)) return still;
     if (called(filmsToExport)) return Object.keys(films);
@@ -1161,12 +1161,12 @@ function pageOf(films, still = { size: [40, 20], painted: 255, unpainted: 0 }, p
   let kept;
   return {
     async send(method, { expression }) {
-      const whole = /^\(async \(\) => \(globalThis\.__artifexValue = JSON\.stringify\(await \(([\s\S]*)\)\)\)\.length\)\(\)$/.exec(expression);
-      const piece = /^globalThis\.__artifexValue\.slice\((\d+), (\d+)\)$/.exec(expression);
+      const whole = /^\(async \(\) => \(globalThis\.__artValue = JSON\.stringify\(await \(([\s\S]*)\)\)\)\.length\)\(\)$/.exec(expression);
+      const piece = /^globalThis\.__artValue\.slice\((\d+), (\d+)\)$/.exec(expression);
       let value;
       if (whole) value = (kept = JSON.stringify(answer(whole[1]))).length;
       else if (piece) value = kept.slice(Number(piece[1]), Number(piece[2]));
-      else if (expression === 'delete globalThis.__artifexValue') { kept = undefined; value = true; }
+      else if (expression === 'delete globalThis.__artValue') { kept = undefined; value = true; }
       else value = answer(expression);
       const reply = { result: { value } };
       if (JSON.stringify(reply).length > 4 * 1024 * 1024) throw new Error('browser: CDP WebSocket failed');
@@ -1278,7 +1278,7 @@ test('the pool comparison exports the named piece with the workers asked for and
   };
   const { blob, frames, ...kept } = report;
   const want = { ...kept, frames: null, video: null, bytes: 3, sha: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' };
-  globalThis.window = { __artifex: { examples: { a: {} }, select: (name) => log.push(name), film: async (opts) => { log.push(opts); return report; } } };
+  globalThis.window = { __art: { examples: { a: {} }, select: (name) => log.push(name), film: async (opts) => { log.push(opts); return report; } } };
   t.after(() => { delete globalThis.window; delete globalThis.__pooledExport; });
   assert.deepEqual(await exportBytes('a', 8), want);
   assert.deepEqual(log, ['a', { workers: 8 }]);
@@ -1312,7 +1312,7 @@ test('a one-thread export hashes the frames and samples of the pass that made th
   const bytes = (...v) => Uint8Array.from(v);
   let draw;
   const film = async () => { draw(); return { frames: 2, blob: new Blob(['abc']) }; };
-  Object.assign(globalThis, { VideoEncoder: Encoder, VideoFrame: Frame, window: { __artifex: { examples: { a: {} }, select() {}, film } }, __pooledExport: film });
+  Object.assign(globalThis, { VideoEncoder: Encoder, VideoFrame: Frame, window: { __art: { examples: { a: {} }, select() {}, film } }, __pooledExport: film });
   t.after(() => { for (const k of ['VideoEncoder', 'VideoFrame', 'window', '__pooledExport']) delete globalThis[k]; });
   const source = `const __require = () => (id) => ({ 'core/piece.js': { validate: (p) => p, solve: (p) => p }, 'examples/index.js': {}, 'core/export.js': { mp4: globalThis.__pooledExport } })[id];`;
   const run = async (next, workers = 1, ...from) => {
@@ -1442,7 +1442,7 @@ test('a browser run compares its pool pieces from one thread and from a pool, re
 });
 
 test('a failed required pool comparison still attaches all four full hashes to report.poolComparison, skips replays, preserves cleanup errors, and saves the report', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-pool-fail-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-pool-fail-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const pagePath = path.join(dir, 'index.html');
   await fs.writeFile(pagePath, '<!doctype html>');
@@ -1543,12 +1543,12 @@ test('a still PNG must keep the pixels its piece leaves unpainted at alpha 0 and
     return data;
   };
   let pixels, asked;
-  globalThis.window = { __artifex: { examples: {} } };
+  globalThis.window = { __art: { examples: {} } };
   t.after(() => { delete globalThis.window; delete globalThis.OffscreenCanvas; delete globalThis.createImageBitmap; });
   globalThis.createImageBitmap = async (blob, options) => { asked = options; return { width: 40, height: 20 }; };
   globalThis.OffscreenCanvas = class { getContext() { return { drawImage() {}, getImageData: () => ({ data: pixels }) }; } };
   const drawPng = async (name, seed, at, width, box, tool) => {
-    const p = window.__artifex.examples[name];
+    const p = window.__art.examples[name];
     // npm run browser runs it, so drawPng's refusals open with "browser:".
     assert.deepEqual([p.size, seed, at, width, box, tool], [{ w: 40, h: 20 }, 1, 0, 40, null, 'browser']);
     return { png: btoa('PNG') };
@@ -1556,7 +1556,7 @@ test('a still PNG must keep the pixels its piece leaves unpainted at alpha 0 and
   pixels = picture(255, 0);
   assert.deepEqual(await inspectStill(drawPng), { size: [40, 20], painted: 255, unpainted: 0 });
   assert.deepEqual(asked, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-  assert.deepEqual(window.__artifex.examples, {}, 'the piece is removed from the examples again');
+  assert.deepEqual(window.__art.examples, {}, 'the piece is removed from the examples again');
   pixels = picture(254, 255);
   assert.deepEqual(await inspectStill(drawPng), { size: [40, 20], painted: 254, unpainted: 255 });
   // The verdict, and checkPage, refuse an opaque background, a faded paint and a wrong size.
@@ -1581,7 +1581,7 @@ test('pagePng presses the page\'s PNG 1x button for the piece, catches the saved
   const saved = new Blob(['PNG']), made = URL.createObjectURL;
   const log = [];
   let selected = 'first';
-  globalThis.window = { __artifex: {
+  globalThis.window = { __art: {
     read: () => ({ name: selected, error: null }),
     select: (name) => { selected = name; log.push('select ' + name); },
     setSeed: (seed) => log.push('seed ' + seed),
@@ -1739,7 +1739,7 @@ test('a contact sheet is cut at the top of a whole cell, and inside one only whe
 test('a tall captured sheet is written at full scale, in parts of whole rows of cells', async () => {
   const vm = require('node:vm');
   const { captureSheet } = require('../tools/check-browser.js');
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-cuts-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-cuts-'));
   try {
     // Two sections; the second, from CSS pixel 1000 to 21000, is 20000 tall, past
     // the 8192 rows one file holds, and its rows of cells start at 1100, 5000,
@@ -1848,14 +1848,14 @@ test('a sheet whose cells outlast the timeout names the stage and cell that stal
   }
   // Every cell drawn, then Node's read-back of window.__sheet stalls over CDP: the browser's, with no hint.
   const readBack = await stall([SHEET_PROGRESS + 'sheet results'], {
-    answer: (method, params) => method.startsWith('Emulation.') ? {} : method === 'Runtime.evaluate' && !params.expression.includes('__artifexValue') ? { result: { value: true } } : undefined,
+    answer: (method, params) => method.startsWith('Emulation.') ? {} : method === 'Runtime.evaluate' && !params.expression.includes('__artValue') ? { result: { value: true } } : undefined,
   });
   assert.equal(readBack, 'browser: timed out after 60000 ms during sheet read-back');
   // Every cell drawn and read back, then the screenshot the sheet is cut from stalls.
   const ready = (method, params) => {
     if (method.startsWith('Emulation.')) return {};
     if (method !== 'Runtime.evaluate') return undefined;
-    const value = params.expression.includes('__artifexValue = JSON.stringify') ? 2 : params.expression.includes('.slice(') ? '{}' : true;
+    const value = params.expression.includes('__artValue = JSON.stringify') ? 2 : params.expression.includes('.slice(') ? '{}' : true;
     return { result: { value } };
   };
   const capture = await stall([SHEET_PROGRESS + 'frame draw of ' + cell], { answer: ready });
@@ -1940,7 +1940,7 @@ test('a timed-out sheet whose relaunched Edge ignores Browser.close stops that b
     }
   }
   const tempRoot = await fs.realpath(os.tmpdir());
-  const prefix = 'artifex-browser-' + process.pid + '-';
+  const prefix = 'art-browser-' + process.pid + '-';
   const before = (await fs.readdir(tempRoot)).filter((name) => name.startsWith(prefix));
   const failure = await captureSheet('<html></html>', 'unused', {
     cells: 9, images: false, edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, timeoutMs: 2000, mustCleanUp: true,
@@ -2065,7 +2065,7 @@ test('a deadline that fires before a relaunched browser\'s process id is learned
     }
   }
   const tempRoot = await fs.realpath(os.tmpdir());
-  const prefix = 'artifex-browser-' + process.pid + '-';
+  const prefix = 'art-browser-' + process.pid + '-';
   const before = (await fs.readdir(tempRoot)).filter((name) => name.startsWith(prefix));
   const failure = await withEdge('<title>x</title>', {
     edge: process.execPath, spawn: spawnEdge, WebSocket: Socket, timeoutMs: 2001, mustCleanUp: true,
@@ -2097,7 +2097,7 @@ test('a relaunched browser that never offers a page is asked to close through th
     }
   }
   const tempRoot = await fs.realpath(os.tmpdir());
-  const prefix = 'artifex-browser-' + process.pid + '-';
+  const prefix = 'art-browser-' + process.pid + '-';
   const before = (await fs.readdir(tempRoot)).filter((name) => name.startsWith(prefix));
   const failure = await withEdge('<title>x</title>', {
     edge: process.execPath, spawn: relaunching(devtools.address().port), WebSocket: Socket, timeoutMs: 400, mustCleanUp: true,
@@ -2352,7 +2352,7 @@ test('cleanup stops reading a malformed port file at the injected bound', async 
 });
 
 test('a sheet part written again removes the earlier parts of its name, whatever their count', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-parts-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-parts-'));
   try {
     const planted = ['readout-frames.png', 'readout-frames-1-of-3.png', 'readout-frames-2-of-3.png', 'readout-frames-3-of-3.png',
       'readout-frames-sound.png', 'readout-frames-sound-1-of-2.png', 'readout-frames.html', 'readout.png'];
@@ -2371,7 +2371,7 @@ test('a sheet part written again removes the earlier parts of its name, whatever
 });
 
 test('a sheet part held open by a viewer warns and the capture goes on', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-locked-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-locked-'));
   try {
     const locked = path.join(dir, 'readout-frames-1-of-3.png');
     await fs.writeFile(locked, 'stale');
@@ -2397,7 +2397,7 @@ test('a sheet part held open by a viewer warns and the capture goes on', async (
 });
 
 test('a several-piece sheet removes the section images of pieces it no longer has, and only its own', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-gone-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-gone-'));
   try {
     const planted = ['seeds-drift.png', 'seeds-gone.png', 'seeds-gone-1-of-2.png', 'seeds-gone-2-of-2.png', 'seeds-kept-1-of-2.png',
       'seeds-reference-gone.png', 'seeds.html', 'seeds.png', 'gone-seeds.png', 'other-seeds-gone.png', 'seeds-gone.svg'];
@@ -2415,7 +2415,7 @@ test('a several-piece sheet removes the section images of pieces it no longer ha
 });
 
 test('a captured sheet of several sections removes the images of sections it no longer has', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-parts-gone-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-parts-gone-'));
   try {
     const planted = ['seeds-gone.png', 'seeds-gone-1-of-2.png', 'seeds-reference-keep.png', 'other-seeds-keep.png', 'seeds.png'];
     for (const name of planted) await fs.writeFile(path.join(dir, name), 'stale');
@@ -2469,7 +2469,7 @@ test('a value past the 4 MiB a reply may carry crosses from the page whole, in p
   replies.length = 0;
   assert.deepEqual(await evaluateInPieces(client, 'Promise.resolve(film)'), film, 'the same value crosses whole in pieces');
   assert.ok(Math.max(...replies) <= PIECE_CHARS + 100, 'no reply carries more than one piece');
-  assert.equal(vm.runInContext('typeof globalThis.__artifexValue', page), 'undefined', 'and the page lets its copy go');
+  assert.equal(vm.runInContext('typeof globalThis.__artValue', page), 'undefined', 'and the page lets its copy go');
 });
 
 test('a forced WebM run reads back a recording past 4 MiB whole', async () => {
@@ -2656,7 +2656,7 @@ function filmPage(frames = 3, hz = 4, { stale = 0, starts = Array.from({ length:
     video: async () => ({ blob: new Blob([Uint8Array.from([0x1F, 0x43, 0xB6, 0x75, 0xFF, 0xE7, 0x81, 0, ...starts.flatMap((s) => [0xA3, 0x85, 0x81, (s * 1000) >> 8, Math.round(s * 1000) & 255, 0x80, 0xA3])])]), flashes: { general: 1, red: 0, worst: { kind: 'general', start: 0, flashes: 1, x: 0, y: 0, w: 32, h: 24 } } }),
   };
   const globals = {
-    window: { __artifex: api }, VideoFrame, Blob, setTimeout, clearTimeout, atob, btoa,
+    window: { __art: api }, VideoFrame, Blob, setTimeout, clearTimeout, atob, btoa,
     URL: { createObjectURL: () => 'blob:film', revokeObjectURL() {} },
     document: { createElement: (tag) => (tag === 'video' ? video() : canvas()), getElementById: (id) => ({ checkVisibility: () => id === 'video' }) },
   };
@@ -2668,7 +2668,7 @@ function filmPage(frames = 3, hz = 4, { stale = 0, starts = Array.from({ length:
 // rendered the same every time and decoded at the export's gain.
 function soundFilmPage(sound, heard, levels = sound) {
   const { globals } = filmPage();
-  const api = globals.window.__artifex;
+  const api = globals.window.__art;
   const length = 36000, samples = (scale) => Float32Array.from({ length }, (_, i) => scale * 0.1 * Math.sin(i / 10));
   const buffer = (scale) => { const xs = [samples(scale), samples(scale)]; return { numberOfChannels: 2, length, sampleRate: 48000, duration: length / 48000, getChannelData: (c) => xs[c] }; };
   // Exported at the page's default scale: a 32 x 24 box with its long edge at 1920 pixels.
@@ -2783,11 +2783,11 @@ test('under a GPU-crash run the page\'s film check leaves the export\'s progress
   const vm = require('node:vm');
   const inspect = async (force) => {
     const globals = soundFilmPage({ codec: 'mp4a', gain: 6, lufs: -14, dbtp: -3 }, { lufs: -14.01, dbtp: -3 });
-    const api = globals.window.__artifex, film = api.film, given = [];
+    const api = globals.window.__art, film = api.film, given = [];
     api.film = async (opts) => { given.push(opts); if (opts) opts.onProgress(16, 48, null); return film(); };
     const page = vm.createContext(globals);
     await vm.runInContext(`((frameMatch, soundMatch, loudnessMatch) => ${INSPECT_FILM}('a'${force ? `, '${force}'` : ''}))(${frameMatch}, ${soundMatch}, ${PAGE_LOUDNESS_MATCH})`, page);
-    return { given, done: JSON.stringify(page.__artifexFilmDone) };
+    return { given, done: JSON.stringify(page.__artFilmDone) };
   };
   const plain = await inspect(null);
   assert.deepEqual([plain.given, plain.done], [[undefined], undefined], 'the default run passes no options and leaves nothing');
@@ -3028,7 +3028,7 @@ test('a forced WebM run records again only when the page refuses a recording as 
 });
 
 test('the browser check replays every film it exported, records its margins, and fails on one that differs, naming it', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-replay-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-replay-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const context = { errors: [], phase: 'page navigation', signal: new AbortController().signal, version: { Browser: 'Edge/1' } };
   const mp4 = (text) => ({ offered: 'mp4', frames: 48, conversion: 'encoder', mp4: Buffer.from(text).toString('base64') });
@@ -3125,7 +3125,7 @@ test('the summary says each film replayed as matching, with its worst frame and 
 });
 
 test('a run whose film DIFFERS on replay still writes its report, and its summary names the film as differing', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-differs-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-differs-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const logged = [];
   t.mock.method(console, 'log', (line) => logged.push(line));
@@ -3141,7 +3141,7 @@ test('a run whose film DIFFERS on replay still writes its report, and its summar
 });
 
 test('a run replays every film it exported and the flash fixture\'s, with the fixture as its piece, and fails on a film left unreplayed', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-run-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-run-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const pagePath = path.join(dir, 'index.html');
   await fs.writeFile(pagePath, '<!doctype html>');
@@ -3184,7 +3184,7 @@ test('a run replays every film it exported and the flash fixture\'s, with the fi
 });
 
 test('a run whose page or fixture Edge failed only to clean up still replays every film, then fails with the cleanup', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-cleanup-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-cleanup-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const pagePath = path.join(dir, 'index.html');
   await fs.writeFile(pagePath, '<!doctype html>');
@@ -3224,10 +3224,10 @@ test('a run whose page or fixture Edge failed only to clean up still replays eve
 
 test('checkPlayFixture records parameter-slider session preservation and fails when moving a slider resets or mismatches', async (t) => {
   const { checkPlayFixture } = require('../tools/check-browser.js');
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-play-fix-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-play-fix-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const baseSession = {
-    artifex: '0.2.0', piece: 'play-piece', seed: 1, size: { w: 160, h: 120 }, outputs: ['raster'],
+    art: '0.2.0', piece: 'play-piece', seed: 1, size: { w: 160, h: 120 }, outputs: ['raster'],
     params: { reach: 10 }, hz: 60, ticks: 10,
     log: [[1, 'down', 30, 30], [2, 'up', 30, 30], [3, 'move', 70, 50], [4, 'key', 'Enter', true]],
   };
@@ -3398,7 +3398,7 @@ test('browser --only fixtures runs on its own, up to opening Edge', () => {
 });
 
 test('browser --only scopes checkPage, runBrowserCheck, runAll, and the summary without breaking full runs', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-only-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-only-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const pagePath = path.join(dir, 'index.html');
   await fs.writeFile(pagePath, '<!doctype html>');

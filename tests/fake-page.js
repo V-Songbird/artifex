@@ -13,13 +13,13 @@ const { html, bundle } = require('../tools/build-page.js');
 const PNG_STUB = () => Uint8Array.of(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82);
 
 // Precompile the 2 MB base page script once per worker process; per-call module
-// overrides run via __artifexOverrides(__def) before the page boots.
+// overrides run via __artOverrides(__def) before the page boots.
 let precompiledPageScript = null;
 function getPageScript() {
   if (!precompiledPageScript) {
-    const hook = '\nif (typeof __artifexOverrides === "function") __artifexOverrides(__def);';
+    const hook = '\nif (typeof __artOverrides === "function") __artOverrides(__def);';
     const src = html(bundle() + hook).match(/<script>([\s\S]*)<\/script>/)[1];
-    precompiledPageScript = new vm.Script(src, { filename: 'artifex-fake-page.vm.js' });
+    precompiledPageScript = new vm.Script(src, { filename: 'art-fake-page.vm.js' });
   }
   return precompiledPageScript;
 }
@@ -72,19 +72,19 @@ function fakePage({
     setTimeout(callback) { callback(); },
     clearTimeout() {},
     addEventListener() {},
-    __artifexOverrides: overrideCode
+    __artOverrides: overrideCode
       ? (__def) => vm.runInContext(`(function(__def) {\n${overrideCode}\n})`, sandbox)(__def)
       : undefined,
     ...globals,
   });
   getPageScript().runInContext(sandbox);
-  delete sandbox.__artifexOverrides;
+  delete sandbox.__artOverrides;
   const frame = (timestamp) => {
     const pending = [...frames.values()];
     frames.clear();
     pending.forEach((callback) => callback(timestamp));
   };
-  return { api: sandbox.window.__artifex, window: sandbox.window, document: sandbox.document, elements, png: pngButton, frames, frame, downloads, blobs };
+  return { api: sandbox.window.__art, window: sandbox.window, document: sandbox.document, elements, png: pngButton, frames, frame, downloads, blobs };
 }
 
 module.exports = { fakePage };

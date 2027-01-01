@@ -1,4 +1,4 @@
-// A still for the light-plan sweeps in skills/artifex/reference/materials.md
+// A still for the light-plan sweeps in skills/art/reference/materials.md
 // (one light plan): a textured sphere lit by one key light, whose direction is
 // two parameters. `key` is the angle around the sphere as a fraction of a
 // turn, 0 at the camera and 0.5 behind, counterclockwise seen from above, so

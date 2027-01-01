@@ -59,7 +59,7 @@ const expr = `(async () => {
 
 // Two renders of the fixture's soundtrack, and how many samples differ between them.
 const renders = `(async () => {
-  const api = window.__artifex;
+  const api = window.__art;
   const p = api.piece.validate(api.examples['compressed-track']);
   const render = () => api.render.renderSound(p, api.piece.solve(p, p.seed), { OfflineAudioContext });
   const a = await render(), b = await render();
@@ -73,7 +73,7 @@ const renders = `(async () => {
 
 const page = html(bundle(loadExternal(path.join(__dirname, 'compressed-track.js'), ROOT)), { count: 1 });
 withEdge(page, { timeoutMs: 120000 }, async (client, context) => {
-  await waitFor(client, context, '!!window.__artifex');
+  await waitFor(client, context, '!!window.__art');
   return { ...(await evaluate(client, expr)), rendersDiffer: await evaluate(client, renders) };
 }).then(({ made, ...report }) => {
   fs.mkdirSync(path.join(ROOT, 'out'), { recursive: true });

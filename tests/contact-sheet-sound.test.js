@@ -204,7 +204,7 @@ test('contact sheet: beatSummary cuts each RMS column at its beat, so a quiet be
 });
 
 test('contact sheet: a strip of a film that keeps cues.beats adds window.__sheet.beats, with its sound fields under --sound', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-beats-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-beats-'));
   try {
     const file = path.join(dir, 'beats-film.cjs');
     fs.writeFileSync(file, "module.exports = { name: 'beats-film', size: { w: 64, h: 36 }, seed: 1, time: { duration: 2, hz: 12 },"
@@ -307,7 +307,7 @@ test('contact sheet: silentSpans lists each stretch of 0.5 s or more under -60 d
 });
 
 test('contact sheet: a --sound strip shades a plain piece\'s silent opening and the gap between its sounds and lists them in sound.silences', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-silence-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-silence-'));
   try {
     const file = path.join(dir, 'silence-film.cjs');
     // One square wave over [1, 1.5), [1.8, 2.2) and [2.8, 3) s, and no cues.sounds.
@@ -348,7 +348,7 @@ test('contact sheet: a --sound strip shades a plain piece\'s silent opening and 
 });
 
 test('contact sheet: a --sound strip of a piece that keeps film-scaffold sounds renders events, bed and ambience apart and reports each shot\'s gaps', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-gaps-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-gaps-'));
   try {
     const file = path.join(dir, 'gaps-film.cjs');
     // Each row plays one constant-amplitude buffer from `from` to `to` seconds, as
@@ -649,7 +649,7 @@ test('contact sheet: the --sound strip page\'s sound functions run alone and mat
 });
 
 test('contact sheet: --sound-reference is decoded in Edge and measured as the soundtrack is, and nothing of it is kept', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-sound-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-sound-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'x.wav');
   fs.writeFileSync(file, Buffer.from([1, 2, 3, 4]));

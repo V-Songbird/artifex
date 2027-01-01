@@ -16,10 +16,10 @@ const { withManifest } = require('./svg-manifest.js');
 
 const ROOT = path.join(__dirname, '..');
 
-// An empty ARTIFEX_HOME for this file's process and the tools it starts, so the
+// An empty ART_HOME for this file's process and the tools it starts, so the
 // user's own style packs cannot change a refusal's style hint.
-const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-cli-home-'));
-process.env.ARTIFEX_HOME = HOME;
+const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'art-cli-home-'));
+process.env.ART_HOME = HOME;
 test.after(() => fs.rmSync(HOME, { recursive: true, force: true }));
 
 /** `node <file> ...args` from the library root, resolving to { status, stdout, stderr }. */
@@ -241,7 +241,7 @@ test('film: crashAfter crashes the GPU process only while the export still runs'
 
 test('film: --crash-gpu is saved in the report and said in the summary line, whether or not the crash came', async (t) => {
   const { main } = require('../tools/film-cli.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const report = { frames: 24, width: 1920, height: 1080, seconds: 1, bytes: 1, conversion: 'encoder', convertMs: 1, drawMs: 2, totalMs: 3, realtime: 0.33 };
   const saved = () => JSON.parse(fs.readFileSync(path.join(dir, 'c.mp4.json'), 'utf8'));
@@ -377,14 +377,14 @@ test('seeds: a piece that cannot take an argument is named, then the usage line'
 });
 
 /**
- * A scratch ARTIFEX_HOME with the trusted pack `name`, a guide and one mark
+ * A scratch ART_HOME with the trusted pack `name`, a guide and one mark
  * function with its proof, set for the test and restored after it, so the
  * tools' own hint reads it. Resolves to the pack's folder.
  */
 function packHome(t, name) {
   const { VERSION } = require('../core/piece.js');
   const styles = require('../tools/styles.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-cli-packs-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-cli-packs-'));
   const folder = path.join(dir, 'styles', name);
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(path.join(folder, 'marks.cjs'), "module.exports = { square(g, x, y, s) { g.fillStyle = '#123'; g.fillRect(x, y, s, s); } };\n");
@@ -392,10 +392,10 @@ function packHome(t, name) {
   fs.writeFileSync(path.join(folder, 'guide.md'), '# ' + name + '\n');
   const files = {};
   for (const file of ['marks.cjs', 'proof.cjs', 'guide.md']) files[file] = crypto.createHash('sha256').update(fs.readFileSync(path.join(folder, file))).digest('hex');
-  fs.writeFileSync(path.join(folder, 'style.json'), JSON.stringify({ stylePack: 2, name, title: name, version: '1.0.0', artifex: VERSION, summary: 'A square.', guide: 'guide.md', module: 'marks.cjs', proof: 'proof.cjs', marks: ['square'], files }));
-  styles.trust(name, { ARTIFEX_HOME: dir }, () => {});
-  process.env.ARTIFEX_HOME = dir;
-  t.after(() => { process.env.ARTIFEX_HOME = HOME; fs.rmSync(dir, { recursive: true, force: true }); });
+  fs.writeFileSync(path.join(folder, 'style.json'), JSON.stringify({ stylePack: 2, name, title: name, version: '1.0.0', art: VERSION, summary: 'A square.', guide: 'guide.md', module: 'marks.cjs', proof: 'proof.cjs', marks: ['square'], files }));
+  styles.trust(name, { ART_HOME: dir }, () => {});
+  process.env.ART_HOME = dir;
+  t.after(() => { process.env.ART_HOME = HOME; fs.rmSync(dir, { recursive: true, force: true }); });
   return folder;
 }
 
@@ -447,7 +447,7 @@ test('film and still: --session plays a saved session, checked before Edge start
   const film = require('../tools/film-cli.js'), still = require('../tools/still-cli.js');
   const play = require('../core/play.js');
   const { slash } = require('../tools/piece-input.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-session-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-session-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const PIECE = 'tools/fixtures/play-piece.cjs';
   const s = play.session(require('../tools/fixtures/play-piece.cjs'), 4);
@@ -518,7 +518,7 @@ test('still: a medium sheet\'s monotony report follows the file line, one line p
   const { main } = require('../tools/still-cli.js');
   const logged = [];
   t.mock.method(console, 'log', (line) => logged.push(line));
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-still-log-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-still-log-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const report = (calls) => ({ calls, stroke: 0, paint: calls, narrowness: { length: calls > 1 ? 1 : null, angle: null }, mean: calls > 1 ? 1 : null, short: 0 });
   const drawn = (monotony) => async () => ({ bytes: Buffer.from('png'), manifest: { piece: 'specimen', seed: 4 }, monotony });
@@ -565,7 +565,7 @@ test('still: every argument refusal is named, then the usage line', async (t) =>
 test('still: a saved SVG carries the recipe replay draws again, at the seed and second asked', async () => {
   const { main } = require('../tools/still-cli.js');
   const { replay } = require('../tools/replay.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-still-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-still-'));
   const log = console.log;
   try {
     console.log = () => {};
@@ -584,7 +584,7 @@ test('still: a saved SVG carries the recipe replay draws again, at the seed and 
 test('still: --box saves a piece that declares boxes at that box, and replay draws it again there', async () => {
   const { main } = require('../tools/still-cli.js');
   const { replay } = require('../tools/replay.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-still-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-still-'));
   const log = console.log;
   const lines = [];
   try {
@@ -607,7 +607,7 @@ test('styles: drawPng draws the page\'s piece at its box, and as declared withou
     const calls = [];
     const canvas = { getContext: () => ({}), toBlob: (done) => done({ arrayBuffer: async () => new ArrayBuffer(0) }) };
     globalThis.document = { createElement: () => canvas };
-    globalThis.window = { __artifex: {
+    globalThis.window = { __art: {
       examples: { refit: 'module' },
       piece: {
         validate: (p) => (calls.push(['validate', p]), p === 'module' ? { size: { w: 100, h: 200 } } : { size: { w: 405, h: 720 } }),
@@ -630,14 +630,14 @@ test('styles: pngInEdge sends the box to the page and saves the PNG through the 
   const value = JSON.stringify({ png, manifest: { piece: 'refit' } });
   const client = { send: async (_, { expression }) => {
     expressions.push(expression);
-    if (expression.startsWith('(async () => (globalThis.__artifexValue')) return { result: { value: value.length } };
-    if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value } };
+    if (expression.startsWith('(async () => (globalThis.__artValue')) return { result: { value: value.length } };
+    if (expression.startsWith('globalThis.__artValue.slice')) return { result: { value } };
     return { result: { value: true } };
   } };
   const edge = (page, browser, work) => work(client, { errors: [], phase: '' });
   await pngInEdge(null, 'refit', 3, 0, 810, {}, { w: 405, h: 720 }, edge);
   await pngInEdge(null, 'refit', 3, 0, 810, {}, undefined, edge);
-  const drawn = expressions.filter((e) => e.includes('__artifexValue = JSON.stringify'));
+  const drawn = expressions.filter((e) => e.includes('__artValue = JSON.stringify'));
   assert.equal(drawn.length, 2);
   assert.ok(drawn[0].includes('"refit", 3, 0, 810, {"w":405,"h":720}, "styles")'), 'with a box');
   assert.ok(drawn[1].includes('"refit", 3, 0, 810, null, "styles")'), 'without one');
@@ -653,7 +653,7 @@ test('still: drawPng refuses a PieceError from validate, atBox or solve as still
   const drawn = async (step, error) => {
     Object.keys(fails).forEach((key) => { fails[key] = key === step ? error : null; });
     globalThis.document = { createElement: () => ({ getContext: () => ({}), toBlob: (done) => done({ arrayBuffer: async () => new ArrayBuffer(0) }) }) };
-    globalThis.window = { __artifex: {
+    globalThis.window = { __art: {
       examples: { refit: 'module' },
       piece: {
         validate: () => raise('validate', { size: { w: 100, h: 200 } }),
@@ -698,12 +698,12 @@ test('still: pngInEdge refuses only its own tool\'s page refusals, during the dr
   const still = ({ thrown = null, reported = [] }) => pngInEdge(null, 'refit', 3, 0, 810, {}, null, (page, browser, work) => {
     const context = { errors: [], phase: '' };
     return work({ command: browser.command, send: async (_, { expression }) => {
-      if (expression.startsWith('(async () => (globalThis.__artifexValue')) {
+      if (expression.startsWith('(async () => (globalThis.__artValue')) {
         if (thrown) return { exceptionDetails: { exception: { description: thrown + stack } } };
         context.errors.push(...reported);
         return { result: { value: value.length } };
       }
-      if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value } };
+      if (expression.startsWith('globalThis.__artValue.slice')) return { result: { value } };
       return { result: { value: true } };
     } }, context);
   }, 'still');
@@ -731,7 +731,7 @@ test('replay: a page PieceError is refused as replay: <its message>, and a piece
   const { fakeAudio, fakeCodecs, fakeCanvas } = require('./fake-media.js');
   const { nullSurface } = require('../tools/bench.js');
   const { replay, compareFilm } = require('../tools/replay.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-cli-replay-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-cli-replay-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const piece = path.join(dir, 'demo.cjs');
   fs.writeFileSync(piece, 'module.exports = { name: "demo", size: { w: 32, h: 24 }, seed: 5, outputs: ["raster"], time: { duration: 1, hz: 12 }, draw(g) { g.fillRect(0, 0, 8, 8); } };\n');
@@ -746,7 +746,7 @@ test('replay: a page PieceError is refused as replay: <its message>, and a piece
   const file = path.join(dir, 'demo.mp4');
   fs.writeFileSync(file, film);
   // A stand-in for withEdge whose page runs compareFilm with `api` as its
-  // window.__artifex or, given `reported`, has reported those errors meanwhile
+  // window.__art or, given `reported`, has reported those errors meanwhile
   // and compared no frame; the client carries the options' command, as withEdge's does.
   const run = (api, reported = []) => replay(file, { piece, browser: {}, withEdge: (page, options, work) => {
     const context = { errors: [], phase: 'film replay', version: { Browser: 'Stand-in/1' } };
@@ -755,7 +755,7 @@ test('replay: a page PieceError is refused as replay: <its message>, and a piece
       if (expression.startsWith('fetch("/file")')) return { result: { value: film.length } };
       assert.ok(expression.includes(compareFilm.name), 'only compareFilm runs the piece');
       if (reported.length) { context.errors.push(...reported); return { result: { value: [] } }; }
-      try { return { result: { value: await vm.runInNewContext(expression, { window: { __artifex: api } }) } }; } catch (e) { return thrown(e); }
+      try { return { result: { value: await vm.runInNewContext(expression, { window: { __art: api } }) } }; } catch (e) { return thrown(e); }
     } }, context);
   } });
   await t.test('a PieceError from the page\'s validate', async () => {
@@ -781,8 +781,8 @@ test('film: a PieceError the page reported during the export is refused as film:
   const film = (reported) => exportFilm({ name: 'demo' }, {}, {}, undefined, (page, options, work) => {
     const context = { errors: [], phase: '', version: { Browser: 'Stand-in/1' } };
     return work({ command: options.command, send: async (_, { expression }) => {
-      if (expression.startsWith('(async () => (globalThis.__artifexValue')) { context.errors.push(...reported); return { result: { value: value.length } }; }
-      if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value } };
+      if (expression.startsWith('(async () => (globalThis.__artValue')) { context.errors.push(...reported); return { result: { value: value.length } }; }
+      if (expression.startsWith('globalThis.__artValue.slice')) return { result: { value } };
       return { result: { value: true } };
     } }, context);
   });
@@ -798,7 +798,7 @@ test('film: a PieceError the page reported during the export is refused as film:
 
 test('seeds: the reference photo and sound pages refuse a page PieceError as seeds: <its message>', async (t) => {
   const { cropReference, measureSound } = require('../tools/contact-sheet.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-cli-reference-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-cli-reference-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'reference.bin');
   fs.writeFileSync(file, Buffer.from([1, 2, 3, 4]));
@@ -816,7 +816,7 @@ test('seeds: the reference photo and sound pages refuse a page PieceError as see
 
 test('seeds: a PieceError the reference photo or sound page reported meanwhile is refused as seeds: <its message> at the route\'s end', async (t) => {
   const { cropReference, measureSound } = require('../tools/contact-sheet.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-cli-reference-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-cli-reference-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'reference.bin');
   fs.writeFileSync(file, Buffer.from([1, 2, 3, 4]));
@@ -825,8 +825,8 @@ test('seeds: a PieceError the reference photo or sound page reported meanwhile i
   const edge = (value) => (page, options, work) => {
     const context = { errors: [], phase: '' };
     return work({ command: options.command, send: async (_, { expression }) => {
-      if (expression.startsWith('(async () => (globalThis.__artifexValue')) { context.errors.push(pieceError().stack); return { result: { value: value.length } }; }
-      if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value } };
+      if (expression.startsWith('(async () => (globalThis.__artValue')) { context.errors.push(pieceError().stack); return { result: { value: value.length } }; }
+      if (expression.startsWith('globalThis.__artValue.slice')) return { result: { value } };
       return { result: { value: expression.startsWith('location.protocol') ? true : { W: 4, H: 4 } } };
     } }, context);
   };
@@ -844,7 +844,7 @@ test('seeds: a PieceError the sheet page throws is refused as seeds: <its messag
   const { captureSheet } = require('../tools/check-browser.js');
   // A stand-in for withEdge whose page has thrown `error` while it set the sheet
   // up; the client carries the options' command, as withEdge's does.
-  const sheet = (error) => captureSheet('<title>sheet</title>', path.join(os.tmpdir(), 'artifex-cli-sheet'), { cells: 1, images: false },
+  const sheet = (error) => captureSheet('<title>sheet</title>', path.join(os.tmpdir(), 'art-cli-sheet'), { cells: 1, images: false },
     (page, options, work) => work({ command: options.command, send: async () => ({ result: { value: false } }) }, { errors: [error.stack], phase: 'piece setup of demo' }));
   await t.test('a PieceError from the page\'s validate', async () => {
     await assert.rejects(sheet(pieceError()), { message: 'seeds: ' + pieceError().message, pageRefusal: true });
@@ -858,7 +858,7 @@ test('seeds: a PieceError the sheet page throws is refused as seeds: <its messag
 
 test('styles: drawPng refuses a failed build stage and says nothing was written', async () => {
   const { drawPng } = require('../tools/styles.js');
-  globalThis.window = { __artifex: {
+  globalThis.window = { __art: {
     examples: { refit: 'module' },
     piece: { validate: () => ({ size: { w: 100, h: 200 } }), solve: () => ({ stages: { error: { stage: 'fields', message: 'no field' } } }) },
   } };
@@ -871,7 +871,7 @@ test('styles: drawPng refuses a failed build stage and says nothing was written'
 test('still: a PNG at --box is drawn through the shared PNG route with the box, and the summary names the box its manifest records', async () => {
   const { main, drawStill } = require('../tools/still-cli.js');
   const { pngManifest } = require('../core/export.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-still-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-still-'));
   // A PNG signature and its IEND chunk, all pngWithManifest needs.
   const png = Buffer.from('89504e470d0a1a0a0000000049454e44ae426082', 'hex').toString('base64');
   const manifest = { piece: 'refit', seed: 3, t: 0, size: { w: 405, h: 720 } };
@@ -880,8 +880,8 @@ test('still: a PNG at --box is drawn through the shared PNG route with the box, 
   const value = JSON.stringify({ png, manifest });
   const client = { send: async (_, { expression }) => {
     expressions.push(expression);
-    if (expression.startsWith('(async () => (globalThis.__artifexValue')) return { result: { value: value.length } };
-    if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value } };
+    if (expression.startsWith('(async () => (globalThis.__artValue')) return { result: { value: value.length } };
+    if (expression.startsWith('globalThis.__artValue.slice')) return { result: { value } };
     return { result: { value: true } };
   } };
   const edge = (page, browser, work) => work(client, { errors: [], phase: '' });
@@ -891,7 +891,7 @@ test('still: a PNG at --box is drawn through the shared PNG route with the box, 
     console.log = (line) => lines.push(line);
     await main(['refit', '--box', '405x720', '--seed', '3', '--scale', '2', '--out', 'refit.png'], (target, options) => drawStill(target, options, edge), dir);
     console.log = log;
-    const drawn = expressions.find((e) => e.includes('__artifexValue = JSON.stringify'));
+    const drawn = expressions.find((e) => e.includes('__artValue = JSON.stringify'));
     assert.ok(drawn.includes('async function drawPng('), 'the page draws through drawPng');
     assert.ok(drawn.includes('"refit", 3, 0, 810, {"w":405,"h":720}, "still")'),'with the seed, the width at scale 2 of the box, the box and still as its refusals\' prefix');
     assert.deepEqual(pngManifest(new Uint8Array(fs.readFileSync(path.join(dir, 'refit.png')))), manifest);
@@ -904,7 +904,7 @@ test('still: a PNG at --box is drawn through the shared PNG route with the box, 
 
 test('still: the summary line prints the saved path with forward slashes', async () => {
   const { main } = require('../tools/still-cli.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-still-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-still-'));
   const log = console.log;
   const lines = [];
   try {
@@ -961,7 +961,7 @@ test('library paths: a miscased path is inside the library, in its own spelling,
 
 test('a piece kept in an edition writes beside that folder, since one more file in it stops it matching its receipt', (t) => {
   const { outputDirectory } = require('../tools/piece-input.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-kept-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-kept-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'v1', 'source', 'helpers'), { recursive: true });
   const from = (...names) => outputDirectory({ directory: path.join(dir, ...names) });
@@ -1012,7 +1012,7 @@ test('quoteWord: PowerShell reads curly double quotes as a double quote and curl
 
 test('still: the replay hint quotes a path holding a space as one argument', async () => {
   const { main } = require('../tools/still-cli.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-still-space-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-still-space-'));
   const log = console.log;
   const lines = [];
   try {
@@ -1030,7 +1030,7 @@ test('still: the replay hint quotes a path holding a space as one argument', asy
 
 test('still: under npm run, a relative piece and --out resolve from the caller\'s folder, and the replay hint replays from there', async () => {
   const { callerDirectory } = require('../tools/piece-input.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-still-caller-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-still-caller-'));
   // npm run sets these and runs the script from the library root, as npm --prefix does from anywhere.
   const npm = (script) => ({ ...process.env, npm_lifecycle_event: script, npm_package_json: path.join(ROOT, 'package.json'), INIT_CWD: dir });
   const node = (file, args, env, cwd = ROOT) => new Promise((resolve) => {
@@ -1067,7 +1067,7 @@ test('still: under npm run, a relative piece and --out resolve from the caller\'
 });
 
 test('replay and the browser check print their report path with forward slashes', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-report-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-report-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const logged = [];
   t.mock.method(console, 'log', (line) => logged.push(line));
@@ -1167,7 +1167,7 @@ test('imports: a require or import right after a spread `...` is read, and a key
   assert.deepEqual(specs("x = a.require('./a.js');"), [], 'a member require is not an import');
   assert.throws(() => imports("f(...import('./a.js'));", 'a.cjs'), /^Error: piece: dynamic import is not supported in a\.cjs$/);
   assert.deepEqual(specs("x = [...typeof/'/.source]; require('./a.js'); // c"), ['./a.js'], 'typeof after a spread is a keyword');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-spread-require-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-spread-require-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'shared.js'), "module.exports = { name: 'spread', size: { w: 1, h: 1 } };");
   fs.writeFileSync(path.join(dir, 'piece.cjs'), "function draw() {}\nmodule.exports = { ...require('./shared.js'), draw };");
@@ -1197,7 +1197,7 @@ test('imports: a member or private name require or import is not read, past a co
 
 test('loadExternal: a require imports() did not read is refused by name, not resolved from the library root', (t) => {
   const { imports, loadExternal } = require('../tools/piece-input.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-confine-miss-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-confine-miss-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   // The module's require reached through arguments has no require token, so the reader never sees it.
   const needs = "const n = arguments[2]('./package.json');";
@@ -1209,13 +1209,13 @@ test('loadExternal: a require imports() did not read is refused by name, not res
 });
 
 test('an example given by its file is refused with its name and how to change it, and both work', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-example-path-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-example-path-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const out = path.join(dir, 'art.svg'), source = path.join(ROOT, 'examples', 'automaton.js');
   for (const args of [['tools/still-cli.js', 'examples/automaton.js', '--out', out], ['tools/edition.js', source, '--out', path.join(dir, 'v1')]]) {
     const { status, stderr } = await run(...args);
     assert.equal(status, 1);
-    assert.ok(stderr.includes('piece: ' + source + ' is the example automaton, which still, film and seeds draw by its name, automaton. To change it or save an edition of it, give a copy of it in your own folder, with its library files required as \'artifex/core/<file>.js\''), stderr);
+    assert.ok(stderr.includes('piece: ' + source + ' is the example automaton, which still, film and seeds draw by its name, automaton. To change it or save an edition of it, give a copy of it in your own folder, with its library files required as \'art/core/<file>.js\''), stderr);
   }
   assert.deepEqual(fs.readdirSync(dir), [], 'nothing was written');
   const { loadExternal } = require('../tools/piece-input.js');
@@ -1224,7 +1224,7 @@ test('an example given by its file is refused with its name and how to change it
   // What the refusal says to do.
   const named = await run('tools/still-cli.js', 'automaton', '--out', out);
   assert.equal(named.status, 0, named.stderr);
-  fs.writeFileSync(path.join(dir, 'mine.cjs'), fs.readFileSync(source, 'utf8').replaceAll("'../core/", "'artifex/core/"));
+  fs.writeFileSync(path.join(dir, 'mine.cjs'), fs.readFileSync(source, 'utf8').replaceAll("'../core/", "'art/core/"));
   const saved = await run('tools/edition.js', path.join(dir, 'mine.cjs'), '--out', path.join(dir, 'v1'));
   assert.equal(saved.status, 0, saved.stderr);
   assert.ok(fs.existsSync(path.join(dir, 'v1', 'art.svg')));
@@ -1285,7 +1285,7 @@ test('replay: a file that is not there is named with its full path, then the usa
 test('tools that reach tools/styles.js: run as the entry, none warns of a circular dependency', async () => {
   const { renderVector } = require('../core/render.js');
   const EXAMPLES = require('../examples/index.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-cli-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-cli-'));
   try {
     const { svg, manifest } = renderVector(EXAMPLES.readout);
     const saved = path.join(dir, 'nope.svg');
@@ -1303,7 +1303,7 @@ test('tools that reach tools/styles.js: run as the entry, none warns of a circul
       ['image', ['--bogus'], /unknown option --bogus/],
     ];
     const runs = await Promise.all(entries.map(([name, args]) => new Promise((resolve) => {
-      execFile(process.execPath, ['--trace-warnings', path.join(ROOT, 'tools', name + '.js'), ...args], { cwd: ROOT, env: { ...process.env, ARTIFEX_HOME: dir } },
+      execFile(process.execPath, ['--trace-warnings', path.join(ROOT, 'tools', name + '.js'), ...args], { cwd: ROOT, env: { ...process.env, ART_HOME: dir } },
         (error, stdout, stderr) => resolve({ name, status: error ? error.code : 0, stderr }));
     })));
     runs.forEach((r, i) => {
@@ -1395,7 +1395,7 @@ function plainPng(w, h, channels, bytes, interlace = 0, tags = []) {
 test('image: a PNG becomes a module a piece declares, shrunk by area average, with its source and rights in the header', async (t) => {
   const { main, edgeReason } = require('../tools/image.js');
   const { validate, solve } = require('../core/piece.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-image-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-image-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   // Four by two RGB, each pixel its own colour.
   const bytes = Array.from({ length: 4 * 2 * 3 }, (_, i) => i * 10);
@@ -1470,7 +1470,7 @@ test('negative: a refused argument is named, then the usage line', () => {
 
 test('film and still: a piece declaring play.targets synthesizes auto-sessions without --session, keeps still --at 0 direct, and writes -auto.session.json for replay', async (t) => {
   const film = require('../tools/film-cli.js'), still = require('../tools/still-cli.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-auto-cli-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-auto-cli-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const piecePath = path.join(dir, 'targets-game.cjs');
   fs.writeFileSync(piecePath, [
@@ -1571,7 +1571,7 @@ test('still, film and replay: unknown single-hyphen flags are refused as unknown
 test('still and film: --check --json emits ok: false on failed checks while preserving exit code 1', async (t) => {
   const still = require('../tools/still-cli.js');
   const film = require('../tools/film-cli.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-check-ok-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-check-ok-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const savedExit = process.exitCode;
   t.after(() => { process.exitCode = savedExit; });
@@ -1829,7 +1829,7 @@ test('player sound resumes without rebuilding and cannot outlive its design size
 
 test('a copied film scaffold loads its runtime and solves edited shots from outside the library', () => {
   const entry = path.join(HOME, 'film.cjs');
-  const scaffold = fs.readFileSync(path.join(ROOT, 'skills/artifex/film-scaffold.cjs'), 'utf8');
+  const scaffold = fs.readFileSync(path.join(ROOT, 'skills/art/film-scaffold.cjs'), 'utf8');
   fs.writeFileSync(entry, scaffold.replace(/^const SHOTS = .*;$/m, "const SHOTS = [['one', 1], ['two', 2]];"));
   const { piece, library } = require('../tools/piece-input.js').loadExternal(entry);
   assert.ok(library.includes('core/film-scaffold.js'));
@@ -1905,7 +1905,7 @@ test('edition and view: refused arguments are named, then the usage line, and hu
 
   await t.test('human output for view and edition restore starts with the tool name', async () => {
     const { png, wav } = require('../tools/lib/native-write.js');
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-cli-human-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-cli-human-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     fs.writeFileSync(path.join(dir, 'dot.png'), png(1, 1, { rgba: Uint8Array.of(10, 20, 30, 255) }));
     fs.writeFileSync(path.join(dir, 'tone.wav'), wav(8000, [[0, 0.25]]));
@@ -1925,7 +1925,7 @@ test('edition and view: refused arguments are named, then the usage line, and hu
 });
 
 test('default out/index.html gallery build omits unreached core/film-scaffold.js and observe passes command and chunked eval', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-page-default-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-page-default-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const r = await new Promise((resolve) => {
     execFile(process.execPath, [path.join(ROOT, 'tools', 'build-page.js'), '--json'], { cwd: dir, env: { ...process.env, INIT_CWD: dir } },

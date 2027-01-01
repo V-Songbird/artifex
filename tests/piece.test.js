@@ -24,7 +24,7 @@ test('a minimal piece validates and gets defaults', () => {
 });
 
 test('pixel preview requires an explicit bounded descriptor and a CPU draw', () => {
-  const preview = { kind: 'webgpu-pixels', wgsl: 'fn artifexPixel(p: vec2f) -> vec3f { return vec3f(p, 0); }', uniforms: () => [] };
+  const preview = { kind: 'webgpu-pixels', wgsl: 'fn artPixel(p: vec2f) -> vec3f { return vec3f(p, 0); }', uniforms: () => [] };
   assert.equal(validate({ ...minimal(), preview }).preview, preview);
   assert.throws(() => validate({ ...minimal(), preview, outputs: ['raster', 'vector'] }), /raster-only/);
   assert.throws(() => validate({ ...minimal(), preview, draw: undefined }), /draw.*function/);

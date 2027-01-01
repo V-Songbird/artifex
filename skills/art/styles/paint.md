@@ -1,10 +1,10 @@
 ---
 type: knowledge
-summary: "Reference for artifex/styles/paint.js, a sheet of pixels in memory painted with fills that break up on a tooth, bristle strokes, dabs, washes, hairs, hatching and light: the arguments every mark takes, each mark, the passes over the whole picture, limits and cost; read when a piece needs painted, printed or drawn material that Canvas paths do not give."
-related_files: ["skills/artifex/styles/paint.js", "skills/artifex/styles/catalog.md", "skills/artifex/styles/render.md", "tests/paint.test.js"]
+summary: "Reference for art/styles/paint.js, a sheet of pixels in memory painted with fills that break up on a tooth, bristle strokes, dabs, washes, hairs, hatching and light: the arguments every mark takes, each mark, the passes over the whole picture, limits and cost; read when a piece needs painted, printed or drawn material that Canvas paths do not give."
+related_files: ["skills/art/styles/paint.js", "skills/art/styles/catalog.md", "skills/art/styles/render.md", "tests/paint.test.js"]
 ---
 
-# Painting in memory: `artifex/styles/paint.js`
+# Painting in memory: `art/styles/paint.js`
 
 A sheet of pixels painted with marks that behave like materials. It uses no canvas, so Node and the browser compute the same pixels, and the same seed and calls give the same picture. Lengths are pixels, y runs down, angles are radians. It holds no palette, subject or look: every colour, shape and light comes from the piece. The result is pixels, so a piece that uses it has no SVG.
 
@@ -16,9 +16,9 @@ Paint in a `build` stage and show the result in `draw`:
 
 ```js
 'use strict';
-const { show } = require('artifex/core/image.js');
-const { spline } = require('artifex/core/geom.js');
-const { sheet } = require('artifex/styles/paint.js');
+const { show } = require('art/core/image.js');
+const { spline } = require('art/core/geom.js');
+const { sheet } = require('art/styles/paint.js');
 const W = 600, H = 400;
 module.exports = {
   name: 'sheet-example', size: { w: W, h: H }, seed: 1, time: null, outputs: ['raster'],

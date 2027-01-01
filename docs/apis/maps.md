@@ -1,7 +1,7 @@
 ---
 type: api_spec
 summary: "Defines the map helpers of core/maps.js: grids of numbers composed into a surface, a height first, light and wear derived from it, colour read last; read when a piece builds a material from formulas instead of marks."
-related_files: ["core/maps.js", "core/image.js", "core/rand.js", "tests/maps.test.js", "skills/artifex/SKILL.md"]
+related_files: ["core/maps.js", "core/image.js", "core/rand.js", "tests/maps.test.js", "skills/art/SKILL.md"]
 ---
 
 # Surfaces as maps
@@ -79,8 +79,8 @@ Where a height drops, `shade` gives a lit riser facing the lamp and a dark one f
 `show(g, img, x, y, w, h)` of `core/image.js` draws the image in one call. It keeps a canvas per image, so build the image once: in a build stage for a film, not in `draw`.
 
 ```js
-const { noise, warp, levels, steps, combine, shade, relief, toImage } = require('artifex/core/maps.js');
-const { show } = require('artifex/core/image.js');
+const { noise, warp, levels, steps, combine, shade, relief, toImage } = require('art/core/maps.js');
+const { show } = require('art/core/image.js');
 
 function surface(R, n) {
   const bend = noise(R, n, n, { scale: 90, name: 'bend' });

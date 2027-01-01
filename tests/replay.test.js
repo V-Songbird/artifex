@@ -35,7 +35,7 @@ const EXAMPLES = require('../examples/index.js');
 const ROOT = path.resolve(__dirname, '..');
 
 function scratch(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-replay-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-replay-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -161,12 +161,12 @@ test('a file made by another version, for another piece, box or outputs is refus
   const dir = scratch(t);
   const { svg, manifest } = renderVector(EXAMPLES.inversion);
   const saved = (m) => { const file = path.join(dir, 'x.svg'); fs.writeFileSync(file, withManifest(svg, m)); return file; };
-  const older = { ...manifest, artifex: '0.0.1', seed: 5, params: { gap: 0.03, 'x; rm -r .': 1, named: 'y' } };
+  const older = { ...manifest, art: '0.0.1', seed: 5, params: { gap: 0.03, 'x; rm -r .': 1, named: 'y' } };
   const refusal = 'replay: the file was made by A·R·T "0.0.1" and this is ' + VERSION + '; replay it with that version';
   await assert.rejects(replay(saved(older)), { message: refusal + ', or save the piece again under another name with art still --seed 5 --set gap=0.03 --against ' + quote(path.join(dir, 'x.svg')) + ', which says what it draws differently now' });
   await assert.rejects(replay(saved({ ...older, session: { file: 'x.session.json' } })), { message: refusal }, 'a frame of a session is not drawn from its seed and settings');
   // An empty temporary home, never the real one.
-  const env = { ARTIFEX_HOME: path.join(dir, 'home') };
+  const env = { ART_HOME: path.join(dir, 'home') };
   await assert.rejects(replay(saved({ ...manifest, piece: 'nope' }), { env }), /no registered example is named "nope"; pass its module with --piece$/);
   // Looked up as an own property: a name every object inherits is no example.
   await assert.rejects(replay(saved({ ...manifest, piece: 'toString' }), { env }), /no registered example is named "toString"/);
@@ -200,14 +200,14 @@ test('a manifest never names the module that runs: a path in it is refused, not 
   const { svg, manifest } = renderVector(EXAMPLES.inversion);
   const file = path.join(dir, 'named.svg');
   fs.writeFileSync(file, withManifest(svg, { ...manifest, piece: evil }));
-  await assert.rejects(replay(file, { env: { ARTIFEX_HOME: path.join(dir, 'home') } }), /no registered example is named ".*evil\.cjs"; pass its module with --piece/);
+  await assert.rejects(replay(file, { env: { ART_HOME: path.join(dir, 'home') } }), /no registered example is named ".*evil\.cjs"; pass its module with --piece/);
   assert.equal(globalThis.__replayLoaded, undefined, 'the module the file names never ran');
 });
 
 test('replay refuses --style before reading the file, since a style draws nothing, naming the style\'s guide and marks', async (t) => {
   const dir = scratch(t);
-  // A temporary ARTIFEX_HOME, never the real one.
-  const env = { ARTIFEX_HOME: path.join(dir, 'home') };
+  // A temporary ART_HOME, never the real one.
+  const env = { ART_HOME: path.join(dir, 'home') };
   const { svg, manifest } = renderVector(EXAMPLES.inversion);
   const file = path.join(dir, 'doodle.svg');
   fs.writeFileSync(file, withManifest(svg, { ...manifest, piece: 'doodle' }));
@@ -298,7 +298,7 @@ test('the page redraws a responsive film, its soundtrack, a PNG or a WebM at the
   for (const f of [compareFilm, compareSound, comparePng, compareWebm]) {
     const solvedAt = [];
     const piece = { validate: core.validate, atBox: core.atBox, solve: (p) => { solvedAt.push({ ...p.size, reframe: p.reframe }); throw new Error('stopped at the solve'); } };
-    const window = { __artifex: { examples: { refit: EXAMPLES.refit }, piece } };
+    const window = { __art: { examples: { refit: EXAMPLES.refit }, piece } };
     const recipe = { piece: 'refit', seed: 5, params: {}, size: { w: 405, h: 720 }, film: { scale: 1 } };
     const reframe = [{ t: 0, w: 600, h: 400 }, { t: 1, w: 300, h: 500 }];
     for (const r of [recipe, { ...recipe, size: { w: 600, h: 500 }, reframe }]) {
@@ -367,7 +367,7 @@ test('replay compares a decoded frame with the frames beside it and the others c
     };
     const api = { examples: { a: { name: 'a', time: { hz } } }, piece: { validate: (p) => p, atBox: (p) => p, solve: () => ({}) }, render: { playheads: () => heads, drawFrame: (g, p, s, at) => { head = at; drawings++; } } };
     const rows = await vm.runInNewContext(`${withSeekFrame(compare)}(new Uint8Array(3), ${JSON.stringify({ piece: 'a', seed: 1, film: { scale: 1 } })}, ${JSON.stringify(heads)}, ${compare === compareWebm ? [0.5, 0].map((k) => JSON.stringify(heads.map((i) => (i + k) / hz))) : 0})`, {
-      window: { __artifex: api }, VideoFrame, Blob, clearTimeout, setTimeout: (fn, ms) => (ms === 10000 ? null : setImmediate(fn)),
+      window: { __art: api }, VideoFrame, Blob, clearTimeout, setTimeout: (fn, ms) => (ms === 10000 ? null : setImmediate(fn)),
       URL: { createObjectURL: () => 'blob:film', revokeObjectURL() {} }, document: { createElement: (tag) => (tag === 'video' ? video : canvas()) },
     });
     assert.equal(drawings, 12, 'each frame is drawn once');
@@ -475,7 +475,7 @@ async function soundInPage({ rendered, decoded }, codec = 'mp4a', cut = SOUND_CU
   }
   host.context.OfflineAudioContext = OfflineAudioContext;
   host.context.window = {
-    __artifex: { piece: require('../core/piece.js'), render: require('../core/render.js'), examples: { tone: host.tonePiece }, level: normalizeLoudness },
+    __art: { piece: require('../core/piece.js'), render: require('../core/render.js'), examples: { tone: host.tonePiece }, level: normalizeLoudness },
   };
   const s = await host.compareFn(
     host.filmBytes,
@@ -738,11 +738,11 @@ function standInEdge(file, calls = { sound: [], wav: [], frames: [], pages: 0 },
     };
     const client = {
       send: async (method, { expression }) => {
-        const whole = /^\(async \(\) => \(globalThis\.__artifexValue = JSON\.stringify\(await \(([\s\S]*)\)\)\)\.length\)\(\)$/.exec(expression);
-        const piece = /^globalThis\.__artifexValue\.slice\((\d+), (\d+)\)$/.exec(expression);
+        const whole = /^\(async \(\) => \(globalThis\.__artValue = JSON\.stringify\(await \(([\s\S]*)\)\)\)\.length\)\(\)$/.exec(expression);
+        const piece = /^globalThis\.__artValue\.slice\((\d+), (\d+)\)$/.exec(expression);
         if (whole) return reply((kept = JSON.stringify(answer(whole[1]))).length);
         if (piece) return reply(kept.slice(Number(piece[1]), Number(piece[2])));
-        if (expression === 'delete globalThis.__artifexValue') return reply(true);
+        if (expression === 'delete globalThis.__artValue') return reply(true);
         return reply(answer(expression));
       },
     };
@@ -905,7 +905,7 @@ test('replay --dump on a joined film writes each scene\'s files under its number
 
   // Keep a copy from before scene recipes carried source digests.
   const legacy = { ...loadExternal(pieces[1], dir).piece };
-  delete legacy[Symbol.for('artifex.sourceDigest')];
+  delete legacy[Symbol.for('art.sourceDigest')];
   const older = stitch([{ name: '0.mp4', bytes: films[0] }, { name: '1.mp4', bytes: await filmOf(legacy) }]);
   assert.equal(manifestOf(older.bytes).manifest.scenes[1].recipe.sourceDigest, undefined);
 
@@ -1653,7 +1653,7 @@ test('a replayed file reaches the page whole in one fetch from the loopback serv
 
 test('every page function refuses a piece name that is not its own the same way', async () => {
   const vm = require('node:vm');
-  const window = { __artifex: { examples: Object.assign(Object.create({ inherited: {} }), { tone: {} }), piece: require('../core/piece.js') } };
+  const window = { __art: { examples: Object.assign(Object.create({ inherited: {} }), { tone: {} }), piece: require('../core/piece.js') } };
   for (const f of [compareFilm, compareSound, comparePng, compareWebm]) {
     for (const name of ['constructor', 'inherited', 'missing']) {
       await assert.rejects(vm.runInNewContext(`(${f})(new Uint8Array(0), ${JSON.stringify({ piece: name })}, [], [])`, { window }),
@@ -1834,7 +1834,7 @@ test('browser replay refuses a failed build before decoding or drawing', async (
     validate: (p) => p, atBox: (p) => p,
     solve: () => ({ stages: { error: { stage: 'layout', message: 'bad input' } } }),
   };
-  const window = { __artifex: { examples: { broken: {} }, piece } };
+  const window = { __art: { examples: { broken: {} }, piece } };
   for (const compare of [comparePng, compareFilm, compareWebm, compareSound]) {
     const run = require('node:vm').runInNewContext(`(${compare})`, { window });
     await assert.rejects(run(null, { piece: 'broken' }), /replay: build stage "layout" threw: bad input/, compare.name);
@@ -1881,7 +1881,7 @@ test('F6 guard: comparePng measures each redraw against the one before it', asyn
     drawImage() {},
     getImageData() { return { data: Uint8ClampedArray.from(pictures[this.frame ?? 1]) }; },
   });
-  const window = { __artifex: {
+  const window = { __art: {
     examples: { held: {} },
     piece: { validate: (p) => ({ ...p, size: { w: 2, h: 2 } }), atBox: (p) => p, solve: () => ({}) },
     render: { drawFrame(g, p, solved, head) { g.frame = head; } },
@@ -1962,7 +1962,7 @@ test('a film of blank frames the browser stops seeking at frame 7 is a named mis
   for (const [name, call] of [['compareFilm', `${withSeekFrame(compareFilm)}(new Uint8Array(3), ${recipe}, ${JSON.stringify(frames)}, 0)`],
     ['compareWebm', `${withSeekFrame(compareWebm)}(new Uint8Array(3), ${recipe}, ${JSON.stringify(frames)}, ${JSON.stringify(seeks)}, ${JSON.stringify(heads)})`]]) {
     const globals = {
-      window: { __artifex: api }, VideoFrame: class { constructor(source) { this.timestamp = Math.floor(source.time * hz) * 1e6 / hz; } close() {} }, Blob, clearTimeout,
+      window: { __art: api }, VideoFrame: class { constructor(source) { this.timestamp = Math.floor(source.time * hz) * 1e6 / hz; } close() {} }, Blob, clearTimeout,
       setTimeout: (fn, ms) => (ms === 10000 ? (expire = fn, null) : setTimeout(fn, ms)),
       URL: { createObjectURL: () => 'blob:film', revokeObjectURL() {} },
       document: { createElement: (tag) => (tag === 'video' ? video() : canvas()) },
@@ -2015,7 +2015,7 @@ function filmOfUnreadyFrames(fail, { differs = false, lose } = {}) {
   // Every wait runs at once and is counted by its length, so no clock decides a
   // result; the 10 s seek wait never runs out, since the element always seeks.
   const globals = {
-    window: { __artifex: api }, VideoFrame, Blob, clearTimeout,
+    window: { __art: api }, VideoFrame, Blob, clearTimeout,
     setTimeout: (fn, ms) => { if (ms === 10000) return null; if (ms === 20) count.waits++; if (ms === 100) { settles++; say(); } return setTimeout(fn, 0); },
     URL: { createObjectURL: () => 'blob:film', revokeObjectURL() {} },
     document: { createElement: (tag) => (tag === 'video' ? video : canvas()) },
@@ -2086,7 +2086,7 @@ test('compareWebm retries InvalidStateError up to 100 times, names an unread fra
     const recipe = JSON.stringify({ piece: 'a', seed: 1, film: { scale: 1 } });
     const frames = heads.map((_, i) => i), seeks = frames.map((i) => (i + 0.5) / hz);
     const globals = {
-      window: { __artifex: api }, VideoFrame, Blob, clearTimeout,
+      window: { __art: api }, VideoFrame, Blob, clearTimeout,
       setTimeout: (fn, ms) => { if (ms === 10000) return null; if (ms === 20) count.waits++; return setTimeout(fn, 0); },
       URL: { createObjectURL: () => 'blob:film', revokeObjectURL() { count.revoked++; } },
       document: { createElement: (tag) => (tag === 'video' ? video : canvas()) },
@@ -2211,7 +2211,7 @@ test('a WebM frame whose read throws still closes the VideoFrame it was read thr
   const canvas = () => ({ getContext: () => ({ clearRect() {}, drawImage() { throw new Error('the frame could not be read'); } }) });
   const api = { examples: { a: { name: 'a' } }, piece: { validate: (p) => p, atBox: (p) => p, solve: () => ({}) }, render: { playheads: () => [0, 1], drawFrame() {} } };
   const globals = {
-    window: { __artifex: api }, VideoFrame, Blob, setTimeout, clearTimeout, atob,
+    window: { __art: api }, VideoFrame, Blob, setTimeout, clearTimeout, atob,
     URL: { createObjectURL: () => 'blob:film', revokeObjectURL() {} },
     document: { createElement: (tag) => (tag === 'video' ? video : canvas()) },
   };
@@ -2294,7 +2294,7 @@ test('replay writes its report beside a file outside the library and under the l
   assert.equal(fs.existsSync(path.join(ROOT, 'out', 'replay-strata.png.json')), false, 'nothing lands in the library');
   assert.ok(logged.includes('report: ' + slash(path.join(dir, 'replay-strata.png.json'))), 'its report line prints that path');
   // A file inside the library keeps its report under out/.
-  const name = `artifex-replay-location-${process.pid}.svg`;
+  const name = `art-replay-location-${process.pid}.svg`;
   const inside = path.join(ROOT, 'tests', name), report = path.join(ROOT, 'out', `replay-${name}.json`);
   t.after(() => fs.rmSync(report, { force: true }));
   await main([inside], stub(inside));
@@ -2557,8 +2557,8 @@ test('replay rebuilds custom-fps session films from manifest.session.fps, keeps 
   assert.equal(ok60.match, true, ok60.detail);
   assert.equal(ok60.manifest.session.fps, 60);
 
-  // MP4 session film at 60 fps forwards { fps: 60 } to window.__artifex.session() in Edge replay,
-  // while an older manifest without session.fps calls window.__artifex.session(file, name) at play.hz.
+  // MP4 session film at 60 fps forwards { fps: 60 } to window.__art.session() in Edge replay,
+  // while an older manifest without session.fps calls window.__art.session(file, name) at play.hz.
   const mp460 = path.join(dir, 'run-60.mp4');
   fs.writeFileSync(mp460, await filmOf(f60));
   const seenCalls60 = [];
@@ -2572,7 +2572,7 @@ test('replay rebuilds custom-fps session films from manifest.session.fps, keeps 
   }, { errors: [], version: { Browser: 'stub' } });
   const r60 = await replay(mp460, { piece: modulePath, cwd: dir, withEdge: edge60 });
   assert.equal(r60.match, true, r60.detail);
-  assert.ok(seenCalls60.some((e) => e.includes('window.__artifex.session(') && e.includes('{"fps":60}')), 'useSession forwards { fps: 60 }');
+  assert.ok(seenCalls60.some((e) => e.includes('window.__art.session(') && e.includes('{"fps":60}')), 'useSession forwards { fps: 60 }');
 
   const f30 = play.film(piece, saved, 'run.session.json');
   const mp430 = path.join(dir, 'run-30.mp4');
@@ -2590,7 +2590,7 @@ test('replay rebuilds custom-fps session films from manifest.session.fps, keeps 
   assert.equal(r30.match, true, r30.detail);
   assert.equal('fps' in r30.manifest.session, false);
   assert.equal(r30.manifest.session.subTick, true, 'declared finish.shutter writes subTick: true on manifest.session');
-  assert.ok(seenCalls30.some((e) => e.includes('window.__artifex.session(') && !e.includes('"fps"') && !e.includes('"subTick"')), 'new shuttered default-fps session omits 3rd arg (subTick defaults true)');
+  assert.ok(seenCalls30.some((e) => e.includes('window.__art.session(') && !e.includes('"fps"') && !e.includes('"subTick"')), 'new shuttered default-fps session omits 3rd arg (subTick defaults true)');
 
   // Legacy pre-1519 --session --shutter 4 MP4 (no finish.shutter, no session.subTick or session.fps) replays with { subTick: false } (frame-held t).
   const plainPath = path.join(dir, 'plain-shutter.cjs');
@@ -2635,7 +2635,7 @@ test('replay rebuilds custom-fps session films from manifest.session.fps, keeps 
   assert.equal(rLegacy.match, true, rLegacy.detail);
   assert.equal(rLegacy.manifest.film.shutter, 4);
   assert.equal('subTick' in rLegacy.manifest.session, false);
-  assert.ok(seenLegacy.some((e) => e.includes('window.__artifex.session(') && e.includes('{"subTick":false}')), 'legacy shuttered session forwards { subTick: false }');
+  assert.ok(seenLegacy.some((e) => e.includes('window.__art.session(') && e.includes('{"subTick":false}')), 'legacy shuttered session forwards { subTick: false }');
 
   // New shuttered session exports via core/export.js png() and mp4() record session.subTick: true (without mutating the default non-shutter manifest).
   const { png: exportPng, mp4: exportMp4, pngManifest } = require('../core/export.js');
@@ -2689,7 +2689,7 @@ test('replay rebuilds custom-fps session films from manifest.session.fps, keeps 
     piece: { validate: (p) => ({ ...p, size: { w: 2, h: 2 } }), atBox: (p) => p, solve: () => ({}) },
     render: { drawFrame(_g, _p, _s, _h, opts) { drawOpts.push(opts); } },
   };
-  const globals = { window: { __artifex: api }, Blob, createImageBitmap: async () => ({}), document: { createElement: () => ({ getContext: ctxStub }) } };
+  const globals = { window: { __art: api }, Blob, createImageBitmap: async () => ({}), document: { createElement: () => ({ getContext: ctxStub }) } };
   await vm.runInNewContext(`(${comparePng})(new Uint8Array(0), { piece: 'pf', scale: 1 }, [0], [0])`, globals);
   await vm.runInNewContext(`(${comparePng})(new Uint8Array(0), { piece: 'pf', scale: 2, shutter: 4 }, [0], [0])`, globals);
   assert.deepEqual(JSON.parse(JSON.stringify(drawOpts)), [

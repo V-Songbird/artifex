@@ -286,7 +286,7 @@ function track(t, movieScale) {
 
 function avcEntry(width, height, avcC) {
   const name = new Uint8Array(32);
-  const label = ascii('Artifex H.264');
+  const label = ascii('ART H.264');
   name[0] = label.length;
   name.set(label, 1);
   return box('avc1', new Uint8Array(6), u16(1), u16(0), u16(0), new Uint8Array(12), u16(width), u16(height),
@@ -1781,7 +1781,7 @@ function uncloneable(state) {
  */
 function workerMain(scope, pieceMod, renderMod, examples, toNV12) {
   // Read by layer() (core/layer.js) on every canvas drawn on in this worker, and set nowhere else.
-  scope.__artifexFrameWorker = true;
+  scope.__artFrameWorker = true;
   let p = null, solved = null, heads = null, surface = null, wg = null;
   let width = 0, height = 0, scale = 1, shutter, route = 'gpu', watched = false, lost = false;
   let sc = null, sg = null, kg = null, fw = 1, fh = 1, failed = null;
@@ -1813,9 +1813,9 @@ function workerMain(scope, pieceMod, renderMod, examples, toNV12) {
         // OffscreenCanvas stays in memory unless asked for willReadFrequently: false.
         // When the page's film canvas is itself an OffscreenCanvas (pageDom false), the
         // page's half-size canvas stays in memory too, so workers match by leaving it false.
-        scope.__artifexFrameWorkerGpu = !!d.pageDom && !d.memory && (route !== 'cpu' || onGpu);
-        scope.__artifexWorkerShutterGpu = false;
-        scope.__artifexWorkerLead = null;
+        scope.__artFrameWorkerGpu = !!d.pageDom && !d.memory && (route !== 'cpu' || onGpu);
+        scope.__artWorkerShutterGpu = false;
+        scope.__artWorkerLead = null;
         wg = route === 'cpu' ? surface.getContext('2d', { willReadFrequently: !onGpu }) : surface.getContext('2d');
         if (onGpu && typeof wg.getContextAttributes === 'function') {
           // The page's surface says true, so sprites and other scratch canvases that ask for the
@@ -1839,8 +1839,8 @@ function workerMain(scope, pieceMod, renderMod, examples, toNV12) {
         return;
       }
       if (d.kind === 'sync') {
-        scope.__artifexWorkerShutterGpu = !!d.shutterGpu;
-        scope.__artifexWorkerLead = { seen: new Set(d.seen || []), copied: new Set(d.copied || []), film: surface };
+        scope.__artWorkerShutterGpu = !!d.shutterGpu;
+        scope.__artWorkerLead = { seen: new Set(d.seen || []), copied: new Set(d.copied || []), film: surface };
         return;
       }
       if (d.kind === 'checkLost') {
@@ -2392,14 +2392,14 @@ async function exportFilm(piece, solved, env, opt = {}) {
           g.clearRect(0, 0, width, height);
           const leading = !!(pool && i < POOL_LEAD);
           if (leading) {
-            globalThis.__artifexLead = leadRec;
-            globalThis.__artifexLeadExposure = leadExposure;
+            globalThis.__artLead = leadRec;
+            globalThis.__artLeadExposure = leadExposure;
           }
           try { drawFrame(g, piece, from, heads[i], { scale, shutter, createCanvas: env.createCanvas }); }
           finally {
             if (leading) {
-              delete globalThis.__artifexLead;
-              delete globalThis.__artifexLeadExposure;
+              delete globalThis.__artLead;
+              delete globalThis.__artLeadExposure;
             }
           }
           if (pool && i === POOL_LEAD - 1) {

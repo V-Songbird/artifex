@@ -26,7 +26,7 @@ function cli(args, cwd) {
 }
 
 function fixture(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-external-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-external-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'project with spaces', 'lib', 'data'), { recursive: true });
   const project = path.join(dir, 'project with spaces');
@@ -90,7 +90,7 @@ test('an external piece with an image module beside it loads, solves the same by
   const rgba = Uint8Array.from({ length: 6 * 4 * 4 }, (_, i) => (i % 4 === 3 ? 255 : (i * 37) % 256));
   const made = imageModule({ w: 6, h: 4, rgba }, { width: null, channels: null, source: 'made from code', rights: 'the tests\'' }, 'grid.png');
   fs.writeFileSync(path.join(project, 'grid.image.js'), made.text);
-  fs.writeFileSync(path.join(project, 'over.cjs'), `const { tone } = require('artifex/core/image.js');
+  fs.writeFileSync(path.join(project, 'over.cjs'), `const { tone } = require('art/core/image.js');
 module.exports = { name: 'over', size: { w: 60, h: 40 }, images: { grid: require('./grid.image.js') },
   draw(g, s) { g.fillRect(0, 0, 60 * tone(s.images.grid, 0.5, 0.5), 40); } };`);
   const external = loadExternal('./over.cjs', project);
@@ -117,7 +117,7 @@ test('npm run browser\'s image fixture checks the page\'s credit, and a failure 
   const { solve } = require('../core/piece.js');
   const { sample } = require('../core/image.js');
   const { piece } = loadExternal(path.join(ROOT, 'tools', 'fixtures', 'image-piece.cjs'), ROOT);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-image-fixture-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-image-fixture-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   // A PNG of the fixture's size: the image as sample reads it, or transparent.
   const png = (shown) => {
@@ -337,7 +337,7 @@ test('external CLI commands resolve caller paths with spaces and write beside th
 });
 
 test('external pieces loaded as a list define a shared helper once and name what each piece reaches', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-external-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-external-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const write = (name, text) => fs.writeFileSync(path.join(dir, name), text);
   const piece = (name, needs) => needs + "\nmodule.exports = { name: '" + name + "', size: { w: 10, h: 10 }, draw(g) { g.fillRect(0, 0, 10, 10); } };";
@@ -367,12 +367,12 @@ test('external pieces loaded as a list define a shared helper once and name what
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 
-test('external piece requires artifex/core modules from any folder, as the page resolves them', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-external-'));
+test('external piece requires art/core modules from any folder, as the page resolves them', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-external-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'lib'));
-  fs.writeFileSync(path.join(dir, 'lib', 'mid.js'), "module.exports = require('artifex/core/num.js').lerp(0, 10, 0.5);");
-  fs.writeFileSync(path.join(dir, 'core.cjs'), "const { rng } = require('artifex/core/rand.js'); const mid = require('./lib/mid.js');\n"
+  fs.writeFileSync(path.join(dir, 'lib', 'mid.js'), "module.exports = require('art/core/num.js').lerp(0, 10, 0.5);");
+  fs.writeFileSync(path.join(dir, 'core.cjs'), "const { rng } = require('art/core/rand.js'); const mid = require('./lib/mid.js');\n"
     + "module.exports = { name: 'core-import', size: { w: 20, h: 20 }, seed: 3, draw(g, s) { g.fillRect(0, 0, mid, typeof rng); } };");
   const external = loadExternal('./core.cjs', dir);
   assert.deepEqual(external.piece.size, { w: 20, h: 20 });
@@ -382,16 +382,16 @@ test('external piece requires artifex/core modules from any folder, as the page 
   const marks = [];
   piece.draw({ fillRect(...args) { marks.push(args); } });
   assert.deepEqual(marks, [[0, 0, 5, 'function']]);
-  for (const spec of ['artifex/core/nope.js', 'artifex/core/../examples/drift.js']) {
+  for (const spec of ['art/core/nope.js', 'art/core/../examples/drift.js']) {
     fs.writeFileSync(path.join(dir, 'bad.cjs'), 'require(' + JSON.stringify(spec) + ");module.exports={name:'bad',size:{w:1,h:1},draw(){}};");
     assert.throws(() => loadExternal('./bad.cjs', dir), new RegExp('cannot resolve ' + escape(spec)), spec);
   }
 });
 
-test('external piece requires the shared style kit as artifex/styles/kit.js from any folder, bundled with the piece', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-external-'));
+test('external piece requires the shared style kit as art/styles/kit.js from any folder, bundled with the piece', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-external-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(dir, 'inked.cjs'), "const K = require('artifex/styles/kit.js');\n"
+  fs.writeFileSync(path.join(dir, 'inked.cjs'), "const K = require('art/styles/kit.js');\n"
     + "module.exports = { name: 'inked', size: { w: 40, h: 20 }, seed: 3, draw(g) { K.path(g, K.ellipse(20, 10, 15, 6)); g.fill(); } };");
   const external = loadExternal('./inked.cjs', dir);
   assert.equal(external.moduleCount, 2, 'the piece and the kit it requires are bundled as the piece\'s own modules');
@@ -400,18 +400,18 @@ test('external piece requires the shared style kit as artifex/styles/kit.js from
   const calls = [];
   piece.draw(new Proxy({}, { get: (o, k) => (k in o ? o[k] : (...args) => calls.push(k)), set: () => true }), { seed: 3 });
   assert.ok(calls.includes('fill'), 'the ellipse is filled');
-  // A module the library lacks is looked up among installed style packs: here an empty ARTIFEX_HOME, never the real one.
-  const home = process.env.ARTIFEX_HOME;
-  process.env.ARTIFEX_HOME = dir;
-  t.after(() => { if (home === undefined) delete process.env.ARTIFEX_HOME; else process.env.ARTIFEX_HOME = home; });
-  for (const spec of ['artifex/styles/nope.js', 'artifex/styles/catalog.md']) {
+  // A module the library lacks is looked up among installed style packs: here an empty ART_HOME, never the real one.
+  const home = process.env.ART_HOME;
+  process.env.ART_HOME = dir;
+  t.after(() => { if (home === undefined) delete process.env.ART_HOME; else process.env.ART_HOME = home; });
+  for (const spec of ['art/styles/nope.js', 'art/styles/catalog.md']) {
     fs.writeFileSync(path.join(dir, 'bad.cjs'), 'require(' + JSON.stringify(spec) + ");module.exports={name:'bad',size:{w:1,h:1},draw(){}};");
-    assert.throws(() => loadExternal('./bad.cjs', dir), new RegExp('cannot resolve ' + escape(spec) + '.*skills/artifex/styles/ has no module'), spec);
+    assert.throws(() => loadExternal('./bad.cjs', dir), new RegExp('cannot resolve ' + escape(spec) + '.*skills/art/styles/ has no module'), spec);
   }
 });
 
 test('external piece runs in Node from the module table the page runs, without Node-only module globals', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-external-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-external-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   // What a module sees of its surroundings, carried out through a parameter's meaning.
   fs.writeFileSync(path.join(dir, 'probe.js'), 'module.exports = JSON.stringify([typeof __dirname, typeof __filename, this === module.exports, typeof module.id]);');
@@ -426,7 +426,7 @@ test('external piece runs in Node from the module table the page runs, without N
 });
 
 test('external piece confined to its listed files refuses every other require by name', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-external-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-external-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const pack = path.join(dir, 'pack');
   fs.mkdirSync(path.join(pack, 'lib'), { recursive: true });
@@ -437,14 +437,14 @@ test('external piece confined to its listed files refuses every other require by
   write('pack/lib/dots.js', "module.exports = require('./data.json').r;");
   write('pack/lib/unlisted.js', 'module.exports = 3;');
   write('pack/lib/leak.js', "module.exports = require('../../outside.js');");
-  write('pack/piece.cjs', piece("require('./lib/dots.js'); require('artifex/core/rand.js');"));
+  write('pack/piece.cjs', piece("require('./lib/dots.js'); require('art/core/rand.js');"));
   const files = ['piece.cjs', 'lib/dots.js', 'lib/data.json', 'lib/leak.js'];
   const load = (name) => loadExternal('./' + name, pack, { confine: { root: pack, files: files.concat(name) } });
   assert.equal(load('piece.cjs').moduleCount, 3);
   assert.deepEqual(loadExternal(['./piece.cjs'], pack, { confine: { root: pack, files } }).library, ['core/rand.js']);
   for (const [name, spec, file = name] of [
     ['absolute-core.cjs', path.join(ROOT, 'core', 'rand.js')],
-    ['library.cjs', 'artifex/examples/drift.js'],
+    ['library.cjs', 'art/examples/drift.js'],
     ['up.cjs', '../outside.js'],
     ['package.cjs', 'some-package'],
     ['unlisted.cjs', './lib/unlisted.js'],
@@ -466,7 +466,7 @@ const caseSkip = () => {
 };
 
 test('a confine list spelled in another case lists the same files on a volume that ignores case', { skip: caseSkip() }, (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-external-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-external-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'lib'));
   fs.writeFileSync(path.join(dir, 'lib', 'dots.js'), 'module.exports = 1;');
@@ -502,13 +502,13 @@ test('an external piece page bundles only reached core modules with one runtime,
 });
 
 test('external piece pages omit unused optional shell modules and run cleanly in page and worker bundles', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-optional-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-optional-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const write = (name, body) => { const p = path.join(dir, name); fs.writeFileSync(p, body); return p; };
   const rasterFile = write('raster.cjs', "module.exports = { name: 'raster-only', size: { w: 40, h: 30 }, draw(g) { g.fillRect(0, 0, 10, 10); } };");
   const vectorFile = write('vector.cjs', "module.exports = { name: 'vector-piece', size: { w: 40, h: 30 }, outputs: ['raster', 'vector'], draw(g) { g.fillRect(0, 0, 10, 10); } };");
   const gpuFile = write('gpu.cjs', "module.exports = { name: 'gpu-piece', size: { w: 40, h: 30 }, preview: { kind: 'webgpu-pixels', wgsl: 'fn main(){}', uniforms: () => [] }, draw(g) { g.fillRect(0, 0, 10, 10); } };");
-  const directVecFile = write('direct-vec.cjs', "const { VectorSurface } = require('artifex/core/surface-vector.js');\nmodule.exports = { name: 'direct-vec', size: { w: 40, h: 30 }, draw(g) { if (VectorSurface) g.fillRect(0, 0, 10, 10); } };");
+  const directVecFile = write('direct-vec.cjs', "const { VectorSurface } = require('art/core/surface-vector.js');\nmodule.exports = { name: 'direct-vec', size: { w: 40, h: 30 }, draw(g) { if (VectorSurface) g.fillRect(0, 0, 10, 10); } };");
 
   const raster = loadExternal(rasterFile);
   const vector = loadExternal(vectorFile);
@@ -528,7 +528,7 @@ test('external piece pages omit unused optional shell modules and run cleanly in
   assert.equal(gpuIds.includes('core/surface-vector.js'), false, 'gpu piece without vector omits core/surface-vector.js');
   assert.equal(gpuIds.includes('core/webgpu-preview.js'), true, 'gpu piece bundles core/webgpu-preview.js');
 
-  assert.equal(pageModules(directVec).includes('core/surface-vector.js'), true, 'direct artifex/core/surface-vector.js require keeps the module');
+  assert.equal(pageModules(directVec).includes('core/surface-vector.js'), true, 'direct art/core/surface-vector.js require keeps the module');
   assert.equal(pageModules(both).includes('core/surface-vector.js'), true, 'multi-piece list keeps surface-vector when any piece declares vector');
   assert.equal(pageModules(both).includes('core/webgpu-preview.js'), true, 'multi-piece list keeps webgpu-preview when any piece declares preview');
 
@@ -563,10 +563,10 @@ test('external piece pages omit unused optional shell modules and run cleanly in
     addEventListener() {},
   };
   vm.runInNewContext(built.match(/<script>([\s\S]*)<\/script>/)[1], sandbox);
-  const api = sandbox.window.__artifex;
+  const api = sandbox.window.__art;
   assert.equal(api.read().error, null, 'stripped raster-only page loads with no error');
-  assert.equal(api.vector, null, 'omitted surface-vector exposes null on __artifex.vector');
-  assert.equal(api.gpu, null, 'omitted webgpu-preview exposes null on __artifex.gpu');
+  assert.equal(api.vector, null, 'omitted surface-vector exposes null on __art.vector');
+  assert.equal(api.gpu, null, 'omitted webgpu-preview exposes null on __art.gpu');
   assert.throws(() => api.setPreview('gpu'), /no GPU preview/);
   assert.throws(() => api.render.renderVector(api.piece.validate(api.examples['raster-only'])), /has not declared vector output/);
 
@@ -680,13 +680,13 @@ test('inLibrary preserves relative segment boundaries across UTF-16 case-fold le
   assert.equal(inLibrary(path.join(fsRoot, 'out', 'piece.cjs'), process.platform, fsRoot), path.join('out', 'piece.cjs'));
   const pkg = require('../package.json');
   assert.ok(pkg.files.every((entry) => !/[*?[]/.test(entry)), 'package.json files uses concrete literal paths without globs');
-  assert.equal(fs.existsSync(path.join(root, 'skills', 'artifex', 'evals')), false, 'skills/artifex/evals/ is absent from the public tree');
+  assert.equal(fs.existsSync(path.join(root, 'skills', 'art', 'evals')), false, 'skills/art/evals/ is absent from the public tree');
 });
 
 test('minimal external still omits film, sound, play, captions, flash, image, time, colour, layer and export modules and stays <= 25 KiB Brotli', async (t) => {
   const zlib = require('node:zlib');
   const { pngManifest } = require('../core/export.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-min-still-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-min-still-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'min-still.cjs');
   fs.writeFileSync(file, "'use strict';\nmodule.exports = { name: 'min-still', size: { w: 640, h: 360 }, outputs: ['raster'], draw(g) { g.fillStyle = '#14161d'; g.fillRect(0, 0, 640, 360); } };\n");
@@ -707,7 +707,7 @@ test('minimal external still omits film, sound, play, captions, flash, image, ti
   }).length;
   assert.ok(brBytes <= 25600, `expected minimal still --player page (${brBytes} B Brotli) <= 25600 B (25 KiB)`);
 
-  // Verify the runtime core/export.js raster-still shim writes a valid iTXt artifex-manifest and refuses MP4/SVG cleanly
+  // Verify the runtime core/export.js raster-still shim writes a valid iTXt art-manifest and refuses MP4/SVG cleanly
   const shimCheck = vm.runInNewContext(bundled + `\n(function () {
     var req = __require('');
     var ex = req('core/export.js'), pMod = req('core/piece.js');
@@ -758,12 +758,12 @@ test('html options.script seam injects validated optional scripts and lint-unrea
   same(html(b, { count: 1, script: null }), baseHtml, 'the page with a null script');
 
   // Valid options.script stays inside the single script block, preserves its comments, and parses cleanly.
-  const hook = '/* keep optional hook comment */\nwindow.__optionalHook = typeof window.__artifex;';
+  const hook = '/* keep optional hook comment */\nwindow.__optionalHook = typeof window.__art;';
   const withHook = html(b, { count: 1, script: hook });
   assert.equal((withHook.match(/<\/script/gi) || []).length, 1);
   assert.equal(checkParses(withHook), true);
   assert.ok(withHook.includes('/* keep optional hook comment */'), 'optional script comments survive stripShell');
-  assert.ok(withHook.includes('window.__optionalHook = typeof window.__artifex;'));
+  assert.ok(withHook.includes('window.__optionalHook = typeof window.__art;'));
 
   // Fail closed on non-string or literal </script.
   assert.throws(() => html(b, { count: 1, script: 42 }), /TypeError: build: options\.script must be a string/);
@@ -809,7 +809,7 @@ test('NodePath2D.roundRect preserves and isolates corner radii across cloning an
   p[PATH2D_OPS][0][5][1].y = 99;
   assert.deepEqual(clone[PATH2D_OPS][0], ['roundRect', 0, 0, 30, 16, [4, { x: 6, y: 3 }]]);
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-path2d-roundrect-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-path2d-roundrect-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'rounded-path2d.cjs');
   fs.writeFileSync(file, `module.exports = {
@@ -829,12 +829,12 @@ test('NodePath2D.roundRect preserves and isolates corner radii across cloning an
 });
 
 test('omittedOptional honors OPTIONAL_CALLERS when external pieces import core/piece, core/render, or core/export', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-opt-callers-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-opt-callers-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const write = (name, body) => { const f = path.join(dir, name); fs.writeFileSync(f, body); return f; };
 
   const pieceImp = loadExternal(write('piece-imp.cjs', [
-    "const { frameT } = require('artifex/core/piece.js');",
+    "const { frameT } = require('art/core/piece.js');",
     "module.exports = { name: 'piece-imp', size: { w: 40, h: 30 }, draw(g) { g.fillRect(0, 0, frameT ? 10 : 0, 10); } };",
   ].join('\n')));
   const pieceIds = pageModules(pieceImp);
@@ -844,7 +844,7 @@ test('omittedOptional honors OPTIONAL_CALLERS when external pieces import core/p
   assert.equal(checkParses(html(bundle(pieceImp), { count: 1 })), true);
 
   const renderImp = loadExternal(write('render-imp.cjs', [
-    "const { drawFrame } = require('artifex/core/render.js');",
+    "const { drawFrame } = require('art/core/render.js');",
     "module.exports = { name: 'render-imp', size: { w: 40, h: 30 }, draw(g) { g.fillRect(0, 0, typeof drawFrame === 'function' ? 10 : 0, 10); } };",
   ].join('\n')));
   const renderIds = pageModules(renderImp);
@@ -854,7 +854,7 @@ test('omittedOptional honors OPTIONAL_CALLERS when external pieces import core/p
   assert.equal(checkParses(html(bundle(renderImp), { count: 1 })), true);
 
   const exportImp = loadExternal(write('export-imp.cjs', [
-    "const { fileName } = require('artifex/core/export.js');",
+    "const { fileName } = require('art/core/export.js');",
     "module.exports = { name: 'export-imp', size: { w: 40, h: 30 }, draw(g) { g.fillRect(0, 0, fileName ? 10 : 0, 10); } };",
   ].join('\n')));
   const exportIds = pageModules(exportImp);
@@ -864,7 +864,7 @@ test('omittedOptional honors OPTIONAL_CALLERS when external pieces import core/p
   }
 
   const finishImp = loadExternal(write('finish-imp.cjs', [
-    "const { shutterSpec } = require('artifex/core/finish.js');",
+    "const { shutterSpec } = require('art/core/finish.js');",
     "module.exports = { name: 'finish-imp', size: { w: 40, h: 30 }, draw(g) { g.fillRect(0, 0, shutterSpec ? 10 : 0, 10); } };",
   ].join('\n')));
   const finishIds = pageModules(finishImp);
@@ -874,7 +874,7 @@ test('omittedOptional honors OPTIONAL_CALLERS when external pieces import core/p
 });
 
 test('HTML5 script openers (<!-- and <script) are escaped in external pieces and rejected in templates and options.script', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-html5-script-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-html5-script-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'openers.cjs');
   fs.writeFileSync(file, [
@@ -920,25 +920,25 @@ test('HTML5 script openers (<!-- and <script) are escaped in external pieces and
   assert.throws(() => checkParses('<script>const s = "<!--<script>";</script>'), /unescaped HTML5 script boundary/);
 });
 
-test('external pieces resolve artifex-engine core and style kit import aliases identically to artifex', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-engine-alias-'));
+test('external pieces resolve @oscinium/art core and style kit import aliases identically to art', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-alias-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'aliased.cjs');
   fs.writeFileSync(file, [
-    "const { rng } = require('artifex-engine/core/rand.js');",
-    "const { lerp } = require('artifex-engine/core/num');",
-    "const k1 = require('artifex-engine/styles/kit.js');",
-    "const k2 = require('artifex-engine/styles/kit');",
-    "const k3 = require('artifex-engine/skills/artifex/styles/kit.js');",
+    "const { rng } = require('@oscinium/art/core/rand.js');",
+    "const { lerp } = require('@oscinium/art/core/num');",
+    "const k1 = require('@oscinium/art/styles/kit.js');",
+    "const k2 = require('@oscinium/art/styles/kit');",
+    "const k3 = require('@oscinium/art/skills/art/styles/kit.js');",
     'module.exports = {',
     "  name: 'engine-alias', size: { w: 20, h: 20 }, seed: 3,",
     '  draw(g) { g.fillRect(0, 0, lerp(0, 10, 0.5), [typeof rng, k1 === k2, k2 === k3].join(",")); },',
     '};',
   ].join('\n'));
   const ext = loadExternal(file);
-  assert.ok(ext.library.includes('core/rand.js'), 'artifex-engine/core/rand.js reaches core/rand.js');
-  assert.ok(ext.library.includes('core/num.js'), 'artifex-engine/core/num reaches core/num.js');
-  assert.ok(ext.library.includes('core/geom.js'), 'artifex-engine/styles/kit reaches kit dependencies');
+  assert.ok(ext.library.includes('core/rand.js'), '@oscinium/art/core/rand.js reaches core/rand.js');
+  assert.ok(ext.library.includes('core/num.js'), '@oscinium/art/core/num reaches core/num.js');
+  assert.ok(ext.library.includes('core/geom.js'), '@oscinium/art/styles/kit reaches kit dependencies');
   assert.match(ext.source, /require\("core\/rand\.js"\)/);
   assert.match(ext.source, /require\("core\/num\.js"\)/);
   const piece = vm.runInNewContext(bundle(ext) + "\n__require('')('examples/index.js')['engine-alias']");
@@ -946,13 +946,13 @@ test('external pieces resolve artifex-engine core and style kit import aliases i
   piece.draw({ fillRect(...args) { marks.push(args); } });
   assert.deepEqual(marks, [[0, 0, 5, 'function,true,true']]);
 
-  // Confined loads also allow artifex-engine/core/*.
+  // Confined loads also allow @oscinium/art/core/*.
   const confinedFile = path.join(dir, 'confined.cjs');
-  fs.writeFileSync(confinedFile, "const { lerp } = require('artifex-engine/core/num');\nmodule.exports = { name: 'confined-alias', size: { w: 10, h: 10 }, draw(g) { g.fillRect(0, 0, lerp(1, 3, 0.5), 1); } };");
+  fs.writeFileSync(confinedFile, "const { lerp } = require('@oscinium/art/core/num');\nmodule.exports = { name: 'confined-alias', size: { w: 10, h: 10 }, draw(g) { g.fillRect(0, 0, lerp(1, 3, 0.5), 1); } };");
   assert.deepEqual(loadExternal('./confined.cjs', dir, { confine: { root: dir, files: ['confined.cjs'] } }).library, ['core/num.js']);
 
   // Unknown or traversal specs stay refused by name.
-  for (const spec of ['artifex-engine/core/nope', 'artifex-engine/core/../examples/drift.js']) {
+  for (const spec of ['@oscinium/art/core/nope', '@oscinium/art/core/../examples/drift.js']) {
     const bad = path.join(dir, 'bad.cjs');
     fs.writeFileSync(bad, `require(${JSON.stringify(spec)}); module.exports = { name: 'bad', size: { w: 1, h: 1 }, draw() {} };`);
     assert.throws(() => loadExternal(bad), new RegExp('cannot resolve ' + escape(spec)), spec);

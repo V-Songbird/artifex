@@ -1,6 +1,6 @@
 'use strict';
 
-// The promise of docs/knowledge/artifex.md, kept the way someone new keeps it:
+// The promise of docs/knowledge/art.md, kept the way someone new keeps it:
 // from a folder outside the library, with the commands the README prints. Each
 // part plants the fault it prevents. A browser draws the PNG and MP4 files, so
 // npm run browser checks those.
@@ -19,16 +19,16 @@ const CLI = path.join(ROOT, 'tools', 'cli.js');
 const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
 
 function folder(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-promise-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-promise-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const run = (...args) => spawnSync(process.execPath, args, { cwd: dir, encoding: 'utf8', timeout: 60000, windowsHide: true });
-  return { at: (...names) => path.join(dir, ...names), run, artifex: (...args) => run(CLI, ...args) };
+  return { at: (...names) => path.join(dir, ...names), run, art: (...args) => run(CLI, ...args) };
 }
 
 /** A README command as the words after `node`, with the library's folder filled in. */
 const words = (line) => {
   const [, ...rest] = line.match(/"[^"]*"|\S+/g).map((word) => word.replaceAll('"', ''));
-  return rest.map((word) => word.replace('/path/to/artifex', ROOT));
+  return rest.map((word) => word.replace('/path/to/art', ROOT));
 };
 
 test('the README commands keep the four promises from a folder outside the library', async (t) => {
@@ -44,7 +44,7 @@ test('the README commands keep the four promises from a folder outside the libra
 
   await t.test('you ask: the file arrives with its recipe inside', () => {
     for (const line of draw.split('\n')) ok(line);
-    assert.match(fs.readFileSync(at('first.svg'), 'utf8'), /<metadata id="artifex-manifest">.*first/);
+    assert.match(fs.readFileSync(at('first.svg'), 'utf8'), /<metadata id="art-manifest">.*first/);
   });
   await t.test('you correct it: the reply says what changed and what stayed, in the words the README prints', () => {
     assert.ok(piece.includes('#295c7b'));
@@ -105,12 +105,12 @@ test('twenty more leaves leave every bird where it was', async (t) => {
 });
 
 test('everything the identity page says A·R·T makes is made here', async (t) => {
-  const page = read('docs/knowledge/artifex.md');
+  const page = read('docs/knowledge/art.md');
   const table = page.slice(page.indexOf('\n## What it makes'), page.indexOf('\n## What it does not do'));
   const promised = [...table.matchAll(/^\| ([^|]+) \|/gm)].map(([, name]) => name.trim()).filter((name) => name !== 'Work' && !name.startsWith('---'));
   const made = [];
-  const { at, artifex } = folder(t);
-  const ok = (...args) => { const result = artifex(...args); assert.equal(result.status, 0, result.stderr); return result.stdout; };
+  const { at, art } = folder(t);
+  const ok = (...args) => { const result = art(...args); assert.equal(result.status, 0, result.stderr); return result.stdout; };
   const piece = (name, source) => { fs.writeFileSync(at(name), source); return './' + name; };
   const text = (name) => fs.readFileSync(at(name), 'utf8');
   /** The addresses a page would fetch on its own when it opens. */
@@ -132,7 +132,7 @@ test('everything the identity page says A·R·T makes is made here', async (t) =
     assert.deepEqual([...svg.matchAll(/inkscape:groupmode="layer" inkscape:label="(#\w+)"/g)].map(([, pen]) => pen), ['#111111', '#b3402e']);
     ok('replay', './pens.svg', '--piece', './pens.cjs');
     fs.writeFileSync(at('bent.svg'), svg.replace('L40 80', 'L41 80'));
-    assert.equal(artifex('replay', './bent.svg', '--piece', './pens.cjs').status, 1);
+    assert.equal(art('replay', './bent.svg', '--piece', './pens.cjs').status, 1);
   });
   await t.test('Animation', () => {
     made.push('Animation');
@@ -172,7 +172,7 @@ test('everything the identity page says A·R·T makes is made here', async (t) =
   });
   await t.test('3D object', () => {
     made.push('3D object');
-    ok('still', piece('cube.cjs', `const { box, camera, outlines } = require('artifex/core/solid.js');
+    ok('still', piece('cube.cjs', `const { box, camera, outlines } = require('art/core/solid.js');
       module.exports = { name: 'cube', size: { w: 200, h: 200 }, outputs: ['raster', 'vector'], draw(g) {
         const cam = camera({ eye: [4, -6, 3], target: [0, 0, 0], lens: 40, frame: [0, 0, 200, 200] });
         for (const { points } of outlines([box([1, 1, 1])], cam)) { g.beginPath(); points.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); } } };`), '--out', './cube.svg');

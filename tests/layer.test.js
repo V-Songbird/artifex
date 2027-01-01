@@ -65,9 +65,9 @@ test('a static layer is copied from its second draw, and every frame equals draw
 
 /** OffscreenCanvas for one test, and unless `signal` is false the name core/film.js sets in its frame workers. */
 function frameWorker(t, signal = true) {
-  t.after(() => { delete globalThis.OffscreenCanvas; delete globalThis.__artifexFrameWorker; });
+  t.after(() => { delete globalThis.OffscreenCanvas; delete globalThis.__artFrameWorker; });
   globalThis.OffscreenCanvas = class { constructor(w, h) { this.width = w; this.height = h; fakeCanvas(this, nullSurface); } };
-  if (signal) globalThis.__artifexFrameWorker = true;
+  if (signal) globalThis.__artFrameWorker = true;
 }
 
 test('outside a frame worker an OffscreenCanvas draws and copies a layer as a page canvas does', (t) => {
@@ -261,7 +261,7 @@ test('a layer drawn at many scales in a frame worker leaves room under the cap f
 
 test('a frame worker synced with lead-frame roles keeps unseen scales, clipped moves and scratch canvases direct while late static layers copy on first draw', (t) => {
   frameWorker(t, false);
-  t.after(() => { delete globalThis.__artifexLead; delete globalThis.__artifexWorkerLead; });
+  t.after(() => { delete globalThis.__artLead; delete globalThis.__artWorkerLead; });
   // Lead frames on the page: 'still' is drawn twice at scale 1 on the film canvas (copied),
   // 'zoom' and 'pan' change each frame (seen, never copied), 'fresh' is drawn once per frame
   // on a new scratch canvas (seen as 's', never copied), and 'still' is also drawn once per
@@ -269,7 +269,7 @@ test('a frame worker synced with lead-frame roles keeps unseen scales, clipped m
   const pageCanvas = canvas(10, 6);
   const page = pageCanvas.getContext('2d'), state = {};
   const leadRec = { seen: new Set(), copied: new Set(), film: pageCanvas };
-  globalThis.__artifexLead = leadRec;
+  globalThis.__artLead = leadRec;
   try {
     for (let f = 0; f < 2; f++) {
       page.setTransform(1, 0, 0, 1, 0, 0);
@@ -284,7 +284,7 @@ test('a frame worker synced with lead-frame roles keeps unseen scales, clipped m
       layer(sameSize, state, 'still', [0, 0, 10, 6], ground);
     }
   } finally {
-    delete globalThis.__artifexLead;
+    delete globalThis.__artLead;
   }
   assert.deepEqual([...leadRec.copied], ['f:still@1:0,0,10,6:10x6'], 'only the film-canvas static layer id was copied on the lead frames');
   assert.ok(leadRec.seen.has('f:zoom') && leadRec.seen.has('f:pan') && leadRec.seen.has('s:fresh') && leadRec.seen.has('s:still'));
@@ -293,9 +293,9 @@ test('a frame worker synced with lead-frame roles keeps unseen scales, clipped m
   // - 'still' on the film canvas copies on first draw then puts
   // - 'zoom', 'pan', 'fresh' scratch canvas, and 'still' on a fresh scratch canvas stay direct
   // - 'late' (never seen during lead frames, e.g. Shot 2 at frame 48) copies on first draw then puts!
-  globalThis.__artifexFrameWorker = true;
+  globalThis.__artFrameWorker = true;
   const workerCanvas = new OffscreenCanvas(10, 6);
-  globalThis.__artifexWorkerLead = { seen: leadRec.seen, copied: leadRec.copied, film: workerCanvas };
+  globalThis.__artWorkerLead = { seen: leadRec.seen, copied: leadRec.copied, film: workerCanvas };
   const worker = workerCanvas.getContext('2d'), wState = {};
   const run = (g, key, k, dx, box = [0, 0, 10, 6]) => {
     const paint = counted(ground);
@@ -313,7 +313,7 @@ test('a frame worker synced with lead-frame roles keeps unseen scales, clipped m
 
 test('a lead-seen key settling on a new held id falls back to the two-draw rule on each frame worker', (t) => {
   frameWorker(t, false);
-  t.after(() => { delete globalThis.__artifexLead; delete globalThis.__artifexWorkerLead; });
+  t.after(() => { delete globalThis.__artLead; delete globalThis.__artWorkerLead; });
 
   // Single worker: a key seen in lead frames ('zoom' changing scale, 'cut' copied at 1x, 'pan'
   // moving partly off-canvas) that later holds a new id not copied during frames 0..1 follows
@@ -321,7 +321,7 @@ test('a lead-seen key settling on a new held id falls back to the two-draw rule 
   const pageCanvas = canvas(20, 12);
   const page = pageCanvas.getContext('2d'), state = {};
   const leadRec = { seen: new Set(), copied: new Set(), film: pageCanvas };
-  globalThis.__artifexLead = leadRec;
+  globalThis.__artLead = leadRec;
   try {
     for (let f = 0; f < 2; f++) {
       page.setTransform(1 + f * 0.5, 0, 0, 1 + f * 0.5, 0, 0);
@@ -332,13 +332,13 @@ test('a lead-seen key settling on a new held id falls back to the two-draw rule 
       layer(page, state, 'pan', [0, 0, 10, 6], ground);
     }
   } finally {
-    delete globalThis.__artifexLead;
+    delete globalThis.__artLead;
   }
   assert.deepEqual([...leadRec.copied], ['f:cut@1:0,0,10,6:20x12'], 'only the held 1x cut id was copied during lead frames');
 
-  globalThis.__artifexFrameWorker = true;
+  globalThis.__artFrameWorker = true;
   const workerCanvas = new OffscreenCanvas(20, 12);
-  globalThis.__artifexWorkerLead = { seen: leadRec.seen, copied: leadRec.copied, film: workerCanvas };
+  globalThis.__artWorkerLead = { seen: leadRec.seen, copied: leadRec.copied, film: workerCanvas };
   const worker = workerCanvas.getContext('2d'), wState = {};
   const paints = (key, k, dx) => {
     const paint = counted(ground);
@@ -365,8 +365,8 @@ test('a lead-seen key settling on a new held id falls back to the two-draw rule 
   };
   const comparePool = (step) => {
     const N = 120, W = 8;
-    delete globalThis.__artifexFrameWorker;
-    delete globalThis.__artifexWorkerLead;
+    delete globalThis.__artFrameWorker;
+    delete globalThis.__artWorkerLead;
     const oneCanvas = canvas(64, 12), oneG = oneCanvas.getContext('2d'), oneS = {};
     const one = Array.from({ length: N }, (_, i) => modeOf(oneG, oneS, ...step(i)));
 
@@ -374,20 +374,20 @@ test('a lead-seen key settling on a new held id falls back to the two-draw rule 
     const rec = { seen: new Set(), copied: new Set(), film: leadCanvas };
     const pooled = new Array(N);
     for (let i = 0; i < 2; i++) {
-      globalThis.__artifexLead = rec;
-      try { pooled[i] = modeOf(leadG, leadS, ...step(i)); } finally { delete globalThis.__artifexLead; }
+      globalThis.__artLead = rec;
+      try { pooled[i] = modeOf(leadG, leadS, ...step(i)); } finally { delete globalThis.__artLead; }
     }
     const ws = Array.from({ length: W }, () => {
       const c = new OffscreenCanvas(64, 12);
       return { c, g: c.getContext('2d'), s: {} };
     });
     let next = 2, wi = 0;
-    globalThis.__artifexFrameWorker = true;
+    globalThis.__artFrameWorker = true;
     while (next < N) {
       const rem = N - next;
       const b = (next < 2 + W || rem <= W * 2) ? 1 : Math.min(2, rem);
       const w = ws[wi++ % W];
-      globalThis.__artifexWorkerLead = { seen: rec.seen, copied: rec.copied, film: w.c };
+      globalThis.__artWorkerLead = { seen: rec.seen, copied: rec.copied, film: w.c };
       for (let i = next; i < next + b; i++) pooled[i] = modeOf(w.g, w.s, ...step(i));
       next += b;
     }

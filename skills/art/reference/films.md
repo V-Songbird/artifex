@@ -14,7 +14,7 @@ Read with [the core skill](../SKILL.md) and [saving a film](../../../docs/knowle
 
 ## Draw the drawing
 
-Index polylines in `build` via `preparePath(pts)` (`core/path.js`) and query `.grow(length)` / `.sampleAt(length)` on the handle it returns. For large stroke counts, `stageTimes` and `Path2D`-batched `batchReveal` live in `artifex/styles/kit.js` ([style catalog](../styles/catalog.md)).
+Index polylines in `build` via `preparePath(pts)` (`core/path.js`) and query `.grow(length)` / `.sampleAt(length)` on the handle it returns. For large stroke counts, `stageTimes` and `Path2D`-batched `batchReveal` live in `art/styles/kit.js` ([style catalog](../styles/catalog.md)).
 
 ## Look at a film
 
@@ -26,7 +26,7 @@ Strip metrics check mechanical invariants (`error: null`, holds, flashes, audio 
 
 ## Optional `film-scaffold.cjs` schemas
 
-`skills/artifex/film-scaffold.cjs` is optional; pieces may export directly using `core/*`. `filmScaffold` (`core/film-scaffold.js`) populates `state.cues` from `SHOTS`, `TEMPO`, `HORIZON`, `ELEMENTS`, `BEATS`, `LEFT_OPEN`, `LINT`, `FOCUS`, `BLOCKING`, `CAMERA`, `SOUNDS`, `CUSTOM_SOUNDS`, `CONTACTS`, `ROOM`/`ROOMS`, `SEND`, `DUCK`, `PAINT` and `GROUND`:
+`skills/art/film-scaffold.cjs` is optional; pieces may export directly using `core/*`. `filmScaffold` (`core/film-scaffold.js`) populates `state.cues` from `SHOTS`, `TEMPO`, `HORIZON`, `ELEMENTS`, `BEATS`, `LEFT_OPEN`, `LINT`, `FOCUS`, `BLOCKING`, `CAMERA`, `SOUNDS`, `CUSTOM_SOUNDS`, `CONTACTS`, `ROOM`/`ROOMS`, `SEND`, `DUCK`, `PAINT` and `GROUND`:
 
 ### Colour across the film
 

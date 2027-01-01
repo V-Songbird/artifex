@@ -2127,10 +2127,10 @@ test('the film scaffold keeps its planned contacts on whole frames with their po
   const os = require('node:os');
   const { loadExternal } = require('../tools/piece-input.js');
   const { contactList } = require('../tools/contact-sheet.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-scaffold-contacts-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-scaffold-contacts-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const scaffold = (contacts, i, camera = '[]', elements = "[{ name: 'a', enter: 0.5, exit: 3 }]") => {
-    let src = fs.readFileSync(path.join(__dirname, '..', 'skills', 'artifex', 'film-scaffold.cjs'), 'utf8');
+    let src = fs.readFileSync(path.join(__dirname, '..', 'skills', 'art', 'film-scaffold.cjs'), 'utf8');
     for (const [slot, value] of [['ELEMENTS', elements], ['CONTACTS', contacts], ['CAMERA', camera]]) {
       const re = new RegExp(`^const ${slot} = .*;$`, 'm');
       assert.match(src, re, `the scaffold lost its ${slot} slot`);
@@ -2168,7 +2168,7 @@ test("the film scaffold's TEMPO scales one shot's cues from its start and shifts
   // every cue in c by 2 (k - 1) s.
   const os = require('node:os');
   const { loadExternal } = require('../tools/piece-input.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-scaffold-tempo-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-scaffold-tempo-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const fill = {
     SHOTS: "[['a', 2], ['b', 2], ['c', 2]]",
@@ -2183,7 +2183,7 @@ test("the film scaffold's TEMPO scales one shot's cues from its start and shifts
   };
   let n = 0;
   const scaffold = (tempo, slots = fill) => {
-    let src = fs.readFileSync(path.join(__dirname, '..', 'skills', 'artifex', 'film-scaffold.cjs'), 'utf8');
+    let src = fs.readFileSync(path.join(__dirname, '..', 'skills', 'art', 'film-scaffold.cjs'), 'utf8');
     for (const [slot, value] of Object.entries({ ...slots, TEMPO: tempo })) {
       const re = new RegExp(`^const ${slot} = .*;$`, 'm');
       assert.match(src, re, `the scaffold lost its ${slot} slot`);

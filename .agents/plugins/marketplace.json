@@ -1,11 +1,11 @@
 {
-  "name": "artifex",
+  "name": "art",
   "interface": {
     "displayName": "A·R·T"
   },
   "plugins": [
     {
-      "name": "artifex",
+      "name": "art",
       "source": {
         "source": "local",
         "path": "./"

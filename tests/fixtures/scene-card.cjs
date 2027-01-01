@@ -2,12 +2,12 @@
 
 // One scene traced twice, on the left by the processor and on the right by the
 // graphics card. It refuses to be drawn when the two halves part, so this is the
-// check of skills/artifex/styles/render-gpu.js in a real browser:
+// check of skills/art/styles/render-gpu.js in a real browser:
 //   node tools/still-cli.js ./tests/fixtures/scene-card.cjs --out out/scene-card.png
 // A browser without a card has nothing to check, and that is refused as well.
 
-const { stage, box, ball, lathe, tube, noiseAt } = require('../../skills/artifex/styles/render.js');
-const { sheet } = require('../../skills/artifex/styles/paint.js');
+const { stage, box, ball, lathe, tube, noiseAt } = require('../../skills/art/styles/render.js');
+const { sheet } = require('../../skills/art/styles/paint.js');
 const { show } = require('../../core/image.js');
 
 const W = 240, H = 180, CELL = 30;

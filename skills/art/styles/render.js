@@ -744,9 +744,9 @@ function stage({ seed = 1, sky = 0 } = {}) {
    */
   function shoot(width, height, opt = {}) {
     only('shoot', opt, SHOT);
-    // A host may set `artifex.crew` to share the rows of a picture among threads
+    // A host may set `art.crew` to share the rows of a picture among threads
     // that run the same piece; its `fast` asks for a quarter of the pixels.
-    const crew = globalThis[Symbol.for('artifex.crew')] || null, part = crew && crew.fast ? 2 : 1, w = Math.ceil(width / part), h = Math.ceil(height / part);
+    const crew = globalThis[Symbol.for('art.crew')] || null, part = crew && crew.fast ? 2 : 1, w = Math.ceil(width / part), h = Math.ceil(height / part);
     const { eye, target, lens = 40, up = [0, 0, 1], focus, aperture = 0, samples = 16, gpu = 0, bounces = 3, beams = 0, calm: smoothen = true, most = 6, apart = false } = opt;
     if (!isVec(eye) || !isVec(target)) throw bad('shoot', 'takes { eye: [x, y, z], target: [x, y, z], lens in degrees }');
     if (!(samples >= 1)) throw bad('shoot', 'samples takes 1 or more');

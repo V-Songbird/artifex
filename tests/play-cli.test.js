@@ -23,7 +23,7 @@ const sheet = require('../tools/contact-sheet.js');
 const ROWS = [[1, 'down', 40, 30], [2, 'up', 40, 30], [5, 'key', 'Enter', true], [6, 'key', 'Enter', false]];
 
 test('a scripted session plays the rows given, for the ticks given, and replays to the same log and digest', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-scripted-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-scripted-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const out = path.join(dir, 'shot.png');
   const target = still.stillTarget(still.parseArgs([PIECE, '--events', JSON.stringify(ROWS), '--ticks', '12', '--at', '0.1', '--out', out]), ROOT);
@@ -49,7 +49,7 @@ test('a scripted session plays the rows given, for the ticks given, and replays 
 });
 
 test('still writes a scripted session beside its frame, where replay reads it, holding the log the frame was drawn from', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-scripted-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-scripted-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   let drawnFrom = null;
   // A stand-in for Edge: the frame's bytes and the manifest the film of the session records.
@@ -65,7 +65,7 @@ test('still writes a scripted session beside its frame, where replay reads it, h
 });
 
 test('a scripted session reads its rows from a file, ends at the last row without --ticks, and plays --ticks alone with no input, at --seed', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-scripted-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-scripted-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const rows = path.join(dir, 'taps.json');
   fs.writeFileSync(rows, JSON.stringify(ROWS));
@@ -82,7 +82,7 @@ test('a scripted session reads its rows from a file, ends at the last row withou
 });
 
 test('film, flashes and seeds strips take a scripted session of an interactive piece without play.targets', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-scripted-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-scripted-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const args = ['--events', JSON.stringify(ROWS), '--ticks', '20'];
   const ft = film.filmTarget(film.parseArgs([PIECE, ...args, '--out', path.join(dir, 'clip.mp4')]), ROOT);
@@ -100,7 +100,7 @@ test('film, flashes and seeds strips take a scripted session of an interactive p
 });
 
 test('scripted sessions: every refusal is named, then the usage line', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-scripted-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-scripted-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'broken.json'), '[');
   fs.writeFileSync(path.join(dir, 'round.session.json'), JSON.stringify(play.session(require(PIECE)).save()));

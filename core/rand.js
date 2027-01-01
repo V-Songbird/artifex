@@ -98,6 +98,7 @@ function rng(seed) {
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) {
     throw new Error(`rng: seed must be an integer in [0, 2^32-1], got ${seed}`);
   }
+  // The word salts every seed: another one would redraw every piece there is.
   const base = mix32(fnv1a('artifex', seed >>> 0));
   const memo = new Map();
   let memoSize = 0;
@@ -136,7 +137,7 @@ function cell(i, j) {
  *
  * `name` separates one field from another: two fields sampled at the same point
  * must be independent, or every irregularity in a piece has a single cause. See
- * the five causes in skills/artifex/reference/stills.md.
+ * the five causes in skills/art/reference/stills.md.
  */
 function noise2(R, x, y, name = 'field') {
   if (!Number.isFinite(x) || !Number.isFinite(y)) throw new RangeError('noise2: coordinates must be finite');

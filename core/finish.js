@@ -648,7 +648,7 @@ function bloom(g, f, s, w, h) {
   // On a GPU-backed page canvas Edge promotes this HTMLCanvasElement to the GPU
   // on drawImage(g.canvas), whereas an OffscreenCanvas in a frame worker stays
   // in memory and downscales differently unless asked for willReadFrequently: false.
-  const t = b.half.getContext('2d', { willReadFrequently: globalThis.__artifexFrameWorkerGpu !== true });
+  const t = b.half.getContext('2d', { willReadFrequently: globalThis.__artFrameWorkerGpu !== true });
   t.globalCompositeOperation = 'copy';
   t.imageSmoothingEnabled = true;
   t.imageSmoothingQuality = 'low';

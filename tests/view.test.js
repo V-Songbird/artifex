@@ -8,7 +8,7 @@ const { tmpdir } = require('node:os');
 const { createHash } = require('node:crypto');
 const { crc32, deflateSync } = require('node:zlib');
 const { spawnSync } = require('node:child_process');
-const { view } = require('artifex-engine');
+const { view } = require('@oscinium/art');
 const browser = require('../tools/lib/native-page.js');
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -28,7 +28,7 @@ function pixel(red, alpha = 255) {
 }
 
 function project(t) {
-  const root = fs.mkdtempSync(path.join(fs.realpathSync.native(tmpdir()), 'artifex-view-'));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync.native(tmpdir()), 'art-view-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const file = name => path.join(root, name);
   fs.writeFileSync(file('before.png'), pixel(0));

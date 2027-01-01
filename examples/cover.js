@@ -32,7 +32,7 @@ const GUTTER = 16;
 // The copy. It is DATA: nothing below reads its length, its word count or its
 // line breaks, so replacing any of it is a legal edit rather than a re-layout.
 const COPY = {
-  masthead: 'ARTIFEX',
+  masthead: 'A.R.T',
   dominant: 'THE MACHINE THAT DRAWS ITSELF, AND THEN ARGUES WITH THE RESULT',
   secondary: [
     'A FIELD REPORT FROM THE FAR EDGE OF THE GRID',

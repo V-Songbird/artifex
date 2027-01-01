@@ -9,7 +9,7 @@ const { spawnSync } = require('node:child_process');
 const cli = path.resolve(__dirname, '../tools/cli.js');
 
 test('edition recovers exact files by saved hashes without executing source or trusting rewritten history', (t) => {
-  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'artifex-restore-'));
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'art-restore-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = (...names) => path.join(dir, ...names);
   const read = (...names) => fs.readFileSync(file(...names));
@@ -71,7 +71,7 @@ const contents = (dir) => Object.fromEntries(fs.readdirSync(dir, { recursive: tr
   .map((item) => path.join(item.parentPath, item.name)).sort().map((file) => [path.relative(dir, file), fs.readFileSync(file, 'base64')]));
 
 test('the last folder alone brings any version back whole, and work goes on from it', async (t) => {
-  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'artifex-whole-'));
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'art-whole-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const { main, inspect } = require('../tools/edition.js');
   const at = (...names) => path.join(dir, ...names);
@@ -130,7 +130,7 @@ test('the last folder alone brings any version back whole, and work goes on from
 });
 
 test('a folder lists the versions it keeps and copies any of them out by number', async (t) => {
-  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'artifex-versions-'));
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'art-versions-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const { main } = require('../tools/edition.js');
   const run = async (...args) => { const lines = []; const result = await main(args, dir, (line) => lines.push(line)); return { ...result, text: lines.join('\n') }; };

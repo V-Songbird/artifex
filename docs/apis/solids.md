@@ -1,7 +1,7 @@
 ---
 type: api_spec
 summary: "Defines core/solid.js: solids modelled once (boxes, prisms, cylinders, lofts, holonomy-closed tubes and planar cutaways), perspective and orthographic/axonometric cameras, hidden-line outlines, exact ellipsoid and convex-hull outlines, BVH ray queries, and signed distance solids with hierarchical interval pruning and smooth 2D contours, suggestive contours and curvature hatching, and core/gltf.js writing rendered meshes as a .glb model file; read when a piece must draw a 3D object from a chosen angle."
-related_files: ["core/solid.js", "core/mesh.js", "core/geom.js", "core/field.js", "core/clip.js", "core/delaunator.js", "core/gltf.js", "tests/solid.test.js", "tests/gltf.test.js", "skills/artifex/reference/geometry-fields.md"]
+related_files: ["core/solid.js", "core/mesh.js", "core/geom.js", "core/field.js", "core/clip.js", "core/delaunator.js", "core/gltf.js", "tests/solid.test.js", "tests/gltf.test.js", "skills/art/reference/geometry-fields.md"]
 ---
 
 # Solids drawn as lines
@@ -48,7 +48,7 @@ Returns `{ eye, project, matrix }`. All downstream helpers (`outlines`, `hullOut
 Limits: where two solids pass through each other, the line they meet along is not found, so let solids touch or stand apart. The work grows with the number of faces times the length of the lines over `step`; a model of a few hundred faces is quick, and a still or a build stage is the place for a larger one.
 
 ```js
-const { box, cylinder, camera, outlines } = require('artifex/core/solid.js');
+const { box, cylinder, camera, outlines } = require('art/core/solid.js');
 const solids = [box([4, 2, 1]), cylinder(0.4, 2, { at: [1, 1, 1] })];
 const cam = camera({ eye: [9, -7, 5], target: [2, 1, 1], frame: [0, 0, 1200, 800] });
 for (const path of outlines(solids, cam)) {
@@ -70,8 +70,8 @@ A form made of several parts is several hulls united: `union(rings)` merges them
 Limits: nothing here hides or is hidden. A part behind another, or behind a solid from `outlines`, is still drawn whole, and a part's lines inside the united outline are the piece's to draw or leave out. The hull is convex, so a form that narrows between two wider ends is two hulls united, not one.
 
 ```js
-const { ellipsoid, hullOutline, camera } = require('artifex/core/solid.js');
-const { union, offset } = require('artifex/core/clip.js');
+const { ellipsoid, hullOutline, camera } = require('art/core/solid.js');
+const { union, offset } = require('art/core/clip.js');
 const cam = camera({ eye: [8, -10, 4], target: [0, 0, 1], frame: [0, 0, 1200, 800] });
 const a = ellipsoid([0, 0, 1], [1, 1, 1]), b = ellipsoid([2.5, 0, 1.5], [0.5, 0.5, 0.5]);
 const c = ellipsoid([-1.5, 0, 0.6], [[0.8, 0, 0.3], [0, 0.6, 0], [-0.2, 0, 0.5]]);
@@ -97,8 +97,8 @@ A face counts from either side: a ray from inside a solid meets the face it leav
 The camera gives no ray through a pixel, so cast from the points a piece already has: a face's middle, the points along an outline, the eye.
 
 ```js
-const { box, cylinder, bvh } = require('artifex/core/solid.js');
-const { rng } = require('artifex/core/rand.js');
+const { box, cylinder, bvh } = require('art/core/solid.js');
+const { rng } = require('art/core/rand.js');
 const solids = [box([10, 10, 0.2], [-5, -5, -0.2]), box([2, 2, 3]), cylinder(0.6, 2, { at: [4, 3, 0] })];
 const rays = bvh(solids), sun = [-0.4, -0.6, 0.7], R = rng(7);
 // The ground's tone at a point: dark in a shadow, darker where the sky is closed in.
@@ -123,7 +123,7 @@ Curved forms that blend, hollow out or occlude each other are modelled as signed
 | `sdfOutlines(field, cam, opt)` | Extracts smooth-SDF 2D paths `{ kind, points, depth, hidden: false }` from `cam` at grid spacing `opt.step` (default `2`): when `opt.regions` is `true` or `{ light, bands, parts, minArea }` (`bands` `1..16`, default `3`; optional `parts` entries as SDF functions or `{ name, field \| sdf }`), prepends back-to-front depth-ordered closed 2D region polygons `{ kind: 'region', points, holes, depth, normal, tone, band, part, hidden: false }` per part and quantized light plane, followed by occluded silhouettes refined by ray-grazing bisection (`'silhouette'`), DeCarlo suggestive contours (`'suggestive'`, enabled by default; `false` disables or pass a non-negative derivative threshold, default `0.08`), and optional principal-curvature hatching (`'hatch'`, when `opt.hatch` is `true` or `{ spacing, light, maxTone, crossTone, direction, minLength }`). |
 
 ```js
-const { sdfSphere, sdfTorus, sdfSmooth, camera, sdfOutlines } = require('artifex/core/solid.js');
+const { sdfSphere, sdfTorus, sdfSmooth, camera, sdfOutlines } = require('art/core/solid.js');
 const form = sdfSmooth([sdfTorus(1.8, 0.55, [0, 0, 1]), sdfSphere(0.9, [0, 0, 1.3])], 0.3);
 const cam = camera({ eye: [6, -8, 4.5], target: [0, 0, 1], frame: [0, 0, 1200, 800] });
 const paths = sdfOutlines(form, cam, { step: 3, hatch: { spacing: 10, light: [-0.4, -0.6, 0.7] } });

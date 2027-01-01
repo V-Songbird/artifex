@@ -1,14 +1,14 @@
 'use strict';
 
-// The scenes of skills/artifex/styles/render.js: shapes against their exact
+// The scenes of skills/art/styles/render.js: shapes against their exact
 // volume, and light against the laws it must follow (inverse square, cosine,
 // an even sky, light between walls), read from the numbers of a shot.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { box, hewn, ball, lathe, slab, tube, terrain, cushion, blob, clay, join, scatter, stage } = require('../skills/artifex/styles/render.js');
-const { sheet } = require('../skills/artifex/styles/paint.js');
+const { box, hewn, ball, lathe, slab, tube, terrain, cushion, blob, clay, join, scatter, stage } = require('../skills/art/styles/render.js');
+const { sheet } = require('../skills/art/styles/paint.js');
 const { toLinear } = require('../core/colour.js');
 const { same } = require('./same.js');
 

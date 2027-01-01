@@ -16,7 +16,7 @@ const FILES = {
   'core/b.js': '',
   'core/c.js': '',
   'tools/cli.js': "require('../core/c.js');",
-  'tests/fixtures/thing.cjs': "require('artifex/core/b');",
+  'tests/fixtures/thing.cjs': "require('art/core/b');",
   'docs/guide.md': 'see core/c.js',
   'tests/a.test.js': "require('../core/a');",
   'tests/cli.test.js': "spawn(process.execPath, [path.join(ROOT, 'tools', 'cli.js')]);",
@@ -27,7 +27,7 @@ const TESTS = Object.keys(FILES).filter((f) => f.endsWith('.test.js'));
 const DEPS = edges(Object.keys(FILES), (f) => FILES[f]);
 
 test('run-tests lists the files Git knows, and every file of a copy that has no Git', (t) => {
-  const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-files-'));
+  const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'art-files-'));
   t.after(() => fs.rmSync(copy, { recursive: true, force: true }));
   fs.mkdirSync(path.join(copy, 'tests', 'fixtures'), { recursive: true });
   for (const f of ['README.md', 'tests/a.test.js', 'tests/fixtures/b.cjs']) fs.writeFileSync(path.join(copy, f), '');
@@ -60,49 +60,49 @@ test('run-tests selects a changed test itself and nothing for an unrelated file'
 test('run-tests selects the skill-samples test for a skill doc or a core module it reads by directory', () => {
   const tests = ['tests/skill-samples.test.js', 'tests/doc.test.js'];
   const deps = new Map(tests.map((t) => [t, new Set()]));
-  for (const f of ['skills/artifex/SKILL.md', 'skills/artifex/reference/films.md', 'core/num.js']) {
+  for (const f of ['skills/art/SKILL.md', 'skills/art/reference/films.md', 'core/num.js']) {
     assert.deepEqual(affected(tests, deps, [f]), ['tests/skill-samples.test.js'], f);
   }
-  assert.deepEqual(affected(tests, deps, ['skills/artifex/styles/catalog.md', 'docs/guide.md']), []);
+  assert.deepEqual(affected(tests, deps, ['skills/art/styles/catalog.md', 'docs/guide.md']), []);
 });
 
-test('run-tests follows the skill names artifex/styles/ and <library root>/ in a require, in code and in a doc sample', () => {
-  const sample = ['```js', "require('artifex/styles/lib/ink');", "require('<library root>/tools/sheet');", "require('./not-a-library-file');", '```'].join('\n');
+test('run-tests follows the skill names art/styles/ and <library root>/ in a require, in code and in a doc sample', () => {
+  const sample = ['```js', "require('art/styles/lib/ink');", "require('<library root>/tools/sheet');", "require('./not-a-library-file');", '```'].join('\n');
   const files = {
-    'skills/artifex/SKILL.md': sample,
-    'skills/artifex/styles/lib/ink.js': '',
-    'skills/artifex/styles/other.js': '',
+    'skills/art/SKILL.md': sample,
+    'skills/art/styles/lib/ink.js': '',
+    'skills/art/styles/other.js': '',
     'tools/sheet.js': '',
     'tools/seeds.js': '',
     'core/num.js': '',
     'tests/skill-samples.test.js': "fs.readdirSync(path.join(SKILL, 'reference'));",
-    'tests/styled.test.js': "require('artifex/styles/lib/ink');require('<library root>/core/num');",
+    'tests/styled.test.js': "require('art/styles/lib/ink');require('<library root>/core/num');",
   };
   const names = Object.keys(files);
   const deps = edges(names, (f) => files[f]);
-  assert.deepEqual([...deps.get('skills/artifex/SKILL.md')].sort(), ['skills/artifex/styles/lib/ink.js', 'tools/sheet.js']);
-  assert.deepEqual([...deps.get('tests/styled.test.js')].sort(), ['core/num.js', 'skills/artifex/styles/lib/ink.js']);
+  assert.deepEqual([...deps.get('skills/art/SKILL.md')].sort(), ['skills/art/styles/lib/ink.js', 'tools/sheet.js']);
+  assert.deepEqual([...deps.get('tests/styled.test.js')].sort(), ['core/num.js', 'skills/art/styles/lib/ink.js']);
   const tests = names.filter((f) => f.endsWith('.test.js'));
   // The samples test lists the skill docs by directory, so only what the docs require reaches it.
-  assert.deepEqual(affected(tests, deps, ['skills/artifex/styles/lib/ink.js']), ['tests/skill-samples.test.js', 'tests/styled.test.js']);
+  assert.deepEqual(affected(tests, deps, ['skills/art/styles/lib/ink.js']), ['tests/skill-samples.test.js', 'tests/styled.test.js']);
   assert.deepEqual(affected(tests, deps, ['tools/sheet.js']), ['tests/skill-samples.test.js']);
-  assert.deepEqual(affected(tests, deps, ['skills/artifex/styles/other.js', 'tools/seeds.js']), []);
+  assert.deepEqual(affected(tests, deps, ['skills/art/styles/other.js', 'tools/seeds.js']), []);
 });
 
 test('run-tests reads a Markdown require only from a fenced js sample, not from prose or a comment', () => {
   const doc = [
-    "Prose: require('artifex/core/prose') is not a dependency.",
+    "Prose: require('art/core/prose') is not a dependency.",
     '```js',
-    "// require('artifex/core/commented');",
-    "require('artifex/core/sample');",
+    "// require('art/core/commented');",
+    "require('art/core/sample');",
     '```',
     '```text',
-    "require('artifex/core/other-fence');",
+    "require('art/core/other-fence');",
     '```',
     '- A list item:',
     '',
     '  ```js',
-    "  require('artifex/core/indented');",
+    "  require('art/core/indented');",
     '  ```',
   ].join('\n');
   const files = { 'docs/guide.md': doc, 'core/prose.js': '', 'core/commented.js': '', 'core/sample.js': '', 'core/other-fence.js': '', 'core/indented.js': '' };
@@ -111,7 +111,7 @@ test('run-tests reads a Markdown require only from a fenced js sample, not from 
 });
 
 test('run-tests reads a sample whose fence has a space before the language, as the skill-samples test runs it', () => {
-  const doc = ['``` js', "require('artifex/core/spaced');", '```', '```cjs', "require('artifex/core/cjs-only');", '```'].join('\n');
+  const doc = ['``` js', "require('art/core/spaced');", '```', '```cjs', "require('art/core/cjs-only');", '```'].join('\n');
   const files = { 'docs/guide.md': doc, 'core/spaced.js': '', 'core/cjs-only.js': '' };
   const deps = edges(Object.keys(files), (f) => files[f]);
   assert.deepEqual([...deps.get('docs/guide.md')], ['core/spaced.js']);
@@ -288,7 +288,7 @@ test('run-tests selects release comparisons for any core module', () => {
 });
 
 test('empty lock recovery rechecks age against the same wall clock under the guard', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-empty-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-empty-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const lock = path.join(dir, 'tests.lock');
   fs.writeFileSync(lock, '');
@@ -302,7 +302,7 @@ test('empty lock recovery rechecks age against the same wall clock under the gua
 });
 
 test('stale lock takeover preserves a new holder that won the race', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-takeover-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-takeover-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const lock = path.join(dir, 'tests.lock');
   const winner = `${process.pid}\n/winner\n`;
@@ -330,7 +330,7 @@ test('run-tests parses --lock-timeout-ms and bounds acquire() wait time', async 
     assert.throws(() => parseArgs(bad), /--lock-timeout-ms needs/, JSON.stringify(bad));
   }
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-lock-test-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-lock-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const lock = path.join(dir, 'tests.lock');
   fs.writeFileSync(lock, `${process.pid}\n/other/worktree\n`);
@@ -453,7 +453,7 @@ test('run-tests orders files heaviest-first (LPT), persists timings and formats 
     ['tests/a.test.js', 'tests/d.test.js', 'tests/c.test.js', 'tests/b.test.js'],
   );
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-timings-test-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-timings-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const cache = path.join(dir, 'timings.json');
   assert.deepEqual(readTimings(cache), {});
@@ -472,7 +472,7 @@ test('run-tests orders files heaviest-first (LPT), persists timings and formats 
 });
 
 test('run-tests runFiles records per-file durations and stops early on --fail-fast', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-runfiles-test-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-runfiles-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'pass.test.js'), "const test = require('node:test'); test('ok', () => {});\n");
   fs.writeFileSync(path.join(dir, 'fail.test.js'), "const test = require('node:test'); test('boom', () => { throw new Error('expected'); });\n");
@@ -606,7 +606,7 @@ test('run-tests closes directory-scan READS, nested path.join and asset-extensio
     ['docs/apis/piece-api.md', 'tests/api-cli.test.js'],
     ['plugin.json', 'tests/plugin-manifests.test.js'],
     ['core/planck.LICENSE', 'tests/vendored.test.js'],
-    ['skills/artifex/styles/kit.js', 'tests/styles.test.js'],
+    ['skills/art/styles/kit.js', 'tests/styles.test.js'],
     ['tests/fixtures/runtime-errors/throw-draw.cjs', 'tests/runtime-error-locations.test.js'],
     ['core/piece.js', 'tests/mutation-patches.test.js'],
   ]) {
@@ -643,7 +643,7 @@ test('run-tests closes directory-scan READS, nested path.join and asset-extensio
 });
 
 test('run-tests acquire() retries cleanly when the lock vanishes with ENOENT before readFileSync and rethrows non-ENOENT', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-lock-race-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-lock-race-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const lock = path.join(dir, 'tests.lock');
   fs.writeFileSync(lock, `${process.pid}\n/other/worktree\n`);
@@ -690,14 +690,14 @@ test('run-tests acquire() retries cleanly when the lock vanishes with ENOENT bef
   await assert.rejects(acquire({ lock, timeoutMs: 100, onExit: false }), { code: 'EACCES' });
   t.mock.restoreAll();
 
-  // edges() also follows bare artifex-engine and artifex-engine/* import aliases.
+  // edges() also follows bare @oscinium/art and @oscinium/art/* import aliases.
   const files = {
     'core/rand.js': '',
-    'skills/artifex/styles/kit.js': '',
+    'skills/art/styles/kit.js': '',
     'tools/work.js': '',
     'tools/run.js': '',
-    'tests/ext.test.js': "require('artifex-engine'); require('artifex-engine/run'); require('artifex-engine/core/rand'); require('artifex-engine/styles/kit');",
+    'tests/ext.test.js': "require('@oscinium/art'); require('@oscinium/art/run'); require('@oscinium/art/core/rand'); require('@oscinium/art/styles/kit');",
   };
   const deps = edges(Object.keys(files), (f) => files[f]);
-  assert.deepEqual([...deps.get('tests/ext.test.js')].sort(), ['core/rand.js', 'skills/artifex/styles/kit.js', 'tools/run.js', 'tools/work.js']);
+  assert.deepEqual([...deps.get('tests/ext.test.js')].sort(), ['core/rand.js', 'skills/art/styles/kit.js', 'tools/run.js', 'tools/work.js']);
 });

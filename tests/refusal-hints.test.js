@@ -12,7 +12,7 @@ const { validate } = require('../core/piece.js');
 const CORE_DIR = path.join(__dirname, '..', 'core').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 test('refusal hints: core module refusals', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-hint-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-hint-'));
   const refusal = (spec) => {
     fs.writeFileSync(path.join(dir, 'p.cjs'), `require(${JSON.stringify(spec)});module.exports={name:'p',size:{w:1,h:1},draw(){}};`);
     try { loadExternal('./p.cjs', dir); } catch (error) { return error.message; }
@@ -20,10 +20,10 @@ test('refusal hints: core module refusals', async (t) => {
   };
   try {
     await t.test('refusal hints: a misspelled core module names the closest one and where the modules are', () => {
-      assert.match(refusal('artifex/core/color.js'), new RegExp('core/ has no module color\\.js; the closest is colour\\.js; the modules are the \\.js files of ' + CORE_DIR + '$'));
+      assert.match(refusal('art/core/color.js'), new RegExp('core/ has no module color\\.js; the closest is colour\\.js; the modules are the \\.js files of ' + CORE_DIR + '$'));
     });
     await t.test('refusal hints: a core module with no near name says where the modules are', () => {
-      assert.match(refusal('artifex/core/zzzzzzzz.js'), new RegExp('core/ has no module zzzzzzzz\\.js; the modules are the \\.js files of ' + CORE_DIR + '$'));
+      assert.match(refusal('art/core/zzzzzzzz.js'), new RegExp('core/ has no module zzzzzzzz\\.js; the modules are the \\.js files of ' + CORE_DIR + '$'));
     });
   }
   finally { fs.rmSync(dir, { recursive: true, force: true }); }

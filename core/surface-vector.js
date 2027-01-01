@@ -22,7 +22,7 @@
 
 'use strict';
 
-const PATH2D_OPS = Symbol.for('artifex.path2d.ops');
+const PATH2D_OPS = Symbol.for('art.path2d.ops');
 function isRecordedPath2D(value) {
   return Boolean(value) && typeof value === 'object' && Array.isArray(value[PATH2D_OPS]);
 }
@@ -741,7 +741,7 @@ class VectorSurface {
     // document. A file someone kept and a file someone re-rendered have to be
     // the same file, and a picture with no recipe is the one that cannot be.
     const meta = this._manifest
-      ? `<metadata id="artifex-manifest">${esc(JSON.stringify(this._manifest))}</metadata>`
+      ? `<metadata id="art-manifest">${esc(JSON.stringify(this._manifest))}</metadata>`
       : '';
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${n(this.width)}" height="${n(this.height)}" `
       + `viewBox="0 0 ${n(this.width)} ${n(this.height)}">`
@@ -771,14 +771,14 @@ for (const [key, { initial, take, hint }] of Object.entries(RASTER_STATE)) {
 }
 
 /**
- * The recipe an SVG's <metadata id="artifex-manifest"> holds, as toSVG writes
- * it, or null for an SVG without one. Throws by name when it is not JSON.
+ * The recipe an SVG's <metadata id="art-manifest"> holds, as toSVG writes
+ * it ("artifex-manifest" before 0.8.0), or null for an SVG without one. Throws by name when it is not JSON.
  */
 function svgManifest(svg) {
-  const found = /<metadata id="artifex-manifest">([^<]*)<\/metadata>/.exec(svg);
+  const found = /<metadata id="art(?:ifex)?-manifest">([^<]*)<\/metadata>/.exec(svg);
   if (!found) return null;
   const text = found[1].replace(/&(amp|lt|gt|quot);/g, (_, k) => ({ amp: '&', lt: '<', gt: '>', quot: '"' })[k]);
-  try { return JSON.parse(text); } catch (e) { throw new Error(`the SVG's artifex-manifest metadata is not JSON: ${e.message}`); }
+  try { return JSON.parse(text); } catch (e) { throw new Error(`the SVG's art-manifest metadata is not JSON: ${e.message}`); }
 }
 
 // ---- plotter pass --------------------------------------------------------
@@ -1203,7 +1203,7 @@ function penLayers(svg, options) {
   if (!Number.isFinite(width) || width <= 0 || (unit !== 'cm' && unit !== 'in')) {
     throw new Error('plotSVG: supply a positive finite width and unit "cm" or "in"');
   }
-  const header = /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="(\d+(?:\.\d+)?)" height="(\d+(?:\.\d+)?)" viewBox="0 0 \1 \2">(<metadata id="artifex-manifest">[^<]*<\/metadata>)?(?:<rect width="\1" height="\2" fill="[^"<>]*"\/>)?/.exec(svg);
+  const header = /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="(\d+(?:\.\d+)?)" height="(\d+(?:\.\d+)?)" viewBox="0 0 \1 \2">(<metadata id="art(?:ifex)?-manifest">[^<]*<\/metadata>)?(?:<rect width="\1" height="\2" fill="[^"<>]*"\/>)?/.exec(svg);
   if (!header || !svg.endsWith('</svg>')) throw new Error('plotSVG: expected an unmodified VectorSurface SVG');
   const [, w, h, manifest = ''] = header;
   const height = width * Number(h) / Number(w);

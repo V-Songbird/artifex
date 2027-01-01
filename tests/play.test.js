@@ -133,8 +133,8 @@ test('advance records each input in the log by tick, moves within a tick folded 
 test('a saved session carries the manifest fields with hz, ticks and log, and runs again to the same state and frames', () => {
   const { s, frames } = playGame();
   const saved = JSON.parse(JSON.stringify(s.save()));
-  assert.deepEqual(Object.keys(saved), ['artifex', 'piece', 'seed', 'size', 'outputs', 'params', 'hz', 'ticks', 'log']);
-  assert.equal(saved.artifex, VERSION);
+  assert.deepEqual(Object.keys(saved), ['art', 'piece', 'seed', 'size', 'outputs', 'params', 'hz', 'ticks', 'log']);
+  assert.equal(saved.art, VERSION);
   assert.equal(saved.ticks, 20);
   assert.deepEqual(saved.params, { reach: 10 });
   const again = [];
@@ -151,7 +151,7 @@ test('a session file is checked by shape before anything runs, and never execute
   const saved = JSON.parse(JSON.stringify(playGame().s.save()));
   const bad = (change, pattern) => assert.throws(() => play.rerun(FIXTURE, { ...saved, ...change }), (e) => e instanceof PieceError && pattern.test(e.message), JSON.stringify(change));
   bad({ piece: 'other' }, /^session: the session is of piece "other", not play-piece/);
-  bad({ artifex: '0.0.1' }, new RegExp('session: the session was made by A·R·T "0\\.0\\.1" and this is ' + VERSION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ';'));
+  bad({ art: '0.0.1' }, new RegExp('session: the session was made by A·R·T "0\\.0\\.1" and this is ' + VERSION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ';'));
   bad({ hz: 30 }, /session: the session ticks 30 times a second and play-piece ticks 60/);
   bad({ size: { w: 1, h: 1 } }, /session: the session was played at \{"w":1,"h":1\} and play-piece draws at \{"w":160,"h":120\}/);
   bad({ seed: -1 }, /session: seed must be an integer in \[0, 2\^32-1\]/);
@@ -755,7 +755,7 @@ test('a session film renders at any frame rate with sub-tick timing, applies fin
     assert.equal(marks(fSame, sSame, hDef[i]), frames[i], 'explicit fps === hz frame ' + i + ' matches live tick');
   }
   // Exact pre-change baseline digest recorded on main (cbf55d4) so default fps === hz without finish never drifts.
-  // The manifest's version is held at that commit's, so a version bump alone leaves the digest.
+  // The manifest's version, and the name of its field, are held at that commit's, so a version bump alone leaves the digest.
   const baseSession = play.session(FIXTURE, 5);
   baseSession.advance([]);
   baseSession.advance([{ kind: 'down', x: 30, y: 40 }]);
@@ -763,7 +763,7 @@ test('a session film renders at any frame rate with sub-tick timing, applies fin
   const baseFilm = play.film(FIXTURE, baseSession.save(), 'g.session.json');
   const baseSolved = solve(baseFilm);
   const baseOut = playheads(baseFilm).map((t) => JSON.parse(marks(baseFilm, baseSolved, t)));
-  const baseDigest = crypto.createHash('sha256').update(JSON.stringify({ manifest: { ...baseSolved.manifest, artifex: '0.2.0' }, out: baseOut })).digest('hex');
+  const baseDigest = crypto.createHash('sha256').update(JSON.stringify({ manifest: { ...baseSolved.manifest, art: '0.2.0' }, out: baseOut }).replace('"art":', '"artifex":')).digest('hex');
   assert.equal(baseDigest, 'd6caa1d80c3b10beb90e7d3191b03a14f203941fc7441288e9cba56b5c223e78');
 
   // Invalid fps, subTick or options are refused with PieceError.

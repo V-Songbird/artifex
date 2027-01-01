@@ -16,7 +16,7 @@ const { fakeAudio } = require('./fake-media.js');
 const { same } = require('./same.js');
 const { RATE, arrivals, near, built, dB } = require('./sound-helpers.js');
 
-const SCAFFOLD = path.join(__dirname, '..', 'skills', 'artifex', 'film-scaffold.cjs');
+const SCAFFOLD = path.join(__dirname, '..', 'skills', 'art', 'film-scaffold.cjs');
 const { filmScaffold } = require('../core/film-scaffold.js');
 const direct = (options = {}) => require('../core/piece.js').validate({
   name: 'direct', ...filmScaffold({ SHOTS: [['first', 1]], ...options }),
@@ -65,13 +65,13 @@ test('film callbacks use only own entries including explicitly provided prototyp
 
 const scaffold = (t, fill) => {
   let src = fs.readFileSync(SCAFFOLD, 'utf8')
-    .replace("'use strict';\n", "'use strict';\nconst { span, ease, keys } = require('artifex/core/time.js');\n");
+    .replace("'use strict';\n", "'use strict';\nconst { span, ease, keys } = require('art/core/time.js');\n");
   for (const [line, value] of Object.entries(fill)) {
     const re = new RegExp(`^const ${line} = .*;$`, 'm');
     assert.match(src, re, `the scaffold lost its ${line} slot`);
     src = src.replace(re, `const ${line} = ${value};`);
   }
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-scaffold-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-scaffold-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'film.cjs'), src);
   return loadExternal('./film.cjs', dir).piece;

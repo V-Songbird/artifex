@@ -6,10 +6,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { createHash } = require('node:crypto');
-const { work } = require('artifex-engine');
+const { work } = require('@oscinium/art');
 
 function project(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-work-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'art-work-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const file = (name) => path.join(root, name);
   const source = file('rows.cjs');

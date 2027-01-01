@@ -1,7 +1,7 @@
 ---
 type: api_spec
 summary: "Defines core/deform.js: a filled outline meshed once and bent each frame by a few pins, every small piece keeping its form; read when a drawn shape must bend, sway or squash without bones."
-related_files: ["core/deform.js", "core/mesh.js", "core/geom.js", "core/armature.js", "tests/deform.test.js", "skills/artifex/reference/geometry-fields.md"]
+related_files: ["core/deform.js", "core/mesh.js", "core/geom.js", "core/armature.js", "tests/deform.test.js", "skills/art/reference/geometry-fields.md"]
 ---
 
 # Shapes bent by pins
@@ -21,7 +21,7 @@ Import helpers from `core/deform.js`. A hinged figure bends only at its joints. 
 It is frame-pure: each call starts from the rest shape, so a frame depends on its own pins alone and a film replays exactly. The bent outline is `mesh.outline.map((i) => bent[i])`, to fill and stroke as any path, on a canvas or in an SVG. The triangles carry anything else that must ride the shape: a texture, a pattern, marks placed inside it.
 
 ```js
-const { shapeMesh, deformer } = require('artifex/core/deform.js');
+const { shapeMesh, deformer } = require('art/core/deform.js');
 // in a build stage: the mesh and its deformer, made once
 s.mesh = shapeMesh(outline, 12);
 s.bend = deformer(s.mesh);
@@ -46,11 +46,11 @@ A painted outline can follow a [depth armature](piece-api.md#depth-armature) wit
 - **Pins sit inside the bone, never on the joint.** Leave a gap at each end of a bone, so the mesh around the joint is free to fold. A gap of about the limb's width over the bone's length is a starting value, judged on a proof. Pins on the joint itself pinch the inner side of the bend.
 - **Carry each pin in its bone's frame.** Store each pin's place on the rest pose as a share along the bone and an offset across it. Each frame, put it at the same share along the posed bone, and scale the offset by the bone's projected width. A bone turned toward the viewer then shortens, and the outline shortens with it.
 - **Pins on the joints alone do not hold the bones.** Three pins at the root, the joint and the end bend each bone like a hose, since nothing holds it straight between them.
-- **A tight bend folds the inner side.** Past about 100°, the inside of the joint must overlap itself in any rig. Paint that side as a crease or as one part over the other rather than stretching it (see [motion and armature](../../skills/artifex/reference/contract.md#motion-and-armature)).
+- **A tight bend folds the inner side.** Past about 100°, the inside of the joint must overlap itself in any rig. Paint that side as a crease or as one part over the other rather than stretching it (see [motion and armature](../../skills/art/reference/contract.md#motion-and-armature)).
 
 ```js
-const { pose, project } = require('artifex/core/armature.js');
-const { shapeMesh, deformer } = require('artifex/core/deform.js');
+const { pose, project } = require('art/core/armature.js');
+const { shapeMesh, deformer } = require('art/core/deform.js');
 
 // A bone in the picture: its start, its direction, its side and its length.
 function frame(g) {

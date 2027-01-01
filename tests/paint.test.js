@@ -1,6 +1,6 @@
 'use strict';
 
-// The sheet of paint in skills/artifex/styles/paint.js: every check reads the
+// The sheet of paint in skills/art/styles/paint.js: every check reads the
 // pixels it leaves, against what geometry or light says they must be.
 
 const test = require('node:test');
@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const vm = require('node:vm');
 
-const { sheet, ramp, fringe, tuft, moved, noiseAt, blurPlane } = require('../skills/artifex/styles/paint.js');
+const { sheet, ramp, fringe, tuft, moved, noiseAt, blurPlane } = require('../skills/art/styles/paint.js');
 const { toLinear } = require('../core/colour.js');
 const { rng } = require('../core/rand.js');
 const { same } = require('./same.js');

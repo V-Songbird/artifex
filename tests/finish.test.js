@@ -1010,7 +1010,7 @@ test('finish.shutter validates sample counts, shutter angles and sub-pixel jitte
 });
 
 test('bloom asks for a GPU-backed half-size canvas in a GPU-backed frame worker, and keeps willReadFrequently: true everywhere else', (t) => {
-  t.after(() => { delete globalThis.__artifexFrameWorkerGpu; });
+  t.after(() => { delete globalThis.__artFrameWorkerGpu; });
   const halfOpt = (p, bytes) => {
     const seen = [];
     const origCreate = DOCUMENT.createElement;
@@ -1031,12 +1031,12 @@ test('bloom asks for a GPU-backed half-size canvas in a GPU-backed frame worker,
   for (const finish of [{ bloom: 0.5 }, { halation: 0.5 }, { bloom: 0.5, linear: true }]) {
     const p = piece(finish);
     const bytes = pixels(W, H, (x, y) => (Math.abs(x - W / 2) < 6 && Math.abs(y - H / 2) < 6 ? [255, 255, 255] : DARK));
-    delete globalThis.__artifexFrameWorkerGpu;
+    delete globalThis.__artFrameWorkerGpu;
     const one = halfOpt(p, bytes);
     assert.equal(one.opt.willReadFrequently, true, `${JSON.stringify(finish)} one thread`);
-    globalThis.__artifexFrameWorkerGpu = false;
+    globalThis.__artFrameWorkerGpu = false;
     assert.equal(halfOpt(p, bytes).opt.willReadFrequently, true, `${JSON.stringify(finish)} memory worker`);
-    globalThis.__artifexFrameWorkerGpu = true;
+    globalThis.__artFrameWorkerGpu = true;
     const gpu = halfOpt(p, bytes);
     assert.equal(gpu.opt.willReadFrequently, false, `${JSON.stringify(finish)} GPU worker`);
     if (!finish.linear) assert.ok(glowsOf(one.out)[0].bytes.equals(glowsOf(gpu.out)[0].bytes), `${JSON.stringify(finish)} stand-in bytes match`);

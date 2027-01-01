@@ -59,7 +59,7 @@ function view(cam, frame, w, h) {
   if (!(focal > 0)) throw new TypeError(`${WHO}: takes a camera made by camera() of core/solid.js`);
   const kx = w / frame[2], ky = h / frame[3];
   // A shutter with jitter moves the solids inside their frame (render in raster3d.js), so the marks move as far.
-  const [jx, jy] = globalThis.__artifexShutterShift || [0, 0];
+  const [jx, jy] = globalThis.__artShutterShift || [0, 0];
   return {
     fwd, right: right.map((v) => v / focal), down: down.map((v) => v / focal),
     fx: focal * kx, fy: focal * ky, cx: (cx - frame[0]) * kx + jx, cy: (cy - frame[1]) * ky + jy,

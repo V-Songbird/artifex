@@ -1,10 +1,10 @@
 ---
 type: knowledge
-summary: "Reference for artifex/styles/render.js, a path tracer for 3D scenes: solids, matter, lamps of a real size, bounced light, glass, a lens with a focus, tracing on the processor or the graphics card, and the masks and depths it gives for painting over; read when a piece needs 3D lit as light behaves rather than drawn in milliseconds."
-related_files: ["skills/artifex/styles/render.js", "skills/artifex/styles/render-gpu.js", "skills/artifex/styles/catalog.md", "skills/artifex/styles/paint.md", "tests/scene-render.test.js", "tests/scene-card.test.js"]
+summary: "Reference for art/styles/render.js, a path tracer for 3D scenes: solids, matter, lamps of a real size, bounced light, glass, a lens with a focus, tracing on the processor or the graphics card, and the masks and depths it gives for painting over; read when a piece needs 3D lit as light behaves rather than drawn in milliseconds."
+related_files: ["skills/art/styles/render.js", "skills/art/styles/render-gpu.js", "skills/art/styles/catalog.md", "skills/art/styles/paint.md", "tests/scene-render.test.js", "tests/scene-card.test.js"]
 ---
 
-# Building in 3D: `artifex/styles/render.js`
+# Building in 3D: `art/styles/render.js`
 
 A path tracer: solids, lamps of a real size with soft shadows, light that bounces from one thing to another, gloss, glass, and a lens with a focus. The light is computed in memory, in seconds a picture for a few solids and minutes for a full scene with glass, and shown as pixels, so it has no SVG. Shapes, colours, light and camera all come from the piece.
 
@@ -18,9 +18,9 @@ Trace in a `build` stage, develop the light into a [sheet](paint.md) and show it
 
 ```js
 'use strict';
-const { show } = require('artifex/core/image.js');
-const { sheet } = require('artifex/styles/paint.js');
-const { stage, box, lathe, ball } = require('artifex/styles/render.js');
+const { show } = require('art/core/image.js');
+const { sheet } = require('art/styles/paint.js');
+const { stage, box, lathe, ball } = require('art/styles/render.js');
 const W = 600, H = 400;
 module.exports = {
   name: 'scene-example', size: { w: W, h: H }, seed: 1, time: null, outputs: ['raster'],

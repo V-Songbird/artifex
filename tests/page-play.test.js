@@ -301,7 +301,7 @@ test('a --player page opens in the live player, toggles the studio panel and bac
   };
   const script = html(bundle() + `\n__def("examples/index.js", ${registry.toString()});`, { player: true }).match(/<script>([\s\S]*)<\/script>/)[1];
   vm.runInNewContext(script, sandbox);
-  const api = sandbox.window.__artifex;
+  const api = sandbox.window.__art;
   const stepFrame = (tMs) => { clock.now = tMs; const list = [...frames.values()]; frames.clear(); list.forEach((cb) => cb(tMs)); };
 
   assert.equal(api.read().player, true, 'opens in live player by default');

@@ -16,7 +16,7 @@ const { bundle, html, checkParses } = require('./build-page.js');
 const replayMod = require('./replay.js');
 const { exportFacts, failures, checkLine } = require('./check-run.js');
 const { timeoutArg } = require('./lib/edge-cdp.js');
-const { VERSION, frameCount, frameDen, frameIndex, frameT } = require('../core/piece.js');
+const { VERSION, madeBy, frameCount, frameDen, frameIndex, frameT } = require('../core/piece.js');
 
 const USAGE = 'usage: art edition ./piece.cjs --out NEW_DIR [--format svg|png|mp4] [--seed N] [--frame N] [--set key=value ...] [--settings ARTWORK] [--from DIR [--studio ID] [--expect SHA256] [--history-bytes N]] [--reference ID] [--session FILE] [--workers N] [--timeout-ms N] [--json] | art edition --check DIR [--expect SHA256] [--json] | art edition --restore DIR [--version N] [--expect SHA256] --out NEW_DIR|NEW_FILE [--json]';
 const examples = [
@@ -39,7 +39,7 @@ const examples = [
 const refuse = (message) => new Error('edition: ' + message + '\n' + USAGE);
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const formats = ['svg', 'png', 'mp4'];
-const digestOf = (external) => external.piece[Symbol.for('artifex.sourceDigest')];
+const digestOf = (external) => external.piece[Symbol.for('art.sourceDigest')];
 
 function optionsOf(args) {
   const options = { help: { type: 'boolean', short: 'h' }, json: { type: 'boolean' }, set: { type: 'string', multiple: true } };
@@ -407,7 +407,7 @@ function edits(record, prior, piece) {
   const now = record.recipe, before = prior.recipe, found = [];
   const step = (name, from, to) => { if (from !== to) found.push(name + ' ' + from + ' → ' + to); };
   if (record.fork) found.push('the program');
-  step('A·R·T', before.artifex, now.artifex);
+  step('A·R·T', madeBy(before), madeBy(now));
   if (prior.clock !== undefined && !isDeepStrictEqual(record.clock, prior.clock)) found.push('the timeline');
   if (piece.time && record.format !== 'mp4') step('frame', frameOf(prior, piece), frameOf(record, piece));
   step('seed', before.seed, now.seed);
@@ -460,7 +460,7 @@ function view(record, prior, piece, digest) {
     + 'dl,dl div,.actions{display:flex;gap:.5em 1em;flex-wrap:wrap}dd{margin:0;font-weight:bold}'
     + 'a,summary{color:#005d63;text-underline-offset:.22em}summary{cursor:pointer}details{margin:1em 0}:focus-visible{outline:3px solid}body{overflow-wrap:anywhere}'
     + 'small{letter-spacing:.15em}h2 small{font:normal .85rem monospace;color:#456066}code{display:block;padding:.8em;background:#e2ebe7;user-select:all}</style>'
-    + '<small>ARTIFEX / LOCAL EDITION ' + record.studioId.slice(0, 8) + '</small><h1>' + escapeHtml(recipe.piece) + '</h1>'
+    + '<small>ART / LOCAL EDITION ' + record.studioId.slice(0, 8) + '</small><h1>' + escapeHtml(recipe.piece) + '</h1>'
     + (record.change ? '<strong>' + escapeHtml(changedText(record.change)) + '</strong><p>' + escapeHtml(describe(record.change, 'the previous version')) + '</p>' : '') + '<p>Replay of this edition · ' + escapeHtml(scope) + '</p>'
     + '<main>' + (prior ? panel('Previous', prior, 'previous') : '') + panel('Current', record, 'art') + '</main>'
     + (prior ? '<p>To bring the previous version back whole, byte for byte, without running code. Add --expect with the artwork or receipt SHA-256 saved at approval to prove it is the one approved.</p>'
@@ -470,7 +470,7 @@ function view(record, prior, piece, digest) {
     + (recipe.session ? '<p>Revise a recording with --set to keep the input log and seed.</p>'
       : entry && !piece.play ? '<p>Open the studio and choose <b>Copy edition command</b>. Run it from this folder with A·R·T installed to keep the selected ' + (timed ? 'still and ' : '') + 'controls in a new sibling folder.</p>'
       : '<p>For another edition, export from the studio and use --settings with that file and --from with this folder. Stills keep the selected frame. Films cover the full timeline.</p>')
-    + '<p>Editable source · ' + escapeHtml(source) + ' · A·R·T ' + escapeHtml(recipe.artifex) + ' · <a href="edition.json">File inventory and history</a></p>'
+    + '<p>Editable source · ' + escapeHtml(source) + ' · A·R·T ' + escapeHtml(madeBy(recipe)) + ' · <a href="edition.json">File inventory and history</a></p>'
     + '<p>Keep this folder private. Only open trusted code. ' + (reference || prior?.reference ? 'References are labels. ' : '') + 'Keep approval evidence separately.</p></html>';
 }
 
@@ -547,12 +547,12 @@ async function build(opts, cwd, dir, prior, copies) {
     settingsDigest = hash(bytes);
     const archived = prior && !prior.fork && prior.history.length && settingsDigest === prior.files['previous.' + prior.format];
     const matching = manifest.sourceDigest === (prior ? base.sourceDigest : digestOf(external));
-    if (manifest.artifex !== VERSION && manifest.piece === external.piece.name) {
+    if (madeBy(manifest) !== VERSION && manifest.piece === external.piece.name) {
       const params = Object.fromEntries(Object.entries(manifest.params ?? {}).filter(([key]) => Object.hasOwn(external.piece.params, key)));
       const frame = external.piece.time && type !== 'mp4' && Number.isFinite(manifest.t) ? ' --frame ' + (frameIndex(external.piece, manifest.t) + 1) : '';
-      throw refuse(opts.settings + ' was made by A·R·T ' + JSON.stringify(manifest.artifex) + ' and this is ' + VERSION + ', so give its settings yourself: ' + recipeOptions({ seed: manifest.seed, params }) + frame);
+      throw refuse(opts.settings + ' was made by A·R·T ' + JSON.stringify(madeBy(manifest)) + ' and this is ' + VERSION + ', so give its settings yourself: ' + recipeOptions({ seed: manifest.seed, params }) + frame);
     }
-    if (manifest.artifex !== VERSION || manifest.piece !== external.piece.name || !manifest.sourceDigest
+    if (madeBy(manifest) !== VERSION || manifest.piece !== external.piece.name || !manifest.sourceDigest
       || (!matching && !archived) || manifest.session || (!prior && !['svg', 'png'].includes(type))) {
       throw refuse('use a still from the same source or an export from the matching edition studio for --settings. To copy the exact file, use --restore with the saved SHA-256');
     }
@@ -600,7 +600,7 @@ async function build(opts, cwd, dir, prior, copies) {
   const studioId = randomBytes(16).toString('hex');
   const studio = html(bundle(loadExternal(entry)), {
     studioId,
-    count: 1, script: t ? 'window.__artifex.setT(' + t + ');' : '',
+    count: 1, script: t ? 'window.__art.setT(' + t + ');' : '',
     edition: !saved && !external.piece.play && studioEntry(source, external.piece), editionFilm: format === 'mp4',
   });
   checkParses(studio);

@@ -14,8 +14,8 @@ const zlib = require('node:zlib');
 const { execFile } = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
-const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-records-home-'));
-process.env.ARTIFEX_HOME = HOME;
+const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'art-records-home-'));
+process.env.ART_HOME = HOME;
 test.after(() => fs.rmSync(HOME, { recursive: true, force: true }));
 
 /** `node <file> ...args` from `cwd`, resolving to { status, stdout, stderr }. */
@@ -32,7 +32,7 @@ function only(stdout) {
 }
 
 const scratch = (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-records-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-records-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 };

@@ -270,7 +270,7 @@ function webmWithDuration(bytes, seconds) {
 /**
  * A recorded WebM that also carries the replay manifest: one Tags element
  * inserted before the first Cluster, holding one Tag with empty Targets (the
- * whole film) and one SimpleTag, TagName "ARTIFEX_MANIFEST" and TagString the
+ * whole film) and one SimpleTag, TagName "ART_MANIFEST" and TagString the
  * manifest as JSON, ASCII only as in a film and a PNG. Players skip tags they
  * do not use. Every other byte stays, but for the positions webmInsert moves;
  * a SeekHead also lists the Tags.
@@ -285,7 +285,7 @@ function webmWithManifest(bytes, manifest) {
     for (let i = 7, v = body.length; i > 0; i--, v = Math.floor(v / 256)) size[i] = v % 256;
     return [...id, ...size, ...body];
   };
-  const simple = element([0x67, 0xC8], [...element([0x45, 0xA3], ascii('ARTIFEX_MANIFEST')), ...element([0x44, 0x87], ascii(json))]);
+  const simple = element([0x67, 0xC8], [...element([0x45, 0xA3], ascii('ART_MANIFEST')), ...element([0x44, 0x87], ascii(json))]);
   const tags = Uint8Array.from(element([0x12, 0x54, 0xC3, 0x67], element([0x73, 0x73], [...element([0x63, 0xC0], []), ...simple])));
   for (let p = 0; p < bytes.length;) {
     const e = ebmlHead(bytes, p);
@@ -309,8 +309,8 @@ function decodeAscii(bytes, from, to) {
 }
 
 /**
- * The replay manifest a WebM's ARTIFEX_MANIFEST tag holds, or null for a WebM
- * without one. Every read stays inside its element: a Tags element the file
+ * The replay manifest a WebM's ART_MANIFEST tag holds (ARTIFEX_MANIFEST before
+ * 0.8.0), or null for a WebM without one. Every read stays inside its element: a Tags element the file
  * cuts short, or one whose parts overrun their parent, throws by name.
  */
 function webmManifest(bytes) {
@@ -337,8 +337,8 @@ function webmManifest(bytes) {
         for (const simple of children(tag.body, tag.body + tag.size).filter((c) => c.id === SIMPLE)) {
           const parts = children(simple.body, simple.body + simple.size);
           const name = parts.find((c) => c.id === NAME), value = parts.find((c) => c.id === STRING);
-          if (!name || !value || text(name.body, name.body + name.size) !== 'ARTIFEX_MANIFEST') continue;
-          try { return JSON.parse(text(value.body, value.body + value.size)); } catch (err) { throw new Error('the WebM ARTIFEX_MANIFEST tag does not hold JSON: ' + err.message); }
+          if (!name || !value || !['ART_MANIFEST', 'ARTIFEX_MANIFEST'].includes(text(name.body, name.body + name.size))) continue;
+          try { return JSON.parse(text(value.body, value.body + value.size)); } catch (err) { throw new Error('the WebM ART_MANIFEST tag does not hold JSON: ' + err.message); }
         }
       }
     }
@@ -422,7 +422,7 @@ function muxWebm({ codec, width, height, hz, frames, seed, manifest = null, colo
   const header = el(0x1A45DFA3, [el(0x4286, uint(1)), el(0x42F7, uint(1)), el(0x42F2, uint(4)), el(0x42F3, uint(8)),
     el(0x4282, ascii('webm')), el(0x4287, uint(4)), el(0x4285, uint(2))]);
   const info = el(0x1549A966, [el(0x2AD7B1, uint(1000)), el(0x4489, f64((frames.length * 1e6) / hz)),
-    el(0x4D80, ascii('Artifex')), el(0x5741, ascii('Artifex'))]);
+    el(0x4D80, ascii('ART')), el(0x5741, ascii('ART'))]);
   const tracks = el(0x1654AE6B, el(0xAE, [el(0xD7, uint(1)), el(0x73C5, uint(crc32(ascii('track ' + seed)) || 1)),
     el(0x83, uint(1)), el(0x9C, uint(0)), el(0x86, ascii(CODECS[codec])), el(0x23E383, uint(Math.round(1e9 / hz))), el(0xE0, video)]));
 
@@ -453,7 +453,7 @@ function muxWebm({ codec, width, height, hz, frames, seed, manifest = null, colo
 
 /**
  * PNG bytes that also carry the replay manifest: one iTXt chunk, keyword
- * "artifex-manifest", inserted before IEND. The text is the manifest as JSON,
+ * "art-manifest", inserted before IEND. The text is the manifest as JSON,
  * ASCII only -- any other character becomes a \uXXXX escape, as in a film -- so
  * it is also the UTF-8 an iTXt chunk holds. Every other chunk, and so every
  * pixel, keeps its bytes.
@@ -463,7 +463,7 @@ function pngWithManifest(bytes, manifest) {
   const json = JSON.stringify(manifest).replace(/[^\x00-\x7f]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
   // Type, keyword and its null, compression flag and method (none), then an
   // empty language tag and translated keyword, each ended by a null.
-  const body = Uint8Array.from([...ascii('iTXtartifex-manifest'), 0, 0, 0, 0, 0, ...ascii(json)]);
+  const body = Uint8Array.from([...ascii('iTXtart-manifest'), 0, 0, 0, 0, 0, ...ascii(json)]);
   const chunk = new Uint8Array(body.length + 8);
   const view = new DataView(chunk.buffer);
   view.setUint32(0, body.length - 4);
@@ -482,26 +482,28 @@ function pngWithManifest(bytes, manifest) {
 }
 
 /**
- * The replay manifest a PNG's "artifex-manifest" iTXt chunk holds, or null for
- * a PNG without one. Every read stays inside the chunk: a chunk the file cuts
+ * The replay manifest a PNG's "art-manifest" iTXt chunk holds
+ * ("artifex-manifest" before 0.8.0), or null for a PNG without one. Every read stays inside the chunk: a chunk the file cuts
  * short, or one without its text, throws by name rather than being read past.
  */
 function pngManifest(bytes) {
   const u32 = (at) => ((bytes[at] << 24) | (bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3]) >>> 0;
   const text = (from, to) => decodeAscii(bytes, from, to);
-  const KEY = 'artifex-manifest';
+  const KEYS = ['art-manifest', 'artifex-manifest'];
   for (let p = 8; p + 12 <= bytes.length; p += 12 + u32(p)) {
     const data = p + 8, end = data + u32(p);
-    if (text(p + 4, p + 8) !== 'iTXt' || text(data, Math.min(end, data + KEY.length + 1)) !== KEY + '\0') continue;
-    if (end + 4 > bytes.length) throw new Error('the PNG ends inside its artifex-manifest chunk');
+    if (text(p + 4, p + 8) !== 'iTXt') continue;
+    const KEY = KEYS.find((key) => text(data, Math.min(end, data + key.length + 1)) === key + '\0');
+    if (!KEY) continue;
+    if (end + 4 > bytes.length) throw new Error('the PNG ends inside its art-manifest chunk');
     // Past the keyword, the two compression bytes, and the language tag and
     // translated keyword, each ended by a null. The text is ASCII JSON.
     let at = data + KEY.length + 3;
     for (let nulls = 0; nulls < 2; at++) {
-      if (at >= end) throw new Error('the artifex-manifest chunk ends before its text');
+      if (at >= end) throw new Error('the art-manifest chunk ends before its text');
       if (bytes[at] === 0) nulls++;
     }
-    try { return JSON.parse(text(at, end)); } catch (e) { throw new Error('the artifex-manifest chunk does not hold JSON: ' + e.message); }
+    try { return JSON.parse(text(at, end)); } catch (e) { throw new Error('the art-manifest chunk does not hold JSON: ' + e.message); }
   }
   return null;
 }

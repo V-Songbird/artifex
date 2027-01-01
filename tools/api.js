@@ -8,7 +8,7 @@
 // comment above it also gets each line of docs/apis/*.md that names it in
 // code, and the lines that define it there. A function that returns an object
 // of functions declared in its body, as a factory does, also gets each of
-// those. The modules are core/*.js and the shared ones of skills/artifex/styles/:
+// those. The modules are core/*.js and the shared ones of skills/art/styles/:
 // styles/paint, styles/render and styles/kit.
 //
 //   node tools/api.js                     the modules
@@ -29,7 +29,7 @@ const { success, failure } = require('./record.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const DOCS = path.join(ROOT, 'docs', 'apis');
-const SHARED = ['paint', 'render', 'kit'].map((name) => ['styles/' + name, 'skills/artifex/styles/' + name + '.js']);
+const SHARED = ['paint', 'render', 'kit'].map((name) => ['styles/' + name, 'skills/art/styles/' + name + '.js']);
 const MODULES = new Map([
   ...fs.readdirSync(path.join(ROOT, 'core')).filter((f) => f.endsWith('.js')).map((f) => [f.slice(0, -3), 'core/' + f]),
   ...SHARED.filter(([, file]) => fs.existsSync(path.join(ROOT, file))),
@@ -51,9 +51,9 @@ function source(file) {
   return sources.get(file);
 }
 
-/** The module a word names (`field`, `core/field.js`, `kit`, `artifex/styles/kit.js`), or null; `render` is core/render.js, the other is `styles/render`. */
+/** The module a word names (`field`, `core/field.js`, `kit`, `art/styles/kit.js`), or null; `render` is core/render.js, the other is `styles/render`. */
 function moduleOf(word) {
-  const stem = word.replace(/\\/g, '/').replace(/^(?:skills\/)?(?:artifex\/)?(?:core\/)?/, '').replace(/\.js$/, '');
+  const stem = word.replace(/\\/g, '/').replace(/^(?:skills\/)?(?:(?:@oscinium\/)?art(?:ifex)?\/)?(?:core\/)?/, '').replace(/\.js$/, '');
   if (MODULES.has(stem)) return stem;
   return MODULES.has('styles/' + stem) ? 'styles/' + stem : null;
 }

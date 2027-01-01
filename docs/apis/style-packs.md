@@ -1,7 +1,7 @@
 ---
 type: api_spec
 summary: "Defines styles and style packs: the built-in styles' registry, the pack folder and style.json format, the proof of each mark function, where packs are installed, how a style name resolves, and the npm run styles list, trust, check and pack commands; read before making, installing, sharing or checking a style pack."
-related_files: ["tools/styles.js", "skills/style-pack/SKILL.md", "skills/artifex/styles/builtin.json", "skills/artifex/styles/catalog.md", "tools/piece-input.js", "tests/styles.test.js", "docs/SECURITY.md"]
+related_files: ["tools/styles.js", "skills/style-pack/SKILL.md", "skills/art/styles/builtin.json", "skills/art/styles/catalog.md", "tools/piece-input.js", "tests/styles.test.js", "docs/SECURITY.md"]
 ---
 
 # Style packs
@@ -9,9 +9,9 @@ related_files: ["tools/styles.js", "skills/style-pack/SKILL.md", "skills/artifex
 A style is knowledge, not a picture. It has two parts:
 
 - **A guide** that teaches what makes the style read as itself, how each mark is made, and how work in the style is composed, lit, coloured, moved and timed.
-- **A module of mark functions** that draw the style's marks on any path, outline or area a piece gives them. The module draws nothing by itself and holds no subject, scene or layout. A mark whose width changes along its path follows the [variable-width rule](../../skills/artifex/styles/catalog.md#variable-width-marks).
+- **A module of mark functions** that draw the style's marks on any path, outline or area a piece gives them. The module draws nothing by itself and holds no subject, scene or layout. A mark whose width changes along its path follows the [variable-width rule](../../skills/art/styles/catalog.md#variable-width-marks).
 
-A style pack is one named style that someone can install: its guide, its module and a proof of each mark function. A pack holds no piece, no sample and no image, so nothing in it can stand in for the composition of the piece you make with it. A replica drawn to calibrate a style's marks against a reference image is not part of the style and never goes in a pack; see [named styles](../../skills/artifex/SKILL.md#named-styles).
+A style pack is one named style that someone can install: its guide, its module and a proof of each mark function. A pack holds no piece, no sample and no image, so nothing in it can stand in for the composition of the piece you make with it. A replica drawn to calibrate a style's marks against a reference image is not part of the style and never goes in a pack; see [named styles](../../skills/art/SKILL.md#named-styles).
 
 `npm run styles` lists every installed pack, with any built-in style, and is the catalog of every style. The open library ships no built-in style: its `builtin.json` is empty.
 
@@ -19,13 +19,13 @@ A pack contains executable JavaScript. Read [style packs in the security policy]
 
 ## Built-in styles
 
-[`builtin.json`](../../skills/artifex/styles/builtin.json) lists every built-in style, empty in the open library, each with `name`, `title`, `summary`, `guide` and `module`. `guide` and `module` are file names in `skills/artifex/styles/`. The module exports only functions that draw marks, never `name`, `size`, `seed` or `draw`. A piece requires it as `artifex/styles/<name>.js`. Built-in styles have no `style.json` and need no trust.
+[`builtin.json`](../../skills/art/styles/builtin.json) lists every built-in style, empty in the open library, each with `name`, `title`, `summary`, `guide` and `module`. `guide` and `module` are file names in `skills/art/styles/`. The module exports only functions that draw marks, never `name`, `size`, `seed` or `draw`. A piece requires it as `art/styles/<name>.js`. Built-in styles have no `style.json` and need no trust.
 
 ## Where packs are installed
 
-Each pack is one folder in `~/.artifex/styles/`, named after the pack, such as `~/.artifex/styles/pointillism/`. The environment variable `ARTIFEX_HOME` replaces `~/.artifex`. A relative `ARTIFEX_HOME` is resolved from the directory where you ran `npm run styles`. Trust is recorded in `~/.artifex/trust.json`, outside `styles/`, so a pack cannot ship its own trust.
+Each pack is one folder in `~/.art/styles/`, named after the pack, such as `~/.art/styles/pointillism/`. The environment variable `ART_HOME` replaces `~/.art`. Packs installed before 0.8.0 in `~/.artifex` are still used there while `~/.art` does not exist; to have both, move that folder's contents to `~/.art`. A relative `ART_HOME` is resolved from the directory where you ran `npm run styles`. Trust is recorded in `~/.art/trust.json`, outside `styles/`, so a pack cannot ship its own trust.
 
-To install a pack, extract its folder into `~/.artifex/styles/`, then read and trust it (see [trust](#trust-a-pack)).
+To install a pack, extract its folder into `~/.art/styles/`, then read and trust it (see [trust](#trust-a-pack)).
 
 ## Pack folder
 
@@ -38,7 +38,7 @@ pointillism/
   lib/…          local helpers and JSON data the module or proof requires (optional)
 ```
 
-The module and the proof may require only files the pack lists, by their path from the requiring file such as `./lib/ink.js`, and `artifex/core/<file>.js` (or `artifex-engine/core/<file>`). Any other require, including a Node built-in such as `node:fs`, is refused by name when the pack is checked. When the author's module requires a built-in style as `artifex/styles/<name>.js`, `pack` copies that module into `lib/` with the helpers it requires, such as `kit.js`, and rewrites the requires to their `lib/` paths. A module can also require `artifex/styles/kit.js` for the shared helpers, such as `bristles` for a dry stroke's hairs ([the style catalog](../../skills/artifex/styles/catalog.md) describes it); `pack` copies `kit.js` into `lib/` the same way.
+The module and the proof may require only files the pack lists, by their path from the requiring file such as `./lib/ink.js`, and `art/core/<file>.js` (or `@oscinium/art/core/<file>`). Any other require, including a Node built-in such as `node:fs`, is refused by name when the pack is checked. When the author's module requires a built-in style as `art/styles/<name>.js`, `pack` copies that module into `lib/` with the helpers it requires, such as `kit.js`, and rewrites the requires to their `lib/` paths. A module can also require `art/styles/kit.js` for the shared helpers, such as `bristles` for a dry stroke's hairs ([the style catalog](../../skills/art/styles/catalog.md) describes it); `pack` copies `kit.js` into `lib/` the same way.
 
 ## The proof
 
@@ -72,7 +72,7 @@ A proof is refused when it names a function the module does not export, when it 
   "name": "pointillism",
   "title": "Pointillism",
   "version": "1.0.0",
-  "artifex": "0.1.0",
+  "art": "0.1.0",
   "summary": "Dots of unmixed colour that blend in the eye.",
   "author": "optional free text",
   "license": "optional SPDX identifier",
@@ -89,7 +89,7 @@ A proof is refused when it names a function the module does not export, when it 
 | `stylePack` | `2`, the format version. A format 1 pack, which held a piece and a sample, is refused with the command to pack its mark functions again. |
 | `name` | Lowercase kebab-case (`a-z`, `0-9` and single hyphens), at most 40 characters, equal to the folder name, and not a [Windows device name](#windows-device-names). |
 | `title`, `summary`, `version` | Nonempty single lines of text. `summary` is the style's signature in words. `version` is the pack's own version, for people. |
-| `artifex` | The A·R·T version the pack was made and proved with. `check` proves the pack again on the version you run. |
+| `art` | The A·R·T version the pack was made and proved with. `check` proves the pack again on the version you run. |
 | `author`, `license` | Optional nonempty single lines of text. |
 | `guide` | A `.md` file listed in `files`. |
 | `module` | A `.cjs` or `.js` file listed in `files`: the mark functions. |
@@ -124,7 +124,7 @@ A name is lowercased, then matched exactly against the built-in names and then t
 - A folder that is not a valid pack is listed as `broken` with its reason, such as `no style.json` or the first `style.json` rule it breaks. Naming it gives that reason.
 - A pack folder that is a link, such as a symbolic link or a Windows junction, is listed as `broken`.
 - Files in `styles/` that are not folders are ignored.
-- An unknown name fails with every available name and the install folder, for example: `style: no style named "puntillismo". Available: pointillism (installed). Packs are installed in /home/you/.artifex/styles.`
+- An unknown name fails with every available name and the install folder, for example: `style: no style named "puntillismo". Available: pointillism (installed). Packs are installed in /home/you/.art/styles.`
 
 ## npm run styles
 
@@ -138,7 +138,7 @@ A name is lowercased, then matched exactly against the built-in names and then t
 
 A command that fails prints its reason on standard error and exits with code 1.
 
-The JSON report holds `home` (the `ARTIFEX_HOME` folder), `packs` (its `styles/` folder), `styles` and `problems`. Each entry of `styles` has `name`, `title`, `summary`, `source` (`builtin` or `installed`), the absolute `guide` and `module` paths, and `marks`, the names of the module's functions. An installed entry adds the absolute `proof` path, `version`, `artifex`, `trusted`, `folder`, and `author` and `license` when given. Each entry of `problems` has `name`, `folder`, `status` (`broken` or `refused`) and `reason`.
+The JSON report holds `home` (the `ART_HOME` folder), `packs` (its `styles/` folder), `styles` and `problems`. Each entry of `styles` has `name`, `title`, `summary`, `source` (`builtin` or `installed`), the absolute `guide` and `module` paths, and `marks`, the names of the module's functions. An installed entry adds the absolute `proof` path, `version`, `art`, `trusted`, `folder`, and `author` and `license` when given. Each entry of `problems` has `name`, `folder`, `status` (`broken` or `refused`) and `reason`.
 
 ### Trust a pack
 
@@ -161,7 +161,7 @@ On an installed pack, it runs these steps in order and stops at the first failur
 1. Verifies the pack folder as `trust` does.
 2. Requires the pack to be trusted as it is now. An untrusted or changed pack is refused with the command that trusts it.
 3. Requires the guide to have the headings a pack's guide needs.
-4. Loads the module and the proof, confined to the pack's listed files and `artifex/core/<file>.js`. Any other require is refused by name.
+4. Loads the module and the proof, confined to the pack's listed files and `art/core/<file>.js`. Any other require is refused by name.
 5. Requires the module to export functions and no piece, and the names in `marks` to be exactly its functions, in order.
 6. Runs [the proof](#the-proof) of each mark function.
 
@@ -176,27 +176,27 @@ npm run styles -- pack <marks.js> --proof <proof.js> --name <name> --guide <guid
 
 `<marks.js>` is the module of mark functions and `<proof.js>` its proof; relative paths resolve from where you ran the command. The [style-pack skill](../../skills/style-pack/SKILL.md) walks an agent through it.
 
-1. Refuses a `--name` that breaks the `name` rule, including a Windows device name, or is a built-in style's name; an existing `<ARTIFEX_HOME>/styles/<name>` unless `--replace` is given; a link there even with `--replace`; and a guide without a `# ` title followed by level-2 headings (`## `) that start, in any letter case, `What makes it read as`, `Marks`, `Creative direction` and `Pitfalls`, in that order. Other headings, such as `Palette`, may come between them. It also refuses a `--proof` that names the module itself.
-2. Copies the module to `marks.cjs`, the proof to `proof.cjs`, and every local helper or JSON file they reach to `lib/<file name>`, adding `-2`, `-3` and on when two share a name. A helper whose `lib/` path breaks a [path rule of `files`](#stylejson) is refused here, before anything is written. That includes a file name that is a [Windows device name](#windows-device-names), such as `./aux.min.js`, holds a character such as `:`, `*` or `?`, or ends with a dot or a space, names that some systems allow. The refusal names the helper's own path, so rename that file. Each literal `require` is rewritten to the file's new place, so a proof that requires `./marks.js` requires `./marks.cjs`. A require of the library's `core/`, by any path, becomes `artifex/core/<file>.js`, as does `examples/stroke-font.js`, which re-exports `core/stroke-font.js`. A built-in style's module, required as `artifex/styles/<name>.js` or by path, is copied into `lib/` like a local helper, with the helpers it requires. A require of any other file in the library's `examples/` is refused, because only `core/` is the library's API.
+1. Refuses a `--name` that breaks the `name` rule, including a Windows device name, or is a built-in style's name; an existing `<ART_HOME>/styles/<name>` unless `--replace` is given; a link there even with `--replace`; and a guide without a `# ` title followed by level-2 headings (`## `) that start, in any letter case, `What makes it read as`, `Marks`, `Creative direction` and `Pitfalls`, in that order. Other headings, such as `Palette`, may come between them. It also refuses a `--proof` that names the module itself.
+2. Copies the module to `marks.cjs`, the proof to `proof.cjs`, and every local helper or JSON file they reach to `lib/<file name>`, adding `-2`, `-3` and on when two share a name. A helper whose `lib/` path breaks a [path rule of `files`](#stylejson) is refused here, before anything is written. That includes a file name that is a [Windows device name](#windows-device-names), such as `./aux.min.js`, holds a character such as `:`, `*` or `?`, or ends with a dot or a space, names that some systems allow. The refusal names the helper's own path, so rename that file. Each literal `require` is rewritten to the file's new place, so a proof that requires `./marks.js` requires `./marks.cjs`. A require of the library's `core/`, by any path, becomes `art/core/<file>.js`, as does `examples/stroke-font.js`, which re-exports `core/stroke-font.js`. A built-in style's module, required as `art/styles/<name>.js` or by path, is copied into `lib/` like a local helper, with the helpers it requires. A require of any other file in the library's `examples/` is refused, because only `core/` is the library's API.
 3. Loads the copied module confined to the pack's files, and refuses it when it exports a piece or no function. Its function names become `marks`.
-4. Writes `style.json`'s fields: `title` from `--title` or the guide's `# ` heading, `version` from `--version` or `1.0.0`, `artifex` this library's version, `author` and `license` when given, and the hash of every file.
+4. Writes `style.json`'s fields: `title` from `--title` or the guide's `# ` heading, `version` from `--version` or `1.0.0`, `art` this library's version, `author` and `license` when given, and the hash of every file.
 5. Runs [the proof](#the-proof) of each mark from the copy, so the proof reads nothing from your project.
-6. Only when every mark is proved, writes `style.json`, moves the pack into `<ARTIFEX_HOME>/styles/<name>`, replacing the old folder under `--replace`, and trusts it as `trust` does, since you just made it from your own files.
+6. Only when every mark is proved, writes `style.json`, moves the pack into `<ART_HOME>/styles/<name>`, replacing the old folder under `--replace`, and trusts it as `trust` does, since you just made it from your own files.
 
-The pack is built in a temporary folder inside `ARTIFEX_HOME`, beside `styles/`, which is removed whatever happens. When a step fails, including a mark that is not proved, nothing is installed or trusted, and a pack `--replace` would have replaced is kept as it was.
+The pack is built in a temporary folder inside `ART_HOME`, beside `styles/`, which is removed whatever happens. When a step fails, including a mark that is not proved, nothing is installed or trusted, and a pack `--replace` would have replaced is kept as it was.
 
-Under `--replace`, the old pack is moved aside to `<ARTIFEX_HOME>/.old-<name>-<suffix>`, beside `styles/` where the scan never looks, just before the new pack moves into its place. If that move or the trust that follows fails, as a locked file on Windows or a full disk can make it, the new pack is removed and the old one moves back with its entry in `trust.json`. The old pack is removed only once the new one is installed and trusted; if that removal fails, `pack` says so and names the folder it is left in. If restoring the old pack fails, the error names that folder too, so the old pack can be moved back by hand. A fresh install that fails at the same step is removed in the same way, so a failed `pack` never leaves an untrusted pack behind.
+Under `--replace`, the old pack is moved aside to `<ART_HOME>/.old-<name>-<suffix>`, beside `styles/` where the scan never looks, just before the new pack moves into its place. If that move or the trust that follows fails, as a locked file on Windows or a full disk can make it, the new pack is removed and the old one moves back with its entry in `trust.json`. The old pack is removed only once the new one is installed and trusted; if that removal fails, `pack` says so and names the folder it is left in. If restoring the old pack fails, the error names that folder too, so the old pack can be moved back by hand. A fresh install that fails at the same step is removed in the same way, so a failed `pack` never leaves an untrusted pack behind.
 
-To share a pack, zip its folder. The person who receives it extracts it into their `~/.artifex/styles/`, reads it, trusts it and runs `check` on their own machine.
+To share a pack, zip its folder. The person who receives it extracts it into their `~/.art/styles/`, reads it, trusts it and runs `check` on their own machine.
 
 ## Use a style in a piece
 
 A style draws nothing by name. `--style <name>` in `npm run page`, `seeds`, `still`, `film` and `replay` is refused with the paths of the style's guide and module, and nothing is written. An unknown name is refused with every available name.
 
-To work in a style, read its guide, then draw your own piece and call the style's mark functions with your own geometry. For an installed pack, trust and check it first, then require its module from your piece as `artifex/styles/<name>.js`, from any folder.
+To work in a style, read its guide, then draw your own piece and call the style's mark functions with your own geometry. For an installed pack, trust and check it first, then require its module from your piece as `art/styles/<name>.js`, from any folder.
 
-The tools that load a piece resolve `artifex/styles/<name>.js` to the library's own module of that name when there is one, else to the installed pack named `<name>`. Before any of the pack's code is read, the pack must match its `style.json` as [trust](#trust-a-pack) verifies it, and be trusted as it is now; otherwise the piece is refused with the reason, and an untrusted or changed pack with the command that trusts it. The pack's files may require only files the pack lists, by their path from the requiring file, and `artifex/core/<file>.js`; any other require is refused by name. The piece's page bundles the module and the files it requires, so the page needs no pack installed. A piece loaded confined to its own listed files cannot require a pack.
+The tools that load a piece resolve `art/styles/<name>.js` to the library's own module of that name when there is one, else to the installed pack named `<name>`. Before any of the pack's code is read, the pack must match its `style.json` as [trust](#trust-a-pack) verifies it, and be trusted as it is now; otherwise the piece is refused with the reason, and an untrusted or changed pack with the command that trusts it. The pack's files may require only files the pack lists, by their path from the requiring file, and `art/core/<file>.js`; any other require is refused by name. The piece's page bundles the module and the files it requires, so the page needs no pack installed. A piece loaded confined to its own listed files cannot require a pack.
 
 ## Checks
 
-`node --test tests/styles.test.js` checks that `builtin.json` is empty in the open library and that the styles folder holds no subject, scene or example image; each `style.json` rule; the scan and its broken and refused folders; the unknown-name error; trust records; every refusal of `check` and `trust`; a piece's require of a trusted installed pack, bundled with its files, and each refusal of one; links; confined loading; every refusal of a proof; the command line; and the `--style` refusal in `page` and `seeds`, all under a temporary `ARTIFEX_HOME`. It also checks `pack`'s rewriting of requires, the guide headings, `style.json` and trust output, every refusal, the removal of its own output and the keeping of a replaced pack when a mark is not proved, and the return of a replaced pack and its trust when moving the new pack into place or trusting it fails. `tests/cli.test.js` checks the `--style` refusal in `film` and `still`, and `tests/replay.test.js` in `replay`.
+`node --test tests/styles.test.js` checks that `builtin.json` is empty in the open library and that the styles folder holds no subject, scene or example image; each `style.json` rule; the scan and its broken and refused folders; the unknown-name error; trust records; every refusal of `check` and `trust`; a piece's require of a trusted installed pack, bundled with its files, and each refusal of one; links; confined loading; every refusal of a proof; the command line; and the `--style` refusal in `page` and `seeds`, all under a temporary `ART_HOME`. It also checks `pack`'s rewriting of requires, the guide headings, `style.json` and trust output, every refusal, the removal of its own output and the keeping of a replaced pack when a mark is not proved, and the return of a replaced pack and its trust when moving the new pack into place or trusting it fails. `tests/cli.test.js` checks the `--style` refusal in `film` and `still`, and `tests/replay.test.js` in `replay`.

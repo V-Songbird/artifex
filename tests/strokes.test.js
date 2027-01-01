@@ -24,7 +24,7 @@ const assert = require('node:assert');
 const { bezier, spline, hobby } = require('../core/geom.js');
 const { outline, litOutline, broadNib, pointedNib, skeletal, grow, preparePath } = require('../core/path.js');
 const { rng } = require('../core/rand.js');
-const { wobble, handStroke } = require('../skills/artifex/styles/kit.js');
+const { wobble, handStroke } = require('../skills/art/styles/kit.js');
 
 const area = (p) => Math.abs(p.reduce((a, q, i) => {
   const r = p[(i + 1) % p.length];

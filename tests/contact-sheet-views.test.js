@@ -235,7 +235,7 @@ test('contact sheet: --reference shows a photo at its centre, pixel for pixel, t
   const client = {
     async send(method, { expression }) {
       expressions.push(expression);
-      const piece = /__artifexValue\.slice\((\d+), (\d+)\)/.exec(expression);
+      const piece = /__artValue\.slice\((\d+), (\d+)\)/.exec(expression);
       const value = expression.includes('toDataURL') ? held.length
         : expression.includes('createImageBitmap') ? { W: 1024, H: 1024 } : piece ? held.slice(Number(piece[1]), Number(piece[2])) : true;
       return { result: { value } };
@@ -247,7 +247,7 @@ test('contact sheet: --reference shows a photo at its centre, pixel for pixel, t
     x: 512, y: 512, scale: 1, w: 640, h: 427, sx: 192, sy: 298, sw: 640, sh: 427 });
   const drawn = expressions.find((e) => e.includes('toDataURL'));
   assert.match(drawn, /"sx":192,"sy":298,"sw":640,"sh":427/, 'the browser draws the crop photoCrop chose');
-  assert.ok(expressions.some((e) => e.includes('__artifexValue.slice(')), 'the data URL is read back in pieces');
+  assert.ok(expressions.some((e) => e.includes('__artValue.slice(')), 'the data URL is read back in pieces');
   assert.match(drawn, /imageSmoothingEnabled = c\.scale < 1[\s\S]*toDataURL\('image\/png'\), webp = canvas\.toDataURL\('image\/webp', 1\)/, 'unsmoothed at 1 and encoded losslessly');
   assert.match(drawn, /webp\.length >= png\.length\) return png;[\s\S]*if \(want\[i\] !== got\[i\]\) return png;\s*return webp;/,
     'a WebP is kept only when smaller than the PNG and decoded to the same pixels');
@@ -404,7 +404,7 @@ test('contact sheet: --compare prints the frame gap of two PNG files and refuses
     [['--compare', 'a.png', 'b.png', '--values'], '--compare takes only --threshold and --json beside its two files, got --values'],
     [['drift', '--compare', 'a.png', 'b.png'], '--compare takes only --threshold and --json beside its two files, got drift'],
   ]) assert.throws(() => parseArgs(args), (e) => e.message === `seeds: ${cause}\n${USAGE}`, args.join(' '));
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-compare-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-compare-'));
   try {
     const file = (name, image) => { fs.writeFileSync(path.join(dir, name), pngBytes(image)); return path.join(dir, name); };
     const ref = file('ref.png', discFrame(60)), render = file('render.png', discFrame(80)), small = file('small.png', rgbaImage(8, 8, () => [0, 0, 0, 255]));
@@ -684,12 +684,12 @@ test('contact sheet: printData reads the patches the print-gamut view needs from
   const line = rows.indexOf(cyan) + 1;
   assert.throws(() => printData(text.replace(cyan, cyan.replace(/\t[\d.-]+$/, '')), 'cut.txt'), { message: `seeds: cut.txt line ${line} holds 7 values where its data format names 8 fields, or a CMYK or LAB value that is not a number: ${cyan.replace(/\t[\d.-]+$/, '')}` });
   // A file seeds cannot read is refused before anything is written.
-  const argv = process.argv, missing = path.join(os.tmpdir(), 'artifex-no-such-FOGRA39L.txt');
+  const argv = process.argv, missing = path.join(os.tmpdir(), 'art-no-such-FOGRA39L.txt');
   t.after(() => { process.argv = argv; });
   process.argv = [process.execPath, 'contact-sheet.js', 'drift', '--gamut', missing];
   await assert.rejects(main(), { message: `seeds: --gamut cannot read ${missing}: ENOENT; nothing was written; ${hint}` });
   // So is a file it reads but cannot use.
-  const empty = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-gamut-')), 'FOGRA39L.txt');
+  const empty = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'art-gamut-')), 'FOGRA39L.txt');
   t.after(() => fs.rmSync(path.dirname(empty), { recursive: true, force: true }));
   fs.writeFileSync(empty, 'CGATS.17\n');
   process.argv = [process.execPath, 'contact-sheet.js', 'drift', '--gamut', empty];
@@ -705,8 +705,8 @@ test('contact sheet: the print-gamut view keeps its false flags and false passes
   for (const hex of ['#fffff0', '#e0e0ff', '#808080']) assert.ok(named(hex).d <= 0.02 && !named(hex).flagged, `${hex} is inside and passed`);
 });
 
-test('contact sheet: the print-gamut view keeps the false flags and false passes its Limits text counts against FOGRA39L', { skip: !process.env.ARTIFEX_FOGRA39L && 'set ARTIFEX_FOGRA39L to the path of FOGRA39L.txt to run it' }, () => {
-  const { got, flags, passes, named, view, colour, said } = printGamutLimits(process.env.ARTIFEX_FOGRA39L);
+test('contact sheet: the print-gamut view keeps the false flags and false passes its Limits text counts against FOGRA39L', { skip: !process.env.ART_FOGRA39L && 'set ART_FOGRA39L to the path of FOGRA39L.txt to run it' }, () => {
+  const { got, flags, passes, named, view, colour, said } = printGamutLimits(process.env.ART_FOGRA39L);
   assert.deepEqual(got, { colours: 4096, outside: 1912, flags: 34, flagExcess: 0.0265, passes: 9, passMiss: 0.0215 }, said);
   // The examples the Limits text names, with the reference's distance and the view's verdict.
   for (const hex of ['#9900aa', '#33bb00', '#00ccbb', '#000080', '#ccffcc', '#e0ffe0', '#ccffff', '#ffff99']) {

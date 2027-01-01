@@ -16,7 +16,7 @@ const { findEdge, browserCandidates, parseArgs, browserArgs, withEdge } = requir
 const linuxInstalled = process.platform === 'linux' ? browserCandidates({}, 'linux').find(existsSync) : undefined;
 
 async function tempDir(t) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifex-find-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-find-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -115,9 +115,9 @@ test('--browser-arg is repeatable, takes values that start with --, and refuses 
   assert.throws(() => parseArgs(['--browser-arg']), /^Error: browser: --browser-arg needs the argument to pass to the browser, got nothing\nusage: .*\[--browser-arg ARG\]/);
 });
 
-test('launch arguments are --browser-arg first, then ARTIFEX_BROWSER_ARGS split on spaces, and none by default', () => {
+test('launch arguments are --browser-arg first, then ART_BROWSER_ARGS split on spaces, and none by default', () => {
   assert.deepEqual(browserArgs({}, {}), []);
-  assert.deepEqual(browserArgs({ browserArgs: ['--a'] }, { ARTIFEX_BROWSER_ARGS: '  --b   --c=1 ' }), ['--a', '--b', '--c=1']);
+  assert.deepEqual(browserArgs({ browserArgs: ['--a'] }, { ART_BROWSER_ARGS: '  --b   --c=1 ' }), ['--a', '--b', '--c=1']);
 });
 
 function exiting(code, log, seen) {
@@ -139,14 +139,14 @@ test('the caller\'s arguments reach the launch before the first page, and the to
   assert.ok(!seen.includes('--no-sandbox'), seen.join(' '));
 });
 
-test('a browser that refuses to run as root is answered with --browser-arg and ARTIFEX_BROWSER_ARGS, not the sandbox hint', async () => {
+test('a browser that refuses to run as root is answered with --browser-arg and ART_BROWSER_ARGS, not the sandbox hint', async () => {
   const log = '[0101/000000.000:ERROR:zygote_host_impl_linux.cc(100)] Running as root without --no-sandbox is not supported. See https://crbug.com/638180.';
   const run = (command) => withEdge('<title>x</title>', { edge: process.execPath, spawn: exiting(1, log), timeoutMs: 20000, command }, async () => 'unreachable')
     .catch((error) => error.message);
   const browser = await run(undefined);
   assert.ok(browser.endsWith('\nbrowser: the browser refuses to run as root with its own sandbox; if this container is the sandbox, pass --browser-arg --no-sandbox'
-    + ' or set ARTIFEX_BROWSER_ARGS=--no-sandbox (A·R·T never adds it)'), browser);
+    + ' or set ART_BROWSER_ARGS=--no-sandbox (A·R·T never adds it)'), browser);
   assert.doesNotMatch(browser, /outside the sandbox/);
   const film = await run('film');
-  assert.ok(film.endsWith('\nfilm: the browser refuses to run as root with its own sandbox; if this container is the sandbox, set ARTIFEX_BROWSER_ARGS=--no-sandbox (A·R·T never adds it)'), film);
+  assert.ok(film.endsWith('\nfilm: the browser refuses to run as root with its own sandbox; if this container is the sandbox, set ART_BROWSER_ARGS=--no-sandbox (A·R·T never adds it)'), film);
 });

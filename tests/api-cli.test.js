@@ -10,7 +10,7 @@ const { lookup, run } = require('../tools/api.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const API = path.join(ROOT, 'tools', 'api.js');
-const KIT = 'skills/artifex/styles/kit.js';
+const KIT = 'skills/art/styles/kit.js';
 
 const api = (...args) => run(args);
 const apiSubprocess = (...args) => spawnSync(process.execPath, [API, ...args], { encoding: 'utf8', cwd: ROOT, input: '' });
@@ -179,7 +179,7 @@ test('api: several words in one call', async (t) => {
   await t.test('module.export prints what module export prints', () => {
     assert.equal(api('field.evenStreamlines').stdout, api('field', 'evenStreamlines').stdout);
     assert.equal(api('styles/kit.stageTimes').stdout, api('kit', 'stageTimes').stdout);
-    assert.equal(api('artifex/styles/kit.js', 'stageTimes').stdout, api('kit', 'stageTimes').stdout);
+    assert.equal(api('art/styles/kit.js', 'stageTimes').stdout, api('kit', 'stageTimes').stdout);
   });
   await t.test('a bare export of several modules prints its declaration once and names them', () => {
     const out = api('drawMesh').stdout.trim().split('\n');
@@ -201,7 +201,7 @@ test('api: several words in one call', async (t) => {
 test('api: the paint sheet and the scene print each mark a call returns, and render alone is still core/render.js', () => {
   const sheet = api('paint', 'sheet'), scene = api('styles/render', 'stage'), core = api('render');
   for (const r of [sheet, scene, core]) assert.equal(r.status, 0, r.stderr);
-  assert.match(sheet.stdout, /^skills\/artifex\/styles\/paint\.js:\d+/m);
+  assert.match(sheet.stdout, /^skills\/art\/styles\/paint\.js:\d+/m);
   for (const mark of ['lay(shape, colour, opt = {})', 'stroke(pts, width, colour, opt = {})', 'wash(shape, colour, opt = {})']) assert.ok(sheet.stdout.includes(mark), mark);
   for (const part of ['add(what, matter = {}, place = {})', 'shoot(width, height, opt = {})']) assert.ok(scene.stdout.includes(part), part);
   assert.match(core.stdout, /drawFrame\(/); assert.doesNotMatch(core.stdout, /stage\(/);
@@ -214,7 +214,7 @@ test('api: no word lists the modules, the shared ones of styles/ last', () => {
   const core = fs.readdirSync(path.join(ROOT, 'core')).filter((f) => f.endsWith('.js'));
   assert.equal(lines.length, core.length + 3);
   assert.match(lines[0], new RegExp('^' + core[0].slice(0, -3) + ' +core/' + core[0] + '$'));
-  ['paint', 'render', 'kit'].forEach((name, i) => assert.match(lines.at(i - 3), new RegExp(`^styles/${name} +skills/artifex/styles/${name}\\.js$`)));
+  ['paint', 'render', 'kit'].forEach((name, i) => assert.match(lines.at(i - 3), new RegExp(`^styles/${name} +skills/art/styles/${name}\\.js$`)));
 });
 
 test('api: --json prints one record with every result', () => {

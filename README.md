@@ -33,7 +33,7 @@ The reply that came with the second picture: `96.1% of the pixels stayed the sam
 | **You come back** | has the old file, and often nothing that can make it again | brings back any version it saved, picture and program, byte for byte, and continues from it |
 | **You doubt the file** | can only tell you it is right | redraws it from its program and the recipe inside the file, with the version of A·R·T that made it, and compares the two |
 
-Taste stays yours. A·R·T assumes no subject, brings no house style and never scores a picture. [What A·R·T is](docs/knowledge/artifex.md) says why it exists, what it refuses to do and how each promise is judged.
+Taste stays yours. A·R·T assumes no subject, brings no house style and never scores a picture. [What A·R·T is](docs/knowledge/art.md) says why it exists, what it refuses to do and how each promise is judged.
 
 ## Install
 
@@ -43,14 +43,14 @@ Claude Code:
 
 ```shell
 claude plugin marketplace add V-Songbird/artifex --sparse .claude-plugin core skills tools examples assets docs
-claude plugin install artifex@artifex
+claude plugin install art@art
 ```
 
 Codex CLI:
 
 ```shell
 codex plugin marketplace add V-Songbird/artifex --sparse .agents --sparse core --sparse skills --sparse tools --sparse examples --sparse assets --sparse docs
-codex plugin add artifex@artifex
+codex plugin add art@art
 ```
 
 Antigravity CLI:
@@ -59,11 +59,13 @@ Antigravity CLI:
 agy plugin install https://github.com/V-Songbird/artifex
 ```
 
-Then ask for a picture. The [A·R·T skill](skills/artifex/SKILL.md) loads when the request calls for it, or you can name it: “Use the A·R·T skill to draw a tide chart for tomorrow as a poster.” What you receive is the finished file and the small program that draws it, called a *piece*. Ask your agent to save versions and each one is a folder beside your work, holding the picture, its program, a page to look at it and every version before it, so the last folder is the only one to keep. Installing runs nothing by itself; a piece is code, so open and run only pieces you trust.
+If you installed it before 0.8.0, when it was called `artifex`, remove that plugin and its marketplace first. Pieces, saved files and style packs from then still open.
+
+Then ask for a picture. The [A·R·T skill](skills/art/SKILL.md) loads when the request calls for it, or you can name it: “Use the A·R·T skill to draw a tide chart for tomorrow as a poster.” What you receive is the finished file and the small program that draws it, called a *piece*. Ask your agent to save versions and each one is a folder beside your work, holding the picture, its program, a page to look at it and every version before it, so the last folder is the only one to keep. Installing runs nothing by itself; a piece is code, so open and run only pieces you trust.
 
 ## What you can receive
 
-In this table `<piece>` is your own `.cjs` file, and `art` is short for `node "/path/to/artifex/tools/cli.js"` with the plugin or a checkout, or `npx --no-install art` in a project that installed the package.
+In this table `<piece>` is your own `.cjs` file, and `art` is short for `node "/path/to/art/tools/cli.js"` with the plugin or a checkout, or `npx --no-install art` in a project that installed the package.
 
 | File | Made by | Needs | How a redraw is judged (`art replay`) |
 | --- | --- | --- | --- |
@@ -104,17 +106,17 @@ module.exports = {
 };
 ```
 
-Draw it and keep that version. Replace `/path/to/artifex` with the folder of the plugin or the checkout:
+Draw it and keep that version. Replace `/path/to/art` with the folder of the plugin or the checkout:
 
 ```shell
-node "/path/to/artifex/tools/cli.js" still ./first.cjs --out ./first.svg
-node "/path/to/artifex/tools/cli.js" edition ./first.cjs --out ./v1
+node "/path/to/art/tools/cli.js" still ./first.cjs --out ./first.svg
+node "/path/to/art/tools/cli.js" edition ./first.cjs --out ./v1
 ```
 
 Now make the rectangle red (`#b3402e`) in the file, and save the next version from the first:
 
 ```shell
-node "/path/to/artifex/tools/cli.js" edition ./first.cjs --from ./v1 --out ./v2
+node "/path/to/art/tools/cli.js" edition ./first.cjs --from ./v1 --out ./v2
 ```
 
 ```text
@@ -125,30 +127,30 @@ Compared with v1: 1 of its 2 marks stayed exactly the same, 1 removed, 1 added.
 Bring the first version back from the folder of the second, and ask whether a file is what its recipe draws:
 
 ```shell
-node "/path/to/artifex/tools/cli.js" edition --restore ./v2 --version 1 --out ./blue
-node "/path/to/artifex/tools/cli.js" replay ./v2/art.svg --piece ./v2/revision.cjs
+node "/path/to/art/tools/cli.js" edition --restore ./v2 --version 1 --out ./blue
+node "/path/to/art/tools/cli.js" replay ./v2/art.svg --piece ./v2/revision.cjs
 ```
 
-`blue` is the first version's whole folder again, so the next change can start from it with `--from ./blue`. Name a new `.svg` file instead to copy only the picture ([editable editions](docs/knowledge/command-line-tools.md#editable-editions)). `node "/path/to/artifex/tools/cli.js" --help` lists every command in one line each: contact sheets across seeds and settings, films, flash counts, replays and joins.
+`blue` is the first version's whole folder again, so the next change can start from it with `--from ./blue`. Name a new `.svg` file instead to copy only the picture ([editable editions](docs/knowledge/command-line-tools.md#editable-editions)). `node "/path/to/art/tools/cli.js" --help` lists every command in one line each: contact sheets across seeds and settings, films, flash counts, replays and joins.
 
 A fixed source, seed, set of controls and machine give the same frame at the same playhead. Your drawing code has to keep that true, and other browsers may differ. The [piece API](docs/apis/piece-api.md) is the full contract, and [external pieces](docs/knowledge/command-line-tools.md#external-pieces) says what a piece may require.
 
 ## Use the engine from npm or a CDN
 
-`artifex-engine` on npm holds the engine, the command-line tools, the registered examples and the skill. In a Node.js 22 project, `npm install artifex-engine` gives you:
+`@oscinium/art` on npm holds the engine, the command-line tools, the registered examples and the skill. In a Node.js 22 project, `npm install @oscinium/art` gives you:
 
 - `npx --no-install art --help`, every command above. `--no-install` keeps npx from fetching somebody else's package named `art`. `artifex`, the command's first name, runs the same file.
-- `require('artifex-engine')`, the workbench: open a piece, sample it, save versions and compare files. See [work on a piece in Node](docs/apis/work.md).
-- `require('artifex-engine/core/<file>.js')`, the drawing, geometry, colour, time and sound modules.
-- `require('artifex-engine/styles/paint.js')` and `require('artifex-engine/styles/render.js')`, a [sheet to paint on](skills/artifex/styles/paint.md) with dry brush, washes and hatching, and [3D scenes](skills/artifex/styles/render.md) with soft shadows, bounced light and glass.
+- `require('@oscinium/art')`, the workbench: open a piece, sample it, save versions and compare files. See [work on a piece in Node](docs/apis/work.md).
+- `require('@oscinium/art/core/<file>.js')`, the drawing, geometry, colour, time and sound modules.
+- `require('@oscinium/art/styles/paint.js')` and `require('@oscinium/art/styles/render.js')`, a [sheet to paint on](skills/art/styles/paint.md) with dry brush, washes and hatching, and [3D scenes](skills/art/styles/render.md) with soft shadows, bounced light and glass.
 
 A browser page can load the modules with no install step, from an ES module CDN that takes them from a release on GitHub:
 
 ```html
 <canvas id="art" width="400" height="300"></canvas>
 <script type="module">
-  import { validate, solve } from 'https://esm.sh/gh/V-Songbird/artifex@v0.7.0/core/piece.js';
-  import { drawFrame } from 'https://esm.sh/gh/V-Songbird/artifex@v0.7.0/core/render.js';
+  import { validate, solve } from 'https://esm.sh/gh/V-Songbird/artifex@v0.8.0/core/piece.js';
+  import { drawFrame } from 'https://esm.sh/gh/V-Songbird/artifex@v0.8.0/core/render.js';
 
   const piece = validate({
     name: 'first',
@@ -174,7 +176,7 @@ Every refusal names what was wrong and what to do next. Three that are by design
 
 ## Support
 
-- Know what belongs in the project and what does not: [What A·R·T is](docs/knowledge/artifex.md).
+- Know what belongs in the project and what does not: [What A·R·T is](docs/knowledge/art.md).
 - Learn the contract: [piece API](docs/apis/piece-api.md).
 - Change the project: [contributing](docs/CONTRIBUTING.md) and [development](docs/knowledge/development.md).
 - Report a bug or ask a question: [GitHub issues](https://github.com/V-Songbird/artifex/issues).

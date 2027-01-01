@@ -1,7 +1,7 @@
 'use strict';
 
 // The style registry: built-in styles and packs installed under a temporary
-// ARTIFEX_HOME, never the real one. A style is a guide and mark functions;
+// ART_HOME, never the real one. A style is a guide and mark functions;
 // a pack adds a proof of each function. Listing reads style.json only; trust
 // records its hash; check refuses anything else before running pack code.
 
@@ -23,15 +23,15 @@ const ROOT = path.resolve(__dirname, '..');
 const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** A temporary ARTIFEX_HOME, removed after the test, as the env the registry reads. */
+/** A temporary ART_HOME, removed after the test, as the env the registry reads. */
 function tempHome(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-styles-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-styles-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return { dir, env: { ARTIFEX_HOME: dir } };
+  return { dir, env: { ART_HOME: dir } };
 }
 
 // A pack's two mark functions, a helper they share and a proof of each.
-const MARKS = `const { rng } = require('artifex/core/rand.js');
+const MARKS = `const { rng } = require('art/core/rand.js');
 const { ink } = require('./lib/ink.js');
 // n dots r wide inside the box (x, y, w, h), placed by the seed.
 function dots(g, seed, x, y, w, h, { n = 12, r = 2 } = {}) {
@@ -61,7 +61,7 @@ function makePack(home, name = 'pointillism', { extra = {}, change = {} } = {}) 
   const files = { 'marks.cjs': MARKS, 'lib/ink.js': INK, 'proof.cjs': PROOF, 'guide.md': GUIDE, ...extra };
   for (const [file, text] of Object.entries(files)) write(file, text);
   const manifest = {
-    stylePack: 2, name, title: 'Pointillism', version: '1.0.0', artifex: VERSION, summary: 'Dots of unmixed colour.',
+    stylePack: 2, name, title: 'Pointillism', version: '1.0.0', art: VERSION, summary: 'Dots of unmixed colour.',
     guide: 'guide.md', module: 'marks.cjs', proof: 'proof.cjs', marks: ['dots', 'dash'], files: {},
   };
   for (const file of Object.keys(files)) manifest.files[file] = sha(fs.readFileSync(path.join(folder, file)));
@@ -141,7 +141,7 @@ test('styles list empty state guides to art api kit and art styles pack while --
 
 test('style.json validation refuses each broken rule by name', () => {
   const good = {
-    stylePack: 2, name: 'pointillism', title: 'Pointillism', version: '1.0.0', artifex: VERSION, summary: 'Dots.',
+    stylePack: 2, name: 'pointillism', title: 'Pointillism', version: '1.0.0', art: VERSION, summary: 'Dots.',
     guide: 'guide.md', module: 'marks.cjs', proof: 'proof.cjs', marks: ['dots', 'dash'],
     files: { 'marks.cjs': 'a'.repeat(64), 'guide.md': 'b'.repeat(64), 'proof.cjs': 'c'.repeat(64) },
   };
@@ -193,7 +193,7 @@ test('the scan reads style.json only and lists broken folders with their reason'
   makePack(dir, 'misnamed', { change: { name: 'other' } });
   fs.writeFileSync(path.join(dir, 'styles', 'notes.txt'), 'a loose file is not a pack');
   const { packs, problems } = styles.scan(env);
-  assert.deepEqual(packs.map((one) => [one.name, one.source, one.version, one.artifex, one.trusted, one.marks]), [['pointillism', 'installed', '1.0.0', VERSION, false, ['dots', 'dash']]]);
+  assert.deepEqual(packs.map((one) => [one.name, one.source, one.version, one.art, one.trusted, one.marks]), [['pointillism', 'installed', '1.0.0', VERSION, false, ['dots', 'dash']]]);
   assert.deepEqual(problems.map((one) => [one.name, one.status]), [['empty', 'broken'], ['garbled', 'broken'], ['misnamed', 'broken']]);
   assert.equal(problems[0].reason, 'no style.json');
   assert.match(problems[1].reason, /^style\.json: not valid JSON/);
@@ -245,7 +245,7 @@ test('trust records the hash of style.json and check refuses a pack changed sinc
     const bytes = fs.readFileSync(path.join(pack.folder, file));
     assert.ok(text.includes('  ' + file + '  ' + bytes.length + ' bytes  sha256 ' + sha(bytes)), file);
   }
-  assert.match(text, /marks\.cjs .*\n {4}requires: artifex\/core\/rand\.js, \.\/lib\/ink\.js/);
+  assert.match(text, /marks\.cjs .*\n {4}requires: art\/core\/rand\.js, \.\/lib\/ink\.js/);
   const lines = [];
   await styles.check('pointillism', env, (line) => lines.push(line));
   assert.deepEqual(lines, ['check pointillism: 4 files match style.json, trusted, its guide has every heading, marks.cjs loads within the pack\'s own files and exports its 2 mark functions, and each draws the same twice inside its proof\'s box on A·R·T ' + VERSION]);
@@ -258,7 +258,7 @@ test('trust records the hash of style.json and check refuses a pack changed sinc
   await styles.check('pointillism', env, quiet);
 
   // A pack packed on another A·R·T version is proved again on this one.
-  pack.manifest.artifex = '0.0.1';
+  pack.manifest.art = '0.0.1';
   pack.write('style.json', JSON.stringify(pack.manifest));
   styles.trust('pointillism', env, quiet);
   await styles.check('pointillism', env, quiet);
@@ -350,7 +350,7 @@ test('check loads a pack confined to its own files and refuses marks style.json 
   fs.writeFileSync(path.join(dir, 'styles', 'secret.js'), 'module.exports = {};');
   rewrite(reaching, 'lib/ink.js', "require('../../secret.js');\n" + INK);
   styles.trust('reaching', env, quiet);
-  await assert.rejects(styles.check('reaching', env, quiet), { message: 'style: lib/ink.js requires ../../secret.js, which is not a listed file of the pack or artifex/core/<file>.js' });
+  await assert.rejects(styles.check('reaching', env, quiet), { message: 'style: lib/ink.js requires ../../secret.js, which is not a listed file of the pack or art/core/<file>.js' });
   rewrite(reaching, 'lib/ink.js', "require('node:fs');\n" + INK);
   styles.trust('reaching', env, quiet);
   await assert.rejects(styles.check('reaching', env, quiet), /^Error: style: lib\/ink\.js requires node:fs, which is not a listed file/);
@@ -376,23 +376,23 @@ test('check loads a pack confined to its own files and refuses marks style.json 
   await assert.rejects(styles.check('thin', env, quiet), /^Error: style: thin's guide guide\.md has no "## What makes it read as" heading$/);
 });
 
-/** Point the process's ARTIFEX_HOME at `dir` for one test, as loadExternal reads it. */
+/** Point the process's ART_HOME at `dir` for one test, as loadExternal reads it. */
 function useHome(t, dir) {
-  const before = process.env.ARTIFEX_HOME;
-  process.env.ARTIFEX_HOME = dir;
-  t.after(() => { if (before === undefined) delete process.env.ARTIFEX_HOME; else process.env.ARTIFEX_HOME = before; });
+  const before = process.env.ART_HOME;
+  process.env.ART_HOME = dir;
+  t.after(() => { if (before === undefined) delete process.env.ART_HOME; else process.env.ART_HOME = before; });
 }
 
 /** A folder of its own holding styled.cjs, a piece that draws the dots of the module it requires as `spec`. */
-function styledPiece(t, spec = 'artifex/styles/pointillism.js') {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-styled-'));
+function styledPiece(t, spec = 'art/styles/pointillism.js') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-styled-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'styled.cjs'), 'const marks = require(' + JSON.stringify(spec) + ");\n"
     + "module.exports = { name: 'styled', size: { w: 60, h: 40 }, seed: 3, draw(g, s) { marks.dots(g, s.seed, 0, 0, 60, 40); } };\n");
   return dir;
 }
 
-test('an external piece requires a trusted installed pack as artifex/styles/<name>.js, bundled with the pack\'s listed files', (t) => {
+test('an external piece requires a trusted installed pack as art/styles/<name>.js, bundled with the pack\'s listed files', (t) => {
   const { dir, env } = tempHome(t);
   makePack(dir);
   styles.trust('pointillism', env, quiet);
@@ -407,7 +407,7 @@ test('an external piece requires a trusted installed pack as artifex/styles/<nam
   // The library's own module comes first, so a pack cannot replace it.
   makePack(dir, 'kit');
   styles.trust('kit', env, quiet);
-  assert.match(loadExternal('./styled.cjs', styledPiece(t, 'artifex/styles/kit.js')).source, /function bristles\(/);
+  assert.match(loadExternal('./styled.cjs', styledPiece(t, 'art/styles/kit.js')).source, /function bristles\(/);
 });
 
 test('an external piece is refused an installed pack that is not trusted, differs from style.json or requires outside its files', (t) => {
@@ -415,8 +415,8 @@ test('an external piece is refused an installed pack that is not trusted, differ
   useHome(t, dir);
   const project = styledPiece(t);
   const load = (options) => loadExternal('./styled.cjs', project, options);
-  const at = escape('piece: cannot resolve artifex/styles/pointillism.js from ' + path.join(project, 'styled.cjs') + ': ');
-  assert.throws(() => load(), new RegExp('^Error: ' + at + 'skills/artifex/styles/ has no module pointillism\\.js, and no style named "pointillism"\\. Available: none installed\\. Packs are installed in '));
+  const at = escape('piece: cannot resolve art/styles/pointillism.js from ' + path.join(project, 'styled.cjs') + ': ');
+  assert.throws(() => load(), new RegExp('^Error: ' + at + 'skills/art/styles/ has no module pointillism\\.js, and no style named "pointillism"\\. Available: none installed\\. Packs are installed in '));
   const pack = makePack(dir);
   rewrite(pack, 'marks.cjs', "globalThis.packRan = true;\n" + MARKS);
   assert.throws(() => load(), new RegExp('^Error: ' + at + 'the style pack pointillism is not trusted as it is now, so it was not loaded\\. Read its files in ' + escape(pack.folder) + ', then run: node "[^"]+/tools/styles\\.js" trust pointillism$'));
@@ -427,13 +427,13 @@ test('an external piece is refused an installed pack that is not trusted, differ
   styles.trust('pointillism', env, quiet);
   fs.writeFileSync(path.join(pack.folder, 'lib', 'ink.js'), INK);
   assert.throws(() => load(), new RegExp('^Error: ' + at + 'the style pack pointillism: lib/ink\\.js differs from its hash in style\\.json$'));
-  for (const spec of ['../../outside.js', 'some-package', './ink', 'artifex/styles/kit.js']) {
+  for (const spec of ['../../outside.js', 'some-package', './ink', 'art/styles/kit.js']) {
     rewrite(pack, 'lib/ink.js', 'require(' + JSON.stringify(spec) + ');\n' + INK);
     styles.trust('pointillism', env, quiet);
-    assert.throws(() => load(), { message: 'piece: the style pack pointillism: lib/ink.js requires ' + spec + ', which is not a listed file of the pack or artifex/core/<file>.js' }, spec);
+    assert.throws(() => load(), { message: 'piece: the style pack pointillism: lib/ink.js requires ' + spec + ', which is not a listed file of the pack or art/core/<file>.js' }, spec);
   }
   assert.equal(globalThis.packRan, undefined);
-  assert.throws(() => load({ confine: { root: project, files: ['styled.cjs'] } }), /requires artifex\/styles\/pointillism\.js, which is not a listed file of /, 'a confined piece reaches no pack');
+  assert.throws(() => load({ confine: { root: project, files: ['styled.cjs'] } }), /requires art\/styles\/pointillism\.js, which is not a listed file of /, 'a confined piece reaches no pack');
 });
 
 test('a mark proof runs each function twice and refuses a drawing that differs, paints nothing or leaves its box', () => {
@@ -536,14 +536,14 @@ test('check draws each proof again on the same load, so a mark that keeps state 
     { message: 'style: counting: the proof of dot draws differently the second time, from call 1: ["fillRect",2,1,1,1] then ["fillRect",3,1,1,1]' });
 });
 
-test('npm run styles resolves ARTIFEX_HOME from the caller and lists, prints JSON and refuses by exit code', (t) => {
+test('npm run styles resolves ART_HOME from the caller and lists, prints JSON and refuses by exit code', (t) => {
   const { dir } = tempHome(t);
   makePack(dir);
   const npm = { npm_lifecycle_event: 'styles', npm_package_json: path.join(ROOT, 'package.json'), INIT_CWD: path.dirname(dir) };
-  assert.equal(styles.home({ ...npm, ARTIFEX_HOME: path.basename(dir) }), dir);
-  assert.equal(styles.home({ ARTIFEX_HOME: dir }), dir);
+  assert.equal(styles.home({ ...npm, ART_HOME: path.basename(dir) }), dir);
+  assert.equal(styles.home({ ART_HOME: dir }), dir);
   const run = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'tools', 'styles.js'), ...args],
-    { cwd: ROOT, encoding: 'utf8', env: { ...process.env, ARTIFEX_HOME: dir }, timeout: 120000 });
+    { cwd: ROOT, encoding: 'utf8', env: { ...process.env, ART_HOME: dir }, timeout: 120000 });
   const listed = run();
   assert.equal(listed.status, 0, listed.stderr);
   assert.match(listed.stdout, /^pointillism +installed 1\.0\.0/m);
@@ -556,7 +556,7 @@ test('npm run styles resolves ARTIFEX_HOME from the caller and lists, prints JSO
   assert.deepEqual(report.styles.at(-1), {
     name: 'pointillism', title: 'Pointillism', summary: 'Dots of unmixed colour.', source: 'installed',
     guide: path.join(folder, 'guide.md'), module: path.join(folder, 'marks.cjs'), marks: ['dots', 'dash'], proof: path.join(folder, 'proof.cjs'),
-    version: '1.0.0', artifex: VERSION, trusted: false, folder,
+    version: '1.0.0', art: VERSION, trusted: false, folder,
   });
   assert.equal(report.styles.length, 1, 'the installed pack is the only style');
   assert.deepEqual(report.problems, []);
@@ -581,7 +581,7 @@ test('--style draws nothing: page and seeds refuse it by exit code with the styl
   const out = path.join(ROOT, 'out');
   const written = () => (fs.existsSync(out) ? fs.readdirSync(out).filter((file) => file.startsWith('style-' + name)) : []);
   const run = (tool, ...args) => spawnSync(process.execPath, [path.join(ROOT, 'tools', tool), ...args],
-    { cwd: ROOT, encoding: 'utf8', env: { ...process.env, ARTIFEX_HOME: dir }, timeout: 120000 });
+    { cwd: ROOT, encoding: 'utf8', env: { ...process.env, ART_HOME: dir }, timeout: 120000 });
   const folder = path.join(dir, 'styles', name);
   const cause = '--style draws nothing, since a style is a guide and the functions that draw its marks, not a picture. For the style pack ' + name + ', read '
     + path.join(folder, 'guide.md') + ' and draw your own piece with the functions in ' + path.join(folder, 'marks.cjs') + '; nothing was written';
@@ -601,7 +601,7 @@ const LIBRARY = ROOT.split(path.sep).join('/');
 
 /** A project folder holding `files`, as a style's author keeps it before packing. */
 function project(t, files) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-project-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-project-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   for (const [file, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
@@ -615,9 +615,9 @@ const authored = (t, extra = {}) => project(t, { 'marks.js': MARKS.replace('./li
 
 test('pack copies a module, its proof and the files they reach into marks.cjs, proof.cjs and lib/, rewriting their requires', (t) => {
   const dir = project(t, {
-    'dotted.js': "#!/usr/bin/env node\nconst { rng } = require('artifex/core/rand.js');\n"
+    'dotted.js': "#!/usr/bin/env node\nconst { rng } = require('art/core/rand.js');\n"
       + "const { lerp } = require('" + LIBRARY + "/core/num.js');\nconst font = require(\"" + LIBRARY + "/examples/stroke-font.js\");\n"
-      + "const { ink } = require('./lib/ink.js');\nconst more = require('./more/ink');\nconst data = require('./data.json');\nconst kit = require('artifex/styles/kit.js');\n"
+      + "const { ink } = require('./lib/ink.js');\nconst more = require('./more/ink');\nconst data = require('./data.json');\nconst kit = require('art/styles/kit.js');\n"
       + 'module.exports = { dot(g, x, y) { g.fillStyle = ink; g.fillRect(lerp(x, x, 0), y, 1, 1); } };\n',
     'lib/ink.js': INK,
     'more/ink.js': "const data = require('../data.json');\nmodule.exports = { ink: data.ink };\n",
@@ -626,18 +626,18 @@ test('pack copies a module, its proof and the files they reach into marks.cjs, p
   });
   const sources = styles.packSources([[path.join(dir, 'dotted.js'), 'marks.cjs'], [path.join(dir, 'check.js'), 'proof.cjs']]);
   assert.deepEqual(Object.keys(sources).sort(), ['lib/data.json', 'lib/ink-2.js', 'lib/ink.js', 'lib/kit.js', 'marks.cjs', 'proof.cjs']);
-  assert.equal(sources['marks.cjs'], "\nconst { rng } = require(\"artifex/core/rand.js\");\nconst { lerp } = require(\"artifex/core/num.js\");\n"
-    + "const font = require(\"artifex/core/stroke-font.js\");\nconst { ink } = require(\"./lib/ink.js\");\n"
+  assert.equal(sources['marks.cjs'], "\nconst { rng } = require(\"art/core/rand.js\");\nconst { lerp } = require(\"art/core/num.js\");\n"
+    + "const font = require(\"art/core/stroke-font.js\");\nconst { ink } = require(\"./lib/ink.js\");\n"
     + "const more = require(\"./lib/ink-2.js\");\nconst data = require(\"./lib/data.json\");\nconst kit = require(\"./lib/kit.js\");\n"
     + 'module.exports = { dot(g, x, y) { g.fillStyle = ink; g.fillRect(lerp(x, x, 0), y, 1, 1); } };\n');
   assert.equal(sources['proof.cjs'], "const { dot } = require(\"./marks.cjs\");\nmodule.exports = { dot: { box: [0, 0, 4, 4], draw(g) { dot(g, 1, 1); } } };\n");
   assert.equal(sources['lib/ink-2.js'], "const data = require(\"./data.json\");\nmodule.exports = { ink: data.ink };\n");
-  assert.equal(sources['lib/kit.js'].includes('require("artifex/core/geom.js")'), true, 'the shared kit is copied, requiring core by name');
+  assert.equal(sources['lib/kit.js'].includes('require("art/core/geom.js")'), true, 'the shared kit is copied, requiring core by name');
 
   for (const example of ['drift.js', 'raking-light.cjs']) {
     const reaching = project(t, { 'reaching.js': "module.exports = require('" + LIBRARY + '/examples/' + example + "');\n" });
     assert.throws(() => styles.packSources([[path.join(reaching, 'reaching.js'), 'marks.cjs']]),
-      (error) => error.message.endsWith(', the library file examples/' + example + '; a pack may require only its own files and artifex/core/<file>.js'), example);
+      (error) => error.message.endsWith(', the library file examples/' + example + '; a pack may require only its own files and art/core/<file>.js'), example);
   }
 });
 
@@ -662,11 +662,11 @@ test('pack writes style.json, proves each mark from the staged copy, then instal
   const read = (file) => fs.readFileSync(path.join(folder, file));
   assert.equal(read('guide.md').toString('utf8'), GUIDE);
   assert.equal(read('lib/ink.js').toString('utf8'), INK);
-  assert.equal(read('marks.cjs').toString('utf8'), MARKS.replace("'./lib/ink.js'", '"./lib/ink.js"').replace("require('artifex/core/rand.js')", 'require("artifex/core/rand.js")'));
+  assert.equal(read('marks.cjs').toString('utf8'), MARKS.replace("'./lib/ink.js'", '"./lib/ink.js"').replace("require('art/core/rand.js')", 'require("art/core/rand.js")'));
   assert.equal(read('proof.cjs').toString('utf8'), PROOF);
   const manifest = JSON.parse(read('style.json'));
   assert.deepEqual(manifest, {
-    stylePack: 2, name: 'pointillism', title: 'Pointillism', version: '1.0.0', artifex: VERSION, summary: 'Dots of unmixed colour.', license: 'MIT',
+    stylePack: 2, name: 'pointillism', title: 'Pointillism', version: '1.0.0', art: VERSION, summary: 'Dots of unmixed colour.', license: 'MIT',
     guide: 'guide.md', module: 'marks.cjs', proof: 'proof.cjs', marks: ['dots', 'dash'],
     files: Object.fromEntries(['lib/ink.js', 'marks.cjs', 'proof.cjs', 'guide.md'].map((file) => [file, sha(read(file))])),
   });
@@ -687,7 +687,7 @@ test('pack writes style.json, proves each mark from the staged copy, then instal
 test('pack copies a required kit.js into lib/, and the pack checks from a clean copy', async (t) => {
   const { dir, env } = tempHome(t);
   const author = project(t, {
-    'marks.js': "const { path } = require('artifex/styles/kit.js');\n"
+    'marks.js': "const { path } = require('art/styles/kit.js');\n"
       + "// A crease along (x0, y0)-(x1, y1).\nfunction crease(g, x0, y0, x1, y1) { g.strokeStyle = '#432'; path(g, [[x0, y0], [x1, y1]], false); g.stroke(); }\nmodule.exports = { crease };\n",
     'proof.js': 'module.exports = { crease: { box: [0, 0, 40, 40], draw(g, marks) { marks.crease(g, 5, 5, 35, 35); } } };\n',
     'guide.md': GUIDE,
@@ -697,7 +697,7 @@ test('pack copies a required kit.js into lib/, and the pack checks from a clean 
   const read = (file) => fs.readFileSync(path.join(folder, file), 'utf8');
   assert.deepEqual(Object.keys(JSON.parse(read('style.json')).files).sort(), ['guide.md', 'lib/kit.js', 'marks.cjs', 'proof.cjs']);
   assert.match(read('marks.cjs'), /^const \{ path \} = require\("\.\/lib\/kit\.js"\);/);
-  assert.match(read('lib/kit.js'), /require\("artifex\/core\/geom\.js"\)/);
+  assert.match(read('lib/kit.js'), /require\("art\/core\/geom\.js"\)/);
   assert.doesNotMatch(read('lib/kit.js'), /\.\.\/core\//, 'lib/kit.js reaches no library path');
 
   // A clean copy in another home, with the author's project gone, trusts and checks.
@@ -720,7 +720,7 @@ test('pack refuses by name and writes nothing', async (t) => {
   // A name is a folder under styles/, so one that climbs out of it is refused before it forms a path.
   const escaped = '../../' + path.basename(dir) + '-escape';
   for (const name of [escaped, '..', 'a/b', 'a\\b', path.join(dir, 'abs')]) await refused({ name }, /the name must be lowercase kebab-case/);
-  assert.equal(fs.existsSync(path.join(dir, escaped.slice(3))), false, 'nothing is written beside ARTIFEX_HOME');
+  assert.equal(fs.existsSync(path.join(dir, escaped.slice(3))), false, 'nothing is written beside ART_HOME');
   await refused({ guide: path.join(author, 'thin.md') }, /thin\.md has no "## What makes it read as" heading; a guide has "# <title>", then "## What makes it read as", "## Marks", "## Creative direction", "## Pitfalls", in that order$/);
   await refused({ proof: path.join(author, 'marks.js') }, /^Error: pack: --proof names the module of mark functions itself; a proof is a file of its own$/);
   await refused({ marks: path.join(author, 'absent.js') }, /^Error: pack: cannot load .*absent\.js: /);
@@ -757,7 +757,7 @@ test('Windows device names are refused as a pack name and in every style.json pa
   const devices = ['con', 'prn', 'aux', 'nul', 'conin$', 'conout$', 'lpt0', ...'123456789'.split('').flatMap((n) => ['com' + n, 'lpt' + n])];
   const superscripts = ['com¹', 'com²', 'com³', 'lpt¹', 'lpt²', 'lpt³'];
   const manifest = (name, file = 'dots.js') => ({
-    stylePack: 2, name, title: 'Dots', version: '1.0.0', artifex: VERSION, summary: 'Dots.', guide: 'guide.md', module: 'marks.cjs', proof: 'proof.cjs', marks: ['dots'],
+    stylePack: 2, name, title: 'Dots', version: '1.0.0', art: VERSION, summary: 'Dots.', guide: 'guide.md', module: 'marks.cjs', proof: 'proof.cjs', marks: ['dots'],
     files: Object.fromEntries(['marks.cjs', 'guide.md', 'proof.cjs', file].map((one) => [one, 'a'.repeat(64)])),
   });
   const { dir, env } = tempHome(t);
@@ -817,13 +817,13 @@ test('pack refuses a helper whose lib/ name style.json would refuse before stagi
 test('pack removes its own output when a mark is not proved, and keeps the pack it would replace', async (t) => {
   const { dir, env } = tempHome(t);
   // Each call moves the dash, so the second run can never match the first.
-  const restless = MARKS.replace('g.moveTo(x0, y0)', 'globalThis.__artifexRestless = (globalThis.__artifexRestless || 0) + 1; g.moveTo(x0 + globalThis.__artifexRestless % 2, y0)');
+  const restless = MARKS.replace('g.moveTo(x0, y0)', 'globalThis.__artRestless = (globalThis.__artRestless || 0) + 1; g.moveTo(x0 + globalThis.__artRestless % 2, y0)');
   const author = authored(t, { 'marks.js': restless.replace('./lib/ink.js', './ink.js') });
-  t.after(() => { delete globalThis.__artifexRestless; });
+  t.after(() => { delete globalThis.__artRestless; });
   const options = { marks: path.join(author, 'marks.js'), proof: path.join(author, 'proof.js'), name: 'restless', guide: path.join(author, 'guide.md'), summary: 'Never still.' };
   await assert.rejects(styles.pack(options, env, quiet),
     /^Error: pack: restless: nothing was installed, since the proof of dash draws differently the second time, from call 3: \["moveTo",\d+,5\] then \["moveTo",\d+,5\]$/);
-  assert.deepEqual(fs.readdirSync(dir), [], 'nothing is left in ARTIFEX_HOME');
+  assert.deepEqual(fs.readdirSync(dir), [], 'nothing is left in ART_HOME');
 
   const old = makePack(dir, 'restless');
   styles.trust('restless', env, quiet);
@@ -871,7 +871,7 @@ test('pack --replace restores the old pack and its trust when installing the new
 });
 
 test('kit soft: draws into a small buffer under the canvas transform, clipped to the box and backed as the target, and lays it back at full size, smoothed, on one lattice as the patch moves; refuses scale 1; a collapsed box draws nothing', () => {
-  const { soft } = require('../skills/artifex/styles/kit.js');
+  const { soft } = require('../skills/art/styles/kit.js');
   const surface = (canvas) => {
     const log = [];
     let smooth = false, m = { a: 2, b: 0, c: 0, d: 2, e: 10, f: 0 };
@@ -938,7 +938,7 @@ test('kit soft: draws into a small buffer under the canvas transform, clipped to
 });
 
 test('kit bristles: a wet stroke is one unbroken run per hair, a dry one breaks past its dry point, a collapsed spine draws nothing', () => {
-  const { bristles } = require('../skills/artifex/styles/kit.js');
+  const { bristles } = require('../skills/art/styles/kit.js');
   const { rng } = require('../core/rand.js');
   // A level spine 200 long, resampled every 2 units: 101 stations.
   const spine = [[0, 0], [200, 0]];
@@ -958,7 +958,7 @@ test('kit bristles: a wet stroke is one unbroken run per hair, a dry one breaks 
 });
 
 test('kit valueKey, perceptualPalette and notan: lightness lands in the key, contrast reaches the ground, shares count every sample', () => {
-  const { valueKey, perceptualPalette, notan } = require('../skills/artifex/styles/kit.js');
+  const { valueKey, perceptualPalette, notan } = require('../skills/art/styles/kit.js');
   const { oklch, contrast } = require('../core/colour.js');
   const L = (c) => oklch(c)[0];
   const tol = 0.01; // hex rounding
@@ -1025,7 +1025,7 @@ function along(lines, d) {
 }
 
 test('kit upTo: whole lines before the share, the one it ends in up to a point index, core grow\'s tip there, and a share that is no number refused', () => {
-  const { upTo } = require('../skills/artifex/styles/kit.js');
+  const { upTo } = require('../skills/art/styles/kit.js');
   const lines = [[[0, 0], [10, 0]], [[0, 10], [0, 14], [0, 20]]];
   assert.deepEqual(upTo(lines, 0.75, 'x'), { line: 1, at: 1 + 1 / 6, points: [[0, 10], [0, 14], [0, 15]], tip: [0, 15], heading: Math.PI / 2 });
   assert.deepEqual(upTo(lines, 0, 'x'), { line: 0, at: 0, points: [[0, 0]], tip: [0, 0], heading: 0 });
@@ -1036,7 +1036,7 @@ test('kit upTo: whole lines before the share, the one it ends in up to a point i
 });
 
 test('kit stageTimes: cost and change share the seconds in order, adding up to the total, with no stage under the floor or over the ceiling', async (t) => {
-  const { stageTimes } = require('../skills/artifex/styles/kit.js');
+  const { stageTimes } = require('../skills/art/styles/kit.js');
   const stages = (list) => list.map(([cost, change]) => ({ cost, change }));
   const lasts = (timed) => timed.map((s) => s.end - s.start);
   const near = (got, want, why) => assert.ok(got.length === want.length && got.every((v, i) => Math.abs(v - want[i]) < 1e-9), `${why || ''} ${got} is not ${want}`);
@@ -1092,7 +1092,7 @@ test('drawPng refuses a canvas whose toBlob returns null by name instead of read
   const canvas = { getContext: () => ({}), toBlob: (done) => done(null) };
   const piece = { validate: (p) => p, atBox: (p) => p, solve: () => ({ stages: {}, manifest: {} }) };
   const saved = { window: global.window, document: global.document };
-  global.window = { __artifex: { piece, examples: { demo: { size: { w: 4, h: 2 } } }, render: { drawFrame: () => 0 } } };
+  global.window = { __art: { piece, examples: { demo: { size: { w: 4, h: 2 } } }, render: { drawFrame: () => 0 } } };
   global.document = { createElement: () => canvas };
   try {
     await assert.rejects(styles.drawPng('demo', 1, 0, 8, null), { message: 'styles: the browser could not encode a 8 x 4 PNG of demo; nothing was written' });
@@ -1102,7 +1102,7 @@ test('drawPng refuses a canvas whose toBlob returns null by name instead of read
 });
 
 test('kit batchReveal: Path2D chunk caching builds each finished bucket once and cuts stroke calls across progressive frames', () => {
-  const { batchReveal } = require('../skills/artifex/styles/kit.js');
+  const { batchReveal } = require('../skills/art/styles/kit.js');
   const savedPath2D = globalThis.Path2D;
   let path2dBuilds = 0;
   let path2dMoves = 0;
@@ -1195,7 +1195,7 @@ test('kit batchReveal: Path2D chunk caching builds each finished bucket once and
 });
 
 test('kit batchReveal: falls back to direct subpaths on VectorSurface, recordMarks, proofSurface and fakeCanvas even when globalThis.Path2D is defined', () => {
-  const { batchReveal } = require('../skills/artifex/styles/kit.js');
+  const { batchReveal } = require('../skills/art/styles/kit.js');
   const { VectorSurface } = require('../core/surface-vector.js');
   const { recordMarks } = require('../tools/contact-sheet.js');
   const { fakeCanvas } = require('./fake-media.js');
@@ -1291,7 +1291,7 @@ test('kit batchReveal: falls back to direct subpaths on VectorSurface, recordMar
 });
 
 test('kit batchReveal: AABB viewport culling, widthStep quantization, ease, alpha composition, closed/prepared/degenerate strokes and refusals', () => {
-  const { batchReveal } = require('../skills/artifex/styles/kit.js');
+  const { batchReveal } = require('../skills/art/styles/kit.js');
   const { preparePath } = require('../core/path.js');
   const { VectorSurface } = require('../core/surface-vector.js');
 
@@ -1462,7 +1462,7 @@ test('styles --json: list, check and pack print one compact record on stdout and
   const { dir } = tempHome(t);
   const author = authored(t);
   const run = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'tools', 'styles.js'), ...args],
-    { cwd: ROOT, encoding: 'utf8', env: { ...process.env, ARTIFEX_HOME: dir }, timeout: 120000 });
+    { cwd: ROOT, encoding: 'utf8', env: { ...process.env, ART_HOME: dir }, timeout: 120000 });
   const one = (r) => {
     const lines = r.stdout.split('\n').filter(Boolean);
     assert.equal(lines.length, 1, 'exactly one line on stdout, got ' + JSON.stringify(r.stdout.slice(0, 400)));
@@ -1478,7 +1478,7 @@ test('styles --json: list, check and pack print one compact record on stdout and
   assert.match(packed.stderr, /^pack pointillism: 4 files in [^\n]+\n(?:[^\n]*\n)*Trusted pointillism 1\.0\.0 /);
   const checked = run('check', 'pointillism', '--json');
   assert.equal(checked.status, 0, checked.stderr);
-  assert.deepEqual(one(checked), { ok: true, tool: 'styles', command: 'check', name: 'pointillism', source: 'installed', version: '1.0.0', folder, files, marks: ['dots', 'dash'], artifex: VERSION });
+  assert.deepEqual(one(checked), { ok: true, tool: 'styles', command: 'check', name: 'pointillism', source: 'installed', version: '1.0.0', folder, files, marks: ['dots', 'dash'], art: VERSION });
   assert.match(checked.stderr, /^check pointillism: 4 files match style\.json, trusted/);
   const listed = run('--json');
   assert.equal(listed.status, 0, listed.stderr);
@@ -1507,7 +1507,7 @@ test('styles usage names every flag pack requires', () => {
   assert.doesNotMatch(styles.USAGE, /\n/, 'one line, so a refusal record takes its flags from it');
 });
 
-test('styles: packArgs refuses duplicate, empty, or flag-as-value options, main supports --help --json, and artifex-engine imports work', async (t) => {
+test('styles: packArgs refuses duplicate, empty, or flag-as-value options, main supports --help --json, and @oscinium/art imports work', async (t) => {
   const base = ['marks.js', '--proof', 'p.js', '--name', 'dots', '--guide', 'g.md', '--summary', 'Dots.'];
   for (const [args, pattern] of [
     [[...base, '--name', 'other'], /styles pack: give --name only once/],
@@ -1535,20 +1535,20 @@ test('styles: packArgs refuses duplicate, empty, or flag-as-value options, main 
     assert.match(rec.usage, want, args.join(' '));
   }
 
-  // packSources normalizes artifex-engine/core and artifex-engine/styles/kit imports cleanly.
+  // packSources normalizes @oscinium/art/core and @oscinium/art/styles/kit imports cleanly.
   const dir = project(t, {
-    'marks.js': "const { lerp } = require('artifex-engine/core/num');\nconst K = require('artifex-engine/styles/kit');\nmodule.exports = { dot(g, x, y) { K.path(g, [[lerp(x, x, 0), y], [x + 2, y]], false); g.stroke(); } };\n",
+    'marks.js': "const { lerp } = require('@oscinium/art/core/num');\nconst K = require('@oscinium/art/styles/kit');\nmodule.exports = { dot(g, x, y) { K.path(g, [[lerp(x, x, 0), y], [x + 2, y]], false); g.stroke(); } };\n",
     'proof.js': 'module.exports = { dot: { box: [0, 0, 10, 10], draw(g, m) { m.dot(g, 1, 1); } } };\n',
   });
   const sources = styles.packSources([[path.join(dir, 'marks.js'), 'marks.cjs'], [path.join(dir, 'proof.js'), 'proof.cjs']]);
-  assert.match(sources['marks.cjs'], /require\("artifex\/core\/num\.js"\)/);
+  assert.match(sources['marks.cjs'], /require\("art\/core\/num\.js"\)/);
   assert.match(sources['marks.cjs'], /require\("\.\/lib\/kit\.js"\)/);
   assert.ok('lib/kit.js' in sources);
 
   // The painting sheet and the path tracer load by the names package.json exports, in a pack and in a piece, and bring what they require.
   const made = project(t, {
-    'marks.js': "const { sheet } = require('artifex-engine/styles/paint');\nconst { stage } = require('artifex-engine/styles/render');\nmodule.exports = { sheet, stage };\n",
-    'piece.cjs': "const { sheet } = require('artifex-engine/styles/paint');\nconst { stage } = require('artifex-engine/styles/render');\nconst P = require('artifex/styles/paint.js'), S = require('artifex/styles/render.js');\nmodule.exports = { name: 'names', size: { w: 9, h: 9 }, time: null, outputs: ['raster'], state: () => ({ same: sheet === P.sheet && stage === S.stage }), draw(g) { g.fillRect(0, 0, 9, 9); } };\n",
+    'marks.js': "const { sheet } = require('@oscinium/art/styles/paint');\nconst { stage } = require('@oscinium/art/styles/render');\nmodule.exports = { sheet, stage };\n",
+    'piece.cjs': "const { sheet } = require('@oscinium/art/styles/paint');\nconst { stage } = require('@oscinium/art/styles/render');\nconst P = require('art/styles/paint.js'), S = require('art/styles/render.js');\nmodule.exports = { name: 'names', size: { w: 9, h: 9 }, time: null, outputs: ['raster'], state: () => ({ same: sheet === P.sheet && stage === S.stage }), draw(g) { g.fillRect(0, 0, 9, 9); } };\n",
   });
   const packed = styles.packSources([[path.join(made, 'marks.js'), 'marks.cjs']]);
   assert.match(packed['marks.cjs'], /require\("\.\/lib\/paint\.js"\)[^]*require\("\.\/lib\/render\.js"\)/);

@@ -65,16 +65,16 @@ test('film: a film goes under out/, beside an external piece, or where --out say
   assert.equal(fixture.name, fixture.external.names[0]);
   assert.equal(fixture.file, path.join(ROOT, 'out', 'pieces', 'tests', 'fixtures', 'noise-film.mp4'),
     'a piece inside the library films under out/pieces/, never into its tracked folder');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'mine.cjs'), "module.exports={name:'mine',size:{w:20,h:20},draw(){}};");
   assert.equal(filmTarget(parseArgs(['./mine.cjs']), dir).file, path.join(dir, 'mine.mp4'), 'a piece outside the library films beside itself');
-  // An empty ARTIFEX_HOME, so an installed pack cannot change the unknown-name hint.
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-home-'));
-  const saved = process.env.ARTIFEX_HOME;
-  process.env.ARTIFEX_HOME = home;
+  // An empty ART_HOME, so an installed pack cannot change the unknown-name hint.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-home-'));
+  const saved = process.env.ART_HOME;
+  process.env.ART_HOME = home;
   t.after(() => {
-    if (saved === undefined) delete process.env.ARTIFEX_HOME; else process.env.ARTIFEX_HOME = saved;
+    if (saved === undefined) delete process.env.ART_HOME; else process.env.ART_HOME = saved;
     fs.rmSync(home, { recursive: true, force: true });
   });
   assert.throws(() => filmTarget(parseArgs(['constructor']), cwd),
@@ -102,7 +102,7 @@ test('film: --reframe reads a box timeline written t:WxH,... and atBox refuses o
   assert.throws(() => filmTarget(parseArgs(['readout', '--reframe', '0:960x640,1:640x640']), cwd), /film: --reframe: readout cannot play that box timeline: readout declares no boxes/);
   // The page selects the piece, then plays it along the timeline, before its film() runs.
   const calls = [];
-  globalThis.window = { __artifex: {
+  globalThis.window = { __art: {
     select: (name) => calls.push(['select', name]),
     setReframe: (k) => calls.push(['setReframe', k]),
     film: async () => { calls.push(['film']); return { bytes: 1, blob: new Blob([new Uint8Array(1)]) }; },
@@ -128,7 +128,7 @@ test('film: --seed films at that seed: the page sets it after select, which rese
   assert.equal(filmTarget(parseArgs(['readout', '--seed', '7', '--out', 'mine.mp4']), cwd).file, path.join(cwd, 'mine.mp4'), '--out names the file whatever the seed');
   assert.equal(filmTarget(parseArgs(['refit', '--seed', '0', '--reframe', '0:1280x720,1:405x720']), cwd).seed, 0, 'seed 0 is a seed');
   const calls = [];
-  globalThis.window = { __artifex: {
+  globalThis.window = { __art: {
     select: (name) => calls.push(['select', name]),
     setSeed: (s) => calls.push(['setSeed', s]),
     film: async () => { calls.push(['film']); return { bytes: 1, blob: new Blob([new Uint8Array(1)]) }; },
@@ -136,15 +136,15 @@ test('film: --seed films at that seed: the page sets it after select, which rese
   try {
     await exportInPage('readout', {}, null, null, 7);
     assert.deepEqual(calls, [['select', 'readout'], ['setSeed', 7], ['film']]);
-  } finally { delete globalThis.window; delete globalThis.__artifexFilmBytes; }
+  } finally { delete globalThis.window; delete globalThis.__artFilmBytes; }
   // exportFilm carries the target's seed into the page.
   const reply = JSON.stringify({ report: { bytes: 1 }, length: 1, sound: null });
   const sent = [];
   const client = { send: async (method, { expression }) => {
     sent.push(expression);
-    if (expression.startsWith('(async () => (globalThis.__artifexValue')) return { result: { value: reply.length } };
-    if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value: reply } };
-    if (expression.startsWith('fetch(')) return { result: { value: await vm.runInNewContext(expression, { fetch, __artifexFilmBytes: Buffer.from('a') }) } };
+    if (expression.startsWith('(async () => (globalThis.__artValue')) return { result: { value: reply.length } };
+    if (expression.startsWith('globalThis.__artValue.slice')) return { result: { value: reply } };
+    if (expression.startsWith('fetch(')) return { result: { value: await vm.runInNewContext(expression, { fetch, __artFilmBytes: Buffer.from('a') }) } };
     return { result: { value: true } };
   } };
   const edge = async (page, browser, work) => work(client, { errors: [], version: { Browser: 'stub' } });
@@ -166,7 +166,7 @@ test('film: --set films at that setting: checked before Edge starts, sent to the
     [['drift', '--set', 'reach=100', '--session', 'x.session.json'], /^film: give --set only for a timed piece/],
   ]) assert.throws(() => filmTarget(parseArgs(args), cwd), (e) => why.test(e.message), args.join(' '));
   const calls = [];
-  globalThis.window = { __artifex: {
+  globalThis.window = { __art: {
     select: (name) => calls.push(['select', name]),
     setSeed: (s) => calls.push(['setSeed', s]),
     setParams: (values) => calls.push(['setParams', values]),
@@ -175,12 +175,12 @@ test('film: --set films at that setting: checked before Edge starts, sent to the
   try {
     await exportInPage('drift', {}, null, null, 7, null, target.params);
     assert.deepEqual(calls, [['select', 'drift'], ['setSeed', 7], ['setParams', { reach: 200.5, turn: 0.25 }], ['film']]);
-  } finally { delete globalThis.window; delete globalThis.__artifexFilmBytes; }
+  } finally { delete globalThis.window; delete globalThis.__artFilmBytes; }
 });
 
 test('film: a saved session goes to the page before select, so the film is the session\'s, and exportFilm carries it to the page', async () => {
   const calls = [];
-  globalThis.window = { __artifex: {
+  globalThis.window = { __art: {
     session: (file, name) => calls.push(['session', file.piece, name]),
     select: (name) => calls.push(['select', name]),
     film: async () => { calls.push(['film']); return { bytes: 1, blob: new Blob([new Uint8Array(1)]) }; },
@@ -188,14 +188,14 @@ test('film: a saved session goes to the page before select, so the film is the s
   try {
     await exportInPage('play-piece', {}, null, null, null, { file: { piece: 'play-piece' }, name: 'round.session.json' });
     assert.deepEqual(calls, [['session', 'play-piece', 'round.session.json'], ['select', 'play-piece'], ['film']]);
-  } finally { delete globalThis.window; delete globalThis.__artifexFilmBytes; }
+  } finally { delete globalThis.window; delete globalThis.__artFilmBytes; }
   const reply = JSON.stringify({ report: { bytes: 1 }, length: 1, sound: null });
   const sent = [];
   const client = { send: async (method, { expression }) => {
     sent.push(expression);
-    if (expression.startsWith('(async () => (globalThis.__artifexValue')) return { result: { value: reply.length } };
-    if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value: reply } };
-    if (expression.startsWith('fetch(')) return { result: { value: await vm.runInNewContext(expression, { fetch, __artifexFilmBytes: Buffer.from('a') }) } };
+    if (expression.startsWith('(async () => (globalThis.__artValue')) return { result: { value: reply.length } };
+    if (expression.startsWith('globalThis.__artValue.slice')) return { result: { value: reply } };
+    if (expression.startsWith('fetch(')) return { result: { value: await vm.runInNewContext(expression, { fetch, __artFilmBytes: Buffer.from('a') }) } };
     return { result: { value: true } };
   } };
   const edge = async (page, browser, work) => work(client, { errors: [], version: { Browser: 'stub' } });
@@ -208,7 +208,7 @@ test('film: the page function selects the piece, passes the options to the page\
   const bytes = new Uint8Array(70000).map((_, i) => (i * 7) % 256);
   const calls = [];
   globalThis.window = {
-    __artifex: {
+    __art: {
       select: (name) => calls.push(['select', name]),
       film: async (opts) => { calls.push(['film', opts]); return { bytes: bytes.length, frames: 3, blob: new Blob([bytes]) }; },
     },
@@ -219,21 +219,21 @@ test('film: the page function selects the piece, passes the options to the page\
     assert.deepEqual(result.report, { bytes: bytes.length, frames: 3 }, 'the blob stays in the page');
     assert.equal(result.length, bytes.length, 'returns byte length instead of a whole-file base64 string');
     assert.equal('data' in result, false, 'no whole-file base64 string crosses evaluateInPieces');
-    assert.equal(Buffer.compare(Buffer.from(globalThis.__artifexFilmBytes), Buffer.from(bytes)), 0);
-  } finally { delete globalThis.window; delete globalThis.__artifexFilmBytes; }
+    assert.equal(Buffer.compare(Buffer.from(globalThis.__artFilmBytes), Buffer.from(bytes)), 0);
+  } finally { delete globalThis.window; delete globalThis.__artFilmBytes; }
 });
 
-test('film: readFilmBytes accepts one authenticated binary POST, rejects incomplete films and clears __artifexFilmBytes', async () => {
+test('film: readFilmBytes accepts one authenticated binary POST, rejects incomplete films and clears __artFilmBytes', async () => {
   const payload = Buffer.alloc(5 * 1024 * 1024 + 7);
   for (let i = 0; i < payload.length; i++) payload[i] = i % 256;
   const transfer = async (bytes, length, post = fetch) => {
-    const page = vm.createContext({ __artifexFilmBytes: bytes, fetch: post });
+    const page = vm.createContext({ __artFilmBytes: bytes, fetch: post });
     const client = { send: async (_, { expression }) => {
       assert.ok(expression.length < 512, 'CDP carries only control messages');
       return { result: { value: await vm.runInContext(expression, page) } };
     } };
     try { return await readFilmBytes(client, length); }
-    finally { assert.equal('__artifexFilmBytes' in page, false, 'the page lets go of the film'); }
+    finally { assert.equal('__artFilmBytes' in page, false, 'the page lets go of the film'); }
   };
   const got = await transfer(payload, payload.length, async (url, opts) => {
     assert.equal(new URL(url).hostname, '127.0.0.1');
@@ -254,7 +254,7 @@ test('film: readFilmBytes accepts one authenticated binary POST, rejects incompl
 });
 
 test('film: the command writes the film and its report and prints one line; a film cut short writes nothing', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const report = {
     frames: 24, width: 1920, height: 1080, seconds: 1, bytes: 5, conversion: 'encoder', convertMs: 1, drawMs: 2, totalMs: 3, realtime: 0.33,
@@ -280,7 +280,7 @@ test('film: the command writes the film and its report and prints one line; a fi
 });
 
 test('film and still: a save that is stopped or cannot replace the old file leaves that one as it was, and names the new one', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-save-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-save-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   t.mock.method(console, 'log', () => {});
   const report = { frames: 24, width: 1920, height: 1080, seconds: 1, bytes: 8, conversion: 'encoder', convertMs: 1, drawMs: 2, totalMs: 3, realtime: 0.33 };
@@ -333,7 +333,7 @@ test('film and still: a save that is stopped or cannot replace the old file leav
 });
 
 test('film and still: a strip or captions that cannot be saved leave the earlier ones, and none is written through a link', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-beside-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-beside-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   for (const name of ['log', 'error']) t.mock.method(console, name, () => {});
   const at = (name) => path.join(dir, name), read = (name) => fs.readFileSync(at(name), 'utf8');
@@ -370,7 +370,7 @@ test('film and still: a strip or captions that cannot be saved leave the earlier
 
 test('a save follows a real link to the file it names, makes one not there yet, and can replace the link itself', (t) => {
   const { saveWhole } = require('../tools/lib/save.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-links-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-links-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const at = (name) => path.join(dir, name), read = (name) => fs.readFileSync(at(name), 'utf8'), linked = (name) => fs.lstatSync(at(name)).isSymbolicLink();
   try { fs.symlinkSync('old.txt', at('to-old')); } catch (e) {
@@ -401,7 +401,7 @@ test('a save follows a real link to the file it names, makes one not there yet, 
 });
 
 test('film: the save lists each look npm run seeds has not drawn since the piece changed in its report, and states them in one stderr line', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-looks-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-looks-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const piece = path.join(dir, 'looks-film.cjs');
   fs.copyFileSync(path.join(__dirname, 'fixtures', 'looks-film.cjs'), piece);
@@ -432,7 +432,7 @@ test('film: the save lists each look npm run seeds has not drawn since the piece
     assert.ok(fs.existsSync(path.join(dir, 'looks-film.mp4')), 'the film is saved whatever the looks');
     assert.equal(out.length, 1, 'stdout keeps its one summary line');
     // One state line, no command and no advice, ending on where films.md defines the looks.
-    assert.match(errors[0], /\. Looks: .*skills\/artifex\/reference\/films\.md#look-at-a-film$/);
+    assert.match(errors[0], /\. Looks: .*skills\/art\/reference\/films\.md#look-at-a-film$/);
     assert.deepEqual(errors.map(withoutDoc), ['film: looks: 3 missing (seeds, shots, sound), 0 stale, 3 fresh (frames, at, loupe)']);
     // Strips at the piece's own seed and box do not count for a film at seed 7 along a box timeline.
     await film(report, ['--seed', '7', '--reframe', '0:320x180, 1:180x180']);
@@ -484,7 +484,7 @@ test('film: the save lists each look npm run seeds has not drawn since the piece
 });
 
 test('film: an edit to a local module the piece requires, even through another, makes its strips stale', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-helped-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-helped-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'lib'));
   const piece = path.join(dir, 'looks-helped.cjs'), ground = path.join(dir, 'lib', 'ground.js'), tone = path.join(dir, 'lib', 'tone.js');
@@ -516,7 +516,7 @@ test('film: an edit to a local module the piece requires, even through another, 
 });
 
 test('film: an edit to a helper the piece requires from a sibling folder makes its strips stale', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-sibling-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-sibling-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   for (const sub of ['pieces', 'lib']) fs.mkdirSync(path.join(dir, sub));
   const pieces = path.join(dir, 'pieces'), piece = path.join(pieces, 'looks-sibling.cjs'), helper = path.join(dir, 'lib', 'helper.js');
@@ -547,7 +547,7 @@ test('film: a newer library core module a piece reaches by relative require leav
   const { loadExternal } = require('../tools/piece-input.js');
   const out = path.join(__dirname, '..', 'out');
   fs.mkdirSync(out, { recursive: true });
-  const dir = fs.mkdtempSync(path.join(out, 'artifex-film-library-'));
+  const dir = fs.mkdtempSync(path.join(out, 'art-film-library-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const piece = path.join(dir, 'looks-library.cjs'), core = path.join(ROOT, 'core', 'num.js');
   fs.writeFileSync(piece, "require('../../core/num.js');\n" + fs.readFileSync(path.join(__dirname, 'fixtures', 'looks-film.cjs'), 'utf8')
@@ -563,7 +563,7 @@ test('film: a newer library core module a piece reaches by relative require leav
 
 test('film: the looks build the piece once, however many contact lists its state offers', async (t) => {
   const { loadExternal } = require('../tools/piece-input.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-builds-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-builds-'));
   t.after(() => { fs.rmSync(dir, { recursive: true, force: true }); delete globalThis.__filmBuilds; });
   const piece = path.join(dir, 'looks-builds.cjs');
   fs.writeFileSync(piece, fs.readFileSync(path.join(__dirname, 'fixtures', 'looks-film.cjs'), 'utf8').replace("name: 'looks-film',", "name: 'looks-builds',"
@@ -576,7 +576,7 @@ test('film: the looks build the piece once, however many contact lists its state
 });
 
 test('film: a ../shared helper the export bundles makes strips stale, and one gone by the save is skipped with the report still written', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-shared-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-shared-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   for (const sub of ['pieces', 'shared']) fs.mkdirSync(path.join(dir, sub));
   const pieces = path.join(dir, 'pieces'), piece = path.join(pieces, 'looks-shared.cjs'), helper = path.join(dir, 'shared', 'tone.js');
@@ -621,7 +621,7 @@ const caseSkip = () => {
 
 test('film: loadExternal runs one helper required under two spellings once, so both share its state', { skip: caseSkip() }, (t) => {
   const { loadExternal, slash } = require('../tools/piece-input.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-spell-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-spell-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'helper.cjs'), 'module.exports = { count: 0 };\n');
   const base = slash(path.join(ROOT, 'core')) + '/';
@@ -637,7 +637,7 @@ test('film: loadExternal runs one helper required under two spellings once, so b
 
 test('film: a piece reaching core through a miscased path still bundles core as library modules', { skip: caseSkip() }, (t) => {
   const { loadExternal, slash } = require('../tools/piece-input.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-case-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-case-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const seen = [];
   for (const folder of ['core', 'CORE']) {
@@ -656,7 +656,7 @@ const listedPiece = (name, needs = '') => needs + `\nmodule.exports = { name: '$
 
 test('film: loadExternal takes one piece listed under two differently cased spellings as one piece', { skip: caseSkip() }, (t) => {
   const { loadExternal } = require('../tools/piece-input.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-named-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-named-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'piece.cjs'), listedPiece('named-twice'));
   const loaded = loadExternal(['piece.cjs', 'PIECE.cjs'], dir);
@@ -667,7 +667,7 @@ test('film: loadExternal takes one piece listed under two differently cased spel
 
 test('film: loadExternal takes one piece listed under a link and its target as one piece', (t) => {
   const { loadExternal } = require('../tools/piece-input.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-named-link-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-named-link-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'piece.cjs'), listedPiece('named-linked'));
   try { fs.symlinkSync(path.join(dir, 'piece.cjs'), path.join(dir, 'alias.cjs')); } catch (error) { return t.skip('no symbolic links here: ' + error.code); }
@@ -680,7 +680,7 @@ test('film: loadExternal takes one piece listed under a link and its target as o
 
 test('film: a confined load passes a listed file reached through a miscased spelling', { skip: caseSkip() }, (t) => {
   const { loadExternal } = require('../tools/piece-input.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-confine-case-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-confine-case-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'helper.cjs'), 'module.exports = 1;\n');
   fs.writeFileSync(path.join(dir, 'piece.cjs'), listedPiece('confined-case', "require('./HELPER.cjs');"));
@@ -695,7 +695,7 @@ test('film: a confined load passes a listed file reached through a miscased spel
 
 test('film: a confined load checks a link by the file it reaches', (t) => {
   const { loadExternal } = require('../tools/piece-input.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-confine-link-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-confine-link-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'helper.cjs'), 'module.exports = 1;\n');
   fs.writeFileSync(path.join(dir, 'unlisted.cjs'), 'module.exports = 2;\n');
@@ -715,7 +715,7 @@ const folderLink = (target, link) => fs.symlinkSync(target, link, process.platfo
 
 test('film: loadExternal takes one piece listed under a folder link and its target as one piece', (t) => {
   const { loadExternal } = require('../tools/piece-input.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-named-folder-link-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-named-folder-link-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'real'));
   fs.writeFileSync(path.join(dir, 'real', 'piece.cjs'), listedPiece('named-folder-linked'));
@@ -729,7 +729,7 @@ test('film: loadExternal takes one piece listed under a folder link and its targ
 
 test('film: a confined load checks a file reached through a folder link by the file it reaches', (t) => {
   const { loadExternal } = require('../tools/piece-input.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-confine-folder-link-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-confine-folder-link-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'real'));
   fs.writeFileSync(path.join(dir, 'real', 'helper.cjs'), 'module.exports = 1;\n');
@@ -743,15 +743,15 @@ test('film: a confined load checks a file reached through a folder link by the f
 });
 
 test('film: a film with sound writes its decoded soundtrack\'s picture beside the report; one without leaves none', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   // The page draws the picture only when the film has sound.
   const drawn = [];
-  globalThis.window = { __artifex: { select() {}, film: async () => ({ bytes: 2, frames: 3, sound: { codec: 'mp4a' }, blob: new Blob([new Uint8Array(2)]) }) } };
+  globalThis.window = { __art: { select() {}, film: async () => ({ bytes: 2, frames: 3, sound: { codec: 'mp4a' }, blob: new Blob([new Uint8Array(2)]) }) } };
   try {
     const { sound } = await exportInPage('readout', {}, null, async (bytes, report) => { drawn.push([bytes.length, report.frames]); return { png: 'AA==' }; });
     assert.deepEqual([sound, drawn], [{ png: 'AA==' }, [[2, 3]]]);
-    globalThis.window.__artifex.film = async () => ({ bytes: 2, blob: new Blob([new Uint8Array(2)]) });
+    globalThis.window.__art.film = async () => ({ bytes: 2, blob: new Blob([new Uint8Array(2)]) });
     assert.equal((await exportInPage('drift', {}, null, () => assert.fail('a silent film is not drawn'))).sound, null);
   } finally { delete globalThis.window; }
   const report = { frames: 24, width: 1920, height: 1080, seconds: 1, bytes: 1, conversion: 'encoder', convertMs: 1, drawMs: 2, totalMs: 3, realtime: 0.33, sound: { codec: 'mp4a' } };
@@ -937,9 +937,9 @@ test('film: exportFilm never builds the piece in Node; the sound picture takes i
   const sent = [];
   const client = { send: async (method, { expression }) => {
     sent.push(expression);
-    if (expression.startsWith('(async () => (globalThis.__artifexValue')) return { result: { value: reply.length } };
-    if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value: reply } };
-    if (expression.startsWith('fetch(')) return { result: { value: await vm.runInNewContext(expression, { fetch, __artifexFilmBytes: Buffer.from('a') }) } };
+    if (expression.startsWith('(async () => (globalThis.__artValue')) return { result: { value: reply.length } };
+    if (expression.startsWith('globalThis.__artValue.slice')) return { result: { value: reply } };
+    if (expression.startsWith('fetch(')) return { result: { value: await vm.runInNewContext(expression, { fetch, __artFilmBytes: Buffer.from('a') }) } };
     return { result: { value: true } };
   } };
   const edge = async (page, browser, work) => work(client, { errors: [], version: { Browser: 'stub' } });
@@ -998,7 +998,7 @@ test('film: the page\'s film report carries plain copies of the exported solve\'
 });
 
 test('film: --against says what changed since an earlier film, and refuses before drawing what it cannot compare', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const film = (frames) => Buffer.from(muxMp4({ video: { width: 64, height: 48, timescale: 30000, delta: 1000, avcC: EDGE_AVCC, samples: Array.from({ length: frames }, (_, i) => ({ data: Uint8Array.of(0, 0, 0, 4, 0x41, i, 0, 9), key: i === 0 })) } }));
   fs.writeFileSync(path.join(dir, 'first.mp4'), film(30));
@@ -1028,7 +1028,7 @@ test('film: --against says what changed since an earlier film, and refuses befor
 });
 
 test('film: the summary line says where the frames were drawn when the report knows, as npm run browser does', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const base = { frames: 24, width: 1920, height: 1080, seconds: 1, bytes: 1, conversion: 'cpu', convertMs: 1, drawMs: 2, totalMs: 3, realtime: 0.33 };
   const lines = [];
@@ -1045,7 +1045,7 @@ test('film: the summary line says where the frames were drawn when the report kn
 });
 
 test('film: a forced film names its condition in its report and first in its summary line', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const report = { frames: 24, width: 1920, height: 1080, seconds: 1, bytes: 3, conversion: 'encoder', convertMs: 1, drawMs: 2, totalMs: 3, realtime: 0.33, sound: { codec: 'Opus' } };
   const lines = [];
@@ -1066,7 +1066,7 @@ test('film: --captions parses vtt|srt|both, validates state.cues.captions fail-f
   assert.equal(parseArgs(['readout', '--captions', 'both']).captions, 'both');
   assert.equal('captions' in parseArgs(['readout']), false, 'no --captions, no key');
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-captions-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-captions-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   // Piece with no captions is refused before Edge starts.
@@ -1111,7 +1111,7 @@ test('film: --captions parses vtt|srt|both, validates state.cues.captions fail-f
 });
 
 test('film: interactive piece declaring play.targets writes -auto.session.json beside the MP4 and records smallTargets in the report and summary', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-auto-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-auto-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const piecePath = path.join(dir, 'auto-film.cjs');
   fs.writeFileSync(piecePath, [
@@ -1157,7 +1157,7 @@ test('film: --fps sets a session film frame rate, validates arguments and target
     [['./game.cjs', '--fps', '30', '--fps', '60'], /film: give --fps only once/],
   ]) assert.throws(() => parseArgs(args), why, args.join(' '));
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-film-fps-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-film-fps-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   // Non-play pieces refuse --fps before Edge starts.
   assert.throws(() => filmTarget(parseArgs(['readout', '--fps', '60']), dir), /film: --fps sets a session film's frame rate, and readout declares no play/);
@@ -1190,7 +1190,7 @@ test('film: --fps sets a session film frame rate, validates arguments and target
 
   // exportInPage forwards { fps } to api.session when present and omits it when absent.
   const calls = [];
-  globalThis.window = { __artifex: {
+  globalThis.window = { __art: {
     session: (...args) => calls.push(['session', ...args]),
     select: (name) => calls.push(['select', name]),
     film: async () => { calls.push(['film']); return { bytes: 1, blob: new Blob([new Uint8Array(1)]) }; },
@@ -1201,16 +1201,16 @@ test('film: --fps sets a session film frame rate, validates arguments and target
     calls.length = 0;
     await exportInPage('smooth', {}, null, null, null, { file: { piece: 'smooth' }, name: 'run.session.json' });
     assert.deepEqual(calls, [['session', { piece: 'smooth' }, 'run.session.json'], ['select', 'smooth'], ['film']]);
-  } finally { delete globalThis.window; delete globalThis.__artifexFilmBytes; }
+  } finally { delete globalThis.window; delete globalThis.__artFilmBytes; }
 
   // exportFilm serializes fps in the session argument.
   const reply = JSON.stringify({ report: { bytes: 1 }, length: 1, sound: null });
   const sent = [];
   const client = { send: async (_method, { expression }) => {
     sent.push(expression);
-    if (expression.startsWith('(async () => (globalThis.__artifexValue')) return { result: { value: reply.length } };
-    if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value: reply } };
-    if (expression.startsWith('fetch(')) return { result: { value: await vm.runInNewContext(expression, { fetch, __artifexFilmBytes: Buffer.from('a') }) } };
+    if (expression.startsWith('(async () => (globalThis.__artValue')) return { result: { value: reply.length } };
+    if (expression.startsWith('globalThis.__artValue.slice')) return { result: { value: reply } };
+    if (expression.startsWith('fetch(')) return { result: { value: await vm.runInNewContext(expression, { fetch, __artFilmBytes: Buffer.from('a') }) } };
     return { result: { value: true } };
   } };
   const edge = async (_page, _browser, work) => work(client, { errors: [], version: { Browser: 'stub' } });

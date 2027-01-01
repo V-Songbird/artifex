@@ -17,7 +17,7 @@ const EXAMPLES = require('../examples/index.js');
 const { greyImage, pngBytes, greys, runStrip } = require('./contact-sheet-helpers.js');
 
 const planFile = (t, views, name = 'plan-film', extra = {}) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-plan-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-plan-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, `${name}.cjs`);
   const cues = { shots: [{ name: 'a', start: 0, end: 10 }, { name: 'b', start: 10, end: 20 }],
@@ -31,13 +31,13 @@ const planFilm = (t, views, name, extra) => validate(loadExternal(planFile(t, vi
 const PAN = Array.from({ length: 20 }, (_, f) => (f < 5 ? { x: 50, y: 25, zoom: 1 } : f < 10 ? { x: 10 * f + 10, y: 25, zoom: 1 } : { x: 0, y: 25, zoom: 1, ...(f === 10 && { cut: true }) }));
 
 const scaffoldFilm = (t, camera, beats, shots = "[['first', 4]]", slots = {}) => {
-  let src = fs.readFileSync(path.join(__dirname, '..', 'skills', 'artifex', 'film-scaffold.cjs'), 'utf8');
+  let src = fs.readFileSync(path.join(__dirname, '..', 'skills', 'art', 'film-scaffold.cjs'), 'utf8');
   for (const [slot, value] of [['SHOTS', shots], ['ELEMENTS', "[{ name: 'a', enter: 0, exit: DUR }]"], ['CAMERA', camera], ['BEATS', beats], ...Object.entries(slots)]) {
     const re = new RegExp(`^const ${slot} = .*;$`, 'm');
     assert.match(src, re, `the scaffold lost its ${slot} slot`);
     src = src.replace(re, `const ${slot} = ${value};`);
   }
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-plan-scaffold-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-plan-scaffold-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'film.cjs'), src);
   return validate(loadExternal('./film.cjs', dir).piece);
@@ -48,7 +48,7 @@ const CUT_SHOTS = [{ name: 'a', start: 0, end: 10 }, { name: 'b', start: 10, end
 const CUT_PAN = Array.from({ length: 30 }, (_, f) => ({ x: f < 10 ? 50 : f < 20 ? 50 + (f - 10) : 59, y: 25, zoom: 1 }));
 const CUT_FOCUS = [{ shot: 'a', in: [20, 25], out: [30, 25] }, { shot: 'b', in: [35, 25], out: [70, 25], jolt: true }, { shot: 'c', out: [80, 25], carry: 'in' }];
 const cutFile = (t, { focus = CUT_FOCUS, views = CUT_PAN, shots = CUT_SHOTS } = {}, name = 'cut-film') => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-cuts-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-cuts-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, `${name}.cjs`);
   fs.writeFileSync(file, `module.exports = { name: '${name}', size: { w: 100, h: 50 }, seed: 1, time: { duration: 3, hz: 10 },`
@@ -729,7 +729,7 @@ test('contact sheet: a --motion strip page catches a local <3% area one-frame pa
 
 test('contact sheet: interactive piece declaring play.targets runs a headless time strip without --session and reports <24px targets', () => {
   const { loadExternal } = require('../tools/piece-input.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-targets-strip-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-targets-strip-'));
   try {
     const file = path.join(dir, 'targets-strip.cjs');
     fs.writeFileSync(file, [
@@ -752,7 +752,7 @@ test('contact sheet: interactive piece declaring play.targets runs a headless ti
     const [cells] = sheetPlans(ext.names, 6, [], ext, null, args.strip);
     assert.equal(cells.length, 6);
     const html = page(ext.names, 6, 1, [], ext, null, args.strip);
-    assert.match(html, /var SESSION = \{"file":\{"artifex"/);
+    assert.match(html, /var SESSION = \{"file":\{"art"/);
     assert.match(html, /"smallTargets":\[\{"name":"pin","label":"Small pin","w":14,"h":14\}\]/);
     assert.match(html, /"presses":\[\{"name":"pad"/);
     const layout = planStrip(ext.piece, { frames: 6 });
@@ -806,7 +806,7 @@ test('contact sheet: --style-reference and contourStats are translation/mirror i
   assert.equal(contourStats({ width: 2, height: 2, data: new Uint8ClampedArray(16) }).share, 0);
 
   // measureStyleReference reuses decode() (.png in Node, .jpg/.webp via Edge callback) and parseArgs validates --style-reference.
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-styleref-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-styleref-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const chunk = (type, d) => {
     const out = Buffer.alloc(12 + d.length);

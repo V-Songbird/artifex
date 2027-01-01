@@ -207,9 +207,9 @@ async function findEdge(explicit, env = process.env, platform = process.platform
   throw new Error('browser: no browser was found at ' + tried.join(' or ') + '; use --edge PATH, EDGE_PATH or CHROME_PATH (no browser is downloaded)');
 }
 
-/** The caller's launch arguments: `--browser-arg` values, then ARTIFEX_BROWSER_ARGS split on spaces. */
+/** The caller's launch arguments: `--browser-arg` values, then ART_BROWSER_ARGS (ARTIFEX_BROWSER_ARGS before 0.8.0) split on spaces. */
 function browserArgs(options, env = process.env) {
-  return [...(options.browserArgs ?? []), ...(env.ARTIFEX_BROWSER_ARGS ?? '').split(/\s+/).filter(Boolean)];
+  return [...(options.browserArgs ?? []), ...(env.ART_BROWSER_ARGS ?? env.ARTIFEX_BROWSER_ARGS ?? '').split(/\s+/).filter(Boolean)];
 }
 
 function untilAbort(promise, signal) {
@@ -326,10 +326,10 @@ const PIECE_CHARS = 1 << 19;
  * the text only until the last piece is read.
  */
 async function evaluateInPieces(client, expression, piece = PIECE_CHARS) {
-  const length = await evaluate(client, '(async () => (globalThis.__artifexValue = JSON.stringify(await (' + expression + '))).length)()');
+  const length = await evaluate(client, '(async () => (globalThis.__artValue = JSON.stringify(await (' + expression + '))).length)()');
   let text = '';
-  for (let at = 0; at < length; at += piece) text += await evaluate(client, 'globalThis.__artifexValue.slice(' + at + ', ' + (at + piece) + ')');
-  await evaluate(client, 'delete globalThis.__artifexValue');
+  for (let at = 0; at < length; at += piece) text += await evaluate(client, 'globalThis.__artValue.slice(' + at + ', ' + (at + piece) + ')');
+  await evaluate(client, 'delete globalThis.__artValue');
   try { return JSON.parse(text); } catch (e) {
     throw new Error('browser: invalid JSON reply from page: ' + e.message, { cause: e });
   }
@@ -433,11 +433,11 @@ async function stopRelaunched(pid) {
 // What removing a profile fails with while stopped processes still hold its files.
 const HELD = ['EBUSY', 'EPERM', 'ENOTEMPTY'];
 
-/** Remove only the owned artifex-browser-* profile, retrying while stopped processes still hold its files. */
+/** Remove only the owned art-browser-* profile, retrying while stopped processes still hold its files. */
 async function removeProfile(profile, { limitMs = PROFILE_MS, rm = fs.rm } = {}) {
   const tempRoot = await fs.realpath(os.tmpdir());
   const relative = path.relative(tempRoot, path.resolve(profile));
-  if (!/^artifex-browser-[^/\\]+$/.test(relative)) throw new Error('refusing cleanup outside the owned temporary profile');
+  if (!/^art(?:ifex)?-browser-[^/\\]+$/.test(relative)) throw new Error('refusing cleanup outside the owned temporary profile');
   const deadline = performance.now() + limitMs;
   for (;;) {
     try { await rm(profile, { recursive: true, force: true }); return; } catch (error) {
@@ -458,7 +458,7 @@ async function removeLeft({ platform = process.platform } = {}) {
   const tempRoot = await fs.realpath(os.tmpdir());
   let removed = 0;
   for (const name of await fs.readdir(tempRoot)) {
-    const [, owner] = /^artifex-browser-(\d+)-/.exec(name) ?? [];
+    const [, owner] = /^art(?:ifex)?-browser-(\d+)-/.exec(name) ?? [];
     if (!owner || running(Number(owner))) continue;
     try { await removeProfile(path.join(tempRoot, name), { limitMs: 0 }); } catch { continue; /* still held: a later launch tries again */ }
     if (++removed === 2) return;
@@ -717,7 +717,7 @@ async function inOneEdge(page, options, work) {
   try {
     server = await servePage(page, options.file);
     const tempRoot = await fs.realpath(os.tmpdir());
-    profile = await fs.mkdtemp(path.join(tempRoot, 'artifex-browser-' + process.pid + '-'));
+    profile = await fs.mkdtemp(path.join(tempRoot, 'art-browser-' + process.pid + '-'));
     removeLeft(options).catch(() => {}); // beside the command's own work
     try {
       child = (options.spawn ?? spawn)(edge, [
@@ -803,7 +803,7 @@ async function inOneEdge(page, options, work) {
   } catch (error) {
     const lost = signal.aborted ? signal.reason.lostGraphics : error.lostGraphics || (graphics?.alone() && LOST);
     failure = lost ? Object.assign(new Error((options.command ?? 'browser') + ': ' + (options.lost ? 'a second' : 'the') + ' browser ' + lost + '; nothing it drew was kept; '
-      + 'run it again, outside any command sandbox, or set ARTIFEX_BROWSER_ARGS=' + RASTER.software[0] + ' to draw in memory'), { lostGraphics: lost })
+      + 'run it again, outside any command sandbox, or set ART_BROWSER_ARGS=' + RASTER.software[0] + ' to draw in memory'), { lostGraphics: lost })
       : new Error(signal.aborted ? signal.reason.message + ' during ' + context.phase
         : error.pageRefusal ? error.message : error.message + ' during ' + context.phase);
     if (error.errorAt) failure.errorAt = error.errorAt;
@@ -817,7 +817,7 @@ async function inOneEdge(page, options, work) {
     const tool = options.command ?? 'browser';
     if (ROOT_REFUSED.test(browserLog)) {
       failure.message += '\n' + tool + ': the browser refuses to run as root with its own sandbox; if this container is the sandbox, '
-        + (tool === 'browser' ? 'pass --browser-arg --no-sandbox or ' : '') + 'set ARTIFEX_BROWSER_ARGS=--no-sandbox (A·R·T never adds it)';
+        + (tool === 'browser' ? 'pass --browser-arg --no-sandbox or ' : '') + 'set ART_BROWSER_ARGS=--no-sandbox (A·R·T never adds it)';
     } else if (sandboxStopped(failure.message, context.phase)) failure.message += '\n' + tool + SANDBOX_HINT;
   } finally {
     clearTimeout(timer);
@@ -945,7 +945,7 @@ async function receiveBinary(client, length) {
     });
     const url = 'http://127.0.0.1:' + server.address().port + token;
     const ok = await evaluate(client, 'fetch(' + JSON.stringify(url)
-      + ', {method:"POST", body:globalThis.__artifexFilmBytes, credentials:"omit", redirect:"error"}).then(r => r.ok)');
+      + ', {method:"POST", body:globalThis.__artFilmBytes, credentials:"omit", redirect:"error"}).then(r => r.ok)');
     if (!ok || !received) throw new Error('film: incomplete binary transfer');
     return bytes;
   } finally {

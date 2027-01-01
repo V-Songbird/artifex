@@ -9,8 +9,8 @@ Read with [the core skill](../SKILL.md) and the [piece API](../../../docs/apis/p
 ## Motion and armature
 
 ```js
-const { ease, tween, shots, shotAt } = require('artifex/core/time.js');
-const { lerp } = require('artifex/core/num.js');
+const { ease, tween, shots, shotAt } = require('art/core/time.js');
+const { lerp } = require('art/core/num.js');
 const SCORE = [['open', 2], ['close', 4]];
 const lift = tween(0.5, 1.3, ease.out);
 ```

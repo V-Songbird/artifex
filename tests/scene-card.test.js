@@ -1,7 +1,7 @@
 'use strict';
 
-// The half of skills/artifex/styles/render.js that traces on a graphics card,
-// skills/artifex/styles/render-gpu.js: what the processor prepares for the card,
+// The half of skills/art/styles/render.js that traces on a graphics card,
+// skills/art/styles/render-gpu.js: what the processor prepares for the card,
 // and that a shot without a card is the same as if it had not been asked for.
 // The card itself needs a browser: tests/fixtures/scene-card.cjs, which says how.
 
@@ -9,8 +9,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 
-const { clay, blob, ball, box, stage } = require('../skills/artifex/styles/render.js');
-const { finer, grids, pairs, strides } = require('../skills/artifex/styles/render-gpu.js');
+const { clay, blob, ball, box, stage } = require('../skills/art/styles/render.js');
+const { finer, grids, pairs, strides } = require('../skills/art/styles/render-gpu.js');
 const { same } = require('./same.js');
 
 test('without a graphics card a shot that asks for one is the shot the processor traces', () => {

@@ -1264,7 +1264,7 @@ function medium(opt = {}) {
       try {
         return await fn(gpuOrSession);
       } catch (err) {
-        if (canFallback && !(err && (err.code === 'ARTIFEX_UNBUNDLED' || String(err.message || '').startsWith('module not bundled:')))) return null;
+        if (canFallback && !(err && (err.code === 'ART_UNBUNDLED' || String(err.message || '').startsWith('module not bundled:')))) return null;
         throw err;
       }
     }
@@ -1278,7 +1278,7 @@ function medium(opt = {}) {
         });
         return await fn(owned);
       } catch (err) {
-        if (canFallback && !(err && (err.code === 'ARTIFEX_UNBUNDLED' || String(err.message || '').startsWith('module not bundled:')))) return null;
+        if (canFallback && !(err && (err.code === 'ART_UNBUNDLED' || String(err.message || '').startsWith('module not bundled:')))) return null;
         throw err;
       } finally {
         if (owned) owned.dispose();

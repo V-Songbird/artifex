@@ -26,11 +26,11 @@ function getRenderer(w, h) {
 }
 
 const WGSL = `
-fn artifexPixel(position: vec2f) -> vec3f {
-  let uv = position / vec2f(artifex.size);
-  let tilt = artifex.values[0].x;
-  let gain = artifex.values[0].y;
-  let phase = artifex.values[0].z + artifex.time.y * 6.2831853;
+fn artPixel(position: vec2f) -> vec3f {
+  let uv = position / vec2f(art.size);
+  let tilt = art.values[0].x;
+  let gain = art.values[0].y;
+  let phase = art.values[0].z + art.time.y * 6.2831853;
   let wave = 0.5 + 0.5 * sin((uv.x * 14.0 + uv.y * tilt * 8.0) + phase);
   let band = clamp(0.18 + gain * 0.65 * wave, 0.0, 1.0);
   return vec3f(0.10 + 0.25 * band, 0.14 + 0.45 * band, 0.22 + 0.55 * band);

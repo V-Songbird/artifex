@@ -170,7 +170,7 @@ test('films that one decoder cannot play alike, or that A·R·T did not export, 
 });
 
 test('the command joins the films it names into the file -o names, never over one of them', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-stitch-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-stitch-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'a.mp4'), await filmOf(scene('a', 1)));
   fs.writeFileSync(path.join(dir, 'b.mp4'), await filmOf(scene('b', 0.5)));
@@ -190,7 +190,7 @@ test('the command joins the films it names into the file -o names, never over on
 });
 
 test('the command streams the joined film to disk, byte for byte the film joined in memory, and leaves nothing when it refuses', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-stitch-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-stitch-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const films = await Promise.all([scene('a', 1), scene('b', 0.5), scene('c', 0.7), scene('d', 0.5, { hz: 24 })].map((p) => filmOf(p)));
   const opus = await Promise.all([scene('a', 1), scene('b', 0.5)].map((p) => filmOf(p, { aac: false })));
@@ -213,7 +213,7 @@ test('the command streams the joined film to disk, byte for byte the film joined
 });
 
 test('two processes joining different films into one target at once both finish, and the target is one film whole', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-stitch-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-stitch-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const long = await filmOf(scene('a', 1)), short = await filmOf(scene('b', 0.5)), at = (name) => path.join(dir, name);
   fs.writeFileSync(at('a.mp4'), long);
@@ -243,7 +243,7 @@ test('two processes joining different films into one target at once both finish,
 });
 
 test('a joined film whose target is held for a moment is saved, and one held for good stays whole where the message says', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-stitch-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-stitch-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const films = await Promise.all([scene('a', 1), scene('b', 0.5)].map((p) => filmOf(p))), target = path.join(dir, 'film.mp4');
   const list = films.map((bytes, i) => { const file = path.join(dir, i + '.mp4'); fs.writeFileSync(file, bytes); return { name: i + '.mp4', file }; });
@@ -265,7 +265,7 @@ test('a joined film whose target is held for a moment is saved, and one held for
 });
 
 test('a page is never written under its own name before it is whole', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-page-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-page-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const piece = path.join(dir, 'dot.cjs'), page = path.join(dir, 'dot-page.html'), { writeFileSync } = fs;
   fs.writeFileSync(piece, "module.exports = { name: 'dot', size: { w: 8, h: 8 }, seed: 1, draw(g) { g.fillRect(0, 0, 4, 4); } };\n");
@@ -359,7 +359,7 @@ function pageStandIn(decoded) {
 }
 
 test('--joins reads each join of a joined film: a planted 5% shift as a jump, another picture as a new shot, the same frame as no cut, and a flash that straddles a join', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-stitch-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-stitch-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const films = await Promise.all('abcde'.split('').map((n) => filmOf(scene(n, 1, { size: { w: 160, h: 90 }, sound: false }))));
   films.forEach((bytes, i) => fs.writeFileSync(path.join(dir, `${i}.mp4`), bytes));
@@ -456,7 +456,7 @@ test('replay takes the manifest of every join, and refuses one that covers less 
   assert.equal(covers(exact)[2].sound.at, 72000);
   assert.throws(() => covers(exact, (s) => { s[2].sound.at--; }), /starts scene 3's sound at sample 71999, where no join puts it/);
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-stitch-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-stitch-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'joined.mp4'), settle = await filmOf(validate(EXAMPLES.settle), {}, { scale: 0.1 });
   const text = Buffer.from(stitch(named(settle, settle)).bytes).toString('latin1');
@@ -468,12 +468,12 @@ test('replay takes the manifest of every join, and refuses one that covers less 
 });
 
 test('replay refuses a joined film whose scene names a piece it cannot find, and a film of one piece given two', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-stitch-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-stitch-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'joined.mp4');
   fs.writeFileSync(file, stitch(named(...await Promise.all([scene('a', 0.5), scene('b', 0.5)].map((p) => filmOf(p))))).bytes);
   // A style draws nothing, so the refusal offers only --piece, whatever the home holds.
-  const env = { ARTIFEX_HOME: path.join(dir, 'home') };
+  const env = { ART_HOME: path.join(dir, 'home') };
   await assert.rejects(replayTool.replay(file, { env }), /no registered example is named "a"; pass its module with --piece$/);
   assert.deepEqual(replayTool.parseArgs(['j.mp4', '--piece', 'a.cjs', '--piece', 'b.cjs']).piece, ['a.cjs', 'b.cjs'], 'one --piece for each external piece');
   const one = path.join(dir, 'one.mp4');
@@ -482,7 +482,7 @@ test('replay refuses a joined film whose scene names a piece it cannot find, and
 });
 
 test('replay compares every scene of a joined film of registered examples in one page, sent the film once', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-stitch-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-stitch-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'joined.mp4');
   const settle = await filmOf(validate(EXAMPLES.settle), {}, { scale: 0.1 });
@@ -502,11 +502,11 @@ test('replay compares every scene of a joined film of registered examples in one
     let kept;
     const client = {
       send: async (method, { expression }) => {
-        const whole = /^\(async \(\) => \(globalThis\.__artifexValue = JSON\.stringify\(await \(([\s\S]*)\)\)\)\.length\)\(\)$/.exec(expression);
-        const piece = /^globalThis\.__artifexValue\.slice\((\d+), (\d+)\)$/.exec(expression);
+        const whole = /^\(async \(\) => \(globalThis\.__artValue = JSON\.stringify\(await \(([\s\S]*)\)\)\)\.length\)\(\)$/.exec(expression);
+        const piece = /^globalThis\.__artValue\.slice\((\d+), (\d+)\)$/.exec(expression);
         if (whole) return { result: { value: (kept = JSON.stringify(answer(whole[1]))).length } };
         if (piece) return { result: { value: kept.slice(Number(piece[1]), Number(piece[2])) } };
-        if (expression === 'delete globalThis.__artifexValue') return { result: { value: true } };
+        if (expression === 'delete globalThis.__artValue') return { result: { value: true } };
         return { result: { value: answer(expression) } };
       },
     };
@@ -533,7 +533,7 @@ test('replay seeks each scene of a joined film from the scene\'s own first frame
   const canvas = () => ({ getContext: () => ({ clearRect() {}, drawImage() {}, getImageData: () => ({ data: new Uint8ClampedArray(240 * 180 * 4) }) }) });
   const api = { examples: { a: { name: 'a' } }, piece: { validate: (p) => p, atBox: (p) => ({ ...p, time: { hz: 30 } }), solve: () => ({}) }, render: { playheads: () => Array(15).fill(0), drawFrame() {} } };
   const globals = {
-    window: { __artifex: api }, VideoFrame: class { constructor(v) { this.timestamp = Math.floor(v.currentTime * 30) * 1e6 / 30; } close() {} }, Blob, setTimeout, clearTimeout,
+    window: { __art: api }, VideoFrame: class { constructor(v) { this.timestamp = Math.floor(v.currentTime * 30) * 1e6 / 30; } close() {} }, Blob, setTimeout, clearTimeout,
     URL: { createObjectURL: () => 'blob:film', revokeObjectURL() {} },
     document: { createElement: (tag) => (tag === 'video' ? video : canvas()) },
   };
@@ -556,7 +556,7 @@ async function sceneInPage(rendered, decoded, span) {
     startRendering() { return Promise.resolve(audio(rendered.map((x) => x.slice()))); }
     decodeAudioData() { return Promise.resolve(audio(decoded)); }
   }
-  const window = { __artifex: { piece: require('../core/piece.js'), render: require('../core/render.js'), examples: { tone: p }, level: normalizeLoudness } };
+  const window = { __art: { piece: require('../core/piece.js'), render: require('../core/render.js'), examples: { tone: p }, level: normalizeLoudness } };
   const recipe = { ...solve(p, p.seed).manifest, film: { frames: 10, hz: 10, loop: false, scale: 1 } };
   const run = `(${compareSound})(new Uint8Array(0), ${JSON.stringify(recipe)}, ${SOUND_BLOCK}, "mp4a", ${SOUND_BAND}, ${SOUND_FLATNESS}, ${JSON.stringify(SOUND_CUT)}, ${JSON.stringify(SOUND_VOICE)}, ${SOUND_MASK_DB.mp4a}, ${JSON.stringify(span)})`;
   return soundVerdict(await vm.runInNewContext(run, { window, OfflineAudioContext, atob }), 'mp4a');
@@ -599,7 +599,7 @@ test('replay decodes a joined film\'s soundtrack and makes its object URL once p
   });
   const canvas = () => ({ getContext: () => ({ clearRect() {}, drawImage() {}, getImageData: () => ({ data: new Uint8ClampedArray(240 * 180 * 4) }) }) });
   const render = { ...require('../core/render.js'), drawFrame() {} };
-  const window = { __artifex: { piece: require('../core/piece.js'), render, examples: { tone: p }, level: normalizeLoudness } };
+  const window = { __art: { piece: require('../core/piece.js'), render, examples: { tone: p }, level: normalizeLoudness } };
   const globals = {
     window, OfflineAudioContext, VideoFrame: class { constructor() { this.timestamp = 0; } close() {} }, Blob, setTimeout, clearTimeout,
     URL: { createObjectURL: () => { urls++; return 'blob:film'; }, revokeObjectURL() {} },
@@ -660,7 +660,7 @@ test('replay judges a joined scene of sparse noise by the same blocks, onsets an
       startRendering() { return Promise.resolve(audio(rendered.map((x) => x.slice()))); }
       decodeAudioData() { return Promise.resolve(audio(decoded)); }
     }
-    const window = { __artifex: { piece: require('../core/piece.js'), render: require('../core/render.js'), examples: { tone: p }, level: normalizeLoudness } };
+    const window = { __art: { piece: require('../core/piece.js'), render: require('../core/render.js'), examples: { tone: p }, level: normalizeLoudness } };
     const recipe = { ...solve(p, p.seed).manifest, film: { frames: 10, hz: 10, loop: false, scale: 1 } };
     return vm.runInNewContext(`(${compareSound})(new Uint8Array(0), ${JSON.stringify(recipe)}, ${SOUND_BLOCK}, "mp4a", ${SOUND_BAND}, ${SOUND_FLATNESS}, ${JSON.stringify(SOUND_CUT)}, ${JSON.stringify(SOUND_VOICE)}, ${SOUND_MASK_DB.mp4a}, ${JSON.stringify(span)}, ${JSON.stringify(SOUND_SPARSE)})`, { window, OfflineAudioContext, atob });
   };

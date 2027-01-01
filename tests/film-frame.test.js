@@ -53,7 +53,7 @@ function filmPage(starts, { empty = 0, stale = 0, seeks = true, fail = null } = 
     render: { playheads: () => starts, drawFrame() {} },
   };
   const globals = {
-    window: { __artifex: api }, VideoFrame, Blob, btoa, clearTimeout, fetch: async () => ({ arrayBuffer: async () => new ArrayBuffer(8) }),
+    window: { __art: api }, VideoFrame, Blob, btoa, clearTimeout, fetch: async () => ({ arrayBuffer: async () => new ArrayBuffer(8) }),
     // The 10 s a seek is given run out at once in a page that never seeks, and never in one that does.
     setTimeout: (fn, ms) => { if (ms === 10000) return seeks ? null : setImmediate(fn); log.waits.push(ms); return setImmediate(fn); },
     URL: { createObjectURL: () => 'blob:film', revokeObjectURL() {} },

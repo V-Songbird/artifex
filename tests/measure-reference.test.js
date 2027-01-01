@@ -447,7 +447,7 @@ test('measure: a refused argument is named, then the usage line', async (t) => {
 });
 
 test('the command prints the report for plain PNGs without Edge, delegates JPEG/WebP/profiled PNGs to Edge, or writes --out', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-measure-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-measure-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'flat.png'), flat);
   const noEdge = async () => { throw new Error('plain PNG must not start Edge'); };
@@ -557,7 +557,7 @@ test('measure --regions N segments OKLab superpixels with guidedFilter, closed f
     assert.throws(() => parseArgs(bad), /measure: --regions takes a whole number from 1 to 512/, bad.join(' '));
   }
   assert.throws(() => parseArgs(['a.png', '--regions', '4', '--regions', '8']), /measure: give --regions only once/);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-measure-reg-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-measure-reg-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'ring.png'), bytes);
   const lines = [];

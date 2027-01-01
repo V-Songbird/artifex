@@ -11,7 +11,7 @@ const { nullSurface } = require('../tools/lib/null-surface.js');
 const { fakeCanvas, fakeAudio } = require('./fake-media.js');
 
 function fixture(t, fields) {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-observe-'));
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'art-observe-'));
   t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
   const file = path.join(folder, 'probe.cjs');
   fs.writeFileSync(file, `module.exports = { name: 'probe', size: { w: 4, h: 2 },
@@ -36,7 +36,7 @@ function fixture(t, fields) {
   const host = t.mock.method(edge, 'withEdge', (page, options, run) => run({
     async send(command, { expression }) {
       assert.equal(command, 'Runtime.evaluate');
-      const value = await Function('window', 'document', 'return ' + expression)({ __artifex: api }, document);
+      const value = await Function('window', 'document', 'return ' + expression)({ __art: api }, document);
       return { result: { value } };
     },
     // The real host ends a page that never gets ready; without a limit the wait would never end.

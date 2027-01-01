@@ -488,7 +488,7 @@ test('contact sheet: Path2D polyfill and recordMarks support SVG paths, CanvasPa
   assert.deepEqual(roundBox(clippedMarks[1].box), [5, 5, 15, 15]);
 
   // 6. External piece constructing Path2D at module scope AND caching Path2D in build().
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-path2d-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-path2d-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const pieceFile = path.join(dir, 'cached-path2d.cjs');
   fs.writeFileSync(pieceFile, [
@@ -895,11 +895,11 @@ test('contact sheet: armatureList refuses an armature it cannot read, by name', 
 });
 
 test('contact sheet: an --armature strip carries each cell\'s projected armature and faults, draws the overlay under the cell, and prints the faults per frame', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-armature-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-armature-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'rig-strip.cjs');
   // Three frames of one chain; frame 1 bends sideways in the picture.
-  fs.writeFileSync(file, "const { pose, project } = require('artifex/core/armature.js');\n"
+  fs.writeFileSync(file, "const { pose, project } = require('art/core/armature.js');\n"
     + "const rod = (f) => ({ name: 'rod', front: true, segments: pose([50, 5, 0], { forward: [0, 1, 0], side: [1, 0, 0] }, [{ length: 20, radius: [3, 2] }, { length: 20, radius: [2, 1], twist: f === 1 ? Math.PI / 2 : 0, bend: f === 1 ? 0.6 : 0 }]) });\n"
     + "module.exports = { name: 'rig-strip', size: { w: 100, h: 50 }, seed: 1, time: { duration: 0.3, hz: 10 },"
     + " build: [['rig', (s) => { s.cues = { armature: [0, 1, 2].map((f) => [rod(f)]) }; }]],"

@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { tmpdir } = require('node:os');
 const { createHash } = require('node:crypto');
-const { view, png, wav } = require('artifex-engine');
+const { view, png, wav } = require('@oscinium/art');
 const browser = require('../tools/lib/native-page.js');
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -14,7 +14,7 @@ const pixel = red => png(1, 1, { rgba: Uint8Array.of(red, 0, 0, 0) });
 const tone = value => wav(8000, [[value]], { bits: 24 });
 
 function temporary(t, name, data) {
-  const root = fs.mkdtempSync(path.join(fs.realpathSync.native(tmpdir()), 'artifex-memory-'));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync.native(tmpdir()), 'art-memory-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const file = path.join(root, name);
   fs.writeFileSync(file, data);

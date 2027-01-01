@@ -3,7 +3,7 @@
 // Every host loads SKILL.md, and each has limits. Antigravity reads only the
 // first 24,000 bytes of the body, so anything past that is never seen; the
 // Agent Skills format caps the frontmatter fields. Reference files under
-// skills/artifex/ hold concise pure-tool API and CLI contracts only, capped at
+// skills/art/ hold concise pure-tool API and CLI contracts only, capped at
 // RUNTIME_TOTAL_BYTES across SKILL.md and reference/*.md combined.
 
 const test = require('node:test');
@@ -66,11 +66,11 @@ function runtimeSkillBytes(dir) {
 }
 
 function runtimeTotalProblems(bytes) {
-  return bytes < RUNTIME_TOTAL_BYTES ? [] : [`skills/artifex Markdown is ${bytes} bytes, not under ${RUNTIME_TOTAL_BYTES}`];
+  return bytes < RUNTIME_TOTAL_BYTES ? [] : [`skills/art Markdown is ${bytes} bytes, not under ${RUNTIME_TOTAL_BYTES}`];
 }
 
 function runtimeHeadroomProblems(bytes) {
-  return bytes < RUNTIME_HEADROOM_BYTES ? [] : [`skills/artifex Markdown is ${bytes} bytes, not under ${RUNTIME_HEADROOM_BYTES} headroom target`];
+  return bytes < RUNTIME_HEADROOM_BYTES ? [] : [`skills/art Markdown is ${bytes} bytes, not under ${RUNTIME_HEADROOM_BYTES} headroom target`];
 }
 
 const folders = fs.readdirSync(path.join(ROOT, 'skills'), { withFileTypes: true })
@@ -78,7 +78,7 @@ const folders = fs.readdirSync(path.join(ROOT, 'skills'), { withFileTypes: true 
   .map((e) => e.name);
 
 test('there are skills to check', () => {
-  assert.ok(folders.includes('artifex'), 'skills/artifex/SKILL.md not found');
+  assert.ok(folders.includes('art'), 'skills/art/SKILL.md not found');
 });
 
 for (const folder of folders) {
@@ -92,23 +92,23 @@ test('AGENTS.md cites the budget this file enforces', () => {
   assert.strictEqual(cited && Number(cited[1].replaceAll(',', '')), RUNTIME_HEADROOM_BYTES);
 });
 
-test('skills/artifex total Markdown stays under the 60 kB pure-tool budget', () => {
-  assert.deepStrictEqual(runtimeTotalProblems(runtimeSkillBytes(path.join(ROOT, 'skills', 'artifex'))), []);
+test('skills/art total Markdown stays under the 60 kB pure-tool budget', () => {
+  assert.deepStrictEqual(runtimeTotalProblems(runtimeSkillBytes(path.join(ROOT, 'skills', 'art'))), []);
 });
 
-test('skills/artifex total Markdown keeps headroom below 54 kB', () => {
-  assert.deepStrictEqual(runtimeHeadroomProblems(runtimeSkillBytes(path.join(ROOT, 'skills', 'artifex'))), []);
+test('skills/art total Markdown keeps headroom below 54 kB', () => {
+  assert.deepStrictEqual(runtimeHeadroomProblems(runtimeSkillBytes(path.join(ROOT, 'skills', 'art'))), []);
 });
 
-test('skills/artifex/SKILL.md keeps core invariants, zero-install CLI commands, runnable renderVector example, and capability index', () => {
-  const text = fs.readFileSync(path.join(ROOT, 'skills', 'artifex', 'SKILL.md'), 'utf8');
+test('skills/art/SKILL.md keeps core invariants, zero-install CLI commands, runnable renderVector example, and capability index', () => {
+  const text = fs.readFileSync(path.join(ROOT, 'skills', 'art', 'SKILL.md'), 'utf8');
   for (const marker of [
     '## Core invariants',
     'const r = renderVector({',
     'still-cli.js',
     '### Capability and math index',
   ]) {
-    assert.ok(text.includes(marker), `skills/artifex/SKILL.md is missing ${marker}`);
+    assert.ok(text.includes(marker), `skills/art/SKILL.md is missing ${marker}`);
   }
 });
 
@@ -137,7 +137,7 @@ test('each limit is reported when broken', () => {
   assert.deepStrictEqual(problems('a', front('a', `compatibility: ${'c'.repeat(501)}\n`)), ['compatibility is 501 characters, over 500']);
   assert.deepStrictEqual(problems('a', 'no frontmatter here'), ['no frontmatter']);
   assert.deepStrictEqual(runtimeTotalProblems(RUNTIME_TOTAL_BYTES - 1), []);
-  assert.deepStrictEqual(runtimeTotalProblems(RUNTIME_TOTAL_BYTES), [`skills/artifex Markdown is ${RUNTIME_TOTAL_BYTES} bytes, not under ${RUNTIME_TOTAL_BYTES}`]);
+  assert.deepStrictEqual(runtimeTotalProblems(RUNTIME_TOTAL_BYTES), [`skills/art Markdown is ${RUNTIME_TOTAL_BYTES} bytes, not under ${RUNTIME_TOTAL_BYTES}`]);
   assert.deepStrictEqual(runtimeHeadroomProblems(RUNTIME_HEADROOM_BYTES - 1), []);
-  assert.deepStrictEqual(runtimeHeadroomProblems(RUNTIME_HEADROOM_BYTES), [`skills/artifex Markdown is ${RUNTIME_HEADROOM_BYTES} bytes, not under ${RUNTIME_HEADROOM_BYTES} headroom target`]);
+  assert.deepStrictEqual(runtimeHeadroomProblems(RUNTIME_HEADROOM_BYTES), [`skills/art Markdown is ${RUNTIME_HEADROOM_BYTES} bytes, not under ${RUNTIME_HEADROOM_BYTES} headroom target`]);
 });

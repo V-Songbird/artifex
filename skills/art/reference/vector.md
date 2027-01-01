@@ -7,9 +7,9 @@
 - `hatchField(region, toneField, angleField, { spacing, rect })` (`core/field.js`) maps light (0 dark to 1 paper) and direction to [solid strokes](../../../docs/apis/fields.md#hatching-a-tone).
 
 ```js
-const { camera, sdfSphere, marchSdf } = require('artifex/core/solid.js');
-const { fill } = require('artifex/core/maps.js');
-const { hatchField } = require('artifex/core/field.js');
+const { camera, sdfSphere, marchSdf } = require('art/core/solid.js');
+const { fill } = require('art/core/maps.js');
+const { hatchField } = require('art/core/field.js');
 const frame = [100, 100, 600, 600];
 const view = camera({ eye: [4, -5, 3], target: [0, 0, 0], frame });
 const m = marchSdf(sdfSphere(1), view, { w: 150, h: 150 });

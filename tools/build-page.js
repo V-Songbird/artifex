@@ -37,7 +37,7 @@ function modules() {
   const styles = new Set();
   const visit = (id) => {
     for (const [, target] of requires(id)) {
-      if (target.startsWith('skills/artifex/styles/') && !styles.has(target)) { styles.add(target); visit(target); }
+      if (target.startsWith('skills/art/styles/') && !styles.has(target)) { styles.add(target); visit(target); }
     }
   };
   examples.forEach(visit);
@@ -302,7 +302,7 @@ function __require(from) {
     if (__cache[id]) return __cache[id].exports;
     var fn = __mods[id];
     if (!fn) {
-      var unbundled = function () { var err = new Error('module not bundled: ' + id + ' (from ' + from + ')'); err.code = 'ARTIFEX_UNBUNDLED'; throw err; };
+      var unbundled = function () { var err = new Error('module not bundled: ' + id + ' (from ' + from + ')'); err.code = 'ART_UNBUNDLED'; throw err; };
       if (id === 'core/surface-vector.js' && (from === 'core/render.js' || from === 'core/export.js')) {
         return { VectorSurface: unbundled };
       }
@@ -382,7 +382,7 @@ function __require(from) {
         var pngWithManifest = function (bytes, manifest) {
           var asc = function (s) { return Array.from(s, function (ch) { return ch.charCodeAt(0); }); };
           var json = JSON.stringify(manifest).replace(/[^\\x00-\\x7f]/g, function (ch) { return '\\\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'); });
-          var body = Uint8Array.from(asc('iTXtartifex-manifest').concat([0, 0, 0, 0, 0], asc(json)));
+          var body = Uint8Array.from(asc('iTXtart-manifest').concat([0, 0, 0, 0, 0], asc(json)));
           var chunk = new Uint8Array(body.length + 8), vw = new DataView(chunk.buffer);
           vw.setUint32(0, body.length - 4); chunk.set(body, 4); vw.setUint32(chunk.length - 4, crc(body));
           var u32 = function (at) { return ((bytes[at] << 24) | (bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3]) >>> 0; };
@@ -456,8 +456,8 @@ function optionalScript(strings, ...values) {
   return out;
 }
 
-const BUNDLE_META_PREFIX = '/* artifex-bundle:';
-const BUNDLE_META_RE = /^\/\* artifex-bundle:(\{[^\n]*\}) \*\/\n/;
+const BUNDLE_META_PREFIX = '/* art-bundle:';
+const BUNDLE_META_RE = /^\/\* art-bundle:(\{[^\n]*\}) \*\/\n/;
 
 function bundleMeta(external) {
   if (!external) return null;
@@ -1390,10 +1390,10 @@ document.getElementById('video').onclick = function () {
 };` : '';
   let placeholder = '', scriptSlot = '';
   if (stripShell) {
-    placeholder = '__ARTIFEX_BUNDLE_SLOT__';
+    placeholder = '__ART_BUNDLE_SLOT__';
     while (bundleSource.includes(placeholder) || extraScript.includes(placeholder)) placeholder += '_';
     if (extraScript) {
-      scriptSlot = '__ARTIFEX_SCRIPT_SLOT__';
+      scriptSlot = '__ART_SCRIPT_SLOT__';
       while (bundleSource.includes(scriptSlot) || extraScript.includes(scriptSlot) || scriptSlot === placeholder) scriptSlot += '_';
     }
   }
@@ -1702,7 +1702,7 @@ ${editionControls}
 </div>
 
 <script>
-// Everything is inside one function. window.__artifex is the ONLY global the
+// Everything is inside one function. window.__art is the ONLY global the
 // page publishes, because the moment a page hands out a test hook, someone
 // drives it from a console script -- and a bare top-level "var render" is
 // clobbered by the first helper of that name. That happened within minutes of
@@ -2557,7 +2557,7 @@ ${filmUiDefs}
 // browser decides otherwise, and its anti-aliasing changes when it switches.
 // That is a property of the browser, not of the piece, and a check that reads
 // the visible canvas measures the wrong thing.
-window.__artifex = {
+window.__art = {
   names: names,
   select: select,
   piece: piece,
@@ -2656,6 +2656,8 @@ window.__artifex = {
   // The recipe for what is on screen right now; saved SVGs carry the same one.
   manifest: recipe,
 };
+// Its name before 0.8.0, for a script written then.
+window.__artifex = window.__art;
 
 // Open what the address bar asks for, when this build actually has it. The
 // order matters: select() clears the overrides and resets the seed, so the

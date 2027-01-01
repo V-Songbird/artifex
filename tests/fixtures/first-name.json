@@ -1,0 +1,37 @@
+{
+  "note": "Written by A·R·T 0.7.0, under its first name. Never regenerate: tests/first-name.test.js checks that later versions read these.",
+  "manifest": {
+    "artifex": "0.7.0",
+    "piece": "kept",
+    "seed": 7,
+    "size": {
+      "w": 20,
+      "h": 20
+    },
+    "outputs": [
+      "raster",
+      "vector"
+    ],
+    "params": {},
+    "t": 0
+  },
+  "png": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAIdpVFh0YXJ0aWZleC1tYW5pZmVzdAAAAAAAeyJhcnRpZmV4IjoiMC43LjAiLCJwaWVjZSI6ImtlcHQiLCJzZWVkIjo3LCJzaXplIjp7InciOjIwLCJoIjoyMH0sIm91dHB1dHMiOlsicmFzdGVyIiwidmVjdG9yIl0sInBhcmFtcyI6e30sInQiOjB9BWJnIgAAAABJRU5ErkJggg==",
+  "webm": "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwEAAAAAAAGUEU2bdM1Nu5JTq4QVSalmU6yIAAAAAAAAAFJNu5JTq4QWVK5rU6yIAAAAAAAAAHxNu5JTq4QcU7trU6yIAAAAAAAAAXtNu4tTq4QSVMNnU6yBqhVJqWalKtexggPoRImIQPhqAAAAAABNgIdBcnRpZmV4V0GHQXJ0aWZleBZUrmuprqfXgQFzxYQn2yTwg4EBnIEAhoVWX1ZQOSPjg4QF9eEA4IawgRS6gRQSVMNnAQAAAAAAALRzcwEAAAAAAACqY8ABAAAAAAAAAGfIAQAAAAAAAJZFowEAAAAAAAAQQVJUSUZFWF9NQU5JRkVTVESHAQAAAAAAAHJ7ImFydGlmZXgiOiIwLjcuMCIsInBpZWNlIjoia2VwdCIsInNlZWQiOjcsInNpemUiOnsidyI6MjAsImgiOjIwfSwib3V0cHV0cyI6WyJyYXN0ZXIiLCJ2ZWN0b3IiXSwicGFyYW1zIjp7fSwidCI6MH0fQ7Z1jOeBAKOHgQAAgAEHBxxTu2uUu5KzgQC3jfeBAfGIAAAAAAAAAWo=",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\" viewBox=\"0 0 20 20\"><metadata id=\"artifex-manifest\">{&quot;artifex&quot;:&quot;0.7.0&quot;,&quot;piece&quot;:&quot;kept&quot;,&quot;seed&quot;:7,&quot;size&quot;:{&quot;w&quot;:20,&quot;h&quot;:20},&quot;outputs&quot;:[&quot;raster&quot;,&quot;vector&quot;],&quot;params&quot;:{},&quot;t&quot;:0}</metadata><path d=\"M5 5L15 5L15 15L5 15Z\" fill=\"#295c7b\"/></svg>",
+  "session": {
+    "artifex": "0.7.0",
+    "piece": "kept-game",
+    "seed": 3,
+    "size": {
+      "w": 20,
+      "h": 20
+    },
+    "outputs": [
+      "raster"
+    ],
+    "params": {},
+    "hz": 10,
+    "ticks": 1,
+    "log": []
+  }
+}

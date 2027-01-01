@@ -94,9 +94,9 @@ test('an art bin call that refuses in JSON is a refusal, and a pure-JSON success
     result('b', '{"ok":true,"tool":"still","piece":"p","outputs":[{"path":"/work/p.png","bytes":10}],"ms":{"total":5}}'),
     call('c', 'Bash', { command: 'cd /work && art film ./p.cjs --json | head -c 400' }),
     result('c', refusal),
-    call('d', 'Bash', { command: 'git -C /src/artifex status' }),
+    call('d', 'Bash', { command: 'git -C /src/art status' }),
     result('d', 'Exit code 128\nfatal: not a git repository', true),
-    call('e', 'Bash', { command: 'node_modules/.bin/artifex.cmd page ./p.cjs' }),
+    call('e', 'Bash', { command: 'node_modules/.bin/art.cmd page ./p.cjs' }),
     result('e', 'Exit code 1\npage: no piece at ./p.cjs', true),
   ], '/lib');
   assert.deepEqual(record.refusals, [
@@ -116,7 +116,7 @@ test('a JSON record with outputs or an inspect readout is an output; an empty on
   ];
   for (const [name, c, r, expected] of cases) {
     await t.test(name, () => {
-      const record = score([call('a', 'Read', { file_path: '/lib/skills/artifex/SKILL.md' }), result('a', 'skill'), c, r], '/lib');
+      const record = score([call('a', 'Read', { file_path: '/lib/skills/art/SKILL.md' }), result('a', 'skill'), c, r], '/lib');
       assert.equal(record.callsToFirstOutput, expected);
     });
   }
@@ -124,23 +124,23 @@ test('a JSON record with outputs or an inspect readout is an output; an empty on
 
 test('an A·R·T MCP tool call that errors is a refusal, and one that makes a film is an output', () => {
   const record = score([
-    call('a', 'mcp__artifex__film', { piece: './p.cjs' }),
+    call('a', 'mcp__art__film', { piece: './p.cjs' }),
     result('a', [{ type: 'text', text: 'film: ./p.cjs has no timeline\nusage: ...' }], true),
-    call('b', 'mcp__artifex__still', { piece: './p.cjs' }),
-    result('b', 'PreToolUse:mcp__artifex__still hook error: denied', true),
-    call('c', 'mcp__artifex__film', { piece: './p.cjs' }),
+    call('b', 'mcp__art__still', { piece: './p.cjs' }),
+    result('b', 'PreToolUse:mcp__art__still hook error: denied', true),
+    call('c', 'mcp__art__film', { piece: './p.cjs' }),
     result('c', 'Permission for this tool use was denied. It requires approval.', true),
-    call('c2', 'mcp__artifex__film', { piece: './p.cjs' }),
+    call('c2', 'mcp__art__film', { piece: './p.cjs' }),
     result('c2', '<tool_use_error>InputValidationError: piece is required</tool_use_error>', true),
     call('c3', 'mcp__other__still', { piece: './p.cjs' }),
     result('c3', 'not ours', true),
     call('d', 'mcp__other__still', { piece: './p.cjs' }),
     result('d', 'saved'),
-    call('e', 'mcp__artifex__api', { module: 'field' }),
+    call('e', 'mcp__art__api', { module: 'field' }),
     result('e', 'field.walk(opt)'),
-    call('f', 'mcp__artifex__still', { piece: './p.cjs' }),
+    call('f', 'mcp__art__still', { piece: './p.cjs' }),
     result('f', '{"ok":false,"error":{"code":"refused","message":"still: --at must be a number"}}'),
-    call('g', 'mcp__plugin_artifex_artifex__film', { piece: './p.cjs' }),
+    call('g', 'mcp__plugin_art_art__film', { piece: './p.cjs' }),
     result('g', [{ type: 'text', text: 'saved' }]),
   ], '/lib');
   assert.equal(record.toolCalls, 9);

@@ -235,7 +235,7 @@ test('slugs follow GitHub: punctuation dropped, spaces to hyphens, repeats numbe
 });
 
 test('links into private folders and malformed % escapes are broken, whatever this machine holds', () => {
-  const skill = path.join(ROOT, 'skills', 'artifex', 'SKILL.md');
+  const skill = path.join(ROOT, 'skills', 'art', 'SKILL.md');
   for (const target of ['../../docs/tasks/x.md', '../../docs/decisions', '../../docs/knowledge/private/a.md#b', '../../docs/apis/private/a.md', '../../.private/notes.md']) {
     assert.strictEqual(linkProblem(skill, target), 'links to a private folder', target);
   }
@@ -255,7 +255,7 @@ test('a link whose text or target wraps across lines is read and judged', () => 
     { target: 'reference/library.md#no-such-heading', n: 1 },
     { target: 'reference/library.md#stills-checks-and-layers', n: 4 },
   ]);
-  const skill = path.join(ROOT, 'skills', 'artifex', 'SKILL.md');
+  const skill = path.join(ROOT, 'skills', 'art', 'SKILL.md');
   assert.strictEqual(linkProblem(skill, links(doc)[0].target), 'no heading #no-such-heading');
 });
 
@@ -388,19 +388,19 @@ function unscannedRoots(scan, files = trackableMarkdown()) {
 
 /**
  * Each local core require inside fenced code in the Markdown under `dir` (or in the one file `dir` names), as `file:line`.
- * A piece or pack names core as artifex/core/<file>.js; ./core/ resolves only from the library root.
+ * A piece or pack names core as art/core/<file>.js; ./core/ resolves only from the library root.
  */
 function localCoreRequires(dir = 'skills', root = ROOT) {
   return markdown(dir, root).flatMap((rel) =>
     localCoreRequireLines(fs.readFileSync(path.join(root, rel), 'utf8'), REPO_ROOT_LINES[rel]).map((n) => `${rel}:${n}`));
 }
 
-test('code samples in the skills, README, API docs, knowledge docs, CONTRIBUTING and SECURITY reach core as artifex/core/, never by a ./core/, ../core/ or deeper path in require, require.resolve, import, export ... from, new URL or path.join/resolve, whole or split into segments, with or without __dirname', () => {
+test('code samples in the skills, README, API docs, knowledge docs, CONTRIBUTING and SECURITY reach core as art/core/, never by a ./core/, ../core/ or deeper path in require, require.resolve, import, export ... from, new URL or path.join/resolve, whole or split into segments, with or without __dirname', () => {
   // The mutation suite copies the product tree without docs/ or README.md; a root missing from that copy is not scanned.
   const copy = !fs.existsSync(path.join(ROOT, 'docs')) || !fs.existsSync(path.join(ROOT, 'README.md'));
   const problems = GUARD_SCAN.filter((d) => !copy || fs.existsSync(path.join(ROOT, d))).flatMap((d) => localCoreRequires(d));
   assert.strictEqual(problems.length, 0,
-    `require, require.resolve, import, export ... from, new URL or path.join/resolve of a ./core/, ../core/ or ../../core/ path, whole or split into segments, with or without __dirname, in fenced code; use artifex/core/<file>.js, or add a line that runs from the repository root to REPO_ROOT_LINES:\n${problems.join('\n')}`);
+    `require, require.resolve, import, export ... from, new URL or path.join/resolve of a ./core/, ../core/ or ../../core/ path, whole or split into segments, with or without __dirname, in fenced code; use art/core/<file>.js, or add a line that runs from the repository root to REPO_ROOT_LINES:\n${problems.join('\n')}`);
 });
 
 test('the core require guard scans every public Markdown root', (t) => {
@@ -419,10 +419,10 @@ test('the core require guard reads a specifier on a later line and path.join or 
     ["const u = new URL('./core/time.js', import.meta.url);", 2],
     ["const p = path.resolve(__dirname, '../../core/time.js');", 2],
   ])assert.deepStrictEqual(localCoreRequireLines(fence(code)), [line], code);
-  assert.deepStrictEqual(localCoreRequireLines(fence("const t = require(\n  'artifex/core/time.js'\n);")), []);
+  assert.deepStrictEqual(localCoreRequireLines(fence("const t = require(\n  'art/core/time.js'\n);")), []);
 });
 
-test('the core require guard catches split path.join/resolve segments with or without __dirname and spares artifex/core and a bare core folder', () => {
+test('the core require guard catches split path.join/resolve segments with or without __dirname and spares art/core and a bare core folder', () => {
   const fence = (code) => '```js\n' + code + '\n```';
   for (const code of [
     "const p = path.join(__dirname, '..', 'core', 'time.js');",
@@ -437,7 +437,7 @@ test('the core require guard catches split path.join/resolve segments with or wi
     "const p = path.join('..', 'core/time.js');",
   ]) assert.deepStrictEqual(localCoreRequireLines(fence(code)), [2], code);
   for (const code of [
-    "const p = path.join('artifex', 'core', 'time.js');",
+    "const p = path.join('art', 'core', 'time.js');",
     "const p = path.join('core', 'time.js');",
     "const p = path.join(__dirname, '..', 'tools', 'core.js');",
   ]) assert.deepStrictEqual(localCoreRequireLines(fence(code)), [], code);
@@ -509,7 +509,7 @@ test('markdown() throws for a missing folder or an empty tracked list over Markd
   }
 });
 
-test('the core require guard catches every quote, ./, ../ and deeper paths, require with a space, import and export ... from, and spares prose and artifex/core/', () => {
+test('the core require guard catches every quote, ./, ../ and deeper paths, require with a space, import and export ... from, and spares prose and art/core/', () => {
   const fence = (code) => '```js\n' + code + '\n```';
   for (const code of [
     "const t = require('./core/time.js');",
@@ -529,9 +529,9 @@ test('the core require guard catches every quote, ./, ../ and deeper paths, requ
     "export { t } from './core/time.js';",
     "export * from '../../core/time.js';",
   ])assert.deepStrictEqual(localCoreRequireLines(fence(code)), [2], code);
-  assert.deepStrictEqual(localCoreRequireLines(fence("const t = require('artifex/core/time.js');")), []);
-  assert.deepStrictEqual(localCoreRequireLines(fence("import { t } from 'artifex/core/time.js';")), []);
-  assert.deepStrictEqual(localCoreRequireLines(fence("const p = require.resolve('artifex/core/time.js');")), []);
+  assert.deepStrictEqual(localCoreRequireLines(fence("const t = require('art/core/time.js');")), []);
+  assert.deepStrictEqual(localCoreRequireLines(fence("import { t } from 'art/core/time.js';")), []);
+  assert.deepStrictEqual(localCoreRequireLines(fence("const p = require.resolve('art/core/time.js');")), []);
   assert.deepStrictEqual(localCoreRequireLines("Prose may say require('./core/time.js') outside a fence."), []);
   assert.deepStrictEqual(localCoreRequireLines(fence("const t = require('./core/time.js');"), ["const t = require('./core/"]), []);
 });
@@ -667,7 +667,7 @@ test('tracked text files hold no local user paths, tokens or private keys, and H
     { target: 'assets/icon.svg', n: 1 },
     { target: 'docs/a.md#x', n: 1 },
   ]);
-  assert.deepStrictEqual(hygieneProblems('ok /' + 'home/you/.artifex and C:/x/a.cjs'), []);
+  assert.deepStrictEqual(hygieneProblems('ok /' + 'home/you/.art and C:/x/a.cjs'), []);
   assert.deepStrictEqual(hygieneProblems('C:\\' + 'Users\\alice\\x /' + 'Users/bob/x /' + 'home/eve/x ghp_' + 'a'.repeat(24)), [
     'Windows user path', 'macOS user path', 'Linux home path', 'GitHub token',
   ]);
@@ -682,21 +682,21 @@ test('the films.md anchors npm run film names exist', () => {
   const cli = fs.readFileSync(path.join(ROOT, 'tools', 'film-cli.js'), 'utf8');
   const ids = [...cli.matchAll(/\$\{shown\(FILMS_MD\)\}#([\w-]+)/g)].map((m) => m[1]);
   assert.ok(ids.length > 0, 'tools/film-cli.js names no films.md anchor');
-  const films = path.join(ROOT, 'skills', 'artifex', 'reference', 'films.md');
+  const films = path.join(ROOT, 'skills', 'art', 'reference', 'films.md');
   for (const id of ids) assert.strictEqual(linkProblem(films, '#' + id), null, `films.md#${id}`);
 });
 
 test('the sound reference documents score and beat grids and is routed from the skill', () => {
-  const skillDir = path.join(ROOT, 'skills', 'artifex');
+  const skillDir = path.join(ROOT, 'skills', 'art');
   const targets = (file) => links(fs.readFileSync(path.join(skillDir, file), 'utf8')).map((l) => l.target);
   assert.ok(targets('SKILL.md').some((t) => t.startsWith('reference/sound.md')), 'SKILL.md links to reference/sound.md');
   assert.strictEqual(linkProblem(path.join(skillDir, 'reference', 'sound.md'), '#score-and-beat-grids'), null);
 });
 
 test('the films.md anchors the film scaffold comments name exist', () => {
-  const scaffold = fs.readFileSync(path.join(ROOT, 'skills', 'artifex', 'film-scaffold.cjs'), 'utf8');
+  const scaffold = fs.readFileSync(path.join(ROOT, 'skills', 'art', 'film-scaffold.cjs'), 'utf8');
   const ids = [...scaffold.matchAll(/reference\/films\.md#([\w-]+)/g)].map((m) => m[1]);
   assert.ok(ids.includes('plan-intensity-with-the-story'), 'the scaffold names no intensity anchor');
-  const films = path.join(ROOT, 'skills', 'artifex', 'reference', 'films.md');
+  const films = path.join(ROOT, 'skills', 'art', 'reference', 'films.md');
   for (const id of ids) assert.strictEqual(linkProblem(films, '#' + id), null, `films.md#${id}`);
 });

@@ -810,7 +810,7 @@ function createRenderer(w, h, opt = {}) {
     if (shadows && shadowBuf) { if (lamps) c.casts = meshes.some((m) => m.castShadow); else c.sm = shadowMap(meshes, ld); }
 
     // A shutter with jitter (expose in core/render.js) says how far inside the pixel this one of its draws lies.
-    shift = globalThis.__artifexShutterShift || [0, 0];
+    shift = globalThis.__artShutterShift || [0, 0];
     const kx = w / frame[2], ky = h / frame[3], cx = (cd.cx - frame[0]) * kx + shift[0], cy = (cd.cy - frame[1]) * ky + shift[1], fx = cd.focal * kx, fy = cd.focal * ky;
     const [ex, ey, ez] = cd.eye, [rx, ry, rz] = cd.right, [ux, uy, uz] = cd.up, [vx, vy, vz] = cd.fwd;
     for (const mesh of meshes) {

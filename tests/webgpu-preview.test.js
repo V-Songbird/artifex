@@ -9,7 +9,7 @@ const { drawFrame } = require('../core/render.js');
 function fixture(overrides = {}) {
   return validate({ name: 'pixels', size: { w: 80, h: 40 }, draw() {},
     time: { duration: 2, hz: 10 },
-    preview: { kind: 'webgpu-pixels', wgsl: 'fn artifexPixel(p: vec2f) -> vec3f { return vec3f(p, 0); }', uniforms: () => [0.25] },
+    preview: { kind: 'webgpu-pixels', wgsl: 'fn artPixel(p: vec2f) -> vec3f { return vec3f(p, 0); }', uniforms: () => [0.25] },
     ...overrides });
 }
 
@@ -234,7 +234,7 @@ function headlessHardware(options = {}) {
     pushErrorScope() {},
     popErrorScope: async () => options.scopeError || null,
     createShaderModule: ({ code }) => {
-      const kind = code.includes('artifexFragmentLinear')
+      const kind = code.includes('artFragmentLinear')
         ? 'linear'
         : code.includes('velocityPass')
           ? 'medium-solver'
@@ -331,8 +331,8 @@ test('createHeadlessGpu renders into linear rgba16float targets, fuses developLi
   await assert.rejects(createHeadlessGpu({ gpu: headlessHardware({ missing: true }).gpu }), /No usable/);
   await assert.rejects(createHeadlessGpu({ gpu: headlessHardware({ software: true }).gpu }), /software fallback/);
 
-  const wgsl = linearShaderSource('fn artifexPixel(p: vec2f) -> vec3f { return vec3f(0.5); }');
-  assert.ok(wgsl.includes('artifexFragmentLinear') && wgsl.includes('artifexToLinear1'));
+  const wgsl = linearShaderSource('fn artPixel(p: vec2f) -> vec3f { return vec3f(0.5); }');
+  assert.ok(wgsl.includes('artFragmentLinear') && wgsl.includes('artToLinear1'));
 
   const h = headlessHardware();
   const session = await createHeadlessGpu({ gpu: h.gpu, timeoutMs: FAR });
@@ -416,7 +416,7 @@ test('core/render.js lazy-loads core/webgpu-preview.js only on GPU adapter paths
     const { drawFrame } = req('core/render.js');
     const p = validate({
       name: 'gpu-lazy', size: { w: 16, h: 8 }, draw() {},
-      preview: { kind: 'webgpu-pixels', wgsl: 'fn artifexPixel(p: vec2f) -> vec3f { return vec3f(0.5); }', uniforms: () => [] },
+      preview: { kind: 'webgpu-pixels', wgsl: 'fn artPixel(p: vec2f) -> vec3f { return vec3f(0.5); }', uniforms: () => [] },
     });
     const s = solve(p, 1);
     const tCpu = drawFrame({ save() {}, restore() {}, scale() {} }, p, s, 0);

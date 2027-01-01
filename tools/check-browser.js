@@ -109,7 +109,7 @@ function parseArgs(args) {
 // Serialized into the page. Counts nontransparent pixels, including backgrounds;
 // this smoke check establishes native rendering, not composition or ink coverage.
 function inspectPiece(name) {
-  const api = window.__artifex;
+  const api = window.__art;
   const check = (condition, message) => { if (!condition) throw new Error(name + ': ' + message); };
   api.select(name);
   api.setT(0.5);
@@ -168,7 +168,7 @@ function inspectPiece(name) {
 // unpremultiplied. Resolves to the lowest alpha of the painted half and the
 // highest of the unpainted one, for stillVerdict.
 async function inspectStill(drawPng) {
-  const api = window.__artifex, name = 'browser-still-alpha';
+  const api = window.__art, name = 'browser-still-alpha';
   api.examples[name] = { name, size: { w: 40, h: 20 }, draw(g) { g.fillStyle = '#336699'; g.fillRect(0, 0, 20, 20); } };
   let drawn;
   try { drawn = await drawPng(name, 1, 0, 40, null, 'browser'); } finally { delete api.examples[name]; }
@@ -191,7 +191,7 @@ async function inspectStill(drawPng) {
 // through core/export.js png(). The saved Blob is caught at
 // URL.createObjectURL and no download starts; the selection is restored.
 async function pagePng(name, seed) {
-  const api = window.__artifex, was = api.read().name;
+  const api = window.__art, was = api.read().name;
   const made = URL.createObjectURL, click = HTMLAnchorElement.prototype.click;
   let timer;
   try {
@@ -222,7 +222,7 @@ function stillVerdict(still) {
 
 // Serialized into the page. What filmsToExport needs of each registered example.
 function exampleTraits() {
-  const api = window.__artifex;
+  const api = window.__art;
   return api.names.map((name) => {
     const p = api.piece.validate(api.examples[name]);
     return { name, sound: !!p.sound, time: !!p.time, reframe: !!p.reframe };
@@ -369,7 +369,7 @@ async function retryBehindSchedule(record, frames, limit = 3) {
 // and come back with its bytes for the frame count. That recording goes through
 // `retry`, retryBehindSchedule.
 async function inspectFilm(name, force, retry) {
-  const api = window.__artifex;
+  const api = window.__art;
   const p = api.piece.validate(api.examples[name]);
   api.select(name);
   const webm = force === 'no-h264';
@@ -382,7 +382,7 @@ async function inspectFilm(name, force, retry) {
   }
   const heads = api.render.playheads(p);
   // Under gpu-crash the export's progress is left where crashPartway reads it.
-  const progress = force === 'gpu-crash' ? { onProgress: (done, total, restart) => { globalThis.__artifexFilmDone = { done, total, restart }; } } : undefined;
+  const progress = force === 'gpu-crash' ? { onProgress: (done, total, restart) => { globalThis.__artFilmDone = { done, total, restart }; } } : undefined;
   const { report, refusals } = webm ? await retry(() => api.video(), heads.length) : { report: await api.film(progress), refusals: [] };
   if (force === 'no-aac' && p.sound && (!report.sound || report.sound.codec !== 'Opus')) {
     throw new Error(name + ': with AAC refused the film carries ' + (report.sound ? 'an ' + report.sound.codec : 'no') + ' soundtrack, not Opus');
@@ -783,7 +783,7 @@ async function imageFixtureSteps(report, options, { dir = OUT, edge: inEdge = wi
   let credit;
   const edge = (page, opts, work) => inEdge(page, opts, async (client, context) => {
     const value = await work(client, context);
-    credit = await evaluate(client, '({ images: window.__artifex.read().images, group: document.getElementById("imagesGroup").hidden ? null : document.getElementById("images").innerText })');
+    credit = await evaluate(client, '({ images: window.__art.read().images, group: document.getElementById("imagesGroup").hidden ? null : document.getElementById("images").innerText })');
     return value;
   });
   const { bytes } = await (still ?? require('./styles.js').pngInEdge)(external, name, piece.seed, 0, piece.size.w, browser, null, edge, 'browser');
@@ -815,7 +815,7 @@ async function imageFixtureSteps(report, options, { dir = OUT, edge: inEdge = wi
 // of its own read back once, until stopTicks; the drawing is the same one a
 // re-run of the saved session makes in rerunTicks.
 function recordTicks() {
-  const api = window.__artifex;
+  const api = window.__art;
   const canvas = document.createElement('canvas');
   const g = canvas.getContext('2d', { willReadFrequently: true });
   const digestOf = (s) => {
@@ -835,7 +835,7 @@ function recordTicks() {
 
 // Serialized into the page: stops recording and returns the saved session with the frames recorded live.
 function stopTicks() {
-  const api = window.__artifex;
+  const api = window.__art;
   api.onTick(null);
   return { session: api.saveSession(), frames: window.__playFrames };
 }
@@ -844,7 +844,7 @@ function stopTicks() {
 // piece's own declaration, and names the first tick whose frame differs from
 // the one recorded live in `frames` (tick 1 first), or null.
 function rerunTicks(name, session, frames) {
-  const api = window.__artifex, again = [];
+  const api = window.__art, again = [];
   api.play.rerun(api.examples[name], session, (s) => { if (s.tick > 0) again.push(window.__playDigest(s)); });
   const at = again.findIndex((d, i) => d !== frames[i]);
   return { rerun: again.length, differs: at < 0 && again.length === frames.length ? null : at < 0 ? Math.min(again.length, frames.length) + 1 : at + 1 };
@@ -876,10 +876,10 @@ async function playFixtureSteps(report, options, { dir, edge, exportFilm, still,
   const fixture = report.playFixture = {};
   const { bundle, html } = require('./build-page.js');
   const played = await edge(html(bundle(external), { count: 1, player: true, standalone: false }), { ...browser, command: 'browser' }, async (client, context) => {
-    await waitFor(client, context, 'document.readyState === "complete" && !!window.__artifex && !!window.__artifex.read().play');
+    await waitFor(client, context, 'document.readyState === "complete" && !!window.__art && !!window.__art.read().play');
     context.phase = 'play fixture';
     const opened = await evaluate(client, `(() => ({
-      player: window.__artifex.read().player,
+      player: window.__art.read().player,
       aside: getComputedStyle(document.querySelector('aside')).display,
       cursor: getComputedStyle(document.getElementById('c')).cursor,
     }))()`);
@@ -912,36 +912,36 @@ async function playFixtureSteps(report, options, { dir, edge, exportFilm, still,
     await mouse('mousePressed', 130, 90); await pause();
     await mouse('mouseReleased', 130, 90); await pause();
     // Open studio panel by pointer, return to player by keyboard, then open by keyboard and return by pointer; session must survive.
-    const beforeToggle = await evaluate(client, 'window.__artifex.read().play');
+    const beforeToggle = await evaluate(client, 'window.__art.read().play');
     await clickEl('studioOpen');
     const studioByPointer = await evaluate(client, `(() => ({
-      player: window.__artifex.read().player,
+      player: window.__art.read().player,
       aside: getComputedStyle(document.querySelector('aside')).display,
       cursor: getComputedStyle(document.getElementById('c')).cursor,
-      play: window.__artifex.read().play,
+      play: window.__art.read().play,
     }))()`);
     if (studioByPointer.player || studioByPointer.aside === 'none' || studioByPointer.cursor !== 'pointer' || studioByPointer.play.inputs !== beforeToggle.inputs || studioByPointer.play.tick < beforeToggle.tick) {
       throw new Error('opening studio by pointer broke view or session: ' + JSON.stringify(studioByPointer));
     }
     await evaluate(client, 'document.getElementById("playerLink").focus(), true');
     await key('keyDown', 'Enter', 'Enter', 13); await key('keyUp', 'Enter', 'Enter', 13);
-    if (!(await evaluate(client, 'window.__artifex.read().player && getComputedStyle(document.querySelector("aside")).display === "none"'))) {
+    if (!(await evaluate(client, 'window.__art.read().player && getComputedStyle(document.querySelector("aside")).display === "none"'))) {
       throw new Error('playerLink did not return to the live player by keyboard');
     }
     await evaluate(client, 'document.getElementById("studioOpen").focus(), true');
     await key('keyDown', 'Enter', 'Enter', 13); await key('keyUp', 'Enter', 'Enter', 13);
-    if (await evaluate(client, 'window.__artifex.read().player || getComputedStyle(document.querySelector("aside")).display === "none"')) {
+    if (await evaluate(client, 'window.__art.read().player || getComputedStyle(document.querySelector("aside")).display === "none"')) {
       throw new Error('studioOpen did not open the studio panel by keyboard');
     }
     await clickEl('playerLink');
-    const afterToggle = await evaluate(client, '({ player: window.__artifex.read().player, play: window.__artifex.read().play })');
+    const afterToggle = await evaluate(client, '({ player: window.__art.read().player, play: window.__art.read().play })');
     if (!afterToggle.player || afterToggle.play.inputs !== beforeToggle.inputs || afterToggle.play.tick < beforeToggle.tick) {
       throw new Error('returning to player by pointer broke view or session: ' + JSON.stringify(afterToggle));
     }
-    const last = await evaluate(client, 'window.__artifex.read().play.tick');
-    await waitFor(client, context, 'window.__artifex.read().play.tick >= ' + (last + PLAY_TAIL));
+    const last = await evaluate(client, 'window.__art.read().play.tick');
+    await waitFor(client, context, 'window.__art.read().play.tick >= ' + (last + PLAY_TAIL));
     // The sound cues its marks pushed, and how many the page played live.
-    const heard = await evaluate(client, '(({ cues, heard, sounding, dropped, sound }) => ({ cues, heard, sounding, dropped, sound }))(window.__artifex.read().play)');
+    const heard = await evaluate(client, '(({ cues, heard, sounding, dropped, sound }) => ({ cues, heard, sounding, dropped, sound }))(window.__art.read().play)');
     const recorded = await evaluateInPieces(client, '(' + stopTicks + ')()');
     const verdict = await evaluate(client, '(' + rerunTicks + ')(' + [name, recorded.session, recorded.frames].map((v) => JSON.stringify(v)).join(', ') + ')');
     // Moving a parameter slider keeps the live session by replaying its log
@@ -952,7 +952,7 @@ async function playFixtureSteps(report, options, { dir, edge, exportFilm, still,
     // companion (without calling api.saveSession()), verifying SVG stays disabled
     // on raster-only play-piece and live play pauses & resumes cleanly.
     const liveExport = await evaluateInPieces(client, `(async () => {
-      const api = window.__artifex;
+      const api = window.__art;
       const buttons = {
         pngDisabled: Array.from(document.querySelectorAll('[data-png]')).map((b) => b.disabled),
         svgDisabled: document.getElementById('svg').disabled,
@@ -1038,7 +1038,7 @@ async function playFixtureSteps(report, options, { dir, edge, exportFilm, still,
       };
     })()`);
     const paramMove = await evaluate(client, `(() => {
-      const api = window.__artifex, p = api.examples[${JSON.stringify(name)}];
+      const api = window.__art, p = api.examples[${JSON.stringify(name)}];
       const before = { play: api.read().play, saved: api.saveSession() };
       const beforeRerun = api.play.rerun(p, before.saved);
       const beforeState = JSON.stringify({ marks: beforeRerun.state.marks, cursor: beforeRerun.state.cursor });
@@ -1061,7 +1061,7 @@ async function playFixtureSteps(report, options, { dir, edge, exportFilm, still,
     })()`);
     await waitFor(client, context, '!!window.__paramNext');
     const paramAfter = await evaluate(client, `(() => {
-      const api = window.__artifex, p = api.examples[${JSON.stringify(name)}], next = window.__paramNext;
+      const api = window.__art, p = api.examples[${JSON.stringify(name)}], next = window.__paramNext;
       const rerunNew = api.play.rerun(p, next.saved);
       const rerunOld = api.play.rerun(p, { ...next.saved, params: { reach: 10 } });
       const newDigest = window.__playDigest(rerunNew);
@@ -1175,7 +1175,7 @@ async function crashPartway(client, context, exported) {
   let ended = false;
   exported.then(() => { ended = true; }, () => { ended = true; });
   while (!ended) {
-    const at = await evaluate(client, 'globalThis.__artifexFilmDone || null');
+    const at = await evaluate(client, 'globalThis.__artFilmDone || null');
     if (at && !at.restart && at.done * 3 >= at.total) {
       await client.send('Browser.crashGpuProcess');
       return at.done;
@@ -1206,7 +1206,7 @@ const POOL_RUNS = [1, POOL_WORKERS, 1, POOL_WORKERS];
 function scratchExamples(module, exports, require) {
   const { sprite } = require('../core/layer.js');
   const { show } = require('../core/image.js');
-  const { soft } = require('../skills/artifex/styles/kit.js');
+  const { soft } = require('../skills/art/styles/kit.js');
   const W = 480, H = 320;
   const marks = (g) => {
     g.fillStyle = 'rgba(200, 100, 50, 0.37)';
@@ -1243,7 +1243,7 @@ function scratchExamples(module, exports, require) {
 function poolSource() {
   const { bundle, reach } = require('./build-page.js');
   return bundle({ source: '__def("examples/index.js", ' + scratchExamples.toString() + ');' },
-    reach(['core/piece.js', 'core/render.js', 'core/export.js', 'core/layer.js', 'core/image.js', 'skills/artifex/styles/kit.js']));
+    reach(['core/piece.js', 'core/render.js', 'core/export.js', 'core/layer.js', 'core/image.js', 'skills/art/styles/kit.js']));
 }
 
 // Serialized into the page: one film of `name` drawn by `workers` frame workers,
@@ -1294,7 +1294,7 @@ async function exportBytes(name, workers, source) {
       const piece = validate(req('examples/index.js')[name]);
       report = await req('core/export.js').mp4(piece, solve(piece), name, { workers, bundle: source });
     } else {
-      const api = window.__artifex;
+      const api = window.__art;
       if (!Object.prototype.hasOwnProperty.call(api.examples, name)) throw new Error(name + ': the page has no such example');
       api.select(name);
       report = await api.film({ workers });
@@ -1418,11 +1418,11 @@ function poolPhrase({ name, required, workers, result, why }) {
  */
 async function checkPage(client, context, options) {
   // The page validates every example as it loads, and an error there names no
-  // example, so a PieceError before window.__artifex keeps its stack unrefused.
-  await waitFor(client, context, 'document.readyState === "complete" && !!window.__artifex').catch((error) => {
+  // example, so a PieceError before window.__art keeps its stack unrefused.
+  await waitFor(client, context, 'document.readyState === "complete" && !!window.__art').catch((error) => {
     throw error.pageRefusal ? new Error('browser: page errors:\n' + context.errors.join('\n')) : error;
   });
-  const names = await evaluate(client, 'window.__artifex.names');
+  const names = await evaluate(client, 'window.__art.names');
   if (!Array.isArray(names) || !names.length) throw new Error('browser: no registered examples');
   // A page refusal of an example or film ("browser: <message>") names it.
   const named = (name, value) => value.catch((error) => {
@@ -1675,7 +1675,7 @@ async function sheetParts(stem, sections, bottom) {
 }
 
 // What the contact sheet page logs with console.debug before each stage it runs.
-const SHEET_PROGRESS = 'artifex sheet: ';
+const SHEET_PROGRESS = 'art sheet: ';
 
 /**
  * Write PNGs of a contact sheet as installed Edge renders it, once all

@@ -29,7 +29,7 @@ related_files:
   - core/layer.js
   - core/sound.js
   - core/film-scaffold.js
-  - skills/artifex/film-scaffold.cjs
+  - skills/art/film-scaffold.cjs
   - core/colour.js
   - core/finish.js
   - core/flash.js
@@ -105,8 +105,8 @@ The command writes `out/first.svg`, containing one horizontal stroke. The piece 
 | `renderVector(piece, options)` | Validates, solves, and renders SVG, returning `svg`, `marks`, `seed`, `t`, `stages`, and `manifest`. |
 | `playheads(piece)` | Returns the playheads of every distinct drawn frame, or `[0]` for a still. |
 | `renderSound(validatedPiece, solved, options)` | Resolves to an `AudioBuffer` of `round((frames / hz) * sampleRate)` samples per channel or `null` without `sound`. See [soundtrack](#soundtrack). |
-| `manifest(validatedPiece, solved)` | Builds the replay manifest (`artifex`, `piece`, `seed`, `size`, `outputs`, `params`, plus `sourceDigest` when `validatedPiece[SOURCE_DIGEST]` is set, and `reframe`, `images`, `session` when present). |
-| `SOURCE_DIGEST` | `Symbol.for('artifex.sourceDigest')`, preserved across `validate()`. `loadExternal` and bundled external pages attach the 64-hex SHA-256 of the piece entry and reached local helpers/JSON data so `manifest.sourceDigest` binds exports to their source bytes. |
+| `manifest(validatedPiece, solved)` | Builds the replay manifest (`art`, `piece`, `seed`, `size`, `outputs`, `params`, plus `sourceDigest` when `validatedPiece[SOURCE_DIGEST]` is set, and `reframe`, `images`, `session` when present). |
+| `SOURCE_DIGEST` | `Symbol.for('art.sourceDigest')`, preserved across `validate()`. `loadExternal` and bundled external pages attach the 64-hex SHA-256 of the piece entry and reached local helpers/JSON data so `manifest.sourceDigest` binds exports to their source bytes. |
 | `exportFilm(validatedPiece, solved, env, options)` | Exports an H.264 MP4 film (`{ bytes, report }`) from `core/film.js`. Once `solve()` finishes, `draw` is pure in `(state, t)`, so when `bundle`, `Worker` and `OffscreenCanvas` are supplied and `solved.state` carries only structured-cloneable data (each worker gets its own copy, never shared memory), `options.workers` from `2` to `32` draws frame batches in parallel across an `OffscreenCanvas` worker pool and feeds `VideoEncoder` in strict `0 .. frames - 1` order. The calling thread draws the first two frames itself, so a film needs at least four frames for a pool; `report.workers` is the number of workers used, `1` without a pool, and `report.oneThread` says why one thread drew a film that was asked for more, or drew frames of it again, such as `state.pen (HTMLCanvasElement) cannot be copied to workers`; it is `null` otherwise. `report.offerWorkers` is `true` for a film nobody asked workers for that drew slower than it plays and that workers could draw. `report.setupMs` is the time before the pass that made the film began: choosing and testing the browser's video encoder, and any pass dropped. The default is `1`, one thread. In Edge, `readout`, `bloom` and `halation` (sRGB and `linear: true` on a page canvas, and all four on CPU for an `OffscreenCanvas` film canvas; sRGB `bloom` and `halation` still differ on a forced memory redraw pass of a page canvas while the GPU is active), a GPU-drawn canvas under a shutter, short unclipped zooms (`zoom 2 s`), moving partly off-canvas clipped layers and layers on single-use scratch canvases on CPU conversion (on GPU conversion, pooled arm 0 differed on 1 drawn-frame readback in 2 of 2 final runs while pooled arm 1 matched one thread) give the same bytes either way, and `npm run browser` requires `readout` and `drift` (`readout` and `pool-scratch` without WebGL2). A pooled film drawn on a GPU-backed canvas, as `growth`'s is, can differ even when the one-thread film repeats, because Edge's GPU does not rasterize every mark the same way twice ([films that do not repeat](../knowledge/output-formats.md#films-that-do-not-repeat)); `drift` paints on a memory canvas of its own and repeats. Measured pooled films also still differ for a GPU-drawn canvas drawn into a sprite on the CPU route, a clipped zoom (`g.clip()`) across fractional device edges, a 16-second unclipped zoom (GPU variance over 384 frames), a layer moving by whole pixels inside the canvas, a static layer first appearing after the first two frames (1 drawn-frame readback on GPU and CPU pool 0, 9 on CPU pool 1 with matching pooled bytes, and 48 to 71 encoded video samples from frame 48), a lead-seen layer that later holds a new scale or clipped place (7 drawn-frame readbacks on GPU and CPU, up to 15 on one GPU arm with readback variance, and 51 to 115 encoded video samples), and a still layer painted past its box at two scales or partly off the canvas; near the pixel cap, copies can also differ. [Frame workers](../knowledge/output-formats.md#frame-workers) lists what was measured on both routes. Ask for the pool when speed matters more than a byte-identical file; `npm run replay` still judges the result. `report.workerRedraws` counts the frames the calling thread drew because a worker failed or the pool stopped answering. Pieces whose `solved.state` holds functions, symbols or DOM canvases fall back to drawing sequentially on one thread; a frame whose draw throws in a worker is drawn again on the main thread, and only a throw there fails the export. |
 
 Import validation and solving from `core/piece.js`; import the rendering functions from `core/render.js`. `renderVector` accepts seed, parameter, playhead, and background options. It throws when a build stage fails or vector output is unsupported.
@@ -192,7 +192,7 @@ A cache costs memory and a copy. It keeps up to one copy of the state for each s
 
 ## Interactive pieces
 
-A piece that answers a person declares `play` instead of `time`. The registered example [`noughts`](../../examples/noughts.js) is one, a game against a sun in the margin; how to design such a piece is in [interactive pieces](../../skills/artifex/reference/interactive.md) of the runtime skill. The declaration:
+A piece that answers a person declares `play` instead of `time`. The registered example [`noughts`](../../examples/noughts.js) is one, a game against a sun in the margin; how to design such a piece is in [interactive pieces](../../skills/art/reference/interactive.md) of the runtime skill. The declaration:
 
 ```js
 play: {
@@ -215,7 +215,7 @@ A session starts from the solved state at tick 0. Each tick, `step` gets the inp
 
 `step` makes sound by pushing cues onto `state.cues.sounds`: `{ tick, name, wet, pan }` with exactly one of `voice`, `pluck`, `formant`, `bowed`, `reed`, `impact`, `shaker`, `friction`, `bubble`, `wind`, `chip` or `ambience` (`CUE_KINDS`), holding the spec that [`core/sound.js`](../../core/sound.js) function takes. `tick` is the tick it plays at, the current one or later; `name` (1 to 64 characters) addresses its seeded noise, so give each cue its own; `wet`, from 0 to 1 (0 when left out), sends it to the session's one room; `pan`, from -1 (left) to 1 (right), 0 when left out, places both the dry cue and its room send through a `StereoPannerNode` (omitting `pan` or setting `0` leaves the audio graph unchanged so earlier sessions render bit-identical bytes). Unknown cue keys are refused by name. A build may push cues at tick 0.
 
-The list only grows: the session keeps a copy of each row as it is pushed, and a cue with an unknown key, the wrong shape, an out-of-range `wet` or `pan`, an earlier tick or a list that shrank stops the session with a `PieceError` naming it. The page plays each cue at once, through the same function, on a context it makes on the first press or key, routed with its shared room through one `-6 dB` fixed-headroom bus and a 4x-oversampled `-2 dBFS` soft-ceiling limiter (linear up to `0 dBFS` raw cue sum so a single quiet cue stays uncoloured, with a smooth `tanh` ceiling above). At most `MAX_LIVE_CUES` (24) cues sound at once live: once full, the page drops the oldest quietest sounding cue over an 8 ms fade, reports the cap once in the session panel (`#soundnote`), and exposes `sounding` and `dropped` on `window.__artifex.read().play`. A browser starts sound only after a gesture, so cues pushed before it, a build's tick-0 cues among them, are heard only in the exports; a session's film renders every cue offline at its tick and levels the soundtrack as any film's. A session that pushed no cue makes a silent film.
+The list only grows: the session keeps a copy of each row as it is pushed, and a cue with an unknown key, the wrong shape, an out-of-range `wet` or `pan`, an earlier tick or a list that shrank stops the session with a `PieceError` naming it. The page plays each cue at once, through the same function, on a context it makes on the first press or key, routed with its shared room through one `-6 dB` fixed-headroom bus and a 4x-oversampled `-2 dBFS` soft-ceiling limiter (linear up to `0 dBFS` raw cue sum so a single quiet cue stays uncoloured, with a smooth `tanh` ceiling above). At most `MAX_LIVE_CUES` (24) cues sound at once live: once full, the page drops the oldest quietest sounding cue over an 8 ms fade, reports the cap once in the session panel (`#soundnote`), and exposes `sounding` and `dropped` on `window.__art.read().play`. A browser starts sound only after a gesture, so cues pushed before it, a build's tick-0 cues among them, are heard only in the exports; a session's film renders every cue offline at its tick and levels the soundtrack as any film's. A session that pushed no cue makes a silent film.
 
 A session is a pure function of the seed, the parameters and the input log, so `step` must read nothing but its arguments: no wall clock, no `Math.random`, no device data. Nothing can prove that of arbitrary code; the browser check catches a fixture that breaks it, as replay catches a film. A piece with `play` takes no `time`, `sound`, `preview` or `boxes`, each refused by name: its length is the session's, one `draw` serves the live page and every export, and a session replays at the box it was played at. A piece with `play` can declare `finish`: `drawFrame` skips it during live play so interactive frames stay fast, and applies it to session films (including `shutter`) and exported stills (`opt.export`). Because both the live page and session films pass sub-tick seconds into `draw`, keep what `draw` needs between ticks (such as earlier values or event start ticks) in `state` inside `play.step` rather than extrapolating past discrete step transitions.
 
@@ -239,7 +239,7 @@ A session is a pure function of the seed, the parameters and the input log, so `
 | `CUE_KINDS`, `cueNode(ctx, R, cue, at)`, `cueEstimate(cue)`, `renderCues(ctx, R, cues, hz, duration)`, `MAX_LIVE_CUES` | Frozen map of the 12 sound-cue functions (`voice`, `pluck`, `formant`, `bowed`, `reed`, `impact`, `shaker`, `friction`, `bubble`, `wind`, `chip`, `ambience`); one cue's sound started at `at` seconds (wrapped in a `StereoPannerNode` when `cue.pan` is non-zero, or passing `pan` to `voice` when its spec omits `pan`, and leaving `pan` omitted or `0` untouched); a pure `{ duration, level, hold }` estimate for live voice stealing; every cue before `duration` rendered dry and through one room into `ctx.destination`, each input taking at most two, so the same cues render the same bytes; and `MAX_LIVE_CUES` (24), the page's cap on simultaneously sounding live cues. |
 | `digest(log)` | The log's digest, `fnv1a32:` and 8 hex digits, as a session's files record it. |
 
-A saved session is the manifest fields (`artifex`, `piece`, `seed`, `size`, `outputs`, `params`) with `hz`, `ticks` and `log`, and `reducedMotion: true` when it was played so. The log is `[[tick, kind, ...values], ...]` in tick order: `[tick, 'down', x, y]`, also `'move'` and `'up'`, `[tick, 'key', key, down]`, or `[tick, 'action', target, action]`. It is data, checked by shape and never run; it holds at most `MAX_EVENTS` (50000) rows over at most `MAX_TICKS` (216000, an hour at 60 ticks a second) ticks. A pointer moving on every tick logs one row a tick, so it fills the log in about 14 minutes at 60 ticks a second. A tick past either cap, like a `step` that throws, stops play in the page with the error shown, and **save session** still writes every tick played before it.
+A saved session is the manifest fields (`art`, `piece`, `seed`, `size`, `outputs`, `params`) with `hz`, `ticks` and `log`, and `reducedMotion: true` when it was played so. The log is `[[tick, kind, ...values], ...]` in tick order: `[tick, 'down', x, y]`, also `'move'` and `'up'`, `[tick, 'key', key, down]`, or `[tick, 'action', target, action]`. It is data, checked by shape and never run; it holds at most `MAX_EVENTS` (50000) rows over at most `MAX_TICKS` (216000, an hour at 60 ticks a second) ticks. A pointer moving on every tick logs one row a tick, so it fills the log in about 14 minutes at 60 ticks a second. A tick past either cap, like a `step` that throws, stops play in the page with the error shown, and **save session** still writes every tick played before it.
 
 The page plays a piece with `play`: each animation frame advances as many ticks as real time asks, at most four, so a stall drops time rather than replaying it as a burst, and a hidden page advances none: the session holds its tick as the page hides and again as it shows. `npm run film` refuses an interactive piece without `--session`. The canvas takes focus, the primary pointer and the keys (arrows, Enter, Space, Escape and single characters, without repeats; Tab and shortcuts stay with the page). Moving a declared parameter slider keeps the live session: the page solves again with the new parameters and replays the session's input log silently up to the current tick without drawing or sounding replayed cues (already-sounding live cues finish naturally), posts a polite status note beside the sliders (`#paramnote`) warning that replayed state can differ where a parameter feeds `step`, and writes the active parameters when you select **save session**. If replay throws or exceeds 500 ms between ticks (measured after `solve`), the page starts a new session from tick 0 with an empty log and reports that fallback beside the sliders. Changing the seed, changing the piece, or selecting **restart** starts a fresh session from tick 0 with an empty log and clears the note; **save session** writes `<name>-<seed>.session.json`. `describe` is announced in a live region when its sentence changes. While a piece is played, the page's **PNG 1x**, **PNG 4x**, **PNG 8x**, **MP4 1920 px**, and **MP4 1x draft** buttons (or **WebM film** where the browser cannot encode H.264 or neither AAC nor Opus for session sound cues) are enabled; **SVG** is enabled when `outputs` includes `'vector'` and stays off for raster-only pieces. **PNG** and **SVG** save the session's current tick (`t = 1`, or `0` at tick 0), and the film buttons save the session played so far from tick 0 at `play.hz` frames a second with any sound cues pushed so far and any declared `finish`. Live stepping pauses and session-mutating controls and export buttons disable while an export runs so ticks do not advance or compete with encoding (key and pointer releases still drain cleanly on resume instead of sticking), then controls restore and play resumes from the same tick once the export finishes or fails unless play was already stopped. Each live export qualifies its filename with `-t<ticks>` (for example `<name>-<seed>-t<ticks>@1x.png`, `<name>-<seed>-t<ticks>.svg`, or `<name>-<seed>-t<ticks>-<W>x<H>.mp4`), records `session: { hz, ticks, digest, file }` in its manifest naming `<name>-<seed>-t<ticks>.session.json`, and downloads that exact companion `.session.json` beside the image or film so `npm run replay` verifies the pair even after live play continues.
 
@@ -283,7 +283,7 @@ const tall = renderVector(atBox(piece, { w: 405, h: 720 }), { t: 1 });
 tall.manifest.size;   // { w: 405, h: 720 }
 ```
 
-The box is chosen per export: a film is drawn at one box, or along a [box timeline](#box-timeline) inside one frame, because a film's frame size cannot change while it plays. The built page shows width and height sliders for a piece that declares `boxes`, rebuilds as they move and keeps the box in its address bar as `box=WxH`; `__artifex.setBox(w, h)` does the same from a script. The page's live player, `?player=1`, shows the piece alone, fitted to the window: a piece with `boxes` that plays no [box timeline](#box-timeline) takes the window's box, held inside its ranges, and recomposes on every resize without stopping playback; any other piece is scaled whole. It starts playing at once unless the piece has a soundtrack, which waits for a click or key because a browser starts sound only inside a gesture.
+The box is chosen per export: a film is drawn at one box, or along a [box timeline](#box-timeline) inside one frame, because a film's frame size cannot change while it plays. The built page shows width and height sliders for a piece that declares `boxes`, rebuilds as they move and keeps the box in its address bar as `box=WxH`; `__art.setBox(w, h)` does the same from a script. The page's live player, `?player=1`, shows the piece alone, fitted to the window: a piece with `boxes` that plays no [box timeline](#box-timeline) takes the window's box, held inside its ranges, and recomposes on every resize without stopping playback; any other piece is scaled whole. It starts playing at once unless the piece has a soundtrack, which waits for a click or key because a browser starts sound only inside a gesture.
 
 The player was checked by hand on one Android phone: it recomposed on rotation without stretching and kept playing, paused and resumed on a tap, and started a soundtrack on the first tap. It has not been checked on iOS.
 
@@ -319,12 +319,12 @@ The piece does the recomposing, because only it knows which of its elements is w
 
 - `solve` sets `state.box` to the frame and `state.reframe` to a copy of the list, so a build stage can lay the piece out once at each box, as it would lay out that box alone.
 - `drawFrame` passes `clock.box = { w, h, x, y, from, to, u }`: the box's current size, its top-left corner in the frame, the indices of the two entries it is between, and how far it has got, `u` from 0 to 1, linear in the playhead. Draw each element from its place in layout `from` towards its place in layout `to`, so it travels there rather than jumping.
-- The piece also paints the whole frame, including the part outside the box. Nothing in `core/` clips the drawing to `clock.box`, so the area around a smaller box shows whatever the piece draws there, and the film shows that area too. How to paint it is the piece's choice; a box that marks another time wants one plain colour (see [films](../../skills/artifex/reference/films.md)).
+- The piece also paints the whole frame, including the part outside the box. Nothing in `core/` clips the drawing to `clock.box`, so the area around a smaller box shows whatever the piece draws there, and the film shows that area too. How to paint it is the piece's choice; a box that marks another time wants one plain colour (see [films](../../skills/art/reference/films.md)).
 - A piece without `reframe` gets no `state.reframe` and no `clock.box`, and its recipe and files do not change.
 
 The recipe records the list as `reframe`, and `npm run replay` draws the file again along the list it names. `atBox(piece, [{ t, w, h }, ...])` plays another list; one box, `atBox(piece, { w, h })`, replaces the list, even at the piece's own size. The page plays the piece's own list until its width or height slider moves, and names a box in its address bar only when one replaces the list.
 
-To play another list, write it as `t:WxH` entries separated by commas, such as `0:1280x720,0.5:405x720,1:720x720`. The page reads it from its address bar as `reframe=`, and `__artifex.setReframe([{ t, w, h }, ...])` plays a list from a script. `npm run film -- --reframe` and `npm run seeds -- --reframe` take the same text; see [command-line tools](../knowledge/command-line-tools.md#saving-a-film). `parseReframe(text)` in `core/piece.js` reads the text into a list and refuses by name an entry not written `t:WxH`; `atBox` then refuses by name a list the piece cannot play. The page shows that refusal as its error and keeps the piece's box. The address bar names a list chosen this way, and never the piece's own list.
+To play another list, write it as `t:WxH` entries separated by commas, such as `0:1280x720,0.5:405x720,1:720x720`. The page reads it from its address bar as `reframe=`, and `__art.setReframe([{ t, w, h }, ...])` plays a list from a script. `npm run film -- --reframe` and `npm run seeds -- --reframe` take the same text; see [command-line tools](../knowledge/command-line-tools.md#saving-a-film). `parseReframe(text)` in `core/piece.js` reads the text into a list and refuses by name an entry not written `t:WxH`; `atBox` then refuses by name a list the piece cannot play. The page shows that refusal as its error and keeps the piece's box. The address bar names a list chosen this way, and never the piece's own list.
 
 The live player, `?player=1`, plays a list, the piece's own or the address bar's, with its frame fitted whole into the window. A piece without a list takes the window's box, as before; so does a link that names `box=`.
 
@@ -381,15 +381,15 @@ Nothing falls out of the bottom of the frame, and nothing rises on its own. Run 
 | `flow([[at, value], ...])` | A function of the same unit as `at`: passes through each value at its `at` without stopping there, on a smooth curve that never leaves the range of the two keys around it. See [key tracks and gaits](#key-tracks-and-gaits). |
 | `gait(start, lengths)` | A function of the same unit as `start`: counts steps, the whole part being the step under way and the fraction how far through it. `contacts` lists where each step begins. See [key tracks and gaits](#key-tracks-and-gaits). |
 | `gaitAt(walk, x, { count, duty, phases })` | Which contacts of a `gait` are down at `x`: `count` channels (default 2) taking turns, each `{ index, planted, anchor, nextAnchor, u, duty, phase }`. See [key tracks and gaits](#key-tracks-and-gaits). |
-| `drawingAt(clock, n)` | The drawing a frame shows when each drawing is held for `n` frames, `2` (the default) on twos and `3` on threes: `{ seconds, index }`, the time of the hold's first frame and the drawing's count from `0`. `clock` is the `draw` clock or any `{ frame, hz }`. Read a held subject's pose at `seconds` and seed its marks by `index`; keep the camera on `clock`. A still's clock (`hz` 0 at frame 0) gives the first drawing, `{ seconds: 0, index: 0 }`. A looping film keeps every hold whole only when its frame count is a multiple of `n`. See [films: pace](../../skills/artifex/reference/films.md#pace). A missing frame throws `TypeError`; a rate that is not positive (outside a still's clock), or an `n` that is not a whole number of frames from `1`, throws `RangeError`. |
+| `drawingAt(clock, n)` | The drawing a frame shows when each drawing is held for `n` frames, `2` (the default) on twos and `3` on threes: `{ seconds, index }`, the time of the hold's first frame and the drawing's count from `0`. `clock` is the `draw` clock or any `{ frame, hz }`. Read a held subject's pose at `seconds` and seed its marks by `index`; keep the camera on `clock`. A still's clock (`hz` 0 at frame 0) gives the first drawing, `{ seconds: 0, index: 0 }`. A looping film keeps every hold whole only when its frame count is a multiple of `n`. See [films: pace](../../skills/art/reference/films.md#pace). A missing frame throws `TypeError`; a rate that is not positive (outside a still's clock), or an `n` that is not a whole number of frames from `1`, throws `RangeError`. |
 | `looped(f, length, blend)` | A function of time that repeats every `length`, before 0 as well as after it. It is exactly `f` until the last `blend` of each cycle (default `length / 4`). There it eases into `f` read one cycle earlier, which runs up to `f(0)`, so it crosses the seam with the position and speed `f` has at 0. `f` must answer finite numbers from `-blend` up to `length`, because it is read before 0. A corner or a jump `f` has at 0 stays. An `f` that travels, such as `s => s`, is carried back over the blend and gains nothing a cycle. In seconds, `length` is `clock.frames / clock.hz`, the time the [frames](#state-and-time) fill, not `clock.duration`: 1.02 s at 24 Hz is 24 frames, which fill 1 s. In frames, `length` is `clock.frames`. An `f` that is not a function or a moment that is not finite throws `TypeError`; a `length` that is not positive and finite, or a `blend` that is not above 0 and at most `length`, throws `RangeError`. The returned function is frozen. |
 | `palindrome(length, rate)` | A function of time that goes from 0 at the start of each cycle to 1 half way and returns over the same values. With the default `rate`, `ease.smooth`, it rests at the turn and at the seam. A rate that moves at its ends, such as `ease.linear`, makes a corner at both. `length` is as for `looped`. A cycle of an even number of frames draws the turn; on an odd number the turn falls between two frames. A whole [camera route](#camera-rig) played there and back is `route.viewAt(route.duration * envelope(clock.seconds))`. A `rate` that is not a function or a moment that is not finite throws `TypeError`; a `length` that is not positive and finite throws `RangeError`. The returned function is frozen. |
 | `cadence(clock, rate)` | The drawing a frame shows at `rate` drawings a second, at any frame rate: `{ seconds, index }`, the drawing's own start and its count from `0`. `drawingAt` takes frames a drawing instead. A pose read at `seconds` and marks seeded by `index` are the same at each instant two frame rates share: on a looping film, only when `clock.frames / clock.hz` is equal; a film that does not loop needs no such condition. Holds are as even as whole frames allow, so they differ by a frame at most, except that the end of a film that does not loop can cut its last hold shorter, even to one frame. `seconds` can fall between frames. On a looping clock, `rate` becomes the nearest rate that fits a whole number of drawings, at least one, in `clock.frames`, so the last drawing is not cut short: 7.3 a second over 2 s becomes 15 drawings. A rate above `hz` skips drawings. Variants cycled with `index % k` show one twice across the seam when the number of drawings leaves 1 over `k`; a `k` above 1 that divides that number does not. `clock` is as for `drawingAt`, and a still's clock gives `{ seconds: 0, index: 0 }`. A missing frame throws `TypeError`. A `hz` that is not positive and finite (outside a still's clock), a `rate` that is not positive and finite, or a looping clock without a whole number of `frames` from `1` throws `RangeError`. |
-| `bars({ bpm, beats, start, swing })` | A beat grid: `seconds(bar, beat)` is the second a bar and beat sit at, `beat` fractional for subdivisions and past the bar for the next, swung off-beats when `swing` is above 0 (two thirds through the beat at 1); `frame(bar, beat, hz)` is the nearest whole frame, rounded as `shots` rounds a cut, so a cut on a bar line shares the beat's frame. `beats` defaults to 4, `start` (the second of bar 0 beat 0) to 0 and `swing` to 0; the grid carries all four. Frozen. Invalid values throw `RangeError` or `TypeError` by name. See [score and beat grids](../../skills/artifex/reference/sound.md#score-and-beat-grids). |
+| `bars({ bpm, beats, start, swing })` | A beat grid: `seconds(bar, beat)` is the second a bar and beat sit at, `beat` fractional for subdivisions and past the bar for the next, swung off-beats when `swing` is above 0 (two thirds through the beat at 1); `frame(bar, beat, hz)` is the nearest whole frame, rounded as `shots` rounds a cut, so a cut on a bar line shares the beat's frame. `beats` defaults to 4, `start` (the second of bar 0 beat 0) to 0 and `swing` to 0; the grid carries all four. Frozen. Invalid values throw `RangeError` or `TypeError` by name. See [score and beat grids](../../skills/art/reference/sound.md#score-and-beat-grids). |
 | `euclid(k, n, rotation)`, from `core/score.js` | `k` onsets spread as evenly as `n` steps allow, as a list of `n` true and false; `rotation` (default 0) starts it that many steps later. `euclid(3, 8)` is `x..x..x.`. |
 | `tones(chord)`, `shift(chord, moves)`, from `core/score.js` | A triad is `{ root, minor }`, `root` a pitch class from 0 to 11. `tones` gives its three pitch classes. `shift` takes a string of moves, each keeping two notes and moving the third by a tone at most: `'P'` to the parallel (C major to C minor), `'R'` to the relative (C major to A minor), `'L'` the root down a semitone (C major to E minor). |
 | `lead(from, chord)`, from `core/score.js` | Where each voice goes for the next chord with the least motion: `from` is the voices' MIDI notes, low to high, `chord` the pitch classes to reach. Every voice lands on the chord, every pitch class sounds when there are voices enough, no voice crosses another, and the moves sum to the least there is. Returns the new notes; `hertz` of `core/sound.js` gives each its frequency. |
-| `barCuts(lengths, { bpm, beats, start })`, from `core/score.js` | Shots as long as whole bars, so every cut lands on a downbeat: each of `lengths`, in seconds, is rounded to the nearest whole number of bars, a half going up, never under one. Returns `[{ bars, start, end }]` in seconds. See [score and beat grids](../../skills/artifex/reference/sound.md#score-and-beat-grids). |
+| `barCuts(lengths, { bpm, beats, start })`, from `core/score.js` | Shots as long as whole bars, so every cut lands on a downbeat: each of `lengths`, in seconds, is rounded to the nearest whole number of bars, a half going up, never under one. Returns `[{ bars, start, end }]` in seconds. See [score and beat grids](../../skills/art/reference/sound.md#score-and-beat-grids). |
 | `extendChord(chord, kind)`, `scale(root, mode)`, from `core/score.js` | `extendChord` gives a triad's pitch classes with an extension, root first: `kind` is `'triad'`, `'sus2'`, `'sus4'`, `'6'`, `'7'` (the default), `'maj7'`, `'add9'`, `'9'`, `'m7b5'` or `'dim7'`. `scale` gives `mode`'s pitch classes over `root`, a pitch class from 0 to 11: `'major'` (the default), the church modes by name, `'minor'`, `'harmonic-minor'`, `'melodic-minor'`, `'pentatonic'`, `'minor-pentatonic'` or `'whole-tone'`. Either feeds `lead`. An unknown kind or mode throws `RangeError` and lists the names. |
 | `express(notes, { R, name, tonic, arch, humanize })`, from `core/score.js` | New note events, `[{ at, note, ... }]` with `note` a MIDI number, each given a `velocity` and a `tension`. Velocity swells toward the phrase's middle by `arch` (from 0 to 1, default 0.25) and rises with the note's distance from `tonic` (a pitch class, default 0), the tritone highest. With `R`, each onset moves by up to `humanize` seconds (default 0.008, at most 0.1) and each velocity by up to 0.06, addressed `R(name, 'timing', i)` and `R(name, 'accent', i)`; `name` defaults to `'phrase'`. Velocity stays from 0.05 to 1 and `at` never goes below 0. |
 | `shots(list, timeline)` | Resolves `[[name, seconds], ...]` onto the whole frames of a `clock` or a sound `timeline`. Returns frozen `{ name, index, start, end }` objects; `end` is exclusive. Each shot needs its own name: a list that gives two shots one name, such as `wide`, throws `RangeError` with `shots: "wide" names two shots; give each shot its own name`. |
@@ -407,10 +407,10 @@ Each cut lands on the frame nearest its time, `round(hz * elapsed)`, and shots a
 
 Within a shot, `span(shot.start, shot.end - 1, clock.frame)` runs from `0` on its first frame to `1` on its last. `(clock.frame - shot.start) / (shot.end - shot.start)` is the fraction of the shot's time instead; it reaches `1` only at the next cut. A cut is always a hard cut: the module has no transitions.
 
-The samples on this page require `artifex/core/...`, which the A·R·T tools resolve for a piece they load; a plain Node `require` does not, so load such a piece with `loadExternal` ([external pieces](../knowledge/command-line-tools.md#external-pieces)).
+The samples on this page require `art/core/...`, which the A·R·T tools resolve for a piece they load; a plain Node `require` does not, so load such a piece with `loadExternal` ([external pieces](../knowledge/command-line-tools.md#external-pieces)).
 
 ```js
-const { ease, tween, shots, shotAt } = require('artifex/core/time.js');
+const { ease, tween, shots, shotAt } = require('art/core/time.js');
 
 const SCORE = [['wide', 2], ['close', 1.5]];   // fills the 3.5-second timeline
 const rise = tween(0.25, 1.25, ease.out);      // timed in seconds
@@ -436,11 +436,11 @@ const piece = {
 
 [`examples/readout.js`](../../examples/readout.js) cuts a reading and a one-second rest on whole frames, and schedules its notes from the same shots. [`examples/drift.js`](../../examples/drift.js) times each stroke with `span`. [`examples/cues.js`](../../examples/cues.js) writes its moves (`tween` at named rates), its bumps (`ease.bump`, including a blink) and its scene changes into one cue table in its build; `draw` and `sound` read only that table. Each scene change starts on its `shots` boundary and turns the parts one after another over a short blend, or all at once at `blend: 0`. Run `node --test tests/time.test.js` for the span, rate, tween, key track, gait, held drawing, closed loop, palindrome, cadence, shot, beat grid, spring and follower contracts.
 
-Use `{ name: 'first', ...filmScaffold({ SHOTS: [['opening', 2]] }) }` with `filmScaffold` from `artifex/core/film-scaffold.js` for a two-second piece. It defaults to 1280 × 720 at 24 frames per second with empty cue tables. The shot lengths set the duration before tempo adjustments. An explicit `DUR` must equal `shotDuration(SHOTS)`. The room send `SEND` ranges from 0 to 1 and defaults to 0.25. Use `GROUND(g, state)` to replace the gray background. It stays fixed when the camera moves and can be cached, so it must be independent of time. Only functions declared directly on `PAINT` and `CUSTOM_SOUNDS` serve as callbacks.
+Use `{ name: 'first', ...filmScaffold({ SHOTS: [['opening', 2]] }) }` with `filmScaffold` from `art/core/film-scaffold.js` for a two-second piece. It defaults to 1280 × 720 at 24 frames per second with empty cue tables. The shot lengths set the duration before tempo adjustments. An explicit `DUR` must equal `shotDuration(SHOTS)`. The room send `SEND` ranges from 0 to 1 and defaults to 0.25. Use `GROUND(g, state)` to replace the gray background. It stays fixed when the camera moves and can be cached, so it must be independent of time. Only functions declared directly on `PAINT` and `CUSTOM_SOUNDS` serve as callbacks.
 
-The [film scaffold](../../skills/artifex/film-scaffold.cjs) keeps a cue table in `s.cues` too. Its optional `blocking` rows, `{ shot, marks, line, cross }`, give each shot's subject marks in design units and the two marks its line of attention runs between; `npm run seeds -- <piece> --plan` draws them and flags a shot that shows the line from the wrong side unless its row has `cross: true`.
+The [film scaffold](../../skills/art/film-scaffold.cjs) keeps a cue table in `s.cues` too. Its optional `blocking` rows, `{ shot, marks, line, cross }`, give each shot's subject marks in design units and the two marks its line of attention runs between; `npm run seeds -- <piece> --plan` draws them and flags a shot that shows the line from the wrong side unless its row has `cross: true`.
 
-A scaffold sound row can also carry `gain`, a list of `[seconds, gain]` keys from the film's start that make the row's whole level (dry and room) follow the picture. The level ramps linearly between keys and holds the first key's gain before it and the last key's after it; a gain of 1 leaves the row as its voice or ambience sets it. Keys round to whole frames after THE TEMPO, as `at` does. The build refuses a `gain` that is not a list of keys, a key that is not a pair of two numbers of 0 or more, keys out of order (list them in time order, a frame or more apart) and keys that land on one frame (move them a frame or more apart). The music warning reads each row's level after its gain keys. See [plan the film](../../skills/artifex/reference/films.md#plan-the-film).
+A scaffold sound row can also carry `gain`, a list of `[seconds, gain]` keys from the film's start that make the row's whole level (dry and room) follow the picture. The level ramps linearly between keys and holds the first key's gain before it and the last key's after it; a gain of 1 leaves the row as its voice or ambience sets it. Keys round to whole frames after THE TEMPO, as `at` does. The build refuses a `gain` that is not a list of keys, a key that is not a pair of two numbers of 0 or more, keys out of order (list them in time order, a frame or more apart) and keys that land on one frame (move them a frame or more apart). The music warning reads each row's level after its gain keys. See [plan the film](../../skills/art/reference/films.md#plan-the-film).
 
 ### Springs and followers
 
@@ -457,8 +457,8 @@ A rate curve arrives when its window closes. A spring arrives when its physics l
 Every invalid stiffness, damping, delay, driver or time throws by name, such as `spring: damping must be a positive, finite ratio, got 0; 1 is critical`. Neither helper allocates per call.
 
 ```js
-const { lerp } = require('artifex/core/num.js');
-const { ease, tween, spring, follow } = require('artifex/core/time.js');
+const { lerp } = require('art/core/num.js');
+const { ease, tween, spring, follow } = require('art/core/time.js');
 
 const body = tween(0, 0.8, ease.inOut);                               // seconds since the cue
 const tail = follow(body, { stiffness: 150, damping: 0.4, delay: 0.05 }); // arrives late, overshoots
@@ -497,7 +497,7 @@ A planted contact keeps one `anchor` for its whole stance while `u` runs 0 to 1;
 Every invalid list, key, rate, length or time throws by name, such as `keys: entry 2 at 3 comes before entry 1 at 5; list keys in time order`.
 
 ```js
-const { keys, gait, ease } = require('artifex/core/time.js');
+const { keys, gait, ease } = require('art/core/time.js');
 
 // A walk of four 12-frame steps from frame 24, then two quicker ones.
 const walk = gait(24, [12, 12, 12, 12, 10, 10]);
@@ -518,7 +518,7 @@ for (const frame of walk.contacts.slice(1)) {
 
 [`examples/stride.js`](../../examples/stride.js) walks a jointed figure this way. The legs, the hips and each arm's swing read key tracks over the phase of one gait: the hips sink and rise, each foot turns about its heel as it lands and about its toe as it leaves, and the arms swing against the legs. The chest, head, forearms and hands each hang on a damped spring behind those keys, so they lag, carry on past and settle after every contact. The camera follows the hips' mean pace, averaged over about two steps, so it does not change speed at each contact. Each contact after the first plays a footfall on its frame. Run `node --test tests/examples.test.js --test-name-pattern stride` to check that a planted foot never slides, the camera eases across contacts, the upper body overlaps the keyed walk, and each footfall sounds on the frame its heel lands.
 
-See [motion and armature](../../skills/artifex/reference/contract.md#motion-and-armature) in the runtime skill for combining key tracks, gaits, armatures and outlines.
+See [motion and armature](../../skills/art/reference/contract.md#motion-and-armature) in the runtime skill for combining key tracks, gaits, armatures and outlines.
 
 #### Speech tracks
 
@@ -598,8 +598,8 @@ Every returned array and object is frozen, and the inputs are copied.
 **Refusals.** Each invalid value throws `TypeError` or `RangeError` by name, such as `rig: move 1 must last a positive, finite time, got 0` or `frameBoundsAt: the depth must be a finite number, got NaN`. A chain whose sums pass the largest number is refused too. A plane the eye has passed is not an error.
 
 ```js
-const { rig } = require('artifex/core/camera.js');
-const { palindrome } = require('artifex/core/time.js');
+const { rig } = require('art/core/camera.js');
+const { palindrome } = require('art/core/time.js');
 
 const FRAME = [0, 0, 640, 360];
 // Farthest first. Each box is the part of its plane that is painted.
@@ -640,13 +640,13 @@ const piece = {
 };
 ```
 
-The [film scaffold](../../skills/artifex/film-scaffold.cjs) has its own camera track, and its `depth` is a different number: 0 is infinitely far and 1 is the subject's plane. At `z` 0, a plane at rig depth `depth` shifts as scaffold depth `focal / (focal + depth)` does. So rig depth 0 is scaffold depth 1, planes far away approach 0, and a negative rig depth is above 1. This compares only `x` and `y` travel. The rig also draws each plane at its own scale, while the scaffold draws every element at its design size at rest. The scaffold's `--plan`, views and contact points do not read a separate rig.
+The [film scaffold](../../skills/art/film-scaffold.cjs) has its own camera track, and its `depth` is a different number: 0 is infinitely far and 1 is the subject's plane. At `z` 0, a plane at rig depth `depth` shifts as scaffold depth `focal / (focal + depth)` does. So rig depth 0 is scaffold depth 1, planes far away approach 0, and a negative rig depth is above 1. This compares only `x` and `y` travel. The rig also draws each plane at its own scale, while the scaffold draws every element at its design size at rest. The scaffold's `--plan`, views and contact points do not read a separate rig.
 
-For what focal length, moves, roll and coverage do to a picture, see [camera and framing](../../skills/artifex/reference/films.md#camera-and-framing). Run `node --test tests/camera.test.js` for the camera rig contracts.
+For what focal length, moves, roll and coverage do to a picture, see [camera and framing](../../skills/art/reference/films.md#camera-and-framing). Run `node --test tests/camera.test.js` for the camera rig contracts.
 
 ### Key outlines
 
-A key track's value can also count through key outlines: point-by-point linear poses traced with the same point count (`keyOutline`), or unequal-vertex and rotating poses aligned by dynamic programming (`matchOutlines`) and blended by intrinsic turning angles and edge lengths (`morphOutline`). All four functions come from `artifex/core/geom.js`.
+A key track's value can also count through key outlines: point-by-point linear poses traced with the same point count (`keyOutline`), or unequal-vertex and rotating poses aligned by dynamic programming (`matchOutlines`) and blended by intrinsic turning angles and edge lengths (`morphOutline`). All four functions come from `art/core/geom.js`.
 
 | Function | Contract |
 | --- | --- |
@@ -659,7 +659,7 @@ A key track's value can also count through key outlines: point-by-point linear p
 `keyFaults` misses a crossing that falls between two samples; a larger `steps` samples finer. It costs O(points²) per sample, so run it in a test or a build stage, never in `draw`. Every invalid key list, value, weights row, landmark pair, ratio or step count throws by name, such as `keyOutline: key 1 has 3 points, key 0 has 4; trace every key with the same points in the same order`.
 
 ```js
-const { keyOutline, keyFaults, matchOutlines, morphOutline } = require('artifex/core/geom.js');
+const { keyOutline, keyFaults, matchOutlines, morphOutline } = require('art/core/geom.js');
 
 const rest = [[0, 0], [10, 0], [10, 10], [0, 10]];
 const reach = [[0, 0], [14, -2], [12, 12], [0, 10]];
@@ -675,11 +675,11 @@ morphOutline(aligned.a, aligned.b, 0.5, { align: false });
 keyFaults([rest, reach], { ratio: 1.5 });   // [] when no blend crosses or stretches
 ```
 
-See [motion and armature](../../skills/artifex/reference/contract.md#motion-and-armature) for key-outline usage. Run `node --test tests/geom.test.js` for the key-outline contracts.
+See [motion and armature](../../skills/art/reference/contract.md#motion-and-armature) for key-outline usage. Run `node --test tests/geom.test.js` for the key-outline contracts.
 
 ### Depth armature
 
-A depth armature poses any jointed thing in 3D, such as a limb, a crane arm, a tail or a branch, and projects it to the picture. Each segment has a length and a radius at each end. It also wraps articulated 2D or projected 3D chains into continuous outlines and draws [closed volumes and recesses](#closed-volumes-and-recesses) turned to any angle. All nine functions come from `artifex/core/armature.js`; they are pure and draw nothing. World points are `[x, y, z]`. With the default view, picture `x` is world `x`, picture `y` is world `y` (growing down, as on a canvas), and `z` is depth, growing away from the viewer, so `-z` points toward the viewer.
+A depth armature poses any jointed thing in 3D, such as a limb, a crane arm, a tail or a branch, and projects it to the picture. Each segment has a length and a radius at each end. It also wraps articulated 2D or projected 3D chains into continuous outlines and draws [closed volumes and recesses](#closed-volumes-and-recesses) turned to any angle. All nine functions come from `art/core/armature.js`; they are pure and draw nothing. World points are `[x, y, z]`. With the default view, picture `x` is world `x`, picture `y` is world `y` (growing down, as on a canvas), and `z` is depth, growing away from the viewer, so `-z` points toward the viewer.
 
 | Function | Contract |
 | --- | --- |
@@ -707,7 +707,7 @@ Every invalid point, length, radius, angle, view, `centre` or `focal` throws by 
 `stance` throws for a `root` or point of the wrong form, empty `chains`, a chain with both `target` and `contact`, a `contact` or `anchors` not as `gaitAt` gives them, and a `compliance`, `support`, `weight` or `u` outside `[0, 1]`, a `lift` or `softness` below 0 or an `up` of zero length. A base `side`, a `bendDir` or an `up` parallel to the direction it is measured against throws, as do a target at the root, a zero-length segment and a `focal` that puts the segments' mean depth at or behind the eye. An unknown `perspective` throws, and under `'joint'` so does any start or end at or behind the eye.
 
 ```js
-const { pose, reach, project, chainOutline } = require('artifex/core/armature.js');
+const { pose, reach, project, chainOutline } = require('art/core/armature.js');
 
 const chain = pose([0, 0, 0], { forward: [0, 1, 0], side: [1, 0, 0] }, [
   { length: 40, radius: [6, 5] },
@@ -731,8 +731,8 @@ const both = project([
 A walker on two or more contacts reads `gaitAt` and hands each contact to `stance`, with a hinge or cone on any joint that must not fold or swing past a limit:
 
 ```js
-const { gait, gaitAt } = require('artifex/core/time.js');
-const { stance } = require('artifex/core/armature.js');
+const { gait, gaitAt } = require('art/core/time.js');
+const { stance } = require('art/core/armature.js');
 
 const walk = gait(0, [12, 12, 12, 12]);
 const { contacts } = gaitAt(walk, clock.frame, { count: 2, duty: 0.6 });
@@ -742,7 +742,7 @@ const out = stance({ root: [0, -80], up: [0, -1], chains: contacts.map((contact,
 })) });
 ```
 
-`reach` and `pose` solve one chain each. A body of several chains on a trunk that bends is a pattern a piece writes over them, not a function of the module: spread a lean, a side bend and a twist over pivots down the spine, then call `reach` for each limb from the bent trunk (see [motion and armature](../../skills/artifex/reference/contract.md#motion-and-armature)).
+`reach` and `pose` solve one chain each. A body of several chains on a trunk that bends is a pattern a piece writes over them, not a function of the module: spread a lean, a side bend and a twist over pivots down the spine, then call `reach` for each limb from the bent trunk (see [motion and armature](../../skills/art/reference/contract.md#motion-and-armature)).
 
 Run `node --test tests/armature.test.js` for these contracts.
 
@@ -751,7 +751,7 @@ Run `node --test tests/armature.test.js` for these contracts.
 A volume is a solid built from sections stacked along one axis, with a rounded end above and below. `volumeOutline`, `trace` and `recess` turn it in yaw, pitch and roll and work out what shows, so the marks on it stay consistent at every angle. The results are numbers for your own marks to draw.
 
 ```js
-const { volumeOutline, trace, recess } = require('artifex/core/armature.js');
+const { volumeOutline, trace, recess } = require('art/core/armature.js');
 
 // A rounded housing with a raised seam, turned to the right and tipped up a little.
 const housing = {
@@ -886,7 +886,7 @@ A chain is `{ joints, target, planted, weight }` (`planted` default true; `weigh
 
 ### Cross-contours
 
-Cross-contours are strokes laid round a form along its cross-sections, so a tube, a trunk or a limb reads as round instead of flat. `crossContours` comes from `artifex/core/path.js` and builds them from one segment that `project` returns; it draws nothing.
+Cross-contours are strokes laid round a form along its cross-sections, so a tube, a trunk or a limb reads as round instead of flat. `crossContours` comes from `art/core/path.js` and builds them from one segment that `project` returns; it draws nothing.
 
 | Function | Contract |
 | --- | --- |
@@ -920,9 +920,9 @@ A mark that `stop` ends early has `width` scaled by the share of its seeded span
 An invalid segment, a non-function `R`, a `name` that is not a string, a zero or non-finite `light`, a `spacing` not above 0, a negative `width`, an empty or out-of-range `at`, an `eye` that is not `{ at, focal }` with a finite `focal` above 0 or a `stop` that is not `[low, high]` with 0 ≤ `low` ≤ `high` ≤ 1 throws by name, such as `crossContours: spacing must be a finite number above 0, got 0`.
 
 ```js
-const { pose, project } = require('artifex/core/armature.js');
-const { outline, crossContours } = require('artifex/core/path.js');
-const { rng } = require('artifex/core/rand.js');
+const { pose, project } = require('art/core/armature.js');
+const { outline, crossContours } = require('art/core/path.js');
+const { rng } = require('art/core/rand.js');
 
 const R = rng(7);
 const chain = pose([400, 200, 0], { forward: [0, 1, 0], side: [1, 0, 0] }, [
@@ -943,7 +943,7 @@ Run `node --test tests/geom.test.js` for these contracts.
 
 ### Grow a path
 
-`grow` draws a path part of the way along it, so a mark can appear in the order a hand makes it and a tool can follow its tip. It comes from `artifex/core/path.js` and draws nothing.
+`grow` draws a path part of the way along it, so a mark can appear in the order a hand makes it and a tool can follow its tip. It comes from `art/core/path.js` and draws nothing.
 
 | Function | Contract |
 | --- | --- |
@@ -956,7 +956,7 @@ Run `node --test tests/geom.test.js` for these contracts.
 `points` is a prefix of the whole path: for a shorter length, every point but the tip is the same as for a longer one. Build a mark's whole path once, wobble and resampling included, and grow it by length, so the part already drawn never moves. When a film queries the same polyline on many frames or samples positions along it in a loop, call `preparePath` once and query `sampleAt` (O(log V)) or `grow` (O(log V + k)) on the handle instead of rescanning the full array each time. Because a prepared handle carries methods, a piece that uses `solve` cache or multi-worker `exportFilm` should keep the plain point arrays in state and build prepared handles lazily in `draw`. Give a varying width as a function of the length along the whole path, as below, not of the drawn part's own fraction, or the line re-shapes as it grows. Measure it with the returned `length`, not the one you passed: a stroke timed by the clock runs past the path's end once it finishes, and a width read there can turn negative or NaN, which `outline` refuses. At length 0 `points` holds one point, which is no line yet: `outline` throws on it, so skip it. Missing or empty `pts` throws `grow: needs at least one point`, and a NaN or non-number `length` throws `grow: length must be a number, got NaN`.
 
 ```js
-const { grow, preparePath, pathFrames, bandEdges, outline } = require('artifex/core/path.js');
+const { grow, preparePath, pathFrames, bandEdges, outline } = require('art/core/path.js');
 
 const line = [[0, 0], [40, 0], [40, 30]];   // 70 long
 const width = (d) => 1 + 2 * Math.sin(Math.PI * d / 70);   // by the length along the line
@@ -972,11 +972,11 @@ const outerTicks = pathFrames(left, 10);    // evenly spaced { point, tangent, n
 const innerTicks = pathFrames(right, { count: 8 });
 ```
 
-The runtime skill's [draw the drawing](../../skills/artifex/reference/films.md#draw-the-drawing) covers drawing order, how a hand moves and when to show the tool. Run `node --test tests/geom.test.js` and `node --test tests/strokes.test.js` for these contracts.
+The runtime skill's [draw the drawing](../../skills/art/reference/films.md#draw-the-drawing) covers drawing order, how a hand moves and when to show the tool. Run `node --test tests/geom.test.js` and `node --test tests/strokes.test.js` for these contracts.
 
 ## Hobby curves, nib strokes and bent shapes
 
-`hobby` in `artifex/core/geom.js` draws the smooth curve through points by Hobby's method, and three helpers in `artifex/core/path.js` turn a line into a shape to `fill` the way a pen or a drawn ornament would. None of them knows what the line depicts.
+`hobby` in `art/core/geom.js` draws the smooth curve through points by Hobby's method, and three helpers in `art/core/path.js` turn a line into a shape to `fill` the way a pen or a drawn ornament would. None of them knows what the line depicts.
 
 | Function | Returns |
 | --- | --- |
@@ -988,8 +988,8 @@ The runtime skill's [draw the drawing](../../skills/artifex/reference/films.md#d
 The three path helpers throw on a line with fewer than two distinct points or a width that is not a finite number above 0. Every refusal names its function, such as `hobby: expected a finite [x, y] point` or `skeletal: needs two distinct points in the line`.
 
 ```js
-const { bezier, hobby } = require('artifex/core/geom.js');
-const { fill, broadNib, skeletal } = require('artifex/core/path.js');
+const { bezier, hobby } = require('art/core/geom.js');
+const { fill, broadNib, skeletal } = require('art/core/path.js');
 
 const line = bezier(hobby([[20, 80], [60, 30], [110, 70], [150, 40]]), 1);
 for (const ring of broadNib(line, 10, Math.PI / 4)) fill(g, ring);   // broad-pen stroke
@@ -1001,7 +1001,7 @@ Any polyline works as `pts`, including glyph runs from [`core/stroke-font.js`](.
 
 ## Cast shadows
 
-`castShadow(g, surface, outline, opt)` in `artifex/core/cast-shadow.js` fills the shadow a shape throws onto a surface seen side-on. `surface(x)` gives the surface's `y` at `x`, with `y` growing downward; `outline` is the shape's `[x, y]` points. Each point travels along the light until it meets the surface, so a rise between the shape and the ground catches the shadow first, and the band follows the surface's relief between the outermost landings. The function knows nothing of what the shape or the surface depicts.
+`castShadow(g, surface, outline, opt)` in `art/core/cast-shadow.js` fills the shadow a shape throws onto a surface seen side-on. `surface(x)` gives the surface's `y` at `x`, with `y` growing downward; `outline` is the shape's `[x, y]` points. Each point travels along the light until it meets the surface, so a rise between the shape and the ground catches the shadow first, and the band follows the surface's relief between the outermost landings. The function knows nothing of what the shape or the surface depicts.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -1015,7 +1015,7 @@ Any polyline works as `pts`, including glyph runs from [`core/stroke-font.js`](.
 It returns `{ from, to, distance }`: the x span where the shadow lands and the mean distance travelled, so a caller can ground a contact; all three are `null` when fewer than two distinct points land. It throws on a light that does not travel downward, a non-finite option, point or surface value, or `step` or `reach` not above 0, each naming `castShadow`, such as `castShadow: light must travel downward (light[1] > 0)`.
 
 ```js
-const { castShadow } = require('artifex/core/cast-shadow.js');
+const { castShadow } = require('art/core/cast-shadow.js');
 
 const ground = (x) => 120 + 10 * Math.sin(x / 30);
 castShadow(g, ground, shape, { light: [0.6, 1], reach: 150 });   // drawn before the shape itself
@@ -1025,7 +1025,7 @@ Run `node --test tests/cast-shadow.test.js` for these contracts.
 
 ## Polygon booleans and offsets
 
-`artifex/core/clip.js` combines closed shapes and draws the outline at a distance round a shape or a line. It wraps `core/clipper2.js`, which carries its own licence in `core/clipper2.LICENSE`. That module is about 28 kB of brotli, so it sits apart from `core/geom.js`: a site shot that never requires `core/clip.js` does not load it.
+`art/core/clip.js` combines closed shapes and draws the outline at a distance round a shape or a line. It wraps `core/clipper2.js`, which carries its own licence in `core/clipper2.LICENSE`. That module is about 28 kB of brotli, so it sits apart from `core/geom.js`: a site shot that never requires `core/clip.js` does not load it.
 
 A shape is one ring of `[x, y]` points, its closing point not repeated, or an array of rings. Every function returns a new array of rings: outer rings, and holes wound the other way from the ring round them. Ring order and starting points are not promised.
 
@@ -1049,7 +1049,7 @@ A shape is one ring of `[x, y]` points, its closing point not repeated, or an ar
 A point that is not a finite `[x, y]` pair throws `geometry: expected a finite [x, y] point`; every other refusal names the function, such as `offset: join must be miter, round, square, bevel`.
 
 ```js
-const { difference, offset } = require('artifex/core/clip.js');
+const { difference, offset } = require('art/core/clip.js');
 
 const square = [[0, 0], [10, 0], [10, 10], [0, 10]];
 const frame = difference(square, offset(square, -2));   // the square and a 6 by 6 hole
@@ -1062,7 +1062,7 @@ const band = offset([[0, 0], [20, 0], [20, 20]], 3, { closed: false, join: 'roun
 
 ## Curve-contact placement and spatial relations
 
-`artifex/core/geom.js` provides exact curve/surface contact placement and lightweight 1D/2D relational interval constraints so elements stay grounded, non-overlapping and aspect-ratio invariant across [`boxes`](#responsive-boxes) and [`reframe`](#box-timeline) (`piece.size`, `state.box`, `clock.box` and `boxAt(state, t)`). Inputs are never mutated, and 2D helpers accept `[x0, y0, x1, y1]`, `{ w, h }` (at origin `(0, 0)`) or `{ x, y, w, h }`, returning the modified item in its input shape.
+`art/core/geom.js` provides exact curve/surface contact placement and lightweight 1D/2D relational interval constraints so elements stay grounded, non-overlapping and aspect-ratio invariant across [`boxes`](#responsive-boxes) and [`reframe`](#box-timeline) (`piece.size`, `state.box`, `clock.box` and `boxAt(state, t)`). Inputs are never mutated, and 2D helpers accept `[x0, y0, x1, y1]`, `{ w, h }` (at origin `(0, 0)`) or `{ x, y, w, h }`, returning the modified item in its input shape.
 
 | Function | Contract |
 | --- | --- |
@@ -1073,8 +1073,8 @@ const band = offset([[0, 0], [20, 0], [20, 20]], 3, { closed: false, join: 'roun
 | `distribute(items, bounds, { axis, mode, gap, minGap, pad, align, cols, size, shrink })` | Distributes a non-negative count, 1D widths/intervals across `[lo, hi]`, or 2D boxes across a 2D `bounds` box (`axis: 'x' \| 'y' \| 'grid'`, `mode: 'between' \| 'around' \| 'even'`, or fixed `gap` aligned by `align`). When `shrink` is `true` (default), oversized 2D rows, columns and grids scale every item by one shared factor so `w / h` aspect ratios remain invariant; `axis: 'grid'` without `cols` picks the column count that maximises uniform item scale for `bounds`. |
 
 ```js
-const { restOnCurve, within, above, clearOf, distribute } = require('artifex/core/geom.js');
-const { boxAt } = require('artifex/core/piece.js');
+const { restOnCurve, within, above, clearOf, distribute } = require('art/core/geom.js');
+const { boxAt } = require('art/core/piece.js');
 
 // Inside build or draw, active is { x, y, w, h } from state.box, clock.box or boxAt(state, t):
 const active = boxAt(state, t);
@@ -1090,7 +1090,7 @@ Run `node --test tests/geom.test.js tests/piece.test.js` for these contracts.
 [`core/sim.js`](../../core/sim.js) moves bodies that touch: particles with mass under gravity and drag, joined by links, colliding with one another and with walls, fixed or [moving](#moving-walls), and [boxes and convex shapes that turn](#bodies-that-turn). Use it when parts must push, bounce, hang or pile, and the result must still replay. Solve the whole run once in a build stage, then make `draw` look the frame up: a build stage is not handed the clock, so give `simulate` the piece's frame count and rate yourself, as [`examples/cascade.js`](../../examples/cascade.js) does.
 
 ```js
-const { simulate, chain } = require('artifex/core/sim.js');
+const { simulate, chain } = require('art/core/sim.js');
 
 // In a build stage:
 s.run = simulate({
@@ -1150,7 +1150,7 @@ links: chain(1, 12).map((link) => [...link, 'rope']),
 A wall moves when `from`, `to` or both are functions of seconds returning `[x, y]`, in the same seconds as a particle's `path`. Use one for a container that resizes, a floor that gives way, a belt or a paddle, instead of building the wall from held discs on paths. For keyframes, make each coordinate a key track from [`keys`](#key-tracks-and-gaits) in `core/time.js`:
 
 ```js
-const { keys, ease } = require('artifex/core/time.js');
+const { keys, ease } = require('art/core/time.js');
 
 // A box 400 wide that narrows to 240 between seconds 1 and 3, then holds.
 const half = keys([[1, 200, ease.inOut], [3, 120]]);
@@ -1170,7 +1170,7 @@ The [contact log](#the-contact-log) records the impact at the speed the two clos
 A particle has no angle, so a box built from discs lands on its corners and slides without turning. For anything that must turn, topple or stack, give `simulate` a list of `bodies`. They are solved by [the solver](../../core/planck.js), one world step for each substep, against the same walls, and their impacts go into the same [contact log](#the-contact-log).
 
 ```js
-const { simulate } = require('artifex/core/sim.js');
+const { simulate } = require('art/core/sim.js');
 
 // In a build stage: three boxes stacked on a floor, and a wedge thrown at them.
 s.run = simulate({
@@ -1419,11 +1419,11 @@ Invalid input throws `TypeError` for a wrong type and `RangeError` for a value o
 Call `particles` inside `draw`, and keep only the spec at module scope. Do not keep the returned object in the solved state. Its functions cannot be copied to another thread, so a pooled film falls back to one thread, and [a build that reuses stages](#when-a-solve-runs-every-stage) solves in full.
 
 ```js
-const { mixOklch } = require('artifex/core/colour.js');
-const { particles } = require('artifex/core/particles.js');
-const { fill } = require('artifex/core/path.js');
-const { rng } = require('artifex/core/rand.js');
-const { ease } = require('artifex/core/time.js');
+const { mixOklch } = require('art/core/colour.js');
+const { particles } = require('art/core/particles.js');
+const { fill } = require('art/core/path.js');
+const { rng } = require('art/core/rand.js');
+const { ease } = require('art/core/time.js');
 
 const FRAMES = 72;
 const HZ = 24;
@@ -1701,8 +1701,8 @@ The areas then grow from their widest places to their narrowest, over paper firs
 This example fills a drawing declared as an image, with dark lines on light or transparent paper. `tone` does not read alpha, so the example multiplies the ink by it: transparent pixels are then paper, whatever colour they hold. It writes each region's colour in one pass, then lays the line on top:
 
 ```js
-const { sample, tone, inkRegions } = require('artifex/core/image.js');
-const { fill, over } = require('artifex/core/maps.js');
+const { sample, tone, inkRegions } = require('art/core/image.js');
+const { fill, over } = require('art/core/maps.js');
 
 // In a build stage. `colours` is a list of [r, g, b], each from 0 to 255.
 function coloured(img, colours) {
@@ -1946,9 +1946,9 @@ To measure the decode again, run `node tests/fixtures/measure-compressed-track.j
 `art sound <recording.wav> --shape` writes `<recording>.sound.js`, a module that holds how loud each narrow band of the recording was from moment to moment and which tones lasted, and no sample of it. [`core/sound-shape.js`](../../core/sound-shape.js) plays it: every call of `imitation` fills that shape with new seeded noise and changes each of its parts, as [an imitated take](../knowledge/command-line-tools.md#new-takes-of-a-recording) is, so no two steps, knocks or slams of a film are the same.
 
 ```js
-const { rng } = require('artifex/core/rand.js');
-const { sumInto } = require('artifex/core/sound.js');
-const { imitation } = require('artifex/core/sound-shape.js');
+const { rng } = require('art/core/rand.js');
+const { sumInto } = require('art/core/sound.js');
+const { imitation } = require('art/core/sound-shape.js');
 const gravel = require('./gravel.sound.js'), door = require('./door.sound.js');
 // In the piece:
 sound(ctx, state) {
@@ -2076,7 +2076,7 @@ Offline sample processors in [`core/sound.js`](../../core/sound.js) take a mono 
 
 ### Checks and connections
 
-A `voice` or `ambience` spec given as anything but an object, such as `null`, throws `RangeError` naming the sound. `voice`, `ambience` and `room` take at most two connections into any input they build, and a `pluck` takes none. In installed Edge 153, two renders each of two 8-second soundtracks of voices in a room, one of 15 voices and one of 138, held the same bits. [The film scaffold](../../skills/artifex/film-scaffold.cjs) in the runtime skill wires them into a cue table.
+A `voice` or `ambience` spec given as anything but an object, such as `null`, throws `RangeError` naming the sound. `voice`, `ambience` and `room` take at most two connections into any input they build, and a `pluck` takes none. In installed Edge 153, two renders each of two 8-second soundtracks of voices in a room, one of 15 voices and one of 138, held the same bits. [The film scaffold](../../skills/art/film-scaffold.cjs) in the runtime skill wires them into a cue table.
 
 ### The film scaffold's sound rows
 
@@ -2164,7 +2164,7 @@ Run `node --test tests/sound.test.js` for the layers, their envelopes, the seede
 
 `sound` sets the balance of its voices, not the film's level. The MP4 export measures the rendered soundtrack and brings it to -14 LUFS; where its true peak would pass -2 dBTP first, a look-ahead limiter turns the peaks down, by a depth limit that is smaller for a sparse soundtrack (the thresholds and the ramp are in [soundtrack loudness](../knowledge/output-formats.md#soundtrack-loudness)), so the export can change the dynamics of a soundtrack whose peaks stand far above its body. Setting `state.cues.maxBoostDb` (`>= 0`, or passing `maxBoostDb` in `normalizeLoudness(buffer, codec, { maxBoostDb })` / `exportFilm(piece, solved, env, { maxBoostDb })`) caps upward makeup gain on quiet foley-only soundtracks while preserving downward levelling and true-peak limiting on loud mixes. The export report's `sound.limited` gives the deepest cut, `sound.maxBoostDb` records a finite boost cap, and `sound.short` reports a shortfall of more than 3 LU under -14 LUFS.
 
-See the [runtime skill](../../skills/artifex/SKILL.md) for authoring guidance and [output formats](../knowledge/output-formats.md) for delivery limits.
+See the [runtime skill](../../skills/art/SKILL.md) for authoring guidance and [output formats](../knowledge/output-formats.md) for delivery limits.
 
 ## Film finish
 
@@ -2284,16 +2284,16 @@ The optional preview does not translate JavaScript or support vector geometry.
 ```js
 preview: {
   kind: 'webgpu-pixels',
-  wgsl: `fn artifexPixel(position: vec2f) -> vec3f {
-    let uv = position / vec2f(artifex.size);
-    return vec3f(uv, artifex.values[0].x);
+  wgsl: `fn artPixel(position: vec2f) -> vec3f {
+    let uv = position / vec2f(art.size);
+    return vec3f(uv, art.values[0].x);
   }`,
   uniforms(state, t, clock) { return [state.params.amount]; },
 }
 ```
 
 The shader is trusted author code, limited to 65,536 characters. It defines
-`artifexPixel(position: vec2f) -> vec3f`; `position` holds raster pixel centers.
+`artPixel(position: vec2f) -> vec3f`; `position` holds raster pixel centers.
 Return encoded sRGB channels in `[0,1]`. The wrapper clamps those channels and
 sets alpha to one. Keep its color math consistent with the CPU implementation.
 Only the fixed uniform binding is supplied; author-owned buffers, textures,
@@ -2303,14 +2303,14 @@ The exact 96-byte ABI is exported as `HEADER` in
 [`core/webgpu-preview.js`](../../core/webgpu-preview.js):
 
 ```wgsl
-struct ArtifexInputs {
+struct ArtInputs {
   size: vec2u,
   seed: u32,
   frame: u32,
   time: vec4f,
   values: array<vec4f, 4>,
 }
-@group(0) @binding(0) var<uniform> artifex: ArtifexInputs;
+@group(0) @binding(0) var<uniform> art: ArtInputs;
 ```
 
 `size` is the raster resolution. `seed` is the exact resolved `solve().seed`;
@@ -2333,7 +2333,7 @@ preview again to retry. Preview dimensions are limited to 4096 per axis and
 GPU operation has a ten-second deadline; late devices are disposed. Export
 resolution retains the existing destination-dependent limits.
 
-`window.__artifex.setPreview('cpu' | 'gpu')` selects the page renderer;
+`window.__art.setPreview('cpu' | 'gpu')` selects the page renderer;
 `read().preview` reports mode, status, reason when falling back, and the last
 presented seed/playhead/parameters. While an edit is pending, the requested
 inputs are reported separately and an obsolete completion cannot replace them.
@@ -2360,7 +2360,7 @@ workload, not guaranteed for arbitrary shaders or other hardware.
 
 ## Captions
 
-`artifex/core/captions.js` provides pure, deterministic caption layout, mixed-script reading timing, and Web Video Text Tracks (WebVTT) and SubRip Text (SRT) sidecar formatting in both Node and the browser.
+`art/core/captions.js` provides pure, deterministic caption layout, mixed-script reading timing, and Web Video Text Tracks (WebVTT) and SubRip Text (SRT) sidecar formatting in both Node and the browser.
 
 | Export | Contract |
 | --- | --- |

@@ -79,7 +79,7 @@ test('a refusal record names the file, line and column an error was thrown at, i
 });
 
 test('a piece that throws as it loads keeps where it threw through loadExternal', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-error-at-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-error-at-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'top.cjs');
   fs.writeFileSync(file, "'use strict';\nconst none = null;\nconst x = none.y;\nmodule.exports = { name: 'top', size: { w: 8, h: 8 }, draw() {} };\n");
@@ -100,11 +100,11 @@ test('a sheet\'s failed cells and soundtrack trade the page stack for errorAt', 
 
 // Live Edge CLI checks launch a browser, so they run only when asked for, and
 // then fail where there is none; the pure Node location checks above always run.
-const live = { skip: process.env.ARTIFEX_EDGE_TESTS !== '1' && 'live Edge CLI test skipped without ARTIFEX_EDGE_TESTS=1' };
+const live = { skip: process.env.ART_EDGE_TESTS !== '1' && 'live Edge CLI test skipped without ART_EDGE_TESTS=1' };
 
 // The command line in installed Edge, on copies of the fixtures, as an agent runs it.
 async function cli(t, tool, args) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-error-at-cli-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-error-at-cli-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   for (const name of fs.readdirSync(FIXTURES)) fs.copyFileSync(path.join(FIXTURES, name), path.join(dir, name));
   return new Promise((resolve) => {

@@ -94,12 +94,12 @@ test('Codex presentation lives in the root manifest, so no second Codex manifest
   assert.strictEqual(exists('gemini-extension.json'), false, 'no Gemini manifest: that host is out of scope');
 });
 
-test('package.json ships the open engine, its tools, examples and runtime skill under FSL-1.1-ALv2 as artifex-engine', () => {
+test('package.json ships the open engine, its tools, examples and runtime skill under FSL-1.1-ALv2 as @oscinium/art', () => {
   const pkg = read('package.json');
-  assert.strictEqual(pkg.name, 'artifex-engine');
+  assert.strictEqual(pkg.name, '@oscinium/art');
   assert.strictEqual(pkg.license, 'FSL-1.1-ALv2');
   assert.strictEqual(pkg.private, undefined);
-  assert.deepStrictEqual(pkg.files.filter((f) => !f.startsWith('!')), ['core/', 'examples/', 'skills/artifex/', 'tools/']);
+  assert.deepStrictEqual(pkg.files.filter((f) => !f.startsWith('!')), ['core/', 'examples/', 'skills/art/', 'tools/']);
   for (const entry of pkg.files) {
     assert.strictEqual(/[*?[]/.test(entry), false, `package.json files entry ${entry} uses a glob instead of a literal path`);
     assert.ok(exists(entry.replace(/^!/, '')), `package.json files lists ${entry}, which is missing`);
@@ -108,7 +108,7 @@ test('package.json ships the open engine, its tools, examples and runtime skill 
     if (!entry.isDirectory()) continue;
     assert.strictEqual(exists(path.join('skills', entry.name, 'evals')), false, `skills/${entry.name}/evals/ is an unshipped directory in the public tree`);
   }
-  assert.ok(exists(pkg.bin.artifex), `package.json bin targets ${pkg.bin.artifex}, which is missing`);
+  assert.ok(exists(pkg.bin.art), `package.json bin targets ${pkg.bin.art}, which is missing`);
   for (const target of Object.values(pkg.exports)) {
     const check = target.includes('*') ? path.dirname(target) : target;
     assert.ok(exists(check), `package.json exports targets ${target}, which is missing`);

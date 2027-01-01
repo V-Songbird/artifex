@@ -342,7 +342,7 @@ function checkPlay(v) {
 // Where a session's film keeps what its manifest records of the session, on
 // the state its own state() returns: { hz, ticks, digest, file, fps?, subTick? }. A symbol, so
 // no piece's own state key can be read as one. Set by core/play.js film().
-const SESSION = Symbol('artifex session');
+const SESSION = Symbol('art session');
 
 // `diagnostic` is what validate() read, for a caller that acts on the refusal
 // instead of showing it: { code, path } with expected and got only where it
@@ -863,13 +863,16 @@ function solve(piece, seed, params, opt) {
   return out;
 }
 
-const SOURCE_DIGEST = Symbol.for('artifex.sourceDigest');
+const SOURCE_DIGEST = Symbol.for('art.sourceDigest');
 
 // The library version a manifest records. A literal rather than a require of
 // package.json, because core/ is bundled into a single page file by
 // tools/build-page.js and that bundler carries .js modules only. A test holds
 // the two equal, so the literal cannot drift without failing.
-const VERSION = '0.7.0';
+const VERSION = '0.8.0';
+
+/** The library version a manifest, recipe or session names. Files saved before 0.8.0 hold it as `artifex`. */
+const madeBy = (saved) => saved.art ?? saved.artifex;
 
 /**
  * Resolved render inputs to use with the matching piece source and input data.
@@ -884,7 +887,7 @@ const VERSION = '0.7.0';
  */
 function manifest(piece, solved) {
   const m = {
-    artifex: VERSION,
+    art: VERSION,
     piece: piece.name,
     seed: solved.seed,
     size: { w: piece.size.w, h: piece.size.h },
@@ -959,6 +962,6 @@ function summarise(state) {
 }
 
 module.exports = {
-  FIELDS, OUTPUTS, INPUTS, SESSION, VERSION, SOURCE_DIGEST, PieceError, validate, atBox, boxAt, parseReframe,
+  FIELDS, OUTPUTS, INPUTS, SESSION, VERSION, madeBy, SOURCE_DIGEST, PieceError, validate, atBox, boxAt, parseReframe,
   frameT, frameCount, frameDen, frameIndex, clockAt, solve, summarise, manifest,
 };

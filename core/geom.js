@@ -889,7 +889,7 @@ function ring(cx, cy, n, radiusAt, rot = 0) {
  * caller decides, because a nib, a brush and a cut edge end differently.
  *
  * It thins a line at a sharp turn; use `outline()` in `core/path.js` for a plain
- * variable-width fill (see `skills/artifex/reference/geometry-fields.md`).
+ * variable-width fill (see `skills/art/reference/geometry-fields.md`).
  */
 function ribbon(pts, widthAt) {
   if (pts.length < 2) throw new Error('ribbon: needs at least two points');

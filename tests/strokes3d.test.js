@@ -143,11 +143,11 @@ test('a mark lands where camera().project puts it: an offset frame, twice the si
   const want = cam.project(p), off = (got, k, dx = 0, dy = 0) => Math.hypot(got[0] - (want[0] - 30) * k - dx, got[1] - (want[1] - 20) * k - dy);
   assert.ok(off(middle(1), 1) < 0.05, `drawn ${off(middle(1), 1).toFixed(3)} pixels away`);
   assert.ok(off(middle(2), 2) < 0.05, `at twice the size, drawn ${off(middle(2), 2).toFixed(3)} pixels away`);
-  globalThis.__artifexShutterShift = [0.4, -0.3];
+  globalThis.__artShutterShift = [0.4, -0.3];
   try {
     assert.ok(off(middle(1), 1, 0.4, -0.3) < 0.05, 'the marks do not follow the shift of a jittered shutter');
   } finally {
-    delete globalThis.__artifexShutterShift;
+    delete globalThis.__artShutterShift;
   }
 });
 

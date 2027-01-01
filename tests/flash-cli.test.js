@@ -70,7 +70,7 @@ test('flashes: parseArgs accepts valid options and refuses malformed or conflict
 });
 
 test('flashes: flashTarget resolves paths, ranges, sessions, and refuses stills, styles and bad bounds', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-flashes-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-flashes-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   const readout = flashTarget(parseArgs(['readout']), ROOT);
@@ -348,8 +348,8 @@ test('flashes: countFlashes uses a minimal bundled page and forwards target opti
   const client = {
     send: async (_method, { expression }) => {
       sent.push(expression);
-      if (expression.startsWith('(async () => (globalThis.__artifexValue')) return { result: { value: reply.length } };
-      if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value: reply } };
+      if (expression.startsWith('(async () => (globalThis.__artValue')) return { result: { value: reply.length } };
+      if (expression.startsWith('globalThis.__artValue.slice')) return { result: { value: reply } };
       return { result: { value: true } };
     },
   };
@@ -368,7 +368,7 @@ test('flashes: countFlashes uses a minimal bundled page and forwards target opti
 });
 
 test('flashes: main prints human summary, compact --json, and writes --mark PNG', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-flashes-main-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-flashes-main-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const savedExit = process.exitCode;
   t.after(() => { process.exitCode = savedExit; });
@@ -452,7 +452,7 @@ test('flashes: main prints human summary, compact --json, and writes --mark PNG'
 });
 
 test('flashes: interactive piece declaring play.targets runs headlessly without --session and reports smallTargets in JSON and summary', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-flashes-auto-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-flashes-auto-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const piecePath = path.join(dir, 'flash-targets.cjs');
   fs.writeFileSync(piecePath, [
@@ -516,7 +516,7 @@ test('flashes: parseArgs refuses single-hyphen flags, whitespace numeric values 
 
 test('flashes: countFlashes bundles core/finish and conditional core/play so external pieces run in-page without mocks', async (t) => {
   const vm = require('node:vm');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-flashes-bundle-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-flashes-bundle-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   const resizableCanvas = () => {
@@ -544,14 +544,14 @@ test('flashes: countFlashes bundles core/finish and conditional core/play so ext
       const client = {
         send: async (_method, { expression }) => {
           if (expression.startsWith('document.readyState')) return { result: { value: vm.runInContext(expression, ctx) } };
-          const whole = /^\(async \(\) => \(globalThis\.__artifexValue = JSON\.stringify\(await \(([\s\S]*)\)\)\)\.length\)\(\)$/.exec(expression);
+          const whole = /^\(async \(\) => \(globalThis\.__artValue = JSON\.stringify\(await \(([\s\S]*)\)\)\)\.length\)\(\)$/.exec(expression);
           if (whole) {
             kept = JSON.stringify(await vm.runInContext(whole[1], ctx));
             return { result: { value: kept.length } };
           }
-          const slice = /^globalThis\.__artifexValue\.slice\((\d+), (\d+)\)$/.exec(expression);
+          const slice = /^globalThis\.__artValue\.slice\((\d+), (\d+)\)$/.exec(expression);
           if (slice) return { result: { value: kept.slice(Number(slice[1]), Number(slice[2])) } };
-          if (expression === 'delete globalThis.__artifexValue') return { result: { value: true } };
+          if (expression === 'delete globalThis.__artValue') return { result: { value: true } };
           return { result: { value: true } };
         },
       };

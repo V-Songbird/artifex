@@ -29,7 +29,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { validate, atBox, VERSION } = require('../core/piece.js');
+const { validate, atBox, VERSION, madeBy } = require('../core/piece.js');
 const { renderVector, playheads } = require('../core/render.js');
 const { readMp4 } = require('../core/film.js');
 const { svgManifest, plotSVG } = require('../core/surface-vector.js');
@@ -96,8 +96,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
  * `next` follows the refusal of another version's file.
  */
 function pieceFor(manifest, modulePath = null, cwd = callerDirectory(), loaded = null, next = '') {
-  if (manifest.artifex !== VERSION) {
-    throw new Error(`replay: the file was made by A·R·T ${JSON.stringify(manifest.artifex)} and this is ${VERSION}; replay it with that version${next}`);
+  if (madeBy(manifest) !== VERSION) {
+    throw new Error(`replay: the file was made by A·R·T ${JSON.stringify(madeBy(manifest))} and this is ${VERSION}; replay it with that version${next}`);
   }
   let piece, external = null;
   if (modulePath) {
@@ -129,7 +129,7 @@ function pieceFor(manifest, modulePath = null, cwd = callerDirectory(), loaded =
   }
   const changed = imageChange(manifest.images, piece);
   if (changed) throw new Error(`replay: ${changed}`);
-  const sourceDigest = piece[Symbol.for('artifex.sourceDigest')];
+  const sourceDigest = piece[Symbol.for('art.sourceDigest')];
   if (manifest.sourceDigest !== undefined && manifest.sourceDigest !== sourceDigest) {
     throw new Error(`replay: sourceDigest mismatch for ${piece.name}: saved ${JSON.stringify(manifest.sourceDigest)}, current ${sourceDigest || 'unknown'}; pass the original module with --piece`);
   }
@@ -182,7 +182,7 @@ const useSession = (client, session) => {
   const opt = { ...(session.fps !== undefined && { fps: session.fps }), ...(session.subTick === false && { subTick: false }) };
   return evaluate(
     client,
-    'window.__artifex.session(' + JSON.stringify(session.file) + ', ' + JSON.stringify(session.name)
+    'window.__art.session(' + JSON.stringify(session.file) + ', ' + JSON.stringify(session.name)
     + (Object.keys(opt).length ? ', ' + JSON.stringify(opt) : '') + '), true',
   );
 };
@@ -216,7 +216,7 @@ function plotted(svg, page) {
  */
 function replaySvg(bytes, manifest, piece) {
   // Older SVG files compare byte for byte, including their pre-digest metadata.
-  if (manifest.sourceDigest === undefined) piece = { ...piece, [Symbol.for('artifex.sourceDigest')]: undefined };
+  if (manifest.sourceDigest === undefined) piece = { ...piece, [Symbol.for('art.sourceDigest')]: undefined };
   const { svg } = renderVector(piece, { seed: manifest.seed, params: manifest.params, t: manifest.t });
   const saved = Buffer.from(bytes);
   const page = /^<svg [^>]*? width="([\d.e+-]+)(cm|in)"/.exec(saved.subarray(0, 512).toString('utf8'));
@@ -292,7 +292,7 @@ function filmPlan(bytes, manifest, piece, frames = null) {
 // that loses its graphics process loses that canvas too, which reads back empty
 // and says so within 50 ms (LOSS_MS in core/film.js): that is no difference.
 async function compareFilm(bytes, recipe, frames, first = 0) {
-  const api = window.__artifex;
+  const api = window.__art;
   if (!Object.prototype.hasOwnProperty.call(api.examples, recipe.piece)) throw new Error('replay: the page has no piece named ' + JSON.stringify(recipe.piece));
   const p = api.piece.atBox(api.piece.validate(api.examples[recipe.piece]), recipe.reframe || recipe.size);
   const solved = api.piece.solve(p, recipe.seed, recipe.params);
@@ -561,7 +561,7 @@ function soundPlan(bytes, piece) {
 // It leaves both soundtracks, the render levelled, at window.__replaySound,
 // for soundWav to write out under --dump.
 async function compareSound(bytes, recipe, block, codec, band, flatness, cut, voice, mask, span = null, sparse = null) {
-  const api = window.__artifex;
+  const api = window.__art;
   if (!Object.prototype.hasOwnProperty.call(api.examples, recipe.piece)) throw new Error('replay: the page has no piece named ' + JSON.stringify(recipe.piece));
   const p = api.piece.atBox(api.piece.validate(api.examples[recipe.piece]), recipe.reframe || recipe.size);
   const solved = api.piece.solve(p, recipe.seed, recipe.params);
@@ -1091,7 +1091,7 @@ function soundVerdict(s, codec, report = null) {
 // Returns what encodedSound does, the entry and each packet as its SHA-256 in
 // hex, or null when this browser cannot encode it.
 async function recipeSound(codec) {
-  const made = await window.__artifex.encodedSound(window, window.__replaySound.rendered, codec).catch(() => null);
+  const made = await window.__art.encodedSound(window, window.__replaySound.rendered, codec).catch(() => null);
   if (!made) return null;
   const hash = async (b) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b)), (v) => v.toString(16).padStart(2, '0')).join('');
   return { ...made, entry: await hash(made.entry), packets: await Promise.all(made.packets.map(hash)) };
@@ -1224,7 +1224,7 @@ function pngPlan(bytes, manifest, piece) {
 // redraw of each named frame at the recipe and scale, each on a fresh GPU
 // canvas read back once, as the page's PNG button draws.
 async function comparePng(bytes, recipe, heads, frames) {
-  const api = window.__artifex;
+  const api = window.__art;
   if (!Object.prototype.hasOwnProperty.call(api.examples, recipe.piece)) throw new Error('replay: the page has no piece named ' + JSON.stringify(recipe.piece));
   const p = api.piece.atBox(api.piece.validate(api.examples[recipe.piece]), recipe.reframe || recipe.size);
   const solved = api.piece.solve(p, recipe.seed, recipe.params);
@@ -1325,7 +1325,7 @@ function webmPlan(bytes, manifest, piece) {
 // to half a millisecond: its blocks count whole ones, and a recorder's clock can put
 // two frames that close.
 async function compareWebm(bytes, recipe, frames, seeks, starts) {
-  const api = window.__artifex;
+  const api = window.__art;
   if (!Object.prototype.hasOwnProperty.call(api.examples, recipe.piece)) throw new Error('replay: the page has no piece named ' + JSON.stringify(recipe.piece));
   const p = api.piece.atBox(api.piece.validate(api.examples[recipe.piece]), recipe.reframe || recipe.size);
   const solved = api.piece.solve(p, recipe.seed, recipe.params);
@@ -1387,7 +1387,7 @@ async function replayInEdge(type, bytes, manifest, piece, external, browser = {}
     : withSeekFrame(compareWebm) + '(window.__replayBytes, ' + [manifest, plan.frames, plan.seeks, plan.starts].map((v) => JSON.stringify(v)).join(', ') + ')';
   const page = html(bundle(external), external ? { count: 1 } : {});
   const report = await open(page, { ...browser, ...(type === 'webm' && { timeoutMs: browser.timeoutMs ?? filmLimit(plan.frames) }), file: bytes, command: 'replay' }, async (client, context) => {
-    await waitFor(client, context, 'document.readyState === "complete" && !!window.__artifex');
+    await waitFor(client, context, 'document.readyState === "complete" && !!window.__art');
     context.phase = type + ' replay';
     await sendBytes(client, bytes);
     if (session) await useSession(client, session);
@@ -1404,7 +1404,7 @@ async function replayInEdge(type, bytes, manifest, piece, external, browser = {}
  * PNG or a film, the browser and the compared frames; throws when the file cannot be
  * replayed. `options`: `piece`, a module path; `style`, a style's name, which is refused with where its
  * guide and mark functions are; `cwd`, the directory relative paths start from; `env`, the environment
- * whose ARTIFEX_HOME holds style packs;
+ * whose ART_HOME holds style packs;
  * `browser`, options for the Edge check; `withEdge`, a stand-in for
  * check-browser's, which opens each page.
  */
@@ -1467,7 +1467,7 @@ async function replayMp4(bytes, films, external, browser = {}, open = freshEdge,
   const page = html(bundle(external), external ? { count: 1 } : {});
   const limit = { ...browser, command: 'replay', timeoutMs: jobs.reduce((ms, { frames }) => ms + (browser.timeoutMs ?? filmLimit(frames)), 0), file: bytes };
   const report = await open(page, limit, async (client, context) => {
-    await waitFor(client, context, 'document.readyState === "complete" && !!window.__artifex');
+    await waitFor(client, context, 'document.readyState === "complete" && !!window.__art');
     context.phase = 'film replay';
     await sendBytes(client, bytes);
     const compared = [];

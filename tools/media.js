@@ -31,7 +31,7 @@ function encode(data) {
 
 // Runs in the page. Snapshot each projection before another tick can mutate it.
 async function measure(jobs, defaults, project, json) {
-  const { piece, render, examples, play } = window.__artifex;
+  const { piece, render, examples, play } = window.__art;
   const p = piece.validate(Object.values(examples)[0]);
   const { w: width, h: height } = p.size;
   const hz = p.play?.hz ?? p.time?.hz ?? 0;
@@ -101,13 +101,13 @@ async function observe(file, jobs, project, parent, options = {}) {
   }
   const request = JSON.stringify(encode(jobs));
   const external = loadExternal(file);
-  if (parent && parent.sourceDigest !== external.piece[Symbol.for('artifex.sourceDigest')]) {
+  if (parent && parent.sourceDigest !== external.piece[Symbol.for('art.sourceDigest')]) {
     throw new Error('observe: source differs from the pinned edition');
   }
   const { seed, params = {} } = parent?.recipe ?? { seed: external.piece.seed };
   const expression = `(${measure})(JSON.parse(${request}), ${encode({ seed, params })}, (${callback}\n), ${encode})`;
   return edge.withEdge(html(bundle(external), { count: 1 }), { timeoutMs, command: 'observe' }, async (client, context) => {
-    await edge.waitFor(client, context, '!!window.__artifex');
+    await edge.waitFor(client, context, '!!window.__art');
     const result = await edge.evaluateInPieces(client, expression);
     edge.pageErrors(client, context);
     return result;

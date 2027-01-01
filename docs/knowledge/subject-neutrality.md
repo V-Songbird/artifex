@@ -1,7 +1,7 @@
 ---
 type: knowledge
 summary: "Explains pure-tool subject and art-direction neutrality across core helpers, tools, and the runtime skill."
-related_files: ["core/piece.js", "examples/", "skills/artifex/SKILL.md"]
+related_files: ["core/piece.js", "examples/", "skills/art/SKILL.md"]
 ---
 
 # Subject neutrality and medium limits

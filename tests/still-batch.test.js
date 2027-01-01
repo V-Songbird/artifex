@@ -16,7 +16,7 @@ const targetOf = (...args) => stillTarget(parseArgs(args), ROOT);
 const refusal = (cause) => ({ message: 'still: ' + cause + '\n' + require('../tools/still-cli.js').USAGE });
 
 function scratch(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-still-batch-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-still-batch-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -70,7 +70,7 @@ test('still: a PNG list draws every playhead on one page, with the time limit fo
       value = JSON.stringify({ png, manifest: { piece: 'readout', t: Number(call[1]) }, monotony: [] });
       return { result: { value: value.length } };
     }
-    if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value } };
+    if (expression.startsWith('globalThis.__artValue.slice')) return { result: { value } };
     return { result: { value: true } };
   } };
   const edge = (page, browser, work) => { opened.push(browser.timeoutMs); return work(client, { errors: [], phase: '' }); };
@@ -137,8 +137,8 @@ test('still: --set draws the piece at that setting and records it, in a file nam
     const asked = [];
     const edge = async (page, browser, work) => work({ send: async (_, { expression }) => {
       if (expression.includes('drawPng')) asked.push(expression.slice(expression.lastIndexOf('("bar"')));
-      if (expression.startsWith('globalThis.__artifexValue.slice')) return { result: { value: JSON.stringify({ png: Buffer.from('89504e470d0a1a0a0000000049454e44ae426082', 'hex').toString('base64'), manifest: { piece: 'bar' }, monotony: [] }) } };
-      return { result: { value: expression.startsWith('(async () => (globalThis.__artifexValue') ? 1 : true } };
+      if (expression.startsWith('globalThis.__artValue.slice')) return { result: { value: JSON.stringify({ png: Buffer.from('89504e470d0a1a0a0000000049454e44ae426082', 'hex').toString('base64'), manifest: { piece: 'bar' }, monotony: [] }) } };
+      return { result: { value: expression.startsWith('(async () => (globalThis.__artValue') ? 1 : true } };
     } }, { errors: [], phase: '' });
     for (const args of [['--set', 'width=25'], []]) await drawStill(at(...args), parseArgs(['./bar.cjs', ...args]), edge).catch(() => {});
     assert.match(asked[0], /^\("bar", 1, 0, 40, null, "still", \{"width":25\}\)/);

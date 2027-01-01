@@ -1,7 +1,7 @@
 ---
 type: knowledge
 summary: "Defines A·R·T's reproducibility and verification limits; read before claiming identical output or completed visual validation."
-related_files: ["core/rand.js", "core/render.js", "tests/negative.js", "skills/artifex/SKILL.md"]
+related_files: ["core/rand.js", "core/render.js", "tests/negative.js", "skills/art/SKILL.md"]
 ---
 
 # Reproducibility and verification limits

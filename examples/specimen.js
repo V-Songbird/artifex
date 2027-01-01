@@ -107,7 +107,7 @@ module.exports = {
     // --- masthead -------------------------------------------------------
     g.strokeStyle = INK;
     g.lineWidth = 3.5;
-    font.text(g, 'ARTIFEX', M, 84, 40);
+    font.text(g, 'A.R.T', M, 84, 40);
 
     g.lineWidth = 1.4;
     font.text(g, 'A STROKE SPECIMEN. EVERY LETTER IS A POLYLINE.', M, 148, 13);

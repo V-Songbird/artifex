@@ -401,11 +401,11 @@ test('a PNG cut short inside its manifest chunk, or a chunk without its text, is
   const png = tinyPng();
   const at = png.length - 12;
   const saved = pngWithManifest(png, { name: 'cut', seed: 1 });
-  assert.throws(() => pngManifest(saved.subarray(0, at + 30)), /ends inside its artifex-manifest chunk/);
+  assert.throws(() => pngManifest(saved.subarray(0, at + 30)), /ends inside its art-manifest chunk/);
   // Keyword, its null and the two compression bytes, then nothing: no language
   // tag, no translated keyword and no text inside the chunk. The IEND after it
   // is all zeros, so a reader that looked past the chunk would find its nulls.
-  const body = Buffer.from('iTXtartifex-manifest\0\0\0', 'latin1');
+  const body = Buffer.from('iTXtart-manifest\0\0\0', 'latin1');
   const bare = Buffer.alloc(body.length + 8);
   bare.writeUInt32BE(body.length - 4, 0);
   body.copy(bare, 4);
@@ -1101,7 +1101,7 @@ test('bundle metadata replaces Map side-channels across >20 bundles, concatenate
   const { loadExternal } = require('../tools/piece-input.js');
   const { bundle, bundleMeta, parseBundle, html, pageModules, checkParses } = require('../tools/build-page.js');
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-bundle-meta-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-bundle-meta-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const write = (name, src) => { const f = path.join(dir, name); fs.writeFileSync(f, src); return f; };
 
@@ -1112,7 +1112,7 @@ test('bundle metadata replaces Map side-channels across >20 bundles, concatenate
   const playPanelExt = loadExternal(write('play-panel.cjs',
     "module.exports = { name: 'play-p', size: { w: 20, h: 20 }, play: { hz: 10, targets: () => [{ name: 'a', label: 'A', x: 0, y: 0, w: 24, h: 24 }], panel: () => ({ title: 'A' }), step() {} }, draw(g) { g.fillRect(0, 0, 5, 5); } };"));
   const mediumExt = loadExternal(write('med.cjs',
-    "const { medium } = require('artifex/core/medium.js');\nmodule.exports = { name: 'med-meta', size: { w: 20, h: 20 }, draw(g) { medium({ width: 20, height: 20 }).draw(g); } };"));
+    "const { medium } = require('art/core/medium.js');\nmodule.exports = { name: 'med-meta', size: { w: 20, h: 20 }, draw(g) { medium({ width: 20, height: 20 }).draw(g); } };"));
 
   assert.deepEqual(bundleMeta(stillExt), { play: false, film: false, panel: false });
   assert.deepEqual(bundleMeta(playNoPanelExt), { play: true, film: true, panel: false });
@@ -1132,7 +1132,7 @@ test('bundle metadata replaces Map side-channels across >20 bundles, concatenate
   const noPanelHtml = html(bundle(playNoPanelExt) + '\n/* appended hook */', { count: 1 });
   for (const page of [stillHtml, panelHtml, noPanelHtml]) {
     assert.equal(checkParses(page), true);
-    assert.equal(page.includes('artifex-bundle:'), false, 'metadata comment never leaks into emitted HTML');
+    assert.equal(page.includes('art-bundle:'), false, 'metadata comment never leaks into emitted HTML');
   }
   assert.equal(stillHtml.includes('function liveLimiterCurve'), false, 'still bundle keeps play:false past 20 later bundles');
   assert.equal(stillHtml.includes('filmButtons.forEach'), false, 'still bundle keeps film:false past 20 later bundles');
@@ -1221,7 +1221,7 @@ test('build-page memoizes wrap() by (id, strip, mtimeMs, size) with byte-identic
   }
 });
 
-test('omitted core/image.js stub exposes describe and throws ARTIFEX_UNBUNDLED instead of TypeError', (t) => {
+test('omitted core/image.js stub exposes describe and throws ART_UNBUNDLED instead of TypeError', (t) => {
   const fs = require('node:fs');
   const os = require('node:os');
   const path = require('node:path');
@@ -1229,7 +1229,7 @@ test('omitted core/image.js stub exposes describe and throws ARTIFEX_UNBUNDLED i
   const { loadExternal } = require('../tools/piece-input.js');
   const { bundle, pageModules } = require('../tools/build-page.js');
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-image-stub-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-image-stub-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const entry = path.join(dir, 'plain.cjs');
   fs.writeFileSync(entry, "module.exports = { name: 'plain', size: { w: 20, h: 20 }, draw(g) { g.fillRect(0, 0, 4, 4); } };");
@@ -1242,14 +1242,14 @@ test('omitted core/image.js stub exposes describe and throws ARTIFEX_UNBUNDLED i
   const imageStub = vm.runInContext("__require('core/piece.js')('./image.js')", ctx);
   assert.equal(typeof imageStub.describe, 'function');
   assert.equal(imageStub.check(null), null);
-  assert.throws(() => imageStub.check({}), { code: 'ARTIFEX_UNBUNDLED' });
-  assert.throws(() => imageStub.solved({}), { code: 'ARTIFEX_UNBUNDLED' });
-  assert.throws(() => imageStub.describe({}), { code: 'ARTIFEX_UNBUNDLED' });
+  assert.throws(() => imageStub.check({}), { code: 'ART_UNBUNDLED' });
+  assert.throws(() => imageStub.solved({}), { code: 'ART_UNBUNDLED' });
+  assert.throws(() => imageStub.describe({}), { code: 'ART_UNBUNDLED' });
 
   const pieceMod = vm.runInContext("__require('')('core/piece.js')", ctx);
   const solved = pieceMod.solve(pieceMod.validate(ext.piece));
   assert.throws(() => pieceMod.manifest({ ...pieceMod.validate(ext.piece), images: { a: {} } }, solved), {
-    code: 'ARTIFEX_UNBUNDLED',
+    code: 'ART_UNBUNDLED',
     message: /module not bundled: core\/image\.js/,
   });
 });

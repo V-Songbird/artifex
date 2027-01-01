@@ -725,7 +725,7 @@ async function recipeSoundInPage(recipeSound, piece, { codec = 'mp4a', options =
   const rendered = await renderSound(piece, solve(piece, piece.seed), { OfflineAudioContext: fakeAudio().Context, sampleRate: 48000, channels: 2 });
   normalizeLoudness(rendered, codec);
   change(rendered);
-  const window = { __artifex: { encodedSound }, __replaySound: { rendered }, AudioEncoder: hearing(AudioEncoder), AudioData };
+  const window = { __art: { encodedSound }, __replaySound: { rendered }, AudioEncoder: hearing(AudioEncoder), AudioData };
   return new Function('window', `return (${recipeSound});`)(window)(codec);
 }
 

@@ -93,13 +93,13 @@ test('a studio export carries back both the seed and a separately named seed par
   const next = await run(name, '--out', 'next', '--from', 'first', '--settings', 'selected.svg');
   assert.equal(next.recipe.seed, 31);
   assert.equal(next.recipe.t, 0.75);
-  assert.match(read('next/studio.html'), /window\.__artifex\.setT\(0\.75\)/);
+  assert.match(read('next/studio.html'), /window\.__art\.setT\(0\.75\)/);
   assert.deepEqual(next.recipe.params, { seed: 8, n: 4 });
   assert.match(read('next/index.html'), /<dt>Seed<\/dt><dd>31<\/dd>/);
   assert.match(read('next/index.html'), /<dt>Parameter seed<\/dt><dd>8<\/dd>/);
   await assert.rejects(run(name, '--out', 'wrong', '--from', 'next', '--settings', 'selected.svg'), /matching edition/);
   // Another version's file says its settings, which these options give again.
-  write('older.svg', withManifest(chosen.svg, { ...chosen.manifest, artifex: '0.0.1' }));
+  write('older.svg', withManifest(chosen.svg, { ...chosen.manifest, art: '0.0.1' }));
   await assert.rejects(run(name, '--out', 'older', '--settings', 'older.svg'), (error) => error.message.startsWith('edition: older.svg was made by A·R·T "0.0.1" and this is ' + VERSION
     + ', so give its settings yourself: --seed 31 --set seed=8 --set n=4 --frame ' + (frameIndex(piece, 0.75) + 1) + '\n'));
   const back = await run(name, '--from', 'next', '--out', 'back', '--seed', '7', '--set', 'n=2', '--set', 'seed=5');
@@ -154,23 +154,23 @@ test('refuse unsafe revisions and incomplete copies without touching earlier wor
   assert.equal(fs.readdirSync(cwd).some((f) => f === 'bad' || f.startsWith('.edition-')), false);
 });
 
-test('editions snapshot pieces using artifex/styles/kit.js and trusted style packs across revisions and forks', async (t) => {
+test('editions snapshot pieces using art/styles/kit.js and trusted style packs across revisions and forks', async (t) => {
   const { cwd, file, write, run } = project(t);
   const styles = require('../tools/styles.js');
   const { VERSION } = require('../core/piece.js');
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-edition-packs-'));
-  const prevHome = process.env.ARTIFEX_HOME;
-  process.env.ARTIFEX_HOME = home;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'art-edition-packs-'));
+  const prevHome = process.env.ART_HOME;
+  process.env.ART_HOME = home;
   t.after(() => {
-    if (prevHome === undefined) delete process.env.ARTIFEX_HOME;
-    else process.env.ARTIFEX_HOME = prevHome;
+    if (prevHome === undefined) delete process.env.ART_HOME;
+    else process.env.ART_HOME = prevHome;
     fs.rmSync(home, { recursive: true, force: true });
   });
 
   const packDir = path.join(home, 'styles', 'inked');
   fs.mkdirSync(path.join(packDir, 'lib'), { recursive: true });
   const writePack = (rel, text) => fs.writeFileSync(path.join(packDir, rel), text);
-  writePack('lib/ink.js', "const { clamp01 } = require('artifex/core/num.js');\nmodule.exports = { tone: (v) => '#' + Math.round(clamp01(v) * 255).toString(16).padStart(2, '0').repeat(3) };\n");
+  writePack('lib/ink.js', "const { clamp01 } = require('art/core/num.js');\nmodule.exports = { tone: (v) => '#' + Math.round(clamp01(v) * 255).toString(16).padStart(2, '0').repeat(3) };\n");
   writePack('marks.cjs', "const { tone } = require('./lib/ink.js');\nmodule.exports = { block(g, x, y, w, h) { g.fillStyle = tone(0.5); g.fillRect(x, y, w, h); } };\n");
   writePack('proof.cjs', 'module.exports = { block: { box: [0, 0, 20, 20], draw(g, m) { m.block(g, 0, 0, 10, 10); } } };\n');
   writePack('guide.md', '# inked\n');
@@ -178,11 +178,11 @@ test('editions snapshot pieces using artifex/styles/kit.js and trusted style pac
   for (const rel of ['lib/ink.js', 'marks.cjs', 'proof.cjs', 'guide.md']) {
     files[rel] = createHash('sha256').update(fs.readFileSync(path.join(packDir, rel))).digest('hex');
   }
-  writePack('style.json', JSON.stringify({ stylePack: 2, name: 'inked', title: 'Inked', version: '1.0.0', artifex: VERSION, summary: 'Inked.', guide: 'guide.md', module: 'marks.cjs', proof: 'proof.cjs', marks: ['block'], files }));
+  writePack('style.json', JSON.stringify({ stylePack: 2, name: 'inked', title: 'Inked', version: '1.0.0', art: VERSION, summary: 'Inked.', guide: 'guide.md', module: 'marks.cjs', proof: 'proof.cjs', marks: ['block'], files }));
 
   write('styled.cjs', [
-    "const K = require('artifex/styles/kit.js');",
-    "const { block } = require('artifex/styles/inked.js');",
+    "const K = require('art/styles/kit.js');",
+    "const { block } = require('art/styles/inked.js');",
     "module.exports = { name: 'styled', size: { w: 40, h: 40 }, outputs: ['raster', 'vector'], time: { duration: 1, hz: 4 },",
     "  params: { n: { min: 1, max: 5, value: 2, meaning: 'count' } },",
     "  draw(g, s) { K.path(g, K.ellipse(20, 20, 8, 6)); g.fill(); block(g, 0, 0, s.params.n * 4, 4); } };",
@@ -192,7 +192,7 @@ test('editions snapshot pieces using artifex/styles/kit.js and trusted style pac
   await assert.rejects(run('styled.cjs', '--out', 'untrusted'), /not trusted/);
   assert.equal(fs.existsSync(file('untrusted')), false);
 
-  styles.trust('inked', { ARTIFEX_HOME: home }, () => {});
+  styles.trust('inked', { ART_HOME: home }, () => {});
   const first = await run('styled.cjs', '--out', 'v1', '--format', 'svg');
   assert.equal((await run('--check', 'v1', '--expect', first.id)).pinned, true);
   assert.deepEqual(Object.keys(first.files).filter((f) => f.startsWith('source/')), ['source/styled.cjs']);
@@ -201,7 +201,7 @@ test('editions snapshot pieces using artifex/styles/kit.js and trusted style pac
   assert.equal(second.recipe.params.n, 4);
 
   // Direct relative import of kit.js outside piece folder remains refused.
-  const kitRel = path.relative(cwd, path.join(__dirname, '..', 'skills', 'artifex', 'styles', 'kit.js')).split(path.sep).join('/');
+  const kitRel = path.relative(cwd, path.join(__dirname, '..', 'skills', 'art', 'styles', 'kit.js')).split(path.sep).join('/');
   write('direct-kit.cjs', `const K = require(${JSON.stringify(kitRel)});\nmodule.exports = { name: 'dk', size: { w: 20, h: 20 }, outputs: ['raster', 'vector'], draw(g) { K.path(g, K.ellipse(10, 10, 4, 4)); g.fill(); } };`);
   await assert.rejects(run('direct-kit.cjs', '--out', 'bad-kit'), /inside the piece folder/);
 });
@@ -251,7 +251,7 @@ test('an edition says what its export measured, keeps the strip to look at, and 
     fs.writeFileSync(art + '.strip.png', 'its frames');
     return reply;
   });
-  t.mock.method(replayMod, 'replay', async () => ({ match: true, detail: 'mocked', manifest: { artifex: '0', piece: 'dusk', seed: 1, params: {} } }));
+  t.mock.method(replayMod, 'replay', async () => ({ match: true, detail: 'mocked', manifest: { art: '0', piece: 'dusk', seed: 1, params: {} } }));
   // The piece's own console.log comes before the record, and a failed fact exits 1.
   reply = { status: 1, stdout: 'drawing\n' + JSON.stringify({ ok: false, tool: 'film', outputs: [], checks }) + '\n', stderr: '' };
   const said = [];
@@ -284,7 +284,7 @@ test('an edition hands its film the workers and the time limit, gives its replay
     fs.writeFileSync(args[args.indexOf('--out') + 1], 'film');
     return { status: 0, stdout: JSON.stringify({ ok: true, tool: 'film', outputs: [], checks: { failed: [] }, ...extra }) + '\n', stderr: '' };
   });
-  t.mock.method(replayMod, 'replay', async (art, options) => { replayed = options; return { match: true, detail: 'mocked', manifest: { artifex: '0', piece: 'slow', seed: 1, params: {} } }; });
+  t.mock.method(replayMod, 'replay', async (art, options) => { replayed = options; return { match: true, detail: 'mocked', manifest: { art: '0', piece: 'slow', seed: 1, params: {} } }; });
   const flag = (name) => (spawned.includes(name) ? spawned[spawned.indexOf(name) + 1] : null);
 
   await run('slow.cjs', '--out', 'plain');
@@ -341,11 +341,11 @@ test('a save removes what a stopped save left, never a complete edition, a runni
   const first = await run('my piece.cjs', '--out', 'one');
   assert.deepEqual(stages(), []);
   // Loading this piece waits, so its save stays in the middle until it is stopped.
-  write('held.cjs', 'if (process.env.ARTIFEX_TEST_HOLD) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);\n' + read('my piece.cjs'));
+  write('held.cjs', 'if (process.env.ART_TEST_HOLD) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);\n' + read('my piece.cjs'));
   // The tool itself, not through cli.js: outside Windows, stopping cli.js leaves the tool it started running.
   async function hold(out) {
     const before = stages();
-    const child = spawn(process.execPath, [path.resolve(__dirname, '../tools/edition.js'), 'held.cjs', '--out', out], { cwd, env: { ...process.env, ARTIFEX_TEST_HOLD: '1' }, stdio: 'ignore' });
+    const child = spawn(process.execPath, [path.resolve(__dirname, '../tools/edition.js'), 'held.cjs', '--out', out], { cwd, env: { ...process.env, ART_TEST_HOLD: '1' }, stdio: 'ignore' });
     const closed = once(child, 'close');
     const stop = async () => { child.kill('SIGKILL'); await closed; };
     t.after(stop);
@@ -410,7 +410,7 @@ test('MP4 editions keep the picture of their soundtrack, revise the session a fi
   ].join('\n'));
 
   const autoSession = {
-    artifex: VERSION, piece: 'tap', seed: 1, params: { n: 2 },
+    art: VERSION, piece: 'tap', seed: 1, params: { n: 2 },
     size: { w: 40, h: 40 }, hz: 10, ticks: 2, log: [[1, 'down', 16, 16]],
   };
   const spawned = [];
@@ -424,7 +424,7 @@ test('MP4 editions keep the picture of their soundtrack, revise the session a fi
     fs.writeFileSync(outFile + '.sound.png', Buffer.from([0x89, 0x50, 0x4e, 0x47]));
     // A session played for the film names the program it was played on, which is the folder's own revision.cjs.
     const { piece } = require('../tools/piece-input.js').loadExternal(args[1], dir);
-    if (sessionIdx < 0) fs.writeFileSync(path.join(dir, 'art-auto.session.json'), JSON.stringify({ ...autoSession, sourceDigest: piece[Symbol.for('artifex.sourceDigest')] }));
+    if (sessionIdx < 0) fs.writeFileSync(path.join(dir, 'art-auto.session.json'), JSON.stringify({ ...autoSession, sourceDigest: piece[Symbol.for('art.sourceDigest')] }));
     const record = { ok: true, tool: 'film', outputs: [], flashes: { general: 0, red: 0 }, sound: { codec: 'aac' }, decoded: { lufs: -20, dbtp: -3, peakDb: -3.5 } };
     return { status: 0, stdout: JSON.stringify(record) + '\n', stderr: '' };
   });
@@ -436,13 +436,13 @@ test('MP4 editions keep the picture of their soundtrack, revise the session a fi
       match: true,
       detail: 'mocked mp4 replay',
       manifest: {
-        artifex: VERSION,
+        art: VERSION,
         piece: piece.name,
         seed: savedSession.seed,
         params: savedSession.params,
         size: piece.size,
         outputs: piece.outputs,
-        sourceDigest: piece[Symbol.for('artifex.sourceDigest')],
+        sourceDigest: piece[Symbol.for('art.sourceDigest')],
         session: { hz: 10, ticks: 2, digest: 'fnv1a32:00000001', file: sessionFile },
       },
     };

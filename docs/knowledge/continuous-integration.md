@@ -41,7 +41,7 @@ In PowerShell, use `(Select-String -Path tests/negative.js -Pattern '^    expect
 
 Each `Mutations (<k>/10)` job has a 60-minute cap. A shard holds every tenth mutation in registry order, so its size is the registry's count divided by ten, rounded up. Each shard first runs the whole suite as its control, then runs each test file that its mutations need alone, once. It then judges its mutations on four copies at a time (`--jobs 4`), trying each one's expected test alone before anything wider.
 
-Add shards, in the matrix, the job name and the run step, when the longest shard job nears its cap. The time per mutation grows with the slowest expected tests, such as those of `tests/replay.test.js` and `tests/examples.test.js`. Each mutation-suite subprocess also keeps the finite runner deadline described in [the mutation suite](verification.md#the-mutation-suite). The workflow sets `ARTIFEX_NEGATIVE_TIMEOUT_MS` to 900000 for that job: the first manual run, on 2026-11-16, stopped in every shard because one whole-suite run takes about six minutes on a hosted runner, over the 300-second default.
+Add shards, in the matrix, the job name and the run step, when the longest shard job nears its cap. The time per mutation grows with the slowest expected tests, such as those of `tests/replay.test.js` and `tests/examples.test.js`. Each mutation-suite subprocess also keeps the finite runner deadline described in [the mutation suite](verification.md#the-mutation-suite). The workflow sets `ART_NEGATIVE_TIMEOUT_MS` to 900000 for that job: the first manual run, on 2026-11-16, stopped in every shard because one whole-suite run takes about six minutes on a hosted runner, over the 300-second default.
 
 ## Checking a workflow change
 

@@ -26,7 +26,7 @@ class OfflineAudioContext {
 module.exports = { OfflineAudioContext };
 `;
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-backend-audio-'));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-backend-audio-'));
 const pkgDir = path.join(dir, 'node_modules', 'node-web-audio-api');
 fs.mkdirSync(pkgDir, { recursive: true });
 fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: 'node-web-audio-api', version: '0.0.1-stub', main: 'index.js' }));
@@ -38,7 +38,7 @@ const stub = () => audio.open(audio.find([dir]));
 const piece = (sound, time = { duration: 1, hz: 4 }) => ({ name: 'probe', size: { w: 4, h: 2 }, seed: 1, outputs: ['raster'], time, draw() {}, sound });
 
 test('audio: with no package installed, the backend refuses with no-node-audio and the install command', () => {
-  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-backend-none-'));
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'art-backend-none-'));
   try {
     assert.equal(audio.find([empty]), null);
     assert.throws(() => audio.open(null), (error) => {

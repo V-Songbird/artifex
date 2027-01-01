@@ -11,10 +11,10 @@
 //     changed files are those that differ between the working tree and the
 //     merge base with --base (main by default), plus untracked files.
 //   - A test reaches a file it requires in real code, through `./`, `../` or
-//     `artifex/`, or a file it names by exact qualified repo/relative path,
+//     `art/`, or a file it names by exact qualified repo/relative path,
 //     `path.join`/`resolve` segments, root filename or same-directory sibling,
-//     and so on through each file it reaches. `artifex/core/`,
-//     `artifex/styles/` and `<library root>/` specs count as requires.
+//     and so on through each file it reaches. `art/core/`,
+//     `art/styles/` and `<library root>/` specs count as requires.
 //     package.json is reached by name but reaches nothing further; a Markdown
 //     file reaches only the files its fenced js samples require by those three
 //     names, comments skipped. Test-fixture strings (prose/code inside string
@@ -39,7 +39,7 @@ const Module = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
 
-const COMPILE_CACHE_DIR = process.env.NODE_COMPILE_CACHE || path.join(os.tmpdir(), 'artifex-node-compile-cache');
+const COMPILE_CACHE_DIR = process.env.NODE_COMPILE_CACHE || path.join(os.tmpdir(), 'art-node-compile-cache');
 process.env.NODE_COMPILE_CACHE = COMPILE_CACHE_DIR;
 if (typeof Module.enableCompileCache === 'function') {
   try { Module.enableCompileCache(COMPILE_CACHE_DIR); } catch { /* cache is best-effort */ }
@@ -52,6 +52,7 @@ const { jsSamples } = require('./markdown-samples');
 const { scan, uncomment } = require('./js-comments');
 
 const ROOT = path.join(__dirname, '..');
+// Every checkout on the machine shares this name, those of earlier versions included.
 const LOCK = path.join(os.tmpdir(), 'artifex-tests.lock');
 const TIMINGS = path.join(ROOT, 'out', 'test-timings.json');
 // Changed files that reach every test.
@@ -135,14 +136,14 @@ function repoFiles(root = ROOT) {
 
 /** The repository path a require spec in `from` names, as the skill samples resolve it. */
 function specPath(spec, from) {
-  if (spec === 'artifex-engine') return 'tools/work.js';
-  if (spec === 'artifex-engine/run' || spec === 'artifex-engine/run.js') return 'tools/run.js';
+  if (spec === '@oscinium/art') return 'tools/work.js';
+  if (spec === '@oscinium/art/run' || spec === '@oscinium/art/run.js') return 'tools/run.js';
   if (spec.startsWith('<library root>/')) return spec.slice('<library root>/'.length);
-  if (spec.startsWith('artifex-engine/skills/artifex/styles/')) return spec.slice('artifex-engine/'.length);
-  if (spec.startsWith('artifex-engine/styles/')) return 'skills/artifex/' + spec.slice('artifex-engine/'.length);
-  if (spec.startsWith('artifex-engine/')) return spec.slice('artifex-engine/'.length);
-  if (spec.startsWith('artifex/styles/')) return 'skills/' + spec;
-  if (spec.startsWith('artifex/')) return spec.slice('artifex/'.length);
+  if (spec.startsWith('@oscinium/art/skills/art/styles/')) return spec.slice('@oscinium/art/'.length);
+  if (spec.startsWith('@oscinium/art/styles/')) return 'skills/art/' + spec.slice('@oscinium/art/'.length);
+  if (spec.startsWith('@oscinium/art/')) return spec.slice('@oscinium/art/'.length);
+  if (spec.startsWith('art/styles/')) return 'skills/' + spec;
+  if (spec.startsWith('art/')) return spec.slice('art/'.length);
   return path.posix.join(path.posix.dirname(from), spec);
 }
 
@@ -222,19 +223,19 @@ function edges(files, read) {
     const codeOnly = blankRanges(text, ranges);
     const stringEnd = new Map();
     for (const [kind, a, b] of ranges) if (kind === 'string') stringEnd.set(a, b);
-    const specRe = relative ? /^(?:\.\.?|artifex(?:-engine)?|<library root>)\// : /^(?:artifex|<library root>)\//;
+    const specRe = relative ? /^(?:\.\.?|(?:@oscinium\/)?art|<library root>)\// : /^(?:art|<library root>)\//;
     for (const m of codeOnly.matchAll(REQUIRE_CALL)) {
       const a = m.index + m[0].length;
       const b = stringEnd.get(a);
       if (b === undefined) continue;
       const spec = text.slice(a, b);
-      if ((relative && spec === 'artifex-engine') || specRe.test(spec)) addSpec(f, spec, deps, relative);
+      if ((relative && spec === '@oscinium/art') || specRe.test(spec)) addSpec(f, spec, deps, relative);
     }
     return { ranges, codeOnly };
   };
   const addPathLiteral = (f, dir, raw, deps) => {
     if (EXACT_QUALIFIED.test(raw)) {
-      if (raw.startsWith('./') || raw.startsWith('../') || raw.startsWith('artifex/') || raw.startsWith('<library root>/')) {
+      if (raw.startsWith('./') || raw.startsWith('../') || raw.startsWith('art/') || raw.startsWith('<library root>/')) {
         const cand = path.posix.normalize(specPath(raw, f));
         if (known.has(cand)) deps.add(cand);
         else if (raw.startsWith('./')) {
@@ -310,14 +311,14 @@ function edges(files, read) {
 // and tools a sample requires are edges from those docs, so only the docs and core/
 // (a sample may reach a core module through a path the docs do not spell) are listed.
 const READS = {
-  'tests/api-cli.test.js': { match: [/^core\/[^/]+\.js$/, /^docs\/apis\/[^/]+\.md$/, /^skills\/artifex\/styles\/(?:kit|paint|render)\.js$/] },
+  'tests/api-cli.test.js': { match: [/^core\/[^/]+\.js$/, /^docs\/apis\/[^/]+\.md$/, /^skills\/art\/styles\/(?:kit|paint|render)\.js$/] },
   'tests/cli-help.test.js': { match: [/^tools\/[^/]+\.js$/], follow: [/^tools\/[^/]+\.js$/] },
   'tests/examples.test.js': {
     match: [/^core\/[^/]+\.js$/, /^examples\/[^/]+\.c?js$/, /^tools\/fixtures\/[^/]+\.cjs$/],
     follow: [/^examples\/[^/]+\.c?js$/, /^tools\/fixtures\/[^/]+\.cjs$/],
   },
   'tests/film-fixtures.test.js': { match: [/^tests\/fixtures\/[^/]+\.cjs$/], follow: [/^tests\/fixtures\/[^/]+\.cjs$/] },
-  'tests/mutation-patches.test.js': { match: [/^tests\/(?:[^/]+\.test\.js|negative\.js)$/, /^core\//, /^tools\//, /^skills\/artifex\//] },
+  'tests/mutation-patches.test.js': { match: [/^tests\/(?:[^/]+\.test\.js|negative\.js)$/, /^core\//, /^tools\//, /^skills\/art\//] },
   'tests/parity.test.js': {
     match: [/^tests\/fixtures\/parity\/(?:backends\/)?[^/]+\.cjs$/, /^examples\/[^/]+\.c?js$/, /^core\/[^/]+\.js$/],
     follow: [/^tests\/fixtures\/parity\/(?:backends\/)?[^/]+\.cjs$/, /^examples\/[^/]+\.c?js$/],
@@ -330,15 +331,15 @@ const READS = {
     match: [/^tests\/fixtures\/runtime-errors\/[^/]+$/],
     follow: [/^tests\/fixtures\/runtime-errors\/[^/]+$/],
   },
-  'tests/skill-commands.test.js': { match: [/^skills\/artifex\/(?:SKILL|reference\/[^/]+)\.md$/, /^tools\/[^/]+\.js$/] },
+  'tests/skill-commands.test.js': { match: [/^skills\/art\/(?:SKILL|reference\/[^/]+)\.md$/, /^tools\/[^/]+\.js$/] },
   'tests/skill-exports.test.js': { match: [/^core\/[^/]+\.js$/] },
   'tests/skill-limits.test.js': { match: [/^skills\//] },
   'tests/skill-links.test.js': { match: [/\.md$/, /^skills\//, /^docs\/(?:apis|knowledge)\//, /^README\.md$/, /^AGENTS\.md$/, /^CLAUDE\.md$/, /^\.github\//] },
   'tests/skill-samples.test.js': {
-    match: [/^skills\/artifex\/(?:SKILL|reference\/[^/]+)\.md$/, /^core\//],
-    follow: [/^skills\/artifex\/(?:SKILL|reference\/[^/]+)\.md$/],
+    match: [/^skills\/art\/(?:SKILL|reference\/[^/]+)\.md$/, /^core\//],
+    follow: [/^skills\/art\/(?:SKILL|reference\/[^/]+)\.md$/],
   },
-  'tests/styles.test.js': { match: [/^skills\/artifex\/styles\//], follow: [/^skills\/artifex\/styles\/[^/]+\.js$/] },
+  'tests/styles.test.js': { match: [/^skills\/art\/styles\//], follow: [/^skills\/art\/styles\/[^/]+\.js$/] },
   'tests/vendored.test.js': { match: [/^core\/[^/]+\.(?:js|LICENSE)$/] },
 };
 
@@ -460,7 +461,7 @@ async function reclaim(lock, observed, wallNow) {
   }
   const id = require('node:crypto').createHash('sha256').update(process.platform === 'win32' ? file.toLowerCase() : file).digest('hex').slice(0, 24);
   const guard = require('node:net').createServer((socket) => socket.destroy());
-  const name = 'artifex-tests-reclaim-' + id;
+  const name = 'art-tests-reclaim-' + id;
   const endpoint = process.platform === 'win32' ? '\\\\.\\pipe\\' + name
     : process.platform === 'linux' ? '\0' + name
       : { host: '127.0.0.1', port: 49152 + (parseInt(id.slice(0, 4), 16) % 16384), exclusive: true };

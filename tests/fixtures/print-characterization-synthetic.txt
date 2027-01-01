@@ -4,7 +4,7 @@ CGATS.17
 # Each patch is an invented paper, linear sRGB 0.86 0.87 0.91, under four invented inks that multiply it, each ink
 # passing 1 - a (1 - t) per channel, with t C 0.05 0.42 0.86, M 0.78 0.07 0.36, Y 0.93 0.82 0.06, K 0.09 0.09 0.10
 # and a = c + 0.3 c (1 - c) for coverage c, then through XYZ D65 and Bradford to CIELAB D50, rounded to 2 decimals.
-ORIGINATOR	"Artifex test fixture, synthetic"
+ORIGINATOR	"A·R·T test fixture, synthetic"
 DESCRIPTOR	"Synthetic CMYK characterization data for tests; not FOGRA39"
 NUMBER_OF_FIELDS	8
 BEGIN_DATA_FORMAT

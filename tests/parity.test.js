@@ -71,7 +71,7 @@ test('with no frame compared the totals say so, never identical', () => {
 });
 
 test('refusals: frames of different sizes, a throw other than unsupported, a missing backend, an unknown piece', async () => {
-  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'artifex-parity-'));
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'art-parity-'));
   try {
     const small = path.join(dir, 'small.cjs');
     fs.writeFileSync(small, `const { pattern } = require(${JSON.stringify(backend('flat'))});\nmodule.exports = { draw: async (p, o) => pattern(p, { ...o, scale: 0.5 }) };\n`);

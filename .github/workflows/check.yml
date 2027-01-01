@@ -44,7 +44,7 @@ jobs:
         run: npm run negative -- --shard ${{ matrix.shard }}/10 --jobs 4
         env:
           # One suite run takes about six minutes on a hosted runner, over the 300 s default.
-          ARTIFEX_NEGATIVE_TIMEOUT_MS: 900000
+          ART_NEGATIVE_TIMEOUT_MS: 900000
 
   check:
     name: Check (ubuntu-latest)
@@ -83,6 +83,6 @@ jobs:
       - name: Run the tests that open Edge
         run: node --test tests/runtime-error-locations.test.js
         env:
-          ARTIFEX_EDGE_TESTS: 1
+          ART_EDGE_TESTS: 1
       - name: Build the standalone page
         run: npm run page

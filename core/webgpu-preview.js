@@ -12,28 +12,32 @@ const MAX_SIDE = 4096;
 const MAX_PIXELS = 3840 * 2160;
 
 // Public shader ABI. Pixel positions are raster pixel centers. Colors returned
-// by artifexPixel are encoded sRGB; the preview is always opaque.
+// by artPixel are encoded sRGB; the preview is always opaque.
 const HEADER = `
-struct ArtifexInputs {
+struct ArtInputs {
   size: vec2u,
   seed: u32,
   frame: u32,
   time: vec4f,
   values: array<vec4f, 4>,
 }
-@group(0) @binding(0) var<uniform> artifex: ArtifexInputs;
+@group(0) @binding(0) var<uniform> art: ArtInputs;
 `;
 
+// A shader written before 0.8.0 defines artifexPixel and reads artifex.<field>, so its frame says those names.
+const framed = (wgsl, frame) => (/\bartifexPixel\b/.test(wgsl)
+  ? frame.replace(/\b([Aa]rt)(?=Pixel\b|Inputs\b|:)/g, '$1ifex') : frame);
+
 function shaderSource(wgsl) {
-  return HEADER + wgsl + `
-@vertex fn artifexVertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+  return framed(wgsl, HEADER) + wgsl + framed(wgsl, `
+@vertex fn artVertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
   let positions = array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
   return vec4f(positions[index], 0, 1);
 }
-@fragment fn artifexFragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
-  return vec4f(clamp(artifexPixel(position.xy), vec3f(0), vec3f(1)), 1);
+@fragment fn artFragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
+  return vec4f(clamp(artPixel(position.xy), vec3f(0), vec3f(1)), 1);
 }
-`;
+`);
 }
 
 function dimensions(width, height, limits) {
@@ -154,8 +158,8 @@ function createPreview({ gpu, createCanvas, now = () => performance.now(), onLos
         buffer: { type: 'uniform', minBindingSize: UNIFORM_BYTES } }] });
       const layout = device.createPipelineLayout({ bindGroupLayouts: [bindLayout] });
       pipeline = await bounded(device.createRenderPipelineAsync({
-        layout, vertex: { module, entryPoint: 'artifexVertex' },
-        fragment: { module, entryPoint: 'artifexFragment', targets: [{ format }] },
+        layout, vertex: { module, entryPoint: 'artVertex' },
+        fragment: { module, entryPoint: 'artFragment', targets: [{ format }] },
         primitive: { topology: 'triangle-list' },
       }), 'pipeline creation');
       buffer = device.createBuffer({ size: UNIFORM_BYTES, usage: 0x40 | 0x08 });
@@ -226,21 +230,21 @@ function createPreview({ gpu, createCanvas, now = () => performance.now(), onLos
 }
 
 function linearShaderSource(wgsl) {
-  return HEADER + `
-@group(1) @binding(0) var<uniform> artifexSubpixel: vec4f;
-` + wgsl + `
-fn artifexToLinear1(c: f32) -> f32 {
+  return framed(wgsl, HEADER) + `
+@group(1) @binding(0) var<uniform> artSubpixel: vec4f;
+` + wgsl + framed(wgsl, `
+fn artToLinear1(c: f32) -> f32 {
   return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045);
 }
-@vertex fn artifexVertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+@vertex fn artVertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
   let positions = array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
   return vec4f(positions[index], 0, 1);
 }
-@fragment fn artifexFragmentLinear(@builtin(position) position: vec4f) -> @location(0) vec4f {
-  let srgb = clamp(artifexPixel(position.xy + artifexSubpixel.xy), vec3f(0.0), vec3f(1.0));
-  return vec4f(artifexToLinear1(srgb.r), artifexToLinear1(srgb.g), artifexToLinear1(srgb.b), 1.0);
+@fragment fn artFragmentLinear(@builtin(position) position: vec4f) -> @location(0) vec4f {
+  let srgb = clamp(artPixel(position.xy + artSubpixel.xy), vec3f(0.0), vec3f(1.0));
+  return vec4f(artToLinear1(srgb.r), artToLinear1(srgb.g), artToLinear1(srgb.b), 1.0);
 }
-`;
+`);
 }
 
 const HEADLESS_RESOLVE_WGSL = `
@@ -961,8 +965,8 @@ async function createHeadlessGpu({
     const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1] });
     piecePipe = await bounded(device.createRenderPipelineAsync({
       layout,
-      vertex: { module: mod, entryPoint: 'artifexVertex' },
-      fragment: { module: mod, entryPoint: 'artifexFragmentLinear', targets: [{ format: 'rgba16float' }] },
+      vertex: { module: mod, entryPoint: 'artVertex' },
+      fragment: { module: mod, entryPoint: 'artFragmentLinear', targets: [{ format: 'rgba16float' }] },
       primitive: { topology: 'triangle-list' },
     }), 'piece pipeline');
     if (!pieceUbo) pieceUbo = device.createBuffer({ size: UNIFORM_BYTES, usage: USAGE_UNIFORM_DST });

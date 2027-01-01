@@ -37,7 +37,7 @@ class Canvas {
 module.exports = { Canvas, Context };
 `;
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-backend-canvas-'));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-backend-canvas-'));
 const pkgDir = path.join(dir, 'node_modules', 'skia-canvas');
 fs.mkdirSync(pkgDir, { recursive: true });
 fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: 'skia-canvas', version: '0.0.1-stub', main: 'index.js' }));
@@ -49,7 +49,7 @@ const stub = () => canvas.open(canvas.find([dir]));
 const piece = (draw, extra = {}) => ({ name: 'probe', size: { w: 4, h: 2 }, seed: 1, outputs: ['raster'], draw, ...extra });
 
 test('canvas: with no package installed, the backend refuses with no-node-raster and the install command', async () => {
-  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-backend-none-'));
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'art-backend-none-'));
   try {
     assert.equal(canvas.find([empty]), null);
     await assert.rejects(canvas.open(null), (error) => {

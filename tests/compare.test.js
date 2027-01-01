@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
-const { compare, png } = require('artifex-engine');
+const { compare, png } = require('@oscinium/art');
 const browser = require('../tools/lib/native-page.js');
 
 const pixel = red => png(1, 1, { rgb: Uint8Array.of(red, 0, 0) });

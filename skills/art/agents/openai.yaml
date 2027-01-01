@@ -1,7 +1,7 @@
 interface:
   display_name: "A·R·T"
   short_description: "Pictures, animations and films with sound, finished and easy to change"
-  default_prompt: "Use $artifex to draw a tide chart for tomorrow as a poster, and give me the finished file"
+  default_prompt: "Use $art to draw a tide chart for tomorrow as a poster, and give me the finished file"
   icon_small: "./assets/icon.png"
   icon_large: "./assets/icon.png"
 

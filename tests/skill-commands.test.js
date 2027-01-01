@@ -23,7 +23,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
-const SKILL = path.join(ROOT, 'skills', 'artifex');
+const SKILL = path.join(ROOT, 'skills', 'art');
 const TOOLS = path.join(ROOT, 'tools');
 
 /** The index: each command's name, tool file and usage, plus the bin itself as `art`. */
@@ -83,7 +83,7 @@ function problems(text, index, where = 'doc') {
         for (const m of span.matchAll(RUN)) named.push({ at: m.index, file: m[1] });
         const bare = /^([\w-]+\.js)(?=\s|$)/.exec(span);
         if (bare && (/\s\S/.test(span) || byFile(bare[1]))) named.push({ at: 0, file: bare[1] });
-        const bin = /^(?:art|artifex) ([a-z][\w-]*)/.exec(span);
+        const bin = /^(?:art|art) ([a-z][\w-]*)/.exec(span);
         if (bin) named.push({ at: 0, name: bin[1] });
         const short = /^([a-z][\w-]*) -/.exec(span);
         if (short && byName(short[1])) named.push({ at: 0, name: short[1] });
@@ -148,7 +148,7 @@ test('problems passes known flags and leaves flags with no command before them a
   const r = (s) => problems(s, index);
   assert.deepEqual(r('`film-cli.js "./p.cjs" --check`; `--session` too · `stitch.js "./a.mp4" -o "./b.mp4" --joins`').problems, []);
   assert.deepEqual(r('`seeds --plan` and `still --at`; `art --help`').problems, []);
-  assert.deepEqual(r('CLI tools refuse `--style <name>` (`ARTIFEX_BROWSER_ARGS=--no-sandbox`).'), { problems: [], commands: 0, flags: 0 });
+  assert.deepEqual(r('CLI tools refuse `--style <name>` (`ART_BROWSER_ARGS=--no-sandbox`).'), { problems: [], commands: 0, flags: 0 });
   // A sentence or a table cell ends a command's reach.
   assert.deepEqual(r('`still-cli.js "./p.cjs"` saves a PNG. `--joins` joins films.').problems, []);
   assert.deepEqual(r('| `still-cli.js "./p.cjs"` | `--joins` |').problems, []);

@@ -24,7 +24,7 @@ const { rng } = require('../core/rand.js');
 const { layer } = require('../core/layer.js');
 const { hertz } = require('../core/sound.js');
 const font = require('../core/stroke-font.js');
-const { path, wobble, ellipse, grain } = require('../skills/artifex/styles/kit.js');
+const { path, wobble, ellipse, grain } = require('../skills/art/styles/kit.js');
 
 // This piece's own plain marks: a wobbled ink line, a soft pencil fill, a
 // face, hand-set letters from the stroke font and a cream sheet.

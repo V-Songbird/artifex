@@ -291,7 +291,7 @@ function litArea(d) {
  * `views` did not ask for it.
  *
  * - `grey`: each pixel the grey of its OKLab lightness L, sRGB(L^3), as greyOf
- *   in skills/artifex/reference/stills.md builds it.
+ *   in skills/art/reference/stills.md builds it.
  * - `values`: L blurred by three box passes each way of half-width `radius`,
  *   2% of the width (about a Gaussian of that standard deviation), then cut at
  *   L 1/3 and 2/3 into 3 levels painted as the greys of L 1/6, 1/2 and 5/6.

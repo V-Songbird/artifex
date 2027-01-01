@@ -25,7 +25,7 @@ const PIECE = `module.exports = { name: 'rain', size: { w: 60, h: 80 }, outputs:
   } };`;
 
 function project(t, source = PIECE) {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-change-'));
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'art-change-'));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   const said = [];
   const file = (name) => path.join(cwd, name);
@@ -100,7 +100,7 @@ test('a version saved by another A·R·T can be changed, and the reply names bot
   const { run, file } = project(t);
   await run('--out', 'v1');
   const receipt = JSON.parse(fs.readFileSync(file('v1/edition.json'), 'utf8'));
-  receipt.recipe.artifex = '0.0.1';
+  receipt.recipe.art = '0.0.1';
   fs.writeFileSync(file('v1/edition.json'), JSON.stringify(receipt));
   const next = await run('--from', 'v1', '--set', 'drops=9', '--out', 'v2');
   assert.match(next.change.edits[0], /^A·R·T 0\.0\.1 → \d/);
@@ -382,7 +382,7 @@ test('a decoded frame counts as changed by the averaged colours of a tile, not b
 });
 
 test('a comparison that cannot run is said to be unknown and never stops the save', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-unknown-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-unknown-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = (name, text) => { fs.writeFileSync(path.join(dir, name), text); return path.join(dir, name); };
   const broken = await compareFiles('mp4', file('a.mp4', 'not a film'), file('b.mp4', 'nor this'));

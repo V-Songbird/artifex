@@ -23,7 +23,7 @@ const EXAMPLES = require('../examples/index.js');
 const refuse = (cause) => new Error('film: ' + cause);
 
 function folder(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifex-check-run-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-check-run-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -74,12 +74,12 @@ function page(answers) {
       const e = params.expression;
       seen.push(e);
       const value = (v) => ({ result: { value: v } });
-      if (e.startsWith('(async () => (globalThis.__artifexValue')) {
+      if (e.startsWith('(async () => (globalThis.__artValue')) {
         const [, answer] = answers.find(([match]) => match(e)) || [, null];
         held = JSON.stringify(typeof answer === 'function' ? answer(e) : answer);
         return value(held.length);
       }
-      const slice = /^globalThis\.__artifexValue\.slice\((\d+), (\d+)\)$/.exec(e);
+      const slice = /^globalThis\.__artValue\.slice\((\d+), (\d+)\)$/.exec(e);
       if (slice) return value(held.slice(Number(slice[1]), Number(slice[2])));
       const [, answer] = answers.find(([match]) => match(e)) || [, undefined];
       return value(typeof answer === 'function' ? await answer(e) : answer);
@@ -202,15 +202,15 @@ test('film --check: the strip and the replay run in the launch that exported the
   const client = page([
     [(e) => e.includes('document.readyState'), true],
     [(e) => e.includes('function exportInPage('), { report, length: bytes.length, sound: null }],
-    [(e) => e.startsWith('fetch('), e => vm.runInNewContext(e, { fetch, __artifexFilmBytes: bytes })],
+    [(e) => e.startsWith('fetch('), e => vm.runInNewContext(e, { fetch, __artFilmBytes: bytes })],
     [(e) => e.includes('function stripInPage('), strip],
   ]);
   const edge = launches(client);
   const target = { name: 'readout', external: null, file: path.join(dir, 'a.mp4'), check: ['strip', 'replay'], cues: [] };
   const result = await film.exportFilm(target, {}, {}, undefined, edge);
   assert.equal(edge.calls, 1, 'one browser launch');
-  const kept = client.seen.findIndex((e) => e.includes('__replayBytes = globalThis.__artifexFilmBytes'));
-  const cleared = client.seen.findIndex((e) => e.includes('delete globalThis.__artifexFilmBytes'));
+  const kept = client.seen.findIndex((e) => e.includes('__replayBytes = globalThis.__artFilmBytes'));
+  const cleared = client.seen.findIndex((e) => e.includes('delete globalThis.__artFilmBytes'));
   assert.ok(kept >= 0 && kept < cleared, 'the film is kept for the checks before its transfer clears it');
   assert.ok(client.seen.findIndex((e) => e.includes('function stripInPage(')) > cleared, 'the strip is drawn after the transfer');
   const { checks } = result.checked;
@@ -229,7 +229,7 @@ test('film --check: the strip and the replay run in the launch that exported the
     const quiet = page([
       [(e) => e.includes('document.readyState'), true],
       [(e) => e.includes('function exportInPage('), { report, length: bytes.length, sound: { lufs: null, dbtp: null, peakDb } }],
-      [(e) => e.startsWith('fetch('), e => vm.runInNewContext(e, { fetch, __artifexFilmBytes: bytes })],
+      [(e) => e.startsWith('fetch('), e => vm.runInNewContext(e, { fetch, __artFilmBytes: bytes })],
     ]);
     const heard = await film.exportFilm({ ...target, check: ['replay'] }, {}, {}, undefined, launches(quiet));
     assert.deepEqual(heard.checked.checks.sound, { lufs: null, dbtp: null, peakDb, silent });
@@ -239,7 +239,7 @@ test('film --check: the strip and the replay run in the launch that exported the
   const plain = page([
     [(e) => e.includes('document.readyState'), true],
     [(e) => e.includes('function exportInPage('), { report, length: bytes.length, sound: null }],
-    [(e) => e.startsWith('fetch('), e => vm.runInNewContext(e, { fetch, __artifexFilmBytes: bytes })],
+    [(e) => e.startsWith('fetch('), e => vm.runInNewContext(e, { fetch, __artFilmBytes: bytes })],
   ]);
   const without = await film.exportFilm({ ...target, check: undefined }, {}, {}, undefined, launches(plain));
   assert.equal('checked' in without, false, 'a film without --check carries no checks');

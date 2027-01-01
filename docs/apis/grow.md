@@ -1,7 +1,7 @@
 ---
 type: api_spec
 summary: "Defines core/grow.js: stippled tone, lines that branch towards attractors, L-systems and their turtle lines, a line that folds as it lengthens, and Gray-Scott reaction-diffusion; read when a piece grows a form by rule."
-related_files: ["core/grow.js", "core/d3-delaunay.js", "core/geom.js", "core/spatial.js", "core/maps.js", "core/field.js", "tests/grow.test.js", "skills/artifex/reference/geometry-fields.md"]
+related_files: ["core/grow.js", "core/d3-delaunay.js", "core/geom.js", "core/spatial.js", "core/maps.js", "core/field.js", "tests/grow.test.js", "skills/art/reference/geometry-fields.md"]
 ---
 
 # Growth by rule
