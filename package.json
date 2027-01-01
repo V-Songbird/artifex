@@ -55,6 +55,7 @@
     "./styles/kit.js": "./skills/art/styles/kit.js",
     "./styles/kit": "./skills/art/styles/kit.js",
     "./skills/art/styles/kit.js": "./skills/art/styles/kit.js",
+    "./skills/artifex/styles/kit.js": "./skills/art/styles/kit.js",
     "./styles/paint.js": "./skills/art/styles/paint.js",
     "./styles/paint": "./skills/art/styles/paint.js",
     "./styles/render.js": "./skills/art/styles/render.js",

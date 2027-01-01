@@ -65,6 +65,10 @@ test('a piece that requires the library by its first names gets the same modules
   assert.throws(() => made('artifexes/core/num.js', 'art/core/rand.js', 'art/styles/kit.js', 'art/styles/kit.js'), /cannot resolve artifexes\/core\/num\.js/);
 });
 
+test('a script that changes only the package name still reaches the helpers by their first folder', () => {
+  assert.equal(require.resolve('@oscinium/art/skills/artifex/styles/kit.js'), require.resolve('../skills/art/styles/kit.js'));
+});
+
 test('a style pack made by 0.7.0 is listed, trusted and drawn with from its old home', async (t) => {
   const dir = folder(t), pack = path.join(dir, 'styles', 'kept-dots');
   const files = {
@@ -130,6 +134,22 @@ test('a learned sound of 0.7.0 is taken as one', () => {
   assert.throws(ask('artifex sound shape 1'), /its numbers are damaged/);
   assert.throws(ask('art sound shape 1'), /its numbers are damaged/);
   assert.throws(ask('another sound shape 1'), /it is not one/);
+});
+
+test('a host that shares a render among threads is found by either mark', (t) => {
+  const { stage, ball } = require('../skills/art/styles/render.js');
+  const marks = { now: Symbol.for('art.crew'), before: Symbol.for('artifex.crew') };
+  t.after(() => { for (const mark of Object.values(marks)) delete globalThis[mark]; });
+  const host = (name) => ({ fast: true, start(n) { throw new Error(`${name} was asked for ${n} pixels`); } });
+  const shoot = () => {
+    const s = stage({ seed: 1 });
+    s.add(ball(0.5), { colour: '#808080' });
+    return s.shoot(8, 6, { eye: [0, -3, 0], target: [0, 0, 0], samples: 1 });
+  };
+  globalThis[marks.before] = host('before');
+  assert.throws(shoot, /^Error: before was asked for 12 pixels$/);
+  globalThis[marks.now] = host('now');
+  assert.throws(shoot, /^Error: now was asked for 12 pixels$/);
 });
 
 test('a page answers to both names', () => {

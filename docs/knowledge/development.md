@@ -163,6 +163,8 @@ Until 0.8.0 the plugin, the package (`artifex-engine`) and the marks inside save
 | `~/.artifex`, used while there is no `~/.art`, and `ARTIFEX_HOME` | `~/.art`, `ART_HOME` | `tools/styles.js` |
 | `ARTIFEX_BROWSER_ARGS` | `ART_BROWSER_ARGS` | `tools/lib/edge-cdp.js` |
 | `window.__artifex` in a script that drives a page | `window.__art` | `tools/build-page.js` |
+| `Symbol.for('artifex.crew')`, set by a host that shares a render among threads | `Symbol.for('art.crew')` | `skills/art/styles/render.js` |
+| `skills/artifex/styles/kit.js` inside the package | `skills/art/styles/kit.js` | `exports` in `package.json` |
 | The `artifex` command | `art` | `bin` in `package.json` |
 
 Two uses of the word stay as they are: the salt of every seed in `core/rand.js`, because another word would redraw every piece, and the lock of the test runner, because checkouts of earlier versions share it.
