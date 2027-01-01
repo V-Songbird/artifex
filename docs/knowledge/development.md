@@ -167,7 +167,7 @@ Until 0.8.0 the plugin, the package (`artifex-engine`) and the marks inside save
 
 Two uses of the word stay as they are: the salt of every seed in `core/rand.js`, because another word would redraw every piece, and the lock of the test runner, because checkouts of earlier versions share it.
 
-A Node script that says `require('artifex-engine')` keeps working with that package, which stops at 0.7.0; with the new one, change the name in the script.
+`artifex-engine` is no longer on npm. A Node script that says `require('artifex-engine')` works only where that package is already installed; with `@oscinium/art`, change the name in the script.
 
 ## Plugin metadata
 

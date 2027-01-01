@@ -24,8 +24,22 @@ struct ArtInputs {
 @group(0) @binding(0) var<uniform> art: ArtInputs;
 `;
 
+// WGSL without its comments, a space in place of each. Block comments nest.
+function uncommented(wgsl) {
+  let code = '', depth = 0, line = false;
+  for (const part of wgsl.split(/(\/\*|\*\/|\/\/|\n)/)) {
+    if (line) line = part !== '\n';
+    else if (part === '/*') depth++;
+    else if (depth) depth -= part === '*/' ? 1 : 0;
+    else if (part === '//') line = true;
+    else { code += part; continue; }
+    code += ' ';
+  }
+  return code;
+}
+
 // A shader written before 0.8.0 defines artifexPixel and reads artifex.<field>, so its frame says those names.
-const framed = (wgsl, frame) => (/\bartifexPixel\b/.test(wgsl)
+const framed = (wgsl, frame) => (/\bfn\s+artifexPixel\s*\(/.test(uncommented(wgsl))
   ? frame.replace(/\b([Aa]rt)(?=Pixel\b|Inputs\b|:)/g, '$1ifex') : frame);
 
 function shaderSource(wgsl) {

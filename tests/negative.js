@@ -877,6 +877,13 @@ const MUTATIONS = [
     expect: 'a shader that defines artifexPixel gets a frame with the names it reads',
   },
   {
+    why: 'a comment that names artifexPixel passes for its definition',
+    file: 'core/webgpu-preview.js',
+    from: '.test(uncommented(wgsl))',
+    to: '.test(wgsl)',
+    expect: 'a shader that defines artifexPixel gets a frame with the names it reads',
+  },
+  {
     why: 'a piece that requires artifex-engine/ is refused',
     file: 'tools/piece-input.js',
     from: ".replace(/^artifex-engine(?=\\/)/, '@oscinium/art')",

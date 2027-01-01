@@ -23,7 +23,7 @@ A pack contains executable JavaScript. Read [style packs in the security policy]
 
 ## Where packs are installed
 
-Each pack is one folder in `~/.art/styles/`, named after the pack, such as `~/.art/styles/pointillism/`. The environment variable `ART_HOME` replaces `~/.art`. Packs installed before 0.8.0 in `~/.artifex` are still used there while `~/.art` does not exist; to have both, move that folder's contents to `~/.art`. A relative `ART_HOME` is resolved from the directory where you ran `npm run styles`. Trust is recorded in `~/.art/trust.json`, outside `styles/`, so a pack cannot ship its own trust.
+Each pack is one folder in `~/.art/styles/`, named after the pack, such as `~/.art/styles/pointillism/`. The environment variable `ART_HOME` replaces `~/.art`. Packs installed before 0.8.0 in `~/.artifex` are still used there while `~/.art` does not exist; to have both, move that folder's contents to `~/.art`. `ARTIFEX_HOME` still serves when `ART_HOME` is not set. Those packs need no packing again: a `style.json` that holds its version as `artifex` is read, and the JSON report gives it as `art`; a require of `artifex/core/<file>.js` or `artifex-engine/core/<file>` gets the same module as `art/core/<file>.js`. A relative `ART_HOME` is resolved from the directory where you ran `npm run styles`. Trust is recorded in `~/.art/trust.json`, outside `styles/`, so a pack cannot ship its own trust.
 
 To install a pack, extract its folder into `~/.art/styles/`, then read and trust it (see [trust](#trust-a-pack)).
 
@@ -138,7 +138,7 @@ A name is lowercased, then matched exactly against the built-in names and then t
 
 A command that fails prints its reason on standard error and exits with code 1.
 
-The JSON report holds `home` (the `ART_HOME` folder), `packs` (its `styles/` folder), `styles` and `problems`. Each entry of `styles` has `name`, `title`, `summary`, `source` (`builtin` or `installed`), the absolute `guide` and `module` paths, and `marks`, the names of the module's functions. An installed entry adds the absolute `proof` path, `version`, `art`, `trusted`, `folder`, and `author` and `license` when given. Each entry of `problems` has `name`, `folder`, `status` (`broken` or `refused`) and `reason`.
+The JSON report holds `home` (the folder in use: `ART_HOME`, `~/.art` or the earlier one), `packs` (its `styles/` folder), `styles` and `problems`. Each entry of `styles` has `name`, `title`, `summary`, `source` (`builtin` or `installed`), the absolute `guide` and `module` paths, and `marks`, the names of the module's functions. An installed entry adds the absolute `proof` path, `version`, `art`, `trusted`, `folder`, and `author` and `license` when given. Each entry of `problems` has `name`, `folder`, `status` (`broken` or `refused`) and `reason`.
 
 ### Trust a pack
 

@@ -337,8 +337,10 @@ function webmManifest(bytes) {
         for (const simple of children(tag.body, tag.body + tag.size).filter((c) => c.id === SIMPLE)) {
           const parts = children(simple.body, simple.body + simple.size);
           const name = parts.find((c) => c.id === NAME), value = parts.find((c) => c.id === STRING);
-          if (!name || !value || !['ART_MANIFEST', 'ARTIFEX_MANIFEST'].includes(text(name.body, name.body + name.size))) continue;
-          try { return JSON.parse(text(value.body, value.body + value.size)); } catch (err) { throw new Error('the WebM ART_MANIFEST tag does not hold JSON: ' + err.message); }
+          if (!name || !value) continue;
+          const said = text(name.body, name.body + name.size);
+          if (!['ART_MANIFEST', 'ARTIFEX_MANIFEST'].includes(said)) continue;
+          try { return JSON.parse(text(value.body, value.body + value.size)); } catch (err) { throw new Error('the WebM ' + said + ' tag does not hold JSON: ' + err.message); }
         }
       }
     }

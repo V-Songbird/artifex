@@ -37,6 +37,9 @@ test('the recipe inside a PNG, an SVG and a WebM of 0.7.0 is read, and names tha
     assert.equal(madeBy(read()), '0.7.0', kind);
   }
   assert.equal(madeBy({ art: VERSION }), VERSION);
+  const damaged = Buffer.from(KEPT.webm, 'base64');
+  damaged[damaged.indexOf('{"')] = 33;
+  assert.throws(() => webmManifest(damaged), /^Error: the WebM ARTIFEX_MANIFEST tag does not hold JSON: /);
   assert.throws(() => replay.pieceFor(KEPT.manifest), /made by A·R·T "0\.7\.0" and this is /);
   assert.match(plotSVG(KEPT.svg.replace(/<rect[^>]*\/>|<path[^>]*\/>/g, '').replace('</svg>', '<path d="M1 1L9 9" fill="none" stroke="#000000" stroke-width="1"/></svg>'), { width: 2, unit: 'cm' }).svg, /width="2cm"/);
 });
@@ -111,6 +114,14 @@ test('a shader that defines artifexPixel gets a frame with the names it reads', 
     assert.doesNotMatch(now, /artifex/i);
     // The entry points the pipeline names are the same in both.
     assert.deepEqual(before.match(/@(?:vertex|fragment) fn \w+/g), now.match(/@(?:vertex|fragment) fn \w+/g));
+    // What a comment says defines nothing, and the comments of WGSL nest.
+    for (const comment of ['// was artifexPixel\n', '// /* fn artifexPixel(p)\n', '/* fn artifexPixel(\n) */', '/* a /* b */ fn artifexPixel() */']) {
+      assert.match(source(comment + shader('art')), /clamp\(artPixel\(/, comment);
+    }
+    for (const comment of ['// /* fn artPixel(p)\n', '/* // */', '/* a /* b */ fn artPixel() */']) {
+      assert.match(source(comment + shader('artifex')), /clamp\(artifexPixel\(/, comment);
+    }
+    assert.match(source(shader('artifex').replace('fn ', 'fn/* a */')), /clamp\(artifexPixel\(/);
   }
 });
 
