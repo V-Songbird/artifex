@@ -216,7 +216,8 @@ test('watchIdle releases its tab lock in try/finally when close throws', async (
     watchIdle(1000, {
       file,
       now: () => last + 2000,
-      wait: async () => {},
+      // The clock stands still here: a watcher that waited would wait for ever.
+      wait: async () => { throw new Error('waited instead of closing'); },
       close: async () => {
         heldDuringClose = fs.existsSync(lock);
         throw new Error('close failed');

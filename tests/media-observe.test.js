@@ -39,7 +39,8 @@ function fixture(t, fields) {
       const value = await Function('window', 'document', 'return ' + expression)({ __artifex: api }, document);
       return { result: { value } };
     },
-  }, { errors: [] }));
+    // The real host ends a page that never gets ready; without a limit the wait would never end.
+  }, { errors: [], signal: AbortSignal.timeout(20000) }));
   return { file, host, record, create };
 }
 
