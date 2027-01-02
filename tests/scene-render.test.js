@@ -123,6 +123,11 @@ test('a slab keeps every hole open, however many and in whatever order', () => {
   }
   assert.throws(() => slab(big, 1, { holes: [block(12, 1, 1)] }), /render slab: the outline crosses itself, or a hole crosses it or lies outside/);
   assert.throws(() => slab([[0, 0], [4, 4], [4, 0], [0, 4]], 1), /render slab: the outline crosses itself/);
+  // The same outline small and tiny: a C of area 7.
+  for (const s of [1, 1e-3, 1e-7]) {
+    const { p, t } = slab([[0, 0], [3, 0], [3, 1], [1, 1], [1, 2], [3, 2], [3, 3], [0, 3]].map(([x, y]) => [x * s, y * s]), s), got = solidity({ p: Array.from(p, (v) => v / s), t });
+    share(got.volume, 7, 1e-5, `a C ${3 * s} wide`); assert.equal(got.open, 0, `open edges of a C ${3 * s} wide`);
+  }
   // A rounding wider than a narrow tip folds its rim, and the slab still closes.
   const pin = solidity(slab([[0, 0], [4, 0], [4.05, 1], [4.1, 0], [8, 0], [8, 2], [0, 2]], 1, { round: 0.3 }));
   near(pin.open, 0, 0, 'open edges of a folded rim');
@@ -153,6 +158,8 @@ test('a hewn lump has flat faces, never a hollow, and comes back from its seed',
   same(hewn([2, 1.4, 1], { cuts: 18, seed: 4 }).p, p, 'the same seed'); assert.notEqual(solidity(hewn([2, 1.4, 1], { cuts: 18, seed: 5 })).volume, solidity(rock).volume);
   assert.throws(() => hewn([1, 1, 1], { cuts: [[0, 0, 1, -2]] }), /render hewn: the cuts leave nothing/);
   assert.throws(() => hewn([1, 1, 1], { cuts: 2.5 }), /render hewn: cuts takes a whole number or a list of \[nx, ny, nz, d\], got 2.5/);
+  for (const deep of [NaN, Infinity, -Infinity]) assert.throws(() => hewn([1, 1, 1], { deep }), /render hewn: deep takes a number, got /, String(deep));
+  for (const round of [NaN, -0.1]) assert.throws(() => hewn([1, 1, 1], { round }), /render hewn: round takes a number from 0, got /, String(round));
 });
 
 test('clay cuts, melts and keeps the colour of its parts', () => {

@@ -105,6 +105,8 @@ function facings(p, t, crease = 0.7) {
 function hewn(size, { cuts = 14, deep = 0.3, round = 0, seed = 1 } = {}) {
   if (!isVec(size) || size.some((v) => !(v > 0))) throw bad('hewn', `size takes [x, y, z] above 0, got ${JSON.stringify(size)}`);
   if (!(Array.isArray(cuts) ? cuts.every((c) => isVec(c, 4) && Math.hypot(c[0], c[1], c[2]) > 0) : Number.isInteger(cuts) && cuts >= 0)) throw bad('hewn', `cuts takes a whole number or a list of [nx, ny, nz, d], got ${JSON.stringify(cuts)}`);
+  if (!Number.isFinite(+deep)) throw bad('hewn', `deep takes a number, got ${deep}`);
+  if (!(round >= 0)) throw bad('hewn', `round takes a number from 0, got ${round}`);
   const h = size.map((v) => v / 2), r = rng(seed), eps = 1e-9 * Math.max(...size), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = (a) => { const l = Math.hypot(...a); return a.map((v) => v / l); };
   const planes = Array.isArray(cuts) ? cuts.map((c) => { const l = Math.hypot(c[0], c[1], c[2]); return [unit(c.slice(0, 3)), c[3] / l]; }) : Array.from({ length: cuts }, (_, i) => {
     const z = 1 - 2 * ((i + 0.5) / cuts), a = i * 2.39996 + r('cut', 'turn', i) * 1.1, q = Math.sqrt(1 - z * z), n = [q * Math.cos(a), q * Math.sin(a), z];
@@ -203,8 +205,8 @@ const areaOf = (r) => { let a = 0; for (let i = 0, j = r.length - 1; i < r.lengt
 // A flat ring cut into triangles by its ears; holes are first joined by a cut,
 // from the right, so that a hole still to join never hides the way. Nothing
 // comes back when a line crosses another or a hole lies outside, but a loop
-// within a loop that winds the same way is filled.
-function ears(outer, holes) {
+// within a loop that winds the same way is filled. A turn up to `least` is none.
+function ears(outer, holes, least) {
   const pts = [...outer], ring = outer.map((_, i) => i), right = (hole) => Math.max(...hole.map((q) => q[0]));
   const o = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]), is = (p, q) => p[0] === q[0] && p[1] === q[1];
   const on = (a, b, p) => o(a, b, p) === 0 && Math.min(a[0], b[0]) <= p[0] && p[0] <= Math.max(a[0], b[0]) && Math.min(a[1], b[1]) <= p[1] && p[1] <= Math.max(a[1], b[1]) && !is(p, a) && !is(p, b);
@@ -236,8 +238,8 @@ function ears(outer, holes) {
   let stuck = 0;
   for (let i = 0; live.length > 3 && stuck < live.length;) {
     const m = live.length, a = live[(i + m - 1) % m], b = live[i % m], c = live[(i + 1) % m];
-    const ear = turn(a, b, c) > 1e-12 && !live.some((q) => q !== a && q !== b && q !== c && turn(a, b, q) >= 0 && turn(b, c, q) >= 0 && turn(c, a, q) >= 0 && !(pts[q][0] === pts[a][0] && pts[q][1] === pts[a][1]) && !(pts[q][0] === pts[c][0] && pts[q][1] === pts[c][1]) && !(pts[q][0] === pts[b][0] && pts[q][1] === pts[b][1]));
-    if (ear || (stuck === live.length - 1 && turn(a, b, c) >= -1e-12)) { out.push([a, b, c]); live.splice(i % m, 1); stuck = 0; if (i >= live.length) i = 0; } else { i = (i + 1) % m; stuck++; }
+    const ear = turn(a, b, c) > least &&!live.some((q) => q !== a && q !== b && q !== c && turn(a, b, q) >= 0 && turn(b, c, q) >= 0 && turn(c, a, q) >= 0 && !(pts[q][0] === pts[a][0] && pts[q][1] === pts[a][1]) && !(pts[q][0] === pts[c][0] && pts[q][1] === pts[c][1]) && !(pts[q][0] === pts[b][0] && pts[q][1] === pts[b][1]));
+    if (ear || (stuck === live.length - 1 && turn(a, b, c) >= -least)) { out.push([a, b, c]); live.splice(i % m, 1); stuck = 0; if (i >= live.length) i = 0; } else { i = (i + 1) % m; stuck++; }
   }
   if (live.length === 3) out.push(live);
   // Triangles that overlap, turn over or are missing do not add up to the ring.
@@ -277,14 +279,16 @@ function slab(outline, thick, { round = 0, steps = 3, holes = [], crease = 0.6 }
   rings.forEach((q, i) => { const off = q.map((v) => [v[0] - q[0][0], v[1] - q[0][1]]), far = off.reduce((m, v) => (Math.hypot(...v) > Math.hypot(...m) ? v : m), [0, 0]), wide = Math.hypot(...far); if (!off.some((v) => Math.abs(far[0] * v[1] - far[1] * v[0]) > 1e-12 * wide * wide)) throw bad('slab', `${i ? 'a hole' : 'the outline'} encloses nothing`); });
   const P = [], T = [];
   const inset = (ring, d) => ring.map((q, i) => { const a = ring[(i + ring.length - 1) % ring.length], b = ring[(i + 1) % ring.length], l1 = Math.hypot(q[0] - a[0], q[1] - a[1]), l2 = Math.hypot(b[0] - q[0], b[1] - q[1]), n1 = [-(q[1] - a[1]) / l1, (q[0] - a[0]) / l1], n2 = [-(b[1] - q[1]) / l2, (b[0] - q[0]) / l2], m = Math.max(0.35, 1 + n1[0] * n2[0] + n1[1] * n2[1]); return [q[0] + ((n1[0] + n2[0]) / m) * d, q[1] + ((n1[1] + n2[1]) / m) * d]; });
+  // Read from the outline as given, so a rim that its rounding leaves narrow is cut as ever.
+  const flat = Math.min(1e-12, 1e-6 * areaOf(rings[0]));
   let r = round > 0 ? room(rings, Math.min(round, thick / 2)) : 0, rims, cap = null, given = null;
   // A rounding too wide for a corner folds its rim: the outline is cut as given and
   // the cuts moved there. Where that turns a piece over, the rounding is narrower.
   const over = ({ pts, tri }) => { let up = 0, down = 0; for (const [a, b, c] of tri) { const [p, q, s] = [pts[a], pts[b], pts[c]], v = (q[0] - p[0]) * (s[1] - p[1]) - (q[1] - p[1]) * (s[0] - p[0]); if (v > 0) up += v; else down -= v; } return down > 1e-9 * (up + down); };
   for (const least = r / 1000; ; r = r > least ? r * 0.85 : 0) {
-    rims = rings.map((ring) => inset(ring, r)); cap = ears(rims[0], rims.slice(1));
+    rims = rings.map((ring) => inset(ring, r)); cap = ears(rims[0], rims.slice(1), flat);
     if (cap) break;
-    given = given || ears(rings[0], rings.slice(1));
+    given = given || ears(rings[0], rings.slice(1), flat);
     if (!given) throw bad('slab', 'the outline crosses itself, or a hole crosses it or lies outside');
     const to = new Map(rings.flatMap((ring, i) => ring.map((q, j) => [q, rims[i][j]])));
     cap = { ...given, pts: given.pts.map((q) => to.get(q)) };
