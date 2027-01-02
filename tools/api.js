@@ -53,7 +53,7 @@ function source(file) {
 
 /** The module a word names (`field`, `core/field.js`, `kit`, `art/styles/kit.js`), or null; `render` is core/render.js, the other is `styles/render`. */
 function moduleOf(word) {
-  const stem = word.replace(/\\/g, '/').replace(/^(?:skills\/)?(?:(?:@oscinium\/)?art(?:ifex)?\/)?(?:core\/)?/, '').replace(/\.js$/, '');
+  const stem = word.replace(/\\/g, '/').replace(/^(?:(?:(?:skills\/)?art(?:ifex)?|@oscinium\/art)\/)?(?:core\/)?/, '').replace(/\.js$/, '');
   if (MODULES.has(stem)) return stem;
   return MODULES.has('styles/' + stem) ? 'styles/' + stem : null;
 }

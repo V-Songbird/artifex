@@ -99,11 +99,13 @@ test('a longer or slower timeline is a change like any other, and a still past i
 test('a version saved by another A·R·T can be changed, and the reply names both', async (t) => {
   const { run, file } = project(t);
   await run('--out', 'v1');
-  const receipt = JSON.parse(fs.readFileSync(file('v1/edition.json'), 'utf8'));
-  receipt.recipe.art = '0.0.1';
-  fs.writeFileSync(file('v1/edition.json'), JSON.stringify(receipt));
-  const next = await run('--from', 'v1', '--set', 'drops=9', '--out', 'v2');
-  assert.match(next.change.edits[0], /^A·R·T 0\.0\.1 → \d/);
+  const receipt = JSON.parse(fs.readFileSync(file('v1/edition.json'), 'utf8')), { art, ...recipe } = receipt.recipe;
+  // Before 0.8.0 the field was `artifex`.
+  for (const [name, out] of [['art', 'v2'], ['artifex', 'v3']]) {
+    fs.writeFileSync(file('v1/edition.json'), JSON.stringify({ ...receipt, recipe: { [name]: '0.0.1', ...recipe } }));
+    const next = await run('--from', 'v1', '--set', 'drops=9', '--out', out);
+    assert.equal(next.change.edits[0], `A·R·T 0.0.1 → ${art}`, name);
+  }
 });
 
 test('marks are matched by what they paint, whatever number their gradient or clip was given', () => {

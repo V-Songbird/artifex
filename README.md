@@ -42,15 +42,15 @@ You need Node.js 22 or later. SVG files and pages need nothing else. PNG and MP4
 Claude Code:
 
 ```shell
-claude plugin marketplace add V-Songbird/artifex --sparse .claude-plugin core skills tools examples assets docs
-claude plugin install art@art
+claude plugin marketplace add oscinium/plugins
+claude plugin install art@oscinium
 ```
 
 Codex CLI:
 
 ```shell
-codex plugin marketplace add V-Songbird/artifex --sparse .agents --sparse core --sparse skills --sparse tools --sparse examples --sparse assets --sparse docs
-codex plugin add art@art
+codex plugin marketplace add oscinium/plugins
+codex plugin add art@oscinium
 ```
 
 Antigravity CLI:
@@ -59,7 +59,7 @@ Antigravity CLI:
 agy plugin install https://github.com/V-Songbird/artifex
 ```
 
-If you installed it before 0.8.0, when it was called `artifex`, remove that plugin and its marketplace first. Pieces, saved files and style packs from then still open.
+If you installed it as `artifex`, its name before 0.8.0, or as `art@art`, remove that plugin and its marketplace first. Pieces, saved files and style packs from then still open.
 
 Then ask for a picture. The [A·R·T skill](skills/art/SKILL.md) loads when the request calls for it, or you can name it: “Use the A·R·T skill to draw a tide chart for tomorrow as a poster.” What you receive is the finished file and the small program that draws it, called a *piece*. Ask your agent to save versions and each one is a folder beside your work, holding the picture, its program, a page to look at it and every version before it, so the last folder is the only one to keep. Installing runs nothing by itself; a piece is code, so open and run only pieces you trust.
 

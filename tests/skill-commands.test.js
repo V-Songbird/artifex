@@ -83,7 +83,7 @@ function problems(text, index, where = 'doc') {
         for (const m of span.matchAll(RUN)) named.push({ at: m.index, file: m[1] });
         const bare = /^([\w-]+\.js)(?=\s|$)/.exec(span);
         if (bare && (/\s\S/.test(span) || byFile(bare[1]))) named.push({ at: 0, file: bare[1] });
-        const bin = /^(?:art|art) ([a-z][\w-]*)/.exec(span);
+        const bin = /^art ([a-z][\w-]*)/.exec(span);
         if (bin) named.push({ at: 0, name: bin[1] });
         const short = /^([a-z][\w-]*) -/.exec(span);
         if (short && byName(short[1])) named.push({ at: 0, name: short[1] });
