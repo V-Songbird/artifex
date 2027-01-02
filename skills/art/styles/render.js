@@ -202,7 +202,8 @@ function lathe(outline, { sides = 48, crease = 0.6 } = {}) {
 const areaOf = (r) => { let a = 0; for (let i = 0, j = r.length - 1; i < r.length; j = i++) a += r[j][0] * r[i][1] - r[i][0] * r[j][1]; return a / 2; };
 // A flat ring cut into triangles by its ears; holes are first joined by a cut,
 // from the right, so that a hole still to join never hides the way. Nothing
-// comes back when a line crosses another or a hole lies outside.
+// comes back when a line crosses another or a hole lies outside, but a loop
+// within a loop that winds the same way is filled.
 function ears(outer, holes) {
   const pts = [...outer], ring = outer.map((_, i) => i), right = (hole) => Math.max(...hole.map((q) => q[0]));
   const o = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]), is = (p, q) => p[0] === q[0] && p[1] === q[1];
@@ -387,6 +388,8 @@ function blob(field, { span, step, loose = 1.5, tint = null, about = null } = {}
   const at = (i, j, k) => { const o = id(i, j, k); let v = V[o]; if (v !== v) { v = real(here, place(0, i), place(1, j), place(2, k)); V[o] = v; } return v; };
   const vert = new Map(), P = [], N = [], T = [], C = tint ? [] : null, e = s * 0.5;
   const CORNERS = [0, 1, 2, 3, 4, 5, 6, 7].map((c) => [c & 1, (c >> 1) & 1, c >> 2]), EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+  // Three numbers a corner: one more or less would move the colour of every corner after it.
+  const hue = (x, y, z) => { const got = tint(x, y, z), c = Array.from(got ?? []).slice(0, 3); if (!isVec(c)) throw bad('blob', `tint takes (x, y, z) => [r, g, b], got ${JSON.stringify(got)}`); return c; };
   // How the field rises along an axis at v, asked within the span only.
   const rise = (axis, v, f) => { const a = Math.max(lo[axis], v - e), b = Math.min(hi[axis], v + e), g = f(b) - f(a); return b - a < 1.999 * e ? (g * 2 * e) / (b - a) : g; };
   const cell = (i, j, k) => {
@@ -399,7 +402,7 @@ function blob(field, { span, step, loose = 1.5, tint = null, about = null } = {}
     const X = place(0, i, x / c), Y = place(1, j, y / c), Z = place(2, k, z / c);
     const gx = rise(0, X, (v) => here(v, Y, Z)), gy = rise(1, Y, (v) => here(X, v, Z)), gz = rise(2, Z, (v) => here(X, Y, v)), l = Math.hypot(gx, gy, gz) || 1, me = P.length / 3;
     if (!Number.isFinite(X + Y + Z + gx + gy + gz)) throw none(place(0, i), place(1, j), place(2, k));
-    P.push(X, Y, Z); N.push(gx / l, gy / l, gz / l); if (C) C.push(...tint(X, Y, Z)); vert.set(o, me);
+    P.push(X, Y, Z); N.push(gx / l, gy / l, gz / l); if (C) C.push(...hue(X, Y, Z)); vert.set(o, me);
     return me;
   };
   const quad = (a, b, c, d, flip) => { if (a < 0 || b < 0 || c < 0 || d < 0) return; if (flip) T.push(a, c, b, a, d, c); else T.push(a, b, c, a, c, d); };

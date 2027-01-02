@@ -97,6 +97,15 @@ test('a blob whose field answers with no number is refused, wherever it is asked
   assert.throws(() => blob((x, y, z) => (on(x) && on(y) && on(z) ? ball(x, y, z) : NaN), { span, step: 0.05 }), /the field gives no number at/);
 });
 
+test('a blob takes three numbers of colour a corner, and refuses a tint that gives none', () => {
+  const skin = (tint) => blob((x, y, z) => Math.hypot(x, y, z) - 0.7, { span: [[-1, -1, -1], [1, 1, 1]], step: 0.5, tint });
+  for (const given of [[1, 0.5, 0.25], [1, 0.5, 0.25, 0.75], Float64Array.of(1, 0.5, 0.25)]) {
+    const { p, c } = skin(() => given);
+    same(c, Float32Array.from({ length: p.length }, (_, i) => [1, 0.5, 0.25][i % 3]), `${given.length} numbers`);
+  }
+  for (const none of [undefined, [1, 0.5], '#ff0000', [NaN, 0, 0]]) assert.throws(() => skin(() => none), /^Error: render blob: tint takes \(x, y, z\) => \[r, g, b\], got /, String(none));
+});
+
 test('a slab keeps every hole open, however many and in whatever order', () => {
   const block = (x, y, w) => [[x, y], [x + w, y], [x + w, y + w], [x, y + w]], big = block(0, 0, 10);
   const grid = [1, 3, 5, 7].flatMap((x) => [1, 3, 5, 7].map((y) => block(x, y, 1)));
