@@ -2,7 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const {
@@ -319,6 +321,26 @@ test('stale lock takeover preserves a new holder that won the race', async (t) =
   const drop = await acquire({ lock, timeoutMs: 0, isAlive: () => false, onExit: false });
   assert.equal(fs.readFileSync(lock, 'utf8').split('\n')[0], String(process.pid));
   drop();
+  assert.equal(fs.existsSync(lock), false);
+});
+
+// Elsewhere the guard is a port, which carries no name.
+test('a stale lock waits for the remover of an earlier version', { skip: !['win32', 'linux'].includes(process.platform) }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'art-earlier-remover-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const lock = path.join(dir, 'tests.lock'), stale = '123\n/dead\n';
+  fs.writeFileSync(lock, stale);
+  // The name 0.7.0 gives its guard for this lock.
+  const file = fs.realpathSync.native(lock), win = process.platform === 'win32';
+  const name = 'artifex-tests-reclaim-' + crypto.createHash('sha256').update(win ? file.toLowerCase() : file).digest('hex').slice(0, 24);
+  const earlier = net.createServer();
+  await new Promise((resolve, reject) => earlier.once('error', reject).listen((win ? '\\\\.\\pipe\\' : '\0') + name, resolve));
+  const take = () => acquire({ lock, timeoutMs: 0, isAlive: () => false, onExit: false });
+  try {
+    await assert.rejects(take(), /held by \/dead/);
+    assert.equal(fs.readFileSync(lock, 'utf8'), stale);
+  } finally { await new Promise((resolve) => earlier.close(resolve)); }
+  (await take())();
   assert.equal(fs.existsSync(lock), false);
 });
 

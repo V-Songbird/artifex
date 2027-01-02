@@ -124,7 +124,7 @@ test('a JSON record with outputs or an inspect readout is an output; an empty on
 
 test('an A·R·T MCP tool call that errors is a refusal, and one that makes a film is an output', () => {
   const record = score([
-    call('a', 'mcp__art__film', { piece: './p.cjs' }),
+    call('a', 'mcp__my-artifex__film', { piece: './p.cjs' }),
     result('a', [{ type: 'text', text: 'film: ./p.cjs has no timeline\nusage: ...' }], true),
     call('b', 'mcp__art__still', { piece: './p.cjs' }),
     result('b', 'PreToolUse:mcp__art__still hook error: denied', true),
@@ -132,7 +132,7 @@ test('an A·R·T MCP tool call that errors is a refusal, and one that makes a fi
     result('c', 'Permission for this tool use was denied. It requires approval.', true),
     call('c2', 'mcp__art__film', { piece: './p.cjs' }),
     result('c2', '<tool_use_error>InputValidationError: piece is required</tool_use_error>', true),
-    call('c3', 'mcp__other__still', { piece: './p.cjs' }),
+    call('c3', 'mcp__smart-chart__still', { piece: './p.cjs' }),
     result('c3', 'not ours', true),
     call('d', 'mcp__other__still', { piece: './p.cjs' }),
     result('d', 'saved'),

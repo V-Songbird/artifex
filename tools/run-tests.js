@@ -461,7 +461,8 @@ async function reclaim(lock, observed, wallNow) {
   }
   const id = require('node:crypto').createHash('sha256').update(process.platform === 'win32' ? file.toLowerCase() : file).digest('hex').slice(0, 24);
   const guard = require('node:net').createServer((socket) => socket.destroy());
-  const name = 'art-tests-reclaim-' + id;
+  // As in earlier versions, which share LOCK: another name would let two removers in at once.
+  const name = 'artifex-tests-reclaim-' + id;
   const endpoint = process.platform === 'win32' ? '\\\\.\\pipe\\' + name
     : process.platform === 'linux' ? '\0' + name
       : { host: '127.0.0.1', port: 49152 + (parseInt(id.slice(0, 4), 16) % 16384), exclusive: true };

@@ -1702,8 +1702,8 @@ ${editionControls}
 </div>
 
 <script>
-// Everything is inside one function. window.__art is the ONLY global the
-// page publishes, because the moment a page hands out a test hook, someone
+// Everything is inside one function. window.__art, also under its first name
+// window.__artifex, is the ONLY global the page publishes, because the moment a page hands out a test hook, someone
 // drives it from a console script -- and a bare top-level "var render" is
 // clobbered by the first helper of that name. That happened within minutes of
 // the hook existing, and it looked exactly like a library bug.

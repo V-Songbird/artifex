@@ -17,7 +17,7 @@ const TOOL_COMMAND = /(?:^|[\s"'/])tools\/[\w.-]+\.js\b|\bnpm\b[^|;&]*\brun\b|(?
 const OUTPUT_LINE = /^\s*(?:\d+\t)?(?:[a-z][\w -]*: \S[^\n]*\.(?:png|svg|mp4|html): |\S[^\n]*\.(?:png|svg|mp4|html) {2}\d)/im;
 const IMAGE = /\.(?:png|jpe?g|gif|webp)$/i;
 // A tool of an MCP server named for A·R·T; still, film, page and seeds write a file.
-const ART_MCP = /^mcp__(?:.*_)?art(?:ifex)?(?:_.*)?__/i;
+const ART_MCP = /^mcp__(?:.*[_-])?art(?:ifex)?(?:[_-].*)?__/i;
 const MCP_OUTPUT = /__(?:still|film|page|seeds)$/;
 // A hook or permission denial is the harness's, not the tool's.
 const HARNESS = /^(?:\S+ hook (?:error|blocking)|Permission (?:to use|for this) |<tool_use_error>|The user doesn't want )/;
